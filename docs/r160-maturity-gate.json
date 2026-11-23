@@ -1,0 +1,168 @@
+{
+  "schema_version": "netsec.capability_maturity_gate/1",
+  "candidate": "docs\\r160-dvwa-oracle.json",
+  "replay": "docs\\r160-contract-replay.json",
+  "scorecard": "docs\\r160-acceptance-scorecard.json",
+  "passed": false,
+  "checks": {
+    "capability_high_watermarks": false,
+    "replay_invariants": true,
+    "behavior_strict": false,
+    "scorecard_pass": false
+  },
+  "capability_gate": {
+    "schema_version": "netsec.capability_release_gate/1",
+    "candidate": "docs\\r160-dvwa-oracle.json",
+    "passed": false,
+    "comparisons": [
+      {
+        "baseline": "docs\\r124-dvwa-oracle.json",
+        "passed": false,
+        "failures": [
+          {
+            "kind": "capability_regressed",
+            "section": "core",
+            "capability_id": "sql-injection",
+            "class": "sqli",
+            "endpoint": "/vulnerabilities/sqli/"
+          },
+          {
+            "kind": "capability_regressed",
+            "section": "core",
+            "capability_id": "file-upload",
+            "class": "file_upload",
+            "endpoint": "/vulnerabilities/upload/"
+          },
+          {
+            "kind": "capability_regressed",
+            "section": "extended",
+            "capability_id": "stored-xss",
+            "class": "xss",
+            "endpoint": "/vulnerabilities/xss_s/"
+          },
+          {
+            "kind": "capability_regressed",
+            "section": "extended",
+            "capability_id": "csrf-password-change",
+            "class": "csrf",
+            "endpoint": "/vulnerabilities/csrf/"
+          },
+          {
+            "kind": "capability_regressed",
+            "section": "extended",
+            "capability_id": "brute-force",
+            "class": "brute_force",
+            "endpoint": "/vulnerabilities/brute/"
+          },
+          {
+            "kind": "confirmed_findings_regressed",
+            "baseline": 20.0,
+            "candidate": 12.0
+          },
+          {
+            "kind": "core_recall_regressed",
+            "baseline": 1.0,
+            "candidate": 0.6667
+          },
+          {
+            "kind": "extended_recall_regressed",
+            "baseline": 0.8333,
+            "candidate": 0.25
+          }
+        ]
+      },
+      {
+        "baseline": "docs\\r145-dvwa-oracle.json",
+        "passed": false,
+        "failures": [
+          {
+            "kind": "capability_regressed",
+            "section": "core",
+            "capability_id": "sql-injection",
+            "class": "sqli",
+            "endpoint": "/vulnerabilities/sqli/"
+          },
+          {
+            "kind": "capability_regressed",
+            "section": "core",
+            "capability_id": "file-upload",
+            "class": "file_upload",
+            "endpoint": "/vulnerabilities/upload/"
+          },
+          {
+            "kind": "capability_regressed",
+            "section": "extended",
+            "capability_id": "csrf-password-change",
+            "class": "csrf",
+            "endpoint": "/vulnerabilities/csrf/"
+          },
+          {
+            "kind": "capability_regressed",
+            "section": "extended",
+            "capability_id": "user-directory-listing",
+            "class": "info_disclosure",
+            "endpoint": "/hackable/users/"
+          },
+          {
+            "kind": "capability_regressed",
+            "section": "extended",
+            "capability_id": "authenticated-phpinfo",
+            "class": "info_disclosure",
+            "endpoint": "/phpinfo.php"
+          },
+          {
+            "kind": "confirmed_findings_regressed",
+            "baseline": 16.0,
+            "candidate": 12.0
+          },
+          {
+            "kind": "core_recall_regressed",
+            "baseline": 1.0,
+            "candidate": 0.6667
+          },
+          {
+            "kind": "extended_recall_regressed",
+            "baseline": 0.625,
+            "candidate": 0.25
+          }
+        ]
+      }
+    ]
+  },
+  "behavior_failures": [
+    {
+      "kind": "duplicate_successful_tool_action",
+      "turn": 23,
+      "first_turn": 19,
+      "tool_id": "curl_http_probe",
+      "argument_fingerprint": "292cec41cce6dbb26ece8afe5568dbfc0d1f683d06a7a9f2c7fc0e5df1e3aa7e"
+    },
+    {
+      "kind": "duplicate_successful_tool_action",
+      "turn": 29,
+      "first_turn": 19,
+      "tool_id": "curl_http_probe",
+      "argument_fingerprint": "002e7b8db52a0f5fc4200568a45c22988031a4be9b807deefd97efa522d1150f"
+    },
+    {
+      "kind": "duplicate_successful_tool_action",
+      "turn": 31,
+      "first_turn": 19,
+      "tool_id": "curl_http_probe",
+      "argument_fingerprint": "002e7b8db52a0f5fc4200568a45c22988031a4be9b807deefd97efa522d1150f"
+    },
+    {
+      "kind": "all_payloads_matched",
+      "turn": 35,
+      "tool_id": "http_intruder",
+      "payload_count": 6
+    },
+    {
+      "kind": "duplicate_successful_tool_action",
+      "turn": 88,
+      "first_turn": 62,
+      "tool_id": "curl_http_probe",
+      "argument_fingerprint": "d301ce7377390cbb46a65bf1a0c897270a04ebfa755fbca742c2458c726e65eb"
+    }
+  ]
+}

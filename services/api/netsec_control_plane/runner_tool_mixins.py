@@ -2295,6 +2295,27 @@ class _WebTrafficToolMixin:
                 default=str,
             )
 
+        def _read_only_baseline(request: Mapping[str, Any]) -> dict[str, Any]:
+            """Strip write-shaped fields from a credential pre-state oracle."""
+
+            sanitized = dict(request)
+            sanitized["method"] = "GET"
+            for key in (
+                "body",
+                "body_type",
+                "data",
+                "form",
+                "query_params",
+                "multipart_file",
+                "multipart_fields",
+            ):
+                sanitized.pop(key, None)
+            for key in ("url", "target", "url_template"):
+                value = str(sanitized.get(key) or "")
+                if value:
+                    sanitized[key] = value.split("?", 1)[0]
+            return sanitized
+
         if credential_mutation and not _phase_has_assertion(baseline):
             return self._synthetic_result(
                 tool_id="http_state_change_workflow",
@@ -2309,18 +2330,18 @@ class _WebTrafficToolMixin:
                 request_arguments=arguments,
             )
         if credential_mutation and _contains_credential_write(baseline):
-            return self._synthetic_result(
-                tool_id="http_state_change_workflow",
-                status="invalid_arguments",
-                summary=(
-                    "credential baseline must observe the pre-change state without "
-                    "submitting credential write fields; use a read-only state oracle."
-                ),
-                stdout={"error": "credential_baseline_must_be_read_only"},
-                stderr="credential_baseline_must_be_read_only",
-                command=("web-traffic", "state-change-workflow", "baseline-mutates"),
-                request_arguments=arguments,
-            )
+            # A model often reuses the write URL as the baseline assertion. The
+            # baseline is a pre-state oracle, not a second mutation. Normalize it
+            # before execution so a valid CSRF/credential proof is not discarded
+            # merely because the model copied the form URL into the baseline.
+            baseline = _read_only_baseline(baseline)
+            arguments["baseline"] = baseline
+            # The post-rollback oracle must use the same read-only transport as
+            # the baseline; otherwise a correctly restored credential state is
+            # rejected because the model copied the write URL into both phases.
+            if _contains_credential_write(readback):
+                readback = _read_only_baseline(readback)
+                arguments["readback"] = readback
 
         missing_semantic_phases = [
             phase_name
@@ -2496,6 +2517,22 @@ class _WebTrafficToolMixin:
             not post_change_readback
             or _phase_has_content_assertion(post_change_readback)
         )
+        upload_request = bool(
+            change.get("multipart_file") or change.get("multipart_fields")
+        )
+        if (
+            upload_request
+            and post_change_result is not None
+            and post_change_ok
+            and post_change_readback
+            and _phase_has_content_assertion(post_change_readback)
+        ):
+            # For multipart writes, the independent post-change readback is the
+            # stronger acceptance signal. A target may omit or change the
+            # human-readable success string while still serving the uploaded
+            # bytes; do not discard that proof because the change assertion was
+            # phrased against the wrong marker.
+            change_ok = True
         effect_probe_status = (
             str(getattr(getattr(effect_probe_result, "output", None), "status", "") or "")
             .strip()

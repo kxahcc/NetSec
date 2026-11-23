@@ -642,3 +642,16 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
   promotion、scored brute endpoint 和 duplicate-action identity。
 
 当前继续保持 **NO-GO for another live run**；不得以补跑掩盖 R160 失败。
+
+### R160 后能力保持门
+
+- [x] evidence opportunity 满足 proof plan 时自动生成保守 claim，不依赖模型记得登记。
+- [x] credential baseline/readback 归一为只读 transport；upload readback 可补强 change。
+- [x] SQLi draft 不扩大未证明的 users 表/数据库修改影响。
+- [x] brute-force candidate 绑定实际 tested endpoint，正控制才产生 credential_accepted。
+- [x] duplicate read 只接受相关同路径 mutation 授权，无关 mutation 不能重放旧读取。
+- [x] 新增 `scripts/capability_maturity_gate.py`，把 capability high-watermark、replay、
+  behavior-strict 和 scorecard 统一成 fail-closed 门。
+- [x] 新增能力转换矩阵测试，覆盖 9 个 effect shape。
+- [x] 全量 unit `4558 passed, 4 skipped`；guard `170 passed`；发布门脚本 `264 passed`。
+- [ ] exact package 和跨目标场景验证仍需完成；当前仍为 NO-GO。

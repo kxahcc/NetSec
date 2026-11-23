@@ -2267,3 +2267,20 @@ uploads directory。仍缺失：SQLi、文件上传、stored XSS、CSRF、brute-
 在工具冻结前没有完成浏览器执行证明；brute-force 只覆盖 `/login.php` 而没有覆盖计分
 `/vulnerabilities/brute/`；用户目录和 phpinfo 未访问；behavior replay 仍有 4 个重复成功
 动作和 1 次 all-payload matched intruder。完整结果见 `docs/r160-after-action.md`。
+
+### R160 后能力保持与成熟度门（2026-11-23）
+
+- 新增 `_promote_ready_candidate_drafts`：已满足 proof plan 的 evidence opportunity
+  自动生成保守 claim 并进入独立 Judge；重复/终态 claim 不重提。
+- credential workflow 的 baseline/readback 自动归一为只读 transport；upload 有独立
+  post-change readback 时可补强 change assertion。
+- SQLi 候选明确保持保守范围，不把 marker-only UNION 或 error/differential 扩大成
+  users 表读回。
+- brute-force 候选绑定实际 typed evidence endpoint；`known_valid_payload` 正控制才产生
+  `credential_accepted`。
+- 重复读取判断只允许同路径相关 mutation 授权刷新；无关 mutation 不再放行旧读取。
+- 新增 `scripts/capability_maturity_gate.py`，同时检查能力高水位、replay invariant、
+  behavior-strict 和 scorecard PASS。
+- 新增能力转换矩阵测试，覆盖 9 个 effect shape；相关 Host/context/tool suite
+  `618 passed`；全量 unit `4558 passed, 4 skipped`，guard `170 passed`，发布门脚本
+  `264 passed`。详细门定义见 `docs/NetSec Agent V2能力成熟度门.md`。

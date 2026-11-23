@@ -75,6 +75,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _request_auth_provenance,
     _append_judge_catalog_facts,
     _record_evidence_opportunities,
+    _candidate_claim_drafts,
+    _promote_ready_candidate_drafts,
     _reconcile_terminal_hypothesis_status,
     _apply_source_hypothesis_verdict,
     _record_claim_revision_requirement,
@@ -4635,6 +4637,122 @@ def test_setup_exposure_is_promoted_to_a_claim_ready_candidate() -> None:
     assert after_prune[0]["claim_ready_evidence_refs"] == ["ev-setup"]
 
 
+def test_ready_directory_evidence_is_auto_promoted_without_model_registration() -> None:
+    target = "http://target.test/hackable/uploads/"
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 200 OK\n"
+            "<title>Index of /hackable/uploads</title>\n"
+            "Parent Directory"
+        ),
+        "request_arguments": {"url": target, "method": "GET"},
+        "payload": {"body": "<title>Index of /hackable/uploads</title>"},
+        "evidence_refs": ["ev-directory-auto"],
+    }
+    state = _state(obligations={})
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    promoted = _promote_ready_candidate_drafts(state)
+    promoted_again = _promote_ready_candidate_drafts(state)
+
+    assert promoted == 1
+    assert promoted_again == 0
+    assert len(state.claim_submissions) == 1
+    claim = state.claim_submissions[0]
+    assert claim["claim_class"] == "info_disclosure"
+    assert claim["evidence_refs"] == ["ev-directory-auto"]
+    assert claim["obligation_id"] in state.obligations
+    assert state.obligations[claim["obligation_id"]]["status"] == "ready_for_claim"
+
+
+def test_ready_brute_force_evidence_binds_to_the_tested_endpoint() -> None:
+    target = "http://target.test/vulnerabilities/brute/"
+    result = {
+        "tool_id": "http_intruder",
+        "status": "success",
+        "summary": "Intruder completed: 6 payload(s), 1 matched",
+        "request_arguments": {
+            "url": target,
+            "method": "POST",
+            "body": "username=admin&password=bad",
+            "body_type": "form",
+            "insertion_point": "form:username",
+            "known_valid_payload": "admin",
+            "boolean_diff": True,
+        },
+        "payload": {
+            "attempted_count": 6,
+            "matched_count": 1,
+            "evidence_ready": True,
+            "known_valid_payload_matched": True,
+            "throttle_observed": False,
+        },
+        "typed_evidence_facts": [
+            {
+                "kind": "credential_accepted",
+                "target": target,
+                "method": "POST",
+                "summary": "Known valid credential accepted",
+                "evidence_refs": ["ev-brute-auto"],
+            },
+            {
+                "kind": "bounded_repetition_observation",
+                "target": target,
+                "method": "POST",
+                "summary": "Six bounded credential attempts",
+                "evidence_refs": ["ev-brute-auto"],
+            },
+            {
+                "kind": "rate_limit_absence",
+                "target": target,
+                "method": "POST",
+                "summary": "No throttle observed",
+                "evidence_refs": ["ev-brute-auto"],
+            },
+        ],
+        "evidence_refs": ["ev-brute-auto"],
+    }
+    state = _state(obligations={})
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    promoted = _promote_ready_candidate_drafts(state)
+
+    assert promoted == 1
+    claim = state.claim_submissions[0]
+    assert claim["claim_class"] == "brute_force"
+    assert claim["target"] == _canonical_endpoint(target)
+    assert claim["evidence_refs"] == ["ev-brute-auto"]
+
+
+def test_sqli_candidate_draft_is_conservative_about_database_readback() -> None:
+    row = {
+        "target": "http://target.test/vulnerabilities/sqli",
+        "method": "GET",
+        "parameter": "id",
+        "fact_kinds": ["sql_error_signal", "http_differential"],
+        "evidence_ref_auth_modes": {"ev-sqli-auto": ["credentialed_request"]},
+        "proof_plans": [
+            {
+                "claim_ready": True,
+                "claim_class": "sqli",
+                "effect_kind": "data_access",
+                "claim_ready_evidence_refs": ["ev-sqli-auto"],
+            }
+        ],
+    }
+
+    drafts = _candidate_claim_drafts(row)
+
+    assert drafts
+    assert drafts[0]["claim_class"] == "sqli"
+    assert "SQL injection" in drafts[0]["report_fields"]["title"]
+    assert "users table" not in drafts[0]["claim"].casefold()
+
+
 def test_directory_listing_opportunity_preserves_anonymous_request_provenance() -> None:
     target = "http://target.test/hackable/uploads/"
     result = {
@@ -8302,6 +8420,54 @@ def test_same_successful_read_is_blocked_even_after_unrelated_actions() -> None:
                 "tool_id": "curl_http_probe",
                 "arguments": {
                     "url": "http://target.test/item",
+                    "method": "GET",
+                },
+            }
+        ],
+    }
+
+    blocked, condition = validate_agent_decision_turn(state, turn)
+
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    assert any(
+        row.get("instruction") == "previously_successful_action_requires_refresh"
+        for row in blocked.memory
+    )
+
+
+def test_unrelated_mutation_does_not_authorize_repeating_a_prior_read() -> None:
+    prior_read = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "turn_index": 5,
+        "request_arguments": {
+            "url": "http://target.test/vulnerabilities/sqli/?id=1",
+            "method": "GET",
+        },
+        "summary": "HTTP/1.1 200 OK",
+    }
+    unrelated_write = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "turn_index": 6,
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/vulnerabilities/upload/",
+                "method": "POST",
+            }
+        },
+        "summary": "unrelated upload changed another surface",
+    }
+    state = _state(obligations={}, recent_results=[prior_read, unrelated_write])
+    turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "call_id": "stale-after-unrelated-write",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/vulnerabilities/sqli/?id=1",
                     "method": "GET",
                 },
             }

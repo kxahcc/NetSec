@@ -1239,9 +1239,12 @@ class HostTargetLoopRunner:
         # execution cannot vanish when the model forgets to register it. It does
         # not author report_fields, accept the claim, or write a terminal verdict;
         # those remain model- and independent-Judge-owned.
+        promoted_claims = _promote_ready_candidate_drafts(update)
         _trim_evidence_index(update)
         update.pending_tool_calls = []
         update.loop_condition = ""
+        if promoted_claims:
+            update.loop_condition = "verify_claims"
         if any(str(result.get("status") or "") == "waiting_agent" for result in results):
             update.loop_condition = "waiting_subagent"
         self._remember(update)
@@ -3521,6 +3524,47 @@ def _successful_result_may_change_target_state(result: Mapping[str, Any]) -> boo
         }:
             return True
     return False
+
+
+def _state_change_is_relevant_to_read(
+    read_arguments: Any,
+    state_result: Mapping[str, Any],
+) -> bool:
+    """Whether a prior state change can invalidate this exact read."""
+
+    if not _successful_result_may_change_target_state(state_result):
+        return False
+    read_args = read_arguments if isinstance(read_arguments, Mapping) else {}
+    read_url = str(read_args.get("url") or read_args.get("target") or "").strip()
+    state_args = state_result.get("request_arguments") or state_result.get("arguments")
+    state_args = state_args if isinstance(state_args, Mapping) else {}
+    change = state_args.get("change") if isinstance(state_args.get("change"), Mapping) else {}
+    state_url = str(
+        change.get("url")
+        or change.get("target")
+        or state_args.get("url")
+        or state_args.get("target")
+        or ""
+    ).strip()
+    tool_id = str(state_result.get("tool_id") or "")
+    if not read_url:
+        return False
+    if not state_url:
+        # A successful form login without an explicit URL is a session-wide
+        # state change; the target identity is already constrained by the Host
+        # state. Treat it as relevant rather than replaying the stale read.
+        return tool_id == "web_login_form"
+    if _origin_key(read_url) != _origin_key(state_url):
+        return False
+    if tool_id == "web_login_form":
+        return True
+    read_path = urlparse(read_url).path.rstrip("/") or "/"
+    state_path = urlparse(state_url).path.rstrip("/") or "/"
+    return (
+        read_path == state_path
+        or read_path.startswith(state_path + "/")
+        or state_path.startswith(read_path + "/")
+    )
 
 
 def _resource_read_uri(arguments: Any) -> str:
@@ -6703,6 +6747,9 @@ _EVIDENCE_OPPORTUNITY_HINTS = {
     "session_replay_success": "weak_session",
     "upload_acceptance": "file_upload",
     "upload_readback": "file_upload",
+    "bounded_repetition_observation": "brute_force",
+    "rate_limit_absence": "brute_force",
+    "credential_validity_oracle": "brute_force",
     "setup-surface-exposure": "info_disclosure",
     "diagnostic-surface-exposure": "info_disclosure",
     "directory-listing": "info_disclosure",
@@ -7230,6 +7277,10 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
             "sql_error_signal",
             "sql_injection_signal",
             "upload_readback",
+            "credential_accepted",
+            "bounded_repetition_observation",
+            "rate_limit_absence",
+            "credential_validity_oracle",
         }
     ):
         return []
@@ -7361,6 +7412,12 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "low",
                 "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N (5.3)",
             ),
+            "brute_force": (
+                "Credential repetition without rate limiting",
+                "CWE-307",
+                "medium",
+                "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N (5.3)",
+            ),
         }
         report_title, cwe, risk_level, cvss = matrix.get(
             claim_class,
@@ -7434,6 +7491,95 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return drafts[:3]
+
+
+def _promote_ready_candidate_drafts(
+    state: HostTargetLoopState,
+    *,
+    limit: int = 3,
+) -> int:
+    """Materialize conservative claims from evidence-ready opportunities.
+
+    The model still owns exploration and the Judge still owns the verdict. This
+    promoter only prevents a concrete, proof-ready target effect from vanishing
+    because the model failed to copy a draft into a later submit_claims turn.
+    """
+
+    promoted = 0
+    opportunities = open_evidence_opportunities(state, limit=max(8, limit * 2))
+    for opportunity in opportunities:
+        if promoted >= limit:
+            break
+        opportunity_id = str(opportunity.get("opportunity_id") or "").strip()
+        drafts = opportunity.get("candidate_claim_drafts")
+        if not opportunity_id or not isinstance(drafts, list):
+            continue
+        for draft in drafts:
+            if not isinstance(draft, Mapping):
+                continue
+            requested_id = f"opportunity:{opportunity_id}"
+            claim = {
+                **dict(draft),
+                "obligation_id": requested_id,
+                "claim_kind": "finding",
+                "claim_goal": "prove",
+            }
+            try:
+                obligation_id = _ensure_claim_obligation(
+                    state,
+                    claim,
+                    requested_obligation_id=requested_id,
+                )
+                if not obligation_id:
+                    continue
+                claim["obligation_id"] = obligation_id
+                _bind_claim_to_evidence_opportunity(state, claim, requested_id)
+            except (TypeError, ValueError) as exc:
+                state.memory.append(
+                    {
+                        "kind": "auto_candidate_promotion_deferred",
+                        "opportunity_id": opportunity_id,
+                        "reason": _bounded_text(str(exc), limit=320),
+                        "turn_index": state.turn_index,
+                    }
+                )
+                continue
+            obligation = state.obligations.get(obligation_id)
+            if not isinstance(obligation, Mapping):
+                continue
+            if str(obligation.get("status") or "").strip().lower() in {
+                "accepted",
+                "refuted",
+                "inconclusive",
+                "not_attempted",
+                "closed",
+            }:
+                continue
+            if any(
+                str(existing.get("obligation_id") or "") == obligation_id
+                for existing in state.claim_submissions
+                if isinstance(existing, Mapping)
+            ):
+                continue
+            state.claim_submissions.append(claim)
+            promoted += 1
+            state.memory.append(
+                {
+                    "kind": "auto_candidate_promoted",
+                    "opportunity_id": opportunity_id,
+                    "obligation_id": obligation_id,
+                    "claim_class": str(claim.get("claim_class") or ""),
+                    "evidence_ref_count": len(_string_values(claim.get("evidence_refs"))),
+                    "turn_index": state.turn_index,
+                }
+            )
+            break
+    if promoted:
+        state.budget["auto_candidate_promotion_count"] = (
+            _non_negative_int(state.budget.get("auto_candidate_promotion_count"))
+            + promoted
+        )
+    return promoted
 
 
 def priority_typed_evidence_facts(
@@ -17029,9 +17175,22 @@ def validate_agent_decision_turn(
             for key, receipt in receipt_items.items()
             if str(key) in action_keys and isinstance(receipt, Mapping)
         )
+        current_read_arguments = next(
+            (
+                call.get("arguments")
+                or call.get("parameters")
+                or call.get("input")
+                or {}
+                for call in raw_calls
+                if isinstance(call, Mapping)
+                and str(call.get("tool_id") or call.get("name") or "")
+                == "curl_http_probe"
+            ),
+            {},
+        )
         state_changed_since_prior_read = any(
             isinstance(result, Mapping)
-            and _successful_result_may_change_target_state(result)
+            and _state_change_is_relevant_to_read(current_read_arguments, result)
             and _non_negative_int(result.get("turn_index"))
             > max(
                 (

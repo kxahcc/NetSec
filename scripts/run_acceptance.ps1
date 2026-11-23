@@ -1,5 +1,8 @@
 param(
-    [string]$CandidateOracle = ""
+    [string]$CandidateOracle = "",
+    [string]$CandidateReplay = "",
+    [string]$CandidateScorecard = "",
+    [string]$CandidateMaturityOutput = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -32,12 +35,32 @@ python -m ruff check `
   services/api/netsec_control_plane
 Assert-LastExitCode "ruff"
 
-if ($CandidateOracle) {
+$maturityInputs = @($CandidateOracle, $CandidateReplay, $CandidateScorecard) | Where-Object { $_ }
+if ($maturityInputs.Count -gt 0 -and $maturityInputs.Count -lt 3) {
+  throw "CandidateOracle, CandidateReplay and CandidateScorecard must be supplied together"
+}
+
+if ($CandidateOracle -and -not $CandidateReplay) {
   Write-Host "== historical capability high-watermark gate =="
   python scripts/capability_release_gate.py $CandidateOracle
   if ($LASTEXITCODE -ne 0) {
     throw "candidate capability oracle regressed below R124/R145 high-watermarks"
   }
+}
+
+if ($CandidateOracle -and $CandidateReplay -and $CandidateScorecard) {
+  Write-Host "== capability, replay, behavior and scorecard maturity gate =="
+  $maturityArgs = @(
+    "scripts/capability_maturity_gate.py",
+    $CandidateOracle,
+    "--replay", $CandidateReplay,
+    "--scorecard", $CandidateScorecard
+  )
+  if ($CandidateMaturityOutput) {
+    $maturityArgs += @("--output", $CandidateMaturityOutput)
+  }
+  python @maturityArgs
+  Assert-LastExitCode "capability maturity gate"
 }
 
 Write-Host "== frontend typecheck/build =="

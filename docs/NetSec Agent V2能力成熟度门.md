@@ -1,0 +1,82 @@
+# NetSec Agent V2 能力成熟度门
+
+更新时间：2026-11-23
+分支：`phase-r/v2`
+
+## 目的
+
+这份门只回答一个问题：当前实现是否已经具备“能力不会因一次模型选择差异而丢失”
+的离线条件。它不把 unit 全绿当成 live capability 认证，也不允许 R160 的失败结果
+被新的补跑掩盖。
+
+## 已落实的能力保持门
+
+### 1. Evidence → Candidate 自动提升
+
+- `_promote_ready_candidate_drafts` 从已满足 proof plan 的 evidence opportunity
+  自动生成保守 claim，进入独立 Judge。
+- 模型仍负责探索、工具选择、claim 文字和影响范围；Judge 仍负责 accepted/refuted。
+- 自动提升只处理已有 target-bound evidence，不会从页面存在或 URL 名称臆造漏洞。
+- 同一 obligation 已 terminal 或已在 claim queue 中时不会重复提交。
+
+### 2. Proof preflight
+
+- credential workflow 的 baseline 必须是非写入 pre-state oracle。
+- 模型把 password write 字段复制进 baseline 时，平台会剥离写字段和 query/body，
+  归一成 GET baseline；readback 使用同一只读 transport。
+- multipart upload 的独立 post-change readback 可以补强 change assertion；但如果
+  readback 本身没有目标内容证据，仍不会产生 accepted write。
+- `http_state_change_workflow` 仍要求 rollback 和 restoration readback，不能只凭
+  HTTP 200 标记完成。
+
+### 3. SQLi 保守候选
+
+- SQL error、sqlmap signal 和 control/payload differential 可以形成保守 SQLi draft。
+- draft 不会自动扩大为“读取 users 表”“任意数据库修改”等未证明影响。
+- Judge 决定实际成立范围；未满足的 UNION 读回会保持 debt，而不是被模型文案洗白。
+
+### 4. Brute-force endpoint 绑定
+
+- credential accepted、bounded repetition、rate-limit absence/validity oracle 可以形成
+  brute-force candidate。
+- candidate 的 target 来自实际 typed evidence 的 endpoint，不能把 `/login.php` 的
+  rate-limit finding 冒充 `/vulnerabilities/brute/`。
+- `known_valid_payload` 必须是 payloads 成员；只有正控制实际匹配才生成
+  `credential_accepted`。
+
+### 5. Duplicate action 与读取
+
+- browser action 的 action identity 对 JSON string/object 序列化做稳定归一。
+- curl/browser 成功动作的重复判断会区分同一路径的 mutation 与无关 mutation；无关
+  state change 不能授权重放旧读取。
+- resource_read 仍有 per-URI 两次上限，第三次必须由相关 target mutation 和显式 refresh
+  支撑。
+
+### 6. 成熟度 release gate
+
+`scripts/capability_maturity_gate.py` 同时要求：
+
+- candidate oracle 不低于 R124/R145；
+- contract replay invariant 通过；
+- behavior-strict 无 duplicate/all-payload 失败；
+- scorecard overall PASS。
+
+`scripts/run_acceptance.ps1` 支持同时传入
+`-CandidateOracle -CandidateReplay -CandidateScorecard`，任一项缺失或门失败都直接非零退出。
+
+## 当前离线验证
+
+- 能力转换矩阵：9 个 effect shape 覆盖 command、SQLi、XSS、path traversal、upload、
+  CSRF、weak session、info disclosure、brute-force。
+- 相关 Host/context/tool suite：`618 passed`。
+- maturity gate 单元测试：通过。
+- 全量 unit：`4558 passed, 4 skipped`；guard：`170 passed`；发布门脚本：`264 passed`。
+- R160 maturity gate 当前明确为 FAIL：能力高水位、behavior-strict 和 scorecard 均未通过。
+
+## 仍然不能宣称的事项
+
+- R160 的真实能力结果仍然是 FAIL；离线门不能替代新的 live acceptance。
+- 跨目标验证还没有在未知 API、未知认证流程和真实清理场景上完成。
+- 模型仍可能选择不同的探索路径；自动 candidate 提升只能保证已有证据不丢失，
+  不能保证模型一定发现所有 surface。
+- 在这些门和全量回归全部通过前，不得启动新的 clean run。

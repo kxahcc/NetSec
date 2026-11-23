@@ -121,5 +121,6 @@ Artifacts:
 - `docs/r160-dvwa-oracle.json`
 - `docs/r160-capability-gate.json`
 - `docs/r160-contract-replay.json`
+- `docs/r160-maturity-gate.json`
 - `docs/r160-host-contract-trace.json.gz`
 - `docs/r160-behavior-trace.json.gz`

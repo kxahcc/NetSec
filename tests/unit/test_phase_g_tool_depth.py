@@ -967,7 +967,7 @@ def test_credential_baseline_and_restore_readback_use_the_same_request(tmp_path)
     assert payload["error"] == "credential_baseline_readback_mismatch"
 
 
-def test_credential_baseline_cannot_itself_submit_a_password_change(tmp_path) -> None:
+def test_credential_baseline_is_normalized_to_a_read_only_oracle(tmp_path) -> None:
     config_path = _write_minimal_config(tmp_path)
     runtime = _TaskToolRuntime(
         client=_FakeWorkflowClient(),  # type: ignore[arg-type]
@@ -1003,9 +1003,11 @@ def test_credential_baseline_cannot_itself_submit_a_password_change(tmp_path) ->
         }
     )
 
-    assert result.output.status == "invalid_arguments"
-    payload = json.loads(result.output.stdout)
-    assert payload["error"] == "credential_baseline_must_be_read_only"
+    assert result.output.status == "success"
+    baseline = result.output.request_arguments["baseline"]
+    assert baseline["method"] == "GET"
+    assert baseline["url"] == "http://target.test/change"
+    assert "password_new" not in json.dumps(baseline)
 
 
 def test_state_change_workflow_accepts_target_and_url_template_aliases(tmp_path) -> None:
