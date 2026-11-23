@@ -16309,7 +16309,26 @@ def validate_agent_decision_turn(
     ):
         if decision in {"execute_tools", "request_gate"}:
             return _recover_missing_native_tool_call(state, turn)
-        raise ValueError(f"settlement_decision_not_allowed:{decision}")
+        if decision == "record_state" and not any(
+            list(turn.get(key) or ())
+            for key in (
+                "hypothesis_updates",
+                "claim_submissions",
+                "input_unit_updates",
+                "surface_endpoint_updates",
+                "target_resource_updates",
+                "target_relation_updates",
+                "target_flow_updates",
+                "applicability_records",
+                "surface_review_records",
+            )
+        ):
+            # A no-op record_state cannot mutate settlement truth. Finish is the
+            # truthful action and avoids burning contract-repair turns.
+            decision = "finish"
+            turn = {**turn, "_settlement_empty_record_state_promoted": True}
+        else:
+            raise ValueError(f"settlement_decision_not_allowed:{decision}")
 
     update = state.model_copy(deep=True)
     journal_row = redact_secrets(

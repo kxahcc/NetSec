@@ -73,6 +73,12 @@ salvage；reasoning prose 中的示例 JSON 不会被提取，mid-string 截断�
 
 对应回归：`test_host_target_worker.py` `68 passed`。
 
+### 8. Settlement 空 `record_state` 不再消耗 contract repair
+
+settlement 中 `record_state` 没有任何 typed records、target updates 或 claim 时，无法改变任何真相，
+现在确定性地提升为 `finish`；带非法新事实的非空 `record_state` 仍会 fail closed。empty claim
+继续保留一次 bounded contract repair，这是现有 guard 的明确要求，不改为静默成功。
+
 ## R163 反事实验证
 
 使用 R163 原始 frozen state 和新代码重建 ledger，不调用模型、不发起 target 请求：

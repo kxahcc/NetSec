@@ -2393,6 +2393,9 @@ R163 暴露的四类确定性回退已在代码层关闭：
 - provider content 中仅缺少末尾 JSON 闭合括号时，可按括号栈恢复含 `decision` 的对象；
   mid-string 截断和 reasoning prose 示例仍 fail closed。R163 的 non-JSON contract repair
   因此有了确定性恢复路径。
+- settlement 中完全空白的 `record_state` 不再消耗 contract repair，而是确定性路由到
+  `finish`；带非法新事实的 record_state 仍 fail closed。empty claim 保持一次 bounded repair，
+  不绕过既有 guard。
 
 R163 frozen state 反事实重建结果：16 findings、18 accepted verdicts、
 `accepted_verdict_without_finding=0`、finish preflight passed，canonical debt 46（blocking 43、
