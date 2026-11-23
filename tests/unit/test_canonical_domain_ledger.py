@@ -1979,6 +1979,18 @@ def test_surface_semantics_are_debt_until_the_model_narrows_them() -> None:
         for debt in narrowed.coverage_debt
     )
 
+    state.applicability_records[0]["basis"] = ["settlement_tool_policy"]
+    state.applicability_records[0]["reason"] = (
+        "The proof tools are frozen in settlement."
+    )
+    blocked = build_canonical_domain_ledger(state)
+
+    assert {
+        debt.mechanism_class
+        for debt in blocked.coverage_debt
+        if debt.kind == "mechanism"
+    } >= {"open_redirect", "ssrf"}
+
 
 def test_terminal_finding_for_one_method_does_not_review_the_same_name_on_another_method() -> None:
     endpoint = "http://target.test/profile"

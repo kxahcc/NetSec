@@ -378,6 +378,7 @@ def surface_frontier_priority(
     parsed = urlparse(str(endpoint or ""))
     path = unquote(parsed.path or "/").casefold()
     segments = tuple(item for item in path.split("/") if item)
+    path_tokens = _surface_path_tokens(endpoint)
     reasons: list[str] = []
     score = 0
     normalized_source_kind = str(source_kind or "").strip().lower()
@@ -406,7 +407,7 @@ def surface_frontier_priority(
     for token_group, weight, reason in _FRONTIER_TOKEN_WEIGHTS:
         if matched_tokens.intersection(token_group):
             continue
-        hit = sorted(token_group.intersection(segments))
+        hit = sorted(token_group.intersection(path_tokens))
         if not hit:
             continue
         matched_tokens.update(hit)

@@ -1,0 +1,111 @@
+{
+  "schema_version": "netsec.r163_postfix_counterfactual/1",
+  "source_run": "host_asset_url_798054e338c75cb22395_handoff_faa2a8a4170d3215",
+  "source": "frozen R163 state rebuilt with post-R163 code; no live rerun",
+  "findings": 16,
+  "accepted_verdicts": 18,
+  "accepted_verdict_without_finding": 0,
+  "finding_without_accepted_verdict": 0,
+  "finish_preflight": {
+    "passed": true,
+    "errors": 0,
+    "warnings": 0
+  },
+  "settlement": {
+    "debt_count": 46,
+    "blocking_debt_count": 43,
+    "deferrable_debt_count": 3,
+    "safe_to_finish": false
+  },
+  "mandatory_closure_surfaces": [
+    {
+      "endpoint": "http://127.0.0.1:9100/hackable/uploads",
+      "mechanism_class": "content_discovery",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/captcha",
+      "mechanism_class": "auth",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/exec",
+      "mechanism_class": "command_injection",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/upload",
+      "mechanism_class": "unrestricted_upload",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/setup.php",
+      "mechanism_class": "info_disclosure",
+      "preferred_auth_modes": [
+        "anonymous",
+        "none"
+      ]
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/view_source.php",
+      "mechanism_class": "path_traversal",
+      "preferred_auth_modes": [
+        "anonymous",
+        "none"
+      ]
+    }
+  ],
+  "high_value_proof_surfaces": [
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/captcha",
+      "mechanism_class": "auth",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/exec",
+      "mechanism_class": "command_injection",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/upload",
+      "mechanism_class": "unrestricted_upload",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/setup.php",
+      "mechanism_class": "info_disclosure",
+      "preferred_auth_modes": [
+        "anonymous",
+        "none"
+      ]
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/brute",
+      "mechanism_class": "auth",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "mechanism_class": "xss",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/javascript",
+      "mechanism_class": "xss",
+      "preferred_auth_modes": []
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/view_source.php",
+      "mechanism_class": "path_traversal",
+      "preferred_auth_modes": [
+        "anonymous",
+        "none"
+      ]
+    },
+    {
+      "endpoint": "http://127.0.0.1:9100/vulnerabilities/xss_s",
+      "mechanism_class": "xss",
+      "preferred_auth_modes": []
+    }
+  ]
+}

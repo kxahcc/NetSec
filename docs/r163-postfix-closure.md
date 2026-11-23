@@ -1,0 +1,72 @@
+# R163 后确定性收口（2026-11-23）
+
+本文件记录 R163 失败后的代码收口。它不是一次新的 live run，也不改写 R163 原始失败结果。
+
+## 已关闭的根机制
+
+### 1. Accepted verdict 在 finding dedupe 中消失
+
+`CanonicalDomainLedger.Finding` 新增 `merged_verdict_ids`。当多个 accepted verdict 因报告 prose
+retarget 到同一资源面而被合并成一个 canonical finding 时，所有 verdict id 都会保留在
+finding provenance 中，而不是只留下排序第一项。
+
+`summary()`、finish preflight 和 contract replay 统一按 `verdict_id + merged_verdict_ids`
+检查覆盖，避免 accepted verdict 在 URL 归一后被误判为“没有 finding”。
+
+### 2. Settlement 冻结被误当成漏洞否定证据
+
+`settlement_tool_policy`、`proof_budget_handoff_turn:*`、“tools frozen”等 tool-freeze
+原因不能再关闭 mechanism debt。冻结只表示本轮没有执行证明动作，不是 refuted 或
+not_applicable。settlement prompt 也明确禁止把工具冻结写成负向处置。
+
+### 3. 高价值 surface 没有获得 proof tail
+
+surface priority 现在对动态文件名做 path-token 归一。`setup.php`、`exec.php` 等不会再因为
+文件名带后缀而漏掉 `configuration_or_diagnostic_surface`、`command_or_process_boundary`
+等语义。
+
+proof boundary 的 mandatory/high-value 集合现在包括：
+
+- 配置/安装/诊断面，并显式给出 `anonymous/none` preferred auth modes；
+- stored/reflected/client-side XSS；
+- brute/auth、file/artifact 和 command/process 高价值边界。
+
+R163 frozen state 的 counterfactual frontier 已包含 setup、CSP、javascript、xss_s 和
+view_source；stored XSS 与 CSP 不再只以“settlement blocked surface review”存在。
+
+### 4. Report snapshot 的 blocking debt 读数不再来自旧预算字段
+
+`build_host_report_snapshot` 现在从同一 canonical ledger 和 completion policy 重新计算
+blocking/deferrable debt。旧 `budget.completion_blocking_debt_count=0` 不能再与真实的 43 条
+blocking debt 和 `completion_safe_to_finish=false` 相互矛盾。
+
+## R163 反事实验证
+
+使用 R163 原始 frozen state 和新代码重建 ledger，不调用模型、不发起 target 请求：
+
+- 16 canonical findings；
+- 18 accepted verdicts；
+- `accepted_verdict_without_finding = 0`；
+- `finding_without_accepted_verdict = 0`；
+- finish preflight `passed=true`、0 error、0 warning；
+- canonical debt `46`，其中 blocking `43`、deferrable `3`；
+- `completion_safe_to_finish=false`。
+
+这意味着 R163 原来的确定性 finish blocker 已关闭，但 R163 本身仍然不是一个成功 run：
+stored XSS、CSP 和 setup 的真实证明仍未完成，能力结果仍只有 16 findings。
+
+冻结结果见 `docs/r163-postfix-counterfactual.json`。
+
+## 回归
+
+- 全量 unit：`4576 passed, 4 skipped`。
+- Guard：`170 passed`。
+- Acceptance/backend：`265 passed`。
+- Host/coverage/canonical/context/report targeted suite：`655 passed`。
+- Ruff、compileall、`git diff --check`：通过。
+
+## 当前状态
+
+**NO-GO for live run until the next serial release gate.** 当前没有开启新的 run。下一次 live
+验收必须证明 proof tail 真正完成 stored XSS、CSP 和匿名 setup control，并恢复 R124 能力高水位；
+离线反事实通过不能替代 live capability。

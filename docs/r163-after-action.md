@@ -53,7 +53,7 @@ R163 中两条 orphan verdict 分别从 `/vulnerabilities/upload` 和
 `/hackable/uploads/mk9921.txt` 的 prose 归一到了同一 `/hackable/uploads` 资源面，随后被
 已有同 surface finding 的 dedupe 吞掉。
 
-## 修复方向（尚未实施）
+## 后续修复（已在 R163 后实施）
 
 - Finding 投影必须保留所有被合并 accepted verdict 的身份，例如 `merged_verdict_ids`，或建立
   显式的 canonical verdict alias 关系。
@@ -63,7 +63,8 @@ R163 中两条 orphan verdict 分别从 `/vulnerabilities/upload` 和
 - fail-first 合同测试必须覆盖：两个 accepted verdict 经 prose retarget 到同一 resource surface
   后，结果是一个 unique finding、零 orphan accepted verdict、零 duplicate finding。
 
-上述修复未在本次 run 前存在，因此 R163 不能视为修复完成或验收通过。
+R163 后已实现 merged verdict provenance、preflight/replay alias 校验和对应合同回归。固定
+R163 state 的重建结果见 `docs/r163-postfix-counterfactual.json`。R163 本身的原始 FAIL 不改写。
 
 ## 其它回归与缺口
 

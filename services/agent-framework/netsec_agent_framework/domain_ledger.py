@@ -267,6 +267,11 @@ class Finding(DomainLedgerModel):
     finding_id: str
     hypothesis_id: str = ""
     verdict_id: str = ""
+    # A canonical finding may intentionally collapse several accepted
+    # verdicts that were retargeted to the same proved resource surface.
+    # Preserve every accepted verdict id here so provenance is never lost
+    # during resource normalization or presentation-level dedupe.
+    merged_verdict_ids: tuple[str, ...] = Field(default_factory=tuple)
     claim_class: str = ""
     effect_kind: str = "custom"
     target: str = ""
@@ -402,19 +407,14 @@ class CanonicalDomainLedger(DomainLedgerModel):
                 or (not verdict.claim_kind and bool(verdict.report_fields))
             )
         ]
-        accepted_finding_surfaces = {
-            (
-                verdict.claim_class,
-                _coverage_target(verdict.target).casefold(),
-            )
-            for verdict in accepted_finding_verdicts
+        accepted_finding_verdict_ids = {
+            verdict.verdict_id for verdict in accepted_finding_verdicts
         }
-        finding_surfaces = {
-            (
-                finding.claim_class,
-                _coverage_target(finding.target).casefold(),
-            )
+        finding_verdict_ids = {
+            verdict_id
             for finding in self.findings
+            for verdict_id in (finding.verdict_id, *finding.merged_verdict_ids)
+            if verdict_id
         }
         return {
             "schema_version": self.schema_version,
@@ -434,10 +434,15 @@ class CanonicalDomainLedger(DomainLedgerModel):
             ),
             "accepted_finding_verdict_count": len(accepted_finding_verdicts),
             "accepted_verdict_without_finding_count": len(
-                accepted_finding_surfaces - finding_surfaces
+                accepted_finding_verdict_ids - finding_verdict_ids
             ),
-            "finding_without_accepted_verdict_count": len(
-                finding_surfaces - accepted_finding_surfaces
+            "finding_without_accepted_verdict_count": sum(
+                1
+                for finding in self.findings
+                if not (
+                    {finding.verdict_id, *finding.merged_verdict_ids}
+                    & accepted_finding_verdict_ids
+                )
             ),
             "coverage_debt_count": len(self.coverage_debt),
             "verdict_status_counts": dict(sorted(verdict_counts.items())),
@@ -861,6 +866,29 @@ def _input_surface_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
         method,
         _input_location(method, row.get("location")),
         row.get("name"),
+    )
+
+
+def _narrowing_is_settlement_blocked(record: Mapping[str, Any]) -> bool:
+    """Whether a narrowing only means tools were frozen, not that proof ran."""
+
+    text = " ".join(
+        (
+            *(_strings(record.get("basis"))),
+            str(record.get("reason") or ""),
+        )
+    ).casefold()
+    return any(
+        marker in text
+        for marker in (
+            "settlement_tool_policy",
+            "proof_budget_handoff_turn:",
+            "frozen in settlement",
+            "settlement forbids",
+            "settlement probe freeze",
+            "tools frozen",
+            "browser proof tools are closed",
+        )
     )
 
 
@@ -2076,23 +2104,42 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         # claim names it. Treat the empty parameter as an implicit identity for
         # the same class+target: prefer explicit parameterised findings, but
         # keep genuinely distinct explicit parameters as separate findings.
-        explicit: dict[str, dict[str, Any]] = {}
-        implicit: dict[str, Any] | None = None
+        explicit: dict[str, list[dict[str, Any]]] = {}
+        implicit: list[dict[str, Any]] = []
         for candidate in candidates:
             parameter = str(candidate["parameter"] or "")
             if parameter:
-                explicit.setdefault(parameter.casefold(), candidate)
-            elif implicit is None:
-                implicit = candidate
-        selected = list(explicit.values()) if explicit else ([implicit] if implicit else [])
-        for candidate in selected:
+                explicit.setdefault(parameter.casefold(), []).append(candidate)
+            else:
+                implicit.append(candidate)
+        selected_groups: list[list[dict[str, Any]]] = []
+        if explicit:
+            selected_groups = [explicit[key] for key in sorted(explicit)]
+            if implicit:
+                # A resource-level verdict without a parameter is the same
+                # proved surface as the explicit parameterised verdict. Keep
+                # it as alias provenance on the deterministic first group
+                # instead of silently dropping it during finding projection.
+                selected_groups[0].extend(implicit)
+        elif implicit:
+            selected_groups = [implicit]
+        for group in selected_groups:
+            candidate = group[0]
             verdict = candidate["verdict"]
             report_fields = candidate["report_fields"]
+            merged_verdict_ids = tuple(
+                dict.fromkeys(
+                    str(item["verdict"].verdict_id)
+                    for item in group
+                    if str(item["verdict"].verdict_id)
+                )
+            )
             findings.append(
                 Finding(
                     finding_id=_stable_id("finding", *candidate["finding_identity"]),
                     hypothesis_id=verdict.hypothesis_id,
                     verdict_id=verdict.verdict_id,
+                    merged_verdict_ids=merged_verdict_ids,
                     claim_class=verdict.claim_class,
                     effect_kind=verdict.effect_kind,
                     target=candidate["target"],
@@ -2600,6 +2647,8 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         if not _strings(record.get("basis")):
             continue
         for mechanism_class in narrowed:
+            if _narrowing_is_settlement_blocked(record):
+                continue
             if (
                 effect_kind_for_claim({"claim_class": mechanism_class})
                 == "client_execution"
@@ -2662,7 +2711,12 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             ):
                 resolved_mechanism_candidate_count += 1
                 continue
-            if mechanism_class in narrowed and reason and basis:
+            if (
+                mechanism_class in narrowed
+                and reason
+                and basis
+                and not _narrowing_is_settlement_blocked(record)
+            ):
                 resolved_mechanism_candidate_count += 1
                 continue
             group_key = (key[0].casefold(), key[1], mechanism_class)
@@ -2778,6 +2832,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             mechanism_class in narrowed
             and str(record.get("reason") or "").strip()
             and basis
+            and not _narrowing_is_settlement_blocked(record)
         ):
             resolved_mechanism_candidate_count += 1
             continue

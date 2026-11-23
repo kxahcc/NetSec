@@ -2789,7 +2789,7 @@ class HostTargetLoopRunner:
                         "client-execution or bounded-credential surfaces require "
                         "their registered proof lane before settlement"
                     ),
-                    "surfaces": high_value_proof_surfaces[:6],
+                    "surfaces": high_value_proof_surfaces[:12],
                     "turn_index": state.turn_index,
                 }
             )
@@ -12635,16 +12635,35 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
             row["endpoint"],
         )
     )
+
+    def _configuration_or_diagnostic_surface(row: Mapping[str, Any]) -> bool:
+        _priority, reasons = surface_frontier_priority(
+            str(row.get("endpoint") or ""),
+            method=str(row.get("method") or "GET"),
+        )
+        return any(
+            reason.startswith("configuration_or_diagnostic_surface")
+            for reason in reasons
+        )
+
     recommended = [
         row
         for row in debt_rows
         if not row["focus_saturated"] and not row["currently_proving"]
     ][:8]
-    mandatory_closure = [
+    mandatory_state = [
         row
         for row in debt_rows
         if row.get("requires_state_transaction") and not row["currently_proving"]
-    ][:4]
+    ]
+    mandatory_config = [
+        row
+        for row in debt_rows
+        if _configuration_or_diagnostic_surface(row)
+        and not row["currently_proving"]
+        and row not in mandatory_state
+    ]
+    mandatory_closure = (mandatory_state + mandatory_config)[:6]
     mandatory_closure = [
         {
             "endpoint": row["endpoint"],
@@ -12664,9 +12683,33 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
                 )
                 if row.get(key)
             },
+            **(
+                {"preferred_auth_modes": ["anonymous", "none"]}
+                if _configuration_or_diagnostic_surface(row)
+                else {}
+            ),
         }
         for row in mandatory_closure
     ]
+    def _high_value_proof_debt(row: Mapping[str, Any]) -> bool:
+        mechanism_class = str(row.get("mechanism_class") or "").strip().lower()
+        if mechanism_class in {"xss", "brute_force", "auth"}:
+            return True
+        priority, reasons = surface_frontier_priority(
+            str(row.get("endpoint") or ""),
+            method=str(row.get("method") or "GET"),
+        )
+        del priority  # ranking is not a completion decision; reasons are.
+        return _configuration_or_diagnostic_surface(row) or any(
+            reason.startswith(
+                (
+                    "file_or_artifact_boundary",
+                    "command_or_process_boundary",
+                )
+            )
+            for reason in reasons
+        )
+
     high_value_proof_surfaces = [
         {
             "endpoint": row["endpoint"],
@@ -12683,12 +12726,16 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
                 )
                 if row.get(key)
             },
+            **(
+                {"preferred_auth_modes": ["anonymous", "none"]}
+                if _configuration_or_diagnostic_surface(row)
+                else {}
+            ),
         }
         for row in debt_rows
-        if str(row.get("mechanism_class") or "").strip().lower()
-        in {"xss", "brute_force", "auth"}
+        if _high_value_proof_debt(row)
         and not row["currently_proving"]
-    ][:6]
+    ][:12]
     debt_count = (
         len(unreviewed)
         + len(unvisited)

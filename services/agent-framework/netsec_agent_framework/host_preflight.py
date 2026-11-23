@@ -170,7 +170,13 @@ def build_host_preflight_report(
             if verdict.status == "accepted"
         }
         finding_verdict_ids = {
-            finding.verdict_id for finding in ledger.findings if finding.verdict_id
+            verdict_id
+            for finding in ledger.findings
+            for verdict_id in (
+                finding.verdict_id,
+                *finding.merged_verdict_ids,
+            )
+            if verdict_id
         }
         for finding in ledger.findings:
             if not finding.evidence_refs:

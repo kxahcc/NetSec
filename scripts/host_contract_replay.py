@@ -799,9 +799,13 @@ def audit_events(payload: Any) -> dict[str, Any]:
         and str(row.get("target") or "").strip()
     }
     finding_verdict_ids = {
-        str(row.get("verdict_id") or "").strip()
+        str(verdict_id or "").strip()
         for row in findings
-        if str(row.get("verdict_id") or "").strip()
+        for verdict_id in (
+            row.get("verdict_id"),
+            *_values(row.get("merged_verdict_ids")),
+        )
+        if str(verdict_id or "").strip()
     }
     for row in accepted_finding_rows:
         claim_class = str(row.get("claim_class") or "").strip().lower()

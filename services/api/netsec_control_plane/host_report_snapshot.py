@@ -7,7 +7,10 @@ from typing import Any, Mapping
 from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_agent_framework.domain_ledger import CanonicalDomainLedger
-from netsec_agent_framework.host_target_loop import HostTargetLoopState
+from netsec_agent_framework.host_target_loop import (
+    HostTargetLoopState,
+    _completion_debt_partition,
+)
 
 
 HOST_REPORT_SNAPSHOT_SCHEMA_VERSION = "netsec.host_report_snapshot/1"
@@ -55,21 +58,22 @@ def build_host_report_snapshot(
         for key, value in summary.items()
         if isinstance(value, (int, float, bool))
     }
+    blocking_debts, deferrable_debts = _completion_debt_partition(
+        state,
+        ledger.coverage_debt,
+    )
     # Name the published finding count exactly once.  Other layers may keep
     # compatibility aliases, but they all resolve to this same collection.
     counts["confirmed_finding_count"] = len(ledger.findings)
-    counts["completion_blocking_debt_count"] = int(
-        budget.get("completion_blocking_debt_count") or 0
-    )
-    counts["completion_deferred_debt_count"] = int(
-        budget.get("completion_deferred_debt_count")
-        or budget.get("finished_deferred_debt_count")
-        or 0
-    )
+    counts["completion_blocking_debt_count"] = len(blocking_debts)
+    counts["completion_deferred_debt_count"] = len(deferrable_debts)
     counts["completion_safe_to_finish"] = bool(
-        budget.get("terminal_guard_completion_safe")
-        or budget.get("finish_decision_completion_safe")
-        or str(state.terminal_status or "") == "finished"
+        not blocking_debts
+        and (
+            budget.get("terminal_guard_completion_safe")
+            or budget.get("finish_decision_completion_safe")
+            or str(state.terminal_status or "") == "finished"
+        )
     )
     return HostReportSnapshot(
         engagement_id=ledger.engagement_id,

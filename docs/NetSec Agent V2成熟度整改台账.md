@@ -2364,11 +2364,35 @@ settlement reopen。Report Writer 最终完成，任务与租约均归零。
 同一 resource surface 后，`(claim_class, target_key)` dedupe 只保留一个 candidate，却没有
 保留其它 accepted verdict 的 alias provenance。R163 的两条 orphan verdict 因而分别从
 `/vulnerabilities/upload` 与 `/hackable/uploads/mk9921.txt` 归一至
-`/hackable/uploads` 后消失。该问题尚未修复；下一步必须增加 merged verdict provenance、
-finish preflight alias 校验和 fail-first replay，禁止用放宽 finish 条件掩盖。
+`/hackable/uploads` 后消失。该问题在当时尚未修复；后续代码修复和反事实证据见下一小节。
 
 冻结产物：`docs/r163-after-action.md`、`docs/r163-acceptance-scorecard.*`、
 `docs/r163-dvwa-oracle.json`、`docs/r163-capability-gate.json`、
 `docs/r163-maturity-gate.json`、`docs/r163-contract-replay.json`、
 `docs/r163-host-contract-trace.json.gz`、`docs/r163-behavior-trace.json.gz`。
 当前 **NO-GO for another live run**。
+
+### R163 后确定性收口（2026-11-23）
+
+R163 暴露的四类确定性回退已在代码层关闭：
+
+- accepted verdict 在资源 retarget 后由 finding dedupe 吞掉；Finding 现在保存
+  `merged_verdict_ids`，summary、finish preflight 和 replay 统一按 alias 集合校验。
+- settlement tool-freeze 被模型写成 narrowing，并错误关闭 mechanism debt；此类 narrowing
+  现在保留为 debt，settlement prompt 明确禁止把 frozen/blocked 当作 negative proof。
+- `setup.php` 等动态文件名没有进入 configuration/diagnostic surface priority；surface token
+  归一后，setup、stored XSS、CSP、javascript 和 view_source 可进入 high-value/mandatory
+  proof frontier，配置面显式携带 anonymous/none preferred auth modes。
+- report snapshot 使用旧 budget 字段，曾出现真实 blocking debt 43 但快照写 0；快照现在从
+  canonical ledger 和 completion policy 重新计算 blocking/deferrable 读数。
+
+R163 frozen state 反事实重建结果：16 findings、18 accepted verdicts、
+`accepted_verdict_without_finding=0`、finish preflight passed，canonical debt 46（blocking 43、
+deferrable 3），`completion_safe_to_finish=false`。这不是成功 run，也不改写 R163 原始 FAIL；
+它只证明原 finish blocker 已关闭，同时不再隐藏真实未证明工作。
+
+验证：全量 unit `4576 passed, 4 skipped`，guard `170 passed`，acceptance/backend `265 passed`，
+targeted Host/coverage/ledger/context/report `655 passed`，Ruff/compileall/diff-check 通过。
+冻结结果见 `docs/r163-postfix-counterfactual.json` 与 `docs/r163-postfix-closure.md`。
+当前仍为 **NO-GO for live run**，下一次 live 验收必须证明 stored XSS、CSP、匿名 setup control
+实际完成并恢复 R124 能力高水位。
