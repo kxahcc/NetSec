@@ -2345,3 +2345,30 @@ exact package、远端 Kali 和新的 live run 均未在本轮 post-R161 修复�
 项目见 `docs/r161-gap-closure.md`。当前仍为 **NO-GO**：blind SQLi differential、CSP browser
 execution、真实目录/setup 响应、上下文/缓存目标以及 exact package/Kali 都尚未在新的 live run
 中认证。
+
+## R163 clean acceptance run（2026-11-23）
+
+Engagement `eng_r163_dvwa_20261123`，build `8c8b4840802d`。唯一一次 R163 acceptance run 的
+Host 在第 122 回合以 `failed` 终止：
+`host_finish_preflight_failed: accepted_finding_without_finding`。这不是预算耗尽或 provider
+故障；finish preflight 正确阻止了 2 个没有 canonical report finding 的 accepted verdict。
+
+R163 有 16 unique confirmed findings、0 duplicate、9 classes、evidence binding 100%，
+endpoint coverage 69.57%，cache 87.32%，scorecard `0.63 / FAIL`。外部 oracle 为 core 5/6、
+extended 6/8；相对 R124/R145 的 capability high-watermark gate 失败，缺失 setup exposure、
+stored XSS、CSP bypass。Contract replay invariants 与 behavior-strict 均失败，包括 24 次
+contract failure、9 次 decision loop breaker、5 个 duplicate successful tool action 和两次
+settlement reopen。Report Writer 最终完成，任务与租约均归零。
+
+根因位于 canonical finding 投影：directory-listing prose 将多个 accepted verdict retarget 到
+同一 resource surface 后，`(claim_class, target_key)` dedupe 只保留一个 candidate，却没有
+保留其它 accepted verdict 的 alias provenance。R163 的两条 orphan verdict 因而分别从
+`/vulnerabilities/upload` 与 `/hackable/uploads/mk9921.txt` 归一至
+`/hackable/uploads` 后消失。该问题尚未修复；下一步必须增加 merged verdict provenance、
+finish preflight alias 校验和 fail-first replay，禁止用放宽 finish 条件掩盖。
+
+冻结产物：`docs/r163-after-action.md`、`docs/r163-acceptance-scorecard.*`、
+`docs/r163-dvwa-oracle.json`、`docs/r163-capability-gate.json`、
+`docs/r163-maturity-gate.json`、`docs/r163-contract-replay.json`、
+`docs/r163-host-contract-trace.json.gz`、`docs/r163-behavior-trace.json.gz`。
+当前 **NO-GO for another live run**。

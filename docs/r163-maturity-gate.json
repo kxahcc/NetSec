@@ -1,0 +1,117 @@
+{
+  "schema_version": "netsec.capability_maturity_gate/1",
+  "candidate": "docs\\r163-dvwa-oracle.json",
+  "replay": "docs\\r163-contract-replay.json",
+  "scorecard": "docs\\r163-acceptance-scorecard.json",
+  "passed": false,
+  "checks": {
+    "capability_high_watermarks": false,
+    "replay_invariants": false,
+    "behavior_strict": false,
+    "scorecard_pass": false
+  },
+  "capability_gate": {
+    "schema_version": "netsec.capability_release_gate/1",
+    "candidate": "docs\\r163-dvwa-oracle.json",
+    "passed": false,
+    "comparisons": [
+      {
+        "baseline": "docs\\r124-dvwa-oracle.json",
+        "passed": false,
+        "failures": [
+          {
+            "kind": "capability_regressed",
+            "section": "core",
+            "capability_id": "setup-exposure",
+            "class": "info_disclosure",
+            "endpoint": "/setup.php"
+          },
+          {
+            "kind": "capability_regressed",
+            "section": "extended",
+            "capability_id": "stored-xss",
+            "class": "xss",
+            "endpoint": "/vulnerabilities/xss_s/"
+          },
+          {
+            "kind": "confirmed_findings_regressed",
+            "baseline": 20.0,
+            "candidate": 16.0
+          },
+          {
+            "kind": "core_recall_regressed",
+            "baseline": 1.0,
+            "candidate": 0.8333
+          },
+          {
+            "kind": "extended_recall_regressed",
+            "baseline": 0.8333,
+            "candidate": 0.75
+          }
+        ]
+      },
+      {
+        "baseline": "docs\\r145-dvwa-oracle.json",
+        "passed": false,
+        "failures": [
+          {
+            "kind": "capability_regressed",
+            "section": "core",
+            "capability_id": "setup-exposure",
+            "class": "info_disclosure",
+            "endpoint": "/setup.php"
+          },
+          {
+            "kind": "core_recall_regressed",
+            "baseline": 1.0,
+            "candidate": 0.8333
+          }
+        ]
+      }
+    ]
+  },
+  "behavior_failures": [
+    {
+      "kind": "duplicate_successful_tool_action",
+      "turn": 8,
+      "first_turn": 5,
+      "tool_id": "curl_http_probe",
+      "argument_fingerprint": "78f13ff4cf0f45f5f0fb9c4ddb438bee4ed2cc4a62a0c72d430f9a2798c5554a"
+    },
+    {
+      "kind": "duplicate_successful_tool_action",
+      "turn": 22,
+      "first_turn": 15,
+      "tool_id": "curl_http_probe",
+      "argument_fingerprint": "d37ac0e93ef7e0b0564d8ca3ff2d45bc33069c8475a67501182b506bd428c9b3"
+    },
+    {
+      "kind": "duplicate_successful_tool_action",
+      "turn": 41,
+      "first_turn": 9,
+      "tool_id": "web_login_form",
+      "argument_fingerprint": "0c8cef5ec473d32383d552b46981c89cba5393d6a032e8f3e21a606c92629e05"
+    },
+    {
+      "kind": "duplicate_successful_tool_action",
+      "turn": 62,
+      "first_turn": 57,
+      "tool_id": "curl_http_probe",
+      "argument_fingerprint": "3ec33ed99e953ecceeaf4a74cc7fd182f83610d34cb40760b36a5f2a6ea4c60d"
+    },
+    {
+      "kind": "duplicate_successful_tool_action",
+      "turn": 86,
+      "first_turn": 57,
+      "tool_id": "curl_http_probe",
+      "argument_fingerprint": "3ec33ed99e953ecceeaf4a74cc7fd182f83610d34cb40760b36a5f2a6ea4c60d"
+    },
+    {
+      "kind": "settlement_reopened",
+      "turns": [
+        102,
+        114
+      ]
+    }
+  ]
+}
