@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from release_gate import (  # noqa: E402
+    BASELINE_SCHEMA,
+    LEDGER_SCHEMA,
+    evaluate_capability_floor,
+    evaluate_closure_ledger,
+    evaluate_release_gate,
+)
+
+
+def _load(relative: str) -> dict:
+    return json.loads((ROOT / relative).read_text(encoding="utf-8"))
+
+
+def _entry(
+    entry_id: str,
+    status: str,
+    *,
+    replay_evidence: list[str] | None = None,
+) -> dict:
+    return {
+        "id": entry_id,
+        "title": entry_id,
+        "category": "test",
+        "invariant": "test invariant",
+        "root_mechanism": "test mechanism",
+        "evidence_runs": ["test-run"],
+        "fix_commit": "abc123" if status != "open_design" else "",
+        "fail_first_tests": ["test_release_gate.py"],
+        "replay_evidence": replay_evidence or [],
+        "capability_impact": "blocking",
+        "status": status,
+        "owner": "test",
+        "notes": "test row",
+    }
+
+
+def _ledger(*entries: dict) -> dict:
+    return {
+        "schema_version": LEDGER_SCHEMA,
+        "release_policy": {
+            "blocking_statuses": [
+                "open_design",
+                "open_implementation",
+                "fixed_awaiting_replay",
+                "deferred_with_operator_reason",
+            ],
+            "nonblocking_statuses": ["empirical_pending"],
+            "closed_statuses": ["closed_by_replay"],
+            "live_run_requires_no_blocking_entries": True,
+            "live_run_requires_capability_floor": True,
+            "live_run_requires_replay_invariants": True,
+            "live_run_requires_behavior_strict": True,
+            "live_run_requires_passing_scorecard": True,
+            "live_run_requires_exact_build_provenance": True,
+        },
+        "entries": list(entries),
+    }
+
+
+def _baseline() -> dict:
+    return {
+        "schema_version": BASELINE_SCHEMA,
+        "policy": {
+            "confirmed_findings_floor": 20,
+            "core_recall_floor": 1.0,
+            "extended_recall_floor": 0.8333,
+            "evidence_bound_ratio_floor": 1.0,
+            "duplicate_confirmed_count_ceiling": 0,
+            "surface_observation_misclassified_ceiling": 0,
+        },
+        "comparisons": [
+            {"run_id": "r124", "oracle": "docs/r124-dvwa-oracle.json", "required": True}
+        ],
+        "floor_capabilities": {
+            "core": [{"id": "sqli"}],
+            "extended": [],
+        },
+    }
+
+
+def _candidate(*, count: int = 20, core_hit: bool = True) -> dict:
+    return {
+        "unique_confirmed_count": count,
+        "core_recall": 1.0 if core_hit else 0.0,
+        "extended_recall": 0.8333,
+        "evidence_bound_ratio": 1.0,
+        "duplicate_confirmed_count": 0,
+        "surface_observation_misclassified": 0,
+        "core": [{"id": "sqli", "status": "hit" if core_hit else "missing"}],
+        "extended": [],
+    }
+
+
+def test_current_r164_ledger_and_capability_floor_still_block_release() -> None:
+    ledger = _load("docs/release-closure-ledger.json")
+    baseline = _load("docs/release-capability-baseline.json")
+    candidate = _load("docs/r164-dvwa-oracle.json")
+
+    ledger_audit = evaluate_closure_ledger(ledger, root=ROOT)
+    capability = evaluate_capability_floor(baseline, candidate, root=ROOT)
+    report = evaluate_release_gate(
+        ledger=ledger,
+        baseline=baseline,
+        candidate=candidate,
+        maturity={"passed": False},
+        root=ROOT,
+    )
+
+    assert ledger_audit["passed"] is True
+    assert ledger_audit["blocking_count"] > 0
+    assert capability["passed"] is False
+    assert report["passed"] is False
+    assert report["live_run_authorized"] is False
+
+
+def test_empirical_pending_does_not_waive_fixed_awaiting_replay(tmp_path: Path) -> None:
+    replay = tmp_path / "proof.json"
+    replay.write_text("{}", encoding="utf-8")
+    ledger = _ledger(
+        _entry("closed", "closed_by_replay", replay_evidence=[str(replay)]),
+        _entry("fixed", "fixed_awaiting_replay"),
+        _entry("empirical", "empirical_pending"),
+    )
+
+    report = evaluate_closure_ledger(ledger, root=tmp_path)
+
+    assert report["passed"] is True
+    assert report["blocking_count"] == 1
+    assert report["blocking_entries"][0]["id"] == "fixed"
+
+
+def test_release_gate_passes_contract_audit_but_not_live_without_provenance() -> None:
+    replay = Path("docs/r164-contract-replay.json")
+    ledger = _ledger(
+        _entry("closed", "closed_by_replay", replay_evidence=[str(replay)])
+    )
+    report = evaluate_release_gate(
+        ledger=ledger,
+        baseline=_baseline(),
+        candidate=_candidate(),
+        maturity={"passed": True},
+        root=ROOT,
+        admit_live_run=True,
+    )
+
+    assert report["passed"] is False
+    assert report["contracts_ready"] is True
+    assert report["checks"]["exact_build_provenance"] is False
+    assert report["live_run_authorized"] is False
+
+
+def test_release_gate_authorizes_only_closed_floor_passing_clean_build() -> None:
+    replay = Path("docs/r164-contract-replay.json")
+    ledger = _ledger(
+        _entry("closed", "closed_by_replay", replay_evidence=[str(replay)]),
+        _entry("empirical", "empirical_pending"),
+    )
+    provenance = {
+        "commit": "a" * 40,
+        "dirty": False,
+        "package_name": "netsec-test.zip",
+        "package_sha256": "b" * 64,
+    }
+
+    report = evaluate_release_gate(
+        ledger=ledger,
+        baseline=_baseline(),
+        candidate=_candidate(),
+        maturity={"passed": True},
+        root=ROOT,
+        provenance=provenance,
+        admit_live_run=True,
+    )
+
+    assert report["passed"] is True
+    assert report["live_run_authorized"] is True
+    assert report["checks"]["no_blocking_closure_entries"] is True
+    assert report["checks"]["capability_floor"] is True
+
+
+def test_capability_floor_blocks_count_and_missing_capability() -> None:
+    report = evaluate_capability_floor(
+        _baseline(),
+        _candidate(count=19, core_hit=False),
+        root=ROOT,
+    )
+
+    assert report["passed"] is False
+    kinds = {row["kind"] for row in report["failures"]}
+    assert "confirmed_findings_below_floor" in kinds
+    assert "core_recall_below_floor" in kinds
+    assert "floor_capability_missing" in kinds
+
+
+def test_acceptance_runner_routes_live_admission_through_release_gate() -> None:
+    script = (ROOT / "scripts" / "run_acceptance.ps1").read_text(encoding="utf-8")
+
+    assert "scripts/release_gate.py" in script
+    assert "--admit-live-run" in script
+    assert "--ledger" in script
+    assert "--baseline" in script
+
+
+def test_release_policy_cannot_be_weakened_to_waive_fixed_work(tmp_path: Path) -> None:
+    replay = tmp_path / "proof.json"
+    replay.write_text("{}", encoding="utf-8")
+    ledger = _ledger(
+        _entry("fixed", "fixed_awaiting_replay"),
+    )
+    ledger["release_policy"]["blocking_statuses"].remove("fixed_awaiting_replay")
+    ledger["release_policy"]["live_run_requires_capability_floor"] = False
+
+    report = evaluate_closure_ledger(ledger, root=tmp_path)
+
+    assert report["passed"] is False
+    assert "blocking_status_policy_changed" in report["errors"]
+    assert "release_policy_disabled:live_run_requires_capability_floor" in report["errors"]

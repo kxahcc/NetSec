@@ -2,7 +2,11 @@ param(
     [string]$CandidateOracle = "",
     [string]$CandidateReplay = "",
     [string]$CandidateScorecard = "",
-    [string]$CandidateMaturityOutput = ""
+    [string]$CandidateMaturityOutput = "",
+    [string]$ClosureLedger = "",
+    [string]$CapabilityBaseline = "",
+    [string]$CandidateProvenance = "",
+    [switch]$AdmitLiveRun
 )
 
 $ErrorActionPreference = "Stop"
@@ -61,6 +65,32 @@ if ($CandidateOracle -and $CandidateReplay -and $CandidateScorecard) {
   }
   python @maturityArgs
   Assert-LastExitCode "capability maturity gate"
+}
+
+if ($ClosureLedger -or $CapabilityBaseline -or $AdmitLiveRun) {
+  if (-not $ClosureLedger -or -not $CapabilityBaseline) {
+    throw "ClosureLedger and CapabilityBaseline are required for release admission"
+  }
+  if (-not $CandidateOracle -or -not $CandidateReplay -or -not $CandidateScorecard) {
+    throw "CandidateOracle, CandidateReplay and CandidateScorecard are required for release admission"
+  }
+  Write-Host "== fail-closed release admission gate =="
+  $releaseArgs = @(
+    "scripts/release_gate.py",
+    "--ledger", $ClosureLedger,
+    "--baseline", $CapabilityBaseline,
+    "--candidate", $CandidateOracle,
+    "--replay", $CandidateReplay,
+    "--scorecard", $CandidateScorecard
+  )
+  if ($CandidateProvenance) {
+    $releaseArgs += @("--provenance", $CandidateProvenance)
+  }
+  if ($AdmitLiveRun) {
+    $releaseArgs += "--admit-live-run"
+  }
+  python @releaseArgs
+  Assert-LastExitCode "release admission gate"
 }
 
 Write-Host "== frontend typecheck/build =="

@@ -6,6 +6,14 @@
 这份清单只回答一个问题：是否已经具备启动下一次真实 clean run 的理论条件。
 “通过”表示设计、实现和离线合同门已收口，不表示真实能力指标已经达标。
 
+自 2026-11-24 起，live run 的最终准入以 `docs/release-closure-ledger.json`、
+`docs/release-capability-baseline.json` 和 `scripts/release_gate.py` 为准。任何
+`open_design`、`open_implementation`、`fixed_awaiting_replay` 或
+`deferred_with_operator_reason` 条目都会阻断 run；`empirical_pending` 仅表示必须由目标交互
+关闭的能力问题，不能豁免确定性缺陷。每次准入结果必须保存为同一构建的
+`release-gate` JSON，并与 candidate oracle、replay、scorecard 和 exact package provenance
+绑定。
+
 ## A. 单一状态真相与不变量
 
 - [x] Host turn、obligation、hypothesis、domain ledger、report 使用同一 canonical reducer。

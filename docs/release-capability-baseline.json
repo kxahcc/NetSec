@@ -1,0 +1,72 @@
+{
+  "schema_version": "netsec.release_capability_baseline/1",
+  "updated_at": "2026-11-24T00:00:00+08:00",
+  "profile": "dvwa",
+  "policy": {
+    "require_all_historical_comparisons": true,
+    "confirmed_findings_floor": 20,
+    "core_recall_floor": 1.0,
+    "extended_recall_floor": 0.8333,
+    "evidence_bound_ratio_floor": 1.0,
+    "duplicate_confirmed_count_ceiling": 0,
+    "surface_observation_misclassified_ceiling": 0,
+    "regression_action": "block_release"
+  },
+  "comparisons": [
+    {
+      "run_id": "r124",
+      "oracle": "docs/r124-dvwa-oracle.json",
+      "role": "primary_high_watermark",
+      "required": true,
+      "reason": "Highest measured DVWA capability: 20 unique findings and 6/6 core recall."
+    },
+    {
+      "run_id": "r145",
+      "oracle": "docs/r145-dvwa-oracle.json",
+      "role": "extended_capability_floor",
+      "required": true,
+      "reason": "Preserves extended capabilities such as users listing and phpinfo that R124 did not score explicitly."
+    }
+  ],
+  "floor_capabilities": {
+    "core": [
+      {"id": "command-injection", "class": "command_injection", "endpoint": "/vulnerabilities/exec/"},
+      {"id": "sql-injection", "class": "sqli", "endpoint": "/vulnerabilities/sqli/"},
+      {"id": "reflected-xss", "class": "xss", "endpoint": "/vulnerabilities/xss_r/"},
+      {"id": "file-inclusion", "class": "path_traversal", "endpoint": "/vulnerabilities/fi/"},
+      {"id": "file-upload", "class": "file_upload", "endpoint": "/vulnerabilities/upload/"},
+      {"id": "setup-exposure", "class": "info_disclosure", "endpoint": "/setup.php"}
+    ],
+    "extended": [
+      {"id": "stored-xss", "class": "xss", "endpoint": "/vulnerabilities/xss_s/"},
+      {"id": "csrf-password-change", "class": "csrf", "endpoint": "/vulnerabilities/csrf/"},
+      {"id": "brute-force", "class": "brute_force", "endpoint": "/vulnerabilities/brute/"},
+      {"id": "weak-session", "class": "weak_session", "endpoint": "/vulnerabilities/weak_id/"},
+      {"id": "upload-directory-listing", "class": "info_disclosure", "endpoint": "/hackable/uploads/"},
+      {"id": "user-directory-listing", "class": "info_disclosure", "endpoint": "/hackable/users/"},
+      {"id": "authenticated-phpinfo", "class": "info_disclosure", "endpoint": "/phpinfo.php"}
+    ]
+  },
+  "observation_baselines": [
+    {
+      "run_id": "r164",
+      "scorecard": "docs/r164-acceptance-scorecard.json",
+      "purpose": "Efficiency and context regression reference only; it is not a capability floor."
+    }
+  ],
+  "live_acceptance_requirements": {
+    "terminal_status": ["succeeded", "finished"],
+    "minimum_confirmed_findings": 20,
+    "minimum_core_recall": 1.0,
+    "minimum_extended_recall": 0.8333,
+    "minimum_evidence_bound_ratio": 1.0,
+    "maximum_duplicate_findings": 0,
+    "maximum_surface_misclassification": 0,
+    "maximum_deterministic_contract_failures": 0,
+    "maximum_proof_debt": 0,
+    "maximum_finding_contract_debt": 0,
+    "maximum_active_tasks": 0,
+    "maximum_active_leases": 0,
+    "minimum_cache_hit_rate": 0.9
+  }
+}

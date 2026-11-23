@@ -84,3 +84,29 @@
 - 模型仍可能选择不同的探索路径；自动 candidate 提升只能保证已有证据不丢失，
   不能保证模型一定发现所有 surface。
 - 在这些门和全量回归全部通过前，不得启动新的 clean run。
+
+## Release closure ledger 与统一准入（2026-11-24）
+
+新增两个跨 session 的机器可读基线：
+
+- `docs/release-closure-ledger.json`：15 条设计、实现、合同和能力缺口。只有
+  `closed_by_replay` 表示关闭；`open_design`、`open_implementation`、
+  `fixed_awaiting_replay` 和 `deferred_with_operator_reason` 都会阻断 live run。
+  `empirical_pending` 只保留目标交互才能证明的能力缺口，不能豁免确定性缺陷。
+- `docs/release-capability-baseline.json`：R124 的 20 unique findings、6/6 core recall、
+  R145 的扩展能力，以及 evidence binding、duplicate 和 surface misclassification 门槛。
+
+`scripts/release_gate.py` 同时检查：
+
+- closure ledger schema、字段、状态和证据文件；
+- 所有记录在册的历史高水位能力；
+- candidate 的 finding 数、core/extended recall、evidence、duplicate 和 surface 读数；
+- replay invariants、behavior-strict 和 acceptance scorecard；
+- `--admit-live-run` 模式下的 clean exact package provenance。
+
+`scripts/run_acceptance.ps1` 已接入该门；缺少 ledger、baseline、candidate 证据或 clean
+package 身份时直接非零退出。
+
+当前 R164 准入结果冻结在 `docs/r164-release-gate.json`：15 条 ledger 行 schema 有效，
+其中 11 条仍阻断；capability floor、maturity gate 和 provenance 均失败，
+`live_run_authorized=false`。这正是预期的 fail-closed 结果。

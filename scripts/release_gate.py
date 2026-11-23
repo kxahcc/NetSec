@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Fail-closed admission gate for a live acceptance run.
+
+This gate combines four independent questions:
+
+* every deterministic closure row is actually closed;
+* the candidate preserves the historical capability floor;
+* state/behavior replay and the acceptance scorecard pass;
+* a live-run request can name the exact clean build being admitted.
+
+Historical empirical debt is allowed to remain ``empirical_pending`` because a
+target run is the only valid way to resolve it. Open design, implementation or
+contract-replay work is never waived by an empirical-pending row.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from capability_maturity_gate import evaluate_maturity_gate
+
+
+SCHEMA_VERSION = "netsec.release_gate/1"
+LEDGER_SCHEMA = "netsec.release_closure_ledger/1"
+BASELINE_SCHEMA = "netsec.release_capability_baseline/1"
+ALLOWED_STATUSES = frozenset(
+    {
+        "open_design",
+        "open_implementation",
+        "fixed_awaiting_replay",
+        "closed_by_replay",
+        "empirical_pending",
+        "deferred_with_operator_reason",
+    }
+)
+DEFAULT_BLOCKING_STATUSES = frozenset(
+    {
+        "open_design",
+        "open_implementation",
+        "fixed_awaiting_replay",
+        "deferred_with_operator_reason",
+    }
+)
+REQUIRED_ENTRY_FIELDS = (
+    "id",
+    "title",
+    "category",
+    "invariant",
+    "root_mechanism",
+    "evidence_runs",
+    "fix_commit",
+    "fail_first_tests",
+    "replay_evidence",
+    "capability_impact",
+    "status",
+    "owner",
+    "notes",
+)
+
+
+def _load(path: Path) -> dict[str, Any]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return dict(payload) if isinstance(payload, Mapping) else {}
+
+
+def _rows(value: Any) -> list[dict[str, Any]]:
+    return [dict(row) for row in value or () if isinstance(row, Mapping)]
+
+
+def _items(value: Any) -> list[str]:
+    if isinstance(value, (str, bytes)):
+        value = (value,)
+    return [str(item) for item in value or () if str(item).strip()]
+
+
+def _relative_exists(path_text: str, *, root: Path) -> bool:
+    if not path_text:
+        return False
+    path = Path(path_text)
+    if not path.is_absolute():
+        path = root / path
+    return path.exists()
+
+
+def evaluate_closure_ledger(
+    ledger: Mapping[str, Any],
+    *,
+    root: Path,
+    blocking_statuses: Iterable[str] = DEFAULT_BLOCKING_STATUSES,
+) -> dict[str, Any]:
+    """Validate ledger shape and return every blocking closure row."""
+
+    errors: list[str] = []
+    if str(ledger.get("schema_version") or "") != LEDGER_SCHEMA:
+        errors.append("ledger_schema_mismatch")
+    policy = (
+        ledger.get("release_policy")
+        if isinstance(ledger.get("release_policy"), Mapping)
+        else {}
+    )
+    declared_blocking = set(_items(policy.get("blocking_statuses")))
+    if declared_blocking != set(DEFAULT_BLOCKING_STATUSES):
+        errors.append("blocking_status_policy_changed")
+    if set(_items(policy.get("nonblocking_statuses"))) != {"empirical_pending"}:
+        errors.append("nonblocking_status_policy_changed")
+    if set(_items(policy.get("closed_statuses"))) != {"closed_by_replay"}:
+        errors.append("closed_status_policy_changed")
+    for policy_field in (
+        "live_run_requires_no_blocking_entries",
+        "live_run_requires_capability_floor",
+        "live_run_requires_replay_invariants",
+        "live_run_requires_behavior_strict",
+        "live_run_requires_passing_scorecard",
+        "live_run_requires_exact_build_provenance",
+    ):
+        if policy.get(policy_field) is not True:
+            errors.append(f"release_policy_disabled:{policy_field}")
+    entries = _rows(ledger.get("entries"))
+    if not entries:
+        errors.append("ledger_entries_empty")
+    blocking = set(str(item) for item in blocking_statuses)
+    seen: set[str] = set()
+    blockers: list[dict[str, Any]] = []
+    invalid: list[dict[str, Any]] = []
+    for index, row in enumerate(entries):
+        missing = [field for field in REQUIRED_ENTRY_FIELDS if field not in row]
+        entry_id = str(row.get("id") or "").strip()
+        status = str(row.get("status") or "").strip()
+        row_errors: list[str] = []
+        if missing:
+            row_errors.append("missing_fields:" + ",".join(missing))
+        if not entry_id:
+            row_errors.append("missing_id")
+        elif entry_id in seen:
+            row_errors.append("duplicate_id")
+        seen.add(entry_id)
+        if status not in ALLOWED_STATUSES:
+            row_errors.append("invalid_status")
+        if status == "closed_by_replay":
+            if not str(row.get("fix_commit") or "").strip():
+                row_errors.append("closed_without_fix_commit")
+            if not _items(row.get("replay_evidence")):
+                row_errors.append("closed_without_replay_evidence")
+            for evidence in _items(row.get("replay_evidence")):
+                if not _relative_exists(evidence, root=root):
+                    row_errors.append(f"missing_replay_evidence:{evidence}")
+        if status == "fixed_awaiting_replay":
+            if not str(row.get("fix_commit") or "").strip():
+                row_errors.append("fixed_without_commit")
+            if not _items(row.get("fail_first_tests")):
+                row_errors.append("fixed_without_fail_first_test")
+        if status == "empirical_pending" and not _items(row.get("evidence_runs")):
+            row_errors.append("empirical_pending_without_target_evidence_reference")
+        if row_errors:
+            invalid.append({"index": index, "id": entry_id, "errors": row_errors})
+        if status in blocking:
+            blockers.append(
+                {
+                    "id": entry_id,
+                    "status": status,
+                    "category": str(row.get("category") or ""),
+                    "title": str(row.get("title") or ""),
+                    "owner": str(row.get("owner") or ""),
+                }
+            )
+    return {
+        "schema_version": "netsec.release_closure_audit/1",
+        "passed": not errors and not invalid,
+        "errors": errors,
+        "invalid_entries": invalid,
+        "entry_count": len(entries),
+        "status_counts": {
+            status: sum(1 for row in entries if str(row.get("status") or "") == status)
+            for status in sorted(ALLOWED_STATUSES)
+        },
+        "blocking_entries": blockers,
+        "blocking_count": len(blockers),
+    }
+
+
+def evaluate_capability_floor(
+    baseline: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+    *,
+    root: Path,
+) -> dict[str, Any]:
+    """Apply explicit count, recall and observation floors to one oracle."""
+
+    policy = baseline.get("policy") if isinstance(baseline.get("policy"), Mapping) else {}
+    failures: list[dict[str, Any]] = []
+    comparisons = _rows(baseline.get("comparisons"))
+    for row in comparisons:
+        if not bool(row.get("required", True)):
+            continue
+        oracle = str(row.get("oracle") or "")
+        if not _relative_exists(oracle, root=root):
+            failures.append({"kind": "baseline_missing", "path": oracle})
+
+    checks = (
+        ("unique_confirmed_count", "confirmed_findings_floor", "confirmed_findings_below_floor"),
+        ("core_recall", "core_recall_floor", "core_recall_below_floor"),
+        ("extended_recall", "extended_recall_floor", "extended_recall_below_floor"),
+        ("evidence_bound_ratio", "evidence_bound_ratio_floor", "evidence_binding_below_floor"),
+    )
+    for candidate_field, policy_field, failure_kind in checks:
+        floor = float(policy.get(policy_field) or 0)
+        actual = float(candidate.get(candidate_field) or 0)
+        if actual + 1e-9 < floor:
+            failures.append(
+                {"kind": failure_kind, "baseline": floor, "candidate": actual}
+            )
+
+    ceilings = (
+        (
+            "duplicate_confirmed_count",
+            "duplicate_confirmed_count_ceiling",
+            "duplicate_findings_above_ceiling",
+        ),
+        (
+            "surface_observation_misclassified",
+            "surface_observation_misclassified_ceiling",
+            "surface_misclassification_above_ceiling",
+        ),
+    )
+    for candidate_field, policy_field, failure_kind in ceilings:
+        ceiling = int(policy.get(policy_field) or 0)
+        actual = int(candidate.get(candidate_field) or 0)
+        if actual > ceiling:
+            failures.append(
+                {"kind": failure_kind, "baseline": ceiling, "candidate": actual}
+            )
+
+    floor_capabilities = baseline.get("floor_capabilities")
+    floor_capabilities = (
+        floor_capabilities if isinstance(floor_capabilities, Mapping) else {}
+    )
+    for section in ("core", "extended"):
+        candidate_rows = {
+            str(row.get("id") or ""): row for row in _rows(candidate.get(section))
+        }
+        for required in _rows(floor_capabilities.get(section)):
+            capability_id = str(required.get("id") or "")
+            actual = candidate_rows.get(capability_id)
+            if actual is None or str(actual.get("status") or "").lower() != "hit":
+                failures.append(
+                    {
+                        "kind": "floor_capability_missing",
+                        "section": section,
+                        "capability_id": capability_id,
+                    }
+                )
+    return {
+        "schema_version": "netsec.release_capability_floor/1",
+        "passed": not failures,
+        "failures": failures,
+    }
+
+
+def evaluate_provenance(provenance: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Require a clean exact package identity for live admission."""
+
+    if not isinstance(provenance, Mapping):
+        return {
+            "passed": False,
+            "failures": [{"kind": "provenance_missing"}],
+        }
+    failures: list[dict[str, Any]] = []
+    if not str(provenance.get("commit") or "").strip():
+        failures.append({"kind": "commit_missing"})
+    if provenance.get("dirty") is not False:
+        failures.append({"kind": "worktree_not_clean"})
+    for field in ("package_name", "package_sha256"):
+        if not str(provenance.get(field) or "").strip():
+            failures.append({"kind": f"{field}_missing"})
+    package_sha = str(provenance.get("package_sha256") or "").strip().lower()
+    if package_sha and (
+        len(package_sha) != 64
+        or any(character not in "0123456789abcdef" for character in package_sha)
+    ):
+        failures.append({"kind": "package_sha256_invalid"})
+    return {"passed": not failures, "failures": failures}
+
+
+def evaluate_release_gate(
+    *,
+    ledger: Mapping[str, Any],
+    baseline: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+    maturity: Mapping[str, Any],
+    root: Path = Path("."),
+    provenance: Mapping[str, Any] | None = None,
+    admit_live_run: bool = False,
+) -> dict[str, Any]:
+    """Return a fail-closed release decision from already loaded evidence."""
+
+    ledger_audit = evaluate_closure_ledger(ledger, root=root)
+    capability_floor = evaluate_capability_floor(
+        baseline,
+        candidate,
+        root=root,
+    )
+    provenance_audit = (
+        evaluate_provenance(provenance)
+        if admit_live_run
+        else {"passed": True, "failures": [], "not_required": True}
+    )
+    checks = {
+        "closure_ledger_valid": bool(ledger_audit.get("passed")),
+        "no_blocking_closure_entries": int(ledger_audit.get("blocking_count") or 0)
+        == 0,
+        "capability_floor": bool(capability_floor.get("passed")),
+        "maturity_gate": bool(maturity.get("passed")),
+        "exact_build_provenance": bool(provenance_audit.get("passed")),
+    }
+    passed = all(checks.values())
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "mode": "live_admission" if admit_live_run else "contract_audit",
+        "passed": passed,
+        "contracts_ready": all(
+            value
+            for key, value in checks.items()
+            if key != "exact_build_provenance"
+        ),
+        "live_run_authorized": bool(passed and admit_live_run),
+        "checks": checks,
+        "closure_ledger": ledger_audit,
+        "capability_floor": capability_floor,
+        "maturity_gate": dict(maturity),
+        "provenance": provenance_audit,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ledger", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path, required=True)
+    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--replay", type=Path, required=True)
+    parser.add_argument("--scorecard", type=Path, required=True)
+    parser.add_argument("--provenance", type=Path)
+    parser.add_argument("--admit-live-run", action="store_true")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args(argv)
+
+    ledger = _load(args.ledger)
+    baseline = _load(args.baseline)
+    if str(baseline.get("schema_version") or "") != BASELINE_SCHEMA:
+        raise SystemExit("baseline_schema_mismatch")
+    comparison_paths = tuple(
+        Path(str(row.get("oracle") or ""))
+        for row in _rows(baseline.get("comparisons"))
+        if bool(row.get("required", True)) and str(row.get("oracle") or "")
+    )
+    maturity = evaluate_maturity_gate(
+        args.candidate,
+        args.replay,
+        args.scorecard,
+        baselines=comparison_paths,
+    )
+    provenance = _load(args.provenance) if args.provenance else None
+    report = evaluate_release_gate(
+        ledger=ledger,
+        baseline=baseline,
+        candidate=_load(args.candidate),
+        maturity=maturity,
+        root=Path.cwd(),
+        provenance=provenance,
+        admit_live_run=args.admit_live_run,
+    )
+    rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding="utf-8")
+    print(rendered, end="")
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
