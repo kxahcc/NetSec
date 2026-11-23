@@ -17626,6 +17626,38 @@ def validate_agent_decision_turn(
             )
             for result in state.recent_results
         )
+        if (
+            matching_prior_results
+            and state_changed_since_prior_read
+            and not refresh_requested
+        ):
+            refreshable_tools = {
+                "curl_http_probe",
+                "browser_verify",
+                "sqlmap_safe_probe",
+            }
+            for call in raw_calls:
+                if not isinstance(call, Mapping):
+                    continue
+                tool_id = str(call.get("tool_id") or call.get("name") or "")
+                if tool_id not in refreshable_tools:
+                    continue
+                arguments = (
+                    call.get("arguments")
+                    or call.get("parameters")
+                    or call.get("input")
+                    or {}
+                )
+                if not isinstance(arguments, dict):
+                    continue
+                action_key = _tool_action_identity_key(tool_id, arguments)
+                if action_key not in successful_prior_keys:
+                    continue
+                call["arguments"] = {
+                    **arguments,
+                    "fresh_observation": True,
+                    "reuse_policy": "refresh",
+                }
         stale_successful_replay = bool(
             matching_prior_results
             and not refresh_requested

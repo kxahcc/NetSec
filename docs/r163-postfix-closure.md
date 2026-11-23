@@ -61,6 +61,10 @@ settlement 的 bounded re-entry 现在必须显式携带
 `fresh_observation=true` 或 `reuse_policy=refresh` 的重复成功读取才不按
 `duplicate_successful_tool_action` 统计；普通重复仍失败。
 
+当同路径读取确实重复、但中间存在相关的成功 target mutation 时，Host runtime 会自动把该读取标注为
+`fresh_observation=true`、`reuse_policy=refresh`。无关 mutation 仍不能授权刷新；这不是放宽
+duplicate 检测，而是把合法的状态后回读与盲目重复区分开。
+
 ## R163 反事实验证
 
 使用 R163 原始 frozen state 和新代码重建 ledger，不调用模型、不发起 target 请求：
