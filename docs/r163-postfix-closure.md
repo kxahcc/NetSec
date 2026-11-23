@@ -50,6 +50,17 @@ contract failure 中有 15 次属于这个模式。
 同一 surface 的新 obligation alias 也会进入 `claim_lane_cooldown_enforced`，不执行、不提交且不
 增加 contract failure。
 
+### 6. Proof-tail 重开与重复读取的行为审计
+
+settlement 的 bounded re-entry 现在必须显式携带
+`proof_tail_reentry_authorized=true` 和 `settlement_reentry_reason`。历史 trace 没有这两个字段，
+因此 R135/R163 的 settlement_reopened 失败基线保持不变，不会被新实现追溯洗白；只有新运行时
+明确授权的 bounded proof/judge tail 才会在 behavior audit 中区分为 bounded reentry。
+
+行为 trace 的 tool result 现在保留 `observation_control`。只有显式
+`fresh_observation=true` 或 `reuse_policy=refresh` 的重复成功读取才不按
+`duplicate_successful_tool_action` 统计；普通重复仍失败。
+
 ## R163 反事实验证
 
 使用 R163 原始 frozen state 和新代码重建 ledger，不调用模型、不发起 target 请求：
@@ -73,6 +84,7 @@ stored XSS、CSP 和 setup 的真实证明仍未完成，能力结果仍只有 1
 - Guard：`170 passed`。
 - Acceptance/backend：`265 passed`。
 - Host/coverage/canonical/context/report targeted suite：`568 passed`。
+- Host target 专项：`451 passed`；contract/behavior replay：`26 passed`。
 - Ruff、compileall、`git diff --check`：通过。
 
 ## 当前状态

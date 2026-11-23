@@ -1934,6 +1934,8 @@ class HostTargetLoopRunner:
         state.budget["proof_tail_used"] = True
         state.budget["proof_tail_turns"] = tail_turns
         state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
+        state.budget["proof_tail_reentry_authorized"] = True
+        state.budget["settlement_reentry_reason"] = "judge_evidence_tail"
         state.budget["effective_turn_limit"] = state.turn_index + tail_turns
         state.budget["settlement_mode"] = False
         state.budget["proof_budget_handoff_done"] = False
@@ -4380,6 +4382,8 @@ def reopen_host_settlement_after_budget_raise(
     ):
         state.budget.pop(key, None)
     state.budget["settlement_reopened_reason"] = reopen_reason
+    state.budget["proof_tail_reentry_authorized"] = True
+    state.budget["settlement_reentry_reason"] = reopen_reason
     state.loop_condition = ""
     state.pending_tool_calls = []
     state.phase_label = previous_phase

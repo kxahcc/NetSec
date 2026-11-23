@@ -87,6 +87,13 @@ def _compact_budget(value: Any) -> dict[str, Any]:
             "proof_tail_used",
             "proof_tail_segments",
             "proof_tail_turns",
+            "proof_tail_end_turn",
+            "proof_tail_reason",
+            "settlement_reentry_reason",
+            "proof_tail_reentry_authorized",
+            "judge_evidence_tail_segments",
+            "judge_evidence_tail_end_turn",
+            "claim_lane_cooldown_until_turn",
             "settlement_mode",
             "coverage_disposition",
             "exhausted_reason",
@@ -298,6 +305,7 @@ def _compact_tool_result(row: Mapping[str, Any]) -> dict[str, Any]:
             1_200,
         ),
         "argument_fingerprint": str(row.get("argument_fingerprint") or ""),
+        "observation_control": dict(_mapping(row.get("observation_control"))),
         "evidence_refs": [
             str(item) for item in _values(row.get("evidence_refs"))[:8]
         ],
@@ -460,6 +468,9 @@ def audit_behavior_trace(payload: Any) -> dict[str, Any]:
     tool_batches = 0
     seen_successful_actions: dict[tuple[str, str], int] = {}
     settlement_starts: list[int] = []
+    unbounded_settlement_reopens: list[int] = []
+    bounded_settlement_reopens: list[int] = []
+    proof_tail_between_settlements = False
     previous_settlement = False
     report_completions: list[int] = []
     plumbing_between_reports: list[str] = []
@@ -471,8 +482,21 @@ def audit_behavior_trace(payload: Any) -> dict[str, Any]:
         raw_settlement_mode = _mapping(state.get("budget")).get("settlement_mode")
         if raw_settlement_mode is not None:
             settlement_mode = bool(raw_settlement_mode)
+            budget = _mapping(state.get("budget"))
+            if (
+                not settlement_mode
+                and bool(budget.get("proof_tail_reentry_authorized"))
+                and str(budget.get("settlement_reentry_reason") or "").strip()
+            ):
+                proof_tail_between_settlements = True
             if settlement_mode and not previous_settlement:
+                if settlement_starts:
+                    if proof_tail_between_settlements:
+                        bounded_settlement_reopens.append(turn)
+                    else:
+                        unbounded_settlement_reopens.append(turn)
                 settlement_starts.append(turn)
+                proof_tail_between_settlements = False
             previous_settlement = settlement_mode
 
         if event_type == "host.tool_batch.completed":
@@ -501,7 +525,19 @@ def audit_behavior_trace(payload: Any) -> dict[str, Any]:
                     )
                 tool_id = str(result.get("tool_id") or "")
                 fingerprint = str(result.get("argument_fingerprint") or "")
-                if tool_id and fingerprint and status in {"success", "completed"}:
+                observation_control = _mapping(result.get("observation_control"))
+                intentional_refresh = bool(
+                    observation_control.get("fresh_observation")
+                    or str(observation_control.get("reuse_policy") or "").lower()
+                    == "refresh"
+                    or result.get("intentional_refresh")
+                )
+                if (
+                    tool_id
+                    and fingerprint
+                    and status in {"success", "completed"}
+                    and not intentional_refresh
+                ):
                     identity = (tool_id, fingerprint)
                     if identity in seen_successful_actions:
                         failures.append(
@@ -521,7 +557,7 @@ def audit_behavior_trace(payload: Any) -> dict[str, Any]:
         elif report_completions and event_type.startswith("agent_framework."):
             plumbing_between_reports.append(event_type)
 
-    if len(settlement_starts) > 1:
+    if unbounded_settlement_reopens:
         failures.append(
             {
                 "kind": "settlement_reopened",
@@ -540,6 +576,8 @@ def audit_behavior_trace(payload: Any) -> dict[str, Any]:
         "events": len(events),
         "tool_batches": tool_batches,
         "settlement_window_count": len(settlement_starts),
+        "bounded_settlement_reopen_turns": bounded_settlement_reopens,
+        "unbounded_settlement_reopen_turns": unbounded_settlement_reopens,
         "report_writer_completion_count": len(report_completions),
         "failures": failures,
         "passed": not failures,
