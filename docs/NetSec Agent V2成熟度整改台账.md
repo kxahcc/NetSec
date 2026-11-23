@@ -2311,7 +2311,8 @@ classes、evidence binding 100%，但持久化报告只发布了 4 条 Web 候�
 
 R161 frozen trace 的离线反事实重放现可把 18 条 canonical rows 全部投影为 confirmed，得到
 18 unique / 0 duplicate、core 5/6、extended 6/8、evidence binding 100%。原始 R161 oracle
-仍保持 0，不改写失败基线。R161 本身仍缺 setup exposure、CSP 和 user-directory，且存在 22
+仍保持 0，不改写失败基线；反事实结果单独冻结在 `docs/r161-counterfactual-oracle.json`。
+R161 本身仍缺 setup exposure、CSP 和 user-directory，且存在 22
 次 state workflow 中 15 次失败、21 次 contract failure、8 个 duplicate successful action、
 39 条 debt、endpoint coverage 66.1% 等行为缺口。
 

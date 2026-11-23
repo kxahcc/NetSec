@@ -61,7 +61,7 @@ Fix:
   so future reports do not depend on finding the last verify event.
 
 Offline counterfactual replay of the frozen R161 ledger through the fixed
-projection yields:
+projection is frozen in `docs/r161-counterfactual-oracle.json` and yields:
 
 - 18 canonical rows -> 18 report-confirmed rows;
 - 18 unique findings, 0 duplicates;
