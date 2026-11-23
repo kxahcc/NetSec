@@ -2396,9 +2396,12 @@ R163 暴露的四类确定性回退已在代码层关闭：
 - settlement 中完全空白的 `record_state` 不再消耗 contract repair，而是确定性路由到
   `finish`；带非法新事实的 record_state 仍 fail closed。empty claim 保持一次 bounded repair，
   不绕过既有 guard。
+- 关联 claim class 的唯一映射移入 contracts，并由 canonical ledger 复用；accepted 的关联
+  proof lane 可关闭同 target/method 的 synthetic debt。R163 反事实 debt 从 `46/43` 降至
+  `43/40`（total/blocking），但 XSS 等参数级 sink 不会因此被误关闭。
 
 R163 frozen state 反事实重建结果：16 findings、18 accepted verdicts、
-`accepted_verdict_without_finding=0`、finish preflight passed，canonical debt 46（blocking 43、
+`accepted_verdict_without_finding=0`、finish preflight passed，canonical debt 43（blocking 40、
 deferrable 3），`completion_safe_to_finish=false`。这不是成功 run，也不改写 R163 原始 FAIL；
 它只证明原 finish blocker 已关闭，同时不再隐藏真实未证明工作。
 

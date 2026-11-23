@@ -12,8 +12,8 @@
     "warnings": 0
   },
   "settlement": {
-    "debt_count": 46,
-    "blocking_debt_count": 43,
+    "debt_count": 43,
+    "blocking_debt_count": 40,
     "deferrable_debt_count": 3,
     "safe_to_finish": false
   },

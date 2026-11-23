@@ -22,7 +22,10 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from netsec_v2_contracts.class_names import canonical_class_name
+from netsec_v2_contracts.class_names import (
+    canonical_class_name,
+    claim_classes_are_related,
+)
 from netsec_v2_contracts.input_semantics import context_only_input_reason
 from netsec_v2_contracts.surface_identity import (
     is_placeholder_surface_endpoint,
@@ -2600,6 +2603,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         )
 
     accepted_surface_evidence: dict[tuple[str, str, str], set[str]] = {}
+    accepted_method_evidence: dict[tuple[str, str], list[tuple[str, set[str]]]] = {}
     # An explicit parameter finding proves the mechanism for that unit.  A
     # generic module finding (for example stored XSS on /xss_s) can also close
     # sibling units of the same target/class when the evidence aliases overlap;
@@ -2626,6 +2630,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             ),
             set(),
         ).update(verdict.evidence_refs)
+        accepted_method_evidence.setdefault(
+            (target, str(verdict.method or "GET").strip().upper()),
+            [],
+        ).append((verdict.claim_class, set(verdict.evidence_refs)))
         if not str(verdict.parameter or "").strip():
             broad_surface_evidence.setdefault(
                 (target, verdict.claim_class),
@@ -2709,6 +2717,35 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     )
                 )
             ):
+                resolved_mechanism_candidate_count += 1
+                continue
+            related_accepted_refs = set().union(
+                *(
+                    refs
+                    for accepted_class, refs in accepted_method_evidence.get(
+                        (key[0].casefold(), key[1]),
+                        (),
+                    )
+                    if refs
+                    and mechanism_class
+                    in {
+                        "auth",
+                        "brute_force",
+                        "default_credentials",
+                        "weak_session",
+                        "file_upload",
+                        "state_change",
+                    }
+                    and (
+                        claim_classes_are_related(mechanism_class, accepted_class)
+                        or (
+                            mechanism_class == "state_change"
+                            and accepted_class == "file_upload"
+                        )
+                    )
+                )
+            )
+            if related_accepted_refs:
                 resolved_mechanism_candidate_count += 1
                 continue
             if (
@@ -2803,6 +2840,35 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 )
             )
         ):
+            resolved_mechanism_candidate_count += 1
+            continue
+        related_accepted_refs = set().union(
+            *(
+                refs
+                for accepted_class, refs in accepted_method_evidence.get(
+                    (key[0].casefold(), key[1]),
+                    (),
+                )
+                if refs
+                and mechanism_class
+                in {
+                    "auth",
+                    "brute_force",
+                    "default_credentials",
+                    "weak_session",
+                    "file_upload",
+                    "state_change",
+                }
+                and (
+                    claim_classes_are_related(mechanism_class, accepted_class)
+                    or (
+                        mechanism_class == "state_change"
+                        and accepted_class == "file_upload"
+                    )
+                )
+            )
+        )
+        if related_accepted_refs:
             resolved_mechanism_candidate_count += 1
             continue
         resource_review = resource_applicability_by_surface.get(

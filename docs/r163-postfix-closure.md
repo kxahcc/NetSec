@@ -79,6 +79,13 @@ settlement 中 `record_state` 没有任何 typed records、target updates 或 cl
 现在确定性地提升为 `finish`；带非法新事实的非空 `record_state` 仍会 fail closed。empty claim
 继续保留一次 bounded contract repair，这是现有 guard 的明确要求，不改为静默成功。
 
+### 9. 关联 proof-lane debt 的重复计数
+
+关联 claim class 的唯一映射已移到 contracts，并由 canonical ledger 复用。accepted 的关联
+proof lane（例如 brute/auth、file upload/state change）可以关闭同 target/method 上没有新增
+证据要求的 synthetic mechanism debt；参数级 sink（尤其 XSS）仍必须各自有 target-bound 证据。
+R163 反事实 debt 从 `46/43` 降至 `43/40`（total/blocking）。
+
 ## R163 反事实验证
 
 使用 R163 原始 frozen state 和新代码重建 ledger，不调用模型、不发起 target 请求：
@@ -88,7 +95,7 @@ settlement 中 `record_state` 没有任何 typed records、target updates 或 cl
 - `accepted_verdict_without_finding = 0`；
 - `finding_without_accepted_verdict = 0`；
 - finish preflight `passed=true`、0 error、0 warning；
-- canonical debt `46`，其中 blocking `43`、deferrable `3`；
+- canonical debt `43`，其中 blocking `40`、deferrable `3`；
 - `completion_safe_to_finish=false`。
 
 这意味着 R163 原来的确定性 finish blocker 已关闭，但 R163 本身仍然不是一个成功 run：

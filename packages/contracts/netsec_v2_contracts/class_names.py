@@ -88,3 +88,26 @@ CLASS_ALIASES: dict[str, str] = {
 def canonical_class_name(value: Any) -> str:
     key = normalize_class_token(value)
     return CLASS_ALIASES.get(key, key)
+
+
+RELATED_CLAIM_CLASS_GROUPS = (
+    frozenset({"auth", "brute_force", "default_credentials", "weak_session"}),
+    frozenset({"file_upload", "upload"}),
+    frozenset({"path_traversal", "file_read"}),
+    frozenset({"command_injection", "rce"}),
+)
+
+
+def claim_classes_are_related(left: Any, right: Any) -> bool:
+    """Whether two canonical classes can name one proof surface at different depth."""
+
+    first = canonical_class_name(left)
+    second = canonical_class_name(right)
+    if not first or not second:
+        return False
+    if first == second:
+        return True
+    return any(
+        first in group and second in group
+        for group in RELATED_CLAIM_CLASS_GROUPS
+    )

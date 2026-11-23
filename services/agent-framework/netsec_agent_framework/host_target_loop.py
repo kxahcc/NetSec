@@ -19,7 +19,10 @@ from urllib.parse import parse_qs, parse_qsl, unquote, urljoin, urlparse, urluns
 
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
-from netsec_v2_contracts.class_names import canonical_class_name
+from netsec_v2_contracts.class_names import (
+    canonical_class_name,
+    claim_classes_are_related,
+)
 from netsec_v2_contracts.surface_identity import (
     is_placeholder_surface_endpoint,
     non_surface_endpoint_reason,
@@ -8359,14 +8362,6 @@ def _canonical_claim_kind(value: Any, *, default: str = "finding") -> str:
     return kind
 
 
-_RELATED_CLAIM_CLASS_GROUPS = (
-    frozenset({"auth", "brute_force", "default_credentials", "weak_session"}),
-    frozenset({"file_upload", "upload"}),
-    frozenset({"path_traversal", "file_read"}),
-    frozenset({"command_injection", "rce"}),
-)
-
-
 def _claim_classes_are_related(left: str, right: str) -> bool:
     """Whether two class labels can name one proof surface at different depth.
 
@@ -8377,13 +8372,7 @@ def _claim_classes_are_related(left: str, right: str) -> bool:
     remain a hard semantic mismatch.
     """
 
-    first = canonical_class_name(left)
-    second = canonical_class_name(right)
-    if not first or not second:
-        return False
-    if first == second:
-        return True
-    return any(first in group and second in group for group in _RELATED_CLAIM_CLASS_GROUPS)
+    return claim_classes_are_related(left, right)
 
 
 def _hypothesis_claims_are_rephrasing(
