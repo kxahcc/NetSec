@@ -914,6 +914,18 @@ _RESOURCE_LEVEL_FINDING_CLASSES = frozenset(
         "weak_session",
     }
 )
+_PROOF_RELATION_CLASSES = frozenset(
+    {
+        "auth",
+        "brute_force",
+        "default_credentials",
+        "weak_session",
+        "file_upload",
+        "state_change",
+        "info_disclosure",
+        "content_discovery",
+    }
+)
 _RESOURCE_LEVEL_PARAMETER_ALIASES = frozenset(
     {"path", "file", "url", "endpoint", "route", "resource"}
 )
@@ -2339,11 +2351,30 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     known_evidence_aliases = _evidence_aliases(
         tuple(getattr(state, "evidence_refs", ()) or ())
     )
+    observed_methods_by_endpoint: dict[str, set[str]] = {}
+    for raw in getattr(state, "input_points", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        endpoint = _coverage_target(raw.get("endpoint")).casefold()
+        method = str(raw.get("method") or "GET").strip().upper()
+        if endpoint and method:
+            observed_methods_by_endpoint.setdefault(endpoint, set()).add(method)
+
     for raw in getattr(state, "applicability_records", ()) or ():
         if not isinstance(raw, Mapping):
             continue
         key = _input_surface_key(raw)
         if not all(key):
+            continue
+        observed_methods = observed_methods_by_endpoint.get(key[0].casefold())
+        if (
+            observed_methods
+            and key[1] in {"POST", "PUT", "PATCH", "DELETE"}
+            and key[1] not in observed_methods
+        ):
+            # A model-applicability row for a state-changing transport that was
+            # never observed on this endpoint is a stale hypothesis, not a
+            # proof obligation. GET/resource-level observations remain intact.
             continue
         applicability_by_key[key] = raw
         classes = _strings(raw.get("classes") or raw.get("class"))
@@ -2461,6 +2492,18 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             update={"review_status": review_status}
         )
 
+    accepted_proof_classes_by_method: dict[tuple[str, str], set[str]] = {}
+    for verdict in canonical_verdicts.values():
+        if verdict.status != "accepted":
+            continue
+        claim_class = canonical_class_name(verdict.claim_class)
+        target = _coverage_target(verdict.target).casefold()
+        method = str(verdict.method or "GET").strip().upper()
+        if claim_class in _PROOF_RELATION_CLASSES and target and method:
+            accepted_proof_classes_by_method.setdefault((target, method), set()).add(
+                claim_class
+            )
+
     for raw in getattr(state, "input_points", ()) or ():
         if not isinstance(raw, Mapping):
             continue
@@ -2477,6 +2520,23 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             continue
         key = _input_surface_key(normalized)
         if not all(key) or key in reviewed_input_keys:
+            continue
+        accepted_classes = accepted_proof_classes_by_method.get(
+            (key[0].casefold(), key[1]),
+            set(),
+        )
+        hinted_classes = {
+            canonical_class_name(row.get("class"))
+            for row in infer_mechanism_requirements((normalized,))
+            if canonical_class_name(row.get("class"))
+        }
+        if accepted_classes and any(
+            hint in _PROOF_RELATION_CLASSES
+            and claim_classes_are_related(hint, accepted_class)
+            for hint in hinted_classes
+            for accepted_class in accepted_classes
+        ):
+            reviewed_input_keys.add(key)
             continue
         if (key[0].casefold(), key[1]) in terminal_surface_review_keys:
             reviewed_input_keys.add(key)
@@ -2727,15 +2787,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                         (),
                     )
                     if refs
-                    and mechanism_class
-                    in {
-                        "auth",
-                        "brute_force",
-                        "default_credentials",
-                        "weak_session",
-                        "file_upload",
-                        "state_change",
-                    }
+                    and mechanism_class in _PROOF_RELATION_CLASSES
                     and (
                         claim_classes_are_related(mechanism_class, accepted_class)
                         or (
@@ -2850,15 +2902,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     (),
                 )
                 if refs
-                and mechanism_class
-                in {
-                    "auth",
-                    "brute_force",
-                    "default_credentials",
-                    "weak_session",
-                    "file_upload",
-                    "state_change",
-                }
+                and mechanism_class in _PROOF_RELATION_CLASSES
                 and (
                     claim_classes_are_related(mechanism_class, accepted_class)
                     or (

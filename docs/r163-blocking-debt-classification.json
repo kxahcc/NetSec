@@ -1,0 +1,247 @@
+{
+  "schema_version": "netsec.r163_blocking_debt_classification/1",
+  "source_run": "host_asset_url_798054e338c75cb22395_handoff_faa2a8a4170d3215",
+  "total_debt": 37,
+  "blocking_debt": 34,
+  "deferrable_debt": 3,
+  "items": [
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/view_source.php",
+      "mechanism_class": "path_traversal",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/javascript",
+      "mechanism_class": "xss",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "mechanism_class": "",
+      "reason": "Stored/reflected script execution needs browser-triggered proof that is unavailable in settlement.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/login.php",
+      "mechanism_class": "auth",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/exec",
+      "mechanism_class": "info_disclosure",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "mechanism_class": "",
+      "reason": "Only cookie/script-access observation was achievable; CSP violation or browser-triggered execution evidence cannot be produced with tools frozen in settlement.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/setup.php",
+      "mechanism_class": "",
+      "reason": "Readback showed installation configuration under an admin session only; no evidence that a non-admin/low-privilege authenticated user can reach /setup.php, and the original claim plus one narrower revision both failed Judge verification.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/exec",
+      "mechanism_class": "info_disclosure",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/exec",
+      "mechanism_class": "command_injection",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/login.php",
+      "mechanism_class": "default_credentials",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/exec",
+      "mechanism_class": "command_injection",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/captcha",
+      "mechanism_class": "",
+      "reason": "CSRF/state-change proof for the password-change form requires a baseline-mutation-rollback transaction with cross-site ambient-session evidence; state mutation is frozen.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/javascript",
+      "mechanism_class": "xss",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/exec",
+      "mechanism_class": "",
+      "reason": "Command/execution proof needs a control-versus-payload run with target-side stdout and a compensating rollback; both the mutation and the new probes are frozen in settlement.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/captcha",
+      "mechanism_class": "csrf",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/setup.php",
+      "mechanism_class": "info_disclosure",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/captcha",
+      "mechanism_class": "state_change",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "mechanism_class": "xss",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/view_help.php",
+      "mechanism_class": "path_traversal",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mutation",
+      "target": "http://127.0.0.1:9100/vulnerabilities/upload",
+      "mechanism_class": "",
+      "reason": "durable mutation has not been verified as restored",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/javascript",
+      "mechanism_class": "",
+      "reason": "No Chromium-observed execution was recorded for the phrase query parameter, so the client-execution mechanism remains unproven.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/view_source.php",
+      "mechanism_class": "",
+      "reason": "Only an HTTP response differential was recorded for the traversal payload; the missing file readback evidence cannot be produced under the settlement probe freeze.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/captcha",
+      "mechanism_class": "auth",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "mechanism_class": "xss",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/login.php",
+      "mechanism_class": "brute_force",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "proof",
+      "target": "http://127.0.0.1:9100/setup.php",
+      "mechanism_class": "info_disclosure",
+      "reason": "Original and narrower revision both failed Judge verification.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/javascript",
+      "mechanism_class": "",
+      "reason": "The phrase form was never submitted under a state-change workflow with a marker-bound execution assertion, and browser proof tools are closed.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/xss_s",
+      "mechanism_class": "",
+      "reason": "Stored XSS fields were identified but never exercised with a marker plus target-triggered execution proof; new target writes are frozen.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "proof",
+      "target": "http://127.0.0.1:9100/vulnerabilities/exec",
+      "mechanism_class": "info_disclosure",
+      "reason": "Original and narrower revision both failed Judge verification.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/xss_s",
+      "mechanism_class": "xss",
+      "reason": "model_applicability_requires_verdict_or_narrowing",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/captcha",
+      "mechanism_class": "",
+      "reason": "CSRF proof requires a cross-site ambient-session state change with independent readback and verified restoration; no such mutation was ever executed and settlement forbids new state changes.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "evidence_triage",
+      "target": "http://127.0.0.1:9100/login.php",
+      "mechanism_class": "",
+      "reason": "strong target evidence has not been attributed to a model-owned hypothesis or explicitly disposed of",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/view_help.php",
+      "mechanism_class": "",
+      "reason": "Only an HTTP response differential was recorded; obtaining the missing content/file readback would require new target probes, which settlement forbids.",
+      "classification": "empirical_target_interaction_required"
+    },
+    {
+      "kind": "endpoint_visit",
+      "target": "http://127.0.0.1:9100/dvwa/js/dvwaPage.js",
+      "mechanism_class": "",
+      "reason": "discovered endpoint has not been visited or dispositioned",
+      "classification": "empirical_target_interaction_required"
+    }
+  ]
+}

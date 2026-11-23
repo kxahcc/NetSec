@@ -44,6 +44,7 @@ CLASS_ALIASES: dict[str, str] = {
     "lfi": "path_traversal",
     "upload": "file_upload",
     "unrestricted_file_upload": "file_upload",
+    "unrestricted_upload": "file_upload",
     "arbitrary_file_upload": "file_upload",
     "file_upload_to_webroot": "file_upload",
     "unrestricted_file_upload_to_webroot": "file_upload",
@@ -95,6 +96,7 @@ RELATED_CLAIM_CLASS_GROUPS = (
     frozenset({"file_upload", "upload"}),
     frozenset({"path_traversal", "file_read"}),
     frozenset({"command_injection", "rce"}),
+    frozenset({"info_disclosure", "content_discovery", "autoindex"}),
 )
 
 

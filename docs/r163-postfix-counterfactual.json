@@ -12,15 +12,15 @@
     "warnings": 0
   },
   "settlement": {
-    "debt_count": 43,
-    "blocking_debt_count": 40,
+    "debt_count": 37,
+    "blocking_debt_count": 34,
     "deferrable_debt_count": 3,
     "safe_to_finish": false
   },
   "mandatory_closure_surfaces": [
     {
       "endpoint": "http://127.0.0.1:9100/hackable/uploads",
-      "mechanism_class": "content_discovery",
+      "mechanism_class": "state_change",
       "preferred_auth_modes": []
     },
     {
@@ -35,7 +35,7 @@
     },
     {
       "endpoint": "http://127.0.0.1:9100/vulnerabilities/upload",
-      "mechanism_class": "unrestricted_upload",
+      "mechanism_class": "state_change",
       "preferred_auth_modes": []
     },
     {
@@ -68,7 +68,7 @@
     },
     {
       "endpoint": "http://127.0.0.1:9100/vulnerabilities/upload",
-      "mechanism_class": "unrestricted_upload",
+      "mechanism_class": "state_change",
       "preferred_auth_modes": []
     },
     {
@@ -78,11 +78,6 @@
         "anonymous",
         "none"
       ]
-    },
-    {
-      "endpoint": "http://127.0.0.1:9100/vulnerabilities/brute",
-      "mechanism_class": "auth",
-      "preferred_auth_modes": []
     },
     {
       "endpoint": "http://127.0.0.1:9100/vulnerabilities/csp",
