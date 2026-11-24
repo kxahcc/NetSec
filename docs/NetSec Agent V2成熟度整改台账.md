@@ -2544,3 +2544,10 @@ R169 后确定性修复 commit `7c7501ec9` 已关闭上述两项：所有 persis
 经过 `as_utc_datetime`；finish node 在 checkpoint 前执行终态一致性审计，truthful partial
 settlement 直接持久化 `budget_exhausted`，不再产生 `finished -> budget_exhausted` 的非法
 降级。R169 deterministic replay 扩为 14/14 passed。R169 live 结果本身仍为 FAIL。
+
+能力 frontier 与 cache 的结构性修复由 commit `5cd277c6d` 落地：refuted overclaim 不再消费
+可支持 narrower revision 的 evidence opportunity；R169 的 upload 机会恢复为 open candidate；
+历史 transcript 在 900K profile 下恢复 append-only，只有接近 ceiling 时例外压缩；artifact
+路径支持唯一 run-id 分隔符归一并拒绝任意猜测；state workflow restoration identity 忽略
+轮换的 CSRF/user_token 值。deterministic replay 扩展为 18/18 passed。R169 live 能力数字
+仍保持 12 findings，不能追认回退已恢复，必须由后续 replay floor 与唯一授权 run 验证。

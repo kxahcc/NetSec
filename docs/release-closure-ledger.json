@@ -361,6 +361,75 @@
       "status": "closed_by_replay",
       "owner": "host-agent",
       "notes": "The finish node now applies the independent consistency guard before saving its checkpoint. A truthful partial settlement is checkpointed as budget_exhausted, so completion idempotently replays the same terminal decision without weakening immutability."
+    },
+    {
+      "id": "refuted-opportunity-narrowing",
+      "title": "A refuted overclaim does not consume evidence for a narrower mechanism",
+      "category": "ledger",
+      "invariant": "Only an accepted or explicitly closed model claim consumes an evidence opportunity; refuted/inconclusive overclaims leave the supported evidence available for a narrow revision.",
+      "root_mechanism": "R169's refuted webshell overclaim reused the upload opportunity evidence refs, so the valid upload_acceptance/upload_readback/upload_cleanup_verified opportunity disappeared from the open frontier.",
+      "evidence_runs": ["r169"],
+      "fix_commit": "5cd277c6d",
+      "fail_first_tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_refuted_overclaim_does_not_consume_a_narrower_evidence_opportunity"
+      ],
+      "replay_evidence": ["docs/r169-deterministic-contract-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "Replaying R169 now exposes the upload opportunity with a generated file_upload candidate draft instead of treating it as consumed by the broader refuted claim."
+    },
+    {
+      "id": "append-only-context-until-ceiling",
+      "title": "History remains append-only until an exceptional context-ceiling compaction",
+      "category": "context",
+      "invariant": "Ordinary turns may append history and replace only the final volatile workboard; they may not rewrite earlier transcript chunks.",
+      "root_mechanism": "R169 rewrote 32-message history chunks whenever the tail crossed a chunk boundary, causing 14 middle-changed cache prefix breaks and about 1.34M wasted prompt characters.",
+      "evidence_runs": ["r169"],
+      "fix_commit": "5cd277c6d",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_context_retention.py::test_short_history_stays_append_only_instead_of_rewriting_chunks"
+      ],
+      "replay_evidence": ["docs/r169-deterministic-contract-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-context",
+      "notes": "The provider projection now keeps raw history until it approaches 85% of the configured context ceiling. Tests retain exceptional chunk compaction for oversized histories."
+    },
+    {
+      "id": "artifact-uri-normalization",
+      "title": "Artifact reads normalize redundant prefixes and run-id separators",
+      "category": "tool_contract",
+      "invariant": "The same indexed artifact must resolve whether the model uses a duplicated netsec://artifacts/artifacts prefix or a hyphen/underscore run-id spelling.",
+      "root_mechanism": "R169 lost exact artifact reads when provider-authored paths used a hyphen for an underscore run id or duplicated the artifacts route prefix.",
+      "evidence_runs": ["r169"],
+      "fix_commit": "5cd277c6d",
+      "fail_first_tests": [
+        "tests/unit/test_mcp_and_skills.py::test_mcp_resource_read_tolerates_duplicated_artifacts_prefix",
+        "tests/unit/test_mcp_and_skills.py::test_mcp_resource_read_resolves_run_id_separator_variant"
+      ],
+      "replay_evidence": ["docs/r169-deterministic-contract-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "tool-runtime",
+      "notes": "Resolution remains constrained to governed artifact roots and requires a unique run-id match."
+    },
+    {
+      "id": "rotating-token-restoration",
+      "title": "Restoration checks ignore rotating anti-CSRF form tokens",
+      "category": "proof_contract",
+      "invariant": "A baseline and post-rollback readback represent the same state when only anti-CSRF/nonce form tokens rotated; the actual state identity must still match.",
+      "root_mechanism": "R169 repeatedly failed state workflow restoration because full response bytes included a newly issued user_token, even when the application state had been restored.",
+      "evidence_runs": ["r169"],
+      "fix_commit": "5cd277c6d",
+      "fail_first_tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_ignores_rotated_form_tokens_for_restoration"
+      ],
+      "replay_evidence": ["docs/r169-deterministic-contract-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "tool-runtime",
+      "notes": "Only recognized dynamic token values are normalized; status and all other response content remain part of the restoration identity."
     }
   ]
 }

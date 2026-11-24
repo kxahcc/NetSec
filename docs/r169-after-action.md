@@ -147,3 +147,23 @@ prompt 缩小后，不可缓存的动态部分占比反而更高，cache 从 89.
 因此能力恢复需要独立的能力工程 workstream：修复 state workflow 合同、让 proof plan 直接
 消费已有证据缺口、压缩 coverage triage 噪声、稳定上下文前缀，并用 R124/R145 replay 与
 external oracle 验证 20-finding floor。R169 终态与时间修复不能替代这部分。
+
+## R169 后能力与 cache 结构修复（commit `5cd277c6d`）
+
+R169 冻结 state 暴露了四个可离线关闭的结构性问题：
+
+- refuted overclaim 曾消费共享 evidence refs，使含有 `upload_acceptance`、
+  `upload_readback`、`upload_cleanup_verified` 的 upload opportunity 从 open frontier 消失。
+  现在只有 accepted/closed claim 才消费机会；重放 R169 state 后 upload opportunity 重新出现，
+  并生成可编辑的 `file_upload` claim draft。
+- provider history 每跨过 32 条消息就重写 earlier chunks。R169 cache replay 记录 14 次
+  middle-changed、2 次 head-changed，合计约 1.34M wasted prompt chars。现在普通回合保持
+  append-only，只有接近 context ceiling 时才执行 exceptional compaction。
+- 重复 `artifacts/` 前缀和 run-id 的 `-`/`_` 差异导致精确 artifact read 失败。现在在受控
+  artifact roots 内按唯一 run identity 解析。
+- state workflow 的恢复身份曾包含轮换的 `user_token`/CSRF token。现在只归一化已知动态 token，
+  status 和其它响应内容仍必须一致。
+
+新增 deterministic replay 后为 `18/18 passed`。R169 final state 重放的 open frontier 从
+3 项变为 5 项，并恢复 file-upload candidate。以上是离线结构恢复，不表示已经取得新的 live
+能力高水位。
