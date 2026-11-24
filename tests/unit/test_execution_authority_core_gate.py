@@ -467,6 +467,52 @@ def test_durable_lease_is_authoritative_for_heartbeat_and_release() -> None:
     assert released.task.status == "ready"
 
 
+def test_sqlite_naive_persisted_lease_can_be_heartbeated() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-naive-heartbeat", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={
+            "metadata": {
+                "target_agent_task": True,
+                "target_phase": "validate",
+                "host_target_loop": True,
+                "agent_loop": "host_target_session_v1",
+            }
+        }
+    )
+    authority = _authority(
+        store,
+        _snapshot(engagement.engagement_id, task),
+        FakeExecutionCoreRegistry(None),
+    )
+    claimed = authority.claim_next(engagement.engagement_id, _claim_request())
+    assert claimed.task is not None
+    assert claimed.task.lease is not None
+    lease = claimed.task.lease.model_copy(
+        update={
+            "acquired_at": claimed.task.lease.acquired_at.replace(tzinfo=None),
+            "heartbeat_at": claimed.task.lease.heartbeat_at.replace(tzinfo=None),
+            "expires_at": claimed.task.lease.expires_at.replace(tzinfo=None),
+        }
+    )
+    store.persist_runtime_lease(engagement.engagement_id, task.task_id, lease)
+
+    heartbeat = authority.heartbeat(
+        engagement.engagement_id,
+        task.task_id,
+        AgentRuntimeTaskHeartbeatRequest(
+            lease_id=lease.lease_id,
+            holder_id="core-gate-holder",
+            actor_id="agent_worker",
+        ),
+    )
+
+    assert heartbeat.task.lease is not None
+    assert heartbeat.task.lease.heartbeat_count == 1
+
+
 def test_active_durable_lease_prevents_a_second_claim() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(

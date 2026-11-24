@@ -101,7 +101,7 @@ def _current_utc_time() -> datetime:
     return now
 
 
-def _as_utc_datetime(value: datetime) -> datetime:
+def as_utc_datetime(value: datetime) -> datetime:
     """Normalize SQLite's offset-naive datetimes before comparing them."""
 
     if value.tzinfo is None:
@@ -1013,7 +1013,7 @@ def task_with_lease(
     *,
     now: datetime | None = None,
 ) -> AgentRuntimeTask:
-    timestamp = _as_utc_datetime(now or _current_utc_time())
+    timestamp = as_utc_datetime(now or _current_utc_time())
     if task.status in {"completed", "failed", "cancelled"}:
         return task
     worker_id = request.worker_id.strip() or task.worker_kind
@@ -3004,13 +3004,16 @@ def _expire_stale_task_leases(
     *,
     now: datetime,
 ) -> tuple[AgentRuntimeTask, ...]:
+    now = as_utc_datetime(now)
     expired: list[AgentRuntimeTask] = []
     for task in tasks:
         lease = task.lease
         if lease is None or lease.status != "active":
             expired.append(task)
             continue
-        if lease.heartbeat_at > now + timedelta(seconds=_LEASE_CLOCK_SKEW_SECONDS):
+        if as_utc_datetime(lease.heartbeat_at) > now + timedelta(
+            seconds=_LEASE_CLOCK_SKEW_SECONDS
+        ):
             # A backward wall-clock step makes a live worker's heartbeat look
             # far in the future. Treating that as an expired lease reaps the
             # worker's own task while it is still running.
@@ -3022,7 +3025,7 @@ def _expire_stale_task_leases(
         # lease and the Host task entered a retry storm.  Long model calls and
         # multi-minute proof loops are legitimate, so only the agreed expiry
         # (or the process-restart rule in the sweeper) may release the lease.
-        if lease.expires_at > now:
+        if as_utc_datetime(lease.expires_at) > now:
             expired.append(task)
             continue
         stale_reason = "lease expired without heartbeat"
@@ -3074,7 +3077,7 @@ def sweep_expired_task_leases(
             return False
         if lease.status == "expired":
             return True
-        heartbeat_at = _as_utc_datetime(lease.heartbeat_at)
+        heartbeat_at = as_utc_datetime(lease.heartbeat_at)
         if heartbeat_at > timestamp + timedelta(seconds=_LEASE_CLOCK_SKEW_SECONDS):
             return False
         return (
@@ -3095,10 +3098,10 @@ def sweep_expired_task_leases(
         task
         for task in expired_tasks
         if task.lease is None
-        or _as_utc_datetime(task.lease.expires_at) <= timestamp
+        or as_utc_datetime(task.lease.expires_at) <= timestamp
         or (
             boot_is_settled
-            and _as_utc_datetime(task.lease.heartbeat_at) < _PROCESS_STARTED_AT
+            and as_utc_datetime(task.lease.heartbeat_at) < _PROCESS_STARTED_AT
         )
     ]
     # A task that claims to be running/claimed but carries no lease at all is
@@ -3114,7 +3117,7 @@ def sweep_expired_task_leases(
         and not _task_is_projection_only(task)
         and not _task_is_control_plane_direct(task)
         and (
-            timestamp - _as_utc_datetime(task.updated_at or task.created_at)
+            timestamp - as_utc_datetime(task.updated_at or task.created_at)
         ).total_seconds()
         > _UNLEASED_TASK_STALE_AFTER_SECONDS
         and (not target_ids or task.task_id in target_ids)
@@ -3127,7 +3130,7 @@ def sweep_expired_task_leases(
         if (
             task.lease is not None
             and task.lease.status == "active"
-            and _as_utc_datetime(task.lease.heartbeat_at) < _PROCESS_STARTED_AT
+            and as_utc_datetime(task.lease.heartbeat_at) < _PROCESS_STARTED_AT
         ):
             task_reason = "lease predates the control-plane process; its embedded worker was restarted"
         released_task = task_with_release(

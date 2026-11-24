@@ -118,6 +118,25 @@ def test_expire_stale_task_leases_keeps_fresh_lease_active() -> None:
     assert result[0].lease.status == "active"
 
 
+def test_expire_stale_task_leases_normalizes_sqlite_naive_timestamps() -> None:
+    now = datetime.now(timezone.utc)
+    lease = AgentRuntimeTaskLease(
+        lease_id="lease-naive",
+        task_id="task-naive",
+        worker_id="w0",
+        holder_id="h0",
+        expires_at=(now + timedelta(seconds=1800)).replace(tzinfo=None),
+        heartbeat_at=(now - timedelta(seconds=60)).replace(tzinfo=None),
+    )
+    task = _task("running", updated=now).model_copy(update={"lease": lease})
+
+    result = _expire_stale_task_leases((task,), now=now)
+
+    assert result[0].status == "running"
+    assert result[0].lease is not None
+    assert result[0].lease.status == "active"
+
+
 def test_expire_stale_task_leases_tolerates_backward_clock_step() -> None:
     now = datetime.now(timezone.utc)
     lease = AgentRuntimeTaskLease(

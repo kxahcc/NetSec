@@ -383,10 +383,12 @@ def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> No
     report = replay_deterministic_contracts()
 
     assert report["passed"] is True
-    assert report["scenario_count"] == 12
+    assert report["scenario_count"] == 14
     assert {
         "terminal_obligation_dedup_immutability",
         "terminal_claim_revision_immutability",
         "recovered_failed_host_run_terminalization",
+        "persisted_naive_lease_heartbeat",
+        "single_terminal_decision_checkpoint",
     }.issubset({row["name"] for row in report["scenarios"]})
     assert {row["status"] for row in report["scenarios"]} == {"passed"}

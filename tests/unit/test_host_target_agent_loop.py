@@ -15975,6 +15975,48 @@ def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
     assert result.state.budget["completion_mode"] == "truthful_partial_finish"
 
 
+def test_finish_checkpoint_uses_the_reconciled_partial_terminal_status() -> None:
+    checkpoints: list[tuple[str, str]] = []
+
+    def checkpoint(state: HostTargetLoopState, node_id: str) -> None:
+        checkpoints.append((node_id, state.terminal_status))
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=4,
+        checkpoint=checkpoint,
+    )
+    state = _state(
+        turn_index=2,
+        obligations={
+            "obligation:open": {
+                "id": "obligation:open",
+                "claim_class": "xss",
+                "target": "http://target.test/xss",
+                "status": "needs_evidence",
+                "retry_open": True,
+            }
+        },
+        budget={
+            "max_turns": 2,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 2,
+            "max_settlement_turns": 4,
+            "settlement_model_partial_finish": True,
+            "coverage_disposition": "partial_after_model_finish",
+        },
+    )
+
+    payload = runner._finish_node(state)
+
+    assert payload["terminal_status"] == "budget_exhausted"
+    assert checkpoints[-1] == ("finish", "budget_exhausted")
+
+
 def test_settlement_requires_one_model_source_attribution_before_finish() -> None:
     state = _state(
         obligations={},

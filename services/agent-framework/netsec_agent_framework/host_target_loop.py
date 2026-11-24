@@ -2394,6 +2394,11 @@ class HostTargetLoopRunner:
         ]
         update.budget.pop("exhausted_reason", None)
         update.budget.pop("terminal_reason", None)
+        # The checkpoint is the first durable terminal decision consumed by the
+        # worker completion callback. Apply the independent consistency guard
+        # before saving it so a truthful partial finish cannot be checkpointed as
+        # ``finished`` and later require an illegal terminal downgrade.
+        update = _enforce_finished_state_consistency(update)
         self._remember(update)
         self._save_checkpoint(update, FINISH)
         return update.model_dump(mode="json")

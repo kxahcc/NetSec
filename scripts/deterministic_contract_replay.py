@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -17,6 +19,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopRunner,
     HostTargetLoopState,
     _compact_durable_tool_result,
     _execution_observation_control,
@@ -28,6 +31,15 @@ from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger  
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 from netsec_agent_framework.tool_gateway import durable_mutation_signal  # noqa: E402
 from netsec_control_plane import agent_worker_runner  # noqa: E402
+from netsec_control_plane.agent_runtime import (  # noqa: E402
+    AgentRuntimeContextWindow,
+    AgentRuntimeSnapshot,
+    AgentRuntimeTask,
+    AgentRuntimeTaskHeartbeatRequest,
+    AgentRuntimeTaskLease,
+)
+from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
+from netsec_control_plane.execution_authority import AgentExecutionAuthority  # noqa: E402
 from netsec_control_plane.host_target_state_contract import (  # noqa: E402
     validate_host_target_state_transition,
 )
@@ -39,6 +51,7 @@ from netsec_control_plane.host_target_worker import (  # noqa: E402
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
     _normalize_query_parameter_map,
 )
+from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_v2_contracts import ContractViolation  # noqa: E402
 
 
@@ -382,6 +395,127 @@ def replay() -> dict[str, Any]:
         _scenario(
             "recovered_failed_host_run_terminalization",
             recovered_failed_host_run_terminalization,
+        )
+    )
+
+    def persisted_naive_lease_heartbeat() -> None:
+        @contextmanager
+        def claim_lock(_engagement_id: str):
+            yield
+
+        store = InMemoryControlPlaneStore()
+        engagement = store.create_engagement(
+            EngagementCreateRequest(
+                engagement_id="eng-r169-naive-heartbeat",
+                root_domains=("example.test",),
+            )
+        )
+        now = datetime.now(timezone.utc)
+        lease = AgentRuntimeTaskLease(
+            lease_id="lease-r169-naive",
+            task_id="task-r169-naive",
+            worker_id="worker",
+            holder_id="worker",
+            status="active",
+            acquired_at=(now - timedelta(seconds=60)).replace(tzinfo=None),
+            heartbeat_at=(now - timedelta(seconds=30)).replace(tzinfo=None),
+            expires_at=(now + timedelta(seconds=1800)).replace(tzinfo=None),
+            heartbeat_count=1,
+        )
+        task = AgentRuntimeTask(
+            task_id=lease.task_id,
+            engagement_id=engagement.engagement_id,
+            agent_role="host_pentest",
+            title="Host target Agent",
+            objective="Heartbeat replay",
+            status="running",
+            phase="host_pentest_running",
+            worker_kind="host_pentest",
+            host_run_id="run-r169-naive",
+            lease=lease,
+        )
+        snapshot = AgentRuntimeSnapshot(
+            engagement_id=engagement.engagement_id,
+            current_phase="host_pentest_running",
+            current_task_id=task.task_id,
+            tasks=(task,),
+            context_window=AgentRuntimeContextWindow(strategy="test"),
+        )
+        store.persist_runtime_lease(engagement.engagement_id, task.task_id, lease)
+        authority = AgentExecutionAuthority(
+            store=store,
+            snapshot_provider=lambda _engagement_id, **_kwargs: snapshot,
+            claim_lock=claim_lock,
+            record_claim_miss=lambda *_args, **_kwargs: None,
+            claimed_task_with_coverage_guidance=lambda _store, _engagement_id, row: row,
+        )
+
+        heartbeat = authority.heartbeat(
+            engagement.engagement_id,
+            task.task_id,
+            AgentRuntimeTaskHeartbeatRequest(
+                lease_id=lease.lease_id,
+                holder_id=lease.holder_id,
+                actor_id="worker",
+            ),
+        )
+
+        assert heartbeat.task.lease is not None
+        assert heartbeat.task.lease.heartbeat_count == 2
+
+    scenarios.append(
+        _scenario(
+            "persisted_naive_lease_heartbeat",
+            persisted_naive_lease_heartbeat,
+        )
+    )
+
+    def single_terminal_decision_checkpoint() -> None:
+        checkpoints: list[tuple[str, str]] = []
+        runner = HostTargetLoopRunner(
+            model_turn=lambda _state: {"decision": "finish"},
+            execute_tools=lambda _calls, _state: (),
+            verify_claims=lambda _claims, _state: (),
+            max_turns=2,
+            max_settlement_turns=4,
+            checkpoint=lambda state, node_id: checkpoints.append(
+                (node_id, state.terminal_status)
+            ),
+        )
+        state = HostTargetLoopState(
+            engagement_id="eng-r169-terminal",
+            host_run_id="run-r169-terminal",
+            target="http://target.test/",
+            turn_index=2,
+            obligations={
+                "obligation:open": {
+                    "id": "obligation:open",
+                    "claim_class": "xss",
+                    "target": "http://target.test/xss",
+                    "status": "needs_evidence",
+                    "retry_open": True,
+                }
+            },
+            budget={
+                "max_turns": 2,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 2,
+                "max_settlement_turns": 4,
+                "settlement_model_partial_finish": True,
+                "coverage_disposition": "partial_after_model_finish",
+            },
+        )
+
+        payload = runner._finish_node(state)
+
+        assert payload["terminal_status"] == "budget_exhausted"
+        assert checkpoints[-1] == ("finish", "budget_exhausted")
+
+    scenarios.append(
+        _scenario(
+            "single_terminal_decision_checkpoint",
+            single_terminal_decision_checkpoint,
         )
     )
 

@@ -17,6 +17,7 @@ from .agent_runtime import (
     AgentRuntimeTaskLeaseRequest,
     AgentRuntimeTaskReleaseRequest,
     claimable_task_from_snapshot,
+    as_utc_datetime,
     task_with_heartbeat,
     task_with_lease,
     task_with_release,
@@ -367,7 +368,8 @@ class AgentExecutionAuthority:
         if (
             current_lease is not None
             and current_lease.status == "active"
-            and current_lease.expires_at > datetime.now(timezone.utc)
+            and as_utc_datetime(current_lease.expires_at)
+            > datetime.now(timezone.utc)
         ):
             raise ContractViolation(f"task {task_id} already has an active lease")
         leased_task = task_with_lease(task, request)
@@ -422,7 +424,7 @@ class AgentExecutionAuthority:
             raise ContractViolation(f"task {task_id} lease id does not match")
         if task.lease.status != "active":
             raise ContractViolation(f"task {task_id} lease is not active")
-        if task.lease.expires_at <= datetime.now(timezone.utc):
+        if as_utc_datetime(task.lease.expires_at) <= datetime.now(timezone.utc):
             raise ContractViolation(f"task {task_id} lease already expired")
         updated_task = task_with_heartbeat(task, request)
         if updated_task.lease is None:

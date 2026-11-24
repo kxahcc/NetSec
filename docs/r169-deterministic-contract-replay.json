@@ -1,0 +1,92 @@
+{
+  "schema_version": "netsec.deterministic_contract_replay/1",
+  "source_run": "r169",
+  "passed": true,
+  "scenario_count": 14,
+  "scenarios": [
+    {
+      "name": "scalar_query_parameters",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "proof_tail_scaling",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "transient_post_contract",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "observation_freshness_compaction",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "truncated_decision_recovery",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "leading_decision_object_recovery",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "terminal_state_persistence_guard",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "terminal_obligation_dedup_immutability",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "terminal_claim_revision_immutability",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "recovered_failed_host_run_terminalization",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "persisted_naive_lease_heartbeat",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "single_terminal_decision_checkpoint",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "coverage_disposition_history",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "context_chunk_projection",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    }
+  ]
+}
