@@ -151,6 +151,8 @@ _HISTORY_CHUNK_MESSAGES = 32
 _HISTORY_TOOL_SUMMARY_CHARS = 220
 _HISTORY_DECISION_REASON_CHARS = 240
 _HISTORY_GUIDANCE_CHARS = 480
+_MIN_HISTORY_COMPACTION_TRIGGER_CHARS = 400_000
+_HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO = 0.85
 
 
 class HostTargetPrompt(BaseModel):
@@ -243,8 +245,20 @@ class HostTargetPromptAssembler:
                 replay_context_count += 1
                 replay_context_chars += len(str(message.get("content") or ""))
             raw_transcript.append(message)
+        max_context_tokens = int(state.budget.get("max_context_tokens") or 0)
+        history_compaction_trigger_chars = max(
+            _MIN_HISTORY_COMPACTION_TRIGGER_CHARS,
+            int(
+                max_context_tokens
+                * 4
+                * _HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO
+            ),
+        )
         projected_transcript, history_projection_metrics = (
-            _provider_history_projection(raw_transcript)
+            _provider_history_projection(
+                raw_transcript,
+                max_chars_before_compaction=history_compaction_trigger_chars,
+            )
         )
         transcript = _provider_transcript(projected_transcript)
         transcript_chars_by_role, transcript_chars_by_kind = _transcript_char_breakdown(
@@ -523,11 +537,29 @@ def _compact_historical_decision_message(message: Mapping[str, Any]) -> dict[str
 
 def _provider_history_projection(
     messages: Iterable[Mapping[str, Any]],
+    *,
+    max_chars_before_compaction: int | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Project completed old history into stable chunks and retain a raw tail."""
 
     rows = [dict(message) for message in messages if isinstance(message, Mapping)]
     before_chars = len(json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str))
+    if (
+        max_chars_before_compaction is not None
+        and before_chars <= max(1, int(max_chars_before_compaction))
+    ):
+        return rows, {
+            "history_projection_full_tail_messages": min(
+                _HISTORY_FULL_TAIL_MESSAGES,
+                len(rows),
+            ),
+            "history_projection_stable_end_message_index": 0,
+            "history_projection_chunk_count": 0,
+            "history_projection_compacted_messages": 0,
+            "history_projection_chars_before": before_chars,
+            "history_projection_chars_after": before_chars,
+            "history_projection_saved_chars": 0,
+        }
     tail_start = max(0, len(rows) - _HISTORY_FULL_TAIL_MESSAGES)
     stable_target = (
         tail_start // _HISTORY_CHUNK_MESSAGES

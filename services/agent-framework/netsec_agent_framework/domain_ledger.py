@@ -1336,13 +1336,15 @@ def evidence_opportunity_is_model_linked(
         if (
             source_opportunity_id
             and source_opportunity_id in opportunity_ids
-            and status in {"accepted", "refuted", "closed"}
+            and status in {"accepted", "closed"}
         ):
             # A claim authored directly from an opportunity carries an explicit
             # object-level link. This also resolves unknown mechanisms whose
             # model-authored class intentionally differs from the suggestion.
+            # A refuted/inconclusive overclaim does not consume evidence whose
+            # supported core can still produce a narrower revision.
             return True
-        if status not in {"accepted", "refuted", "closed"}:
+        if status not in {"accepted", "closed"}:
             continue
         claim_class = canonical_class_name(
             raw.get("claim_class") or raw.get("class")

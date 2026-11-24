@@ -1317,26 +1317,59 @@ def _mcp_resource_path(uri: str, *, output_root: Path) -> Path | None:
     text = str(uri or "").strip()
     if not text:
         return None
+
+    def _normalized_artifact_relative(value: Path) -> Path:
+        # netsec://artifacts/artifacts/runs/... is a common duplicated form;
+        # collapse only the clearly redundant outer segment.
+        if len(value.parts) >= 2 and value.parts[0] == "artifacts" and value.parts[1] == "runs":
+            return Path(*value.parts[1:])
+        return value
+
+    def _run_id_identity(value: str) -> str:
+        return re.sub(r"[-_]+", "_", value.casefold())
+
+    def _resolve_under(root: Path, relative: Path) -> Path | None:
+        candidate = (root / relative).resolve()
+        if candidate.exists():
+            return candidate
+        parts = relative.parts
+        if len(parts) < 3 or parts[0] != "runs":
+            return None
+        runs_root = root / "runs"
+        if not runs_root.is_dir():
+            return None
+        wanted = _run_id_identity(parts[1])
+        matches = [
+            path
+            for path in runs_root.iterdir()
+            if path.is_dir() and _run_id_identity(path.name) == wanted
+        ]
+        if len(matches) != 1:
+            return None
+        normalized_candidate = (matches[0] / Path(*parts[2:])).resolve()
+        return normalized_candidate if normalized_candidate.exists() else None
+
     if text.startswith("netsec://"):
         parsed = urlparse(text)
         if parsed.netloc not in {"artifacts", "artifact"} or not parsed.path.strip("/"):
             return None
-        relative = Path(unquote(parsed.path.lstrip("/")))
+        relative = _normalized_artifact_relative(Path(unquote(parsed.path.lstrip("/"))))
         for root in (Path.cwd() / "artifacts", output_root / "artifacts"):
-            candidate = (root / relative).resolve()
-            if candidate.exists():
+            candidate = _resolve_under(root, relative)
+            if candidate is not None:
                 return candidate
         return None
     path = Path(text)
     if path.is_absolute():
         return path
-    cwd_candidate = (Path.cwd() / path).resolve()
-    if cwd_candidate.exists():
+    relative = _normalized_artifact_relative(path)
+    cwd_candidate = _resolve_under(Path.cwd(), relative)
+    if cwd_candidate is not None:
         return cwd_candidate
-    output_candidate = (output_root / path).resolve()
-    if output_candidate.exists():
+    output_candidate = _resolve_under(output_root, relative)
+    if output_candidate is not None:
         return output_candidate
-    return cwd_candidate
+    return (Path.cwd() / relative).resolve()
 
 
 def _focused_file_slice(

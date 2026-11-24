@@ -800,6 +800,55 @@ def test_mcp_resource_read_supports_netsec_artifacts_uri(tmp_path: Path, monkeyp
     assert payload["artifact_hash"].startswith("sha256:")
 
 
+def test_mcp_resource_read_tolerates_duplicated_artifacts_prefix(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    config = _write_config(tmp_path)
+    tools_path = str(Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml")
+    artifact = tmp_path / "artifacts" / "runs" / "run-prefix" / "evidence" / "proof.txt"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("exact proof", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    content = mcp_resource_content(
+        "netsec://artifacts/artifacts/runs/run-prefix/evidence/proof.txt",
+        config_path=config,
+        tools_path=tools_path,
+    )
+
+    assert content is not None
+    assert json.loads(content["text"])["resolved_uri"] == str(artifact)
+
+
+def test_mcp_resource_read_resolves_run_id_separator_variant(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    config = _write_config(tmp_path)
+    tools_path = str(Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml")
+    artifact = (
+        tmp_path
+        / "artifacts"
+        / "runs"
+        / "aw-host_pentest-123"
+        / "evidence"
+        / "proof.txt"
+    )
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("exact proof", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    content = mcp_resource_content(
+        "netsec://artifacts/runs/aw-host-pentest-123/evidence/proof.txt",
+        config_path=config,
+        tools_path=tools_path,
+    )
+
+    assert content is not None
+    assert json.loads(content["text"])["resolved_uri"] == str(artifact)
+
+
 def test_mcp_resource_read_supports_jsonpath_array_wildcards(tmp_path: Path) -> None:
     config = _write_config(tmp_path)
     artifact = tmp_path / "runs" / "run-artifact" / "evidence" / "000002.tool-search.stdout.json"

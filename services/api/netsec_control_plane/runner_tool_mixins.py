@@ -50,6 +50,32 @@ def _normalize_http_request_object(value: Any) -> dict[str, Any]:
     return normalized
 
 
+def _state_change_snapshot_identity(snapshot: Mapping[str, Any]) -> str:
+    """Compare restoration semantics while excluding rotated form tokens."""
+
+    body = str(snapshot.get("body") or "").strip()
+    token_name = r"(?:user_token|csrf(?:_token)?|_token|authenticity_token|nonce)"
+    body = re.sub(
+        rf"(\bname=[\"']{token_name}[\"'][^>]*\bvalue=[\"'])[^\"']+",
+        r"\1<dynamic-token>",
+        body,
+        flags=re.IGNORECASE,
+    )
+    body = re.sub(
+        rf"(\bvalue=[\"'])[^\"']+([\"'][^>]*\bname=[\"']{token_name}[\"'])",
+        r"\1<dynamic-token>\2",
+        body,
+        flags=re.IGNORECASE,
+    )
+    body = re.sub(
+        rf"(\b{token_name}=)[^&\s]+",
+        r"\1<dynamic-token>",
+        body,
+        flags=re.IGNORECASE,
+    )
+    return f"status={snapshot.get('status')}\nbody={body}"
+
+
 def _normalize_query_parameter_map(value: Any) -> dict[str, list[str]]:
     """Normalize provider query maps without splitting scalar values."""
 
@@ -2322,10 +2348,7 @@ class _WebTrafficToolMixin:
             )
 
         def _snapshot_identity(snapshot: Mapping[str, Any]) -> str:
-            return (
-                f"status={snapshot.get('status')}\n"
-                f"body={str(snapshot.get('body') or '').strip()}"
-            )
+            return _state_change_snapshot_identity(snapshot)
 
         def _phase_has_assertion(request: Mapping[str, Any]) -> bool:
             return bool(

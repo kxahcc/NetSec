@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -50,7 +51,9 @@ from netsec_control_plane.host_target_worker import (  # noqa: E402
 )
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
     _normalize_query_parameter_map,
+    _state_change_snapshot_identity,
 )
+from agent.integrations.mcp import _mcp_resource_path  # noqa: E402
 from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_v2_contracts import ContractViolation  # noqa: E402
 
@@ -581,6 +584,135 @@ def replay() -> dict[str, Any]:
         assert metrics["prompt_chars"] < 200_000
 
     scenarios.append(_scenario("context_chunk_projection", context_chunk_projection))
+
+    def append_only_context_until_ceiling() -> None:
+        def state_with_messages(count: int) -> HostTargetLoopState:
+            return HostTargetLoopState(
+                engagement_id="eng-context-append-only",
+                host_run_id="run-context-append-only",
+                target="http://target.test/",
+                turn_index=count,
+                budget={"max_context_tokens": 900_000},
+                transcript=[
+                    {
+                        "role": "assistant",
+                        "content": json.dumps(
+                            {
+                                "decision": "record_state",
+                                "phase_label": "validate",
+                                "reason": f"append-only observation {index}",
+                            }
+                        ),
+                    }
+                    for index in range(count)
+                ],
+            )
+
+        assembler = HostTargetPromptAssembler()
+        before = assembler(state_with_messages(56))
+        after = assembler(state_with_messages(57))
+        assert before.segment_metrics["history_projection_chunk_count"] == 0
+        assert after.segment_metrics["history_projection_chunk_count"] == 0
+        assert (
+            after.messages[:-1][: len(before.messages) - 1]
+            == before.messages[:-1]
+        )
+
+    scenarios.append(
+        _scenario(
+            "append_only_context_until_ceiling",
+            append_only_context_until_ceiling,
+        )
+    )
+
+    def artifact_uri_separator_normalization() -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact = (
+                root
+                / "artifacts"
+                / "runs"
+                / "aw-host_pentest-123"
+                / "evidence"
+                / "proof.txt"
+            )
+            artifact.parent.mkdir(parents=True)
+            artifact.write_text("proof", encoding="utf-8")
+            resolved = _mcp_resource_path(
+                "netsec://artifacts/artifacts/runs/"
+                "aw-host-pentest-123/evidence/proof.txt",
+                output_root=root,
+            )
+        assert resolved == artifact.resolve()
+
+    scenarios.append(
+        _scenario(
+            "artifact_uri_separator_normalization",
+            artifact_uri_separator_normalization,
+        )
+    )
+
+    def rotating_token_restoration_identity() -> None:
+        baseline = {
+            "status": 200,
+            "body": "<input name='user_token' value='baseline-token'>",
+        }
+        readback = {
+            "status": 200,
+            "body": "<input name='user_token' value='rotated-token'>",
+        }
+        assert _state_change_snapshot_identity(
+            baseline
+        ) == _state_change_snapshot_identity(readback)
+
+    scenarios.append(
+        _scenario(
+            "rotating_token_restoration_identity",
+            rotating_token_restoration_identity,
+        )
+    )
+
+    def refuted_overclaim_preserves_narrow_opportunity() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-r169-refuted-opportunity",
+            host_run_id="run-r169-refuted-opportunity",
+            target="http://target.test/",
+            evidence_opportunities=[
+                {
+                    "opportunity_id": "opp-upload",
+                    "target": "http://target.test/upload",
+                    "method": "POST",
+                    "parameter": "uploaded",
+                    "fact_kinds": [
+                        "upload_acceptance",
+                        "upload_readback",
+                        "upload_cleanup_verified",
+                    ],
+                    "evidence_refs": ["ev-upload"],
+                    "suggested_claim_classes": ["file_upload"],
+                }
+            ],
+            obligations={
+                "obligation:overclaim": {
+                    "id": "obligation:overclaim",
+                    "claim_class": "file_upload",
+                    "target": "http://target.test/upload",
+                    "parameter": "uploaded",
+                    "status": "refuted",
+                    "source_opportunity_id": "opp-upload",
+                    "evidence_refs": ["ev-upload"],
+                }
+            },
+        )
+        ledger = build_canonical_domain_ledger(state)
+        assert any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
+
+    scenarios.append(
+        _scenario(
+            "refuted_overclaim_preserves_narrow_opportunity",
+            refuted_overclaim_preserves_narrow_opportunity,
+        )
+    )
 
     return {
         "schema_version": "netsec.deterministic_contract_replay/1",

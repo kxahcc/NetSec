@@ -1313,6 +1313,57 @@ def test_explicit_opportunity_claim_consumes_an_unknown_mechanism() -> None:
     assert not any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
 
 
+def test_refuted_overclaim_does_not_consume_a_narrower_evidence_opportunity() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-r169-upload-refuted",
+        host_run_id="run-r169-upload-refuted",
+        target="http://target.test/",
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-upload",
+                "target": "http://target.test/upload",
+                "method": "POST",
+                "parameter": "uploaded",
+                "fact_kinds": [
+                    "upload_acceptance",
+                    "upload_readback",
+                    "upload_cleanup_verified",
+                ],
+                "evidence_refs": ["ev-upload"],
+                "suggested_claim_classes": ["file_upload"],
+            }
+        ],
+        obligations={
+            "obligation:overclaim": {
+                "id": "obligation:overclaim",
+                "claim_class": "file_upload",
+                "target": "http://target.test/upload",
+                "parameter": "uploaded",
+                "status": "refuted",
+                "source_opportunity_id": "opp-upload",
+                "evidence_refs": ["ev-upload"],
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
+
+    state.obligations["obligation:narrow"] = {
+        "id": "obligation:narrow",
+        "claim_class": "file_upload",
+        "target": "http://target.test/upload",
+        "parameter": "uploaded",
+        "status": "accepted",
+        "source_opportunity_id": "opp-upload",
+        "evidence_refs": ["ev-upload"],
+    }
+    consumed = build_canonical_domain_ledger(state)
+
+    assert not any(debt.kind == "evidence_triage" for debt in consumed.coverage_debt)
+
+
 def test_model_applicability_disposition_consumes_matching_triage_evidence() -> None:
     target = "http://target.test/help.php"
     state = HostTargetLoopState(

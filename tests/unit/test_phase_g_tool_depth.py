@@ -1354,6 +1354,86 @@ def test_state_change_workflow_auto_baselines_and_injects_form_token(tmp_path) -
     assert "user_token=tok123" in calls[1]["body"]
 
 
+def test_state_change_workflow_ignores_rotated_form_tokens_for_restoration(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-rotating-token",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    calls: list[dict[str, Any]] = []
+
+    def fake_replay(arguments: dict[str, Any]):
+        calls.append(dict(arguments))
+        method = str(arguments.get("method") or "GET").upper()
+        body = str(arguments.get("body") or "")
+        if method == "POST" and "clear=1" in body:
+            response_body, status = "cleared", 200
+        elif method == "POST":
+            response_body, status = "marker accepted", 200
+        else:
+            token = "tok-baseline" if len(calls) == 1 else "tok-readback"
+            response_body = (
+                "<form><input type='hidden' name='user_token' value='"
+                + token
+                + "'></form>"
+            )
+            status = 200
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary=f"HTTP/1.1 {status}",
+            stdout={
+                "response_status": status,
+                "response_preview": response_body,
+                "url": str(arguments.get("url") or ""),
+                "method": method,
+            },
+            stderr="",
+            command=("curl", str(arguments.get("url") or "")),
+            request_arguments=arguments,
+        )
+
+    runtime._call_http_replay = fake_replay  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/state",
+                "method": "POST",
+                "body_type": "form",
+                "body": "value=changed",
+                "assert_contains": ["marker accepted"],
+            },
+            "rollback": {
+                "url": "http://target.test/state",
+                "method": "POST",
+                "body_type": "form",
+                "body": "clear=1",
+                "assert_contains": ["cleared"],
+            },
+            "readback": {
+                "url": "http://target.test/state",
+                "assert_not_contains": ["marker accepted"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "success"
+    assert payload["auto_baseline_generated"] is True
+    assert payload["restored_to_baseline"] is True
+    assert calls[0]["method"] == "GET"
+    assert str(calls[-1].get("method") or "GET").upper() == "GET"
+
+
 def test_upload_workflow_synthesizes_absence_baseline_for_cleanup(tmp_path) -> None:
     config_path = _write_minimal_config(tmp_path)
     runtime = _TaskToolRuntime(
