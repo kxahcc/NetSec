@@ -186,7 +186,7 @@
       "invariant": "A candidate release must preserve at least 20 unique confirmed findings, 6/6 core recall and every historical hit.",
       "root_mechanism": "Safety and efficiency changes reduced findings from 20 to 13 without blocking release.",
       "evidence_runs": ["r124", "r145", "r163", "r164"],
-      "fix_commit": "",
+      "fix_commit": "e0e3af811",
       "fail_first_tests": ["tests/unit/test_capability_release_gate.py", "tests/unit/test_capability_maturity_gate.py"],
       "replay_evidence": ["docs/r164-capability-gate.json"],
       "capability_impact": "blocking",
@@ -201,13 +201,16 @@
       "invariant": "The stable prefix remains stable, compressed history remains append-only between exceptional compactions, and late prompts do not grow through duplicated result copies.",
       "root_mechanism": "Large transcript and repeated action/Judge context produced a late prompt near 200K tokens despite zero compactions.",
       "evidence_runs": ["r164"],
-      "fix_commit": "",
+      "fix_commit": "e0e3af811",
       "fail_first_tests": ["tests/unit/test_host_target_context.py"],
-      "replay_evidence": ["docs/r164-acceptance-scorecard.json"],
+      "replay_evidence": [
+        "docs/r164-context-projection-replay.json",
+        "docs/r164-deterministic-contract-replay.json"
+      ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "agent-context",
-      "notes": "Cache is 90.04%, but prompt shape and per-finding uncached cost remain unresolved."
+      "notes": "The provider projection now keeps the recent tail raw and deterministically chunks older history. Replaying the final R164 state through current code reduced prompt chars 656,310 → 320,989 and messages 376 → 59 without lowering the 1M window or 316,800 watermark."
     },
     {
       "id": "deterministic-contract-failures",
@@ -216,7 +219,7 @@
       "invariant": "Scalar values, aliases, empty optional records and repeated decisions produce deterministic local corrections without invalid target actions.",
       "root_mechanism": "R164 still recorded 14 contract failures and 8 invalid arguments, including the scalar query defect.",
       "evidence_runs": ["r164"],
-      "fix_commit": "db6681fce",
+      "fix_commit": "e0e3af811",
       "fail_first_tests": ["tests/unit/test_host_target_worker.py", "tests/unit/test_phase_g_tool_depth.py"],
       "replay_evidence": ["docs/r164-contract-replay.json"],
       "capability_impact": "blocking",

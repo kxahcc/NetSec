@@ -118,6 +118,49 @@ def test_provider_history_projection_keeps_facts_and_bounds_old_messages() -> No
     assert metrics["history_projection_chunk_count"] == 2
 
 
+def test_provider_history_projection_does_not_split_tool_call_and_result() -> None:
+    filler = [{"role": "user", "content": f"filler-{index}"} for index in range(31)]
+    call = {
+        "role": "assistant",
+        "content": '{"decision":"execute_tools","reason":"probe"}',
+        "tool_calls": [
+            {
+                "id": "call-boundary",
+                "type": "function",
+                "function": {
+                    "name": "curl_http_probe",
+                    "arguments": '{"url":"http://target.test/boundary"}',
+                },
+            }
+        ],
+    }
+    result = {
+        "role": "tool",
+        "tool_call_id": "call-boundary",
+        "content": json.dumps(
+            {
+                "kind": "tool_result",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "boundary result",
+                "evidence_refs": ["ev-boundary"],
+            }
+        ),
+    }
+    tail = [{"role": "user", "content": f"tail-{index}"} for index in range(68)]
+
+    projected, _metrics = _provider_history_projection(
+        [*filler, call, result, *tail]
+    )
+    first_chunk = json.loads(projected[0]["content"])
+
+    assert any(
+        row.get("tool_id") == "curl_http_probe"
+        and row.get("evidence_refs") == ["ev-boundary"]
+        for row in first_chunk["tools"]
+    )
+
+
 def test_unready_effect_opportunity_is_proof_work_not_a_claim_ready_offer() -> None:
     state = _state(
         obligations={},

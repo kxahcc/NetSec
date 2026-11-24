@@ -530,11 +530,20 @@ def _provider_history_projection(
     rows = [dict(message) for message in messages if isinstance(message, Mapping)]
     before_chars = len(json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str))
     tail_start = max(0, len(rows) - _HISTORY_FULL_TAIL_MESSAGES)
-    stable_end = (tail_start // _HISTORY_CHUNK_MESSAGES) * _HISTORY_CHUNK_MESSAGES
+    stable_target = (
+        tail_start // _HISTORY_CHUNK_MESSAGES
+    ) * _HISTORY_CHUNK_MESSAGES
+    stable_end = 0
     projected: list[dict[str, Any]] = []
     compacted = 0
-    for start in range(0, stable_end, _HISTORY_CHUNK_MESSAGES):
-        chunk = rows[start : start + _HISTORY_CHUNK_MESSAGES]
+    chunk_count = 0
+    while stable_end < stable_target:
+        chunk_start = stable_end
+        chunk_end = min(chunk_start + _HISTORY_CHUNK_MESSAGES, stable_target)
+        # Never split an assistant tool call from its following tool results.
+        while chunk_end < tail_start and str(rows[chunk_end].get("role") or "") == "tool":
+            chunk_end += 1
+        chunk = rows[chunk_start:chunk_end]
         decisions: list[dict[str, Any]] = []
         tools: list[dict[str, Any]] = []
         guidance: list[dict[str, Any]] = []
@@ -595,7 +604,7 @@ def _provider_history_projection(
                     )
         summary = {
             "kind": "historical_transcript_chunk",
-            "start_message_index": start,
+            "start_message_index": chunk_start,
             "message_count": len(chunk),
             "decisions": decisions[-8:],
             "tools": tools[-16:],
@@ -615,12 +624,14 @@ def _provider_history_projection(
             }
         )
         compacted += len(chunk)
+        chunk_count += 1
+        stable_end = chunk_end
     projected.extend(rows[stable_end:])
     after_chars = len(json.dumps(projected, ensure_ascii=False, sort_keys=True, default=str))
     return projected, {
         "history_projection_full_tail_messages": min(_HISTORY_FULL_TAIL_MESSAGES, len(rows)),
         "history_projection_stable_end_message_index": stable_end,
-        "history_projection_chunk_count": stable_end // _HISTORY_CHUNK_MESSAGES,
+        "history_projection_chunk_count": chunk_count,
         "history_projection_compacted_messages": compacted,
         "history_projection_chars_before": before_chars,
         "history_projection_chars_after": after_chars,

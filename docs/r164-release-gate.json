@@ -1,16 +1,17 @@
 {
   "schema_version": "netsec.release_gate/1",
-  "mode": "live_admission",
+  "mode": "post_run",
   "passed": false,
   "contracts_ready": false,
   "live_run_authorized": false,
+  "release_accepted": false,
   "checks": {
     "closure_ledger_valid": true,
     "no_blocking_closure_entries": false,
-    "capability_floor": false,
     "runtime_ownership": true,
-    "maturity_gate": false,
-    "exact_build_provenance": false
+    "exact_build_provenance": true,
+    "capability_floor": false,
+    "maturity_gate": false
   },
   "closure_ledger": {
     "schema_version": "netsec.release_closure_audit/1",
@@ -19,28 +20,14 @@
     "invalid_entries": [],
     "entry_count": 15,
     "status_counts": {
-      "closed_by_replay": 10,
+      "closed_by_replay": 11,
       "deferred_with_operator_reason": 0,
-      "empirical_pending": 2,
+      "empirical_pending": 3,
       "fixed_awaiting_replay": 1,
       "open_design": 0,
-      "open_implementation": 2
+      "open_implementation": 0
     },
     "blocking_entries": [
-      {
-        "id": "capability-high-watermark",
-        "status": "open_implementation",
-        "category": "capability",
-        "title": "Capability may not regress below R124",
-        "owner": "agent-platform"
-      },
-      {
-        "id": "context-workboard",
-        "status": "open_implementation",
-        "category": "context",
-        "title": "Prompt growth is controlled by typed workboards and evidence pointers",
-        "owner": "agent-context"
-      },
       {
         "id": "deterministic-contract-failures",
         "status": "fixed_awaiting_replay",
@@ -49,7 +36,7 @@
         "owner": "tool-runtime"
       }
     ],
-    "blocking_count": 3
+    "blocking_count": 1
   },
   "capability_floor": {
     "schema_version": "netsec.release_capability_floor/1",
@@ -293,11 +280,7 @@
     ]
   },
   "provenance": {
-    "passed": false,
-    "failures": [
-      {
-        "kind": "provenance_missing"
-      }
-    ]
+    "passed": true,
+    "failures": []
   }
 }

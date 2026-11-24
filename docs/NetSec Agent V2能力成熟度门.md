@@ -107,9 +107,15 @@
 `scripts/run_acceptance.ps1` 已接入该门；缺少 ledger、baseline、candidate 证据或 clean
 package 身份时直接非零退出。
 
-当前 R164 准入结果冻结在 `docs/r164-release-gate.json`：15 条 ledger 行 schema 有效，
-其中 11 条仍阻断；capability floor、maturity gate 和 provenance 均失败，
-`live_run_authorized=false`。这正是预期的 fail-closed 结果。
+`scripts/release_gate.py --mode pre-run` 与 `--mode post-run` 现在严格分离：
+
+- pre-run 要求 deterministic closure 清零、runtime ownership 通过、exact clean package
+  provenance 存在；不要求本次 run 尚未产生的 capability/scorecard。
+- post-run 才执行 R124/R145 capability floor、contract replay、behavior-strict 和 scorecard。
+
+R164 的 post-run 结果仍冻结为 FAIL。当前 closure ledger 为 11 条
+`closed_by_replay`、3 条 `empirical_pending`、1 条 `fixed_awaiting_replay`；唯一确定性
+阻断项是 provider 空工具意图/残缺 hypothesis/错误标量字段的契约失败总项。
 
 ## 状态、所有权与覆盖终态（2026-11-24）
 

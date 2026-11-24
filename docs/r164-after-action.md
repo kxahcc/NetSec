@@ -125,3 +125,23 @@ RSS 从 575,307,776 bytes 到 582,598,656 bytes，增长 7,290,880 bytes，低�
 
 R164 本身仍是 **FAIL / NO-GO**。本文件记录的是事后根因修复，不表示已经获得新的 live 能力
 基线，也没有启动补跑。
+
+## 后续工程收口（同日）
+
+后续没有启动新的 run，只处理 R164 暴露的共同机制：
+
+- canonical Host state 在 memory/SQL 两个持久化实现上增加统一 transition contract：revision
+  不得回退，target identity 不得改变，evidence refs 不得丢失，terminal obligation 不得复活，
+  terminal state 不得重写。
+- runtime ownership manifest 固定 canonical ledger、report snapshot、Host runner、state writer、
+  report writer 和 legacy Host task quarantine 的唯一所有者；静态 audit 已通过。
+- closure priority 改为 advisory，不再阻止或替换模型选择的 target action；mandatory debt 仍
+  由 finish invariant 阻断。
+- coverage debt 之外新增 `CoverageDisposition` 历史，分别记录 mechanism、surface/input review、
+mutation、evidence triage 和 endpoint visit 的终态与依据。
+- provider transcript 使用 32-message 稳定 chunk + 24-message raw tail。R164 final state
+  重放后 prompt chars `656,310 → 320,989`、transcript messages `376 → 59`，1M window 和
+  316,800 token watermark 不变。
+- release gate 拆为 pre-run admission 与 post-run acceptance。当前 ledger 只剩
+  `deterministic-contract-failures` 一个确定性阻断项；capability high-watermark 是对下一次
+  run 的事后验收，不再是启动 run 的循环前提。

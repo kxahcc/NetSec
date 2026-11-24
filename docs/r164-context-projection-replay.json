@@ -12,20 +12,20 @@
   },
   "after": {
     "turn_index": 102,
-    "prompt_chars": 320989,
+    "prompt_chars": 310482,
     "transcript_messages": 59,
-    "transcript_chars": 285619,
+    "transcript_chars": 275112,
     "history_projection_full_tail_messages": 24,
     "history_projection_stable_end_message_index": 352,
     "history_projection_chunk_count": 11,
     "history_projection_compacted_messages": 352,
     "history_projection_chars_before": 681898,
-    "history_projection_chars_after": 285619,
-    "history_projection_saved_chars": 396279,
+    "history_projection_chars_after": 275112,
+    "history_projection_saved_chars": 406786,
     "context_chars": 26269
   },
   "checks": {
-    "prompt_reduction_ratio": 0.5109,
+    "prompt_reduction_ratio": 0.5269,
     "stable_chunk_projection": true,
     "window_unchanged": true,
     "watermark_unchanged": true

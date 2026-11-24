@@ -1,0 +1,18 @@
+{
+  "schema_version": "netsec.release_provenance/1",
+  "run_id": "r164",
+  "commit": "a4f1d4d373202d34a8dc1b0110ce7133316d9af6",
+  "dirty": false,
+  "package_name": "netsec-agent-v2-phase-r-v2-a4f1d4d37.zip",
+  "package_sha256": "bab35c43d0c0ab7eacae75de77925e99e0b27897e7bb88198676c88db21e0373",
+  "build_revision": "a4f1d4d37320",
+  "source_run": "host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881",
+  "model": {
+    "provider": "deepseek_official",
+    "backend": "litellm",
+    "resolved_backend": "litellm",
+    "model": "deepseek-flash",
+    "base_url": "https://api.deepseek.com",
+    "fallback_count": 0
+  }
+}

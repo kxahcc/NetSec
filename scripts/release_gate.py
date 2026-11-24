@@ -322,7 +322,7 @@ def evaluate_release_gate(
     )
     provenance_audit = (
         evaluate_provenance(provenance)
-        if admit_live_run
+        if admit_live_run or accept_release
         else {"passed": True, "failures": [], "not_required": True}
     )
     checks = {
