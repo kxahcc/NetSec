@@ -2584,3 +2584,29 @@ R170 冻结了六个新的 blocking closure entry：
 最终 gate：replay invariants PASS，behavior-strict FAIL，capability high-watermark FAIL，
 scorecard `0.66 / FAIL`，maturity/release gate FAIL。完整冻结见
 `docs/r170-after-action.md` 与 `docs/r170-*`。R170 不再补跑，下一次 live run 必须重新授权。
+
+### R170 后七项根因收口（2026-11-25）
+
+Commit `0d2db5d63` 已关闭 R170 live 暴露的六个 blocking entry，并新增关闭 Judge cache
+与 critical coverage 两项合同。closure ledger 当前 blocking entry 为 0；
+`docs/r170-postfix-deterministic-replay.json` 为 `23/23 passed`。
+
+本轮改动：
+
+- critical proof/coverage window 不再执行与 mandatory/recommended frontier 无关的新目标动作；
+  model 仍自主选择具体 surface、工具和 payload；
+- mandatory proof row 按 endpoint+mechanism 合并，携带 deadline、action contract 与
+  state-change 必填阶段；
+- state workflow 允许 generic mutation response + transport/status，但必须由独立
+  post-change readback 或合法 effect probe 证明效果；
+- upload 在 cleanup 前自动探测父目录，只有 response 中实际出现文件名时才产生
+  directory-listing typed fact；
+- 迟到 `stage1.summary`/prioritisation 不再重开已完成 Report Writer，新 Host fact 仍可重开；
+- Judge 使用 bounded append-only conversation，ready claims 优先批量提交，提升跨 claim cache
+  前缀复用；
+- scorecard DVWA finding floor 从 release capability baseline 读取，移除 accepted verdicts
+  与 unique findings 的 21/20 口径冲突。
+
+验证证据：Host loop `460 passed`；worker/tool/report/scorecard 聚合 `178 passed`；release
+gate `15 passed`；guard `170 passed`；Ruff、compileall、diff-check、frontend typecheck/build
+通过。历史 R170 trace 仍保持 FAIL，不被本轮离线修复改写。

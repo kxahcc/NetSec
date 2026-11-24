@@ -1,0 +1,169 @@
+{
+  "schema_version": "netsec.release_gate/1",
+  "mode": "post_run",
+  "passed": false,
+  "contracts_ready": false,
+  "live_run_authorized": false,
+  "release_accepted": false,
+  "checks": {
+    "closure_ledger_valid": true,
+    "no_blocking_closure_entries": true,
+    "runtime_ownership": true,
+    "exact_build_provenance": false,
+    "capability_floor": false,
+    "maturity_gate": false
+  },
+  "closure_ledger": {
+    "schema_version": "netsec.release_closure_audit/1",
+    "passed": true,
+    "errors": [],
+    "invalid_entries": [],
+    "entry_count": 32,
+    "status_counts": {
+      "closed_by_replay": 28,
+      "deferred_with_operator_reason": 0,
+      "empirical_pending": 4,
+      "fixed_awaiting_replay": 0,
+      "open_design": 0,
+      "open_implementation": 0
+    },
+    "blocking_entries": [],
+    "blocking_count": 0
+  },
+  "capability_floor": {
+    "schema_version": "netsec.release_capability_floor/1",
+    "passed": false,
+    "failures": [
+      {
+        "kind": "extended_recall_below_floor",
+        "baseline": 0.8333,
+        "candidate": 0.625
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "csrf-password-change"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "upload-directory-listing"
+      }
+    ]
+  },
+  "runtime_ownership": {
+    "schema_version": "netsec.runtime_ownership_audit/1",
+    "passed": true,
+    "owner_count": 10,
+    "failures": []
+  },
+  "maturity_gate": {
+    "schema_version": "netsec.capability_maturity_gate/1",
+    "candidate": "docs\\r170-dvwa-oracle.json",
+    "replay": "docs\\r170-contract-replay.json",
+    "scorecard": "docs\\r170-acceptance-scorecard.json",
+    "passed": false,
+    "checks": {
+      "capability_high_watermarks": false,
+      "replay_invariants": true,
+      "behavior_strict": false,
+      "scorecard_pass": false
+    },
+    "capability_gate": {
+      "schema_version": "netsec.capability_release_gate/1",
+      "candidate": "docs\\r170-dvwa-oracle.json",
+      "passed": false,
+      "comparisons": [
+        {
+          "baseline": "docs\\r124-dvwa-oracle.json",
+          "passed": false,
+          "failures": [
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "csrf-password-change",
+              "class": "csrf",
+              "endpoint": "/vulnerabilities/csrf/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "upload-directory-listing",
+              "class": "info_disclosure",
+              "endpoint": "/hackable/uploads/"
+            },
+            {
+              "kind": "extended_recall_regressed",
+              "baseline": 0.8333,
+              "candidate": 0.625
+            }
+          ]
+        },
+        {
+          "baseline": "docs\\r145-dvwa-oracle.json",
+          "passed": false,
+          "failures": [
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "csrf-password-change",
+              "class": "csrf",
+              "endpoint": "/vulnerabilities/csrf/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "upload-directory-listing",
+              "class": "info_disclosure",
+              "endpoint": "/hackable/uploads/"
+            }
+          ]
+        }
+      ]
+    },
+    "behavior_failures": [
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 38,
+        "first_turn": 24,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "4967943e449f0b63088bc3e136c8dfc511800c5d5bfd37bb5cc02b64514debb4"
+      },
+      {
+        "kind": "report_writer_reopened_by_plumbing",
+        "event_types": [
+          "agent_framework.graph_run",
+          "agent_framework.service_handler_executed"
+        ]
+      }
+    ]
+  },
+  "provenance": {
+    "passed": false,
+    "failures": [
+      {
+        "kind": "commit_mismatch",
+        "expected": "0d2db5d63cda7ad5c08193587da77e33634eefc2",
+        "actual": "3f0c9ecc0840743826182b30b062683dd569d903"
+      }
+    ],
+    "normalized": {
+      "schema_version": "netsec.release_provenance/1",
+      "run_id": "r170",
+      "commit": "3f0c9ecc0840743826182b30b062683dd569d903",
+      "dirty": false,
+      "package_name": "netsec-agent-v2-phase-r-v2-3f0c9ecc0.zip",
+      "package_sha256": "cf89accc2771c7ef135a6e80e86d479f76849bc4a5a47f2084f5d403bf96e90c",
+      "build_revision": "3f0c9ecc0840",
+      "source_run": "host_asset_url_bafd3a744caf88caff06_handoff_3661e11446f7aa12",
+      "model": {
+        "provider": "deepseek_official",
+        "backend": "litellm",
+        "resolved_backend": "litellm",
+        "model": "deepseek-flash",
+        "base_url": "https://api.deepseek.com",
+        "fallback_count": 0
+      }
+    }
+  }
+}

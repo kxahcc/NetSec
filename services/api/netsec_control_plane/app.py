@@ -13955,8 +13955,8 @@ _report_draft_watermarks: dict[str, str] = {}
 #: draft.  The launch stays idempotent per content watermark instead.
 _report_writer_watermarks: dict[str, str] = {}
 
-#: The three events one graph advance writes by itself, whether or not it changed anything.
-#: The watermark skips exactly these: they moved it on every advance of a run whose facts
+#: Events a graph advance or stage projection writes by itself, whether or not they changed
+#: anything. The watermark skips exactly these: they moved it on every advance of a run whose facts
 #: were frozen, so the model writer re-ran every couple of minutes (measured on the fourth
 #: acceptance run, 2026-09-21: drafts at 09:48, 09:49, 09:51, 09:53, 09:54, 10:03 and 10:08).
 #: Deliberately narrow: a worker turn or a task update *can* carry news, so those stay in.
