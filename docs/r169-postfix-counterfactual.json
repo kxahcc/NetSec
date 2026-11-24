@@ -1,0 +1,49 @@
+{
+  "schema_version": "netsec.acceptance_counterfactual/1",
+  "source_run": "r169",
+  "source_build": "f2063cdd1d8e6e5bcbe6230d68f3a4c08337cb69",
+  "fix_commit": "5cd277c6d",
+  "live_result_changed": false,
+  "capability_frontier": {
+    "open_opportunities_before": 3,
+    "open_opportunities_after": 5,
+    "newly_open": [
+      {
+        "target": "http://127.0.0.1:9100/vulnerabilities/upload",
+        "method": "POST",
+        "parameter": "uploaded",
+        "fact_kinds": [
+          "state_change_readback",
+          "upload_acceptance",
+          "upload_cleanup_verified",
+          "upload_readback"
+        ],
+        "candidate_claim_class": "file_upload"
+      }
+    ],
+    "reason": "A refuted broader claim no longer consumes evidence for a narrower supported mechanism."
+  },
+  "cache_structure": {
+    "observed_hit_rate": 0.7768,
+    "observed_prefix_break_calls": 16,
+    "observed_middle_changed_calls": 14,
+    "observed_head_changed_calls": 2,
+    "observed_wasted_prompt_chars": 1343829,
+    "final_state_history_chunk_count_after_fix": 0,
+    "min_compaction_trigger_chars": 400000,
+    "context_ceiling_compaction_trigger_chars_900k_profile": 3060000,
+    "reason": "Routine 32-message chunk rewriting is disabled until the transcript approaches the configured context ceiling."
+  },
+  "proof_contracts": {
+    "artifact_uri_failures_observed": 3,
+    "restoration_mismatch_failures_observed": 3,
+    "fixes": [
+      "duplicate artifacts prefix normalization",
+      "unique hyphen/underscore run-id resolution",
+      "rotating CSRF/user_token restoration identity normalization"
+    ],
+    "deterministic_replay_scenarios": 18,
+    "deterministic_replay_passed": true
+  },
+  "acceptance_claim": "This proves structural recovery only. It does not raise the historical live R169 capability count and does not replace a future authorized acceptance run."
+}

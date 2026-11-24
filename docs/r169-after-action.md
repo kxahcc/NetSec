@@ -167,3 +167,5 @@ R169 冻结 state 暴露了四个可离线关闭的结构性问题：
 新增 deterministic replay 后为 `18/18 passed`。R169 final state 重放的 open frontier 从
 3 项变为 5 项，并恢复 file-upload candidate。以上是离线结构恢复，不表示已经取得新的 live
 能力高水位。
+
+机器可读反事实读数见 `docs/r169-postfix-counterfactual.json`。
