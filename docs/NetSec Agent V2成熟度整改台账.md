@@ -2539,3 +2539,8 @@ median `60,200`、115 turns / 126 Host calls / 167 tool calls、scorecard `0.653
   audit 放到唯一 terminal write 之前，completion 只能幂等重放同一决定。
 
 冻结产物为 `docs/r169-*`。R169 是 FAIL / NO-GO，没有启动补跑。
+
+R169 后确定性修复 commit `7c7501ec9` 已关闭上述两项：所有 persisted-lease 时间比较统一
+经过 `as_utc_datetime`；finish node 在 checkpoint 前执行终态一致性审计，truthful partial
+settlement 直接持久化 `budget_exhausted`，不再产生 `finished -> budget_exhausted` 的非法
+降级。R169 deterministic replay 扩为 14/14 passed。R169 live 结果本身仍为 FAIL。

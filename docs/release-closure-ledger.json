@@ -328,13 +328,19 @@
       "invariant": "SQLite naive UTC datetimes and aware runtime datetimes must be normalized before any lease expiry, heartbeat or sweep comparison.",
       "root_mechanism": "R169 fixed the sweep but left execution_authority.heartbeat comparing a naive persisted expires_at with an aware current time, producing 856 HTTP 500 heartbeat failures.",
       "evidence_runs": ["r169"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": ["docs/r169-runtime-failures.json"],
+      "fix_commit": "7c7501ec9",
+      "fail_first_tests": [
+        "tests/unit/test_execution_authority_core_gate.py::test_sqlite_naive_persisted_lease_can_be_heartbeated",
+        "tests/unit/test_orchestration_maturity.py::test_expire_stale_task_leases_normalizes_sqlite_naive_timestamps"
+      ],
+      "replay_evidence": [
+        "docs/r169-deterministic-contract-replay.json",
+        "docs/r169-runtime-failures.json"
+      ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "agent-runtime",
-      "notes": "Must be fixed through one shared UTC-normalization helper used by every persisted lease consumer, then covered by a persisted-heartbeat regression."
+      "notes": "A shared as_utc_datetime helper now normalizes every persisted lease expiry, heartbeat and sweep comparison. The R169 replay performs a real authority heartbeat against a naive SQLite-style lease."
     },
     {
       "id": "single-terminal-decision",
@@ -343,13 +349,18 @@
       "invariant": "The finish checkpoint and worker completion callback must agree on terminal_status before the first terminal state is persisted.",
       "root_mechanism": "R169 persisted finished@115, then the worker settlement audit required budget_exhausted@115; immutable persistence correctly rejected the downgrade and left the HostRun running.",
       "evidence_runs": ["r169"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": ["docs/r169-runtime-failures.json"],
+      "fix_commit": "7c7501ec9",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_finish_checkpoint_uses_the_reconciled_partial_terminal_status"
+      ],
+      "replay_evidence": [
+        "docs/r169-deterministic-contract-replay.json",
+        "docs/r169-runtime-failures.json"
+      ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "host-agent",
-      "notes": "Do not weaken the immutable guard. Move the unresolved-work settlement audit before the single terminal write and make completion idempotent on that decision."
+      "notes": "The finish node now applies the independent consistency guard before saving its checkpoint. A truthful partial settlement is checkpointed as budget_exhausted, so completion idempotently replays the same terminal decision without weakening immutability."
     }
   ]
 }

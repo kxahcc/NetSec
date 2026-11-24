@@ -94,3 +94,56 @@ weighted capability、behavior-strict、scorecard 和 capability high-watermark 
 R169 没有被改写为成功，也没有启动补跑。下一次 live run 之前，必须先关闭 heartbeat
 time normalization 和 single terminal-decision 两项阻断，并重新通过全量、同包与 release
 gate。
+
+## 运行后确定性修复（commit `7c7501ec9`）
+
+两项阻断已在代码层关闭，并加入 fail-first 与 deterministic replay：
+
+- `agent_runtime.as_utc_datetime` 现在是租约时间比较的统一入口；
+  `execution_authority.heartbeat`、lease acquisition、stale-lease projection 和 sweep
+  都经过同一归一化。
+- `_finish_node` 在写 checkpoint 前执行 finished-state consistency guard。truthful partial
+  settlement 直接以 `budget_exhausted` 持久化，completion 回调只能幂等重放同一终态。
+
+新增 replay：
+
+- `persisted_naive_lease_heartbeat`
+- `single_terminal_decision_checkpoint`
+
+`docs/r169-deterministic-contract-replay.json` 当前为 14/14 passed。R169 live 结果仍保持
+FAIL，本次修复不追认该轮为成功。
+
+## 为什么这两项修复不会自动恢复 20 findings 和 90% cache
+
+R169 与 R124 的预算使用并不存在“回合太少”：
+
+| 指标 | R124 | R169 |
+|---|---:|---:|
+| confirmed findings | 20 | 12 |
+| Host turns | 117 | 115 |
+| Host model calls | 148 | 126 |
+| tool calls | 198 | 167 |
+| cache hit | 89.82% | 76.51% |
+
+能力差异来自回合构成，而不是终态 bug 自动造成的数量损失：
+
+- R124 有 19 次 `http_state_change_workflow`（13 成功）、19 次 `browser_verify`、
+  124 次 `curl_http_probe` 和 33 次 `resource_read`。
+- R169 只有 9 次 state workflow（2 成功、6 失败）、8 次 browser、83 次 curl 和 56 次
+  resource read；同时有 21 次 claim-lane repair、15 次 obligation alias resolve、6 次
+  decision loop breaker。更多回合花在读取、别名重绑、合同修复和 coverage triage，而不是
+  状态变更/browser proof。
+- R169 的 upload 事务曾产生 `upload_transaction_cleanup_unresolved`，但最终没有形成
+  accepted file-upload finding；CSRF、brute force、CSP、users directory 和 phpinfo 也没有
+  达到可提交的 proof contract。这些是 capability/proof-plan 问题，不是 heartbeat 或终态
+  checkpoint 修复能自动解决的。
+
+Cache 也不是简单由 transcript 越小越好决定。R169 把常规 prompt 从 R124 的中位数
+115,798 降到 60,200，但动态 workboard、coverage triage、claim repair 和 action feedback
+仍逐回合变化；固定 system/tool schema 可以命中，新增的 volatile tail 不能命中。结果总
+prompt 缩小后，不可缓存的动态部分占比反而更高，cache 从 89.82% 降到 76.51%。下一步应
+稳定工作板前缀、减少重复 action/coverage 文本，而不是继续降低 context watermark。
+
+因此能力恢复需要独立的能力工程 workstream：修复 state workflow 合同、让 proof plan 直接
+消费已有证据缺口、压缩 coverage triage 噪声、稳定上下文前缀，并用 R124/R145 replay 与
+external oracle 验证 20-finding floor。R169 终态与时间修复不能替代这部分。
