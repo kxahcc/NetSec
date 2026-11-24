@@ -30,7 +30,7 @@
       "invariant": "Task, run, graph, obligation, evidence, verdict, finding, report and UI projections must read one canonical ledger snapshot.",
       "root_mechanism": "Multiple projections can independently aggregate the same facts and disagree at terminal time.",
       "evidence_runs": ["r164"],
-      "fix_commit": "1908fabbe",
+      "fix_commit": "90a5f8a3a",
       "fail_first_tests": [
         "tests/unit/test_report_ledger_consistency.py::test_latest_workboard_event_does_not_erase_the_last_report_projection",
         "tests/unit/test_control_plane_store.py::test_store_persists_one_host_target_state_outside_the_event_payload",
@@ -52,7 +52,7 @@
       "invariant": "There is one executable Host loop, one report lifecycle and one worker ownership path for each operation.",
       "root_mechanism": "Compatibility branches and duplicate loops can reintroduce previously fixed failures.",
       "evidence_runs": ["r163", "r164"],
-      "fix_commit": "1908fabbe",
+      "fix_commit": "90a5f8a3a",
       "fail_first_tests": [
         "tests/unit/test_host_stage_attack_channels.py::test_retired_host_stage_channel_projection_has_no_product_symbol",
         "tests/unit/test_host_stage_next_action_codes.py::test_next_action_is_the_target_loop_decision_not_a_stage_sentence",
@@ -71,7 +71,7 @@
       "invariant": "Platform code must not select proof lanes or infer vulnerability outcomes beyond contract validation.",
       "root_mechanism": "Priority, cooldown and repair branches duplicate model reasoning and create conflicting control decisions.",
       "evidence_runs": ["r163", "r164"],
-      "fix_commit": "1908fabbe",
+      "fix_commit": "90a5f8a3a",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_tool_actions_never_execute_unrequested_discovery_gets",
         "tests/unit/test_host_target_agent_loop.py::test_repeatedly_deferred_breadth_debt_is_advisory_not_a_platform_veto",
