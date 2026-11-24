@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Protocol
@@ -34,6 +35,7 @@ from netsec_web_intel_agent import (
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .event_taxonomy import assert_event_type_is_classified
+from .host_target_state_contract import validate_host_target_state_transition
 from .obligations import existing_selection_for
 
 if TYPE_CHECKING:
@@ -1335,6 +1337,11 @@ class InMemoryControlPlaneStore:
         state: dict[str, Any],
     ) -> None:
         self.get_host_run(engagement_id, run_id)
+        existing = self._host_target_states.get(engagement_id, {}).get(run_id)
+        validate_host_target_state_transition(
+            existing if isinstance(existing, Mapping) else None,
+            state,
+        )
         self._host_target_states.setdefault(engagement_id, {})[run_id] = dict(state)
         self._mutation_version += 1
 

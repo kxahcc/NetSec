@@ -55,6 +55,7 @@ from netsec_web_intel_agent import (
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .event_taxonomy import assert_event_type_is_classified
+from .host_target_state_contract import validate_host_target_state_transition
 
 from .agent_runtime import AgentRuntimeTaskLease
 from .obligations import existing_selection_for
@@ -1485,11 +1486,15 @@ class SqlControlPlaneStore:
             if not self._host_run_exists(conn, engagement_id, run_id):
                 raise ContractViolation(f"unknown host run {run_id}")
             existing = conn.execute(
-                select(host_target_states.c.run_id).where(
+                select(host_target_states.c.state).where(
                     host_target_states.c.engagement_id == engagement_id,
                     host_target_states.c.run_id == run_id,
                 )
             ).scalar_one_or_none()
+            validate_host_target_state_transition(
+                existing if isinstance(existing, dict) else None,
+                state,
+            )
             values = {
                 "state": dict(state),
                 "updated_at": _utc_now(),

@@ -41,6 +41,7 @@ class HostReportSnapshot(BaseModel):
     verdicts: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     findings: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     coverage_debt: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    coverage_dispositions: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     usage: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -97,6 +98,9 @@ def build_host_report_snapshot(
         coverage_debt=tuple(
             row.model_dump(mode="json") for row in ledger.coverage_debt
         ),
+        coverage_dispositions=tuple(
+            row.model_dump(mode="json") for row in ledger.coverage_dispositions
+        ),
         usage={
             "turn_index": int(state.turn_index or 0),
             "model": dict(model_usage),
@@ -141,6 +145,9 @@ def compact_host_report_projection(
         "verdicts": [dict(row) for row in snapshot.verdicts],
         "findings": [dict(row) for row in snapshot.findings],
         "coverage_debt": [dict(row) for row in snapshot.coverage_debt],
+        "coverage_dispositions": [
+            dict(row) for row in snapshot.coverage_dispositions
+        ],
         "usage": dict(snapshot.usage),
     }
 

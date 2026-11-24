@@ -240,6 +240,78 @@ def test_store_persists_one_host_target_state_outside_the_event_payload() -> Non
     )
 
 
+def test_store_rejects_stale_terminal_and_identity_corrupting_state_writes() -> None:
+    store, engagement_id, asset_id = populated_store()
+    store.approve_assets(engagement_id, (asset_id,), actor_id="operator")
+    record = store.get_engagement(engagement_id)
+    handoff = PentestHandoff(
+        handoff_id="handoff-state-guard",
+        source_package_id="pkg-state-guard",
+        target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+        approved_asset_ids=(asset_id,),
+        scope_snapshot=record.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace="host-state-guard",
+            evidence_namespace="evidence-state-guard",
+            approval_queue_id="approval-state-guard",
+        ),
+    )
+    host_run = HostRunRecord(
+        run_id="host-state-guard",
+        engagement_id=engagement_id,
+        handoff=handoff,
+    )
+    store.create_host_run(host_run, actor="operator")
+    base = {
+        "engagement_id": engagement_id,
+        "host_run_id": host_run.run_id,
+        "target": "http://www.example.test/",
+        "turn_index": 3,
+        "terminal_status": "",
+        "evidence_refs": ["ev-1"],
+        "obligations": {"obligation:one": {"status": "accepted"}},
+    }
+    store.save_host_target_state(engagement_id, host_run.run_id, base)
+
+    with pytest.raises(ContractViolation, match="revision regressed"):
+        store.save_host_target_state(
+            engagement_id,
+            host_run.run_id,
+            {**base, "turn_index": 2},
+        )
+    with pytest.raises(ContractViolation, match="identity changed"):
+        store.save_host_target_state(
+            engagement_id,
+            host_run.run_id,
+            {**base, "target": "http://other.example.test/", "turn_index": 4},
+        )
+    with pytest.raises(ContractViolation, match="dropped evidence"):
+        store.save_host_target_state(
+            engagement_id,
+            host_run.run_id,
+            {**base, "turn_index": 4, "evidence_refs": []},
+        )
+    with pytest.raises(ContractViolation, match="terminal obligation state changed"):
+        store.save_host_target_state(
+            engagement_id,
+            host_run.run_id,
+            {
+                **base,
+                "turn_index": 4,
+                "obligations": {"obligation:one": {"status": "testing"}},
+            },
+        )
+
+    terminal = {**base, "turn_index": 4, "terminal_status": "finished"}
+    store.save_host_target_state(engagement_id, host_run.run_id, terminal)
+    with pytest.raises(ContractViolation, match="terminal host target state is immutable"):
+        store.save_host_target_state(
+            engagement_id,
+            host_run.run_id,
+            {**terminal, "turn_index": 5},
+        )
+
+
 def test_store_model_usage_ledger_records_and_survives_delete() -> None:
     store, engagement_id, _asset_id = populated_store()
     store.append_event(

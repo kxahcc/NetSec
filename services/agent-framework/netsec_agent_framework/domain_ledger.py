@@ -304,6 +304,23 @@ class CoverageDebt(DomainLedgerModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class CoverageDisposition(DomainLedgerModel):
+    """A terminal, evidence-bound disposition of one coverage obligation."""
+
+    disposition_id: str
+    kind: str
+    target: str = ""
+    method: str = ""
+    parameter: str = ""
+    mechanism_class: str = ""
+    effect_kind: str = "custom"
+    status: str = ""
+    basis: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    reason: str = ""
+    turn_index: int = 0
+
+
 class CanonicalDomainLedger(DomainLedgerModel):
     schema_version: str = DOMAIN_LEDGER_SCHEMA_VERSION
     engagement_id: str
@@ -320,6 +337,7 @@ class CanonicalDomainLedger(DomainLedgerModel):
     verdicts: tuple[EvidenceVerdict, ...] = Field(default_factory=tuple)
     findings: tuple[Finding, ...] = Field(default_factory=tuple)
     coverage_debt: tuple[CoverageDebt, ...] = Field(default_factory=tuple)
+    coverage_dispositions: tuple[CoverageDisposition, ...] = Field(default_factory=tuple)
 
     def coverage_summary(self) -> dict[str, Any]:
         """One set of coverage readings shared by Host, API, report and UI."""
@@ -327,6 +345,11 @@ class CanonicalDomainLedger(DomainLedgerModel):
         debt_by_kind: dict[str, int] = {}
         for debt in self.coverage_debt:
             debt_by_kind[debt.kind] = debt_by_kind.get(debt.kind, 0) + 1
+        disposition_by_kind: dict[str, int] = {}
+        for disposition in self.coverage_dispositions:
+            disposition_by_kind[disposition.kind] = (
+                disposition_by_kind.get(disposition.kind, 0) + 1
+            )
         input_keys = {
             (row.target.casefold(), row.method, row.location.casefold(), row.name.casefold())
             for row in self.surface_facts
@@ -382,6 +405,10 @@ class CanonicalDomainLedger(DomainLedgerModel):
             "finding_contract_debt_count": debt_by_kind.get("finding_contract", 0),
             "target_unreachable_debt_count": debt_by_kind.get("target_unreachable", 0),
             "coverage_debt_by_kind": dict(sorted(debt_by_kind.items())),
+            "coverage_disposition_count": len(self.coverage_dispositions),
+            "coverage_disposition_by_kind": dict(
+                sorted(disposition_by_kind.items())
+            ),
         }
 
     def summary(self) -> dict[str, Any]:
@@ -448,6 +475,7 @@ class CanonicalDomainLedger(DomainLedgerModel):
                 )
             ),
             "coverage_debt_count": len(self.coverage_debt),
+            "coverage_disposition_count": len(self.coverage_dispositions),
             "verdict_status_counts": dict(sorted(verdict_counts.items())),
             "hypothesis_effect_kind_counts": dict(
                 sorted(hypothesis_effect_kind_counts.items())
@@ -755,6 +783,195 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
             deep=True,
         )
     return tuple(sorted(merged.values(), key=lambda row: row.debt_id))
+
+
+def _coverage_dispositions_for_state(
+    state: Any,
+    verdicts: Iterable[EvidenceVerdict],
+) -> tuple[CoverageDisposition, ...]:
+    """Project terminal coverage decisions without deleting debt history."""
+
+    dispositions: dict[str, CoverageDisposition] = {}
+
+    def add(
+        kind: str,
+        *parts: Any,
+        target: Any = "",
+        method: Any = "",
+        parameter: Any = "",
+        mechanism_class: Any = "",
+        effect_kind: Any = "custom",
+        status: str,
+        basis: Any = (),
+        evidence_refs: Any = (),
+        reason: Any = "",
+        turn_index: Any = 0,
+    ) -> None:
+        disposition_id = _stable_id("coverage-disposition", kind, *parts)
+        dispositions[disposition_id] = CoverageDisposition(
+            disposition_id=disposition_id,
+            kind=kind,
+            target=_canonical_target(target),
+            method=str(method or "GET").strip().upper(),
+            parameter=str(parameter or "").strip(),
+            mechanism_class=canonical_class_name(mechanism_class),
+            effect_kind=str(effect_kind or "custom").strip().lower(),
+            status=str(status or "").strip().lower(),
+            basis=_strings(basis),
+            evidence_refs=_strings(evidence_refs),
+            reason=str(reason or "").strip()[:600],
+            turn_index=max(0, int(turn_index or 0)),
+        )
+
+    verdict_rows = tuple(verdicts)
+    for verdict in verdict_rows:
+        status = str(verdict.status or "").strip().lower()
+        if status not in {"accepted", "refuted"}:
+            continue
+        add(
+            "mechanism",
+            verdict.claim_class,
+            verdict.target,
+            verdict.method,
+            verdict.parameter,
+            status=status,
+            target=verdict.target,
+            method=verdict.method,
+            parameter=verdict.parameter,
+            mechanism_class=verdict.claim_class,
+            effect_kind=verdict.effect_kind,
+            evidence_refs=verdict.evidence_refs,
+            reason=verdict.reason,
+            turn_index=getattr(state, "turn_index", 0),
+        )
+
+    for raw in getattr(state, "surface_review_records", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        disposition = str(raw.get("disposition") or "").strip().lower()
+        basis = _strings(raw.get("basis"))
+        evidence_refs = _strings(raw.get("evidence_refs"))
+        reason = str(raw.get("reason") or "").strip()
+        if disposition not in {"tested", "not_applicable", "out_of_scope", "duplicate"}:
+            continue
+        if not reason or (disposition == "tested" and not evidence_refs):
+            continue
+        add(
+            "surface_review",
+            raw.get("endpoint"),
+            raw.get("method") or "GET",
+            raw.get("parameter") or raw.get("name"),
+            disposition,
+            target=raw.get("endpoint"),
+            method=raw.get("method"),
+            parameter=raw.get("parameter") or raw.get("name"),
+            mechanism_class=raw.get("claim_class") or raw.get("class"),
+            status=disposition,
+            basis=(*basis, "model_surface_review"),
+            evidence_refs=(*evidence_refs, *basis),
+            reason=reason,
+            turn_index=raw.get("turn_index") or 0,
+        )
+
+    for raw in getattr(state, "applicability_records", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        reason = str(raw.get("reason") or "").strip()
+        basis = _strings(raw.get("basis"))
+        narrowed = {
+            canonical_class_name(item)
+            for item in _strings(raw.get("narrowed") or raw.get("narrowed_classes"))
+            if canonical_class_name(item)
+        }
+        if not reason or not basis or not narrowed:
+            continue
+        endpoint = raw.get("endpoint") or raw.get("target")
+        method = raw.get("method") or "GET"
+        name = raw.get("name") or raw.get("parameter") or raw.get("param")
+        for mechanism_class in sorted(narrowed):
+            add(
+                "input_review",
+                endpoint,
+                method,
+                name,
+                mechanism_class,
+                target=endpoint,
+                method=method,
+                parameter=name,
+                mechanism_class=mechanism_class,
+                status="not_applicable",
+                basis=(*basis, "model_applicability_narrowing"),
+                evidence_refs=basis,
+                reason=reason,
+                turn_index=raw.get("turn_index") or 0,
+            )
+
+    for endpoint in getattr(state, "visited_endpoints", ()) or ():
+        target = _coverage_target(endpoint)
+        if not target:
+            continue
+        add(
+            "endpoint_visit",
+            target,
+            "GET",
+            target=target,
+            method="GET",
+            status="observed",
+            basis=("successful_target_request",),
+            reason="target request completed",
+            turn_index=getattr(state, "turn_index", 0),
+        )
+
+    for raw in getattr(state, "durable_mutations", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        if str(raw.get("cleanup_status") or "").strip().lower() != "verified":
+            continue
+        for endpoint in raw.get("endpoints") or ():
+            add(
+                "mutation",
+                raw.get("mutation_id"),
+                endpoint,
+                target=endpoint,
+                status="restored",
+                basis=(str(raw.get("cleanup_basis") or "verified_cleanup"),),
+                evidence_refs=raw.get("evidence_refs") or (),
+                reason="durable mutation cleanup verified",
+                turn_index=raw.get("turn_index") or 0,
+            )
+
+    terminal_refs = {
+        ref
+        for verdict in verdict_rows
+        if str(verdict.status or "").strip().lower() in {"accepted", "refuted"}
+        for ref in _evidence_aliases(verdict.evidence_refs)
+    }
+    for raw in getattr(state, "evidence_opportunities", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        if not evidence_opportunity_is_model_linked(
+            state,
+            raw,
+            used_evidence_refs=terminal_refs,
+        ):
+            continue
+        add(
+            "evidence_triage",
+            raw.get("opportunity_id"),
+            raw.get("target"),
+            raw.get("method"),
+            raw.get("parameter") or raw.get("param"),
+            target=raw.get("target"),
+            method=raw.get("method"),
+            parameter=raw.get("parameter") or raw.get("param"),
+            status="resolved",
+            basis=("model_linked_terminal_decision",),
+            evidence_refs=raw.get("evidence_refs") or (),
+            reason="strong target evidence was consumed by a terminal model decision",
+            turn_index=raw.get("turn_index") or 0,
+        )
+
+    return tuple(sorted(dispositions.values(), key=lambda row: row.disposition_id))
 
 
 def _evidence_aliases(value: Any) -> set[str]:
@@ -3487,6 +3704,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             )
         )
 
+    coverage_dispositions = _coverage_dispositions_for_state(
+        state,
+        canonical_verdicts.values(),
+    )
     return CanonicalDomainLedger(
         engagement_id=str(getattr(state, "engagement_id", "") or ""),
         mission_id=str(getattr(state, "mission_id", "") or ""),
@@ -3508,11 +3729,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         coverage_debt=_merge_coverage_debts(
             (*coverage_debt, *finding_contract_debts)
         ),
+        coverage_dispositions=coverage_dispositions,
     )
 
 __all__ = [
     "CanonicalDomainLedger",
     "CoverageDebt",
+    "CoverageDisposition",
     "DomainEvidence",
     "EvidenceVerdict",
     "Finding",

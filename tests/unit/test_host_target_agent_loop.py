@@ -58,7 +58,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_exploration_switch_checkpoint,
     _prepare_turn_guidance,
     _guidance_transcript_message,
-    _enforce_closure_priority,
+    _record_closure_priority_advisory,
     _coverage_candidate_key,
     _surface_focus_from_turn,
     _input_unit_key,
@@ -3506,7 +3506,7 @@ def test_target_review_closes_after_successful_static_discovery() -> None:
     assert "No blocking coverage" in review["reason"]
 
 
-def test_closure_window_blocks_unrelated_work_while_csrf_proof_is_open() -> None:
+def test_closure_window_records_advisory_without_replacing_model_action() -> None:
     csrf_target = "http://target.test/vulnerabilities/csrf"
     state = _state(
         turn_index=16,
@@ -3540,9 +3540,9 @@ def test_closure_window_blocks_unrelated_work_while_csrf_proof_is_open() -> None
     assert csrf_surface["mechanism_class"] == "csrf"
     assert "http_state_change_workflow" in csrf_surface["candidate_tools"]
 
-    blocked = _state(**state.model_dump())
-    allowed = _enforce_closure_priority(
-        blocked,
+    advisory = _state(**state.model_dump())
+    allowed = _record_closure_priority_advisory(
+        advisory,
         {
             "tool_calls": [
                 {
@@ -3552,11 +3552,16 @@ def test_closure_window_blocks_unrelated_work_while_csrf_proof_is_open() -> None
             ]
         },
     )
-    assert allowed is False
-    assert blocked.budget["closure_priority_miss_count"] == 1
+    assert allowed is True
+    assert advisory.budget["closure_priority_miss_count"] == 1
+    assert advisory.budget["closure_priority_advisory_count"] == 1
+    assert any(
+        row.get("kind") == "closure_priority_deferred"
+        for row in advisory.memory
+    )
 
     addressed = _state(**state.model_dump())
-    allowed = _enforce_closure_priority(
+    allowed = _record_closure_priority_advisory(
         addressed,
         {
             "tool_calls": [
@@ -3571,7 +3576,7 @@ def test_closure_window_blocks_unrelated_work_while_csrf_proof_is_open() -> None
     assert addressed.budget["closure_priority_completed_count"] == 1
 
 
-def test_closure_window_does_not_repeat_an_empty_block_after_the_first_miss() -> None:
+def test_closure_window_keeps_recording_misses_without_an_override_loop() -> None:
     csrf_target = "http://target.test/vulnerabilities/csrf"
     state = _state(
         turn_index=16,
@@ -3586,7 +3591,7 @@ def test_closure_window_does_not_repeat_an_empty_block_after_the_first_miss() ->
         ],
     )
 
-    allowed = _enforce_closure_priority(
+    allowed = _record_closure_priority_advisory(
         state,
         {
             "tool_calls": [
@@ -3600,11 +3605,8 @@ def test_closure_window_does_not_repeat_an_empty_block_after_the_first_miss() ->
 
     assert allowed is True
     assert state.budget["closure_priority_miss_count"] == 2
+    assert state.budget["closure_priority_advisory_count"] == 1
     assert state.budget["closure_priority_override_count"] == 1
-    assert any(
-        row.get("kind") == "closure_priority_repeated_miss_override"
-        for row in state.memory
-    )
 
 
 def test_upload_readback_derives_the_parent_directory_probe_surface() -> None:

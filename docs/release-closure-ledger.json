@@ -28,11 +28,11 @@
       "evidence_runs": ["r164"],
       "fix_commit": "",
       "fail_first_tests": [],
-      "replay_evidence": [],
+      "replay_evidence": ["docs/runtime-ownership-audit.json"],
       "capability_impact": "blocking",
       "status": "open_design",
       "owner": "agent-platform",
-      "notes": "R164 has no orphan accepted verdicts, but a completed end-to-end ownership audit and static enforcement are still missing."
+      "notes": "Canonical reducer/snapshot ownership is static-audited, and in-memory/SQL target-state writes now enforce monotonic revision, stable identity, retained evidence, terminal obligation immutability and terminal-state immutability. Remaining scope is the final downstream projection audit."
     },
     {
       "id": "legacy-runtime-retirement",
@@ -43,11 +43,11 @@
       "evidence_runs": ["r163", "r164"],
       "fix_commit": "",
       "fail_first_tests": [],
-      "replay_evidence": [],
+      "replay_evidence": ["docs/runtime-ownership-audit.json"],
       "capability_impact": "blocking",
       "status": "open_implementation",
       "owner": "agent-platform",
-      "notes": "A runtime ownership manifest and unreachable-legacy guard still need to be implemented and audited."
+      "notes": "Runtime ownership manifest and static audit now pass; legacy Host-stage metadata is rejected at task creation and claim boundaries. Final retirement review remains."
     },
     {
       "id": "model-platform-ownership",
@@ -58,11 +58,11 @@
       "evidence_runs": ["r163", "r164"],
       "fix_commit": "",
       "fail_first_tests": [],
-      "replay_evidence": [],
+      "replay_evidence": ["docs/runtime-ownership-audit.json"],
       "capability_impact": "blocking",
       "status": "open_design",
       "owner": "agent-platform",
-      "notes": "The ownership audit must enumerate every platform branch that affects exploration or proof choice."
+      "notes": "Closure-priority no longer blocks or rewrites a model-selected target action; mandatory debt remains a finish invariant. The remaining audit must enumerate every other platform branch that affects exploration or proof choice."
     },
     {
       "id": "coverage-debt-lifecycle",

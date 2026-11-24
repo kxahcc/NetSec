@@ -5,6 +5,7 @@ param(
     [string]$CandidateMaturityOutput = "",
     [string]$ClosureLedger = "",
     [string]$CapabilityBaseline = "",
+    [string]$RuntimeOwnershipManifest = "docs/runtime-ownership.json",
     [string]$CandidateProvenance = "",
     [switch]$AdmitLiveRun
 )
@@ -81,7 +82,8 @@ if ($ClosureLedger -or $CapabilityBaseline -or $AdmitLiveRun) {
     "--baseline", $CapabilityBaseline,
     "--candidate", $CandidateOracle,
     "--replay", $CandidateReplay,
-    "--scorecard", $CandidateScorecard
+    "--scorecard", $CandidateScorecard,
+    "--runtime-ownership", $RuntimeOwnershipManifest
   )
   if ($CandidateProvenance) {
     $releaseArgs += @("--provenance", $CandidateProvenance)

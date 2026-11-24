@@ -2675,3 +2675,78 @@ def test_authentication_pair_infers_auth_and_bounded_bruteforce() -> None:
     )
 
     assert {"auth", "brute_force"} <= {row["class"] for row in candidates}
+
+
+def test_coverage_dispositions_record_terminal_history_separately_from_debt() -> None:
+    target = "http://target.test/item"
+    state = HostTargetLoopState(
+        engagement_id="eng-coverage-disposition",
+        host_run_id="run-coverage-disposition",
+        target="http://target.test/",
+        turn_index=7,
+        visited_endpoints=[target],
+        surface_review_records=[
+            {
+                "endpoint": "http://target.test/static",
+                "method": "GET",
+                "disposition": "not_applicable",
+                "reason": "static content only",
+                "basis": ["ev-static"],
+                "turn_index": 3,
+            }
+        ],
+        applicability_records=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+                "classes": [],
+                "narrowed": ["sqli"],
+                "basis": ["ev-item"],
+                "reason": "parameter is a fixed enum",
+                "decided_by": "model",
+                "turn_index": 4,
+            }
+        ],
+        durable_mutations=[
+            {
+                "mutation_id": "mutation-1",
+                "cleanup_status": "verified",
+                "cleanup_basis": "change_readback_rollback_verified",
+                "endpoints": [target],
+                "turn_index": 5,
+            }
+        ],
+        obligations={
+            "obligation:accepted": {
+                "id": "obligation:accepted",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": "http://target.test/config",
+                "method": "GET",
+                "status": "accepted",
+                "evidence_refs": ["ev-config"],
+                "report_fields": {
+                    "title": "Configuration exposure",
+                    "description": "Configuration content is exposed.",
+                    "risk_level": "low",
+                    "impact": "Configuration is disclosed.",
+                    "poc": "GET /config",
+                    "remediation": "Restrict configuration access.",
+                },
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    by_kind: dict[str, list] = {}
+    for row in ledger.coverage_dispositions:
+        by_kind.setdefault(row.kind, []).append(row)
+
+    assert {"mechanism", "surface_review", "input_review", "endpoint_visit", "mutation"} <= set(by_kind)
+    assert by_kind["mechanism"][0].status == "accepted"
+    assert by_kind["surface_review"][0].status == "not_applicable"
+    assert by_kind["input_review"][0].status == "not_applicable"
+    assert by_kind["mutation"][0].status == "restored"
+    assert ledger.summary()["coverage_disposition_count"] == len(ledger.coverage_dispositions)

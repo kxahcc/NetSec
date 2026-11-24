@@ -15,6 +15,8 @@ from release_gate import (  # noqa: E402
     evaluate_closure_ledger,
     evaluate_release_gate,
 )
+from runtime_ownership_audit import evaluate_runtime_ownership  # noqa: E402
+from deterministic_contract_replay import replay as replay_deterministic_contracts  # noqa: E402
 
 
 def _load(relative: str) -> dict:
@@ -112,6 +114,7 @@ def test_current_r164_ledger_and_capability_floor_still_block_release() -> None:
         ledger=ledger,
         baseline=baseline,
         candidate=candidate,
+        runtime_ownership={"passed": True},
         maturity={"passed": False},
         root=ROOT,
     )
@@ -148,6 +151,7 @@ def test_release_gate_passes_contract_audit_but_not_live_without_provenance() ->
         ledger=ledger,
         baseline=_baseline(),
         candidate=_candidate(),
+        runtime_ownership={"passed": True},
         maturity={"passed": True},
         root=ROOT,
         admit_live_run=True,
@@ -176,6 +180,7 @@ def test_release_gate_authorizes_only_closed_floor_passing_clean_build() -> None
         ledger=ledger,
         baseline=_baseline(),
         candidate=_candidate(),
+        runtime_ownership={"passed": True},
         maturity={"passed": True},
         root=ROOT,
         provenance=provenance,
@@ -225,3 +230,41 @@ def test_release_policy_cannot_be_weakened_to_waive_fixed_work(tmp_path: Path) -
     assert report["passed"] is False
     assert "blocking_status_policy_changed" in report["errors"]
     assert "release_policy_disabled:live_run_requires_capability_floor" in report["errors"]
+
+
+def test_runtime_ownership_audit_passes_for_the_active_architecture() -> None:
+    report = evaluate_runtime_ownership(
+        _load("docs/runtime-ownership.json"),
+        root=ROOT,
+    )
+
+    assert report["passed"] is True
+    assert report["owner_count"] >= 8
+    assert report["failures"] == []
+
+
+def test_runtime_ownership_audit_blocks_a_second_canonical_reducer(tmp_path: Path) -> None:
+    service = tmp_path / "services" / "api" / "netsec_control_plane"
+    service.mkdir(parents=True)
+    (service / "duplicate.py").write_text(
+        "def build_canonical_domain_ledger(value):\n    return value\n",
+        encoding="utf-8",
+    )
+    manifest = _load("docs/runtime-ownership.json")
+
+    report = evaluate_runtime_ownership(manifest, root=tmp_path)
+
+    assert report["passed"] is False
+    assert any(
+        row["kind"] == "canonical_symbol_definition_conflict"
+        and row.get("symbol") == "build_canonical_domain_ledger"
+        for row in report["failures"]
+    )
+
+
+def test_post_r164_deterministic_contract_replay_passes_all_known_shapes() -> None:
+    report = replay_deterministic_contracts()
+
+    assert report["passed"] is True
+    assert report["scenario_count"] == 7
+    assert {row["status"] for row in report["scenarios"]} == {"passed"}

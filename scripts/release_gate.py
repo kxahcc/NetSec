@@ -22,6 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from capability_maturity_gate import evaluate_maturity_gate
+from runtime_ownership_audit import (
+    DEFAULT_MANIFEST as DEFAULT_RUNTIME_OWNERSHIP_MANIFEST,
+    evaluate_runtime_ownership,
+)
 
 
 SCHEMA_VERSION = "netsec.release_gate/1"
@@ -291,6 +295,7 @@ def evaluate_release_gate(
     baseline: Mapping[str, Any],
     candidate: Mapping[str, Any],
     maturity: Mapping[str, Any],
+    runtime_ownership: Mapping[str, Any],
     root: Path = Path("."),
     provenance: Mapping[str, Any] | None = None,
     admit_live_run: bool = False,
@@ -313,6 +318,7 @@ def evaluate_release_gate(
         "no_blocking_closure_entries": int(ledger_audit.get("blocking_count") or 0)
         == 0,
         "capability_floor": bool(capability_floor.get("passed")),
+        "runtime_ownership": bool(runtime_ownership.get("passed")),
         "maturity_gate": bool(maturity.get("passed")),
         "exact_build_provenance": bool(provenance_audit.get("passed")),
     }
@@ -330,6 +336,7 @@ def evaluate_release_gate(
         "checks": checks,
         "closure_ledger": ledger_audit,
         "capability_floor": capability_floor,
+        "runtime_ownership": dict(runtime_ownership),
         "maturity_gate": dict(maturity),
         "provenance": provenance_audit,
     }
@@ -343,6 +350,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--replay", type=Path, required=True)
     parser.add_argument("--scorecard", type=Path, required=True)
     parser.add_argument("--provenance", type=Path)
+    parser.add_argument(
+        "--runtime-ownership",
+        type=Path,
+        default=DEFAULT_RUNTIME_OWNERSHIP_MANIFEST,
+    )
     parser.add_argument("--admit-live-run", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
@@ -362,12 +374,17 @@ def main(argv: list[str] | None = None) -> int:
         args.scorecard,
         baselines=comparison_paths,
     )
+    runtime_ownership = evaluate_runtime_ownership(
+        _load(args.runtime_ownership),
+        root=Path.cwd(),
+    )
     provenance = _load(args.provenance) if args.provenance else None
     report = evaluate_release_gate(
         ledger=ledger,
         baseline=baseline,
         candidate=_load(args.candidate),
         maturity=maturity,
+        runtime_ownership=runtime_ownership,
         root=Path.cwd(),
         provenance=provenance,
         admit_live_run=args.admit_live_run,

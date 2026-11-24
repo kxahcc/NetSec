@@ -13634,11 +13634,20 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
     ][:6]
 
 
-def _enforce_closure_priority(
+def _record_closure_priority_advisory(
     state: HostTargetLoopState,
     turn: Mapping[str, Any],
 ) -> bool:
-    """Prevent unrelated target work from starving state-changing proof debt."""
+    """Record, but never replace, the model's target-action decision.
+
+    Mandatory proof surfaces remain authoritative completion debt. The platform
+    can make that debt explicit, but it must not reject the model's exploration
+    action merely because a different surface has priority. A blocked action
+    produces no evidence while still consuming the run budget; the old two-miss
+    override therefore created an empty decision loop. The model chooses the
+    next target action, and settlement still refuses to finish while required
+    surfaces remain unresolved.
+    """
 
     frontier = exploration_frontier(state)
     required = {
@@ -13683,26 +13692,15 @@ def _enforce_closure_priority(
             "turn_index": state.turn_index,
         }
     )
-    if miss_count > 1:
-        # A hard reject is useful once as a planning checkpoint. Repeating it
-        # after the model already changed the attempted surface creates an
-        # empty dispatching loop: no observation, no claim and no debt change.
-        # Keep the mandatory debt live and let the action execute; settlement
-        # still cannot complete until the frontier is terminal.
-        state.budget["closure_priority_override_count"] = (
-            _non_negative_int(state.budget.get("closure_priority_override_count"))
-            + 1
-        )
-        state.memory.append(
-            {
-                "kind": "closure_priority_repeated_miss_override",
-                "miss_count": miss_count,
-                "attempted_surfaces": sorted(current)[:6],
-                "turn_index": state.turn_index,
-            }
-        )
-        return True
-    return False
+    state.budget["closure_priority_advisory_count"] = (
+        _non_negative_int(state.budget.get("closure_priority_advisory_count"))
+        + 1
+    )
+    state.budget["closure_priority_override_count"] = (
+        _non_negative_int(state.budget.get("closure_priority_override_count"))
+        + 1
+    )
+    return True
 
 
 def _enforce_finished_state_consistency(
@@ -18052,69 +18050,7 @@ def validate_agent_decision_turn(
             raise ValueError("tool_call_ids_must_be_unique_and_non_empty")
         update.pending_tool_calls = tool_calls
         _update_surface_focus(update, turn)
-        if not _enforce_closure_priority(update, turn):
-            update.pending_tool_calls = []
-            update.loop_condition = ""
-            update.last_decision = {
-                "schema_version": "netsec.host_model_decision/1",
-                "decision": "execute_tools",
-                "decided_by": "model",
-                "phase_label": update.phase_label,
-                "turn_index": update.turn_index,
-                "reason": "Blocked by closure priority gate.",
-                "tool_ids": [],
-                "hypothesis_ids": [],
-                "hypothesis_update_count": 0,
-                "claim_obligation_ids": [],
-            }
-            update.transcript.append(
-                {
-                    "role": "assistant",
-                    "content": json.dumps(
-                        {
-                            "decision": "execute_tools",
-                            "phase_label": update.phase_label,
-                            "execution_status": "blocked_by_closure_priority",
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                }
-            )
-            update.transcript.append(
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {
-                            "kind": "closure_priority_required",
-                            "required_surfaces": list(
-                                update.budget.get(
-                                    "closure_priority_required_surfaces"
-                                )
-                                or ()
-                            )[:6],
-                            "required_work": list(
-                                update.budget.get(
-                                    "closure_priority_required_details"
-                                )
-                                or ()
-                            )[:6],
-                            "instruction": (
-                                "The proof window is closing and a state-changing "
-                                "mechanism still has no terminal proof. Use the next "
-                                "target action to advance one required surface, or "
-                                "record a target-bound not_applicable/blocked "
-                                "disposition with evidence. Inspect tool_detail for a "
-                                "required candidate tool rather than guessing its "
-                                "argument contract."
-                            ),
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                }
-            )
-            return update, ""
+        _record_closure_priority_advisory(update, turn)
     elif decision == "request_gate":
         gate = turn.get("pending_gate")
         if not isinstance(gate, dict) or not gate:
