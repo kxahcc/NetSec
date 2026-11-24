@@ -298,29 +298,56 @@ def evaluate_provenance(
             "passed": False,
             "failures": [{"kind": "provenance_missing"}],
         }
+    package_manifest = provenance.get("manifest")
+    package_manifest = (
+        package_manifest if isinstance(package_manifest, Mapping) else {}
+    )
+    source = package_manifest.get("source")
+    source = source if isinstance(source, Mapping) else {}
+    normalized = {
+        **dict(provenance),
+        "commit": str(
+            provenance.get("commit") or source.get("commit") or ""
+        ).strip(),
+        "dirty": provenance.get("dirty", source.get("dirty")),
+        "package_name": str(
+            provenance.get("package_name")
+            or package_manifest.get("package_name")
+            or ""
+        ).strip(),
+        "package_sha256": str(
+            provenance.get("package_sha256")
+            or provenance.get("archive_sha256")
+            or ""
+        ).strip(),
+    }
     failures: list[dict[str, Any]] = []
-    if not str(provenance.get("commit") or "").strip():
+    if not normalized["commit"]:
         failures.append({"kind": "commit_missing"})
-    elif expected_commit and str(provenance.get("commit") or "").strip() != expected_commit:
+    elif expected_commit and normalized["commit"] != expected_commit:
         failures.append(
             {
                 "kind": "commit_mismatch",
                 "expected": expected_commit,
-                "actual": str(provenance.get("commit") or "").strip(),
+                "actual": normalized["commit"],
             }
         )
-    if provenance.get("dirty") is not False:
+    if normalized.get("dirty") is not False:
         failures.append({"kind": "worktree_not_clean"})
     for field in ("package_name", "package_sha256"):
-        if not str(provenance.get(field) or "").strip():
+        if not normalized.get(field):
             failures.append({"kind": f"{field}_missing"})
-    package_sha = str(provenance.get("package_sha256") or "").strip().lower()
+    package_sha = str(normalized.get("package_sha256") or "").strip().lower()
     if package_sha and (
         len(package_sha) != 64
         or any(character not in "0123456789abcdef" for character in package_sha)
     ):
         failures.append({"kind": "package_sha256_invalid"})
-    return {"passed": not failures, "failures": failures}
+    return {
+        "passed": not failures,
+        "failures": failures,
+        "normalized": normalized,
+    }
 
 
 def evaluate_release_gate(

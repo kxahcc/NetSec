@@ -12,6 +12,7 @@ from release_gate import (  # noqa: E402
     BASELINE_SCHEMA,
     LEDGER_SCHEMA,
     _git_head,
+    evaluate_provenance,
     evaluate_capability_floor,
     evaluate_closure_ledger,
     evaluate_release_gate,
@@ -130,6 +131,24 @@ def test_current_ledger_has_no_deterministic_blockers_but_keeps_empirical_work()
     assert capability["passed"] is False
     assert report["passed"] is True
     assert report["live_run_authorized"] is False
+
+
+def test_package_sidecar_is_accepted_as_exact_clean_provenance() -> None:
+    report = evaluate_provenance(
+        {
+            "archive": "package.zip",
+            "archive_sha256": "b" * 64,
+            "manifest": {
+                "package_name": "package.zip",
+                "source": {"commit": _git_head(ROOT), "dirty": False},
+            },
+        },
+        expected_commit=_git_head(ROOT),
+    )
+
+    assert report["passed"] is True
+    assert report["normalized"]["commit"] == _git_head(ROOT)
+    assert report["normalized"]["package_sha256"] == "b" * 64
 
 
 def test_empirical_pending_does_not_waive_fixed_awaiting_replay(tmp_path: Path) -> None:
