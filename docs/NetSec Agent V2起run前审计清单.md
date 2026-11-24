@@ -653,7 +653,8 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
 
 ### R160 后能力保持门
 
-- [x] evidence opportunity 满足 proof plan 时自动生成保守 claim，不依赖模型记得登记。
+- [x] evidence opportunity 满足 proof plan 时只在工作板生成可编辑候选草稿；claim
+  必须由模型显式提交，平台不代替模型决定 claim 范围。
 - [x] credential baseline/readback 归一为只读 transport；upload readback 可补强 change。
 - [x] SQLi draft 不扩大未证明的 users 表/数据库修改影响。
 - [x] brute-force candidate 绑定实际 tested endpoint，正控制才产生 credential_accepted。
@@ -682,12 +683,13 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
   `active task=0 / active lease=1` 的终态组合已由回归阻断。
 - [x] stored-XSS browser execution、credential baseline/readback 和 multipart absence
   baseline 已形成通用 workflow 闭环；真实 target response 仍须新 run 验证。
-- [x] 同源 discovered GET 采用有界 automatic observation sweep；HTML script source 和 JSONP
-  callback 可自动成为 surface/opportunity，不自动认定漏洞。
+- [x] 同源 discovered GET 只进入模型可见的未访问 endpoint frontier；平台不追加
+  automatic observation sweep，也不代替模型选择下一次目标动作。HTML script source 和
+  JSONP callback 仍可作为 surface/opportunity 事实登记。
 - [x] intruder all-matches 不再返回 success；provider control/action 混批、surface/class/
   applicability 方言和可唯一恢复的截断 evidence ref 已做确定性归一。
 - [ ] R161 本身仍缺 setup exposure、CSP browser execution 和 user-directory evidence；
-  new mechanics 可让下次 run 自动观察 primary pages，但不能改写 R161。
+  current mechanics only expose these surfaces to the model and cannot rewrite R161.
 - [ ] R161 原始 22 calls / 6 success / 15 failed workflow、21 contract failures 和 8 个
   duplicate successful action 仍是历史 trace 读数；其共同机制已有回归，但需下一次 trace 认证。
 - [ ] endpoint coverage 66.1%、39 debt、11 discovered endpoints 未访问；prompt median

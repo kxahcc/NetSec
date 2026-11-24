@@ -38,15 +38,10 @@ from netsec_agent_framework.host_preflight import build_host_preflight_report
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 from .host_report_snapshot import build_host_report_snapshot
 from .recovery import build_host_run_recovery_response
-from .capability_probe_executor import discover_cookie_jars, discover_credentials
-
 from typing import Any, Mapping
 from .app_helpers import (
-    _host_run_capability_probe_pass,
-    _host_stage_attack_channels,
     _require_configured_model_role,
     _stable_task_id,
-    run_endpoint_coverage_closure,
 )
 from .app_models import (
     HostRunCancelRequest,
@@ -141,64 +136,6 @@ def _supersede_stage1_obligations_for_terminal_host(
         )
         closed += 1
     return closed
-
-
-def _close_terminal_host_endpoint_coverage(
-    store: Any,
-    *,
-    engagement_id: str,
-    run_id: str,
-    state: HostTargetLoopState | None = None,
-) -> dict[str, Any]:
-    """Run the bounded endpoint sweep for a terminal target-level Host run."""
-
-    try:
-        closure = run_endpoint_coverage_closure(
-            store=store,
-            engagement_id=engagement_id,
-            actor="host_target_agent",
-        )
-        if state is not None:
-            probed_targets = [
-                str(target).strip()
-                for target in closure.get("probed_targets") or ()
-                if str(target).strip()
-            ]
-            if probed_targets:
-                state.visited_endpoints = list(
-                    dict.fromkeys((*state.visited_endpoints, *probed_targets))
-                )[-4096:]
-                store.save_host_target_state(
-                    engagement_id,
-                    run_id,
-                    state.model_dump(mode="json"),
-                )
-        if int(closure.get("probed_endpoint_count") or 0):
-            print(
-                f"[host-target-loop] terminal endpoint closure probed "
-                f"{closure['probed_endpoint_count']} endpoint(s) for {run_id}",
-                flush=True,
-            )
-        return dict(closure)
-    except Exception as exc:  # noqa: BLE001 - completion remains authoritative
-        print(
-            f"[host-target-loop] terminal endpoint coverage closure failed for "
-            f"{run_id}: {type(exc).__name__}: {exc}",
-            flush=True,
-        )
-        return {"probed_endpoint_count": 0, "error": type(exc).__name__}
-
-
-def _terminal_snapshot_requires_refresh(
-    endpoint_closure: Mapping[str, Any] | None,
-) -> bool:
-    """A terminal sweep that adds visited state also invalidates the snapshot."""
-
-    return bool(
-        endpoint_closure
-        and int(endpoint_closure.get("probed_endpoint_count") or 0)
-    )
-
 
 
 def register_engagement_host_routes(
@@ -578,29 +515,6 @@ def register_engagement_host_routes(
                     f"{run_id}: {type(exc).__name__}: {exc}",
                     flush=True,
                 )
-            stored_terminal_state = active_store.get_host_target_state(
-                engagement_id,
-                run_id,
-            )
-            stored_terminal_status = (
-                str(stored_terminal_state.get("terminal_status") or "")
-                if isinstance(stored_terminal_state, Mapping)
-                else ""
-            )
-            if record.status.value in {
-                "succeeded",
-                "budget_exhausted",
-            } or stored_terminal_status == "contract_repair_exhausted":
-                _close_terminal_host_endpoint_coverage(
-                    active_store,
-                    engagement_id=engagement_id,
-                    run_id=run_id,
-                    state=(
-                        HostTargetLoopState.model_validate(dict(stored_terminal_state))
-                        if isinstance(stored_terminal_state, Mapping)
-                        else None
-                    ),
-                )
             try:
                 recovery = build_host_run_recovery_response(
                     engagement_id,
@@ -763,62 +677,33 @@ def register_engagement_host_routes(
             },
             outcome=outcome,
         )
-        endpoint_closure: dict[str, Any] = {}
-        if loop_status in {
-            "finished",
-            "budget_exhausted",
-            "contract_repair_exhausted",
-        }:
-            # Publish the terminal run before the bounded endpoint sweep. The
-            # sweep can take minutes on a real target and previously made an
-            # already-decided Host loop appear to remain `running`/`waiting_user`.
-            # It still completes before evidence sync/report creation.
-            try:
-                endpoint_closure = _close_terminal_host_endpoint_coverage(
-                    active_store,
-                    engagement_id=engagement_id,
-                    run_id=run_id,
-                    state=state,
-                )
-            except Exception as exc:  # noqa: BLE001 - terminal completion is authoritative
-                print(
-                    f"[host-target-loop] terminal endpoint coverage failed for "
-                    f"{run_id}: {type(exc).__name__}: {exc}",
-                    flush=True,
-                )
-        endpoint_snapshot_changed = _terminal_snapshot_requires_refresh(
-            endpoint_closure
+        reconciled_payload = host_target_event_payload(
+            state,
+            node_id="finish",
+            include_state=False,
         )
-        if state_reconciled or endpoint_snapshot_changed:
-            reconciled_payload = host_target_event_payload(
-                state,
-                node_id="finish",
-                include_state=False,
-            )
-            reconciled_payload.update(
-                {
-                    "completion_status": loop_status,
-                    "completion_reconciled": state_reconciled,
-                    "snapshot_reconciled": endpoint_snapshot_changed,
-                    "endpoint_closure": endpoint_closure,
-                    "previous_terminal_status": original_terminal_status,
-                }
-            )
-            emit_control_plane_event(
-                active_store,
-                engagement_id,
-                # A Host session has one terminal event identity. The reason
-                # for termination belongs in completion_status, not in a
-                # second event family that projections and reporting do not
-                # share.
-                event_type="host.session.finished",
-                actor="host_target_agent",
-                payload=reconciled_payload,
-                run_id=run_id,
-                mission_id=state.mission_id or updated.mission_id,
-                conversation_id=updated.conversation_id,
-                graph_run_id=updated.graph_run_id,
-            )
+        reconciled_payload.update(
+            {
+                "completion_status": loop_status,
+                "completion_reconciled": state_reconciled,
+                "previous_terminal_status": original_terminal_status,
+            }
+        )
+        # A Host session has exactly one terminal event identity. Emit it for
+        # every first-time completion, independently of whether reconciliation
+        # changed the terminal label; reporting and lifecycle readers must not
+        # depend on a coverage sweep having mutated the state first.
+        emit_control_plane_event(
+            active_store,
+            engagement_id,
+            event_type="host.session.finished",
+            actor="host_target_agent",
+            payload=reconciled_payload,
+            run_id=run_id,
+            mission_id=state.mission_id or updated.mission_id,
+            conversation_id=updated.conversation_id,
+            graph_run_id=updated.graph_run_id,
+        )
         try:
             _supersede_stage1_obligations_for_terminal_host(
                 active_store,
@@ -908,50 +793,6 @@ def register_engagement_host_routes(
             sync=sync,
             event=event,
         )
-    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:run-capability-probes", response_model=dict)
-    def run_host_run_capability_probes(
-        engagement_id: str,
-        run_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        force: bool = Query(False),
-    ) -> dict:
-        """Run bounded system-side class probes (weak_session / dom_xss /
-        setup_unauth) against the host run's channels and append their
-        evidence into the engagement event stream for report confirmation."""
-        host_run = active_store.get_host_run(engagement_id, run_id)
-        events = tuple(store.list_events(engagement_id))
-        probed, appended = _host_run_capability_probe_pass(
-            store=active_store,
-            engagement_id=engagement_id,
-            host_run=host_run,
-            events=events,
-            actor_id=actor_id,
-            force=force,
-            allow_system_execution=True,
-        )
-        channels = _host_stage_attack_channels(host_run, events, store=active_store)
-        return {
-            "engagement_id": engagement_id,
-            "run_id": run_id,
-            "probed": probed,
-            "appended_event_count": len(appended),
-            "appended_event_ids": [ev.event_id for ev in appended],
-            "debug": {
-                "channel_count": len(channels),
-                "channels": [
-                    {
-                        "finding_id": ch.get("finding_id"),
-                        "title": str(ch.get("title"))[:80],
-                        "category": ch.get("category"),
-                        "url": ch.get("url"),
-                    }
-                    for ch in channels[:30]
-                ],
-                "credentials": list(discover_credentials(events))[:3],
-                "cookie_jars": list(discover_cookie_jars(events))[:8],
-                "base_url": str(getattr(getattr(host_run, "handoff", None), "target", None) and host_run.handoff.target.url or ""),
-            },
-        }
     @app.get("/engagements/{engagement_id}/host-runs", response_model=HostRunListResponse)
     def list_host_runs(engagement_id: str) -> HostRunListResponse:
         return HostRunListResponse(host_runs=active_store.list_host_runs(engagement_id))

@@ -739,11 +739,11 @@ def _writer_coverage_readings(
                 for row in report_snapshot.get("verdicts") or ()
                 if isinstance(row, Mapping)
             )
-        if domain_ledger and not inline_report_snapshot:
-            # The newest workboard event owns the scalar ledger readings even
-            # when the last complete finding projection predates it.  Keep the
-            # rows from the projection, but never roll counts back to the older
-            # snapshot.
+        if domain_ledger and not report_snapshot:
+            # Without a frozen snapshot, the workboard is the only available
+            # source. Never splice newer scalar readings onto an older frozen
+            # finding/verdict collection: that recreates the dual-truth bug this
+            # snapshot exists to prevent.
             canonical_debt_count = int(
                 domain_ledger.get("coverage_debt_count") or 0
             )
@@ -803,7 +803,7 @@ def _writer_coverage_readings(
                 ("domain_verdicts", "domain_verdicts"),
                 ("domain_findings", "domain_findings"),
             ):
-                if host_payload.get(key) or not report_snapshot:
+                if host_payload.get(key):
                     readings[reading_key] = tuple(
                         dict(row)
                         for row in host_payload.get(key) or ()

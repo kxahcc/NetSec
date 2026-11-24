@@ -156,7 +156,14 @@ def test_sql_store_persists_host_target_state_outside_events(tmp_path: Path) -> 
                     "WHERE engagement_id='eng-target-state'"
                 )
             ).scalar_one()
+            stored_revision = conn.execute(
+                text(
+                    "SELECT write_revision FROM control_plane_host_target_states "
+                    "WHERE engagement_id='eng-target-state'"
+                )
+            ).scalar_one()
         assert table_count == 1
+        assert stored_revision == 1
 
 
 def test_sql_store_enforces_monotonic_non_resurrecting_target_state(tmp_path: Path) -> None:
@@ -237,6 +244,14 @@ def test_sql_store_enforces_monotonic_non_resurrecting_target_state(tmp_path: Pa
                 host_run.run_id,
                 {**terminal, "turn_index": 5},
             )
+        with store.engine.connect() as conn:
+            write_revision = conn.execute(
+                text(
+                    "SELECT write_revision FROM control_plane_host_target_states "
+                    "WHERE engagement_id='eng-target-state-guard'"
+                )
+            ).scalar_one()
+        assert write_revision == 2
 
 
 def test_latest_global_event_query_returns_one_row_per_engagement(tmp_path: Path) -> None:

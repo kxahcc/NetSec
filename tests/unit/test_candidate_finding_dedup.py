@@ -22,7 +22,6 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _candidate_claim_identity,
-    _host_stage_attack_channels,
     _merge_candidate_findings,
 )
 from netsec_v2_contracts import (  # noqa: E402
@@ -124,53 +123,6 @@ def test_bare_host_and_full_url_for_the_same_endpoint_merge() -> None:
     assert len(merged) == 1
 
 
-def test_observed_root_does_not_duplicate_the_target_boundary() -> None:
-    from types import SimpleNamespace
-
-    host_run = SimpleNamespace(
-        engagement_id="eng-root",
-        run_id="host-root",
-        handoff=SimpleNamespace(
-            target=SimpleNamespace(url="http://127.0.0.1:9100/"),
-            hypotheses=(
-                CandidateFinding(
-                    finding_id="root-exposure",
-                    title="Root exposure",
-                    category="exposed-config",
-                    url="http://127.0.0.1:9100/",
-                ),
-                CandidateFinding(
-                    finding_id="login-exposure",
-                    title="Login surface",
-                    category="login-interface",
-                    url="http://127.0.0.1:9100/login.php",
-                ),
-            ),
-            scope_snapshot=None,
-        ),
-    )
-    store = SimpleNamespace(
-        get_web_assessment=lambda engagement_id: SimpleNamespace(
-            web_surface=WebSurface(observed_paths=("/", "/login.php", "/admin/"))
-        )
-    )
-
-    channels = _host_stage_attack_channels(
-        host_run,
-        (),
-        store=store,
-        include_classification_candidates=True,
-    )
-
-    assert [channel["url"] for channel in channels if channel["url"] in {"/", "http://127.0.0.1:9100/"}] == [
-        "http://127.0.0.1:9100/"
-    ]
-    assert [channel["url"] for channel in channels if "login.php" in channel["url"]] == [
-        "http://127.0.0.1:9100/login.php"
-    ]
-    assert any(channel["url"] == "http://127.0.0.1:9100/admin/" for channel in channels)
-
-
 def test_identity_ignores_the_generated_id_and_trailing_slash() -> None:
     assert _candidate_claim_identity(_finding("candidate:one")) == _candidate_claim_identity(
         _finding("candidate:two")
@@ -202,7 +154,6 @@ def test_a_worker_assessment_records_input_points() -> None:
         _input_points_from_web_surface,
         _serialized_input_points,
     )
-    from netsec_v2_contracts import WebSurface
 
     surface = WebSurface(
         urls=("http://target.test/search?q=test&page=1",),

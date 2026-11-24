@@ -233,6 +233,16 @@ def test_store_persists_one_host_target_state_outside_the_event_payload() -> Non
     store.save_host_target_state(engagement_id, host_run.run_id, state)
 
     assert store.get_host_target_state(engagement_id, host_run.run_id) == state
+    state["obligations"]["obligation:one"]["status"] = "mutated-outside-store"
+    stored = store.get_host_target_state(engagement_id, host_run.run_id)
+    assert stored["obligations"]["obligation:one"]["status"] == "pending"
+    stored["obligations"]["obligation:one"]["status"] = "mutated-read-copy"
+    assert (
+        store.get_host_target_state(engagement_id, host_run.run_id)["obligations"][
+            "obligation:one"
+        ]["status"]
+        == "pending"
+    )
     assert all(
         "state" not in event.payload
         for event in store.list_events(engagement_id)

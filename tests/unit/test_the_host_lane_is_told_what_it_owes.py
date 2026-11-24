@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from netsec_control_plane.app import _host_stage_obligations_for_target
+from netsec_control_plane.app import _host_target_obligations_for_target
 from netsec_control_plane.app_helpers import _work_order_channel_class
 from netsec_agent_framework.agent_execution import _host_node_task_prompt
 from netsec_control_plane.runner_helpers import _node_output_contract
@@ -52,7 +52,7 @@ def test_the_prompt_names_the_obligations(monkeypatch) -> None:
 
     monkeypatch.setattr(
         app_module,
-        "_host_stage_obligations_for_target",
+        "_host_target_obligations_for_target",
         lambda **kwargs: (("http://127.0.0.1:9100/vulnerabilities/sqli", "sqli"),),
         raising=False,
     )
@@ -153,7 +153,7 @@ def test_only_the_targets_open_obligations_are_listed(monkeypatch) -> None:
         runtime_module, "obligation_ledger_from_events", lambda events: ledger
     )
 
-    pairs = _host_stage_obligations_for_target(
+    pairs = _host_target_obligations_for_target(
         engagement_id="eng-x",
         target="http://127.0.0.1:9100/",
         active_store=_Store(),

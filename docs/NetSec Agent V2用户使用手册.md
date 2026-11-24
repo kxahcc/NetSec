@@ -485,8 +485,7 @@ curl -sS 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/agent-runtime?lig
 #    {"actor_id":"operator","status":"ready","clear_blockers":true,
 #     "blockers":[],"summary":"keep open_mode; continue handoff"}
 
-# 4) Host 终态后按需手动复验系统侧确定性探针（报告生成前也会自动执行）：
-curl -sS -X POST 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/host-runs/{run_id}:run-capability-probes?actor_id=operator'
+# 4) Host 终态后不再执行系统侧目标探针；如需补充验证，应由新的授权 Host 会话由 Agent 完成。
 
 # 5) 生成/重新生成成熟报告：
 curl -sS -X POST 'http://127.0.0.1:18000/engagements/eng_dvwa_baseline/report-writer:run?regenerate=true' \

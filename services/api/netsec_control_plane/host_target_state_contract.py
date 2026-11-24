@@ -26,7 +26,9 @@ _IDENTITY_FIELDS = (
 )
 
 
-def _revision(state: Mapping[str, Any]) -> int:
+def host_target_state_revision(state: Mapping[str, Any]) -> int:
+    """Return the monotonic revision represented by one Host target state."""
+
     raw = state.get("revision")
     if raw in (None, ""):
         raw = state.get("turn_index")
@@ -57,8 +59,8 @@ def validate_host_target_state_transition(
                 f"{old_value!r} -> {new_value!r}"
             )
 
-    old_revision = _revision(old)
-    new_revision = _revision(new)
+    old_revision = host_target_state_revision(old)
+    new_revision = host_target_state_revision(new)
     if new_revision < old_revision:
         raise ContractViolation(
             "host target state revision regressed: "
@@ -117,5 +119,6 @@ def validate_host_target_state_transition(
 
 __all__ = [
     "TERMINAL_HOST_TARGET_STATUSES",
+    "host_target_state_revision",
     "validate_host_target_state_transition",
 ]

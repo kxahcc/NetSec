@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.app_helpers import (  # noqa: E402
-    _host_stage_refs_from_events,
-    _ref_strings,
-)
+from netsec_control_plane.app_helpers import _ref_strings  # noqa: E402
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     _FinalResponseState,
     _accepted_l3_finding_is_target_backed,
@@ -27,7 +23,6 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     _normalize_proof_identity_aliases,
     _structured_refs_from_response,
 )
-from netsec_control_plane.store import AgentEventView  # noqa: E402
 
 
 def test_ref_lists_resolve_objects_without_dict_repr_pollution() -> None:
@@ -45,29 +40,6 @@ def test_ref_lists_resolve_objects_without_dict_repr_pollution() -> None:
         "l4_control:sqli",
         "l5_impact:sqli",
     ]
-
-    events = (
-        AgentEventView(
-            event_id="evt_refs",
-            event_type="agent_runtime.tool_loop_turn_recorded",
-            actor="host",
-            created_at=datetime.now(timezone.utc),
-            payload={
-                "metadata": {
-                    "l4_control_refs": [
-                        "l4_control:sqli",
-                        {"id": "l4_control:sqli", "proof_type": "readback"},
-                    ]
-                }
-            },
-        ),
-    )
-    assert _host_stage_refs_from_events(
-        events,
-        "host-run",
-        ("l4_control_refs",),
-    ) == ("l4_control:sqli",)
-
 
 def test_typed_proof_lists_keep_their_declared_identity() -> None:
     parsed = {

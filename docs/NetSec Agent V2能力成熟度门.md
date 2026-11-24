@@ -11,11 +11,12 @@
 
 ## 已落实的能力保持门
 
-### 1. Evidence → Candidate 自动提升
+### 1. Evidence → model-owned candidate
 
-- `_promote_ready_candidate_drafts` 从已满足 proof plan 的 evidence opportunity
-  自动生成保守 claim，进入独立 Judge。
-- 模型仍负责探索、工具选择、claim 文字和影响范围；Judge 仍负责 accepted/refuted。
+- 已满足 proof plan 的 evidence opportunity 在工作板生成可编辑的保守草稿，并保留
+  exact obligation/opportunity id 与 evidence refs。
+- 模型必须显式选择并提交 claim；平台不得自动提交。模型仍负责探索、工具选择、claim
+  文字和影响范围，Judge 仍负责 accepted/refuted。
 - 自动提升只处理已有 target-bound evidence，不会从页面存在或 URL 名称臆造漏洞。
 - 同一 obligation 已 terminal 或已在 claim queue 中时不会重复提交。
 

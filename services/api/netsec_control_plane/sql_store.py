@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -55,7 +56,10 @@ from netsec_web_intel_agent import (
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .event_taxonomy import assert_event_type_is_classified
-from .host_target_state_contract import validate_host_target_state_transition
+from .host_target_state_contract import (
+    host_target_state_revision,
+    validate_host_target_state_transition,
+)
 
 from .agent_runtime import AgentRuntimeTaskLease
 from .obligations import existing_selection_for
@@ -160,6 +164,7 @@ host_target_states = Table(
     Column("engagement_id", String(128), nullable=False),
     Column("run_id", String(180), nullable=False),
     Column("state", JSON, nullable=False),
+    Column("write_revision", Integer, nullable=False, server_default="1"),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     PrimaryKeyConstraint("engagement_id", "run_id"),
 )
@@ -329,6 +334,7 @@ class SqlControlPlaneStore:
             _reconcile_web_assessment_columns(conn)
             _reconcile_engagement_demo_column(conn)
             _reconcile_engagement_owner_column(conn)
+            _reconcile_host_target_state_revision(conn)
             current_version = conn.execute(
                 select(control_plane_metadata.c.value).where(control_plane_metadata.c.key == "schema_version")
             ).scalar_one_or_none()
@@ -1485,12 +1491,16 @@ class SqlControlPlaneStore:
             self._get_engagement(conn, engagement_id)
             if not self._host_run_exists(conn, engagement_id, run_id):
                 raise ContractViolation(f"unknown host run {run_id}")
-            existing = conn.execute(
-                select(host_target_states.c.state).where(
+            existing_row = conn.execute(
+                select(
+                    host_target_states.c.state,
+                    host_target_states.c.write_revision,
+                ).where(
                     host_target_states.c.engagement_id == engagement_id,
                     host_target_states.c.run_id == run_id,
-                )
-            ).scalar_one_or_none()
+                ).with_for_update()
+            ).mappings().first()
+            existing = existing_row["state"] if existing_row is not None else None
             validate_host_target_state_transition(
                 existing if isinstance(existing, dict) else None,
                 state,
@@ -1499,23 +1509,31 @@ class SqlControlPlaneStore:
                 "state": dict(state),
                 "updated_at": _utc_now(),
             }
-            if existing is None:
+            if existing_row is None:
                 conn.execute(
                     host_target_states.insert().values(
                         engagement_id=engagement_id,
                         run_id=run_id,
+                        write_revision=1,
                         **values,
                     )
                 )
             else:
-                conn.execute(
+                prior_revision = int(existing_row["write_revision"] or 0)
+                values["write_revision"] = prior_revision + 1
+                result = conn.execute(
                     update(host_target_states)
                     .where(
                         host_target_states.c.engagement_id == engagement_id,
                         host_target_states.c.run_id == run_id,
+                        host_target_states.c.write_revision == prior_revision,
                     )
                     .values(**values)
                 )
+                if int(result.rowcount or 0) != 1:
+                    raise ContractViolation(
+                        "concurrent host target state write lost the revision race"
+                    )
         self._mutation_version += 1
 
     def get_host_target_state(
@@ -1834,6 +1852,49 @@ def _reconcile_engagement_owner_column(conn: Connection) -> None:
     if "owner_user_id" in columns:
         return
     conn.execute(text("ALTER TABLE control_plane_engagements ADD COLUMN owner_user_id VARCHAR(120)"))
+
+
+def _reconcile_host_target_state_revision(conn: Connection) -> None:
+    """Add and backfill the optimistic-concurrency revision column.
+
+    The JSON state already carries a revision, but using it as an update
+    predicate is dialect-dependent. A dedicated integer column gives SQLite and
+    PostgreSQL the same compare-and-swap boundary and prevents two stale Host
+    checkpoints from both overwriting the newest state.
+    """
+
+    columns = {
+        column["name"]
+        for column in inspect(conn).get_columns("control_plane_host_target_states")
+    }
+    if "write_revision" not in columns:
+        conn.execute(
+            text(
+                "ALTER TABLE control_plane_host_target_states "
+                "ADD COLUMN write_revision INTEGER NOT NULL DEFAULT 1"
+            )
+        )
+    rows = conn.execute(
+        select(
+            host_target_states.c.engagement_id,
+            host_target_states.c.run_id,
+            host_target_states.c.state,
+            host_target_states.c.write_revision,
+        )
+    ).mappings()
+    for row in rows:
+        state = row["state"] if isinstance(row["state"], Mapping) else {}
+        revision = host_target_state_revision(state)
+        if int(row["write_revision"] or 0) >= 1:
+            continue
+        conn.execute(
+            update(host_target_states)
+            .where(
+                host_target_states.c.engagement_id == row["engagement_id"],
+                host_target_states.c.run_id == row["run_id"],
+            )
+            .values(write_revision=max(1, revision + 1))
+        )
 
 
 def _add_json_column_if_missing(conn: Connection, columns: set[str], column_name: str) -> None:

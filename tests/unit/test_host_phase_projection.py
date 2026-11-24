@@ -21,11 +21,7 @@ from netsec_control_plane.host_phase import (  # noqa: E402
     settle_host_phase,
 )
 
-from netsec_control_plane.app_helpers import (  # noqa: E402
-    _flow_steps,
-    _host_stage_blockers,
-    _host_stage_repair_actions,
-)
+from netsec_control_plane.app_helpers import _flow_steps  # noqa: E402
 
 
 def _task(node_id: str, status: str) -> dict:
@@ -202,72 +198,3 @@ def test_persistent_target_loop_phase_uses_model_phase_label() -> None:
     )
 
     assert project_host_event_phase(events, run_id="run-1") == "validate"
-
-
-def test_host_stage_blockers_use_the_latest_state_not_history() -> None:
-    """A successful contract retry must clear the old blocker projection."""
-
-    host_run = SimpleNamespace(
-        status=SimpleNamespace(value="running"),
-        execution_requested=True,
-    )
-    recovery = SimpleNamespace(snapshot_check=None)
-    events = (
-        SimpleNamespace(payload={"update": {"blockers": ["evidence_not_read:ev_1"]}}),
-        SimpleNamespace(payload={"blockers": ["source_attribution_missing:skill_search"]}),
-        SimpleNamespace(payload={"update": {"blockers": []}}),
-    )
-
-    assert _host_stage_blockers(host_run, recovery, events) == ()
-
-
-def test_worker_evidence_gap_survives_task_lifecycle_cleanup() -> None:
-    host_run = SimpleNamespace(
-        status=SimpleNamespace(value="running"),
-        execution_requested=True,
-    )
-    recovery = SimpleNamespace(snapshot_check=None)
-    events = (
-        SimpleNamespace(
-            event_type="agent_runtime.worker_reported",
-            payload={"blockers": ["host_evidence_needs_evidence"]},
-        ),
-        SimpleNamespace(
-            event_type="agent_runtime.task_updated",
-            payload={"update": {"blockers": []}},
-        ),
-    )
-
-    assert _host_stage_blockers(host_run, recovery, events) == (
-        "host_evidence_needs_evidence",
-    )
-
-
-def test_latest_worker_repair_actions_replace_stale_history() -> None:
-    host_run = SimpleNamespace(
-        status=SimpleNamespace(value="running"),
-        execution_requested=True,
-    )
-    recovery = SimpleNamespace(
-        flow=SimpleNamespace(pending_actions=("stale_recovery_action",))
-    )
-    events = (
-        SimpleNamespace(
-            event_type="agent_runtime.worker_reported",
-            payload={"repair_actions": ["old_web_action"]},
-        ),
-        SimpleNamespace(
-            event_type="agent_runtime.worker_reported",
-            payload={
-                "metadata": {
-                    "repair_actions": [
-                        {"repair_route": "repair_validation"},
-                    ],
-                },
-            },
-        ),
-    )
-
-    actions = _host_stage_repair_actions(host_run, recovery, events)
-
-    assert actions == ("{'repair_route': 'repair_validation'}",)

@@ -2270,8 +2270,8 @@ uploads directory。仍缺失：SQLi、文件上传、stored XSS、CSRF、brute-
 
 ### R160 后能力保持与成熟度门（2026-11-23）
 
-- 新增 `_promote_ready_candidate_drafts`：已满足 proof plan 的 evidence opportunity
-  自动生成保守 claim 并进入独立 Judge；重复/终态 claim 不重提。
+- 该条已被 2026-11-24 的所有权修正取代：proof-ready evidence opportunity 只生成模型
+  可见的候选草稿，claim 必须由模型显式提交，平台不再自动调用 Judge。
 - credential workflow 的 baseline/readback 自动归一为只读 transport；upload 有独立
   post-change readback 时可补强 change assertion。
 - SQLi 候选明确保持保守范围，不把 marker-only UNION 或 error/differential 扩大成
@@ -2459,3 +2459,34 @@ R164 得到 13 confirmed findings、13 accepted verdicts、0 orphan、0 duplicat
 `docs/r164-maturity-gate.json`、`docs/r164-contract-replay.json`、R164 contract/behavior
 traces 和两份 oracle regression。当前仍为 **NO-GO for another live run**，等待本轮后续
 全量回归与 exact-package gate。
+
+### R164 后所有权与旧债物理收口（2026-11-24）
+
+本轮重新审计了此前标记为 `closed_by_replay` 的三项，确认静态 manifest 通过不等于
+执行路径已经唯一：
+
+- `state-single-writer`：报告不再把最新 workboard 标量拼接到较早冻结的
+  finding/verdict/debt 集合；存在 canonical snapshot 时全部安全读数只取该 snapshot。
+  In-memory Host state 使用进程锁和深拷贝读写边界；SQL Host state 增加
+  `write_revision`，每次写入使用 `SELECT FOR UPDATE` 与 compare-and-swap，阻止两个
+  同 revision checkpoint 互相覆盖。
+- `model-platform-ownership`：删除模型调用之外的 automatic safe-GET 扫描、自动
+  candidate claim 提交、terminal endpoint 主动扫描和硬编码 capability-probe 路由。
+  Coverage 连续未命中只形成 advisory 和 bounded deferral，不再硬拒绝模型选择的测试
+  路线。Evidence opportunity、候选草稿、未访问 endpoint 仍完整进入模型工作板。
+- `legacy-runtime-retirement`：物理删除 29 个无产品调用方的 Host-stage channel、
+  next-action、proof-ref、judge-feedback 投影函数，以及对应旧测试中的旧路径断言；
+  runtime ownership audit 现在会阻断 `_host_stage_*` 定义、平台自动目标动作、平台
+  自动 claim 和 terminal target probe。
+- `report-terminal-lifecycle`：终态 `host.session.finished` 事件不再依赖 endpoint sweep
+  是否改变 snapshot；任何首次终态都必发且只发一次。
+
+能力基线没有被改写：R124 的 20 findings 仍是历史高水位，R164 的 13 findings 仍是
+冻结失败结果。删除平台代做动作不会自动证明模型能恢复高水位，因此
+`capability-high-watermark`、upload、CSP/directory 和 provider semantic stability 仍为
+empirical acceptance 项。本轮没有启动 live run。
+
+验证：全量 unit `4557 passed, 4 skipped`；guard `170 passed`；deterministic contract replay
+`9/9 passed`；runtime ownership audit passed；Ruff/compileall/frontend typecheck/i18n/
+run-vocabulary/build/bundle-budget passed。Pre-run release gate 的 deterministic checks 为
+`contracts_ready=true`，但未请求 `--admit-live-run`，因此 `live_run_authorized=false`。

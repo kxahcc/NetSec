@@ -144,6 +144,9 @@ def evaluate_runtime_ownership(
                 "actual_callers": sorted(transition_callers),
             }
         )
+    sql_writer = sources.get("services/api/netsec_control_plane/sql_store.py", "")
+    if "write_revision" not in sql_writer or "with_for_update()" not in sql_writer:
+        failures.append({"kind": "host_state_compare_and_swap_missing"})
 
     loop_source = sources.get("services/agent-framework/netsec_agent_framework/host_target_loop.py", "")
     if "blocked_by_closure_priority" in loop_source:
@@ -152,6 +155,58 @@ def evaluate_runtime_ownership(
         failures.append({"kind": "closure_priority_advisory_missing"})
     if "def _enforce_closure_priority(" in loop_source:
         failures.append({"kind": "retired_closure_priority_blocker_still_present"})
+    for symbol in (
+        "_automatic_safe_get_sweep_calls",
+        "_promote_ready_candidate_drafts",
+    ):
+        if symbol in loop_source:
+            failures.append(
+                {
+                    "kind": "platform_replaces_model_target_or_claim_choice",
+                    "symbol": symbol,
+                }
+            )
+    if "coverage_lane_hard_required" in loop_source:
+        failures.append({"kind": "platform_vetoes_model_proof_lane"})
+
+    helper_source = sources.get("services/api/netsec_control_plane/app_helpers.py", "")
+    for symbol in (
+        "run_endpoint_coverage_closure",
+        "_host_run_capability_probe_pass",
+        "_declare_probe_outcome_on_channel",
+    ):
+        if symbol in helper_source:
+            failures.append(
+                {
+                    "kind": "retired_platform_target_probe_path_still_present",
+                    "symbol": symbol,
+                }
+            )
+    if "def _host_stage_" in helper_source:
+        failures.append({"kind": "retired_host_stage_projection_definition_present"})
+
+    app_source = sources.get("services/api/netsec_control_plane/app.py", "")
+    if "def _host_stage_" in app_source:
+        failures.append({"kind": "retired_host_stage_helper_definition_present"})
+
+    host_route_source = sources.get(
+        "services/api/netsec_control_plane/route_engagements_hosts.py",
+        "",
+    )
+    for marker in (
+        "run-endpoint-coverage-closure",
+        "run-capability-probes",
+        "_close_terminal_host_endpoint_coverage",
+    ):
+        if marker in host_route_source:
+            failures.append(
+                {
+                    "kind": "platform_target_action_reachable_from_host_route",
+                    "marker": marker,
+                }
+            )
+    if 'event_type="host.session.finished"' not in host_route_source:
+        failures.append({"kind": "terminal_lifecycle_event_missing"})
 
     for raw in manifest.get("retired_contracts") or ():
         row = dict(raw) if isinstance(raw, Mapping) else {}

@@ -221,5 +221,7 @@ def test_latest_workboard_event_does_not_erase_the_last_report_projection() -> N
     )
 
     assert readings["domain_finding_count"] == 1
+    assert readings["domain_coverage_debt_count"] == 0
+    assert readings["host_settlement_debt_count"] == 0
     assert readings["domain_findings"] == (finding,)
     assert readings["host_report_snapshot"]["host_run_id"] == "host-r161"

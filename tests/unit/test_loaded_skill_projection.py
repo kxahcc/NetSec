@@ -14,16 +14,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.app_helpers import _host_stage_loaded_skill_names  # noqa: E402
-
-
-def _recovery(loaded=(), recommended=()) -> SimpleNamespace:
-    return SimpleNamespace(
-        session_index=SimpleNamespace(
-            loaded_skills=loaded,
-            recommended_skills=recommended,
-        )
-    )
+from netsec_control_plane.app_helpers import _skill_names_from_skill_load_calls  # noqa: E402
 
 
 def _tool_call(tool_name: str, arguments: str) -> SimpleNamespace:
@@ -42,7 +33,7 @@ def test_skills_loaded_through_the_tool_are_projected() -> None:
         _tool_call("skill_search", '{"query": "xss"}'),
     )
 
-    names = _host_stage_loaded_skill_names(host_run, events, _recovery())
+    names = _skill_names_from_skill_load_calls(events, host_run.run_id)
 
     assert "file-upload-validation" in names
     assert "wstg-inpv-05" in names
@@ -53,11 +44,10 @@ def test_a_recommended_skill_is_not_reported_as_loaded() -> None:
     number meaningless in both directions."""
 
     host_run = SimpleNamespace(run_id="run-1", handoff=SimpleNamespace(skill_refs=()))
-    recovery = _recovery(
-        loaded=({"name": "wstg-inpv-05"},),
-        recommended=({"name": "suggested-only"},),
+    names = _skill_names_from_skill_load_calls(
+        (_tool_call("skill_load", '{"name": "wstg-inpv-05"}'),),
+        host_run.run_id,
     )
 
-    names = _host_stage_loaded_skill_names(host_run, (), recovery)
-
-    assert names == ("wstg-inpv-05",)
+    assert names == ["wstg-inpv-05"]
+    assert "suggested-only" not in names

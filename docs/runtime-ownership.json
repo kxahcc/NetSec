@@ -76,6 +76,11 @@
     "state_revision_non_decreasing": true,
     "accepted_obligations_cannot_reopen_at_persistence": true,
     "legacy_host_tasks_cannot_be_claimed": true,
-    "platform_guidance_cannot_replace_model_decision": true
+    "platform_guidance_cannot_replace_model_decision": true,
+    "target_actions_are_model_authored": true,
+    "claims_are_model_submitted": true,
+    "terminal_completion_has_no_target_probe": true,
+    "terminal_lifecycle_is_independent_of_coverage_mutation": true,
+    "host_target_state_write_uses_compare_and_swap": true
   }
 }

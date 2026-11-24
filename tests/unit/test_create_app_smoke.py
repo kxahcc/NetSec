@@ -50,7 +50,10 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # The persistent Host target session added its state read plus the checkpoint
 # and completion writes.  Those are product capabilities, so the alarm moves
 # with them instead of staying red on the live route surface.
-_EXPECTED_ROUTE_COUNT = 425
+# The retired hard-coded capability-probe route was removed. This is an
+# intentional reduction: target actions are model-authored and terminal Host
+# completion performs no platform-side probe.
+_EXPECTED_ROUTE_COUNT = 424
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -93,3 +96,4 @@ def test_create_app_exposes_full_route_surface() -> None:
     )
     missing = [path for path in _CRITICAL_PATHS if path not in paths]
     assert not missing, f"critical routes disappeared: {missing}"
+    assert not any(path.endswith(":run-capability-probes") for path in paths)

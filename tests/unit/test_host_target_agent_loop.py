@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import gzip
 import json
 import sys
 from pathlib import Path
@@ -81,7 +80,6 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_judge_catalog_facts,
     _record_evidence_opportunities,
     _candidate_claim_drafts,
-    _promote_ready_candidate_drafts,
     _reconcile_terminal_hypothesis_status,
     _apply_source_hypothesis_verdict,
     _record_claim_revision_requirement,
@@ -95,10 +93,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _hypothesis_semantic_identity,
     host_tool_reuse_key,
     _bounded_resource_read_batch,
-    _automatic_safe_get_sweep_calls,
-    _tool_call_may_change_target_state,
     _MAX_HOST_RESOURCE_READS,
-    _MAX_AUTOMATIC_SAFE_GET_PER_TURN,
     _MAX_CLAIMS_PER_TURN,
     _HOST_TRANSCRIPT_COMPACT_TO_RATIO,
     exploration_frontier,
@@ -180,116 +175,7 @@ def test_identical_no_progress_tool_batch_is_blocked_without_contract_failure() 
     )
 
 
-def test_automatic_safe_get_sweep_observes_only_discovered_same_origin_reads() -> None:
-    state = _state(
-        obligations={},
-        discovered_endpoints=[
-            {"endpoint": "http://target.test/hackable/users", "method": "GET"},
-            {"endpoint": "http://target.test/hackable/flags", "method": "GET"},
-            {"endpoint": "http://target.test/logout", "method": "GET"},
-            {"endpoint": "http://target.test/change", "method": "POST"},
-            {"endpoint": "http://other.test/outside", "method": "GET"},
-        ],
-    )
-
-    calls = _automatic_safe_get_sweep_calls(
-        state,
-        [
-            {
-                "tool_id": "curl_http_probe",
-                "arguments": {"method": "GET", "url": "http://target.test/known"},
-            }
-        ],
-    )
-
-    assert {call["arguments"]["url"] for call in calls} == {
-        "http://target.test/hackable/users",
-        "http://target.test/hackable/flags",
-    }
-    assert len(calls) <= _MAX_AUTOMATIC_SAFE_GET_PER_TURN
-
-
-def test_automatic_safe_get_sweep_does_not_overlap_a_state_changing_turn() -> None:
-    state = _state(
-        obligations={},
-        discovered_endpoints=[
-            {"endpoint": "http://target.test/hackable/users", "method": "GET"}
-        ],
-    )
-    mutation = {
-        "tool_id": "http_state_change_workflow",
-        "arguments": {"change": {"method": "POST", "url": "http://target.test/change"}},
-    }
-
-    assert _tool_call_may_change_target_state(mutation) is True
-    assert _automatic_safe_get_sweep_calls(state, [mutation]) == ()
-
-
-def test_r161_trace_now_yields_safe_get_candidates_and_reconciles_truncated_ref() -> None:
-    trace_path = ROOT / "docs" / "r161-host-contract-trace.json.gz"
-    with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
-        trace = json.load(handle)
-    raw_state = dict(trace["host_state"])
-    obligations = {
-        str(row["id"]): dict(row)
-        for row in raw_state.pop("obligations", ())
-        if isinstance(row, dict) and row.get("id")
-    }
-    tool_usage = {
-        str(row["tool_id"]): dict(row)
-        for row in raw_state.pop("tool_usage", ())
-        if isinstance(row, dict) and row.get("tool_id")
-    }
-    state = HostTargetLoopState(
-        engagement_id=trace["engagement_id"],
-        host_run_id=(
-            "host_asset_url_798054e338c75cb22395_"
-            "handoff_8eeccdbe112386c5"
-        ),
-        target="http://127.0.0.1:9100/login.php",
-        obligations=obligations,
-        tool_usage=tool_usage,
-        **raw_state,
-    )
-    if not state.discovered_endpoints:
-        state.discovered_endpoints = [
-            {
-                "endpoint": debt.get("target"),
-                "method": (debt.get("metadata") or {}).get("method") or "GET",
-                "source_kind": (debt.get("metadata") or {}).get("source_kind") or "",
-                "priority": (debt.get("metadata") or {}).get("priority") or "",
-            }
-            for debt in (trace["host_state"].get("domain_ledger") or {}).get(
-                "coverage_debt", []
-            )
-            if isinstance(debt, dict) and debt.get("kind") == "endpoint_visit"
-        ]
-    state.budget["settlement_mode"] = False
-
-    calls = _automatic_safe_get_sweep_calls(state, ())
-    endpoints = {call["arguments"]["url"] for call in calls}
-    assert endpoints
-    assert endpoints.intersection(
-        {
-            "http://127.0.0.1:9100/hackable/users",
-            "http://127.0.0.1:9100/hackable/flags",
-            "http://127.0.0.1:9100/setup.php",
-        }
-    )
-
-    full_ref = (
-        "ev_tool_host_asset_url_798054e338c75cb22395_"
-        "handoff_8eeccdbe112386c5:82f90c8d3a2a1cff5a0783d0"
-    )
-    truncated_ref = full_ref[:-4]
-    claim = {"evidence_refs": [truncated_ref]}
-    refs = _reconcile_claim_evidence_refs(state, claim)
-
-    assert refs == [full_ref]
-    assert "unresolved_evidence_refs" not in claim
-
-
-def test_tool_actions_persist_automatic_safe_get_observation_results() -> None:
+def test_tool_actions_never_execute_unrequested_discovery_gets() -> None:
     executed: list[dict[str, Any]] = []
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -322,19 +208,10 @@ def test_tool_actions_persist_automatic_safe_get_observation_results() -> None:
 
     payload = runner._tool_actions_node(state)
 
-    assert {call["arguments"]["url"] for call in executed} == {
-        "http://target.test/hackable/users",
-        "http://target.test/hackable/flags",
-    }
-    assert payload["budget"]["automatic_safe_get_sweeps_used"] == 2
-    assert {
-        row["request_arguments"]["url"]
-        for row in payload["recent_results"]
-        if row.get("request_arguments")
-    } == {
-        "http://target.test/hackable/users",
-        "http://target.test/hackable/flags",
-    }
+    assert executed == []
+    assert payload["recent_results"] == []
+    assert "automatic_safe_get_sweeps_used" not in payload["budget"]
+    assert unvisited_surface_endpoints(state)
 
 
 def test_typed_http_facts_preserve_anonymous_and_session_auth_provenance() -> None:
@@ -2442,7 +2319,7 @@ def test_input_review_debt_is_batched_per_endpoint_and_method() -> None:
     assert candidates[0]["inputs"] == ["q", "page", "sort"]
 
 
-def test_repeatedly_deferred_breadth_debt_becomes_a_hard_typed_action() -> None:
+def test_repeatedly_deferred_breadth_debt_is_advisory_not_a_platform_veto() -> None:
     candidate = {
         "kind": "input_review",
         "unit": {
@@ -2463,23 +2340,27 @@ def test_repeatedly_deferred_breadth_debt_becomes_a_hard_typed_action() -> None:
         },
     )
 
-    try:
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "execute_tools",
-                "tool_calls": [
-                    {
-                        "tool_id": "curl_http_probe",
-                        "arguments": {"url": "http://target.test/unrelated"},
-                    }
-                ],
-            },
-        )
-    except ValueError as exc:
-        assert str(exc).startswith("coverage_lane_hard_required:")
-    else:  # pragma: no cover - assertion guard
-        raise AssertionError("repeatedly deferred breadth debt remained optional")
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/unrelated"},
+                }
+            ],
+        },
+    )
+
+    assert condition == "execute_tools"
+    assert updated.pending_tool_calls
+    assert updated.budget["coverage_lane_advisory_count"] == 1
+    assert "coverage_lane_hard_required" not in updated.budget
+    assert any(
+        row.get("kind") == "coverage_breadth_deferred"
+        for row in updated.memory
+    )
 
 
 def test_coverage_debt_age_survives_addition_of_new_frontier_items() -> None:
@@ -4896,7 +4777,7 @@ def test_setup_exposure_is_promoted_to_a_claim_ready_candidate() -> None:
     assert after_prune[0]["claim_ready_evidence_refs"] == ["ev-setup"]
 
 
-def test_ready_directory_evidence_is_auto_promoted_without_model_registration() -> None:
+def test_ready_directory_evidence_exposes_a_model_owned_claim_draft() -> None:
     target = "http://target.test/hackable/uploads/"
     result = {
         "tool_id": "curl_http_probe",
@@ -4914,20 +4795,17 @@ def test_ready_directory_evidence_is_auto_promoted_without_model_registration() 
     _record_typed_evidence_facts(state, (result,))
     _record_evidence_opportunities(state, (result,))
 
-    promoted = _promote_ready_candidate_drafts(state)
-    promoted_again = _promote_ready_candidate_drafts(state)
+    opportunities = open_evidence_opportunities(state, limit=None)
 
-    assert promoted == 1
-    assert promoted_again == 0
-    assert len(state.claim_submissions) == 1
-    claim = state.claim_submissions[0]
-    assert claim["claim_class"] == "info_disclosure"
-    assert claim["evidence_refs"] == ["ev-directory-auto"]
-    assert claim["obligation_id"] in state.obligations
-    assert state.obligations[claim["obligation_id"]]["status"] == "ready_for_claim"
+    assert opportunities
+    draft = opportunities[0]["candidate_claim_drafts"][0]
+    assert draft["claim_class"] == "info_disclosure"
+    assert draft["evidence_refs"] == ["ev-directory-auto"]
+    assert state.claim_submissions == []
+    assert state.obligations == {}
 
 
-def test_ready_brute_force_evidence_binds_to_the_tested_endpoint() -> None:
+def test_ready_brute_force_draft_binds_to_the_tested_endpoint_without_auto_submission() -> None:
     target = "http://target.test/vulnerabilities/brute/"
     result = {
         "tool_id": "http_intruder",
@@ -4978,13 +4856,15 @@ def test_ready_brute_force_evidence_binds_to_the_tested_endpoint() -> None:
     _record_typed_evidence_facts(state, (result,))
     _record_evidence_opportunities(state, (result,))
 
-    promoted = _promote_ready_candidate_drafts(state)
+    opportunities = open_evidence_opportunities(state, limit=None)
 
-    assert promoted == 1
-    claim = state.claim_submissions[0]
-    assert claim["claim_class"] == "brute_force"
-    assert claim["target"] == _canonical_endpoint(target)
-    assert claim["evidence_refs"] == ["ev-brute-auto"]
+    assert opportunities
+    draft = opportunities[0]["candidate_claim_drafts"][0]
+    assert draft["claim_class"] == "brute_force"
+    assert draft["target"] == _canonical_endpoint(target)
+    assert draft["evidence_refs"] == ["ev-brute-auto"]
+    assert state.claim_submissions == []
+    assert state.obligations == {}
 
 
 def test_sqli_candidate_draft_is_conservative_about_database_readback() -> None:

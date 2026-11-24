@@ -432,7 +432,7 @@ from .app_helpers import (
     _collect_worker_pool_runners,
     _compact_event_text,
     _dedupe_asset_relations,
-    _dedupe_host_stage_evidence_judgements,
+    _dedupe_evidence_judgements,
     _dedupe_preserve_order,
     _derive_asset_web_coverage,
     _dicts_from_any,
@@ -441,8 +441,8 @@ from .app_helpers import (
     _evidence_refs_from_payload,
     _host_agent_context_file_fingerprint,
     _host_runs_signature,
-    _host_stage_target_label,
-    _host_stage_tool_result_resource_refs,
+    _host_target_label,
+    _host_target_tool_result_resource_refs,
     _langgraph_checkpoint_uri,
    _latest_event_of_type,
    _latest_graph_run_status,
@@ -2896,7 +2896,7 @@ def _host_start_mode_warning(record: HostRunRecord) -> dict[str, str]:
 
 
 
-def _host_stage_root_runtime_task(snapshot: AgentRuntimeSnapshot, run_id: str) -> AgentRuntimeTask | None:
+def _host_target_root_runtime_task(snapshot: AgentRuntimeSnapshot, run_id: str) -> AgentRuntimeTask | None:
     target_candidates = [
         task
         for task in snapshot.tasks
@@ -3238,7 +3238,7 @@ def _dispatch_evidence_judge_worker(
     )
     knowledge_result_envelope_count = len(all_tool_result_envelopes) - len(tool_result_envelopes)
     tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in tool_result_envelopes)
-    tool_result_resource_refs = _host_stage_tool_result_resource_refs(tool_result_envelopes)
+    tool_result_resource_refs = _host_target_tool_result_resource_refs(tool_result_envelopes)
     tool_result_level_counts: dict[str, int] = {}
     tool_result_freshness_counts: dict[str, int] = {}
     for envelope in tool_result_envelopes:
@@ -3562,10 +3562,10 @@ def _input_evidence_context_from_refs(
         "input_evidence_records": records,
     }
 
-_MAX_HOST_STAGE_INPUT_EVIDENCE_IDS = 256
+_MAX_HOST_TARGET_INPUT_EVIDENCE_IDS = 256
 
 
-def _merge_host_stage_input_evidence_ids(
+def _merge_host_target_input_evidence_ids(
     existing: tuple[str, ...],
     recorded: tuple[str, ...],
 ) -> tuple[str, ...]:
@@ -3584,7 +3584,7 @@ def _merge_host_stage_input_evidence_ids(
             for item in (*recorded, *existing)
             if str(item or "").strip()
         )
-    )[:_MAX_HOST_STAGE_INPUT_EVIDENCE_IDS]
+    )[:_MAX_HOST_TARGET_INPUT_EVIDENCE_IDS]
 
 def _runtime_task_input_evidence_context(
     engagement_id: str,
@@ -3958,7 +3958,7 @@ def _ensure_host_runtime_start_action_request(
         title="Start Host Agent runtime",
         proposed_action=(
             "Start the isolated Host Pentest Agent runtime for "
-            f"{_host_stage_target_label(record)}."
+            f"{_host_target_label(record)}."
         ),
         target=target,
         status=ActionRequestStatus.WAITING_USER,
@@ -5165,14 +5165,14 @@ def _ensure_host_mission_control_records(record: HostRunRecord, *, actor_id: str
         mission_id=mission_id,
         engagement_id=engagement_id,
         mission_type=MissionType.HOST_PENTEST,
-        title=stage_title("host_pentest", _host_stage_target_label(record)),
+        title=stage_title("host_pentest", _host_target_label(record)),
         objective=(
             f"Continuously investigate and prove the security-relevant behavior of "
-            f"the authorized Host target {_host_stage_target_label(record)} using "
+            f"the authorized Host target {_host_target_label(record)} using "
             "target-bound evidence."
             if target_loop
             else (
-                f"Validate the authorized Host target {_host_stage_target_label(record)} "
+            f"Validate the authorized Host target {_host_target_label(record)} "
                 "through the evidence-backed Host stage workflow."
             )
         ),
@@ -8753,7 +8753,7 @@ def _engagement_objective_outcome(engagement_id: str, *, runtime) -> dict[str, A
         return None
 
 
-def _host_stage_obligations_for_target(
+def _host_target_obligations_for_target(
     *,
     engagement_id: str,
     target: str,
@@ -8790,7 +8790,7 @@ def _host_stage_obligations_for_target(
 
 
 
-def _host_stage_response_language(
+def _host_target_response_language(
     engagement_id: str,
     *,
     active_store: Any,
@@ -9861,7 +9861,7 @@ def _agent_tool_loop_turn_records(
                 *_strings_from_any(raw_metadata.get("tool_result_envelope_refs")),
             )
         )
-        evidence_judgements = _dedupe_host_stage_evidence_judgements(
+        evidence_judgements = _dedupe_evidence_judgements(
             _normalize_evidence_judgements(
                 tuple(
                     (
@@ -9977,7 +9977,7 @@ def _agent_tool_loop_turn_records(
     return tuple(sorted(records, key=lambda item: (item.created_at, item.event_id, item.turn_id))[-limit:])
 
 
-def _host_stage_recorded_evidence_ids(
+def _host_target_recorded_evidence_ids(
     *, engagement_id: str, active_store: Any, run_id: str = ""
 ) -> tuple[str, ...]:
     """The evidence ids this engagement's host work has recorded, newest first.
@@ -10027,7 +10027,7 @@ def _host_stage_recorded_evidence_ids(
     # is not displaced by later negative probes; the prompt itself still carries only
     # a compact subset, while the full record list seeds evidence replay.
     return tuple(dict.fromkeys(item for item in ids if item))[
-        :_MAX_HOST_STAGE_INPUT_EVIDENCE_IDS
+        :_MAX_HOST_TARGET_INPUT_EVIDENCE_IDS
     ]
 
 
@@ -14995,9 +14995,9 @@ def _materialize_host_target_runtime_task(
     skill_refs = tuple(
         str(item).strip() for item in host_run.handoff.skill_refs if str(item).strip()
     )
-    input_evidence_refs = _merge_host_stage_input_evidence_ids(
+    input_evidence_refs = _merge_host_target_input_evidence_ids(
         tuple(state.evidence_refs),
-        _host_stage_recorded_evidence_ids(
+        _host_target_recorded_evidence_ids(
             engagement_id=engagement_id,
             active_store=runtime.active_store,
             run_id=run_id,
@@ -17598,7 +17598,7 @@ def _initialize_prepared_host_graph(
         record = runtime.active_host_scheduler.start_host_run(record.engagement_id, record.run_id, actor=actor_id)
     if record.status.value != "running":
         return record
-    root_task = _host_stage_root_runtime_task(
+    root_task = _host_target_root_runtime_task(
         current_engagement_agent_runtime(
             record.engagement_id,
             active_model_config_store=runtime.active_model_config_store,
@@ -18836,7 +18836,7 @@ def _decide_action_request(
                         f"host run {selected.host_run_id} cannot consume the start gate from status "
                         f"{current_host_record.status.value}"
                     )
-                root_task = _host_stage_root_runtime_task(
+                root_task = _host_target_root_runtime_task(
                     current_engagement_agent_runtime(
                         selected_engagement_id,
                         active_model_config_store=runtime.active_model_config_store,
@@ -19489,7 +19489,7 @@ def create_app(
                         "conversation_id": record.conversation_id,
                         "graph_run_id": record.graph_run_id,
                         "host_run_id": record.run_id,
-                        "target": _host_stage_target_label(record),
+                        "target": _host_target_label(record),
                     }
                     for record in host_runs
                 ],

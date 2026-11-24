@@ -321,6 +321,36 @@ def test_runtime_ownership_audit_blocks_a_second_canonical_reducer(tmp_path: Pat
     )
 
 
+def test_runtime_ownership_audit_blocks_platform_target_and_claim_choice(tmp_path: Path) -> None:
+    loop = (
+        tmp_path
+        / "services"
+        / "agent-framework"
+        / "netsec_agent_framework"
+        / "host_target_loop.py"
+    )
+    helper = tmp_path / "services" / "api" / "netsec_control_plane" / "app_helpers.py"
+    route = tmp_path / "services" / "api" / "netsec_control_plane" / "route_engagements_hosts.py"
+    for path, body in (
+        (loop, "def _automatic_safe_get_sweep_calls(): pass\ncoverage_lane_hard_required\n"),
+        (helper, "def run_endpoint_coverage_closure(): pass\n"),
+        (route, "run-capability-probes\n_close_terminal_host_endpoint_coverage\n"),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+
+    report = evaluate_runtime_ownership(
+        {"schema_version": "netsec.runtime_ownership/1", "owners": {}},
+        root=tmp_path,
+    )
+
+    kinds = {row["kind"] for row in report["failures"]}
+    assert "platform_replaces_model_target_or_claim_choice" in kinds
+    assert "platform_vetoes_model_proof_lane" in kinds
+    assert "retired_platform_target_probe_path_still_present" in kinds
+    assert "platform_target_action_reachable_from_host_route" in kinds
+
+
 def test_post_r164_deterministic_contract_replay_passes_all_known_shapes() -> None:
     report = replay_deterministic_contracts()
 

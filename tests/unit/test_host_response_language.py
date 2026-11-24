@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.app import (  # noqa: E402
-    _host_stage_response_language,
+    _host_target_response_language,
     _resolve_engagement_report_language,
 )
 
@@ -29,7 +29,7 @@ class _Store:
 
 def test_host_stage_language_follows_the_engagement_not_the_default() -> None:
     assert (
-        _host_stage_response_language(
+        _host_target_response_language(
             "eng-language",
             active_store=_Store(),
         )

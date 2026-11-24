@@ -11,11 +11,9 @@ for sub in ("packages/contracts", "services/agent-framework", "services/web-inte
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _append_web_access_refs_from_tool_record,
     _append_web_existence_refs_from_tool_record,
-    _host_stage_command_primitive_refs,
     _derive_web_access_refs_from_tool_evidence,
     _derive_web_existence_refs_from_tool_evidence,
 )
-from netsec_v2_contracts import EvidenceType  # noqa: E402
 
 
 def _tool_ev(event_id, tool_id, summary, run_id="run-1"):
@@ -32,20 +30,6 @@ def _envelope_ev(event_id, envelopes, run_id="run-1"):
         event_type="agent_runtime.tool_loop_turn_recorded",
         payload={"tool_result_envelopes": envelopes},
     )
-
-
-def test_command_primitive_refs_exclude_session_only_evidence() -> None:
-    # A session alone is access, not command execution; only callback/readback
-    # prove the command ran. The derivation must not conflate them.
-    refs = (
-        SimpleNamespace(evidence_id="ev-cb", evidence_type=EvidenceType.CALLBACK),
-        SimpleNamespace(evidence_id="ev-rb", evidence_type=EvidenceType.READBACK),
-        SimpleNamespace(evidence_id="ev-sess", evidence_type=EvidenceType.SESSION),
-    )
-    derived = _host_stage_command_primitive_refs(refs, (), "run-1")
-    assert "ev-cb" in derived
-    assert "ev-rb" in derived
-    assert "ev-sess" not in derived
 
 
 def _sqli_env():
@@ -168,33 +152,3 @@ def test_derive_candidate_findings_from_web_surface_is_generic():
     assert surface.technologies == ("Apache HTTP Server:2.4.25", "PHP")
     assert surface.waf == "Cloudflare"
     assert surface.cdn == "Cloudflare"
-
-
-def test_l3_does_not_reuse_prior_candidate_refs_as_new_outputs() -> None:
-    """L3 candidates must be emitted by the L3 turn, not inherited from state."""
-
-    from netsec_control_plane.agent_runtime import AgentRuntimeTask
-    from netsec_control_plane.app_helpers import _derive_l3_candidate_refs
-    from netsec_control_plane.app_models import AgentToolLoopTurnRequest
-
-    task = AgentRuntimeTask(
-        task_id="task-l3",
-        engagement_id="eng-1",
-        agent_role="host_pentest",
-        title="L3 safe validation",
-        objective="Validate channels",
-        status="running",
-        phase="l3_safe_validation",
-        worker_kind="host_pentest",
-        host_run_id="run-1",
-        metadata={"target_agent_task": True, "target_phase": "l3_safe_validation"},
-    )
-    request = AgentToolLoopTurnRequest(actor_id="worker", turn_index=1)
-
-    assert _derive_l3_candidate_refs(
-        node_id="l3_safe_validation",
-        task=task,
-        parsed_content={},
-        metadata={"l3_candidate_refs": ["cand_prior_surface"]},
-        request=request,
-    ) == ()

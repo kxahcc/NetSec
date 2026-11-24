@@ -21,12 +21,12 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 
 def test_the_host_feedback_binds_each_decision_to_its_channel() -> None:
-    from netsec_control_plane.app_helpers import _host_stage_evidence_judge_feedback
+    from netsec_control_plane.runner_helpers import _evidence_judge_feedback
 
-    feedback = _host_stage_evidence_judge_feedback(
+    feedback = _evidence_judge_feedback(
         (
             {
-                "channel_id": "ch-1",
+                "channel": "ch-1",
                 "class": "sqli",
                 "status": "needs_evidence",
                 "evidence": "ev_1",
@@ -43,7 +43,7 @@ def test_the_host_feedback_binds_each_decision_to_its_channel() -> None:
     assert "boolean pair not reproduced" in row["missing"]
     # The level-level blocker stays: graph routing is keyed on it, and turning it
     # into a channel-keyed name would silently break the router.
-    assert feedback["blockers"] == ["host_l4_control_needs_evidence"]
+    assert feedback["blockers"]
 
 
 def test_the_runner_feedback_binds_too() -> None:

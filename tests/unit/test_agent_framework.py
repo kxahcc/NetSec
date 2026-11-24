@@ -1617,9 +1617,9 @@ def test_host_stage_evidence_selection_is_run_and_asset_scoped() -> None:
         evidence_refs=(current, other_run, other_asset),
     )
 
-    from netsec_control_plane.app import _host_stage_recorded_evidence_ids
+    from netsec_control_plane.app import _host_target_recorded_evidence_ids
 
-    selected = _host_stage_recorded_evidence_ids(
+    selected = _host_target_recorded_evidence_ids(
         engagement_id=engagement_id,
         active_store=store,
         run_id=run_id,
@@ -2316,53 +2316,7 @@ def test_normalize_web_existence_refs_and_confirmed_verdict_fallback() -> None:
     assert "ev:sqli-200" in normalized["metadata"]["web_existence_refs"]
 
 
-def test_host_stage_refs_from_events_extracts_fanout_subagent_results() -> None:
-    from netsec_control_plane.app_helpers import _host_stage_refs_from_events
-    from netsec_v2_contracts import AgentEvent
-
-    event = AgentEvent(
-        event_id="evt-fanout-refs-1",
-        engagement_id="eng-fanout-refs-1",
-        event_type="agent_runtime.worker_reported",
-        actor="agent_worker",
-        run_id=None,
-        payload={
-            "task_id": "subagent-sqli",
-            "metadata": {
-                "l3_candidate_refs": ["l3:sqli"],
-                "channel_verdicts": [
-                    {"channel_finding_id": "candidate:sqli", "verdict": "refuted", "evidence_ref": "ev:negative"}
-                ],
-            },
-        },
-    )
-    refs = _host_stage_refs_from_events((event,), "run-web-1", ("l3_candidate_refs",))
-    assert "l3:sqli" in refs
-
-
-def test_host_stage_refs_from_events_extracts_web_refs() -> None:
-    from netsec_control_plane.app_helpers import _host_stage_refs_from_events
-    from netsec_v2_contracts import AgentEvent
-
-    event = AgentEvent(
-        event_id="evt-web-refs-1",
-        engagement_id="eng-web-refs-1",
-        event_type="agent_runtime.worker_reported",
-        actor="agent_worker",
-        run_id="run-web-1",
-        payload={
-            "metadata": {
-                "web_existence_refs": ["web_existence:chan-1"],
-                "web_access_refs": ["web_access:chan-1"],
-            }
-        },
-    )
-    existence = _host_stage_refs_from_events((event,), "run-web-1", ("web_existence_refs",))
-    access = _host_stage_refs_from_events((event,), "run-web-1", ("web_access_refs",))
-    assert "web_existence:chan-1" in existence
-    assert "web_access:chan-1" in access
-
-
+def test_web_access_response_keeps_its_typed_refs_and_confirmed_evidence() -> None:
     normalized = _normalize_final_agent_response(
         {
             "status": "completed",
@@ -4206,17 +4160,7 @@ def test_host_start_gate_activates_one_persistent_target_session(
 
 def test_host_target_budget_completion_reconciles_finished_state(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
-    from netsec_control_plane import route_engagements_hosts
-
-    endpoint_closures: list[str] = []
-    monkeypatch.setattr(
-        route_engagements_hosts,
-        "run_endpoint_coverage_closure",
-        lambda **kwargs: endpoint_closures.append(kwargs["engagement_id"])
-        or {"probed_endpoint_count": 2},
-    )
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -4277,7 +4221,6 @@ def test_host_target_budget_completion_reconciles_finished_state(
 
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "budget_exhausted"
-    assert endpoint_closures == [engagement_id]
     persisted = client.get(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
     ).json()["state"]
@@ -4297,17 +4240,7 @@ def test_host_target_budget_completion_reconciles_finished_state(
 
 def test_host_target_contract_repair_completion_is_distinct_from_budget_stop(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
-    from netsec_control_plane import route_engagements_hosts
-
-    endpoint_closures: list[str] = []
-    monkeypatch.setattr(
-        route_engagements_hosts,
-        "run_endpoint_coverage_closure",
-        lambda **kwargs: endpoint_closures.append(kwargs["engagement_id"])
-        or {"probed_endpoint_count": 1},
-    )
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -4372,7 +4305,6 @@ def test_host_target_contract_repair_completion_is_distinct_from_budget_stop(
 
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "failed"
-    assert endpoint_closures == [engagement_id]
     persisted = client.get(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
     ).json()["state"]

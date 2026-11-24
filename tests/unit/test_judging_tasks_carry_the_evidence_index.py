@@ -30,7 +30,7 @@ for candidate in (ROOT / "services" / "api", ROOT / "services" / "agent-framewor
         sys.path.insert(0, str(candidate))
 
 from netsec_control_plane.app import (  # noqa: E402
-    _host_stage_recorded_evidence_ids,
+    _host_target_recorded_evidence_ids,
     _runtime_task_input_evidence_context,
 )
 from netsec_control_plane.evidence_replay import (  # noqa: E402
@@ -88,7 +88,7 @@ class _Task:
 
 
 def test_the_run_evidence_helper_reads_the_runs_recorded_refs() -> None:
-    ids = _host_stage_recorded_evidence_ids(engagement_id="eng-1", active_store=_Store())
+    ids = _host_target_recorded_evidence_ids(engagement_id="eng-1", active_store=_Store())
 
     assert ids == (EVIDENCE_ID,)
 

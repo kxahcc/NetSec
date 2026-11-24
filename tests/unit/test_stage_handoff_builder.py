@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowl
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import build_pentest_handoff  # noqa: E402
-from netsec_control_plane.app_helpers import _host_stage_target_label  # noqa: E402
+from netsec_control_plane.app_helpers import _host_target_label  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     Asset,
     AssetStatus,
@@ -172,7 +172,7 @@ def test_url_handoff_only_carries_the_target_host_and_port() -> None:
     assert [item["service_id"] for item in handoff.service_findings] == ["target"]
 
 
-def test_host_stage_target_label_does_not_duplicate_url_port() -> None:
+def test_host_target_label_does_not_duplicate_url_port() -> None:
     class _Target:
         asset_id = "asset-url-scope-1"
         host = "127.0.0.1"
@@ -187,7 +187,7 @@ def test_host_stage_target_label_does_not_duplicate_url_port() -> None:
     class _Run:
         handoff = _Handoff()
 
-    assert _host_stage_target_label(_Run()) == "http://127.0.0.1:9100/"
+    assert _host_target_label(_Run()) == "http://127.0.0.1:9100/"
 
 
 def test_focused_deep_test_filters_handoff_hypotheses_to_selected_findings() -> None:

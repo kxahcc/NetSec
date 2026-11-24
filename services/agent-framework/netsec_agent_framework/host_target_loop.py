@@ -176,8 +176,6 @@ _COVERAGE_CONTRACT_REPAIR_MARKERS = (
 )
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
-_MAX_AUTOMATIC_SAFE_GET_PER_TURN = 4
-_MAX_AUTOMATIC_SAFE_GET_PER_RUN = 24
 _NATIVE_TOOL_CALL_MISS_LIMIT = 3
 _CRITICAL_NATIVE_TOOL_CALL_MISS_LIMIT = 5
 MODEL_VISIBLE_BUDGET_KEYS = (
@@ -1025,20 +1023,10 @@ class HostTargetLoopRunner:
             )
             if isinstance(row, Mapping)
         )
-        safe_get_calls = _automatic_safe_get_sweep_calls(state, allowed_calls)
-        safe_get_results = (
-            tuple(
-                {
-                    **dict(row),
-                    "turn_index": state.turn_index,
-                }
-                for row in self.execute_tools(safe_get_calls, state)
-                if isinstance(row, Mapping)
-            )
-            if safe_get_calls
-            else ()
-        )
-        results = model_results + safe_get_results + tuple(blocked_calls)
+        # Only the model-authored call batch is executable. Discovery surfaces
+        # are projected into the workboard; the platform does not silently select
+        # additional target actions on the model's behalf.
+        results = model_results + tuple(blocked_calls)
         calls_by_id = {
             str(call.get("call_id") or call.get("id") or ""): call
             for call in allowed_calls
@@ -1060,39 +1048,6 @@ class HostTargetLoopRunner:
         results = tuple(annotated_results)
         update = state.model_copy(deep=True)
         update.recent_results.extend(results)
-        if safe_get_calls:
-            update.budget["automatic_safe_get_sweeps_used"] = (
-                _non_negative_int(
-                    update.budget.get("automatic_safe_get_sweeps_used")
-                )
-                + len(safe_get_calls)
-            )
-            update.budget["automatic_safe_get_sweep_keys"] = list(
-                dict.fromkeys(
-                    (
-                        *_string_values(
-                            update.budget.get("automatic_safe_get_sweep_keys")
-                        ),
-                        *(
-                            host_tool_reuse_key(
-                                "curl_http_probe",
-                                call.get("arguments"),
-                            )
-                            for call in safe_get_calls
-                        ),
-                    )
-                )
-            )[-_MAX_AUTOMATIC_SAFE_GET_PER_RUN:]
-            update.memory.append(
-                {
-                    "kind": "automatic_safe_get_sweep",
-                    "endpoints": [
-                        str((call.get("arguments") or {}).get("url") or "")
-                        for call in safe_get_calls
-                    ],
-                    "turn_index": state.turn_index,
-                }
-            )
         _record_read_receipts(update, results)
         resource_reads = sum(
             1
@@ -1308,17 +1263,9 @@ class HostTargetLoopRunner:
                         )
                     ):
                         record["agent_read"] = True
-        # Tool output is evidence, not a vulnerability verdict. The promoter may
-        # turn a strong typed fact into a ready-for-claim candidate so a valid
-        # execution cannot vanish when the model forgets to register it. It does
-        # not author report_fields, accept the claim, or write a terminal verdict;
-        # those remain model- and independent-Judge-owned.
-        promoted_claims = _promote_ready_candidate_drafts(update)
         _trim_evidence_index(update)
         update.pending_tool_calls = []
         update.loop_condition = ""
-        if promoted_claims:
-            update.loop_condition = "verify_claims"
         if any(str(result.get("status") or "") == "waiting_agent" for result in results):
             update.loop_condition = "waiting_subagent"
         self._remember(update)
@@ -1819,7 +1766,6 @@ class HostTargetLoopRunner:
             or "terminal_obligation_cannot_be_resubmitted" in str(error)
             or "ready_obligation_action_stalled" in str(error)
             or "agent_action_stalled_no_progress" in str(error)
-            or "coverage_lane_hard_required" in str(error)
             or (
                 "record_state_no_progress" in str(error)
                 and not keep_tools_for_open_proof
@@ -7740,95 +7686,6 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
     return drafts[:3]
 
 
-def _promote_ready_candidate_drafts(
-    state: HostTargetLoopState,
-    *,
-    limit: int = 3,
-) -> int:
-    """Materialize conservative claims from evidence-ready opportunities.
-
-    The model still owns exploration and the Judge still owns the verdict. This
-    promoter only prevents a concrete, proof-ready target effect from vanishing
-    because the model failed to copy a draft into a later submit_claims turn.
-    """
-
-    promoted = 0
-    opportunities = open_evidence_opportunities(state, limit=max(8, limit * 2))
-    for opportunity in opportunities:
-        if promoted >= limit:
-            break
-        opportunity_id = str(opportunity.get("opportunity_id") or "").strip()
-        drafts = opportunity.get("candidate_claim_drafts")
-        if not opportunity_id or not isinstance(drafts, list):
-            continue
-        for draft in drafts:
-            if not isinstance(draft, Mapping):
-                continue
-            requested_id = f"opportunity:{opportunity_id}"
-            claim = {
-                **dict(draft),
-                "obligation_id": requested_id,
-                "claim_kind": "finding",
-                "claim_goal": "prove",
-            }
-            try:
-                obligation_id = _ensure_claim_obligation(
-                    state,
-                    claim,
-                    requested_obligation_id=requested_id,
-                )
-                if not obligation_id:
-                    continue
-                claim["obligation_id"] = obligation_id
-                _bind_claim_to_evidence_opportunity(state, claim, requested_id)
-            except (TypeError, ValueError) as exc:
-                state.memory.append(
-                    {
-                        "kind": "auto_candidate_promotion_deferred",
-                        "opportunity_id": opportunity_id,
-                        "reason": _bounded_text(str(exc), limit=320),
-                        "turn_index": state.turn_index,
-                    }
-                )
-                continue
-            obligation = state.obligations.get(obligation_id)
-            if not isinstance(obligation, Mapping):
-                continue
-            if str(obligation.get("status") or "").strip().lower() in {
-                "accepted",
-                "refuted",
-                "inconclusive",
-                "not_attempted",
-                "closed",
-            }:
-                continue
-            if any(
-                str(existing.get("obligation_id") or "") == obligation_id
-                for existing in state.claim_submissions
-                if isinstance(existing, Mapping)
-            ):
-                continue
-            state.claim_submissions.append(claim)
-            promoted += 1
-            state.memory.append(
-                {
-                    "kind": "auto_candidate_promoted",
-                    "opportunity_id": opportunity_id,
-                    "obligation_id": obligation_id,
-                    "claim_class": str(claim.get("claim_class") or ""),
-                    "evidence_ref_count": len(_string_values(claim.get("evidence_refs"))),
-                    "turn_index": state.turn_index,
-                }
-            )
-            break
-    if promoted:
-        state.budget["auto_candidate_promotion_count"] = (
-            _non_negative_int(state.budget.get("auto_candidate_promotion_count"))
-            + promoted
-        )
-    return promoted
-
-
 def priority_typed_evidence_facts(
     rows: Iterable[Any],
     *,
@@ -8943,7 +8800,6 @@ def _is_workflow_correction_error(error: str) -> bool:
             "claim_obligation_semantic_mismatch:",
             "claim_requires_known_obligation:",
             "claim_requires_known_evidence_opportunity:",
-            "coverage_lane_hard_required",
             "obligation_status_requires_judge:",
             "terminal_hypothesis_cannot_be_mutated:",
             "terminal_obligation_cannot_be_resubmitted",
@@ -9216,15 +9072,6 @@ def _contract_repair_correction(
             "Choose a materially different action, add an explicit fresh observation "
             "intent with new arguments, submit ready claims, or record a justified "
             "coverage disposition."
-        )
-    if error.startswith("coverage_lane_hard_required:"):
-        return (
-            "A breadth frontier survived its initial opportunities and a bounded "
-            "deferral. Return decision=record_state now with applicability_records "
-            "for every listed input, or one evidence-backed surface_review_record for "
-            "the listed endpoint/method; a blocked or not-applicable disposition must "
-            "cite observed evidence and a concrete reason. Do not open an unrelated "
-            "proof lane on this repair turn."
         )
     if error.startswith("claim_requires_known_obligation:"):
         return (
@@ -15672,118 +15519,6 @@ def unvisited_surface_endpoints(
     return ordered if limit is None else ordered[: max(0, limit)]
 
 
-_AUTO_SAFE_GET_BLOCKED_PATH_TOKENS = frozenset(
-    {
-        "delete",
-        "destroy",
-        "logout",
-        "remove",
-        "reset",
-        "shutdown",
-        "uninstall",
-    }
-)
-
-
-def _tool_call_may_change_target_state(call: Mapping[str, Any]) -> bool:
-    tool_id = str(call.get("tool_id") or call.get("name") or "")
-    arguments = call.get("arguments")
-    arguments = arguments if isinstance(arguments, Mapping) else {}
-    if tool_id in {"web_login_form", "http_state_change_workflow", "browser_verify"}:
-        return True
-    if tool_id == "curl_http_probe":
-        return str(arguments.get("method") or "GET").upper() not in {"GET", "HEAD"}
-    return tool_id not in {
-        "resource_read",
-        "skill_search",
-        "skill_load",
-        "tool_detail",
-        "tool_search",
-        "knowledge_search",
-    }
-
-
-def _automatic_safe_get_sweep_calls(
-    state: HostTargetLoopState,
-    model_calls: Iterable[Mapping[str, Any]],
-) -> tuple[dict[str, Any], ...]:
-    """Observe already-discovered, same-origin GET surfaces without inventing findings.
-
-    This is an observation sweep, not vulnerability testing: it follows only
-    endpoints the target already exposed, never changes method, never runs in
-    settlement, and is skipped on a turn that performs a login, transaction or
-    browser action. The model still decides which mechanisms to test and which
-    evidence to claim.
-    """
-
-    model_calls = tuple(model_calls)
-    if bool(state.budget.get("settlement_mode")):
-        return ()
-    if any(_tool_call_may_change_target_state(call) for call in model_calls):
-        return ()
-    used_total = _non_negative_int(
-        state.budget.get("automatic_safe_get_sweeps_used")
-    )
-    remaining_total = _MAX_AUTOMATIC_SAFE_GET_PER_RUN - used_total
-    if remaining_total <= 0:
-        return ()
-    used_keys = set(
-        _string_values(state.budget.get("automatic_safe_get_sweep_keys"))
-    )
-    model_keys = {
-        _tool_action_identity_key(
-            str(call.get("tool_id") or call.get("name") or ""),
-            call.get("arguments") or {},
-        )
-        for call in model_calls
-    }
-    target_origin = _origin_key(str(state.target or ""))
-    calls: list[dict[str, Any]] = []
-    for candidate in unvisited_surface_endpoints(
-        state,
-        limit=_MAX_AUTOMATIC_SAFE_GET_PER_TURN + len(used_keys),
-    ):
-        endpoint = str(candidate.get("endpoint") or "")
-        method = str(candidate.get("method") or "GET").upper()
-        parsed = urlparse(endpoint)
-        path_tokens = {
-            token
-            for token in re.split(r"[^a-z0-9]+", parsed.path.casefold())
-            if token
-        }
-        if (
-            method != "GET"
-            or not endpoint
-            or _origin_key(endpoint) != target_origin
-            or path_tokens.intersection(_AUTO_SAFE_GET_BLOCKED_PATH_TOKENS)
-        ):
-            continue
-        key = host_tool_reuse_key(
-            "curl_http_probe",
-            {"method": "GET", "url": endpoint},
-        )
-        if key in used_keys or key in model_keys:
-            continue
-        used_keys.add(key)
-        calls.append(
-            {
-                "call_id": f"auto-safe-get-{key[:16]}",
-                "tool_id": "curl_http_probe",
-                "arguments": {
-                    "method": "GET",
-                    "url": endpoint,
-                    "reason": (
-                        "Automatic safe observation sweep of a discovered "
-                        "same-origin GET endpoint."
-                    ),
-                },
-            }
-        )
-        if len(calls) >= min(_MAX_AUTOMATIC_SAFE_GET_PER_TURN, remaining_total):
-            break
-    return tuple(calls)
-
-
 def unreviewed_visited_endpoints(
     state: HostTargetLoopState,
     *,
@@ -16602,30 +16337,19 @@ def validate_agent_decision_turn(
                 _non_negative_int(update.budget.get("coverage_lane_miss_count")) + 1
             )
             if miss_count >= 2:
-                prior_defer_count = _non_negative_int(
-                    update.budget.get("coverage_lane_defer_count")
-                )
-                if prior_defer_count >= 1:
-                    update.budget["coverage_lane_hard_required"] = True
-                    blocking = [
-                        _compact_coverage_checkpoint_candidate(row)
-                        for row in update.budget.get(
-                            "coverage_lane_required_candidates"
-                        )
-                        or ()
-                        if isinstance(row, Mapping)
-                    ][:6]
-                    raise ValueError(
-                        "coverage_lane_hard_required:"
-                        + json.dumps(
-                            {"candidates": blocking},
-                            ensure_ascii=False,
-                            sort_keys=True,
-                        )
-                    )
+                # Coverage debt is platform-owned state, but selecting the next
+                # proof lane remains model-owned. Repeated misses yield the
+                # frontier and record an advisory instead of rejecting a valid
+                # target action and creating a platform-vs-model control loop.
                 _defer_coverage_lane(
                     update,
-                    reason="preserve_active_proof_after_two_breadth_misses",
+                    reason="model_owned_exploration_after_two_breadth_misses",
+                )
+                update.budget["coverage_lane_advisory_count"] = (
+                    _non_negative_int(
+                        update.budget.get("coverage_lane_advisory_count")
+                    )
+                    + 1
                 )
             else:
                 update.budget["coverage_lane_miss_count"] = miss_count
@@ -16643,7 +16367,6 @@ def validate_agent_decision_turn(
             update.budget.pop("coverage_lane_cooldown_until_turn", None)
             update.budget.pop("coverage_lane_defer_count", None)
             update.budget.pop("coverage_lane_miss_count", None)
-            update.budget.pop("coverage_lane_hard_required", None)
             update.budget["coverage_lane_candidate_ages"] = {
                 str(key): value
                 for key, value in dict(

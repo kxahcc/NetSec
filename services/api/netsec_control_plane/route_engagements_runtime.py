@@ -80,14 +80,14 @@ from .app_helpers import (
     _collect_worker_pool_runners,
     _claimed_task_with_coverage_guidance,
     _compact_event_text,
-    _dedupe_host_stage_evidence_judgements,
+    _dedupe_evidence_judgements,
     _dedupe_preserve_order,
     _derive_web_access_refs_from_tool_evidence,
     _derive_web_existence_refs_from_tool_evidence,
     _dicts_from_any,
     _evidence_judgement_ref,
     _engagement_claim_lock,
-    _host_stage_tool_result_resource_refs,
+    _host_target_tool_result_resource_refs,
     _normalize_evidence_judgements,
     _stable_task_id,
     _strings_from_any,
@@ -2127,7 +2127,7 @@ def register_engagement_agent_runtime_routes(
                         *(
                             ref
                             for envelope in request.tool_result_envelopes
-                            for ref in _host_stage_tool_result_resource_refs((envelope,))
+                            for ref in _host_target_tool_result_resource_refs((envelope,))
                         ),
                         *((coordination_execution.artifact_refs) if coordination_execution is not None else ()),
                     )
@@ -2264,7 +2264,7 @@ def register_engagement_agent_runtime_routes(
                         "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
                         "unresolved_evidence_ref_ids": list(unresolved_evidence_refs),
                         "evidence_judgements": list(
-                            _dedupe_host_stage_evidence_judgements(
+                            _dedupe_evidence_judgements(
                                 (
                                     *request.evidence_judgements,
                                     *_dicts_from_any(projected_report["metadata"].get("evidence_judgements")),

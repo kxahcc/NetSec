@@ -31,7 +31,11 @@
       "root_mechanism": "Multiple projections can independently aggregate the same facts and disagree at terminal time.",
       "evidence_runs": ["r164"],
       "fix_commit": "1908fabbe",
-      "fail_first_tests": [],
+      "fail_first_tests": [
+        "tests/unit/test_report_ledger_consistency.py::test_latest_workboard_event_does_not_erase_the_last_report_projection",
+        "tests/unit/test_control_plane_store.py::test_store_persists_one_host_target_state_outside_the_event_payload",
+        "tests/unit/test_control_plane_sql_store.py::test_sql_store_persists_host_target_state_outside_events"
+      ],
       "replay_evidence": [
         "docs/runtime-ownership-audit.json",
         "docs/r164-deterministic-contract-replay.json"
@@ -39,7 +43,7 @@
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "Canonical reducer/snapshot ownership is static-audited, report readers consume the frozen snapshot, and in-memory/SQL target-state writes enforce monotonic revision, stable identity, retained evidence, terminal obligation immutability and terminal-state immutability."
+      "notes": "Canonical reducer/snapshot ownership is static-audited. Reports no longer splice newer workboard scalars onto an older frozen finding/verdict collection. In-memory writes use a process lock and deep-copied read/write boundaries; SQL writes use SELECT FOR UPDATE plus a monotonic write_revision compare-and-swap, in addition to identity, evidence and terminal-state immutability checks."
     },
     {
       "id": "legacy-runtime-retirement",
@@ -49,12 +53,16 @@
       "root_mechanism": "Compatibility branches and duplicate loops can reintroduce previously fixed failures.",
       "evidence_runs": ["r163", "r164"],
       "fix_commit": "1908fabbe",
-      "fail_first_tests": [],
+      "fail_first_tests": [
+        "tests/unit/test_host_stage_attack_channels.py::test_retired_host_stage_channel_projection_has_no_product_symbol",
+        "tests/unit/test_host_stage_next_action_codes.py::test_next_action_is_the_target_loop_decision_not_a_stage_sentence",
+        "tests/unit/test_release_gate.py::test_runtime_ownership_audit_passes_for_the_active_architecture"
+      ],
       "replay_evidence": ["docs/runtime-ownership-audit.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "Runtime ownership manifest/static audit pass; legacy Host-stage task metadata is rejected at task creation and claim boundaries, and the target loop has one execution adapter."
+      "notes": "Runtime ownership manifest/static audit pass. Retired Host-stage channel, next-action, proof-ref and judge-feedback projections were physically removed, and the ownership audit now rejects any `_host_stage_*` helper definition. Legacy task metadata remains rejected at creation and claim boundaries; the target loop has one execution adapter."
     },
     {
       "id": "model-platform-ownership",
@@ -64,12 +72,16 @@
       "root_mechanism": "Priority, cooldown and repair branches duplicate model reasoning and create conflicting control decisions.",
       "evidence_runs": ["r163", "r164"],
       "fix_commit": "1908fabbe",
-      "fail_first_tests": [],
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_tool_actions_never_execute_unrequested_discovery_gets",
+        "tests/unit/test_host_target_agent_loop.py::test_repeatedly_deferred_breadth_debt_is_advisory_not_a_platform_veto",
+        "tests/unit/test_host_target_agent_loop.py::test_ready_directory_evidence_exposes_a_model_owned_claim_draft"
+      ],
       "replay_evidence": ["docs/runtime-ownership-audit.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "Closure-priority is now advisory and cannot block or rewrite a model-selected target action. Platform branches are limited to scope, evidence identity, proof validation, terminal guards and usage governance."
+      "notes": "Closure-priority is advisory and cannot block or rewrite a model-selected target action. Automatic safe-GET execution, automatic candidate-claim submission, terminal endpoint probes and the hard-coded capability-probe route were removed. Platform branches are limited to scope, evidence identity, proof validation, terminal guards and usage governance."
     },
     {
       "id": "coverage-debt-lifecycle",

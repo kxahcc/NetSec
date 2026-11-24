@@ -17,10 +17,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
-    _host_stage_accepted_evidence_judgement_refs,
+    _accepted_evidence_ids_from_judgements,
 )
-
-PROOF_LEVELS = ("command", "l4", "l5")
 
 
 def _judgement(**overrides) -> dict:
@@ -38,7 +36,7 @@ def test_a_class_nobody_registered_can_still_be_confirmed() -> None:
     vulnerability class has a probe spec. A class the system has never seen must
     be confirmable the moment its evidence proves it."""
 
-    refs = _host_stage_accepted_evidence_judgement_refs((_judgement(),), PROOF_LEVELS)
+    refs = _accepted_evidence_ids_from_judgements((_judgement(),))
 
     assert refs == ("ev_1",)
 
@@ -47,23 +45,21 @@ def test_confirmation_requires_target_bound_evidence() -> None:
     """Four ways to fail the gate, each of which must promote nothing."""
 
     # No evidence ref: there is nothing to bind the claim to.
-    assert _host_stage_accepted_evidence_judgement_refs((_judgement(ref=""),), PROOF_LEVELS) == ()
+    assert _accepted_evidence_ids_from_judgements((_judgement(ref=""),)) == ()
     # The model asserting something is not an observation.
     assert (
-        _host_stage_accepted_evidence_judgement_refs(
-            (_judgement(information_source="model_claim"),), PROOF_LEVELS
+        _accepted_evidence_ids_from_judgements(
+            (_judgement(information_source="model_claim"),)
         )
         == ()
     )
     # An unaccepted verdict promotes nothing.
     assert (
-        _host_stage_accepted_evidence_judgement_refs(
-            (_judgement(status="needs_evidence"),), PROOF_LEVELS
+        _accepted_evidence_ids_from_judgements(
+            (_judgement(status="needs_evidence"),)
         )
         == ()
     )
-    # Evidence below the required proof level cannot confirm an impact claim.
-    assert _host_stage_accepted_evidence_judgement_refs((_judgement(level="l1"),), PROOF_LEVELS) == ()
 
 
 def test_only_refs_that_pass_the_gate_are_returned() -> None:
@@ -74,4 +70,4 @@ def test_only_refs_that_pass_the_gate_are_returned() -> None:
         _judgement(ref="ev_good"),  # duplicate must not appear twice
     )
 
-    assert _host_stage_accepted_evidence_judgement_refs(judgements, PROOF_LEVELS) == ("ev_good",)
+    assert _accepted_evidence_ids_from_judgements(judgements) == ("ev_good",)
