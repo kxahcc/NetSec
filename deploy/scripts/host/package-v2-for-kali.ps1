@@ -205,7 +205,13 @@ try {
         sbom_entry = "NETSEC_SBOM.cdx.json"
         manifest = $manifest
     }
-    $sidecar | ConvertTo-Json -Depth 10 | Set-Content -Path $manifestSidecar -Encoding UTF8
+    # Windows PowerShell 5's UTF8 encoder writes a BOM. Python release gates
+    # consume exact sidecars as JSON, so write BOM-less UTF-8 explicitly.
+    [System.IO.File]::WriteAllText(
+        $manifestSidecar,
+        ($sidecar | ConvertTo-Json -Depth 10),
+        (New-Object System.Text.UTF8Encoding($false))
+    )
     "$sha256  $(Split-Path -Leaf $archive)" | Set-Content -Path $shaSidecar -Encoding ASCII
     Copy-Item -LiteralPath $sbomTemp -Destination $sbomSidecar -Force
     Remove-Item -LiteralPath $sbomTemp -Force

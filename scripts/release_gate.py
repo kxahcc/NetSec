@@ -68,7 +68,7 @@ REQUIRED_ENTRY_FIELDS = (
 
 
 def _load(path: Path) -> dict[str, Any]:
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = json.loads(path.read_text(encoding="utf-8-sig"))
     return dict(payload) if isinstance(payload, Mapping) else {}
 
 

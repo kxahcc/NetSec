@@ -12,6 +12,7 @@ from release_gate import (  # noqa: E402
     BASELINE_SCHEMA,
     LEDGER_SCHEMA,
     _git_head,
+    _load as load_release_json,
     evaluate_provenance,
     evaluate_capability_floor,
     evaluate_closure_ledger,
@@ -149,6 +150,13 @@ def test_package_sidecar_is_accepted_as_exact_clean_provenance() -> None:
     assert report["passed"] is True
     assert report["normalized"]["commit"] == _git_head(ROOT)
     assert report["normalized"]["package_sha256"] == "b" * 64
+
+
+def test_release_gate_accepts_windows_powershell_utf8_bom(tmp_path: Path) -> None:
+    sidecar = tmp_path / "package.zip.manifest.json"
+    sidecar.write_bytes(b"\xef\xbb\xbf" + b'{"archive":"package.zip"}')
+
+    assert load_release_json(sidecar) == {"archive": "package.zip"}
 
 
 def test_empirical_pending_does_not_waive_fixed_awaiting_replay(tmp_path: Path) -> None:
