@@ -59,11 +59,15 @@ def _ledger(*entries: dict) -> dict:
             "nonblocking_statuses": ["empirical_pending"],
             "closed_statuses": ["closed_by_replay"],
             "live_run_requires_no_blocking_entries": True,
-            "live_run_requires_capability_floor": True,
-            "live_run_requires_replay_invariants": True,
-            "live_run_requires_behavior_strict": True,
-            "live_run_requires_passing_scorecard": True,
+            "live_run_requires_capability_floor": False,
+            "live_run_requires_replay_invariants": False,
+            "live_run_requires_behavior_strict": False,
+            "live_run_requires_passing_scorecard": False,
             "live_run_requires_exact_build_provenance": True,
+            "post_run_requires_capability_floor": True,
+            "post_run_requires_replay_invariants": True,
+            "post_run_requires_behavior_strict": True,
+            "post_run_requires_passing_scorecard": True,
         },
         "entries": list(entries),
     }
@@ -163,7 +167,7 @@ def test_release_gate_passes_contract_audit_but_not_live_without_provenance() ->
     assert report["live_run_authorized"] is False
 
 
-def test_release_gate_authorizes_only_closed_floor_passing_clean_build() -> None:
+def test_post_run_acceptance_requires_closed_floor_and_clean_build() -> None:
     replay = Path("docs/r164-contract-replay.json")
     ledger = _ledger(
         _entry("closed", "closed_by_replay", replay_evidence=[str(replay)]),
@@ -185,12 +189,46 @@ def test_release_gate_authorizes_only_closed_floor_passing_clean_build() -> None
         root=ROOT,
         provenance=provenance,
         admit_live_run=True,
+        accept_release=True,
     )
 
     assert report["passed"] is True
-    assert report["live_run_authorized"] is True
+    assert report["mode"] == "post_run"
+    assert report["live_run_authorized"] is False
+    assert report["release_accepted"] is True
     assert report["checks"]["no_blocking_closure_entries"] is True
     assert report["checks"]["capability_floor"] is True
+
+
+def test_clean_pre_run_does_not_require_post_run_capability_results() -> None:
+    replay = Path("docs/r164-contract-replay.json")
+    ledger = _ledger(
+        _entry("closed", "closed_by_replay", replay_evidence=[str(replay)]),
+        _entry("empirical", "empirical_pending"),
+    )
+    provenance = {
+        "commit": "a" * 40,
+        "dirty": False,
+        "package_name": "netsec-test.zip",
+        "package_sha256": "b" * 64,
+    }
+
+    report = evaluate_release_gate(
+        ledger=ledger,
+        baseline=_baseline(),
+        candidate=None,
+        runtime_ownership={"passed": True},
+        maturity=None,
+        root=ROOT,
+        provenance=provenance,
+        admit_live_run=True,
+    )
+
+    assert report["passed"] is True
+    assert report["mode"] == "pre_run"
+    assert report["live_run_authorized"] is True
+    assert report["release_accepted"] is False
+    assert "capability_floor" not in report["checks"]
 
 
 def test_capability_floor_blocks_count_and_missing_capability() -> None:
@@ -223,13 +261,13 @@ def test_release_policy_cannot_be_weakened_to_waive_fixed_work(tmp_path: Path) -
         _entry("fixed", "fixed_awaiting_replay"),
     )
     ledger["release_policy"]["blocking_statuses"].remove("fixed_awaiting_replay")
-    ledger["release_policy"]["live_run_requires_capability_floor"] = False
+    ledger["release_policy"]["post_run_requires_capability_floor"] = False
 
     report = evaluate_closure_ledger(ledger, root=tmp_path)
 
     assert report["passed"] is False
     assert "blocking_status_policy_changed" in report["errors"]
-    assert "release_policy_disabled:live_run_requires_capability_floor" in report["errors"]
+    assert "release_policy_changed:post_run_requires_capability_floor" in report["errors"]
 
 
 def test_runtime_ownership_audit_passes_for_the_active_architecture() -> None:
@@ -266,5 +304,5 @@ def test_post_r164_deterministic_contract_replay_passes_all_known_shapes() -> No
     report = replay_deterministic_contracts()
 
     assert report["passed"] is True
-    assert report["scenario_count"] == 7
+    assert report["scenario_count"] == 9
     assert {row["status"] for row in report["scenarios"]} == {"passed"}

@@ -22,12 +22,14 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _proof_tail_turn_allowance,
 )
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger  # noqa: E402
+from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 from netsec_agent_framework.tool_gateway import durable_mutation_signal  # noqa: E402
 from netsec_control_plane.host_target_state_contract import (  # noqa: E402
     validate_host_target_state_transition,
 )
 from netsec_control_plane.host_target_worker import (  # noqa: E402
     _HOST_TARGET_TOOL_CONTRACT_HINTS,
+    _parse_leading_balanced_decision_object,
     _parse_truncated_decision_object,
 )
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
@@ -134,6 +136,18 @@ def replay() -> dict[str, Any]:
 
     scenarios.append(_scenario("truncated_decision_recovery", truncated_decision))
 
+    def trailing_decision_noise() -> None:
+        recovered = _parse_leading_balanced_decision_object(
+            '{"decision":"record_state","reason":"complete"}\n'
+            '{"compat":"trailing provider metadata"}'
+        )
+        assert recovered.get("decision") == "record_state"
+        assert _parse_leading_balanced_decision_object(
+            'prose {"decision":"finish"}'
+        ) == {}
+
+    scenarios.append(_scenario("leading_decision_object_recovery", trailing_decision_noise))
+
     def terminal_state_guard() -> None:
         validate_host_target_state_transition(
             {
@@ -215,6 +229,31 @@ def replay() -> dict[str, Any]:
         )
 
     scenarios.append(_scenario("coverage_disposition_history", coverage_dispositions))
+
+    def context_chunk_projection() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-context-replay",
+            host_run_id="run-context-replay",
+            target="http://target.test/",
+            turn_index=300,
+            transcript=[
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {"kind": "historical_observation", "summary": "x" * 1800}
+                    ),
+                }
+                for _ in range(300)
+            ],
+        )
+        prompt = HostTargetPromptAssembler()(state)
+        metrics = prompt.segment_metrics
+        assert metrics["history_projection_chunk_count"] >= 8
+        assert metrics["history_projection_compacted_messages"] >= 256
+        assert metrics["history_projection_saved_chars"] > 0
+        assert metrics["prompt_chars"] < 200_000
+
+    scenarios.append(_scenario("context_chunk_projection", context_chunk_projection))
 
     return {
         "schema_version": "netsec.deterministic_contract_replay/1",

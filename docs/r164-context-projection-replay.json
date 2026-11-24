@@ -1,0 +1,34 @@
+{
+  "schema_version": "netsec.context_projection_replay/1",
+  "source_run": "r164",
+  "source": "final host target state re-projected through current code without model or target calls",
+  "provider_context_window_tokens": 1000000,
+  "max_context_tokens": 900000,
+  "transcript_watermark_tokens": 316800,
+  "before": {
+    "prompt_chars": 656310,
+    "transcript_messages": 376,
+    "transcript_chars": 620599
+  },
+  "after": {
+    "turn_index": 102,
+    "prompt_chars": 320989,
+    "transcript_messages": 59,
+    "transcript_chars": 285619,
+    "history_projection_full_tail_messages": 24,
+    "history_projection_stable_end_message_index": 352,
+    "history_projection_chunk_count": 11,
+    "history_projection_compacted_messages": 352,
+    "history_projection_chars_before": 681898,
+    "history_projection_chars_after": 285619,
+    "history_projection_saved_chars": 396279,
+    "context_chars": 26269
+  },
+  "checks": {
+    "prompt_reduction_ratio": 0.5109,
+    "stable_chunk_projection": true,
+    "window_unchanged": true,
+    "watermark_unchanged": true
+  },
+  "passed": true
+}

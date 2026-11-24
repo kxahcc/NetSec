@@ -110,3 +110,20 @@ package 身份时直接非零退出。
 当前 R164 准入结果冻结在 `docs/r164-release-gate.json`：15 条 ledger 行 schema 有效，
 其中 11 条仍阻断；capability floor、maturity gate 和 provenance 均失败，
 `live_run_authorized=false`。这正是预期的 fail-closed 结果。
+
+## 状态、所有权与覆盖终态（2026-11-24）
+
+- Host target state 的 memory/SQL 持久化边界现在共同执行 revision 单调、identity 稳定、
+  evidence refs 不丢失、terminal obligation 不复活的合同。terminal state 不可被后续
+  checkpoint 重写。
+- `docs/runtime-ownership.json` 与 `scripts/runtime_ownership_audit.py` 固定 10 个 active
+  owner；重复 canonical reducer、额外 report snapshot、额外 Host runner、未接入 transition
+  validator 或未隔离 legacy Host task 均直接失败。
+- closure priority 只记录 advisory，不再替代或阻止模型选择的 target action。mandatory debt
+  仍由 finish invariant 阻止完成。
+- `CanonicalDomainLedger.coverage_dispositions` 单独保存 mechanism、surface/input review、
+mutation、evidence triage 和 endpoint visit 的终态与证据；开放 `coverage_debt` 与历史终态
+不能相互抵消。
+- R164 historical state 使用新 context projection 后，prompt chars `656,310 → 320,989`，
+transcript messages `376 → 59`，352 条旧消息投影为 11 个稳定 chunk；provider window 和
+316,800 transcript watermark 均未降低。

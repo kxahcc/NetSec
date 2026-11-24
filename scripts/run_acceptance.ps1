@@ -7,6 +7,8 @@ param(
     [string]$CapabilityBaseline = "",
     [string]$RuntimeOwnershipManifest = "docs/runtime-ownership.json",
     [string]$CandidateProvenance = "",
+    [ValidateSet("pre-run", "post-run")]
+    [string]$ReleaseMode = "pre-run",
     [switch]$AdmitLiveRun
 )
 
@@ -72,7 +74,7 @@ if ($ClosureLedger -or $CapabilityBaseline -or $AdmitLiveRun) {
   if (-not $ClosureLedger -or -not $CapabilityBaseline) {
     throw "ClosureLedger and CapabilityBaseline are required for release admission"
   }
-  if (-not $CandidateOracle -or -not $CandidateReplay -or -not $CandidateScorecard) {
+  if ($ReleaseMode -eq "post-run" -and (-not $CandidateOracle -or -not $CandidateReplay -or -not $CandidateScorecard)) {
     throw "CandidateOracle, CandidateReplay and CandidateScorecard are required for release admission"
   }
   Write-Host "== fail-closed release admission gate =="
@@ -80,11 +82,18 @@ if ($ClosureLedger -or $CapabilityBaseline -or $AdmitLiveRun) {
     "scripts/release_gate.py",
     "--ledger", $ClosureLedger,
     "--baseline", $CapabilityBaseline,
-    "--candidate", $CandidateOracle,
-    "--replay", $CandidateReplay,
-    "--scorecard", $CandidateScorecard,
-    "--runtime-ownership", $RuntimeOwnershipManifest
+    "--runtime-ownership", $RuntimeOwnershipManifest,
+    "--mode", $ReleaseMode
   )
+  if ($CandidateOracle) {
+    $releaseArgs += @("--candidate", $CandidateOracle)
+  }
+  if ($CandidateReplay) {
+    $releaseArgs += @("--replay", $CandidateReplay)
+  }
+  if ($CandidateScorecard) {
+    $releaseArgs += @("--scorecard", $CandidateScorecard)
+  }
   if ($CandidateProvenance) {
     $releaseArgs += @("--provenance", $CandidateProvenance)
   }

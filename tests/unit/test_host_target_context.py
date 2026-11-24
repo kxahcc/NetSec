@@ -14,6 +14,7 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
     _bounded_turn_context,
     _current_turn_context,
     _proof_frontier_rows,
+    _provider_history_projection,
     _transcript_char_breakdown,
 )
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
@@ -50,6 +51,71 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_provider_history_projection_keeps_facts_and_bounds_old_messages() -> None:
+    old_tool = {
+        "role": "tool",
+        "tool_call_id": "call-old",
+        "content": json.dumps(
+            {
+                "kind": "tool_result",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "x" * 2000,
+                "typed_evidence_facts": [
+                    {
+                        "kind": "http_differential",
+                        "target": "http://target.test/item",
+                        "summary": "stable differential",
+                        "evidence_refs": ["ev-item"],
+                    }
+                ],
+                "evidence_refs": ["ev-item"],
+                "artifact_refs": {"raw": "artifact://item"},
+                "envelope_id": "env-item",
+                "error": "",
+            }
+        ),
+    }
+    old_assistant = {
+        "role": "assistant",
+        "content": json.dumps(
+            {
+                "decision": "execute_tools",
+                "phase_label": "validate",
+                "reason": "r" * 2000,
+            }
+        ),
+        "tool_calls": [
+            {
+                "id": "call-old",
+                "type": "function",
+                "function": {
+                    "name": "curl_http_probe",
+                    "arguments": json.dumps({"reason": "a" * 2000}),
+                },
+            }
+        ],
+    }
+    recent = [
+        {"role": "user", "content": f"recent-{index}"}
+        for index in range(98)
+    ]
+    projected, metrics = _provider_history_projection(
+        [old_assistant, old_tool, *recent]
+    )
+
+    first_chunk = json.loads(projected[0]["content"])
+    assert first_chunk["kind"] == "historical_transcript_chunk"
+    assert first_chunk["decisions"][0]["decision"] == "execute_tools"
+    assert len(first_chunk["decisions"][0]["reason"]) <= 240
+    assert first_chunk["tools"][0]["evidence_refs"] == ["ev-item"]
+    assert first_chunk["tools"][0]["typed_evidence_facts"][0]["target"] == "http://target.test/item"
+    assert projected[-1]["content"] == "recent-97"
+    assert metrics["history_projection_saved_chars"] > 0
+    assert metrics["history_projection_compacted_messages"] == 64
+    assert metrics["history_projection_chunk_count"] == 2
 
 
 def test_unready_effect_opportunity_is_proof_work_not_a_claim_ready_offer() -> None:

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from .host_target_loop import (
     HostTargetLoopState,
     _canonical_endpoint,
+    _bounded_text,
     _compact_verdicts,
     _memory_identity,
     _string_values,
@@ -146,6 +147,11 @@ _MAX_OPEN_OBLIGATION_IDS = 32
 # workboard is appended on every turn, so replaying a second superseded snapshot
 # only duplicates mutable state and increases the uncached prompt tail.
 _MAX_REPLAY_CONTEXT_MESSAGES = 1
+_HISTORY_FULL_TAIL_MESSAGES = 24
+_HISTORY_CHUNK_MESSAGES = 32
+_HISTORY_TOOL_SUMMARY_CHARS = 220
+_HISTORY_DECISION_REASON_CHARS = 240
+_HISTORY_GUIDANCE_CHARS = 480
 
 
 class HostTargetPrompt(BaseModel):
@@ -238,7 +244,10 @@ class HostTargetPromptAssembler:
                 replay_context_count += 1
                 replay_context_chars += len(str(message.get("content") or ""))
             raw_transcript.append(message)
-        transcript = _provider_transcript(raw_transcript)
+        projected_transcript, history_projection_metrics = (
+            _provider_history_projection(raw_transcript)
+        )
+        transcript = _provider_transcript(projected_transcript)
         transcript_chars_by_role, transcript_chars_by_kind = _transcript_char_breakdown(
             transcript
         )
@@ -336,6 +345,7 @@ class HostTargetPromptAssembler:
             "transcript_chars": len(json.dumps(transcript, ensure_ascii=False)),
             "transcript_chars_by_role": transcript_chars_by_role,
             "transcript_chars_by_kind": transcript_chars_by_kind,
+            **history_projection_metrics,
             "transient_contexts_omitted": omitted_transient_contexts,
             "replay_contexts_omitted": omitted_replay_contexts,
             "replay_context_anchor_limit": _MAX_REPLAY_CONTEXT_MESSAGES,
@@ -420,6 +430,202 @@ def _provider_message(message: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(tool_calls, (list, tuple)):
         result["tool_calls"] = [dict(row) for row in tool_calls if isinstance(row, Mapping)]
     return result
+
+
+def _compact_historical_tool_message(message: Mapping[str, Any]) -> dict[str, Any]:
+    row = dict(message)
+    content = row.get("content")
+    if not isinstance(content, str):
+        return row
+    try:
+        parsed = json.loads(content)
+    except (TypeError, ValueError):
+        parsed = {}
+    if not isinstance(parsed, Mapping) or parsed.get("kind") != "tool_result":
+        row["content"] = _bounded_text(content, limit=_HISTORY_GUIDANCE_CHARS)
+        return row
+    typed_facts = [
+        {
+            "kind": _bounded_text(item.get("kind"), limit=80),
+            "target": _bounded_text(item.get("target"), limit=180),
+            "summary": _bounded_text(item.get("summary"), limit=140),
+            "evidence_refs": list(item.get("evidence_refs") or ())[:3],
+        }
+        for item in parsed.get("typed_evidence_facts") or ()
+        if isinstance(item, Mapping)
+    ][:3]
+    compact = {
+        "kind": "tool_result_history",
+        "tool_id": str(parsed.get("tool_id") or ""),
+        "status": str(parsed.get("status") or ""),
+        "summary": _bounded_text(parsed.get("summary"), limit=_HISTORY_TOOL_SUMMARY_CHARS),
+        "typed_evidence_facts": typed_facts,
+        "evidence_refs": list(parsed.get("evidence_refs") or ())[:4],
+        "artifact_refs": dict(list((parsed.get("artifact_refs") or {}).items())[:2]),
+        "envelope_id": str(parsed.get("envelope_id") or ""),
+        "error": _bounded_text(parsed.get("error"), limit=240),
+    }
+    row["content"] = json.dumps(redact_secrets(compact), ensure_ascii=False, sort_keys=True)
+    return row
+
+
+def _compact_historical_decision_message(message: Mapping[str, Any]) -> dict[str, Any]:
+    row = dict(message)
+    content = row.get("content")
+    if isinstance(content, str):
+        try:
+            parsed = json.loads(content)
+        except (TypeError, ValueError):
+            parsed = {}
+        if isinstance(parsed, Mapping):
+            row["content"] = json.dumps(
+                {
+                    "decision": str(parsed.get("decision") or ""),
+                    "phase_label": str(parsed.get("phase_label") or ""),
+                    "reason": _bounded_text(
+                        parsed.get("reason"),
+                        limit=_HISTORY_DECISION_REASON_CHARS,
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+    tool_calls = row.get("tool_calls")
+    if isinstance(tool_calls, list):
+        compact_calls: list[dict[str, Any]] = []
+        for call in tool_calls:
+            if not isinstance(call, Mapping):
+                continue
+            function = call.get("function") if isinstance(call.get("function"), Mapping) else {}
+            arguments = function.get("arguments", call.get("arguments"))
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except (TypeError, ValueError):
+                    arguments = {}
+            compact_calls.append(
+                {
+                    "id": str(call.get("id") or call.get("call_id") or ""),
+                    "type": str(call.get("type") or "function"),
+                    "function": {
+                        "name": str(function.get("name") or call.get("name") or ""),
+                        "arguments": json.dumps(
+                            arguments if isinstance(arguments, Mapping) else {},
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            default=str,
+                        )[:_HISTORY_GUIDANCE_CHARS],
+                    },
+                }
+            )
+        row["tool_calls"] = compact_calls
+    return row
+
+
+def _provider_history_projection(
+    messages: Iterable[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Project completed old history into stable chunks and retain a raw tail."""
+
+    rows = [dict(message) for message in messages if isinstance(message, Mapping)]
+    before_chars = len(json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str))
+    tail_start = max(0, len(rows) - _HISTORY_FULL_TAIL_MESSAGES)
+    stable_end = (tail_start // _HISTORY_CHUNK_MESSAGES) * _HISTORY_CHUNK_MESSAGES
+    projected: list[dict[str, Any]] = []
+    compacted = 0
+    for start in range(0, stable_end, _HISTORY_CHUNK_MESSAGES):
+        chunk = rows[start : start + _HISTORY_CHUNK_MESSAGES]
+        decisions: list[dict[str, Any]] = []
+        tools: list[dict[str, Any]] = []
+        guidance: list[dict[str, Any]] = []
+        for message in chunk:
+            role = str(message.get("role") or "")
+            if role == "assistant" and message.get("tool_calls"):
+                compact = _compact_historical_decision_message(message)
+                try:
+                    parsed_content = json.loads(str(compact.get("content") or "{}"))
+                except (TypeError, ValueError):
+                    parsed_content = {}
+                decisions.append(
+                    {
+                        "decision": str(parsed_content.get("decision") or ""),
+                        "phase_label": str(parsed_content.get("phase_label") or ""),
+                        "reason": _bounded_text(
+                            parsed_content.get("reason"),
+                            limit=_HISTORY_DECISION_REASON_CHARS,
+                        ),
+                        "tool_ids": [
+                            str((row.get("function") or {}).get("name") or "")
+                            for row in compact.get("tool_calls") or ()
+                            if isinstance(row, Mapping)
+                        ][:12],
+                    }
+                )
+            elif role == "tool":
+                compact = _compact_historical_tool_message(message)
+                try:
+                    parsed_tool = json.loads(str(compact.get("content") or "{}"))
+                except (TypeError, ValueError):
+                    parsed_tool = {}
+                tools.append(
+                    {
+                        "tool_id": str(parsed_tool.get("tool_id") or ""),
+                        "status": str(parsed_tool.get("status") or ""),
+                        "summary": _bounded_text(
+                            parsed_tool.get("summary"),
+                            limit=_HISTORY_TOOL_SUMMARY_CHARS,
+                        ),
+                        "typed_evidence_facts": list(
+                            parsed_tool.get("typed_evidence_facts") or ()
+                        )[:2],
+                        "evidence_refs": list(parsed_tool.get("evidence_refs") or ())[:3],
+                        "artifact_refs": dict(
+                            list((parsed_tool.get("artifact_refs") or {}).items())[:1]
+                        ),
+                    }
+                )
+            elif role == "user":
+                content = message.get("content")
+                if isinstance(content, str):
+                    guidance.append(
+                        {
+                            "kind": "historical_guidance",
+                            "summary": _bounded_text(content, limit=_HISTORY_GUIDANCE_CHARS),
+                        }
+                    )
+        summary = {
+            "kind": "historical_transcript_chunk",
+            "start_message_index": start,
+            "message_count": len(chunk),
+            "decisions": decisions[-8:],
+            "tools": tools[-16:],
+            "guidance": guidance[-8:],
+            "omitted_decisions": max(0, len(decisions) - 8),
+            "omitted_tools": max(0, len(tools) - 16),
+            "omitted_guidance": max(0, len(guidance) - 8),
+        }
+        projected.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    redact_secrets(summary),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        )
+        compacted += len(chunk)
+    projected.extend(rows[stable_end:])
+    after_chars = len(json.dumps(projected, ensure_ascii=False, sort_keys=True, default=str))
+    return projected, {
+        "history_projection_full_tail_messages": min(_HISTORY_FULL_TAIL_MESSAGES, len(rows)),
+        "history_projection_stable_end_message_index": stable_end,
+        "history_projection_chunk_count": stable_end // _HISTORY_CHUNK_MESSAGES,
+        "history_projection_compacted_messages": compacted,
+        "history_projection_chars_before": before_chars,
+        "history_projection_chars_after": after_chars,
+        "history_projection_saved_chars": max(0, before_chars - after_chars),
+    }
 
 
 def _provider_transcript(messages: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:

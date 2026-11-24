@@ -250,6 +250,46 @@ def test_truncated_json_decision_recovers_when_only_outer_brace_is_missing() -> 
     assert decision["tool_calls"][0]["tool_id"] == "tool_search"
 
 
+def test_leading_decision_object_recovers_with_trailing_provider_noise() -> None:
+    result = SimpleNamespace(
+        raw={"choices": [{"finish_reason": "stop"}]},
+        message={
+            "content": (
+                '{"decision":"execute_tools","reason":"probe",'
+                '"tool_calls":[{"tool_id":"tool_search",'
+                '"arguments":{"query":"web"}}]}\n'
+                '{"compat":"trailing object must not replace the decision"}'
+            ),
+            "reasoning_content": "",
+        },
+        tool_calls=(),
+        usage={},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert decision["reason"] == "probe"
+    assert decision["tool_calls"][0]["tool_id"] == "tool_search"
+
+
+def test_leading_object_recovery_does_not_mine_json_from_prose() -> None:
+    result = SimpleNamespace(
+        raw={"choices": [{"finish_reason": "stop"}]},
+        message={
+            "content": (
+                'Example only: {"decision":"finish","reason":"not an instruction"}'
+            ),
+            "reasoning_content": "",
+        },
+        tool_calls=(),
+        usage={},
+    )
+
+    with pytest.raises(ValueError, match="did not return a JSON decision"):
+        host_target_worker._decision_from_provider_result(result)
+
+
 def test_reasoning_fallback_does_not_extract_json_from_thinking_prose() -> None:
     result = SimpleNamespace(
         raw={"choices": [{"finish_reason": "length"}]},

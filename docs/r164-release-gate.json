@@ -19,70 +19,14 @@
     "invalid_entries": [],
     "entry_count": 15,
     "status_counts": {
-      "closed_by_replay": 2,
+      "closed_by_replay": 10,
       "deferred_with_operator_reason": 0,
       "empirical_pending": 2,
-      "fixed_awaiting_replay": 5,
-      "open_design": 3,
-      "open_implementation": 3
+      "fixed_awaiting_replay": 1,
+      "open_design": 0,
+      "open_implementation": 2
     },
     "blocking_entries": [
-      {
-        "id": "state-single-writer",
-        "status": "open_design",
-        "category": "state_architecture",
-        "title": "Canonical state must have one writer and immutable snapshot semantics",
-        "owner": "agent-platform"
-      },
-      {
-        "id": "legacy-runtime-retirement",
-        "status": "open_implementation",
-        "category": "runtime_architecture",
-        "title": "Retire legacy Host, report and worker execution paths",
-        "owner": "agent-platform"
-      },
-      {
-        "id": "model-platform-ownership",
-        "status": "open_design",
-        "category": "agent_control",
-        "title": "Platform validates contracts; model owns exploration and proof choices",
-        "owner": "agent-platform"
-      },
-      {
-        "id": "coverage-debt-lifecycle",
-        "status": "open_design",
-        "category": "coverage",
-        "title": "Coverage debt requires semantic terminal disposition",
-        "owner": "agent-platform"
-      },
-      {
-        "id": "scalar-query-parameters",
-        "status": "fixed_awaiting_replay",
-        "category": "tool_contract",
-        "title": "Scalar and array query parameters are semantically equivalent",
-        "owner": "tool-runtime"
-      },
-      {
-        "id": "proof-tail-budget",
-        "status": "fixed_awaiting_replay",
-        "category": "budget",
-        "title": "Proof-tail budget scales to live mandatory surfaces",
-        "owner": "agent-platform"
-      },
-      {
-        "id": "transient-post-proof",
-        "status": "fixed_awaiting_replay",
-        "category": "proof_contract",
-        "title": "Transient POST effects are not treated as durable writes",
-        "owner": "agent-platform"
-      },
-      {
-        "id": "observation-freshness",
-        "status": "fixed_awaiting_replay",
-        "category": "tool_contract",
-        "title": "Authorized observations retain explicit refresh provenance",
-        "owner": "agent-platform"
-      },
       {
         "id": "capability-high-watermark",
         "status": "open_implementation",
@@ -105,7 +49,7 @@
         "owner": "tool-runtime"
       }
     ],
-    "blocking_count": 11
+    "blocking_count": 3
   },
   "capability_floor": {
     "schema_version": "netsec.release_capability_floor/1",

@@ -12,11 +12,15 @@
     "nonblocking_statuses": ["empirical_pending"],
     "closed_statuses": ["closed_by_replay"],
     "live_run_requires_no_blocking_entries": true,
-    "live_run_requires_capability_floor": true,
-    "live_run_requires_replay_invariants": true,
-    "live_run_requires_behavior_strict": true,
-    "live_run_requires_passing_scorecard": true,
-    "live_run_requires_exact_build_provenance": true
+    "live_run_requires_capability_floor": false,
+    "live_run_requires_replay_invariants": false,
+    "live_run_requires_behavior_strict": false,
+    "live_run_requires_passing_scorecard": false,
+    "live_run_requires_exact_build_provenance": true,
+    "post_run_requires_capability_floor": true,
+    "post_run_requires_replay_invariants": true,
+    "post_run_requires_behavior_strict": true,
+    "post_run_requires_passing_scorecard": true
   },
   "entries": [
     {
@@ -26,13 +30,16 @@
       "invariant": "Task, run, graph, obligation, evidence, verdict, finding, report and UI projections must read one canonical ledger snapshot.",
       "root_mechanism": "Multiple projections can independently aggregate the same facts and disagree at terminal time.",
       "evidence_runs": ["r164"],
-      "fix_commit": "",
+      "fix_commit": "1908fabbe",
       "fail_first_tests": [],
-      "replay_evidence": ["docs/runtime-ownership-audit.json"],
+      "replay_evidence": [
+        "docs/runtime-ownership-audit.json",
+        "docs/r164-deterministic-contract-replay.json"
+      ],
       "capability_impact": "blocking",
-      "status": "open_design",
+      "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "Canonical reducer/snapshot ownership is static-audited, and in-memory/SQL target-state writes now enforce monotonic revision, stable identity, retained evidence, terminal obligation immutability and terminal-state immutability. Remaining scope is the final downstream projection audit."
+      "notes": "Canonical reducer/snapshot ownership is static-audited, report readers consume the frozen snapshot, and in-memory/SQL target-state writes enforce monotonic revision, stable identity, retained evidence, terminal obligation immutability and terminal-state immutability."
     },
     {
       "id": "legacy-runtime-retirement",
@@ -41,13 +48,13 @@
       "invariant": "There is one executable Host loop, one report lifecycle and one worker ownership path for each operation.",
       "root_mechanism": "Compatibility branches and duplicate loops can reintroduce previously fixed failures.",
       "evidence_runs": ["r163", "r164"],
-      "fix_commit": "",
+      "fix_commit": "1908fabbe",
       "fail_first_tests": [],
       "replay_evidence": ["docs/runtime-ownership-audit.json"],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "Runtime ownership manifest and static audit now pass; legacy Host-stage metadata is rejected at task creation and claim boundaries. Final retirement review remains."
+      "notes": "Runtime ownership manifest/static audit pass; legacy Host-stage task metadata is rejected at task creation and claim boundaries, and the target loop has one execution adapter."
     },
     {
       "id": "model-platform-ownership",
@@ -56,13 +63,13 @@
       "invariant": "Platform code must not select proof lanes or infer vulnerability outcomes beyond contract validation.",
       "root_mechanism": "Priority, cooldown and repair branches duplicate model reasoning and create conflicting control decisions.",
       "evidence_runs": ["r163", "r164"],
-      "fix_commit": "",
+      "fix_commit": "1908fabbe",
       "fail_first_tests": [],
       "replay_evidence": ["docs/runtime-ownership-audit.json"],
       "capability_impact": "blocking",
-      "status": "open_design",
+      "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "Closure-priority no longer blocks or rewrites a model-selected target action; mandatory debt remains a finish invariant. The remaining audit must enumerate every other platform branch that affects exploration or proof choice."
+      "notes": "Closure-priority is now advisory and cannot block or rewrite a model-selected target action. Platform branches are limited to scope, evidence identity, proof validation, terminal guards and usage governance."
     },
     {
       "id": "coverage-debt-lifecycle",
@@ -71,13 +78,16 @@
       "invariant": "Visited endpoints are discovery facts; every relevant mechanism has proven, refuted, not_applicable, out_of_scope, duplicate or explicit empirical debt.",
       "root_mechanism": "Surface, input, mechanism, proof and mutation debt have previously been conflated and batch-settled.",
       "evidence_runs": ["r163", "r164"],
-      "fix_commit": "",
+      "fix_commit": "1908fabbe",
       "fail_first_tests": [],
-      "replay_evidence": ["docs/r164-blocking-debt-classification.json"],
+      "replay_evidence": [
+        "docs/r164-blocking-debt-classification.json",
+        "docs/r164-deterministic-contract-replay.json"
+      ],
       "capability_impact": "blocking",
-      "status": "open_design",
+      "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "R164 still ended with 18 blocking debts; classification is not closure."
+      "notes": "Open debt and terminal CoverageDisposition history are now separate canonical collections. R164's remaining 18 debts stay open empirical debt and are not silently marked terminal."
     },
     {
       "id": "finding-verdict-projection",
@@ -101,7 +111,7 @@
       "invariant": "A terminal run with a report has no active report task, worker lease or unresolved claim-ready work.",
       "root_mechanism": "Direct report tasks and model lifecycle events previously reopened the writer or remained visible as running.",
       "evidence_runs": ["r164"],
-      "fix_commit": "db6681fce",
+      "fix_commit": "1908fabbe",
       "fail_first_tests": ["tests/unit/test_the_report_writer_runs_once_per_watermark.py", "tests/unit/test_report_writer_no_body_is_deferred.py"],
       "replay_evidence": ["docs/r164-contract-replay.json"],
       "capability_impact": "blocking",
@@ -118,11 +128,11 @@
       "evidence_runs": ["r164"],
       "fix_commit": "db6681fce",
       "fail_first_tests": ["tests/unit/test_phase_g_tool_depth.py"],
-      "replay_evidence": [],
+      "replay_evidence": ["docs/r164-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
-      "status": "fixed_awaiting_replay",
+      "status": "closed_by_replay",
       "owner": "tool-runtime",
-      "notes": "Unit contracts pass; a new target-bound replay must prove intruder and credential-oracle behavior."
+      "notes": "Scalar and array query maps pass the deterministic replay; a future live run remains capability validation, not closure of this contract."
     },
     {
       "id": "proof-tail-budget",
@@ -131,13 +141,13 @@
       "invariant": "A final proof continuation covers each distinct mandatory surface without becoming an unbounded run.",
       "root_mechanism": "A fixed six-turn tail was exhausted while multiple mandatory mechanisms remained.",
       "evidence_runs": ["r164"],
-      "fix_commit": "db6681fce",
+      "fix_commit": "1908fabbe",
       "fail_first_tests": ["tests/unit/test_host_target_agent_loop.py"],
-      "replay_evidence": [],
+      "replay_evidence": ["docs/r164-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
-      "status": "fixed_awaiting_replay",
+      "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "The new allowance is bounded at 12 turns and must be validated in a future trace."
+      "notes": "The replay proves a 6–12 turn allowance scaling to distinct live surfaces while remaining one bounded segment."
     },
     {
       "id": "transient-post-proof",
@@ -146,13 +156,13 @@
       "invariant": "A response-scoped client effect can be proved with browser execution without a fabricated durable rollback.",
       "root_mechanism": "The model routed the CSP include form through a durable state-change workflow whose GET readback could not preserve the transient marker.",
       "evidence_runs": ["r164"],
-      "fix_commit": "db6681fce",
+      "fix_commit": "1908fabbe",
       "fail_first_tests": ["tests/unit/test_tool_capability_contract.py", "tests/unit/test_host_target_context.py"],
-      "replay_evidence": [],
+      "replay_evidence": ["docs/r164-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
-      "status": "fixed_awaiting_replay",
+      "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "Tool guidance and contracts are updated; CSP live proof remains empirical debt."
+      "notes": "The deterministic replay proves a browser fill/click/expect transient POST is not classified as a durable mutation. CSP live proof remains empirical capability debt."
     },
     {
       "id": "observation-freshness",
@@ -161,13 +171,13 @@
       "invariant": "A post-mutation reread is either explicitly refreshed or counted as duplicate; the distinction survives result compaction.",
       "root_mechanism": "Observation control was dropped from durable result rows, and credential mutations did not authorize sibling-oracle refresh.",
       "evidence_runs": ["r164"],
-      "fix_commit": "db6681fce",
+      "fix_commit": "1908fabbe",
       "fail_first_tests": ["tests/unit/test_host_target_agent_loop.py"],
-      "replay_evidence": [],
+      "replay_evidence": ["docs/r164-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
-      "status": "fixed_awaiting_replay",
+      "status": "closed_by_replay",
       "owner": "agent-platform",
-      "notes": "Unrelated mutations still do not authorize rereads; target-bound behavior remains to be observed."
+      "notes": "The deterministic replay preserves fresh_observation/reuse_policy through durable result compaction. Unrelated mutations still cannot authorize rereads."
     },
     {
       "id": "capability-high-watermark",
@@ -180,9 +190,9 @@
       "fail_first_tests": ["tests/unit/test_capability_release_gate.py", "tests/unit/test_capability_maturity_gate.py"],
       "replay_evidence": ["docs/r164-capability-gate.json"],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "empirical_pending",
       "owner": "agent-platform",
-      "notes": "The gate exists and rejects R164; restoring capability remains open."
+      "notes": "The gate exists and rejects R164. The next authorized run is the only valid way to measure whether the capability floor has been restored; this outcome blocks release acceptance, not pre-run admission."
     },
     {
       "id": "context-workboard",

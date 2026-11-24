@@ -2,7 +2,7 @@
   "schema_version": "netsec.deterministic_contract_replay/1",
   "source_run": "r164",
   "passed": true,
-  "scenario_count": 7,
+  "scenario_count": 9,
   "scenarios": [
     {
       "name": "scalar_query_parameters",
@@ -35,6 +35,12 @@
       "error": ""
     },
     {
+      "name": "leading_decision_object_recovery",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
       "name": "terminal_state_persistence_guard",
       "status": "passed",
       "error_type": "",
@@ -42,6 +48,12 @@
     },
     {
       "name": "coverage_disposition_history",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "context_chunk_projection",
       "status": "passed",
       "error_type": "",
       "error": ""

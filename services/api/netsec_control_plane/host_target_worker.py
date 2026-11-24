@@ -2253,10 +2253,9 @@ def _parse_truncated_decision_object(text: Any) -> dict[str, Any]:
         if lines and lines[-1].strip().startswith("```"):
             lines = lines[:-1]
         value = "\n".join(lines).strip()
-    start = value.find("{")
-    if start < 0:
+    if not value.startswith("{"):
         return {}
-    prefix = value[start:].rstrip()
+    prefix = value.rstrip()
     stack: list[str] = []
     in_string = False
     escaped = False
@@ -2285,6 +2284,50 @@ def _parse_truncated_decision_object(text: Any) -> dict[str, Any]:
     try:
         parsed = json.loads(candidate)
     except json.JSONDecodeError:
+        return {}
+    if isinstance(parsed, Mapping) and str(parsed.get("decision") or "").strip():
+        return dict(parsed)
+    return {}
+
+
+def _parse_leading_balanced_decision_object(text: Any) -> dict[str, Any]:
+    """Parse one complete decision object followed by compatible-provider noise."""
+
+    value = str(text or "").strip()
+    if value.startswith("```"):
+        lines = value.splitlines()[1:]
+        value = "\n".join(lines).lstrip()
+    if not value.startswith("{"):
+        return {}
+    depth = 0
+    in_string = False
+    escaped = False
+    end_index = -1
+    for index, char in enumerate(value):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth < 0:
+                return {}
+            if depth == 0:
+                end_index = index + 1
+                break
+    if end_index <= 0:
+        return {}
+    try:
+        parsed = json.loads(value[:end_index])
+    except (TypeError, ValueError):
         return {}
     if isinstance(parsed, Mapping) and str(parsed.get("decision") or "").strip():
         return dict(parsed)
@@ -2369,6 +2412,22 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     content = _provider_message_text(
         message.get("content", "") if isinstance(message, Mapping) else ""
     )
+    raw_content = message.get("content") if isinstance(message, Mapping) else None
+    if isinstance(raw_content, (list, tuple)):
+        for block in raw_content:
+            if not isinstance(block, Mapping):
+                continue
+            block_text = _provider_message_text(block.get("text", ""))
+            if not block_text.strip().startswith("{"):
+                continue
+            block_decision = _parse_exact_json_object(block_text)
+            if not block_decision:
+                block_decision = _parse_truncated_decision_object(block_text)
+            if not block_decision:
+                block_decision = _parse_leading_balanced_decision_object(block_text)
+            if block_decision:
+                block_decision["usage"] = dict(getattr(result, "usage", {}) or {})
+                return block_decision
     reasoning_content = (
         _provider_message_text(message.get("reasoning_content", ""))
         if isinstance(message, Mapping)
@@ -2547,13 +2606,11 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
         ]
         decision["usage"] = dict(getattr(result, "usage", {}) or {})
         return decision
-    parsed = (
-        _parse_exact_json_object(content)
-        if content_from_reasoning
-        else _parse_json_value(str(content or ""))
-    )
+    parsed = _parse_exact_json_object(content)
     if not parsed and not content_from_reasoning:
         parsed = _parse_truncated_decision_object(content)
+    if not parsed and not content_from_reasoning:
+        parsed = _parse_leading_balanced_decision_object(content)
     if not parsed and reasoning_content:
         # A compatible provider can emit a short non-JSON acknowledgement in
         # ``content`` while placing the actual decision object in

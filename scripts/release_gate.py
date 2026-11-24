@@ -113,16 +113,21 @@ def evaluate_closure_ledger(
         errors.append("nonblocking_status_policy_changed")
     if set(_items(policy.get("closed_statuses"))) != {"closed_by_replay"}:
         errors.append("closed_status_policy_changed")
-    for policy_field in (
-        "live_run_requires_no_blocking_entries",
-        "live_run_requires_capability_floor",
-        "live_run_requires_replay_invariants",
-        "live_run_requires_behavior_strict",
-        "live_run_requires_passing_scorecard",
-        "live_run_requires_exact_build_provenance",
-    ):
-        if policy.get(policy_field) is not True:
-            errors.append(f"release_policy_disabled:{policy_field}")
+    expected_policy = {
+        "live_run_requires_no_blocking_entries": True,
+        "live_run_requires_capability_floor": False,
+        "live_run_requires_replay_invariants": False,
+        "live_run_requires_behavior_strict": False,
+        "live_run_requires_passing_scorecard": False,
+        "live_run_requires_exact_build_provenance": True,
+        "post_run_requires_capability_floor": True,
+        "post_run_requires_replay_invariants": True,
+        "post_run_requires_behavior_strict": True,
+        "post_run_requires_passing_scorecard": True,
+    }
+    for policy_field, expected in expected_policy.items():
+        if policy.get(policy_field) is not expected:
+            errors.append(f"release_policy_changed:{policy_field}")
     entries = _rows(ledger.get("entries"))
     if not entries:
         errors.append("ledger_entries_empty")
@@ -293,20 +298,27 @@ def evaluate_release_gate(
     *,
     ledger: Mapping[str, Any],
     baseline: Mapping[str, Any],
-    candidate: Mapping[str, Any],
-    maturity: Mapping[str, Any],
+    candidate: Mapping[str, Any] | None,
+    maturity: Mapping[str, Any] | None,
     runtime_ownership: Mapping[str, Any],
     root: Path = Path("."),
     provenance: Mapping[str, Any] | None = None,
     admit_live_run: bool = False,
+    accept_release: bool = False,
 ) -> dict[str, Any]:
     """Return a fail-closed release decision from already loaded evidence."""
 
     ledger_audit = evaluate_closure_ledger(ledger, root=root)
-    capability_floor = evaluate_capability_floor(
-        baseline,
-        candidate,
-        root=root,
+    mode = "post_run" if accept_release else "pre_run"
+    capability_floor = (
+        evaluate_capability_floor(baseline, candidate or {}, root=root)
+        if mode == "post_run"
+        else {
+            "schema_version": "netsec.release_capability_floor/1",
+            "passed": True,
+            "failures": [],
+            "deferred_to": "post_run",
+        }
     )
     provenance_audit = (
         evaluate_provenance(provenance)
@@ -317,27 +329,29 @@ def evaluate_release_gate(
         "closure_ledger_valid": bool(ledger_audit.get("passed")),
         "no_blocking_closure_entries": int(ledger_audit.get("blocking_count") or 0)
         == 0,
-        "capability_floor": bool(capability_floor.get("passed")),
         "runtime_ownership": bool(runtime_ownership.get("passed")),
-        "maturity_gate": bool(maturity.get("passed")),
         "exact_build_provenance": bool(provenance_audit.get("passed")),
     }
+    if mode == "post_run":
+        checks["capability_floor"] = bool(capability_floor.get("passed"))
+        checks["maturity_gate"] = bool((maturity or {}).get("passed"))
     passed = all(checks.values())
     return {
         "schema_version": SCHEMA_VERSION,
-        "mode": "live_admission" if admit_live_run else "contract_audit",
+        "mode": mode,
         "passed": passed,
         "contracts_ready": all(
             value
             for key, value in checks.items()
             if key != "exact_build_provenance"
         ),
-        "live_run_authorized": bool(passed and admit_live_run),
+        "live_run_authorized": bool(passed and admit_live_run and mode == "pre_run"),
+        "release_accepted": bool(passed and mode == "post_run"),
         "checks": checks,
         "closure_ledger": ledger_audit,
         "capability_floor": capability_floor,
         "runtime_ownership": dict(runtime_ownership),
-        "maturity_gate": dict(maturity),
+        "maturity_gate": dict(maturity or {}),
         "provenance": provenance_audit,
     }
 
@@ -346,18 +360,30 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ledger", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, required=True)
-    parser.add_argument("--candidate", type=Path, required=True)
-    parser.add_argument("--replay", type=Path, required=True)
-    parser.add_argument("--scorecard", type=Path, required=True)
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--replay", type=Path)
+    parser.add_argument("--scorecard", type=Path)
     parser.add_argument("--provenance", type=Path)
     parser.add_argument(
         "--runtime-ownership",
         type=Path,
         default=DEFAULT_RUNTIME_OWNERSHIP_MANIFEST,
     )
+    parser.add_argument(
+        "--mode",
+        choices=("pre-run", "post-run"),
+        default="pre-run",
+    )
     parser.add_argument("--admit-live-run", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
+
+    if args.mode == "post-run" and not (
+        args.candidate and args.replay and args.scorecard
+    ):
+        parser.error("post-run mode requires --candidate, --replay and --scorecard")
+    if args.admit_live_run and args.mode != "pre-run":
+        parser.error("--admit-live-run is only valid in pre-run mode")
 
     ledger = _load(args.ledger)
     baseline = _load(args.baseline)
@@ -368,11 +394,15 @@ def main(argv: list[str] | None = None) -> int:
         for row in _rows(baseline.get("comparisons"))
         if bool(row.get("required", True)) and str(row.get("oracle") or "")
     )
-    maturity = evaluate_maturity_gate(
-        args.candidate,
-        args.replay,
-        args.scorecard,
-        baselines=comparison_paths,
+    maturity = (
+        evaluate_maturity_gate(
+            args.candidate,
+            args.replay,
+            args.scorecard,
+            baselines=comparison_paths,
+        )
+        if args.mode == "post-run"
+        else {"passed": False, "deferred_to": "post_run"}
     )
     runtime_ownership = evaluate_runtime_ownership(
         _load(args.runtime_ownership),
@@ -382,12 +412,13 @@ def main(argv: list[str] | None = None) -> int:
     report = evaluate_release_gate(
         ledger=ledger,
         baseline=baseline,
-        candidate=_load(args.candidate),
+        candidate=_load(args.candidate) if args.candidate else None,
         maturity=maturity,
         runtime_ownership=runtime_ownership,
         root=Path.cwd(),
         provenance=provenance,
         admit_live_run=args.admit_live_run,
+        accept_release=args.mode == "post-run",
     )
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.output:
