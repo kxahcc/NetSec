@@ -2,39 +2,31 @@
   "schema_version": "netsec.release_gate/1",
   "mode": "pre_run",
   "passed": false,
-  "contracts_ready": false,
+  "contracts_ready": true,
   "live_run_authorized": false,
   "release_accepted": false,
   "checks": {
     "closure_ledger_valid": true,
-    "no_blocking_closure_entries": false,
+    "no_blocking_closure_entries": true,
     "runtime_ownership": true,
-    "exact_build_provenance": true
+    "exact_build_provenance": false
   },
   "closure_ledger": {
     "schema_version": "netsec.release_closure_audit/1",
     "passed": true,
     "errors": [],
     "invalid_entries": [],
-    "entry_count": 15,
+    "entry_count": 16,
     "status_counts": {
-      "closed_by_replay": 11,
+      "closed_by_replay": 12,
       "deferred_with_operator_reason": 0,
-      "empirical_pending": 3,
-      "fixed_awaiting_replay": 1,
+      "empirical_pending": 4,
+      "fixed_awaiting_replay": 0,
       "open_design": 0,
       "open_implementation": 0
     },
-    "blocking_entries": [
-      {
-        "id": "deterministic-contract-failures",
-        "status": "fixed_awaiting_replay",
-        "category": "model_contract",
-        "title": "Real provider output shapes do not create contract failures",
-        "owner": "tool-runtime"
-      }
-    ],
-    "blocking_count": 1
+    "blocking_entries": [],
+    "blocking_count": 0
   },
   "capability_floor": {
     "schema_version": "netsec.release_capability_floor/1",
@@ -53,7 +45,13 @@
     "deferred_to": "post_run"
   },
   "provenance": {
-    "passed": true,
-    "failures": []
+    "passed": false,
+    "failures": [
+      {
+        "kind": "commit_mismatch",
+        "expected": "e5e5ac261703eaeb59c874c610253daceef9f3a2",
+        "actual": "a4f1d4d373202d34a8dc1b0110ce7133316d9af6"
+      }
+    ]
   }
 }

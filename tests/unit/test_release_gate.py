@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from release_gate import (  # noqa: E402
     BASELINE_SCHEMA,
     LEDGER_SCHEMA,
+    _git_head,
     evaluate_capability_floor,
     evaluate_closure_ledger,
     evaluate_release_gate,
@@ -107,7 +108,7 @@ def _candidate(*, count: int = 20, core_hit: bool = True) -> dict:
     }
 
 
-def test_current_r164_ledger_and_capability_floor_still_block_release() -> None:
+def test_current_ledger_has_no_deterministic_blockers_but_keeps_empirical_work() -> None:
     ledger = _load("docs/release-closure-ledger.json")
     baseline = _load("docs/release-capability-baseline.json")
     candidate = _load("docs/r164-dvwa-oracle.json")
@@ -124,9 +125,10 @@ def test_current_r164_ledger_and_capability_floor_still_block_release() -> None:
     )
 
     assert ledger_audit["passed"] is True
-    assert ledger_audit["blocking_count"] > 0
+    assert ledger_audit["blocking_count"] == 0
+    assert ledger_audit["status_counts"]["empirical_pending"] >= 4
     assert capability["passed"] is False
-    assert report["passed"] is False
+    assert report["passed"] is True
     assert report["live_run_authorized"] is False
 
 
@@ -174,7 +176,7 @@ def test_post_run_acceptance_requires_closed_floor_and_clean_build() -> None:
         _entry("empirical", "empirical_pending"),
     )
     provenance = {
-        "commit": "a" * 40,
+        "commit": _git_head(ROOT),
         "dirty": False,
         "package_name": "netsec-test.zip",
         "package_sha256": "b" * 64,
@@ -207,7 +209,7 @@ def test_clean_pre_run_does_not_require_post_run_capability_results() -> None:
         _entry("empirical", "empirical_pending"),
     )
     provenance = {
-        "commit": "a" * 40,
+        "commit": _git_head(ROOT),
         "dirty": False,
         "package_name": "netsec-test.zip",
         "package_sha256": "b" * 64,

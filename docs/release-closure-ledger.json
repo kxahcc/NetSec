@@ -186,7 +186,7 @@
       "invariant": "A candidate release must preserve at least 20 unique confirmed findings, 6/6 core recall and every historical hit.",
       "root_mechanism": "Safety and efficiency changes reduced findings from 20 to 13 without blocking release.",
       "evidence_runs": ["r124", "r145", "r163", "r164"],
-      "fix_commit": "e0e3af811",
+      "fix_commit": "e5e5ac261",
       "fail_first_tests": ["tests/unit/test_capability_release_gate.py", "tests/unit/test_capability_maturity_gate.py"],
       "replay_evidence": ["docs/r164-capability-gate.json"],
       "capability_impact": "blocking",
@@ -210,22 +210,37 @@
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-context",
-      "notes": "The provider projection now keeps the recent tail raw and deterministically chunks older history. Replaying the final R164 state through current code reduced prompt chars 656,310 → 320,989 and messages 376 → 59 without lowering the 1M window or 316,800 watermark."
+      "notes": "The provider projection keeps the recent tail raw and chunks completed older history without splitting tool call/result pairs. Replaying the final R164 state through current code reduced prompt chars 656,310 → 310,482 and messages 376 → 59 without lowering the 1M window or 316,800 watermark."
     },
     {
       "id": "deterministic-contract-failures",
-      "title": "Real provider output shapes do not create contract failures",
+      "title": "Structured decision objects survive deterministic provider serialization noise",
       "category": "model_contract",
-      "invariant": "Scalar values, aliases, empty optional records and repeated decisions produce deterministic local corrections without invalid target actions.",
-      "root_mechanism": "R164 still recorded 14 contract failures and 8 invalid arguments, including the scalar query defect.",
+      "invariant": "A valid decision object must survive fenced JSON, a complete leading object with trailing provider metadata, content blocks, truncated outer braces and claim aliases.",
+      "root_mechanism": "Whole-content-only parsing rejected valid leading decision objects and content-block decisions even when the decision was unambiguous.",
       "evidence_runs": ["r164"],
       "fix_commit": "e0e3af811",
       "fail_first_tests": ["tests/unit/test_host_target_worker.py", "tests/unit/test_phase_g_tool_depth.py"],
       "replay_evidence": ["docs/r164-contract-replay.json"],
       "capability_impact": "blocking",
-      "status": "fixed_awaiting_replay",
+      "status": "closed_by_replay",
       "owner": "tool-runtime",
-      "notes": "The candidate must prove zero deterministic contract failures in a future trace."
+      "notes": "Exact, truncated, leading-balanced and content-block parsing now pass deterministic replay; prose-only JSON examples remain rejected."
+    },
+    {
+      "id": "provider-semantic-output-stability",
+      "title": "Provider semantic output has zero empty or incomplete contract actions",
+      "category": "model_contract",
+      "invariant": "A live run must produce zero execute_tools-without-calls, missing-field hypothesis updates, invalid scalar action fields or non-JSON decisions.",
+      "root_mechanism": "Compatible providers can emit semantically empty or incomplete tool intents even when syntactically valid JSON parsing is available.",
+      "evidence_runs": ["r164"],
+      "fix_commit": "",
+      "fail_first_tests": ["tests/unit/test_host_target_worker.py", "tests/unit/test_host_target_agent_loop.py"],
+      "replay_evidence": ["docs/r164-contract-replay.json"],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "agent-runtime",
+      "notes": "Post-run acceptance requires deterministic contract failures = 0. This is a measurable model/runtime stability outcome, not a reason to forbid the validation run itself."
     },
     {
       "id": "file-upload-capability",

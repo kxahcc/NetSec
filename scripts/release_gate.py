@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -269,7 +270,27 @@ def evaluate_capability_floor(
     }
 
 
-def evaluate_provenance(provenance: Mapping[str, Any] | None) -> dict[str, Any]:
+def _git_head(root: Path) -> str:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return completed.stdout.strip() if completed.returncode == 0 else ""
+
+
+def evaluate_provenance(
+    provenance: Mapping[str, Any] | None,
+    *,
+    expected_commit: str,
+) -> dict[str, Any]:
     """Require a clean exact package identity for live admission."""
 
     if not isinstance(provenance, Mapping):
@@ -280,6 +301,14 @@ def evaluate_provenance(provenance: Mapping[str, Any] | None) -> dict[str, Any]:
     failures: list[dict[str, Any]] = []
     if not str(provenance.get("commit") or "").strip():
         failures.append({"kind": "commit_missing"})
+    elif expected_commit and str(provenance.get("commit") or "").strip() != expected_commit:
+        failures.append(
+            {
+                "kind": "commit_mismatch",
+                "expected": expected_commit,
+                "actual": str(provenance.get("commit") or "").strip(),
+            }
+        )
     if provenance.get("dirty") is not False:
         failures.append({"kind": "worktree_not_clean"})
     for field in ("package_name", "package_sha256"):
@@ -321,7 +350,7 @@ def evaluate_release_gate(
         }
     )
     provenance_audit = (
-        evaluate_provenance(provenance)
+        evaluate_provenance(provenance, expected_commit=_git_head(root))
         if admit_live_run or accept_release
         else {"passed": True, "failures": [], "not_required": True}
     )
