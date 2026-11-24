@@ -56,6 +56,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
     _prepare_turn_guidance,
+    _mandatory_proof_rows,
     _guidance_transcript_message,
     _record_closure_priority_advisory,
     _coverage_candidate_key,
@@ -3575,6 +3576,65 @@ def test_upload_workflow_request_descriptor_derives_parent_without_explicit_fact
     )
     assert parent["source_kind"] == "upload_parent_directory"
     assert parent["source_ref"] == "ev-upload-transaction"
+
+
+def test_upload_parent_probe_becomes_info_disclosure_candidate() -> None:
+    state = _state(obligations={})
+    state.evidence_index = {
+        "ev-upload-parent": {
+            "artifact_uri": "artifacts/upload-parent.json",
+            "agent_read": True,
+        }
+    }
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "evidence_refs": ["ev-upload-parent"],
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "probe.php",
+                    "content": "marker",
+                },
+            },
+            "post_change_readback": {
+                "url": "http://target.test/uploads/probe.php",
+                "method": "GET",
+                "assert_contains": ["marker"],
+            },
+        },
+        "payload": {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "typed_evidence_facts": [
+                {
+                    "kind": "directory-listing",
+                    "target": "http://target.test/uploads/",
+                    "method": "GET",
+                    "summary": (
+                        "The upload parent directory listed the live uploaded artifact probe.php."
+                    ),
+                }
+            ],
+        },
+    }
+
+    _record_typed_evidence_facts(state, [result])
+    _record_evidence_opportunities(state, [result])
+
+    fact = next(
+        row for row in state.evidence_facts if row["kind"] == "directory-listing"
+    )
+    assert fact["target"] == "http://target.test/uploads"
+    opportunity = next(
+        row
+        for row in state.evidence_opportunities
+        if row["target"] == "http://target.test/uploads"
+    )
+    assert "info_disclosure" in opportunity["suggested_claim_classes"]
 
 
 def test_unresolved_mutation_is_a_mandatory_closure_surface() -> None:
@@ -16277,6 +16337,11 @@ def test_claim_ready_work_suspends_competing_breadth_guidance() -> None:
     assert state.budget["proof_priority_active"] is True
     assert "coverage_lane_required_candidates" not in state.budget
     assert "exploration_switch_required_surfaces" not in state.budget
+    assert any(
+        json.loads(row["content"]).get("kind") == "ready_claim_batch_checkpoint"
+        for row in state.transcript
+        if row.get("role") == "user"
+    )
 
 
 def test_mandatory_state_change_proof_suspends_generic_breadth_guidance() -> None:
@@ -16309,8 +16374,99 @@ def test_mandatory_state_change_proof_suspends_generic_breadth_guidance() -> Non
     ]
     assert any(row.get("kind") == "mandatory_proof_checkpoint" for row in messages)
     assert state.budget["mandatory_proof_required_surfaces"] == [target]
+    assert state.budget["mandatory_proof_deadline_phase"] == "urgent"
+    assert state.budget["mandatory_proof_deadline_turn"] == 96
+    assert state.budget["mandatory_proof_turns_remaining"] == 24
+    assert state.budget["mandatory_proof_required_details"][0][
+        "proof_deadline_turn"
+    ] == 96
+    assert state.budget["mandatory_proof_required_details"][0]["action_contract"][
+        "tool_id"
+    ] == "http_state_change_workflow"
     assert "coverage_lane_required_candidates" not in state.budget
     assert "exploration_switch_required_surfaces" not in state.budget
+
+
+def test_mandatory_proof_rows_merge_reason_variants_for_one_mechanism() -> None:
+    target = "http://target.test/account/password"
+    rows = _mandatory_proof_rows(
+        {
+            "mandatory_closure_surfaces": [
+                {
+                    "endpoint": target,
+                    "mechanism_class": "csrf",
+                    "reasons": ["unreviewed_input"],
+                    "method": "POST",
+                },
+                {
+                    "endpoint": target,
+                    "mechanism_class": "csrf",
+                    "reasons": ["state_transaction_proof_required"],
+                    "candidate_tools": ["http_state_change_workflow"],
+                },
+            ]
+        }
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["method"] == "POST"
+    assert rows[0]["candidate_tools"] == ["http_state_change_workflow"]
+    assert rows[0]["reasons"] == [
+        "state_transaction_proof_required",
+        "unreviewed_input",
+    ]
+
+
+def test_critical_proof_deadline_blocks_unrelated_target_action_only() -> None:
+    required = "http://target.test/account/password"
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=96,
+        max_settlement_turns=4,
+    )
+    state = _state(
+        turn_index=90,
+        budget={
+            "max_turns": 96,
+            "mandatory_proof_deadline_phase": "critical",
+            "mandatory_proof_required_surfaces": [required],
+            "mandatory_proof_required_details": [{"endpoint": required}],
+        },
+        pending_tool_calls=[
+            {
+                "call_id": "call-unrelated",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/unrelated"},
+            }
+        ],
+    )
+    state.loop_condition = "execute_tools"
+
+    assert runner._route_from_agent_turn(state) == AGENT_TURN
+    assert state.pending_tool_calls == []
+    assert state.budget["mandatory_proof_deadline_rejection_count"] == 1
+    assert any(
+        json.loads(row["content"]).get("kind") == "mandatory_proof_deadline_rejected"
+        for row in state.transcript
+        if row.get("role") == "user"
+    )
+
+    state.loop_condition = "execute_tools"
+    state.pending_tool_calls = [
+        {
+            "call_id": "call-required",
+            "tool_id": "http_state_change_workflow",
+            "arguments": {
+                "change": {"url": required, "method": "POST"},
+                "rollback": {"url": required},
+                "readback": {"url": required},
+            },
+        }
+    ]
+
+    assert runner._route_from_agent_turn(state) == TOOL_ACTIONS
 
 
 def test_settlement_last_turn_finish_preserves_triage_as_truthful_partial() -> None:

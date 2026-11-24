@@ -328,6 +328,28 @@ _COVERAGE_CANDIDATE_KIND_PRIORITY = {
     "endpoint_visit": 1,
     "mechanism": 2,
 }
+
+
+_STATE_CHANGE_PROOF_ACTION_CONTRACT = {
+    "tool_id": "http_state_change_workflow",
+    "required_phases": [
+        "change",
+        "post_change_readback",
+        "rollback",
+        "readback",
+    ],
+    "preflight": [
+        "authenticated_session_matches_target",
+        "change_effect_marker_or_independent_readback",
+        "rollback_restores_same_state_path",
+        "post_rollback_readback_asserts_restoration",
+    ],
+    "rule": (
+        "A generic change response is sufficient only with assert_status and an "
+        "independently verified post_change_readback. A refused or login response "
+        "is never a state-change proof."
+    ),
+}
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
 )
@@ -2597,6 +2619,13 @@ class HostTargetLoopRunner:
                 force=True,
                 reason=handoff_reason,
             )
+            return AGENT_TURN
+        if state.loop_condition == "execute_tools" and _mandatory_proof_deadline_blocks_turn(
+            state
+        ):
+            _record_mandatory_proof_deadline_rejection(state)
+            state.pending_tool_calls = []
+            state.loop_condition = ""
             return AGENT_TURN
         if state.loop_condition == "execute_tools":
             return TOOL_ACTIONS
@@ -12871,7 +12900,7 @@ def _mandatory_proof_rows(frontier: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Return the compact proof queue that outranks generic breadth debt."""
 
     rows: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str]] = set()
+    positions: dict[tuple[str, str], int] = {}
     for row in (
         *(frontier.get("mandatory_closure_surfaces") or ()),
         *(frontier.get("high_value_proof_surfaces") or ()),
@@ -12882,15 +12911,39 @@ def _mandatory_proof_rows(frontier: Mapping[str, Any]) -> list[dict[str, Any]]:
         if not endpoint:
             continue
         mechanism = str(row.get("mechanism_class") or "").strip().lower()
-        reason = ",".join(_string_values(row.get("reasons")))
-        identity = (endpoint, mechanism, reason)
-        if identity in seen:
+        identity = (endpoint, mechanism)
+        reasons = list(_string_values(row.get("reasons")))[:6]
+        position = positions.get(identity)
+        if position is not None:
+            # Multiple lifecycle projections can describe the same mechanism at
+            # the same endpoint with different reasons. Repeating it consumed
+            # the bounded proof queue and made one contract look like several
+            # independent obligations (R170 had 35 debt rows for a much smaller
+            # distinct surface set).
+            existing = rows[position]
+            existing["reasons"] = sorted(
+                {*_string_values(existing.get("reasons")), *reasons}
+            )[:6]
+            for key in (
+                "method",
+                "effect_kind",
+                "evidence_shape",
+                "candidate_tools",
+                "methodology_skill_refs",
+            ):
+                value = row.get(key)
+                if existing.get(key) in (None, "", [], {}) and value not in (
+                    None,
+                    "",
+                    [],
+                    {},
+                ):
+                    existing[key] = value
             continue
-        seen.add(identity)
         compact = {
             "endpoint": endpoint,
             "mechanism_class": mechanism,
-            "reasons": list(_string_values(row.get("reasons")))[:6],
+            "reasons": reasons,
         }
         for key in (
             "method",
@@ -12902,8 +12955,34 @@ def _mandatory_proof_rows(frontier: Mapping[str, Any]) -> list[dict[str, Any]]:
             value = row.get(key)
             if value not in (None, "", [], {}):
                 compact[key] = value
+        if mechanism == "csrf" or "http_state_change_workflow" in (
+            _string_values(compact.get("candidate_tools"))
+        ):
+            compact["action_contract"] = dict(
+                _STATE_CHANGE_PROOF_ACTION_CONTRACT
+            )
+        positions[identity] = len(rows)
         rows.append(compact)
     return rows[:8]
+
+
+def _mandatory_proof_deadline_phase(
+    state: HostTargetLoopState,
+    *,
+    proof_limit: int,
+) -> str:
+    """Return the stable deadline band for cached proof guidance."""
+
+    if proof_limit <= 0:
+        return "open"
+    ratio = max(0.0, min(1.0, state.turn_index / proof_limit))
+    if ratio >= 0.875:
+        return "critical"
+    if ratio >= 0.75:
+        return "urgent"
+    if ratio >= 0.5:
+        return "frontload"
+    return "open"
 
 
 def _append_mandatory_proof_checkpoint(
@@ -12914,22 +12993,63 @@ def _append_mandatory_proof_checkpoint(
 
     if not rows:
         return
+    proof_limit = _non_negative_int(state.budget.get("max_turns"))
+    deadline_phase = _mandatory_proof_deadline_phase(
+        state,
+        proof_limit=proof_limit,
+    )
+    remaining_turns = (
+        max(0, proof_limit - _non_negative_int(state.turn_index))
+        if proof_limit
+        else None
+    )
+    deadline_rows = [
+        {
+            **row,
+            **(
+                {
+                    "proof_deadline_turn": proof_limit,
+                    "proof_turns_remaining": remaining_turns,
+                    "deadline_phase": deadline_phase,
+                }
+                if proof_limit
+                else {}
+            ),
+        }
+        for row in rows
+    ]
     signature = hashlib.sha256(
-        json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str).encode(
-            "utf-8"
-        )
+        json.dumps(
+            {
+                "rows": deadline_rows,
+                "deadline_phase": deadline_phase,
+                "proof_deadline_turn": proof_limit,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")
     ).hexdigest()
     state.budget["mandatory_proof_required_surfaces"] = [
         str(row.get("endpoint") or "") for row in rows
     ]
-    state.budget["mandatory_proof_required_details"] = rows
+    state.budget["mandatory_proof_required_details"] = deadline_rows
+    state.budget["mandatory_proof_deadline_phase"] = deadline_phase
+    if proof_limit:
+        state.budget["mandatory_proof_deadline_turn"] = proof_limit
+        state.budget["mandatory_proof_turns_remaining"] = remaining_turns
     if str(state.budget.get("mandatory_proof_checkpoint_signature") or "") == signature:
         return
     state.transcript.append(
         _guidance_transcript_message(
             {
                 "kind": "mandatory_proof_checkpoint",
-                "surfaces": rows,
+                "surfaces": deadline_rows,
+                "proof_window": {
+                    "deadline_turn": proof_limit or None,
+                    "turns_remaining": remaining_turns,
+                    "deadline_phase": deadline_phase,
+                },
                 "instruction": (
                     "Observed mechanism proof outranks generic breadth and evidence triage. "
                     "Use the exact tool_contract in proof_frontier. Durable writes and stored "
@@ -12940,6 +13060,14 @@ def _append_mandatory_proof_checkpoint(
                     "five invalid controls and one already-known valid control. Do not open the "
                     "same artifact more than twice; use typed facts or wait for target mutation. "
                     "If a browser action already succeeded, do not replay it unchanged."
+                    + (
+                        " The proof deadline is now urgent: start no optional breadth "
+                        "work until these required contracts are proved or have a "
+                        "target-bound terminal disposition. If an action is impossible "
+                        "under policy, record the exact blocker before tools freeze."
+                        if deadline_phase in {"urgent", "critical"}
+                        else ""
+                    )
                 ),
                 "cache_policy": "append_only_volatile_tail",
             }
@@ -12964,10 +13092,42 @@ def _prepare_turn_guidance(state: HostTargetLoopState) -> None:
         )
         state.budget.pop("exploration_switch_required_surfaces", None)
         state.budget.pop("coverage_lane_required_candidates", None)
+        signature = hashlib.sha256(
+            json.dumps(
+                {
+                    "obligations": list(ready_obligations),
+                    "opportunities": list(ready_opportunities),
+                },
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+        if state.budget.get("ready_claim_batch_signature") != signature:
+            state.transcript.append(
+                _guidance_transcript_message(
+                    {
+                        "kind": "ready_claim_batch_checkpoint",
+                        "ready_obligation_ids": list(ready_obligations)[
+                            :_MAX_CLAIMS_PER_TURN
+                        ],
+                        "ready_opportunity_ids": list(ready_opportunities)[
+                            :_MAX_CLAIMS_PER_TURN
+                        ],
+                        "instruction": (
+                            "Submit every ready finding claim in one submit_claims "
+                            "batch, up to the contract limit. Do not spend one Judge "
+                            "call per available claim; keep evidence-specific report "
+                            "fields exact, then let the independent Judge return one "
+                            "verdict per submission."
+                        ),
+                    }
+                )
+            )
+            state.budget["ready_claim_batch_signature"] = signature
         return
     state.budget.pop("proof_priority_active", None)
     state.budget.pop("proof_priority_ready_obligation_ids", None)
     state.budget.pop("proof_priority_ready_opportunity_ids", None)
+    state.budget.pop("ready_claim_batch_signature", None)
     frontier = exploration_frontier(state)
     mandatory_proof = _mandatory_proof_rows(frontier)
     if mandatory_proof:
@@ -12981,6 +13141,9 @@ def _prepare_turn_guidance(state: HostTargetLoopState) -> None:
         return
     state.budget.pop("mandatory_proof_required_surfaces", None)
     state.budget.pop("mandatory_proof_required_details", None)
+    state.budget.pop("mandatory_proof_deadline_phase", None)
+    state.budget.pop("mandatory_proof_deadline_turn", None)
+    state.budget.pop("mandatory_proof_turns_remaining", None)
     _append_exploration_switch_checkpoint(state)
     _append_coverage_lane_checkpoint(state)
     _append_coverage_closure_checkpoint(state)
@@ -13481,7 +13644,12 @@ def _turn_addresses_coverage_lane(
 def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
     frontier = exploration_frontier(state)
     if not frontier["closure_window"] or not frontier["debt_count"]:
+        state.budget.pop("coverage_deadline_phase", None)
         return
+    deadline_phase = _mandatory_proof_deadline_phase(
+        state,
+        proof_limit=_non_negative_int(state.budget.get("max_turns")),
+    )
     signature = json.dumps(
         [
             frontier["debt_count"],
@@ -13509,32 +13677,45 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
         )
     )
     state.budget["coverage_closure_signature"] = signature
-    state.budget["closure_priority_required_surfaces"] = [
-        row["endpoint"]
-        for row in frontier.get("mandatory_closure_surfaces") or ()
-        if isinstance(row, Mapping) and str(row.get("endpoint") or "").strip()
-    ]
-    state.budget["closure_priority_required_details"] = [
-        {
-            key: value
-            for key, value in dict(row).items()
-            if key
-            in {
-                "endpoint",
-                "method",
-                "mechanism_class",
-                "effect_kind",
-                "effect_kinds",
-                "evidence_shape",
-                "evidence_shapes",
-                "candidate_tools",
-                "preferred_tools",
-                "units",
+    state.budget["coverage_deadline_phase"] = deadline_phase
+    required_details: list[dict[str, Any]] = []
+    seen_required: set[tuple[str, str]] = set()
+    for row in (
+        *(frontier.get("mandatory_closure_surfaces") or ()),
+        *(frontier.get("recommended_surfaces") or ()),
+    ):
+        if not isinstance(row, Mapping):
+            continue
+        endpoint = _canonical_endpoint(row.get("endpoint"))
+        mechanism = str(row.get("mechanism_class") or "").strip().lower()
+        if not endpoint or (endpoint, mechanism) in seen_required:
+            continue
+        seen_required.add((endpoint, mechanism))
+        required_details.append(
+            {
+                key: value
+                for key, value in dict(row).items()
+                if key
+                in {
+                    "endpoint",
+                    "method",
+                    "mechanism_class",
+                    "effect_kind",
+                    "effect_kinds",
+                    "evidence_shape",
+                    "evidence_shapes",
+                    "candidate_tools",
+                    "preferred_tools",
+                    "units",
+                }
             }
-        }
-        for row in frontier.get("mandatory_closure_surfaces") or ()
-        if isinstance(row, Mapping)
-    ][:6]
+        )
+    state.budget["closure_priority_required_surfaces"] = list(
+        dict.fromkeys(
+            str(row.get("endpoint") or "") for row in required_details
+        )
+    )
+    state.budget["closure_priority_required_details"] = required_details[:12]
 
 
 def _record_closure_priority_advisory(
@@ -13604,6 +13785,89 @@ def _record_closure_priority_advisory(
         + 1
     )
     return True
+
+
+def _mandatory_proof_deadline_blocks_turn(
+    state: HostTargetLoopState,
+) -> bool:
+    """Block only unrelated target work in the critical proof window.
+
+    The model still owns which required surface and which tool to use. At the
+    critical deadline the platform refuses an unrelated target request because
+    it cannot close any of the model-observed mandatory contracts before tools
+    freeze. Artifact reads and other target-less evidence steps remain allowed.
+    """
+
+    mandatory_critical = (
+        str(state.budget.get("mandatory_proof_deadline_phase") or "")
+        == "critical"
+    )
+    coverage_critical = (
+        str(state.budget.get("coverage_deadline_phase") or "") == "critical"
+    )
+    if not mandatory_critical and not coverage_critical:
+        return False
+    required = {
+        _canonical_endpoint(value)
+        for value in (
+            *(
+                state.budget.get("mandatory_proof_required_surfaces") or ()
+            ),
+            *(
+                state.budget.get("closure_priority_required_surfaces") or ()
+            ),
+        )
+    } - {""}
+    if not required:
+        return False
+    current = set(
+        _surface_focus_from_turn({"tool_calls": state.pending_tool_calls})
+    )
+    return bool(current and not current.intersection(required))
+
+
+def _record_mandatory_proof_deadline_rejection(
+    state: HostTargetLoopState,
+) -> None:
+    """Tell the model exactly why a late unrelated action was not executed."""
+
+    attempted = sorted(_surface_focus_from_turn({"tool_calls": state.pending_tool_calls}))
+    required = [
+        dict(row)
+        for row in state.budget.get("mandatory_proof_required_details") or ()
+        if isinstance(row, Mapping)
+    ][:8]
+    state.budget["mandatory_proof_deadline_rejection_count"] = (
+        _non_negative_int(
+            state.budget.get("mandatory_proof_deadline_rejection_count")
+        )
+        + 1
+    )
+    state.transcript.append(
+        _guidance_transcript_message(
+            {
+                "kind": "mandatory_proof_deadline_rejected",
+                "attempted_surfaces": attempted,
+                "required_contracts": required,
+                "instruction": (
+                    "The requested target action was not executed: it addresses "
+                    "no required proof surface in the critical deadline window. "
+                    "Choose one required contract and use its exact action_contract; "
+                    "artifact/resource reads and finalization remain available."
+                ),
+            }
+        )
+    )
+    state.memory.append(
+        {
+            "kind": "mandatory_proof_deadline_rejected",
+            "attempted_surfaces": attempted,
+            "required_surfaces": [
+                str(row.get("endpoint") or "") for row in required
+            ],
+            "turn_index": state.turn_index,
+        }
+    )
 
 
 def _enforce_finished_state_consistency(

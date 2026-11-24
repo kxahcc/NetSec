@@ -279,6 +279,41 @@ def test_agent_framework_plumbing_does_not_retrigger_report_writer(
     )
 
 
+def test_late_stage1_projection_does_not_reopen_completed_writer(monkeypatch) -> None:
+    """R170: a late summary of already-handed-off facts is not a new report fact."""
+
+    engagement = "eng-writer-stage1-summary"
+    store = _Store()
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    assert len(_ThreadStub.launched) == 1
+
+    store.events.append(
+        _Event(
+            "agent_runtime.report_writer_completed",
+            "ev_writer_completed",
+            {"content_watermark": "ev_1"},
+        )
+    )
+    store.events.append(_Event("report.draft_created", "ev_report_draft"))
+    store.events.append(_Event("stage1.summary", "ev_stage1_summary"))
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert len(_ThreadStub.launched) == 1, (
+        "a late Stage-1 projection reopened the completed report writer"
+    )
+
+    store.events.append(_Event("host_run.completed", "ev_new_host_fact"))
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    assert len(_ThreadStub.launched) == 2, (
+        "new Host facts after an earlier report must still reopen the writer"
+    )
+
+
 def test_reopened_writer_uses_regenerate_mode(monkeypatch) -> None:
     engagement = "eng-writer-regenerate"
     store = _Store()

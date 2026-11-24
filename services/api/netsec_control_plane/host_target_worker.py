@@ -72,6 +72,8 @@ _CLAIM_JUDGE_BATCH_SIZE = 2
 _CLAIM_JUDGE_BATCH_MAX_SOURCE_CHARS = 6_000
 _JUDGE_EVIDENCE_CATALOG_LIMIT = 64
 _JUDGE_EVIDENCE_CATALOG_CHUNK_SIZE = 16
+_JUDGE_CONVERSATION_MAX_MESSAGES = 24
+_JUDGE_CONVERSATION_KEEP_MESSAGES = 8
 _HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
 _SOURCE_USAGE_ITEM_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -1383,6 +1385,11 @@ def run_host_target_session(
                 )
                 if not issues:
                     verdicts.extend(rows)
+                    _record_judge_conversation_turn(
+                        current,
+                        base_messages,
+                        str(content or ""),
+                    )
                     break
                 if attempt + 1 < _CLAIM_JUDGE_MAX_ATTEMPTS:
                     messages = [
@@ -1430,7 +1437,19 @@ def run_host_target_session(
                         issues,
                     )
                 )
-        return {"verdicts": verdicts, "usage": usage_total}
+        return {
+            "verdicts": verdicts,
+            "usage": usage_total,
+            "budget_updates": {
+                key: current.budget.get(key)
+                for key in (
+                    "judge_cache_head_messages",
+                    "judge_cache_head_message_count",
+                    "judge_conversation",
+                )
+                if key in current.budget
+            },
+        }
 
     judge = build_control_plane_claim_judge(
         judge_provider,
@@ -2866,7 +2885,7 @@ def _judge_messages(
     }
     if claim_is_coverage:
         claim_payload["live_coverage"] = coverage_snapshot
-    messages = [
+    head_messages = [
         {
             "role": "system",
             "content": (
@@ -2937,20 +2956,97 @@ def _judge_messages(
             }
             for index, chunk in enumerate(evidence_catalog_chunks)
         ),
-        # Keep target-wide context in its own message before the claim-specific
-        # request. Provider prefix caches reuse immutable evidence checkpoints
-        # across claims and only pay for the claim-specific tail.
+    ]
+    frozen_head = state.budget.get("judge_cache_head_messages")
+    if isinstance(frozen_head, list) and frozen_head and all(
+        isinstance(row, Mapping) for row in frozen_head
+    ):
+        head_messages = [dict(row) for row in frozen_head]
+    else:
+        state.budget["judge_cache_head_messages"] = [
+            dict(row) for row in head_messages
+        ]
+    state.budget["judge_cache_head_message_count"] = len(head_messages)
+    history = [
+        dict(row)
+        for row in state.budget.get("judge_conversation") or ()
+        if isinstance(row, Mapping)
+    ]
+    known_catalog_fact_ids: set[str] = set()
+    for message in (*head_messages, *history):
+        try:
+            content = json.loads(str(message.get("content") or ""))
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(content, Mapping):
+            continue
+        for row in content.get("evidence_catalog") or ():
+            if not isinstance(row, Mapping):
+                continue
+            fact_id = str(row.get("fact_id") or "").strip()
+            if fact_id:
+                known_catalog_fact_ids.add(fact_id)
+    new_catalog_messages = [
         {
             "role": "user",
             "content": json.dumps(
-                claim_payload,
+                {
+                    "schema_version": "netsec.claim_judge_request/2",
+                    "message_kind": "evidence_catalog_checkpoint",
+                    "chunk_index": index,
+                    "chunk_size": len(chunk),
+                    "evidence_catalog": chunk,
+                },
                 ensure_ascii=False,
                 sort_keys=True,
                 default=str,
             ),
-        },
+        }
+        for index, chunk in enumerate(evidence_catalog_chunks)
+        if any(
+            str(row.get("fact_id") or "").strip()
+            and str(row.get("fact_id") or "").strip()
+            not in known_catalog_fact_ids
+            for row in chunk
+            if isinstance(row, Mapping)
+        )
     ]
-    return messages
+    claim_message = {
+        "role": "user",
+        "content": json.dumps(
+            claim_payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        ),
+    }
+    return [*head_messages, *history, *new_catalog_messages, claim_message]
+
+
+def _record_judge_conversation_turn(
+    state: HostTargetLoopState,
+    base_messages: list[dict[str, Any]],
+    assistant_content: str,
+) -> None:
+    """Append the successful Judge exchange so the next call reuses its prefix."""
+
+    head_count = _non_negative_int(
+        state.budget.get("judge_cache_head_message_count")
+    )
+    history = [
+        dict(row)
+        for row in state.budget.get("judge_conversation") or ()
+        if isinstance(row, Mapping)
+    ]
+    new_messages = [
+        dict(row) for row in base_messages[head_count + len(history) :]
+    ]
+    if new_messages:
+        history.extend(new_messages)
+    history.append({"role": "assistant", "content": assistant_content})
+    if len(history) > _JUDGE_CONVERSATION_MAX_MESSAGES:
+        history = history[-_JUDGE_CONVERSATION_KEEP_MESSAGES:]
+    state.budget["judge_conversation"] = history
 
 
 def _claim_judge_batches(

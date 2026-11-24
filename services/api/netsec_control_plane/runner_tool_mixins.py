@@ -10,6 +10,7 @@ from urllib.parse import (
     parse_qs,
     parse_qsl,
     quote,
+    unquote,
     urlencode,
     urlparse,
     urlunparse,
@@ -48,6 +49,45 @@ def _normalize_http_request_object(value: Any) -> dict[str, Any]:
     if not normalized.get("url") and normalized.get("target"):
         normalized["url"] = normalized["target"]
     return normalized
+
+
+def _upload_parent_directory_request(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Derive the read-only directory surface implied by an upload readback."""
+
+    change = arguments.get("change")
+    change = dict(change) if isinstance(change, Mapping) else {}
+    multipart_file = change.get("multipart_file")
+    multipart_file = (
+        dict(multipart_file) if isinstance(multipart_file, Mapping) else {}
+    )
+    filename = str(
+        multipart_file.get("filename") or multipart_file.get("name") or ""
+    ).strip()
+    readback = arguments.get("post_change_readback")
+    readback = dict(readback) if isinstance(readback, Mapping) else {}
+    url = str(readback.get("url") or readback.get("target") or "").strip()
+    if not filename or not url:
+        return {}
+    parsed = urlparse(url)
+    path = parsed.path.rstrip("/")
+    if not path or unquote(path.rsplit("/", 1)[-1]).casefold() != filename.casefold():
+        return {}
+    parent_path = path.rsplit("/", 1)[0] + "/"
+    if parent_path == path + "/":
+        return {}
+    headers = dict(readback.get("headers") or {})
+    request = {
+        "url": urlunsplit(
+            (parsed.scheme, parsed.netloc, parent_path, parsed.query, "")
+        ),
+        "method": "GET",
+        "headers": headers,
+    }
+    if readback.get("load_cookie_jar_path"):
+        request["load_cookie_jar_path"] = readback.get("load_cookie_jar_path")
+    if readback.get("cookie"):
+        request["cookie"] = readback.get("cookie")
+    return request
 
 
 def _state_change_snapshot_identity(snapshot: Mapping[str, Any]) -> str:
@@ -2463,14 +2503,25 @@ class _WebTrafficToolMixin:
                 readback = _read_only_baseline(readback)
                 arguments["readback"] = readback
 
-        missing_semantic_phases = [
-            phase_name
-            for phase_name, request in (
-                ("change", change),
-                ("readback", readback),
+        change_has_independent_effect_oracle = bool(
+            change.get("assert_status")
+            and (
+                _phase_has_content_assertion(post_change_readback)
+                or (
+                    effect_probe
+                    and effect_probe_tool_id
+                    in {"browser_verify", "interaction_poll"}
+                    and effect_probe_arguments
+                )
             )
-            if not _phase_has_content_assertion(request)
-        ]
+        )
+        missing_semantic_phases = []
+        if not _phase_has_content_assertion(change) and not (
+            change_has_independent_effect_oracle
+        ):
+            missing_semantic_phases.append("change")
+        if not _phase_has_content_assertion(readback):
+            missing_semantic_phases.append("readback")
         if missing_semantic_phases:
             return self._synthetic_result(
                 tool_id="http_state_change_workflow",
@@ -2578,6 +2629,19 @@ class _WebTrafficToolMixin:
             if post_change_readback
             else None
         )
+        upload_parent_directory_request = (
+            _upload_parent_directory_request(arguments)
+            if change.get("multipart_file") or change.get("multipart_fields")
+            else {}
+        )
+        upload_parent_directory_result = (
+            _call_phase(
+                "upload_parent_directory",
+                upload_parent_directory_request,
+            )
+            if upload_parent_directory_request
+            else None
+        )
         effect_probe_runtime_arguments = dict(effect_probe_arguments)
         if effect_probe_runtime_arguments:
             effect_probe_runtime_arguments.setdefault(
@@ -2599,6 +2663,36 @@ class _WebTrafficToolMixin:
         post_change_snapshot = (
             _snapshot(post_change_result) if post_change_result is not None else None
         )
+        upload_parent_directory_snapshot = (
+            _snapshot(upload_parent_directory_result)
+            if upload_parent_directory_result is not None
+            else None
+        )
+        upload_parent_directory_payload: dict[str, Any] | None = None
+        if upload_parent_directory_request:
+            parent_body = str(
+                (upload_parent_directory_snapshot or {}).get("body") or ""
+            )
+            parent_status = int(
+                (upload_parent_directory_snapshot or {}).get("status") or 0
+            )
+            uploaded_filename = str(
+                (change.get("multipart_file") or {}).get("filename")
+                if isinstance(change.get("multipart_file"), Mapping)
+                else ""
+            ).strip()
+            exposure_observed = bool(
+                parent_status == 200
+                and uploaded_filename
+                and uploaded_filename.casefold() in parent_body.casefold()
+            )
+            upload_parent_directory_payload = {
+                "url": upload_parent_directory_request.get("url"),
+                "status": parent_status,
+                "uploaded_filename": uploaded_filename,
+                "exposure_observed": exposure_observed,
+                "body_preview": parent_body[:2_000],
+            }
         effect_probe_payload: dict[str, Any] = {}
         if effect_probe_result is not None:
             raw_effect_payload = getattr(
@@ -2687,6 +2781,19 @@ class _WebTrafficToolMixin:
                 post_change_snapshot or {},
             )
         )
+        if (
+            change_transport_ok
+            and post_change_result is not None
+            and post_change_ok
+            and _phase_has_content_assertion(post_change_readback)
+        ):
+            # A state-changing endpoint may return a generic acknowledgement
+            # while the durable effect is visible only through an independent
+            # readback. R170's stored-XSS mutation was rejected because the POST
+            # body did not echo the marker even though the readback contract was
+            # the authoritative effect oracle. Keep transport/status and the
+            # readback requirement, but do not require the same marker twice.
+            change_ok = True
         if (
             effect_probe_tool_id == "browser_verify"
             and effect_probe_ok
@@ -2817,6 +2924,7 @@ class _WebTrafficToolMixin:
             "baseline": baseline_snapshot,
             "change": change_snapshot,
             "post_change_readback": post_change_snapshot,
+            "upload_parent_directory_probe": upload_parent_directory_payload,
             "effect_probe": (
                 {
                     "tool_id": effect_probe_tool_id,
@@ -2888,6 +2996,23 @@ class _WebTrafficToolMixin:
             },
             "errors": errors,
         }
+        if upload_parent_directory_payload and upload_parent_directory_payload.get(
+            "exposure_observed"
+        ):
+            parent_url = str(upload_parent_directory_payload.get("url") or "")
+            filename = str(
+                upload_parent_directory_payload.get("uploaded_filename") or ""
+            )
+            payload["typed_evidence_facts"] = [
+                {
+                    "kind": "directory-listing",
+                    "target": parent_url,
+                    "method": "GET",
+                    "summary": (
+                        f"The upload parent directory listed the live uploaded artifact {filename}."
+                    ),
+                }
+            ]
         return self._synthetic_result(
             tool_id="http_state_change_workflow",
             status="success" if ok else "failed",

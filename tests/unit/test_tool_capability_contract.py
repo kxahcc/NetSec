@@ -38,6 +38,9 @@ def test_registry_tools_declare_capability_evidence_and_mutation_contracts() -> 
     assert state_change.repeatable is False
     assert "state_change_readback" in state_change.evidence_shapes
     assert state_change.input_schema["headers"] == "optional_string_map"
+    assert {"required": ["assert_status"]} in state_change.input_schema["change"][
+        "anyOf"
+    ]
     assert "headers" not in state_change.input_schema["readback"]
     assert state_change.input_schema["effect_probe"]["properties"]["tool_id"][
         "enum"

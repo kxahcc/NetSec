@@ -59,6 +59,19 @@ def test_duplicate_tool_metric_uses_fingerprints_and_ignores_unknown_identity() 
     assert stats["duplicate_ratio"] == 1 / 3
 
 
+def test_dvwa_finding_floor_matches_release_capability_baseline() -> None:
+    baseline = json.loads(
+        (ROOT / "docs" / "release-capability-baseline.json").read_text(
+            encoding="utf-8-sig"
+        )
+    )
+    release_floor = baseline["policy"]["confirmed_findings_floor"]
+
+    assert scorecard._profile_thresholds("dvwa")["min_confirmed_findings"] == (
+        release_floor
+    )
+
+
 def test_scorecard_waits_for_report_writer_before_sampling(monkeypatch) -> None:
     responses = iter(
         [

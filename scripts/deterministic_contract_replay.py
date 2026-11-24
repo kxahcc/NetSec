@@ -18,14 +18,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
     HostTargetLoopState,
     _compact_durable_tool_result,
     _execution_observation_control,
+    _mandatory_proof_deadline_blocks_turn,
     _proof_tail_turn_allowance,
     _record_claim_revision_requirement,
+    _record_evidence_opportunities,
+    _record_mandatory_proof_deadline_rejection,
+    _record_typed_evidence_facts,
     validate_agent_decision_turn,
 )
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger  # noqa: E402
@@ -46,8 +51,10 @@ from netsec_control_plane.host_target_state_contract import (  # noqa: E402
 )
 from netsec_control_plane.host_target_worker import (  # noqa: E402
     _HOST_TARGET_TOOL_CONTRACT_HINTS,
+    _judge_messages,
     _parse_leading_balanced_decision_object,
     _parse_truncated_decision_object,
+    _record_judge_conversation_turn,
 )
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
     _normalize_query_parameter_map,
@@ -56,6 +63,8 @@ from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
 from agent.integrations.mcp import _mcp_resource_path  # noqa: E402
 from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_v2_contracts import ContractViolation  # noqa: E402
+from netsec_control_plane import app as app_module  # noqa: E402
+from agent_acceptance_scorecard import _profile_thresholds  # noqa: E402
 
 
 def _scenario(name: str, check: Callable[[], None]) -> dict[str, Any]:
@@ -711,6 +720,149 @@ def replay() -> dict[str, Any]:
         _scenario(
             "refuted_overclaim_preserves_narrow_opportunity",
             refuted_overclaim_preserves_narrow_opportunity,
+        )
+    )
+
+    def critical_mandatory_proof_deadline() -> None:
+        required = "http://target.test/account/password"
+        state = HostTargetLoopState(
+            engagement_id="eng-r170-proof-deadline",
+            host_run_id="run-r170-proof-deadline",
+            target="http://target.test/",
+            turn_index=90,
+            budget={
+                "max_turns": 96,
+                "mandatory_proof_deadline_phase": "critical",
+                "mandatory_proof_required_surfaces": [required],
+                "mandatory_proof_required_details": [{"endpoint": required}],
+            },
+            pending_tool_calls=[
+                {
+                    "call_id": "call-unrelated",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/unrelated"},
+                }
+            ],
+        )
+        state.loop_condition = "execute_tools"
+        assert _mandatory_proof_deadline_blocks_turn(state) is True
+        _record_mandatory_proof_deadline_rejection(state)
+        assert state.budget["mandatory_proof_deadline_rejection_count"] == 1
+
+    scenarios.append(
+        _scenario(
+            "critical_mandatory_proof_deadline",
+            critical_mandatory_proof_deadline,
+        )
+    )
+
+    def judge_append_only_conversation() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-r170-judge-cache",
+            host_run_id="run-r170-judge-cache",
+            target="http://target.test/",
+        )
+        first = _judge_messages(
+            ({"obligation_id": "obligation:one", "evidence_refs": ["ev-1"]},),
+            state,
+        )
+        _record_judge_conversation_turn(
+            state,
+            first,
+            '{"verdicts":[{"obligation_id":"obligation:one","status":"accepted"}]}',
+        )
+        second = _judge_messages(
+            ({"obligation_id": "obligation:two", "evidence_refs": ["ev-2"]},),
+            state,
+        )
+        assert second[: len(first)] == first
+        assert second[len(first)]["role"] == "assistant"
+
+    scenarios.append(
+        _scenario(
+            "judge_append_only_conversation",
+            judge_append_only_conversation,
+        )
+    )
+
+    def upload_parent_directory_fact() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-r170-upload-parent",
+            host_run_id="run-r170-upload-parent",
+            target="http://target.test/",
+            evidence_index={
+                "ev-upload-parent": {
+                    "artifact_uri": "artifacts/upload-parent.json",
+                    "agent_read": True,
+                }
+            },
+        )
+        result = {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "evidence_refs": ["ev-upload-parent"],
+            "request_arguments": {
+                "change": {
+                    "url": "http://target.test/upload",
+                    "method": "POST",
+                    "multipart_file": {"filename": "probe.php"},
+                },
+                "post_change_readback": {
+                    "url": "http://target.test/uploads/probe.php",
+                    "method": "GET",
+                    "assert_contains": ["marker"],
+                },
+            },
+            "payload": {
+                "change_verified": True,
+                "post_change_readback_verified": True,
+                "typed_evidence_facts": [
+                    {
+                        "kind": "directory-listing",
+                        "target": "http://target.test/uploads/",
+                        "method": "GET",
+                        "summary": "The live uploaded artifact was listed.",
+                    }
+                ],
+            },
+        }
+        _record_typed_evidence_facts(state, [result])
+        _record_evidence_opportunities(state, [result])
+        assert any(row["kind"] == "directory-listing" for row in state.evidence_facts)
+        assert any(
+            "info_disclosure" in row.get("suggested_claim_classes", ())
+            for row in state.evidence_opportunities
+        )
+
+    scenarios.append(
+        _scenario(
+            "upload_parent_directory_fact",
+            upload_parent_directory_fact,
+        )
+    )
+
+    def report_stage1_projection_is_maintenance() -> None:
+        assert app_module._is_report_maintenance_event(
+            SimpleNamespace(event_type="stage1.summary", payload={})
+        )
+        assert not app_module._is_report_maintenance_event(
+            SimpleNamespace(event_type="host_run.completed", payload={})
+        )
+
+    scenarios.append(
+        _scenario(
+            "report_stage1_projection_is_maintenance",
+            report_stage1_projection_is_maintenance,
+        )
+    )
+
+    def acceptance_floor_single_source() -> None:
+        assert _profile_thresholds("dvwa")["min_confirmed_findings"] == 20
+
+    scenarios.append(
+        _scenario(
+            "acceptance_floor_single_source",
+            acceptance_floor_single_source,
         )
     )
 

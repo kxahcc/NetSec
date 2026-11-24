@@ -815,6 +815,88 @@ def test_state_change_workflow_accepts_multi_status_assertions(tmp_path) -> None
     assert payload["assertions"]["change"]["assert_status"] == [200, 403]
 
 
+def test_state_change_workflow_uses_readback_when_change_body_is_generic(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-independent-readback",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    state = {"stored": False}
+
+    def fake_replay(arguments: dict[str, Any]):
+        url = str(arguments.get("url") or "")
+        method = str(arguments.get("method") or "GET").upper()
+        if method == "POST" and url.endswith("/guestbook"):
+            state["stored"] = True
+            status, body = 200, "Guestbook entry accepted"
+        elif url.endswith("/guestbook"):
+            status, body = 200, ("STORED_MARKER" if state["stored"] else "clean")
+        elif url.endswith("/clear"):
+            state["stored"] = False
+            status, body = 200, "Guestbook cleared"
+        else:
+            status, body = 404, "Not Found"
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary=f"HTTP/1.1 {status}",
+            stdout={
+                "response_status": status,
+                "response_preview": body,
+                "url": url,
+                "method": method,
+            },
+            stderr="",
+            command=("curl", url),
+            request_arguments=arguments,
+        )
+
+    runtime._call_http_replay = fake_replay  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "baseline": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body_type": "form",
+                "body": "message=STORED_MARKER",
+                "assert_status": 200,
+            },
+            "post_change_readback": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["STORED_MARKER"],
+            },
+            "rollback": {
+                "url": "http://target.test/clear",
+                "method": "POST",
+                "assert_contains": ["cleared"],
+            },
+            "readback": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "success"
+    assert payload["stage"] == "completed"
+    assert payload["change_verified"] is True
+    assert payload["post_change_readback_verified"] is True
+
+
 def test_state_change_workflow_rejects_bad_status_before_any_mutation(
     tmp_path,
 ) -> None:
@@ -1507,6 +1589,110 @@ def test_upload_workflow_synthesizes_absence_baseline_for_cleanup(tmp_path) -> N
     assert payload["restored_to_baseline"] is True
     assert calls[0]["url"] == "http://target.test/uploads/probe.php"
     assert calls[0]["method"] == "GET"
+
+
+def test_upload_workflow_probes_parent_directory_before_cleanup(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-upload-parent-probe",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    calls: list[tuple[str, dict[str, Any]]] = []
+    state = {"uploaded": False}
+
+    def fake_transport(tool_id: str, arguments: dict[str, Any]):
+        calls.append((tool_id, dict(arguments)))
+        url = str(arguments.get("url") or "")
+        method = str(arguments.get("method") or "GET").upper()
+        if url.endswith("/upload") and method == "POST":
+            state["uploaded"] = True
+            status, body = 200, "File uploaded"
+        elif url.endswith("/uploads/probe.php") and state["uploaded"]:
+            status, body = 200, "UPLOAD_MARKER"
+        elif url.endswith("/uploads/"):
+            status = 200
+            body = (
+                '<a href="probe.php">probe.php</a>'
+                if state["uploaded"]
+                else "<html></html>"
+            )
+        elif url.endswith("/cleanup"):
+            state["uploaded"] = False
+            status, body = 200, "deleted"
+        else:
+            status, body = 404, "Not Found"
+        return runtime._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=f"HTTP/1.1 {status}",
+            stdout={
+                "response_status": status,
+                "response_preview": body,
+                "url": url,
+                "method": method,
+            },
+            stderr="",
+            command=("curl", url),
+            request_arguments=arguments,
+        )
+
+    runtime._call_tool_runtime = fake_transport  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "baseline": {
+                "url": "http://target.test/uploads/probe.php",
+                "assert_not_contains": ["UPLOAD_MARKER"],
+            },
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "probe.php",
+                    "content": "UPLOAD_MARKER",
+                },
+                "assert_status": 200,
+            },
+            "post_change_readback": {
+                "url": "http://target.test/uploads/probe.php",
+                "assert_contains": ["UPLOAD_MARKER"],
+            },
+            "rollback": {
+                "url": "http://target.test/cleanup",
+                "method": "POST",
+                "assert_contains": ["deleted"],
+            },
+            "readback": {
+                "url": "http://target.test/uploads/probe.php",
+                "assert_not_contains": ["UPLOAD_MARKER"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    urls = [arguments.get("url") for _tool_id, arguments in calls]
+    assert result.output.status == "success"
+    assert urls.index("http://target.test/uploads/") < urls.index(
+        "http://target.test/cleanup"
+    )
+    assert payload["upload_parent_directory_probe"]["exposure_observed"] is True
+    assert payload["typed_evidence_facts"] == [
+        {
+            "kind": "directory-listing",
+            "target": "http://target.test/uploads/",
+            "method": "GET",
+            "summary": (
+                "The upload parent directory listed the live uploaded artifact probe.php."
+            ),
+        }
+    ]
 
 
 def test_stored_xss_workflow_proves_browser_execution_and_restoration(

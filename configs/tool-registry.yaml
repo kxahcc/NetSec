@@ -338,10 +338,11 @@ tools:
         additionalProperties: true
       change:
         type: object
-        description: HTTP request that performs the bounded state change.
+        description: "HTTP request that performs the bounded state change. A content assertion may be omitted when post_change_readback provides the independent effect proof, provided assert_status is explicit."
         additionalProperties: true
         required: true
         anyOf:
+          - required: [assert_status]
           - required: [assert_contains]
           - required: [assert_not_contains]
       post_change_readback:

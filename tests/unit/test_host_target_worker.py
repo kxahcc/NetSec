@@ -1770,6 +1770,40 @@ def test_judge_target_prefix_is_reused_across_claim_specific_requests() -> None:
     )
 
 
+def test_judge_conversation_makes_each_successful_call_an_append_only_extension() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-judge-conversation",
+        host_run_id="run-judge-conversation",
+        target="http://target.test/",
+    )
+    first = host_target_worker._judge_messages(
+        ({"obligation_id": "obligation:one", "evidence_refs": ["ev-1"]},),
+        state,
+    )
+    host_target_worker._record_judge_conversation_turn(
+        state,
+        first,
+        json.dumps(
+            {
+                "verdicts": [
+                    {
+                        "obligation_id": "obligation:one",
+                        "status": "accepted",
+                    }
+                ]
+            }
+        ),
+    )
+
+    second = host_target_worker._judge_messages(
+        ({"obligation_id": "obligation:two", "evidence_refs": ["ev-2"]},),
+        state,
+    )
+
+    assert second[: len(first)] == first
+    assert second[len(first)]["role"] == "assistant"
+
+
 def test_judge_evidence_checkpoints_are_append_only_cache_prefixes() -> None:
     state = HostTargetLoopState(
         engagement_id="eng-judge-chunks",
@@ -2157,6 +2191,7 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     )
     assert judge_call["metadata"]["claim_batch_size"] == 1
     assert len(judge_call["metadata"]["judge_stable_prefix_sha"]) == 64
+    assert result.state.budget["judge_conversation"][-1]["role"] == "assistant"
     assert [
         row for row in client.model_calls
         if row["status"] == "started" and row["metadata"]["purpose"] == "agent_turn"

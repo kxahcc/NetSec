@@ -13966,6 +13966,13 @@ _REPORT_WATERMARK_PLUMBING_EVENTS: frozenset[str] = frozenset(
         "agent_framework.service_handler_executed",
         "agent_runtime.worker_pool_configured",
         "agent_runtime.production_service_handler_completed",
+        # R170 showed that a late Stage-1 summary can arrive after the Host is
+        # already terminal and the report writer has completed. It is a
+        # projection of facts that were already in the handoff, not a new
+        # security fact, but moving the watermark made the completed writer
+        # reopen and author the same report a second time.
+        "stage1.prioritisation.recorded",
+        "stage1.summary",
     }
 )
 

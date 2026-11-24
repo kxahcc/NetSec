@@ -53,7 +53,7 @@ def test_the_watermark_ignores_the_maintenance_own_writes() -> None:
 def test_worker_pool_and_service_plumbing_do_not_reopen_the_report_writer() -> None:
     store = _Store(
         [
-            _Event("ev_content", "stage1.summary"),
+            _Event("ev_content", "host.evidence.recorded"),
             _Event("ev_pool", "agent_runtime.worker_pool_configured"),
             _Event(
                 "ev_service",
@@ -65,6 +65,9 @@ def test_worker_pool_and_service_plumbing_do_not_reopen_the_report_writer() -> N
 
     assert app_module._report_draft_watermark("eng-y", runtime=_Runtime(store)) == (
         "ev_content"
+    )
+    assert app_module._is_report_maintenance_event(
+        _Event("ev_stage1", "stage1.summary")
     )
 
 

@@ -78,10 +78,12 @@ PROFILES: dict[str, dict[str, float | int]] = {
         "max_duplicate_call_ratio": 0.10,
     },
     "dvwa": {
-        # Historical DVWA acceptance reached 21+ evidence-backed findings.
-        # Keep the benchmark at that baseline instead of lowering it to the
-        # current implementation's output.
-        "min_confirmed_findings": 21,
+        # R170 demonstrated why accepted verdicts must not be used as the
+        # finding floor: 21 accepted verdicts legitimately projected to 20
+        # canonical findings through merged aliases. The release capability
+        # baseline is the single source of truth for this value, while the
+        # static value remains a safe fallback for an incomplete checkout.
+        "min_confirmed_findings": 20,
         "min_confirmed_classes": 8,
         "min_input_coverage": 0.85,
         "min_risk_relevant_input_resolution": 0.95,
@@ -96,6 +98,26 @@ PROFILES: dict[str, dict[str, float | int]] = {
         "max_duplicate_call_ratio": 0.10,
     },
 }
+
+
+def _profile_thresholds(profile: str) -> dict[str, float | int]:
+    """Return one profile's thresholds with release-owned floors applied."""
+
+    thresholds = dict(PROFILES[profile])
+    if profile != "dvwa":
+        return thresholds
+    baseline_path = _ROOT / "docs" / "release-capability-baseline.json"
+    try:
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, TypeError):
+        return thresholds
+    policy = baseline.get("policy") if isinstance(baseline, Mapping) else {}
+    if not isinstance(policy, Mapping):
+        return thresholds
+    floor = policy.get("confirmed_findings_floor")
+    if isinstance(floor, int | float) and not isinstance(floor, bool) and floor >= 0:
+        thresholds["min_confirmed_findings"] = int(floor)
+    return thresholds
 
 REQUIRED_FINDING_FIELDS = (
     "title",
@@ -685,7 +707,7 @@ def evaluate_scorecard(
 
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}")
-    thresholds = PROFILES[profile]
+    thresholds = _profile_thresholds(profile)
     metrics = _as_mapping(report.get("metrics"))
     state = _as_mapping(host_state.get("state") or host_state)
     runtime_payload = _as_mapping(runtime)

@@ -7,6 +7,7 @@ used by the product path without activating a Host task.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import threading
@@ -752,6 +753,7 @@ class HostClaimJudgeAdapter:
     ) -> tuple[dict[str, Any], ...]:
         self.cancellation.raise_if_cancelled()
         raw_output = self.provider(claims, state.model_copy(deep=True))
+        budget_updates: Mapping[str, Any] = {}
         if isinstance(raw_output, Mapping) and (
             "verdicts" in raw_output or "rows" in raw_output
         ):
@@ -764,9 +766,20 @@ class HostClaimJudgeAdapter:
             self.last_model_usage = (
                 dict(raw_usage) if isinstance(raw_usage, Mapping) else {}
             )
+            candidate_updates = raw_output.get("budget_updates")
+            if isinstance(candidate_updates, Mapping):
+                budget_updates = candidate_updates
         else:
             raw_rows = raw_output
             self.last_model_usage = {}
+        for key in (
+            "judge_cache_head_messages",
+            "judge_cache_head_message_count",
+            "judge_conversation",
+        ):
+            if key not in budget_updates:
+                continue
+            state.budget[key] = copy.deepcopy(budget_updates[key])
         claims_by_id = {
             str(
                 claim.get("obligation_id")
