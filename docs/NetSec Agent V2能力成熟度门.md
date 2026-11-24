@@ -113,9 +113,10 @@ package 身份时直接非零退出。
   provenance 存在；不要求本次 run 尚未产生的 capability/scorecard。
 - post-run 才执行 R124/R145 capability floor、contract replay、behavior-strict 和 scorecard。
 
-R164 的 post-run 结果仍冻结为 FAIL。当前 closure ledger 为 11 条
-`closed_by_replay`、3 条 `empirical_pending`、1 条 `fixed_awaiting_replay`；唯一确定性
-阻断项是 provider 空工具意图/残缺 hypothesis/错误标量字段的契约失败总项。
+R164 的 post-run 结果仍冻结为 FAIL。当前 closure ledger 为 12 条
+`closed_by_replay`、4 条 `empirical_pending`，确定性阻断项为 0。Provider 空工具意图、
+残缺 hypothesis、错误标量字段和 live contract-failure 率属于下一次 run 的 post-run
+验收项，不再形成“必须先有本次 run 结果才能启动本次 run”的循环。
 
 ## 状态、所有权与覆盖终态（2026-11-24）
 
@@ -130,6 +131,6 @@ R164 的 post-run 结果仍冻结为 FAIL。当前 closure ledger 为 11 条
 - `CanonicalDomainLedger.coverage_dispositions` 单独保存 mechanism、surface/input review、
 mutation、evidence triage 和 endpoint visit 的终态与证据；开放 `coverage_debt` 与历史终态
 不能相互抵消。
-- R164 historical state 使用新 context projection 后，prompt chars `656,310 → 320,989`，
+- R164 historical state 使用新 context projection 后，prompt chars `656,310 → 310,482`，
 transcript messages `376 → 59`，352 条旧消息投影为 11 个稳定 chunk；provider window 和
 316,800 transcript watermark 均未降低。

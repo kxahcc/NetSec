@@ -139,9 +139,10 @@ R164 本身仍是 **FAIL / NO-GO**。本文件记录的是事后根因修复，�
   由 finish invariant 阻断。
 - coverage debt 之外新增 `CoverageDisposition` 历史，分别记录 mechanism、surface/input review、
 mutation、evidence triage 和 endpoint visit 的终态与依据。
-- provider transcript 使用 32-message 稳定 chunk + 24-message raw tail。R164 final state
-  重放后 prompt chars `656,310 → 320,989`、transcript messages `376 → 59`，1M window 和
+- provider transcript 使用 32-message 稳定 chunk + 24-message raw tail，并保证 tool
+  call/result 不跨 chunk 分离。R164 final state 重放后 prompt chars
+  `656,310 → 310,482`、transcript messages `376 → 59`，1M window 和
   316,800 token watermark 不变。
-- release gate 拆为 pre-run admission 与 post-run acceptance。当前 ledger 只剩
-  `deterministic-contract-failures` 一个确定性阻断项；capability high-watermark 是对下一次
-  run 的事后验收，不再是启动 run 的循环前提。
+- release gate 拆为 pre-run admission 与 post-run acceptance。当前 ledger 的确定性阻断项
+  为 0；capability high-watermark 和 provider live contract stability 是对下一次 run 的
+  事后验收，不再是启动 run 的循环前提。
