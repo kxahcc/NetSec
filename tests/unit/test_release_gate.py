@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -157,6 +158,22 @@ def test_release_gate_accepts_windows_powershell_utf8_bom(tmp_path: Path) -> Non
     sidecar.write_bytes(b"\xef\xbb\xbf" + b'{"archive":"package.zip"}')
 
     assert load_release_json(sidecar) == {"archive": "package.zip"}
+
+
+def test_exact_package_manifest_supplies_head_without_dot_git(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "release_gate.subprocess.run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=""),
+    )
+    (tmp_path / "NETSEC_PACKAGE_MANIFEST.json").write_text(
+        json.dumps({"source": {"commit": "a" * 40}}),
+        encoding="utf-8",
+    )
+
+    assert _git_head(tmp_path) == "a" * 40
 
 
 def test_empirical_pending_does_not_waive_fixed_awaiting_replay(tmp_path: Path) -> None:

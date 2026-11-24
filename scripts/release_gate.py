@@ -281,9 +281,19 @@ def _git_head(root: Path) -> str:
             encoding="utf-8",
             timeout=10,
         )
+        if completed.returncode == 0:
+            return completed.stdout.strip()
     except (OSError, subprocess.SubprocessError):
+        pass
+    # Exact packages intentionally contain no .git directory. Their embedded
+    # manifest is the authoritative source identity for same-package tests.
+    manifest_path = root / "NETSEC_PACKAGE_MANIFEST.json"
+    try:
+        manifest = _load(manifest_path)
+    except (OSError, ValueError, TypeError):
         return ""
-    return completed.stdout.strip() if completed.returncode == 0 else ""
+    source = manifest.get("source")
+    return str(source.get("commit") or "").strip() if isinstance(source, Mapping) else ""
 
 
 def evaluate_provenance(
