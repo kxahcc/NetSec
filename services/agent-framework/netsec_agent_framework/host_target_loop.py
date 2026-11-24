@@ -19,6 +19,10 @@ from urllib.parse import parse_qs, parse_qsl, unquote, urljoin, urlparse, urluns
 
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
+from netsec_v2_contracts import (
+    OBLIGATION_JUDGE_STATUSES,
+    OBLIGATION_TERMINAL_STATUSES,
+)
 from netsec_v2_contracts.class_names import (
     canonical_class_name,
     claim_classes_are_related,
@@ -97,15 +101,8 @@ _MODEL_OBLIGATION_STATUSES = frozenset(
         "ready_for_claim",
     }
 )
-_JUDGE_ONLY_OBLIGATION_STATUSES = frozenset(
-    {
-        "accepted",
-        "refuted",
-        "inconclusive",
-        "not_attempted",
-        "needs_evidence",
-    }
-)
+_JUDGE_ONLY_OBLIGATION_STATUSES = OBLIGATION_JUDGE_STATUSES
+_TERMINAL_OBLIGATION_STATUSES = OBLIGATION_TERMINAL_STATUSES
 _MAX_RECENT_RESULTS = 64
 _EVIDENCE_FACT_LIMIT = 96
 _JUDGE_CATALOG_CHUNK_SIZE = 16
@@ -5737,29 +5734,57 @@ def _record_claim_revision_requirement(
             pending = state.obligations.get(pending_id)
             if not pending_id or pending_id == canonical_id or not isinstance(pending, Mapping):
                 continue
-            state.obligations[pending_id] = {
-                **dict(pending),
-                "status": "not_attempted",
-                "retry_open": False,
-                "duplicate_of": canonical_id,
-                "reason": f"Revision superseded by accepted claim {canonical_id}.",
-            }
+            pending_status = str(pending.get("status") or "").strip().lower()
+            if (
+                pending_status in _TERMINAL_OBLIGATION_STATUSES
+                and not bool(pending.get("retry_open"))
+            ):
+                state.memory.append(
+                    {
+                        "kind": "terminal_claim_revision_preserved",
+                        "obligation_id": pending_id,
+                        "status": pending_status,
+                        "superseded_by": canonical_id,
+                    }
+                )
+            else:
+                state.obligations[pending_id] = {
+                    **dict(pending),
+                    "status": "not_attempted",
+                    "retry_open": False,
+                    "duplicate_of": canonical_id,
+                    "reason": f"Revision superseded by accepted claim {canonical_id}.",
+                }
         source_obligation_id = str(
             obligation.get("source_obligation_id") or ""
         ).strip()
         if source_obligation_id and source_obligation_id != canonical_id:
             source = state.obligations.get(source_obligation_id)
             if isinstance(source, Mapping):
-                state.obligations[source_obligation_id] = {
-                    **dict(source),
-                    "status": "not_attempted",
-                    "retry_open": False,
-                    "superseded_by": canonical_id,
-                    "reason": (
-                        "The independently accepted narrower revision supersedes "
-                        "this overbroad claim; unsupported impact remains unproven."
-                    ),
-                }
+                source_status = str(source.get("status") or "").strip().lower()
+                if (
+                    source_status in _TERMINAL_OBLIGATION_STATUSES
+                    and not bool(source.get("retry_open"))
+                ):
+                    state.memory.append(
+                        {
+                            "kind": "terminal_claim_source_preserved",
+                            "obligation_id": source_obligation_id,
+                            "status": source_status,
+                            "superseded_by": canonical_id,
+                        }
+                    )
+                else:
+                    state.obligations[source_obligation_id] = {
+                        **dict(source),
+                        "status": "not_attempted",
+                        "retry_open": False,
+                        "superseded_by": canonical_id,
+                        "reason": (
+                            "The independently accepted narrower revision supersedes "
+                            "this overbroad claim; unsupported impact remains unproven."
+                        ),
+                    }
                 source_hypothesis_id = str(
                     source.get("source_hypothesis_id") or ""
                 ).strip()
@@ -5833,28 +5858,54 @@ def _record_claim_revision_requirement(
         state.budget["claim_revision_limitations"] = limitations[-8:]
         pending = state.obligations.get(revision_obligation_id)
         if isinstance(pending, Mapping):
-            state.obligations[revision_obligation_id] = {
-                **dict(pending),
-                "status": "not_attempted",
-                "retry_open": False,
-                "reason": (
-                    "Original and narrower revision both failed Judge verification."
-                ),
-            }
+            pending_status = str(pending.get("status") or "").strip().lower()
+            if (
+                pending_status in _TERMINAL_OBLIGATION_STATUSES
+                and not bool(pending.get("retry_open"))
+            ):
+                state.memory.append(
+                    {
+                        "kind": "terminal_claim_revision_preserved",
+                        "obligation_id": revision_obligation_id,
+                        "status": pending_status,
+                    }
+                )
+            else:
+                state.obligations[revision_obligation_id] = {
+                    **dict(pending),
+                    "status": "not_attempted",
+                    "retry_open": False,
+                    "reason": (
+                        "Original and narrower revision both failed Judge verification."
+                    ),
+                }
         source_obligation_id = str(
             prior.get("source_obligation_id") or ""
         ).strip()
         source = state.obligations.get(source_obligation_id)
         if isinstance(source, Mapping):
-            state.obligations[source_obligation_id] = {
-                **dict(source),
-                "status": "not_attempted",
-                "retry_open": False,
-                "reason": (
-                    "Original broad claim and one narrower revision both failed; "
-                    "the unsupported proposition is explicitly unresolved."
-                ),
-            }
+            source_status = str(source.get("status") or "").strip().lower()
+            if (
+                source_status in _TERMINAL_OBLIGATION_STATUSES
+                and not bool(source.get("retry_open"))
+            ):
+                state.memory.append(
+                    {
+                        "kind": "terminal_claim_source_preserved",
+                        "obligation_id": source_obligation_id,
+                        "status": source_status,
+                    }
+                )
+            else:
+                state.obligations[source_obligation_id] = {
+                    **dict(source),
+                    "status": "not_attempted",
+                    "retry_open": False,
+                    "reason": (
+                        "Original broad claim and one narrower revision both failed; "
+                        "the unsupported proposition is explicitly unresolved."
+                    ),
+                }
         state.memory.append(
             {
                 "kind": "claim_revision_attempt_exhausted",
@@ -12560,7 +12611,7 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         for row in state.hypotheses
         if isinstance(row, Mapping)
         and str(row.get("status") or "").strip().lower()
-        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+        not in _TERMINAL_OBLIGATION_STATUSES
     }
     debt_rows = []
     for endpoint, row in by_surface.items():
@@ -14593,7 +14644,7 @@ def _terminal_hypothesis_review_keys(
     made the Agent re-test work it had already completed.
     """
 
-    terminal = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    terminal = _TERMINAL_OBLIGATION_STATUSES
     inputs: set[tuple[str, str, str, str]] = set()
     endpoints: set[tuple[str, str]] = set()
     for row in state.hypotheses:
@@ -18306,7 +18357,12 @@ def validate_agent_decision_turn(
                     ),
                     None,
                 )
-            if canonical_id and canonical_id != obligation_id:
+            obligation_status = str(obligation.get("status") or "").strip().lower()
+            if (
+                canonical_id
+                and canonical_id != obligation_id
+                and obligation_status not in _TERMINAL_OBLIGATION_STATUSES
+            ):
                 canonical = update.obligations[canonical_id]
                 if (
                     not str(canonical.get("parameter") or "").strip()
@@ -18351,8 +18407,7 @@ def validate_agent_decision_turn(
                 )
                 continue
             if (
-                str(obligation.get("status") or "")
-                in _JUDGE_ONLY_OBLIGATION_STATUSES
+                obligation_status in _JUDGE_ONLY_OBLIGATION_STATUSES
                 and not bool(obligation.get("retry_open"))
             ):
                 revision = _open_revision_from_terminal_resubmission(

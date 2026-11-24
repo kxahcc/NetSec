@@ -1231,6 +1231,58 @@ def test_worker_failure_terminalizes_the_persistent_host_run() -> None:
     assert client.posts[0][1]['state']['terminal_status'] == 'failed'
 
 
+def test_recovered_failed_host_turn_terminalizes_the_host_run(monkeypatch) -> None:
+    finalized: list[tuple[str, str]] = []
+
+    class _RecoveredFailureClient:
+        def get_json(self, path: str) -> dict:
+            assert path.endswith('/tool-loop?limit=50')
+            return {
+                'turns': [
+                    {
+                        'turn_index': 5,
+                        'status': 'failed',
+                        'summary': 'Persistent Host target loop failed: invariant violation',
+                        'metadata': {'worker_lease_id': 'lease-current'},
+                    }
+                ]
+            }
+
+    monkeypatch.setattr(
+        agent_worker_runner,
+        '_finalize_host_target_after_worker_failure',
+        lambda _client, _config, *, task, reason: finalized.append(
+            (str(task.get('host_run_id') or ''), reason)
+        ),
+    )
+    summary = agent_worker_runner._recover_committed_task_result(
+        _RecoveredFailureClient(),
+        SimpleNamespace(
+            actor_id='worker',
+            engagement_id='eng-failure',
+            execute_tools=True,
+            dry_run_llm=False,
+            recorded_llm_path='',
+        ),
+        task={
+            'task_id': 'run-agent',
+            'host_run_id': 'host-failure',
+            'metadata': {'host_target_loop': True},
+            'lease': {'lease_id': 'lease-current'},
+        },
+        exc=RuntimeError('HTTP response was lost after the failed turn commit'),
+    )
+
+    assert summary is not None
+    assert summary.status == 'failed'
+    assert finalized == [
+        (
+            'host-failure',
+            'Persistent Host target loop failed: invariant violation',
+        )
+    ]
+
+
 def test_host_auth_context_exposes_handles_without_secret_bytes() -> None:
     class _AuthClient:
         def get_json(self, path: str) -> dict:

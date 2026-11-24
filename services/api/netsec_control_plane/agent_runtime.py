@@ -101,6 +101,14 @@ def _current_utc_time() -> datetime:
     return now
 
 
+def _as_utc_datetime(value: datetime) -> datetime:
+    """Normalize SQLite's offset-naive datetimes before comparing them."""
+
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 AgentRuntimeRole = Literal[
     "supervisor",
     "web_asset_intelligence",
@@ -1005,7 +1013,7 @@ def task_with_lease(
     *,
     now: datetime | None = None,
 ) -> AgentRuntimeTask:
-    timestamp = now or _current_utc_time()
+    timestamp = _as_utc_datetime(now or _current_utc_time())
     if task.status in {"completed", "failed", "cancelled"}:
         return task
     worker_id = request.worker_id.strip() or task.worker_kind
@@ -3066,12 +3074,13 @@ def sweep_expired_task_leases(
             return False
         if lease.status == "expired":
             return True
-        if lease.heartbeat_at > timestamp + timedelta(seconds=_LEASE_CLOCK_SKEW_SECONDS):
+        heartbeat_at = _as_utc_datetime(lease.heartbeat_at)
+        if heartbeat_at > timestamp + timedelta(seconds=_LEASE_CLOCK_SKEW_SECONDS):
             return False
         return (
             boot_is_settled
             and lease.status == "active"
-            and lease.heartbeat_at < _PROCESS_STARTED_AT
+            and heartbeat_at < _PROCESS_STARTED_AT
         )
 
     expired_tasks = [
@@ -3086,8 +3095,11 @@ def sweep_expired_task_leases(
         task
         for task in expired_tasks
         if task.lease is None
-        or task.lease.expires_at <= timestamp
-        or (boot_is_settled and task.lease.heartbeat_at < _PROCESS_STARTED_AT)
+        or _as_utc_datetime(task.lease.expires_at) <= timestamp
+        or (
+            boot_is_settled
+            and _as_utc_datetime(task.lease.heartbeat_at) < _PROCESS_STARTED_AT
+        )
     ]
     # A task that claims to be running/claimed but carries no lease at all is
     # a zombie: the worker that set it never attached a durable lease (or the
@@ -3102,7 +3114,7 @@ def sweep_expired_task_leases(
         and not _task_is_projection_only(task)
         and not _task_is_control_plane_direct(task)
         and (
-            timestamp - (task.updated_at or task.created_at)
+            timestamp - _as_utc_datetime(task.updated_at or task.created_at)
         ).total_seconds()
         > _UNLEASED_TASK_STALE_AFTER_SECONDS
         and (not target_ids or task.task_id in target_ids)
@@ -3115,7 +3127,7 @@ def sweep_expired_task_leases(
         if (
             task.lease is not None
             and task.lease.status == "active"
-            and task.lease.heartbeat_at < _PROCESS_STARTED_AT
+            and _as_utc_datetime(task.lease.heartbeat_at) < _PROCESS_STARTED_AT
         ):
             task_reason = "lease predates the control-plane process; its embedded worker was restarted"
         released_task = task_with_release(

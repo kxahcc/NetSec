@@ -376,9 +376,13 @@ def test_runtime_ownership_audit_blocks_platform_target_and_claim_choice(tmp_pat
     assert "platform_target_action_reachable_from_host_route" in kinds
 
 
-def test_post_r164_deterministic_contract_replay_passes_all_known_shapes() -> None:
+def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> None:
     report = replay_deterministic_contracts()
 
     assert report["passed"] is True
-    assert report["scenario_count"] == 9
+    assert report["scenario_count"] == 11
+    assert {
+        "terminal_obligation_dedup_immutability",
+        "terminal_claim_revision_immutability",
+    }.issubset({row["name"] for row in report["scenarios"]})
     assert {row["status"] for row in report["scenarios"]} == {"passed"}

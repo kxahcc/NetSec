@@ -7709,7 +7709,7 @@ def _recover_committed_task_result(
     status = str(turn.get("status") or "failed")
     failure = turn.get("failure_attribution") if isinstance(turn.get("failure_attribution"), dict) else {}
     blockers = failure.get("blockers") if isinstance(failure.get("blockers"), (list, tuple)) else ()
-    return AgentWorkerTaskSummary(
+    recovered = AgentWorkerTaskSummary(
         task_id=task_id,
         agent_role=str(task.get("agent_role") or ""),
         worker_kind=str(task.get("worker_kind") or ""),
@@ -7731,6 +7731,17 @@ def _recover_committed_task_result(
         conversation_id=str(task.get("conversation_id") or ""),
         graph_run_id=str(task.get("graph_run_id") or ""),
     )
+    if status == "failed":
+        # A terminal turn can commit while the enclosing HTTP exchange still
+        # fails. Recovering that failed task row must reconcile its Host run;
+        # otherwise the task board shows failed-task + running-run forever.
+        _finalize_host_target_after_worker_failure(
+            client,
+            config,
+            task=task,
+            reason=recovered.summary,
+        )
+    return recovered
 
 
 def _next_tool_loop_turn_index(client: JsonHttpClient, task_path: str) -> int:

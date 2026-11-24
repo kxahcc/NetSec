@@ -96,6 +96,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _MAX_HOST_RESOURCE_READS,
     _MAX_CLAIMS_PER_TURN,
     _HOST_TRANSCRIPT_COMPACT_TO_RATIO,
+    _JUDGE_ONLY_OBLIGATION_STATUSES,
+    _TERMINAL_OBLIGATION_STATUSES,
     exploration_frontier,
     _canonical_endpoint,
     _origin_key,
@@ -137,6 +139,18 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_judge_owned_and_terminal_obligation_statuses_are_distinct() -> None:
+    assert "needs_evidence" in _JUDGE_ONLY_OBLIGATION_STATUSES
+    assert "needs_evidence" not in _TERMINAL_OBLIGATION_STATUSES
+    assert _TERMINAL_OBLIGATION_STATUSES == {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+        "closed",
+    }
 
 
 def test_identical_no_progress_tool_batch_is_blocked_without_contract_failure() -> None:
@@ -1500,6 +1514,15 @@ def test_target_session_identity_cannot_change_mid_run() -> None:
 
 def test_claim_reference_cannot_bind_a_finding_to_the_target_review_obligation() -> None:
     state = _state(
+        evidence_facts=[
+            {
+                "kind": "content_readback",
+                "target": "http://target.test/config/config.inc.php.bak",
+                "method": "GET",
+                "summary": "The backup response did not contain source credentials.",
+                "evidence_refs": ["ev-backup"],
+            }
+        ],
         obligations={
             "obligation:objective:target_review": {
                 "id": "obligation:objective:target_review",
@@ -6462,6 +6485,229 @@ def test_semantically_duplicate_claim_is_merged_without_another_judge() -> None:
     assert duplicate["status"] == "not_attempted"
     assert duplicate["duplicate_of"] == "obligation:accepted-auth"
     assert any(row.get("kind") == "duplicate_claim_merged" for row in updated.memory)
+
+
+def test_terminal_refutation_is_not_rewritten_by_surface_duplicate_dedup(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "netsec_agent_framework.host_target_loop._missing_claim_lane_evidence",
+        lambda *_args, **_kwargs: (),
+    )
+    state = _state(
+        obligations={
+            "obligation:accepted-config": {
+                "id": "obligation:accepted-config",
+                "claim_class": "info_disclosure",
+                "claim_kind": "finding",
+                "claim": "The config directory is listable.",
+                "target": "http://target.test/config",
+                "method": "GET",
+                "status": "accepted",
+                "evidence_refs": ["ev-listing"],
+            },
+            "obligation:refuted-backup": {
+                "id": "obligation:refuted-backup",
+                "claim_class": "info_disclosure",
+                "claim_kind": "finding",
+                "claim": "The backup file exposes source credentials.",
+                "target": "http://target.test/config/config.inc.php.bak",
+                "method": "GET",
+                "status": "refuted",
+                "evidence_refs": ["ev-backup"],
+                "reason": "The response was a generic error page.",
+            },
+        }
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:refuted-backup",
+                    "claim_class": "info_disclosure",
+                    "claim": "The backup file exposes source credentials.",
+                    "target": "http://target.test/config/config.inc.php.bak",
+                    "method": "GET",
+                    "evidence_refs": ["ev-backup"],
+                    "report_fields": {
+                        "title": "Backup source disclosure",
+                        "description": "A backup source file may expose credentials.",
+                        "risk_level": "medium",
+                        "impact": "Potential configuration disclosure.",
+                        "poc": "GET the cited backup artifact and compare the response.",
+                        "remediation": "Remove backup files from the web root.",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert updated.obligations["obligation:refuted-backup"]["status"] == "refuted"
+    assert not any(
+        row.get("kind") == "duplicate_claim_merged"
+        and row.get("duplicate_obligation_id") == "obligation:refuted-backup"
+        for row in updated.memory
+    )
+
+
+def test_claim_revision_exhaustion_preserves_a_terminal_source_obligation() -> None:
+    source_obligation = {
+        "id": "obligation:source-config",
+        "claim_class": "info_disclosure",
+        "claim_kind": "finding",
+        "claim": "The backup file exposes source credentials.",
+        "target": "http://target.test/config/config.inc.php.bak",
+        "method": "GET",
+        "status": "refuted",
+        "evidence_refs": ["ev-backup"],
+    }
+    state = _state(obligations={source_obligation["id"]: source_obligation})
+    verdict = {
+        "supported_core": "The configured database host is localhost.",
+        "missing": ["No source credentials were recovered."],
+        "evidence_refs": ["ev-backup"],
+    }
+
+    _record_claim_revision_requirement(
+        state,
+        source_obligation,
+        status="refuted",
+        verdict=verdict,
+    )
+    revision = next(
+        row
+        for row in state.obligations.values()
+        if row.get("revision_required") is True
+    )
+    revision_id = str(revision["id"])
+    state.obligations[revision_id] = {
+        **state.obligations[revision_id],
+        "status": "testing",
+        "retry_open": False,
+    }
+
+    _record_claim_revision_requirement(
+        state,
+        source_obligation,
+        status="refuted",
+        verdict=verdict,
+    )
+
+    assert state.obligations[source_obligation["id"]]["status"] == "refuted"
+    assert state.obligations[revision_id]["status"] == "not_attempted"
+    assert any(
+        row.get("kind") == "terminal_claim_source_preserved"
+        and row.get("obligation_id") == source_obligation["id"]
+        for row in state.memory
+    )
+
+
+def test_claim_revision_feedback_does_not_revive_a_terminal_revision() -> None:
+    source_obligation = {
+        "id": "obligation:source-config",
+        "claim_class": "info_disclosure",
+        "claim_kind": "finding",
+        "claim": "The backup file exposes source credentials.",
+        "target": "http://target.test/config/config.inc.php.bak",
+        "method": "GET",
+        "status": "refuted",
+        "evidence_refs": ["ev-backup"],
+    }
+    state = _state(obligations={source_obligation["id"]: source_obligation})
+    verdict = {
+        "supported_core": "The configured database host is localhost.",
+        "missing": ["No source credentials were recovered."],
+        "evidence_refs": ["ev-backup"],
+    }
+    _record_claim_revision_requirement(
+        state,
+        source_obligation,
+        status="refuted",
+        verdict=verdict,
+    )
+    revision = next(
+        row
+        for row in state.obligations.values()
+        if row.get("revision_required") is True
+    )
+    revision_id = str(revision["id"])
+    state.obligations[revision_id] = {
+        **state.obligations[revision_id],
+        "status": "refuted",
+        "retry_open": False,
+    }
+
+    _record_claim_revision_requirement(
+        state,
+        source_obligation,
+        status="refuted",
+        verdict=verdict,
+    )
+
+    assert state.obligations[revision_id]["status"] == "refuted"
+
+
+def test_accepted_revision_does_not_rewrite_a_terminal_broad_source() -> None:
+    source_obligation = {
+        "id": "obligation:source-config",
+        "claim_class": "info_disclosure",
+        "claim_kind": "finding",
+        "claim": "The backup file exposes database credentials.",
+        "target": "http://target.test/config/config.inc.php.bak",
+        "method": "GET",
+        "status": "refuted",
+        "evidence_refs": ["ev-backup"],
+    }
+    state = _state(obligations={source_obligation["id"]: source_obligation})
+    verdict = {
+        "supported_core": "The configured database host is localhost.",
+        "missing": ["No database credentials were recovered."],
+        "evidence_refs": ["ev-backup"],
+    }
+    _record_claim_revision_requirement(
+        state,
+        source_obligation,
+        status="refuted",
+        verdict=verdict,
+    )
+    revision = next(
+        row
+        for row in state.obligations.values()
+        if row.get("revision_required") is True
+    )
+    revision_id = str(revision["id"])
+    state.obligations[revision_id] = {
+        **state.obligations[revision_id],
+        "status": "testing",
+        "retry_open": False,
+    }
+
+    _record_claim_revision_requirement(
+        state,
+        {
+            **source_obligation,
+            "id": "obligation:accepted-config",
+            "claim": "The backup file exposes the configured database host.",
+            "status": "accepted",
+            "source_obligation_id": source_obligation["id"],
+        },
+        status="accepted",
+        verdict={
+            "supported_core": "The backup file contains the configured database host.",
+            "evidence_refs": ["ev-backup"],
+        },
+    )
+
+    assert state.obligations[source_obligation["id"]]["status"] == "refuted"
+    assert state.obligations[revision_id]["status"] == "not_attempted"
+    assert any(
+        row.get("kind") == "terminal_claim_source_preserved"
+        and row.get("obligation_id") == source_obligation["id"]
+        for row in state.memory
+    )
 
 
 def test_claim_method_and_parameter_follow_unambiguous_observed_inputs() -> None:

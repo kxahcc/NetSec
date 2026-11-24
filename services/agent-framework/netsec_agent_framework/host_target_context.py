@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from agent.core.redaction import redact_secrets
+from netsec_v2_contracts import OBLIGATION_TERMINAL_STATUSES
 from netsec_v2_contracts.class_names import canonical_class_name
 from pydantic import BaseModel, Field
 
@@ -137,9 +138,7 @@ _CLAIM_SUBMIT_REPAIR_POLICY = (
     "evidence, or broaden reconnaissance."
 )
 
-_JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
-    {"accepted", "refuted", "inconclusive", "not_attempted"}
-)
+_JUDGE_TERMINAL_OBLIGATION_STATUSES = OBLIGATION_TERMINAL_STATUSES
 _OPEN_OBLIGATION_WINDOW = 4
 _RECENT_TERMINAL_OBLIGATIONS = 2
 _MAX_OPEN_OBLIGATION_IDS = 32
@@ -1436,7 +1435,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     )
     unreviewed_visited = unreviewed_visited_endpoints(state, limit=None)
     context_only_inputs = context_only_input_units(state)
-    terminal_statuses = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    terminal_statuses = OBLIGATION_TERMINAL_STATUSES
     active_by_surface: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     completed_by_surface: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for row in state.hypotheses:
@@ -3069,7 +3068,7 @@ def _auth_session_summary(target_state: Mapping[str, Any]) -> dict[str, Any]:
 def _orchestration_context(state: HostTargetLoopState) -> dict[str, Any]:
     """Expose only the delegation decision inputs the parent does not already see."""
 
-    terminal = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    terminal = OBLIGATION_TERMINAL_STATUSES
     open_rows = [
         row
         for row in state.obligations.values()
@@ -3266,7 +3265,7 @@ def _live_class_effects(
 ) -> dict[str, str]:
     """Return live mechanism classes with their effect-first identity."""
 
-    terminal = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    terminal = OBLIGATION_TERMINAL_STATUSES
     rows: list[Mapping[str, Any]] = [
         row
         for row in (

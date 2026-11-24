@@ -111,6 +111,29 @@ def test_a_lease_older_than_this_process_is_released_on_the_next_sweep() -> None
     assert "predates the control-plane process" in events[0].payload["reason"]
 
 
+def test_a_sqlite_naive_heartbeat_does_not_break_the_expired_lease_sweep() -> None:
+    """SQLite may round-trip UTC timestamps without tzinfo.
+
+    The sweep must normalize those values before comparing them with the
+    process clock.  A TypeError here turns recovery into a control-plane
+    failure and strands terminal work behind a dead lease.
+    """
+
+    heartbeat = runtime_module._PROCESS_STARTED_AT.replace(tzinfo=None) - timedelta(
+        seconds=90
+    )
+
+    task_ids, events = sweep_expired_task_leases(
+        engagement_id="eng-1",
+        snapshot=_snapshot(heartbeat),
+        actor_id="daemon",
+        now=_now_after_boot_grace(),
+    )
+
+    assert task_ids == ("task-1",)
+    assert events and events[0].payload["status"] == "ready"
+
+
 def test_a_lease_this_process_is_still_holding_is_left_alone() -> None:
     """The grace exists for a worker that survives a restart and keeps beating."""
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Literal
 
+from netsec_v2_contracts import OBLIGATION_TERMINAL_STATUSES
 from pydantic import BaseModel, ConfigDict, Field
 
 from .host_domain_contract import effect_kind_for_claim
@@ -122,7 +123,7 @@ def build_host_preflight_report(
     evidence_refs = set(getattr(state, "evidence_refs", ()) or ())
     evidence_index = getattr(state, "evidence_index", {}) or {}
     evidence_refs.update(str(key) for key in evidence_index)
-    terminal_statuses = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    terminal_statuses = OBLIGATION_TERMINAL_STATUSES
     obligations = getattr(state, "obligations", {}) or {}
     for obligation_id, raw in obligations.items():
         if not isinstance(raw, Mapping):

@@ -22,6 +22,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from netsec_v2_contracts import OBLIGATION_TERMINAL_STATUSES
 from netsec_v2_contracts.class_names import (
     canonical_class_name,
     claim_classes_are_related,
@@ -1937,7 +1938,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             )
         )
         status = str(raw.get("status") or "").strip().lower()
-        if status in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}:
+        if status in OBLIGATION_TERMINAL_STATUSES:
             report_fields = raw.get("report_fields")
             verdicts_by_obligation[obligation_id] = EvidenceVerdict(
                 verdict_id=_stable_id("verdict", obligation_id),

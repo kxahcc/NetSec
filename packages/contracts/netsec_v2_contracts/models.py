@@ -8,6 +8,31 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 SCHEMA_VERSION = "v2.contracts/1"
 
+# Obligation status has two independent classifications:
+# * who may write it (Judge authority vs model/platform control); and
+# * whether the historical result is terminal and therefore immutable.
+# ``needs_evidence`` is Judge-owned but not terminal: it can be resolved by a
+# bounded proof/revision cycle. Keeping these sets together prevents future
+# modules from treating retryable Judge feedback as a final verdict.
+OBLIGATION_JUDGE_STATUSES = frozenset(
+    {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+        "needs_evidence",
+    }
+)
+OBLIGATION_TERMINAL_STATUSES = frozenset(
+    {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+        "closed",
+    }
+)
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)

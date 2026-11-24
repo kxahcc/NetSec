@@ -1,0 +1,74 @@
+{
+  "schema_version": "netsec.deterministic_contract_replay/1",
+  "source_run": "r168",
+  "passed": true,
+  "scenario_count": 11,
+  "scenarios": [
+    {
+      "name": "scalar_query_parameters",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "proof_tail_scaling",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "transient_post_contract",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "observation_freshness_compaction",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "truncated_decision_recovery",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "leading_decision_object_recovery",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "terminal_state_persistence_guard",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "terminal_obligation_dedup_immutability",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "terminal_claim_revision_immutability",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "coverage_disposition_history",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "context_chunk_projection",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    }
+  ]
+}

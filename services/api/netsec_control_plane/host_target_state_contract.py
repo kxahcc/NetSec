@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from netsec_v2_contracts import ContractViolation
+from netsec_v2_contracts import ContractViolation, OBLIGATION_TERMINAL_STATUSES
 
 
 TERMINAL_HOST_TARGET_STATUSES = frozenset(
@@ -97,12 +97,11 @@ def validate_host_target_state_transition(
     old_obligations = old.get("obligations")
     new_obligations = new.get("obligations")
     if isinstance(old_obligations, Mapping) and isinstance(new_obligations, Mapping):
-        terminal = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
         for obligation_id, old_row in old_obligations.items():
             if not isinstance(old_row, Mapping):
                 continue
             old_status = str(old_row.get("status") or "").strip().lower()
-            if old_status not in terminal:
+            if old_status not in OBLIGATION_TERMINAL_STATUSES:
                 continue
             new_row = new_obligations.get(obligation_id)
             new_status = (
