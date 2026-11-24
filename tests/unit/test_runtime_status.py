@@ -87,4 +87,23 @@ def test_build_metadata_reads_the_embedded_package_manifest(
     assert metadata["checkout_head"] == "c" * 40
     assert metadata["source"] == "package_manifest"
     assert metadata["package_name"] == "netsec-test-package"
-    assert metadata["package_sha256"]
+    assert metadata["package_sha256"] == ""
+    assert metadata["manifest_sha256"]
+
+
+def test_build_metadata_uses_exact_archive_hash_from_environment(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(runtime_status, "_git_output", lambda *_args: "")
+    monkeypatch.setenv("NETSEC_PACKAGE_SHA256", "D" * 64)
+    (tmp_path / "NETSEC_PACKAGE_MANIFEST.json").write_text("{}", encoding="utf-8")
+    build_runtime_metadata.cache_clear()
+
+    try:
+        metadata = build_runtime_metadata(str(tmp_path))
+    finally:
+        build_runtime_metadata.cache_clear()
+
+    assert metadata["package_sha256"] == "d" * 64
+    assert metadata["manifest_sha256"]

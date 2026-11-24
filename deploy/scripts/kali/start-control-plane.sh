@@ -8,6 +8,13 @@
 set -e
 ROOT="${NETSEC_ROOT:-/home/kali/netsec}"
 cd "$ROOT"
+if [[ -z "${NETSEC_PACKAGE_SHA256:-}" && -f "$ROOT/NETSEC_PACKAGE_MANIFEST.json" ]]; then
+  PACKAGE_NAME="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("package_name", ""))' "$ROOT/NETSEC_PACKAGE_MANIFEST.json")"
+  PACKAGE_SHA_FILE="$(dirname "$ROOT")/${PACKAGE_NAME}.sha256"
+  if [[ -n "$PACKAGE_NAME" && -f "$PACKAGE_SHA_FILE" ]]; then
+    export NETSEC_PACKAGE_SHA256="$(awk '{print tolower($1)}' "$PACKAGE_SHA_FILE")"
+  fi
+fi
 # The shared Kali virtualenv may contain an editable install pointing at an
 # older source checkout. A release directory must import its own modules even
 # when it is started outside a Git checkout; otherwise /health can truthfully

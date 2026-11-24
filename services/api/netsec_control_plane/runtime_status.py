@@ -108,13 +108,18 @@ def build_runtime_metadata(root_path: str | None = None) -> dict[str, Any]:
     except ValueError:
         dirty_file_count = len(status_lines)
     try:
-        package_sha256 = (
+        manifest_sha256 = (
             hashlib.sha256(manifest_path.read_bytes()).hexdigest()
             if manifest_path.is_file()
             else ""
         )
     except OSError:
-        package_sha256 = ""
+        manifest_sha256 = ""
+    package_sha256 = str(
+        os.getenv("NETSEC_PACKAGE_SHA256")
+        or manifest.get("archive_sha256")
+        or ""
+    ).strip().lower()
     return {
         "schema_version": "netsec.control_plane_build/1",
         "commit": commit,
@@ -131,6 +136,7 @@ def build_runtime_metadata(root_path: str | None = None) -> dict[str, Any]:
         "dirty_file_count": max(0, dirty_file_count) if dirty else 0,
         "worktree_status_sha256": status_fingerprint,
         "package_sha256": package_sha256,
+        "manifest_sha256": manifest_sha256,
         "package_name": str(manifest.get("package_name") or ""),
         "source": source,
     }
