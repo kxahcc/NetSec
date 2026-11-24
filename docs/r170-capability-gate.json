@@ -1,0 +1,52 @@
+{
+  "schema_version": "netsec.capability_release_gate/1",
+  "candidate": "docs\\r170-dvwa-oracle.json",
+  "passed": false,
+  "comparisons": [
+    {
+      "baseline": "docs\\r124-dvwa-oracle.json",
+      "passed": false,
+      "failures": [
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "csrf-password-change",
+          "class": "csrf",
+          "endpoint": "/vulnerabilities/csrf/"
+        },
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "upload-directory-listing",
+          "class": "info_disclosure",
+          "endpoint": "/hackable/uploads/"
+        },
+        {
+          "kind": "extended_recall_regressed",
+          "baseline": 0.8333,
+          "candidate": 0.625
+        }
+      ]
+    },
+    {
+      "baseline": "docs\\r145-dvwa-oracle.json",
+      "passed": false,
+      "failures": [
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "csrf-password-change",
+          "class": "csrf",
+          "endpoint": "/vulnerabilities/csrf/"
+        },
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "upload-directory-listing",
+          "class": "info_disclosure",
+          "endpoint": "/hackable/uploads/"
+        }
+      ]
+    }
+  ]
+}

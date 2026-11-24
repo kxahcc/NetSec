@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-24T00:00:00+08:00",
-  "baseline_runs": ["r124", "r145", "r163", "r164"],
+  "updated_at": "2026-11-25T02:35:00+08:00",
+  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170"],
   "release_policy": {
     "blocking_statuses": [
       "open_design",
@@ -430,6 +430,96 @@
       "status": "closed_by_replay",
       "owner": "tool-runtime",
       "notes": "Only recognized dynamic token values are normalized; status and all other response content remain part of the restoration identity."
+    },
+    {
+      "id": "r170-proof-budget-settlement-convergence",
+      "title": "Proof work must converge before the tool-freeze boundary",
+      "category": "coverage_lifecycle",
+      "invariant": "The Host must not freeze target tools while mandatory proofs still require new target observations or mutations, and settlement must never be expected to manufacture missing target evidence.",
+      "root_mechanism": "R170 reached max proof turns with 35 canonical debt entries, but still had 35 unused tool calls and ample token budget. Settlement then froze every evidence-producing action, making truthful partial completion unavoidable.",
+      "evidence_runs": ["r170"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r170-contract-replay.json", "docs/r170-runtime-failures.json"],
+      "capability_impact": "blocking",
+      "status": "open_design",
+      "owner": "host-agent",
+      "notes": "R170 ended at turn 116 with budget_exhausted and 33 blocking debt while only 221/256 tool calls were used."
+    },
+    {
+      "id": "r170-mandatory-proof-frontloading",
+      "title": "Mandatory proof contracts must be budget-aware before broad exploration consumes the proof window",
+      "category": "coverage_policy",
+      "invariant": "A known mandatory proof contract must surface its missing evidence type and latest safe execution point before the proof window closes.",
+      "root_mechanism": "R170 exposed seven mandatory proof surfaces early, but broad discovery and lower-yield review continued while CSRF, CSP/JavaScript XSS and source-view traversal remained unresolved.",
+      "evidence_runs": ["r170"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r170-contract-replay.json", "docs/r170-runtime-failures.json"],
+      "capability_impact": "blocking",
+      "status": "open_design",
+      "owner": "agent-platform",
+      "notes": "The design must remain model-owned while making proof-budget risk a contract-level frontier input rather than a late cooldown or hard-coded vulnerability order."
+    },
+    {
+      "id": "r170-state-workflow-proof-plan",
+      "title": "State mutation tools require a preflighted session, marker and restoration plan",
+      "category": "tool_contract",
+      "invariant": "A state-change attempt must validate session identity, required arguments, effect marker, rollback and readback identity before reporting a mutation outcome.",
+      "root_mechanism": "R170 made seven state-workflow attempts; one succeeded. Failures included missing arguments, restoration mismatch, missing effect markers and baseline authentication loss.",
+      "evidence_runs": ["r170"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r170-contract-replay.json", "docs/r170-runtime-failures.json"],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "tool-runtime",
+      "notes": "This directly blocks robust CSRF, stored-XSS and upload-exposure proofs."
+    },
+    {
+      "id": "r170-upload-directory-lifecycle",
+      "title": "Upload exposure must be read before cleanup",
+      "category": "proof_contract",
+      "invariant": "An upload transaction proves parent-directory exposure while the uploaded artifact still exists, then proves cleanup with a same-path post-rollback readback.",
+      "root_mechanism": "R170 accepted file upload but observed only an empty parent autoindex after cleanup, so upload-directory listing remained unproven.",
+      "evidence_runs": ["r170"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r170-dvwa-oracle.json", "docs/r170-runtime-failures.json"],
+      "capability_impact": "blocking",
+      "status": "open_design",
+      "owner": "tool-runtime",
+      "notes": "The proof plan must preserve parent/directory evidence without weakening cleanup requirements."
+    },
+    {
+      "id": "r170-report-writer-single-lifecycle",
+      "title": "Report maintenance must never reopen a completed writer for unchanged facts",
+      "category": "report_lifecycle",
+      "invariant": "One terminal fact watermark produces at most one report-writer completion, regardless of drafts, scheduler ticks or graph plumbing.",
+      "root_mechanism": "R170 completed one writer, emitted a maintenance draft, then created and completed a second writer over the same terminal facts.",
+      "evidence_runs": ["r170"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r170-contract-replay.json", "docs/r170-runtime-failures.json"],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "agent-platform",
+      "notes": "behavior-strict reports report_writer_reopened_by_plumbing."
+    },
+    {
+      "id": "r170-acceptance-floor-consistency",
+      "title": "Scorecard and release capability floors use one versioned acceptance policy",
+      "category": "acceptance_policy",
+      "invariant": "A benchmark finding-count or recall floor has exactly one authoritative value shared by the scorecard, capability gate and release baseline.",
+      "root_mechanism": "R170 scorecard required 21 confirmed findings while the release capability baseline retained a 20-finding floor from R124.",
+      "evidence_runs": ["r170"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r170-acceptance-scorecard.json", "docs/r170-capability-gate.json"],
+      "capability_impact": "blocking",
+      "status": "open_design",
+      "owner": "acceptance-platform",
+      "notes": "Neither threshold may be lowered ad hoc; the conflict needs an explicit benchmark policy decision and regression test."
     }
   ]
 }

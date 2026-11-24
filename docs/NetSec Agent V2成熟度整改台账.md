@@ -2551,3 +2551,36 @@ settlement 直接持久化 `budget_exhausted`，不再产生 `finished -> budget
 路径支持唯一 run-id 分隔符归一并拒绝任意猜测；state workflow restoration identity 忽略
 轮换的 CSRF/user_token 值。deterministic replay 扩展为 18/18 passed。R169 live 能力数字
 仍保持 12 findings，不能追认回退已恢复，必须由后续 replay floor 与唯一授权 run 验证。
+
+### R170 clean acceptance run（2026-11-25）
+
+Build `3f0c9ecc0840`，exact package SHA256
+`cf89accc2771c7ef135a6e80e86d479f76849bc4a5a47f2084f5d403bf96e90c`。唯一一次授权
+clean run `eng_r170_dvwa_20261125` 已完成，没有补跑。最终仍为 **FAIL / NO-GO**。
+
+Host target loop 在 turn 116 以
+`budget_exhausted / unresolved_work_at_settlement_end` 结束。Report Writer 最终收敛，
+active task/lease 均为 0；但两个 Report Writer 完成事件触发
+`report_writer_reopened_by_plumbing`，说明报告维护事件仍能重开同一事实的 writer。
+
+能力较 R169 明显恢复：20 unique findings、0 duplicate、core `6/6`、extended `5/8`、
+evidence binding `100%`。file upload、brute force、users directory 和 phpinfo 已恢复；
+CSRF 与 uploads directory 仍缺。cache `83.15%`、prompt median `80,349`、116 turns、
+131 Host calls、221 completed tool actions、RSS 增量 `69.9MB`。R170 的 HTTP 400/500 为 0，
+R169 的 naive datetime heartbeat 错误没有复发。
+
+R170 冻结了六个新的 blocking closure entry：
+
+- proof work 在 tools freeze 前没有收敛：turn 108 冻结时仍有 35 canonical debt
+  （33 blocking），但只用了 221/256 tool calls，且 token budget 仍充足；
+- mandatory proof 未前置，CSRF、CSP/JavaScript XSS、view-source traversal 等被留到
+  settlement；
+- state-change workflow `7` 次仅 `1` 次完整成功，失败包含参数缺失、restoration mismatch、
+  marker 缺失和 session baseline 丢失；
+- upload 在 cleanup 前没有完成父目录 exposure readback，upload directory 未证明；
+- Report Writer 在完成后被 maintenance draft/plumbing 重新开启；
+- scorecard 的 21-finding 门与 release baseline 的 20-finding 门冲突，需统一验收策略。
+
+最终 gate：replay invariants PASS，behavior-strict FAIL，capability high-watermark FAIL，
+scorecard `0.66 / FAIL`，maturity/release gate FAIL。完整冻结见
+`docs/r170-after-action.md` 与 `docs/r170-*`。R170 不再补跑，下一次 live run 必须重新授权。
