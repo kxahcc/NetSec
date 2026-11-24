@@ -2,7 +2,7 @@
   "schema_version": "netsec.deterministic_contract_replay/1",
   "source_run": "r168",
   "passed": true,
-  "scenario_count": 11,
+  "scenario_count": 12,
   "scenarios": [
     {
       "name": "scalar_query_parameters",
@@ -54,6 +54,12 @@
     },
     {
       "name": "terminal_claim_revision_immutability",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "recovered_failed_host_run_terminalization",
       "status": "passed",
       "error_type": "",
       "error": ""

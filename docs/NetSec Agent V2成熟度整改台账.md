@@ -2490,3 +2490,27 @@ empirical acceptance 项。本轮没有启动 live run。
 `9/9 passed`；runtime ownership audit passed；Ruff/compileall/frontend typecheck/i18n/
 run-vocabulary/build/bundle-budget passed。Pre-run release gate 的 deterministic checks 为
 `contracts_ready=true`，但未请求 `--admit-live-run`，因此 `live_run_authorized=false`。
+
+### R168 live failure 与终态语义收口（2026-11-24）
+
+R168 是授权后的唯一一次 clean run，build `8933997c1`。Host 在 turn 5 因终态
+`refuted -> not_attempted` 被持久化 guard 拒绝而失败，必须保持 FAIL，没有补跑。
+失败前已有 1 个 accepted `/config` autoindex finding、1 个 Judge refuted `.bak` claim、
+23 个 evidence refs；这两个结果都保留。
+
+共同根因是状态语义混淆：`needs_evidence` 属于 Judge-owned，但仍可继续证明；旧实现却把
+Judge-owned 与 terminal 混为一个集合。surface dedup、revision exhaustion 和 accepted
+revision supersession 因而可能改写已 refuted source/revision。现在
+`OBLIGATION_JUDGE_STATUSES` 与 `OBLIGATION_TERMINAL_STATUSES` 是
+`netsec_v2_contracts` 中的共享版本化合同，Host context、preflight、domain ledger 和
+persistence guard 都引用同一 terminal 集合。
+
+同时修复 recovered failed task 的生命周期分裂：失败 turn 已提交但 HTTP 返回丢失时，
+recovery 现在会调用 Host-run failure finalizer，使 task、lease 和 run 收敛到同一 failed
+结果，而不是永久停在 failed-task + running-run。
+
+commit `02864453e`。新增 failure-first 回归覆盖 dedup、revision exhaustion、accepted
+supersession、recovered failed turn 和 SQLite naive heartbeat。R168 deterministic contract
+replay 为 12/12 passed。关联账本项为 `obligation-terminal-immutability` 与
+`host-run-failure-reconciliation`。R168 本身仍为 FAIL / NO-GO；是否再次 live run 必须由
+用户重新授权，且必须先完成全量、同包和 release gate。

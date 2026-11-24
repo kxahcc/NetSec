@@ -79,8 +79,9 @@ heartbeat 回归。这个事件说明修改不能以“聚焦测试已过”代�
 
 - `terminal_obligation_dedup_immutability`
 - `terminal_claim_revision_immutability`
+- `recovered_failed_host_run_terminalization`
 
-离线回放结果见 `docs/r168-deterministic-contract-replay.json`，当前为 11/11 passed。
+离线回放结果见 `docs/r168-deterministic-contract-replay.json`，当前为 12/12 passed。
 
 ## 状态边界
 

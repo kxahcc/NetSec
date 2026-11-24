@@ -7,6 +7,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 
 
@@ -26,6 +27,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger  # noqa: E402
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 from netsec_agent_framework.tool_gateway import durable_mutation_signal  # noqa: E402
+from netsec_control_plane import agent_worker_runner  # noqa: E402
 from netsec_control_plane.host_target_state_contract import (  # noqa: E402
     validate_host_target_state_transition,
 )
@@ -320,6 +322,66 @@ def replay() -> dict[str, Any]:
         _scenario(
             "terminal_claim_revision_immutability",
             terminal_claim_revision_immutability,
+        )
+    )
+
+    def recovered_failed_host_run_terminalization() -> None:
+        finalized: list[tuple[str, str]] = []
+
+        class RecoveryClient:
+            def get_json(self, path: str) -> dict[str, Any]:
+                assert path.endswith("/tool-loop?limit=50")
+                return {
+                    "turns": [
+                        {
+                            "turn_index": 5,
+                            "status": "failed",
+                            "summary": "Persistent Host target loop failed: invariant violation",
+                            "metadata": {"worker_lease_id": "lease-current"},
+                        }
+                    ]
+                }
+
+        original_finalizer = agent_worker_runner._finalize_host_target_after_worker_failure
+        try:
+            agent_worker_runner._finalize_host_target_after_worker_failure = (
+                lambda _client, _config, *, task, reason: finalized.append(
+                    (str(task.get("host_run_id") or ""), reason)
+                )
+            )
+            recovered = agent_worker_runner._recover_committed_task_result(
+                RecoveryClient(),
+                SimpleNamespace(
+                    actor_id="worker",
+                    engagement_id="eng-r168-recovery",
+                    execute_tools=True,
+                    dry_run_llm=False,
+                    recorded_llm_path="",
+                ),
+                task={
+                    "task_id": "run-agent",
+                    "host_run_id": "host-failure",
+                    "metadata": {"host_target_loop": True},
+                    "lease": {"lease_id": "lease-current"},
+                },
+                exc=RuntimeError("HTTP response was lost after turn commit"),
+            )
+        finally:
+            agent_worker_runner._finalize_host_target_after_worker_failure = original_finalizer
+
+        assert recovered is not None
+        assert recovered.status == "failed"
+        assert finalized == [
+            (
+                "host-failure",
+                "Persistent Host target loop failed: invariant violation",
+            )
+        ]
+
+    scenarios.append(
+        _scenario(
+            "recovered_failed_host_run_terminalization",
+            recovered_failed_host_run_terminalization,
         )
     )
 
