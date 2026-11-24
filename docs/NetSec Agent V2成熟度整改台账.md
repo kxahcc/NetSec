@@ -2514,3 +2514,28 @@ supersession、recovered failed turn 和 SQLite naive heartbeat。R168 determini
 replay 为 12/12 passed。关联账本项为 `obligation-terminal-immutability` 与
 `host-run-failure-reconciliation`。R168 本身仍为 FAIL / NO-GO；是否再次 live run 必须由
 用户重新授权，且必须先完成全量、同包和 release gate。
+
+### R169 clean acceptance run（2026-11-24）
+
+Build `f2063cdd1d8e`，exact package SHA256
+`5a15341e43fbe80114cb58e81a3902aa696c54ce2d4d94bcd7baad55662027e2`。唯一一次授权
+clean run `eng_r169_dvwa_20261124` 已完成，无补跑。Host target state 在 turn 115 进入
+`finished`，但 worker 的 settlement audit 得出 `budget_exhausted /
+unresolved_work_at_settlement_end`；最终回调尝试 `finished -> budget_exhausted`，被终态
+immutable guard 正确拒绝，HostRun 保持 `running`，独立 Report Writer 未完成。
+
+结果冻结为 12 confirmed findings、0 duplicate、core `5/6`、extended `3/8`、evidence
+binding `100%`、endpoint coverage `84.09%`、coverage debt 28、cache `76.51%`、prompt
+median `60,200`、115 turns / 126 Host calls / 167 tool calls、scorecard `0.6531 / FAIL`。
+缺少 file upload、CSRF、brute force、CSP、users directory 和 authenticated phpinfo。
+
+两个确定性阻断：
+
+- run-agent heartbeat 路径发生 856 次 HTTP 500，SQLite `expires_at` 为 naive UTC，却在
+  `execution_authority.py` 与 aware `datetime.now(timezone.utc)` 比较。上一轮只覆盖 lease
+  sweep，说明 datetime normalization 尚未形成单一入口。
+- finish 节点先写 `finished@115`，worker 结算审计后要求 `budget_exhausted@115`，两个
+  组件先后选择终态。不能放宽 immutable guard；必须把 open-obligation/coverage settlement
+  audit 放到唯一 terminal write 之前，completion 只能幂等重放同一决定。
+
+冻结产物为 `docs/r169-*`。R169 是 FAIL / NO-GO，没有启动补跑。

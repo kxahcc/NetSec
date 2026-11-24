@@ -1,0 +1,27 @@
+{
+  "schema_version": "netsec.acceptance_runtime_failures/1",
+  "engagement_id": "eng_r169_dvwa_20261124",
+  "host_run_id": "host_asset_url_bafd3a744caf88caff06_handoff_70f76cbf7d3bcf74",
+  "build_commit": "f2063cdd1d8e6e5bcbe6230d68f3a4c08337cb69",
+  "failure_count": 2,
+  "failures": [
+    {
+      "id": "heartbeat-naive-aware-datetime",
+      "count": 856,
+      "http_status": 500,
+      "location": "services/api/netsec_control_plane/execution_authority.py:425",
+      "error": "TypeError: can't compare offset-naive and offset-aware datetimes",
+      "root_mechanism": "SQLite datetime normalization applied to the lease sweep but not every persisted-lease consumer."
+    },
+    {
+      "id": "terminal-decision-order-split",
+      "count": 2,
+      "http_status": 400,
+      "location": "POST /engagements/eng_r169_dvwa_20261124/host-runs/host_asset_url_bafd3a744caf88caff06_handoff_70f76cbf7d3bcf74/target-loop:complete",
+      "persisted_terminal": "finished@115",
+      "worker_terminal": "budget_exhausted@115",
+      "error": "ContractViolation: terminal host target state is immutable: finished@115 -> budget_exhausted@115",
+      "root_mechanism": "The finish node persists one terminal decision before the worker settlement audit derives a different truthful terminal outcome."
+    }
+  ]
+}
