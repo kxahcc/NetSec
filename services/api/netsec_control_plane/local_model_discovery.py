@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.request
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -25,10 +26,23 @@ def discover_local_openai_compatible_endpoints(
     for port in ports:
         base_url = f"http://127.0.0.1:{port}"
         url = f"{base_url}/v1/models"
-        try:
-            with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
-                payload = json.loads(response.read().decode("utf-8", errors="replace"))
-        except (HTTPError, URLError, OSError, ValueError):
+        payload: Any = None
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
+                    payload = json.loads(
+                        response.read().decode("utf-8", errors="replace")
+                    )
+                break
+            except (HTTPError, ValueError):
+                payload = None
+                break
+            except (URLError, OSError):
+                if attempt < 2:
+                    time.sleep(0.05)
+                    continue
+                payload = None
+        if payload is None:
             continue
         models = _extract_models(payload)
         if not models:

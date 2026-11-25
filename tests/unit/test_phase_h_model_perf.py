@@ -6,7 +6,7 @@ import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from fastapi.testclient import TestClient
 
@@ -46,6 +46,7 @@ from netsec_control_plane.conversation_memory import (  # noqa: E402
 from netsec_control_plane.local_model_discovery import (  # noqa: E402
     discover_local_openai_compatible_endpoints,
 )
+from netsec_control_plane import local_model_discovery  # noqa: E402
 from netsec_control_plane.provider_capabilities import (  # noqa: E402
     probe_provider_capabilities,
 )
@@ -594,6 +595,36 @@ def test_g68_local_model_discovery_finds_running_endpoint() -> None:
         assert "local-model" in endpoints[0]["models"]
     finally:
         server.shutdown()
+
+
+def test_g68_local_model_discovery_retries_transient_connection(monkeypatch) -> None:
+    calls = 0
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"data":[{"id":"retry-model"}]}'
+
+    def flaky_urlopen(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise URLError("endpoint still starting")
+        return Response()
+
+    monkeypatch.setattr(local_model_discovery.urllib.request, "urlopen", flaky_urlopen)
+
+    endpoints = discover_local_openai_compatible_endpoints(
+        ports=(45678,), timeout_seconds=0.1
+    )
+
+    assert calls == 2
+    assert endpoints[0]["models"] == ("retry-model",)
 
 
 class _CountingEmbeddingProvider:
