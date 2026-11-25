@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from capability_maturity_gate import evaluate_maturity_gate
+from holdout_gate import TESTS as REQUIRED_HOLDOUT_TESTS
 from runtime_ownership_audit import (
     DEFAULT_MANIFEST as DEFAULT_RUNTIME_OWNERSHIP_MANIFEST,
     evaluate_runtime_ownership,
@@ -32,6 +33,9 @@ from runtime_ownership_audit import (
 SCHEMA_VERSION = "netsec.release_gate/1"
 LEDGER_SCHEMA = "netsec.release_closure_ledger/1"
 BASELINE_SCHEMA = "netsec.release_capability_baseline/1"
+DEFAULT_RUNTIME_BASELINE = Path("docs/release-runtime-baseline.json")
+DEFAULT_HOLDOUT_REPORT = Path("artifacts/release-holdout-gate.json")
+HOLDOUT_SCHEMA = "netsec.holdout_gate/1"
 ALLOWED_STATUSES = frozenset(
     {
         "open_design",
@@ -360,6 +364,53 @@ def evaluate_provenance(
     }
 
 
+def evaluate_holdout(
+    holdout: Mapping[str, Any] | None,
+    *,
+    expected_commit: str,
+) -> dict[str, Any]:
+    """Require a clean, passing non-benchmark/anti-overfit test bundle."""
+
+    if not isinstance(holdout, Mapping):
+        return {"passed": False, "failures": [{"kind": "holdout_report_missing"}]}
+    failures: list[dict[str, Any]] = []
+    if str(holdout.get("schema_version") or "") != HOLDOUT_SCHEMA:
+        failures.append({"kind": "holdout_schema_mismatch"})
+    if holdout.get("passed") is not True:
+        failures.append({"kind": "holdout_tests_failed"})
+    if holdout.get("returncode") != 0:
+        failures.append({"kind": "holdout_returncode_not_zero"})
+    if holdout.get("dirty") is not False:
+        failures.append({"kind": "holdout_source_not_clean"})
+    reported_tests = holdout.get("tests")
+    normalized_tests = (
+        tuple(str(item).replace("\\", "/") for item in reported_tests)
+        if isinstance(reported_tests, (list, tuple))
+        else ()
+    )
+    required_tests = tuple(str(item).replace("\\", "/") for item in REQUIRED_HOLDOUT_TESTS)
+    if normalized_tests != required_tests:
+        failures.append(
+            {
+                "kind": "holdout_test_suite_mismatch",
+                "required_count": len(required_tests),
+                "reported_count": len(normalized_tests),
+            }
+        )
+    commit = str(holdout.get("commit") or "").strip()
+    if not commit:
+        failures.append({"kind": "holdout_commit_missing"})
+    elif expected_commit and commit != expected_commit:
+        failures.append(
+            {
+                "kind": "holdout_commit_mismatch",
+                "expected": expected_commit,
+                "actual": commit,
+            }
+        )
+    return {"passed": not failures, "failures": failures}
+
+
 def evaluate_release_gate(
     *,
     ledger: Mapping[str, Any],
@@ -369,6 +420,7 @@ def evaluate_release_gate(
     runtime_ownership: Mapping[str, Any],
     root: Path = Path("."),
     provenance: Mapping[str, Any] | None = None,
+    holdout: Mapping[str, Any] | None = None,
     admit_live_run: bool = False,
     accept_release: bool = False,
 ) -> dict[str, Any]:
@@ -391,12 +443,18 @@ def evaluate_release_gate(
         if admit_live_run or accept_release
         else {"passed": True, "failures": [], "not_required": True}
     )
+    holdout_audit = (
+        evaluate_holdout(holdout, expected_commit=_git_head(root))
+        if admit_live_run or accept_release
+        else {"passed": True, "failures": [], "not_required": True}
+    )
     checks = {
         "closure_ledger_valid": bool(ledger_audit.get("passed")),
         "no_blocking_closure_entries": int(ledger_audit.get("blocking_count") or 0)
         == 0,
         "runtime_ownership": bool(runtime_ownership.get("passed")),
         "exact_build_provenance": bool(provenance_audit.get("passed")),
+        "holdout_gate": bool(holdout_audit.get("passed")),
     }
     if mode == "post_run":
         checks["capability_floor"] = bool(capability_floor.get("passed"))
@@ -419,6 +477,7 @@ def evaluate_release_gate(
         "runtime_ownership": dict(runtime_ownership),
         "maturity_gate": dict(maturity or {}),
         "provenance": provenance_audit,
+        "holdout": holdout_audit,
     }
 
 
@@ -430,6 +489,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--replay", type=Path)
     parser.add_argument("--scorecard", type=Path)
     parser.add_argument("--provenance", type=Path)
+    parser.add_argument("--runtime-baseline", type=Path, default=DEFAULT_RUNTIME_BASELINE)
+    parser.add_argument("--holdout-report", type=Path, default=DEFAULT_HOLDOUT_REPORT)
     parser.add_argument(
         "--runtime-ownership",
         type=Path,
@@ -466,6 +527,7 @@ def main(argv: list[str] | None = None) -> int:
             args.replay,
             args.scorecard,
             baselines=comparison_paths,
+            runtime_baseline=args.runtime_baseline,
         )
         if args.mode == "post-run"
         else {"passed": False, "deferred_to": "post_run"}
@@ -475,6 +537,11 @@ def main(argv: list[str] | None = None) -> int:
         root=Path.cwd(),
     )
     provenance = _load(args.provenance) if args.provenance else None
+    holdout = (
+        _load(args.holdout_report)
+        if args.holdout_report and args.holdout_report.exists()
+        else None
+    )
     report = evaluate_release_gate(
         ledger=ledger,
         baseline=baseline,
@@ -483,6 +550,7 @@ def main(argv: list[str] | None = None) -> int:
         runtime_ownership=runtime_ownership,
         root=Path.cwd(),
         provenance=provenance,
+        holdout=holdout,
         admit_live_run=args.admit_live_run,
         accept_release=args.mode == "post-run",
     )

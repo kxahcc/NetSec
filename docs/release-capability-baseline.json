@@ -42,6 +42,7 @@
       {"id": "csrf-password-change", "class": "csrf", "endpoint": "/vulnerabilities/csrf/"},
       {"id": "brute-force", "class": "brute_force", "endpoint": "/vulnerabilities/brute/"},
       {"id": "weak-session", "class": "weak_session", "endpoint": "/vulnerabilities/weak_id/"},
+      {"id": "csp-bypass", "class": "xss", "endpoint": "/vulnerabilities/csp/"},
       {"id": "upload-directory-listing", "class": "info_disclosure", "endpoint": "/hackable/uploads/"},
       {"id": "user-directory-listing", "class": "info_disclosure", "endpoint": "/hackable/users/"},
       {"id": "authenticated-phpinfo", "class": "info_disclosure", "endpoint": "/phpinfo.php"}

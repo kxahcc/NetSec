@@ -15,12 +15,66 @@ from release_gate import (  # noqa: E402
     _git_head,
     _load as load_release_json,
     evaluate_provenance,
+    evaluate_holdout,
     evaluate_capability_floor,
     evaluate_closure_ledger,
     evaluate_release_gate,
 )
 from runtime_ownership_audit import evaluate_runtime_ownership  # noqa: E402
 from deterministic_contract_replay import replay as replay_deterministic_contracts  # noqa: E402
+from holdout_gate import TESTS as REQUIRED_HOLDOUT_TESTS  # noqa: E402
+
+
+def test_holdout_gate_requires_clean_passing_same_commit_report() -> None:
+    commit = _git_head(ROOT)
+    good = {
+        "schema_version": "netsec.holdout_gate/1",
+        "commit": commit,
+        "dirty": False,
+        "passed": True,
+        "returncode": 0,
+        "tests": list(REQUIRED_HOLDOUT_TESTS),
+    }
+
+    assert evaluate_holdout(good, expected_commit=commit)["passed"] is True
+    assert evaluate_holdout(
+        {**good, "dirty": True}, expected_commit=commit
+    )["passed"] is False
+    assert evaluate_holdout(
+        {**good, "commit": "0" * 40}, expected_commit=commit
+    )["passed"] is False
+    assert evaluate_holdout(
+        {**good, "returncode": 1}, expected_commit=commit
+    )["passed"] is False
+    assert evaluate_holdout(
+        {**good, "tests": list(REQUIRED_HOLDOUT_TESTS[:-1])}, expected_commit=commit
+    )["passed"] is False
+
+
+def test_live_admission_depends_on_the_holdout_gate() -> None:
+    ledger = _load("docs/release-closure-ledger.json")
+    baseline = _load("docs/release-capability-baseline.json")
+    commit = _git_head(ROOT)
+    provenance = {
+        "commit": commit,
+        "dirty": False,
+        "package_name": "candidate.zip",
+        "package_sha256": "a" * 64,
+    }
+    report = evaluate_release_gate(
+        ledger=ledger,
+        baseline=baseline,
+        candidate=None,
+        maturity=None,
+        runtime_ownership={"passed": True},
+        root=ROOT,
+        provenance=provenance,
+        holdout=None,
+        admit_live_run=True,
+    )
+
+    assert report["checks"]["holdout_gate"] is False
+    assert report["live_run_authorized"] is False
 
 
 def _load(relative: str) -> dict:
@@ -47,6 +101,17 @@ def _entry(
         "status": status,
         "owner": "test",
         "notes": "test row",
+    }
+
+
+def _holdout() -> dict:
+    return {
+        "schema_version": "netsec.holdout_gate/1",
+        "commit": _git_head(ROOT),
+        "dirty": False,
+        "passed": True,
+        "returncode": 0,
+        "tests": list(REQUIRED_HOLDOUT_TESTS),
     }
 
 
@@ -204,6 +269,7 @@ def test_release_gate_passes_contract_audit_but_not_live_without_provenance() ->
         runtime_ownership={"passed": True},
         maturity={"passed": True},
         root=ROOT,
+        holdout=_holdout(),
         admit_live_run=True,
     )
 
@@ -234,6 +300,7 @@ def test_post_run_acceptance_requires_closed_floor_and_clean_build() -> None:
         maturity={"passed": True},
         root=ROOT,
         provenance=provenance,
+        holdout=_holdout(),
         admit_live_run=True,
         accept_release=True,
     )
@@ -267,6 +334,7 @@ def test_clean_pre_run_does_not_require_post_run_capability_results() -> None:
         maturity=None,
         root=ROOT,
         provenance=provenance,
+        holdout=_holdout(),
         admit_live_run=True,
     )
 
@@ -288,6 +356,26 @@ def test_capability_floor_blocks_count_and_missing_capability() -> None:
     kinds = {row["kind"] for row in report["failures"]}
     assert "confirmed_findings_below_floor" in kinds
     assert "core_recall_below_floor" in kinds
+
+
+def test_capability_floor_requires_the_three_high_value_misses() -> None:
+    baseline = _load("docs/release-capability-baseline.json")
+    candidate = _load("docs/r170-dvwa-oracle.json")
+
+    report = evaluate_capability_floor(baseline, candidate, root=ROOT)
+    kinds = {row["kind"] for row in report["failures"]}
+
+    assert report["passed"] is False
+    missing = {
+        row["capability_id"]
+        for row in report["failures"]
+        if row.get("kind") == "floor_capability_missing"
+    }
+    assert missing == {
+        "csrf-password-change",
+        "csp-bypass",
+        "upload-directory-listing",
+    }
     assert "floor_capability_missing" in kinds
 
 
@@ -298,6 +386,8 @@ def test_acceptance_runner_routes_live_admission_through_release_gate() -> None:
     assert "--admit-live-run" in script
     assert "--ledger" in script
     assert "--baseline" in script
+    assert "holdout_gate.py" in script
+    assert "--holdout-report" in script
 
 
 def test_release_policy_cannot_be_weakened_to_waive_fixed_work(tmp_path: Path) -> None:

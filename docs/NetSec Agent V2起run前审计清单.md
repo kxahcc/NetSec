@@ -16,6 +16,18 @@
 
 ## A. 单一状态真相与不变量
 
+### 质量回归与反过拟合门
+
+- [x] `scripts/runtime_ratchet_gate.py` 将 cache、turn、call、contract failure 和 RSS 纳入
+  非退化 ratchet。
+- [x] `scripts/holdout_gate.py` 统一执行 non-DVWA holdout、ProofPlan、state-change、
+  upload observation、body-text 和 benchmark 泄漏守卫。
+- [x] `release_gate.py` 在 live admission 和 post-run 模式要求同 commit、干净工作树的
+  holdout 报告。
+- [x] DVWA capability floor 明确要求 CSRF、CSP bypass 和 upload-directory listing。
+- [x] 产品 Python 可执行字符串禁止出现 DVWA 路径、默认凭据和 benchmark 特判。
+- [x] 完整说明见 `docs/NetSec Agent V2质量回归与反过拟合门.md`。
+
 - [x] Host turn、obligation、hypothesis、domain ledger、report 使用同一 canonical reducer。
 - [x] terminal hypothesis/obligation 不能复活；R111 的 accepted→needs_evidence 序列已由预判别名合并、Judge 后同源闭包和终态守卫三层合同阻断。
 - [x] 已 accepted 的 claim 不能用改 evidence refs、报告文字、alias 或 batch 顺序再次开启证明；第二次语义重交进入 obligation-scoped cooldown，且不误伤其它 ready claim。

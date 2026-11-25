@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from capability_release_gate import DEFAULT_BASELINES, evaluate_capability_gate
+from runtime_ratchet_gate import evaluate_runtime_ratchet
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -21,6 +22,7 @@ def evaluate_maturity_gate(
     scorecard: Path,
     *,
     baselines: Iterable[Path] = DEFAULT_BASELINES,
+    runtime_baseline: Path | None = None,
 ) -> dict[str, Any]:
     capability = evaluate_capability_gate(candidate, baselines)
     replay_doc = _load(replay)
@@ -32,6 +34,14 @@ def evaluate_maturity_gate(
         "behavior_strict": bool(behavior.get("passed")),
         "scorecard_pass": str(score_doc.get("overall") or "").upper() == "PASS",
     }
+    runtime_ratchet = None
+    if runtime_baseline is not None:
+        runtime_ratchet = evaluate_runtime_ratchet(
+            score_doc,
+            replay_doc,
+            _load(runtime_baseline),
+        )
+        checks["runtime_non_regression"] = bool(runtime_ratchet.get("passed"))
     return {
         "schema_version": "netsec.capability_maturity_gate/1",
         "candidate": str(candidate),
@@ -41,6 +51,7 @@ def evaluate_maturity_gate(
         "checks": checks,
         "capability_gate": capability,
         "behavior_failures": list(behavior.get("failures") or ()),
+        "runtime_ratchet": runtime_ratchet,
     }
 
 
@@ -55,6 +66,7 @@ def main() -> int:
     parser.add_argument("--replay", type=Path, required=True)
     parser.add_argument("--scorecard", type=Path, required=True)
     parser.add_argument("--baseline", action="append", type=Path, default=[])
+    parser.add_argument("--runtime-baseline", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
@@ -64,6 +76,7 @@ def main() -> int:
         args.replay,
         args.scorecard,
         baselines=baselines,
+        runtime_baseline=args.runtime_baseline,
     )
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.output:

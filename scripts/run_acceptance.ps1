@@ -7,6 +7,8 @@ param(
     [string]$CapabilityBaseline = "",
     [string]$RuntimeOwnershipManifest = "docs/runtime-ownership.json",
     [string]$CandidateProvenance = "",
+    [string]$RuntimeBaseline = "docs/release-runtime-baseline.json",
+    [string]$HoldoutReport = "artifacts/release-holdout-gate.json",
     [ValidateSet("pre-run", "post-run")]
     [string]$ReleaseMode = "pre-run",
     [switch]$AdmitLiveRun
@@ -32,6 +34,8 @@ python -m pytest `
   tests/unit/test_historical_capability_floor.py `
   tests/unit/test_acceptance_oracle_regression.py `
   tests/unit/test_host_contract_replay.py `
+  tests/unit/test_runtime_ratchet_gate.py `
+  tests/unit/test_holdout_gate.py `
   -q
 Assert-LastExitCode "backend acceptance tests"
 
@@ -61,7 +65,8 @@ if ($CandidateOracle -and $CandidateReplay -and $CandidateScorecard) {
     "scripts/capability_maturity_gate.py",
     $CandidateOracle,
     "--replay", $CandidateReplay,
-    "--scorecard", $CandidateScorecard
+    "--scorecard", $CandidateScorecard,
+    "--runtime-baseline", $RuntimeBaseline
   )
   if ($CandidateMaturityOutput) {
     $maturityArgs += @("--output", $CandidateMaturityOutput)
@@ -78,6 +83,10 @@ if ($ClosureLedger -or $CapabilityBaseline -or $AdmitLiveRun) {
     throw "CandidateOracle, CandidateReplay and CandidateScorecard are required for release admission"
   }
   Write-Host "== fail-closed release admission gate =="
+  if ($ReleaseMode -eq "post-run" -or $AdmitLiveRun) {
+    python scripts/holdout_gate.py --output $HoldoutReport
+    Assert-LastExitCode "holdout and anti-overfit gate"
+  }
   $releaseArgs = @(
     "scripts/release_gate.py",
     "--ledger", $ClosureLedger,
@@ -96,6 +105,12 @@ if ($ClosureLedger -or $CapabilityBaseline -or $AdmitLiveRun) {
   }
   if ($CandidateProvenance) {
     $releaseArgs += @("--provenance", $CandidateProvenance)
+  }
+  if ($RuntimeBaseline) {
+    $releaseArgs += @("--runtime-baseline", $RuntimeBaseline)
+  }
+  if ($HoldoutReport) {
+    $releaseArgs += @("--holdout-report", $HoldoutReport)
   }
   if ($AdmitLiveRun) {
     $releaseArgs += "--admit-live-run"

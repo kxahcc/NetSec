@@ -9,6 +9,7 @@ any of that leaks back in.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -126,3 +127,44 @@ def test_benchmark_profile_file_is_data_only_and_optional() -> None:
     assert data.get("schema_version") == "netsec.benchmark_profiles/1"
     # Empty by default: no harness is assumed, and the discovery path is the norm.
     assert not data.get("profiles")
+
+
+def test_product_python_has_no_dvwa_specific_reachable_literals() -> None:
+    """Comments/docstrings may record measurements; executable strings may not know DVWA."""
+
+    tokens = ("dvwa", "/vulnerabilities/", "/hackable/", "admin/password")
+    offenders: list[str] = []
+    for root in (ROOT / "services", ROOT / "packages", ROOT / "agent"):
+        for path in root.rglob("*.py"):
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+            except SyntaxError:
+                continue
+            docstrings: set[int] = set()
+            for node in ast.walk(tree):
+                body = getattr(node, "body", None)
+                if not isinstance(body, list) or not body:
+                    continue
+                first = body[0]
+                if (
+                    isinstance(first, ast.Expr)
+                    and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)
+                ):
+                    docstrings.add(id(first.value))
+            for node in ast.walk(tree):
+                if (
+                    not isinstance(node, ast.Constant)
+                    or not isinstance(node.value, str)
+                    or id(node) in docstrings
+                ):
+                    continue
+                lowered = node.value.lower()
+                for token in tokens:
+                    if token in lowered:
+                        offenders.append(
+                            f"{path.relative_to(ROOT)}:{getattr(node, 'lineno', '?')}: {token}"
+                        )
+    assert offenders == [], (
+        "benchmark-specific literals are reachable from product code: " + ", ".join(offenders)
+    )
