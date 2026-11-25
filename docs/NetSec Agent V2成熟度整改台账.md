@@ -2594,7 +2594,8 @@ Commit `0d2db5d63` 已关闭 R170 live 暴露的六个 blocking entry，并新�
 本轮改动：
 
 - critical proof/coverage window 不再执行与 mandatory/recommended frontier 无关的新目标动作；
-  model 仍自主选择具体 surface、工具和 payload；
+  model 仍自主选择具体 surface、工具和 payload；同回合创建/收窄的未知机制 hypothesis
+  可以放行其目标 surface；
 - mandatory proof row 按 endpoint+mechanism 合并，携带 deadline、action contract 与
   state-change 必填阶段；
 - state workflow 允许 generic mutation response + transport/status，但必须由独立
@@ -2603,10 +2604,11 @@ Commit `0d2db5d63` 已关闭 R170 live 暴露的六个 blocking entry，并新�
   `upload_parent_directory_observation`，平台不根据正文文字自行下 info-disclosure 结论；
 - 迟到 `stage1.summary`/prioritisation 不再重开已完成 Report Writer，新 Host fact 仍可重开；
 - Judge 使用 bounded append-only conversation，ready claims 优先批量提交，提升跨 claim cache
-  前缀复用；
+  前缀复用；mandatory proof checkpoint 的缓存签名不包含逐回合变化的剩余回合数；
 - scorecard DVWA finding floor 从 release capability baseline 读取，移除 accepted verdicts
   与 unique findings 的 21/20 口径冲突。
 
-验证证据：Host loop `460 passed`；worker/tool/report/scorecard 聚合 `178 passed`；release
-gate `15 passed`；guard `170 passed`；Ruff、compileall、diff-check、frontend typecheck/build
-通过。历史 R170 trace 仍保持 FAIL，不被本轮离线修复改写。
+审计加固 commit `a5aa89b81`。最终验证：full unit `4590 passed, 4 skipped`；受影响聚合
+`660 passed`；release gate `15 passed`；guard `170 passed`；deterministic replay `23/23`；
+Ruff、compileall、diff-check、frontend typecheck/build 通过。历史 R170 trace 仍保持 FAIL，
+不被本轮离线修复改写。

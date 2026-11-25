@@ -438,7 +438,7 @@
       "invariant": "The Host must not freeze target tools while mandatory proofs still require new target observations or mutations, and settlement must never be expected to manufacture missing target evidence.",
       "root_mechanism": "R170 reached max proof turns with 35 canonical debt entries, but still had 35 unused tool calls and ample token budget. Settlement then froze every evidence-producing action, making truthful partial completion unavoidable.",
       "evidence_runs": ["r170"],
-      "fix_commit": "0d2db5d63",
+      "fix_commit": "a5aa89b81",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only"
       ],
@@ -455,7 +455,7 @@
       "invariant": "A known mandatory proof contract must surface its missing evidence type and latest safe execution point before the proof window closes.",
       "root_mechanism": "R170 exposed seven mandatory proof surfaces early, but broad discovery and lower-yield review continued while CSRF, CSP/JavaScript XSS and source-view traversal remained unresolved.",
       "evidence_runs": ["r170"],
-      "fix_commit": "0d2db5d63",
+      "fix_commit": "a5aa89b81",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_mandatory_proof_rows_merge_reason_variants_for_one_mechanism",
         "tests/unit/test_host_target_agent_loop.py::test_mandatory_state_change_proof_suspends_generic_breadth_guidance"
@@ -473,7 +473,7 @@
       "invariant": "A state-change attempt must validate session identity, required arguments, effect marker, rollback and readback identity before reporting a mutation outcome.",
       "root_mechanism": "R170 made seven state-workflow attempts; one succeeded. Failures included missing arguments, restoration mismatch, missing effect markers and baseline authentication loss.",
       "evidence_runs": ["r170"],
-      "fix_commit": "0d2db5d63",
+      "fix_commit": "a5aa89b81",
       "fail_first_tests": [
         "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_uses_readback_when_change_body_is_generic"
       ],
@@ -490,7 +490,7 @@
       "invariant": "An upload transaction proves parent-directory exposure while the uploaded artifact still exists, then proves cleanup with a same-path post-rollback readback.",
       "root_mechanism": "R170 accepted file upload but observed only an empty parent autoindex after cleanup, so upload-directory listing remained unproven.",
       "evidence_runs": ["r170"],
-      "fix_commit": "0d2db5d63",
+      "fix_commit": "a5aa89b81",
       "fail_first_tests": [
         "tests/unit/test_phase_g_tool_depth.py::test_upload_workflow_probes_parent_directory_before_cleanup"
       ],
@@ -498,7 +498,7 @@
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "tool-runtime",
-      "notes": "The proof plan must preserve parent/directory evidence without weakening cleanup requirements."
+      "notes": "The upload parent response is retained as an unclassified model/Judge-facing observation; the platform does not infer an info-disclosure verdict from body text."
     },
     {
       "id": "r170-report-writer-single-lifecycle",
@@ -507,7 +507,7 @@
       "invariant": "One terminal fact watermark produces at most one report-writer completion, regardless of drafts, scheduler ticks or graph plumbing.",
       "root_mechanism": "R170 completed one writer, emitted a maintenance draft, then created and completed a second writer over the same terminal facts.",
       "evidence_runs": ["r170"],
-      "fix_commit": "0d2db5d63",
+      "fix_commit": "a5aa89b81",
       "fail_first_tests": [
         "tests/unit/test_the_report_writer_runs_once_per_watermark.py::test_late_stage1_projection_does_not_reopen_completed_writer"
       ],
@@ -524,7 +524,7 @@
       "invariant": "A benchmark finding-count or recall floor has exactly one authoritative value shared by the scorecard, capability gate and release baseline.",
       "root_mechanism": "R170 scorecard required 21 confirmed findings while the release capability baseline retained a 20-finding floor from R124.",
       "evidence_runs": ["r170"],
-      "fix_commit": "0d2db5d63",
+      "fix_commit": "a5aa89b81",
       "fail_first_tests": [
         "tests/unit/test_agent_acceptance_scorecard.py::test_dvwa_finding_floor_matches_release_capability_baseline"
       ],
@@ -541,7 +541,7 @@
       "invariant": "Each successful Judge call must preserve the previous prompt prefix and append only new evidence/claims plus the verdict, with exceptional compaction after the bounded message cap.",
       "root_mechanism": "R170 Judge calls rebuilt a nearly identical target prefix but re-sent unrelated claim-specific tails. Judge cache hit was 55.58% and the run-wide cache remained 83.15%.",
       "evidence_runs": ["r170"],
-      "fix_commit": "0d2db5d63",
+      "fix_commit": "a5aa89b81",
       "fail_first_tests": [
         "tests/unit/test_host_target_worker.py::test_judge_conversation_makes_each_successful_call_an_append_only_extension"
       ],
@@ -558,7 +558,7 @@
       "invariant": "After the critical proof deadline, an unrelated target action may not execute while model-observed mandatory or recommended coverage debt remains.",
       "root_mechanism": "R170 kept opening and re-reading unrelated surfaces after the final-quarter checkpoint, leaving 35 canonical debt rows at tool freeze.",
       "evidence_runs": ["r170"],
-      "fix_commit": "0d2db5d63",
+      "fix_commit": "a5aa89b81",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only"
       ],

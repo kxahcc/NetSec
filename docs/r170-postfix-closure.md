@@ -2,7 +2,8 @@
 
 ## 结论
 
-代码提交 `0d2db5d63` 把 R170 暴露的七类问题收敛为可重放的合同。
+代码提交 `0d2db5d63` 建立七类合同，审计加固提交 `a5aa89b81` 关闭未知机制、
+deadline cache、父目录 observation 和 body-text 越权判定等回归风险。
 R170 的历史 live 结果仍保持 **FAIL / NO-GO**，没有被追认；本轮没有启动新的 live run。
 
 确定性合同回放：`23/23 passed`，见
@@ -98,6 +99,8 @@ Judge 现在维护一个 bounded append-only conversation：
 - `judge_append_only_conversation`
 
 真实 cache hit 仍必须由下一次 live trace 认证；本次没有用离线结果代替 provider 缓存指标。
+mandatory proof checkpoint 的缓存签名不包含逐回合变化的剩余回合数，避免重新形成逐轮
+volatile-tail 注入。
 
 ## 7. 验收 floor 与覆盖收敛
 
