@@ -121,3 +121,16 @@ behavior replay 检测到 11 次 successful identical action，全部是 `curl_h
 R171 不补跑。下一步必须先基于该 trace 修复跨 turn duplicate breaker、CSP claim deadline、
 context/cache 和 runtime metric projection，再完成离线 replay、全量回归、exact package、
 Kali 同包回归和 release admission；在这些门全绿前不得再启动 live run。
+
+## 后置确定性收口（commit `1ddfa088a`）
+
+- R171 的 11 个 duplicate successful action fingerprint 全部由跨 turn breaker 在 counterfactual
+  test 中阻断；历史 trace 读数不改写。
+- claim-ready 与 claim preflight 现在共享 transport 合同。R171 的 CSP GET execution 重投影为
+  `claim_ready=false`，并明确要求 `POST include`；不会再在 settlement 中反复提交同一无效 claim。
+- scorecard 与 replay 统一使用 event-run cache 投影：两者均为 `0.8388`；旧 component
+  projection `0.8412` 只作为历史诊断保留。
+- accepted CSRF 的同事务 sibling mechanism/input debt 已收敛，但跨 endpoint 和无关输入债务
+  不被关闭。R171 重投影为 coverage debt `28 → 26`、`23 blocking / 3 deferrable`。
+- 这些是离线确定性收口，不等于 live CSP 或效率已通过；对应 empirical 条目仍留在 closure
+  ledger。新的 live run 仍须走 clean regression、holdout、exact package 和 Kali 同包门禁。

@@ -2700,3 +2700,16 @@ terminalization。R171 不补跑；这些条目关闭并通过 replay/全量/同
 启动 live run。
 
 完整冻结见 `docs/r171-after-action.md` 与 `docs/r171-*`。
+
+### R171 后确定性收口（2026-11-25）
+
+实现提交 `1ddfa088a`，没有启动新的 live run。R171 原始结果继续保持 FAIL，不改写历史读数。
+
+- 跨 turn exact duplicate 现在只抑制已经成功的 exact action；混合 batch 中未执行的新动作仍保留，显式 `intentional_refresh` 仍可重读。R171 冻结 trace 的 11 个 duplicate fingerprint 在反事实测试中全部被抑制。
+- claim finalization tail 只在 stop boundary 前授予，不会在第一次 claim-ready 时提前消耗；R171 的 CSP GET execution 不再被错误暴露为 claim-ready，而是明确要求 `POST include` 的 typed proof lane。
+- scorecard 和 replay 的统一 cache 投影使用 event-run usage；R171 仍保留 scorecard `0.8388` 与旧 component projection `0.8412` 的差异，但 gate 不再把它们当成同一指标。
+- accepted CSRF/file-upload/state-change finding 可以关闭同 endpoint/method 的同一事务 sibling mechanism debt；无关输入和跨 endpoint 债务仍保留。
+- 离线重投影 R171：coverage debt `28 → 26`，CSRF sibling debt 去掉 2；claim-ready IDs `1 → 0`，CSP 明确缺 `POST include` proof lane。剩余 `23 blocking / 3 deferrable` 仍是 empirical work，未伪装成完成。
+- 验证：full unit `4621 passed, 4 skipped`；guard `170 passed`；deterministic replay `27/27` 场景通过（工作树 dirty 时按设计返回非零）；frontend typecheck/build、Ruff、compileall、diff-check 和 runtime ownership audit 通过。
+
+闭合账本现为 deterministic blocking 0；CSP capability、live efficiency 和 live coverage terminalization 作为独立 `empirical_pending` 保留。下一轮 live run 前仍须完成同一 clean commit 的 regression、holdout、exact package 和 Kali 同包门禁。

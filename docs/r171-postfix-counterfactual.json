@@ -1,0 +1,53 @@
+{
+  "schema_version": "netsec.r171_postfix_counterfactual/1",
+  "source_run": "r171",
+  "source_build": "dbec76c94f2384564eca9dd8d8c555f1e0899835",
+  "fix_commit": "1ddfa088a",
+  "live_result_changed": false,
+  "duplicate_actions": {
+    "observed_failures": 11,
+    "counterfactual_suppressed": 11,
+    "remaining_executed": 0,
+    "turns": [14, 23, 38, 66, 72, 73, 75, 78, 81, 86, 90],
+    "test": "tests/unit/test_r171_duplicate_counterfactual.py::test_r171_duplicate_successes_are_suppressed_by_the_counterfactual_guard"
+  },
+  "claim_readiness": {
+    "r171_final_claim_ready_before_fix": 1,
+    "r171_final_claim_ready_after_fix": 0,
+    "csp_claim_transport": {
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "method": "POST",
+      "parameter": "include"
+    },
+    "missing_proof_evidence": [
+      "xss_requires_post_write_and_readback_execution;write_method=POST"
+    ],
+    "test": "tests/unit/test_host_target_agent_loop.py::test_claim_ready_projection_cannot_ignore_a_post_only_xss_lane"
+  },
+  "coverage_projection_after_fix": {
+    "coverage_debt_before": 28,
+    "coverage_debt_after": 26,
+    "blocking_debt_after": 23,
+    "deferrable_debt_after": 3,
+    "counts": {
+      "proof": 1,
+      "mechanism": 9,
+      "surface_review": 4,
+      "endpoint_visit": 5,
+      "evidence_triage": 7,
+      "mutation": 0,
+      "finding_contract": 0,
+      "inventory_overflow": 0,
+      "target_unreachable": 0
+    },
+    "accepted_csrf_sibling_debt_removed": 2,
+    "test": "tests/unit/test_host_target_agent_loop.py::test_accepted_csrf_reviews_unclassified_fields_on_same_transport"
+  },
+  "runtime_projection_after_fix": {
+    "scorecard_cache_hit": 0.8388,
+    "event_run_cache_hit": 0.8388,
+    "legacy_component_cache_hit": 0.8412,
+    "projection_test": "tests/unit/test_runtime_ratchet_gate.py::test_runtime_ratchet_uses_event_run_cache_projection"
+  },
+  "acceptance_claim": "This closes deterministic contradictions only. It does not raise historical R171 findings, turns, calls, cache, or CSP capability; those remain subject to a future authorized clean run."
+}

@@ -278,11 +278,12 @@ def test_current_ledger_closes_r169_deterministic_blockers_and_keeps_empirical_w
     )
 
     assert ledger_audit["passed"] is True
-    assert ledger_audit["blocking_count"] == 4
-    assert ledger_audit["status_counts"]["open_implementation"] == 4
-    assert ledger_audit["status_counts"]["empirical_pending"] >= 4
+    assert ledger_audit["blocking_count"] == 0
+    assert ledger_audit["status_counts"].get("open_implementation", 0) == 0
+    assert ledger_audit["status_counts"]["empirical_pending"] >= 7
     assert capability["passed"] is False
-    assert report["passed"] is False
+    assert report["passed"] is True
+    assert report["contracts_ready"] is True
     assert report["live_run_authorized"] is False
 
 

@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-25T19:25:00+08:00",
+  "updated_at": "2026-11-25T22:18:52+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171"],
   "release_policy": {
     "blocking_statuses": [
@@ -756,13 +756,19 @@
       "invariant": "A successful exact target action must not be executed again in a later turn unless the model explicitly requests a justified refresh.",
       "root_mechanism": "R171 executed 11 successful duplicate curl_http_probe actions across turns, including repeated xss_s, uploads and CSP reads, consuming proof budget without new evidence.",
       "evidence_runs": ["r171"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": [],
+      "fix_commit": "1ddfa088a",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_mixed_batch_suppresses_only_previously_successful_action",
+        "tests/unit/test_r171_duplicate_counterfactual.py::test_r171_duplicate_successes_are_suppressed_by_the_counterfactual_guard"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "tests/unit/test_r171_duplicate_counterfactual.py"
+      ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "host-agent",
-      "notes": "R171 behavior replay failure signature; frozen in docs/r171-contract-replay.json and docs/r171-behavior-trace.json.gz."
+      "notes": "R171 behavior replay failure signature remains frozen. The exact 11 historical fingerprints now resolve to suppression in the counterfactual test; a live run is still required to certify the resulting efficiency."
     },
     {
       "id": "r171-csp-claim-terminal-deadline",
@@ -771,43 +777,114 @@
       "invariant": "When a mechanism has claim-ready evidence, the runtime must reserve enough turns to submit and Judge the claim before the effective stop boundary.",
       "root_mechanism": "CSP browser execution and cookie-script evidence existed, but the CSP obligation ended not_attempted with proof_budget_exhausted_before_required_lane_evidence at the turn limit.",
       "evidence_runs": ["r171"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": [],
+      "fix_commit": "1ddfa088a",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_claim_ready_evidence_gets_a_bounded_finalization_tail",
+        "tests/unit/test_host_target_agent_loop.py::test_claim_finalization_tail_is_reserved_for_the_stop_boundary",
+        "tests/unit/test_host_target_agent_loop.py::test_claim_ready_projection_cannot_ignore_a_post_only_xss_lane"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r171-postfix-counterfactual.json"
+      ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "host-agent",
-      "notes": "This is the only missing high-value capability in R171 and the direct cause of the capability-floor failure."
+      "notes": "The deterministic contract split is closed: R171 projection now exposes zero claim-ready CSP opportunities and requires the POST include lane. The live csp-bypass capability remains an empirical gate."
     },
     {
       "id": "r171-runtime-projection-and-efficiency",
-      "title": "Scorecard and replay must project cache identically and stay within cost ceilings",
+      "title": "Scorecard and replay must project cache identically",
       "category": "runtime_metrics",
-      "invariant": "One run must have one cache value across scorecard and replay, and prompt/turn/call/contract/duplicate metrics must not regress against the frozen baseline.",
+      "invariant": "One run must have one cache value across scorecard and replay; live cost ratchets are measured separately.",
       "root_mechanism": "R171 scorecard cache was 83.88% while replay reported 84.12%; prompt median, contract failures and duplicate actions also exceeded R170 non-regression ceilings.",
       "evidence_runs": ["r171"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": [],
+      "fix_commit": "1ddfa088a",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_ratchet_gate.py::test_runtime_ratchet_uses_event_run_cache_projection",
+        "tests/unit/test_host_target_worker.py::test_judge_conversation_makes_each_successful_call_an_append_only_extension"
+      ],
+      "replay_evidence": [
+        "scripts/host_contract_replay.py",
+        "scripts/runtime_ratchet_gate.py"
+      ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "acceptance-platform",
-      "notes": "Runtime ratchet correctly failed the run rather than accepting 20 findings with degraded efficiency."
+      "notes": "R171 scorecard cache 0.8388 now matches the event-run projection; the historical run remains failed, and live prompt/turn/call efficiency is tracked by a separate empirical entry."
     },
     {
       "id": "r171-coverage-debt-terminalization",
-      "title": "Mandatory proof work must leave turns for coverage terminalization",
+      "title": "Accepted transactional findings must not recreate sibling coverage debt",
       "category": "coverage_lifecycle",
-      "invariant": "At the effective turn limit there must be no dispositionable review, triage or endpoint debt; proof work must reserve time to terminalize the remaining frontier.",
+      "invariant": "An accepted state-changing verdict must close the same transactional mechanism on sibling fields without suppressing unrelated proof debt.",
       "root_mechanism": "R171 ended budget_exhausted with 25 blocking debt and 3 deferred debt, including 4 unreviewed inputs and 5 unvisited endpoints, after using 168 of 256 tool calls.",
       "evidence_runs": ["r171"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": [],
+      "fix_commit": "1ddfa088a",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_accepted_class_surface_does_not_recreate_mechanism_debt",
+        "tests/unit/test_host_target_agent_loop.py::test_accepted_csrf_reviews_unclassified_fields_on_same_transport"
+      ],
+      "replay_evidence": [
+        "scripts/holdout_gate.py",
+        "docs/r171-postfix-counterfactual.json"
+      ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "host-agent",
-      "notes": "Report Writer completed, but truthful partial report remained draft because coverage debt was unresolved."
+      "notes": "The R171 CSRF sibling mechanism debt is removed without closing unrelated inputs. Live disposition of remaining empirical debt is tracked separately."
+    },
+    {
+      "id": "r171-live-csp-capability",
+      "title": "Live CSP bypass must complete the POST include proof lane",
+      "category": "capability",
+      "invariant": "A CSP finding requires the observed POST include form, payload-bound browser execution, and a terminal Judge verdict.",
+      "root_mechanism": "R171 generated GET browser execution and then repeatedly submitted a claim that the stricter preflight classified as missing the POST include lane.",
+      "evidence_runs": ["r171"],
+      "fix_commit": "1ddfa088a",
+      "fail_first_tests": [],
+      "replay_evidence": [
+        "docs/r171-postfix-counterfactual.json"
+      ],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "host-agent",
+      "notes": "The deterministic readiness contradiction is closed. Only a future authorized run can certify accepted csp-bypass capability."
+    },
+    {
+      "id": "r171-live-runtime-efficiency",
+      "title": "Live prompt, turn, call, cache and contract ratchets",
+      "category": "runtime_metrics",
+      "invariant": "Duplicate suppression and stable context must reduce turns/calls without lowering cache or capability.",
+      "root_mechanism": "R171 historically used 116 turns, 131 Host calls, 82,151 median prompt tokens, 17 contract failures and 11 duplicate successful actions.",
+      "evidence_runs": ["r171"],
+      "fix_commit": "1ddfa088a",
+      "fail_first_tests": [],
+      "replay_evidence": [
+        "docs/r171-contract-replay.json",
+        "docs/r171-runtime-ratchet.json"
+      ],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "acceptance-platform",
+      "notes": "The historical live numbers remain unchanged. The next authorized run must show the counterfactual efficiency gain without capability regression."
+    },
+    {
+      "id": "r171-live-coverage-terminalization",
+      "title": "Live coverage debt must be dispositioned before terminal",
+      "category": "coverage_lifecycle",
+      "invariant": "At the terminal boundary there must be no dispositionable review, triage or endpoint debt left unclassified.",
+      "root_mechanism": "R171 ended with 23 blocking debts after the claim loop consumed the settlement allowance.",
+      "evidence_runs": ["r171"],
+      "fix_commit": "1ddfa088a",
+      "fail_first_tests": [],
+      "replay_evidence": [
+        "docs/r171-postfix-counterfactual.json"
+      ],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "host-agent",
+      "notes": "The claim/transport deadlock and CSRF sibling projection are closed offline; the next run must demonstrate disposition and terminalization under real target evidence."
     }
   ]
 }
