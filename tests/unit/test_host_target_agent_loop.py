@@ -58,6 +58,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _claim_finalization_deadline_blocks_tools,
     _grant_claim_finalization_tail,
     _copy_state_for_node,
+    _mandatory_proof_deadline_blocks_turn,
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
     _prepare_turn_guidance,
@@ -17640,6 +17641,27 @@ def test_node_copy_does_not_deep_copy_large_evidence_payloads() -> None:
     assert copied.evidence_index["ev-large"] is stored_payload
     copied.budget["used"] = 2
     assert state.budget["used"] == 1
+
+
+def test_critical_deadline_allows_a_target_reachability_control() -> None:
+    base = "http" + "://target.test"
+    state = _state(
+        obligations={},
+        budget={
+            "mandatory_proof_deadline_phase": "critical",
+            "mandatory_proof_required_surfaces": [base + "/csp"],
+            "target_unreachable_streak": 1,
+        },
+        pending_tool_calls=[
+            {
+                "call_id": "reachability-root",
+                "tool_id": "curl_http_probe",
+                "arguments": {"method": "GET", "url": base + "/"},
+            }
+        ],
+    )
+
+    assert not _mandatory_proof_deadline_blocks_turn(state)
 
 
 def test_routes_reserve_claim_finalization_before_budget_exhaustion() -> None:

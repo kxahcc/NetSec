@@ -14144,6 +14144,35 @@ def _mandatory_proof_deadline_blocks_turn(
     } - {""}
     if not required:
         return False
+    reachability_streak = _non_negative_int(
+        state.budget.get("target_unreachable_streak")
+    )
+    pending_calls = [
+        dict(call)
+        for call in state.pending_tool_calls
+        if isinstance(call, Mapping)
+    ]
+    if reachability_streak and pending_calls:
+        target_origin = _origin_key(state.target)
+        # A target availability control is not unrelated proof exploration. If
+        # the previous batch ended in transport failures, the model must be able
+        # to test the exact target origin once before declaring the target
+        # unreachable. Blocking that control made the critical deadline loop on
+        # the same request until LangGraph hit its recursion limit.
+        if target_origin and all(
+            str(call.get("tool_id") or call.get("name") or "") == "curl_http_probe"
+            and str(
+                (call.get("arguments") or call.get("parameters") or call.get("input") or {}).get("method")
+                or "GET"
+            ).strip().upper()
+            == "GET"
+            and _origin_key(
+                (call.get("arguments") or call.get("parameters") or call.get("input") or {}).get("url")
+            )
+            == target_origin
+            for call in pending_calls
+        ):
+            return False
     current = set(
         _surface_focus_from_turn({"tool_calls": state.pending_tool_calls})
     )
