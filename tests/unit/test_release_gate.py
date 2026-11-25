@@ -176,7 +176,7 @@ def _regression() -> dict:
         "dirty": False,
         "passed": True,
         "suites": {
-            "unit": suite("tests/unit", 4602),
+            "unit": suite("tests/unit", 4611),
             "guard": suite("tests/guard", 170),
         },
         "deterministic": {

@@ -3,7 +3,7 @@
   "updated_at": "2026-11-25T11:40:00+08:00",
   "source_run": "e3ebc6294",
   "policy": {
-    "unit_min_passed": 4602,
+    "unit_min_passed": 4611,
     "guard_min_passed": 170,
     "replay_min_scenarios": 23
   }

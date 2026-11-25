@@ -144,7 +144,7 @@ live run 失败后不得立即补跑。必须先冻结 trace、形成 fail-first
   turn、model-call、contract、duplicate action 和 finding-cost target 均被保留；
 - runtime-ratchet 单元证据覆盖零 findings、空基线、投影 disagreement 和成本退化；
 - holdout dry run 在 dirty worktree 上测试为 `76 passed`，但报告仍正确判为 FAIL；
-- 完整 unit 为 `4602 passed, 4 skipped`，guard 为 `170 passed`；
+- 完整 unit 为 `4611 passed, 4 skipped`，guard 为 `170 passed`；
 - deterministic contract replay 为 `23/23 passed`；
 - frontend typecheck、contract checks 和 production build 通过。
 

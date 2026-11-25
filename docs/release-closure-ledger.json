@@ -728,6 +728,26 @@
       "status": "closed_by_replay",
       "owner": "agent-platform",
       "notes": "YAML/JSON are parsed so comments do not create false positives; active values and frontend source literals are checked."
+    },
+    {
+      "id": "release-regression-runner-stability",
+      "title": "Regression evidence must not flake on transient local discovery or console encoding",
+      "category": "acceptance_runtime",
+      "invariant": "The full regression gate must either produce a stable, readable evidence report or fail explicitly; transient local endpoint startup and non-UTF8 consoles cannot make an otherwise valid gate nondeterministic.",
+      "root_mechanism": "A local model discovery test raced its own HTTP server (1/20 isolated failures), and a completed regression report then crashed while printing an npm Unicode checkmark to a GBK console.",
+      "evidence_runs": ["r170"],
+      "fix_commit": "8ad1cf889",
+      "fail_first_tests": [
+        "tests/unit/test_phase_h_model_perf.py::test_g68_local_model_discovery_retries_transient_connection"
+      ],
+      "replay_evidence": [
+        "tests/unit/test_phase_h_model_perf.py",
+        "scripts/release_regression_gate.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "Discovery retries only transient connection failures with a bounded delay; the regression gate reconfigures stdout/stderr to UTF-8 before rendering JSON."
     }
   ]
 }

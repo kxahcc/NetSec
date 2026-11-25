@@ -2665,6 +2665,11 @@ deterministic replay 报告自身也携带 commit/dirty identity，不能复用�
 benchmark literal guard 同时扩展到 YAML/JSON 活跃数据和 `apps/web/src` 前端源码；YAML 先解析
 再检查值，因此注释中的历史 URL 不误报，活跃 route、benchmark 名和默认凭据会失败。
 
-审计后 full unit `4610 passed, 4 skipped`；guard `170 passed`；targeted admission tests
+第二轮 gate 还暴露了两个运行稳定性问题并已关闭：local model discovery 对刚启动端点的连接
+存在竞态（20 次隔离运行中可复现 1 次），现只对 transient connection failure 做 3 次有界
+重试并增加 fail-first 测试；gate 报告写完后在 GBK 控制台打印 npm `✓` 崩溃，现统一将
+stdout/stderr 重配置为 UTF-8。
+
+审计后 full unit `4611 passed, 4 skipped`；guard `170 passed`；targeted admission tests
 `33 passed`；Ruff、compileall、diff-check 和 PowerShell syntax 通过。当前 ledger 为 40 项，
 其中 closed_by_replay 36、empirical_pending 4、blocking 0。

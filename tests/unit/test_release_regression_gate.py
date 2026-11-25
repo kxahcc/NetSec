@@ -147,6 +147,6 @@ def test_regression_baseline_cannot_drop_below_frozen_floors() -> None:
     )
     policy = baseline["policy"]
 
-    assert policy["unit_min_passed"] >= 4602
+    assert policy["unit_min_passed"] >= 4611
     assert policy["guard_min_passed"] >= 170
     assert policy["replay_min_scenarios"] >= 23

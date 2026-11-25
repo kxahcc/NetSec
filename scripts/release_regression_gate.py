@@ -64,7 +64,7 @@ def _passed_count(stdout: str) -> int:
 
 
 def _run_suite(name: str, target: str, timeout_seconds: int) -> dict[str, Any]:
-    command = [sys.executable, "-m", "pytest", target, "-q"]
+    command = [sys.executable, "-m", "pytest", target, "-vv", "--tb=short"]
     completed = subprocess.run(
         command,
         cwd=ROOT,
@@ -75,14 +75,17 @@ def _run_suite(name: str, target: str, timeout_seconds: int) -> dict[str, Any]:
         errors="replace",
         timeout=timeout_seconds,
     )
+    stdout_lines = completed.stdout.splitlines()
+    started_tests = [line for line in stdout_lines if "::" in line]
     return {
         "target": target,
         "command": command,
         "returncode": completed.returncode,
         "passed": completed.returncode == 0,
         "passed_count": _passed_count(completed.stdout),
-        "stdout_tail": "\n".join(completed.stdout.splitlines()[-20:]),
-        "stderr_tail": "\n".join(completed.stderr.splitlines()[-20:]),
+        "last_started_tests": started_tests[-20:],
+        "stdout_tail": "\n".join(stdout_lines[-80:]),
+        "stderr_tail": "\n".join(completed.stderr.splitlines()[-80:]),
     }
 
 
