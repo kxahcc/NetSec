@@ -20,12 +20,16 @@
 
 - [x] `scripts/runtime_ratchet_gate.py` 将 cache、turn、call、contract failure 和 RSS 纳入
   非退化 ratchet。
+- [x] `scripts/release_regression_gate.py` 将全量 unit、guard、deterministic replay、
+  frontend typecheck/build 绑定到同一 clean commit，并由 live admission 强制校验。
 - [x] `scripts/holdout_gate.py` 统一执行 non-DVWA holdout、ProofPlan、state-change、
   upload observation、body-text 和 benchmark 泄漏守卫。
 - [x] `release_gate.py` 在 live admission 和 post-run 模式要求同 commit、干净工作树的
   holdout 报告。
 - [x] DVWA capability floor 明确要求 CSRF、CSP bypass 和 upload-directory listing。
 - [x] 产品 Python 可执行字符串禁止出现 DVWA 路径、默认凭据和 benchmark 特判。
+- [x] 活跃 YAML/JSON 配置值和 `apps/web/src` 前端源码同样禁止 benchmark 路径与凭据，
+  YAML 注释不误报。
 - [x] 完整说明见 `docs/NetSec Agent V2质量回归与反过拟合门.md`。
 
 - [x] Host turn、obligation、hypothesis、domain ledger、report 使用同一 canonical reducer。

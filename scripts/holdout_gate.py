@@ -20,6 +20,7 @@ TESTS = (
     "tests/unit/test_capability_conversion_matrix.py",
     "tests/unit/test_benchmark_generic_guard.py",
     "tests/unit/test_runtime_ratchet_gate.py",
+    "tests/unit/test_release_regression_gate.py",
     "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_uses_readback_when_change_body_is_generic",
     "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_rejects_status_only_without_effect_oracle",
     "tests/unit/test_phase_g_tool_depth.py::test_upload_workflow_probes_parent_directory_before_cleanup",

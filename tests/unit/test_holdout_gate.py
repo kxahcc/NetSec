@@ -17,6 +17,7 @@ def test_holdout_gate_covers_generic_effect_and_anti_overfit_guards() -> None:
     assert "tests/unit/test_non_dvwa_holdout.py" in tests
     assert "tests/unit/test_proof_plan.py" in tests
     assert "tests/unit/test_runtime_ratchet_gate.py" in tests
+    assert "tests/unit/test_release_regression_gate.py" in tests
     assert any("state_change_workflow_uses_readback" in path for path in tests)
     assert any("upload_workflow_probes_parent_directory" in path for path in tests)
     assert any("allows_same_turn_unknown_hypothesis" in path for path in tests)

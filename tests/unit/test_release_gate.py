@@ -70,10 +70,40 @@ def test_live_admission_depends_on_the_holdout_gate() -> None:
         root=ROOT,
         provenance=provenance,
         holdout=None,
+        regression=_regression(),
+        regression_baseline=_regression_baseline(),
         admit_live_run=True,
     )
 
     assert report["checks"]["holdout_gate"] is False
+    assert report["live_run_authorized"] is False
+
+
+def test_live_admission_depends_on_full_regression_and_replay_evidence() -> None:
+    ledger = _load("docs/release-closure-ledger.json")
+    baseline = _load("docs/release-capability-baseline.json")
+    commit = _git_head(ROOT)
+    provenance = {
+        "commit": commit,
+        "dirty": False,
+        "package_name": "candidate.zip",
+        "package_sha256": "a" * 64,
+    }
+    report = evaluate_release_gate(
+        ledger=ledger,
+        baseline=baseline,
+        candidate=None,
+        maturity=None,
+        runtime_ownership={"passed": True},
+        root=ROOT,
+        provenance=provenance,
+        holdout=_holdout(),
+        regression=None,
+        regression_baseline=_regression_baseline(),
+        admit_live_run=True,
+    )
+
+    assert report["checks"]["full_regression_gate"] is False
     assert report["live_run_authorized"] is False
 
 
@@ -118,6 +148,54 @@ def _holdout() -> dict:
     }
 
 
+def _regression_baseline() -> dict:
+    return {
+        "schema_version": "netsec.release_regression_baseline/1",
+        "policy": {
+            "unit_min_passed": 4602,
+            "guard_min_passed": 170,
+            "replay_min_scenarios": 23,
+        },
+    }
+
+
+def _regression() -> dict:
+    commit = _git_head(ROOT)
+
+    def suite(target: str, count: int) -> dict:
+        return {
+            "target": target,
+            "returncode": 0,
+            "passed": True,
+            "passed_count": count,
+        }
+
+    return {
+        "schema_version": "netsec.release_regression_gate/1",
+        "commit": commit,
+        "dirty": False,
+        "passed": True,
+        "suites": {
+            "unit": suite("tests/unit", 4602),
+            "guard": suite("tests/guard", 170),
+        },
+        "deterministic": {
+            "returncode": 0,
+            "report": {
+                "schema_version": "netsec.deterministic_contract_replay/1",
+                "commit": commit,
+                "dirty": False,
+                "passed": True,
+                "scenario_count": 23,
+            },
+        },
+        "frontend": {
+            "typecheck": {"returncode": 0, "passed": True},
+            "build": {"returncode": 0, "passed": True},
+        },
+    }
+
+
 def _ledger(*entries: dict) -> dict:
     return {
         "schema_version": LEDGER_SCHEMA,
@@ -132,7 +210,7 @@ def _ledger(*entries: dict) -> dict:
             "closed_statuses": ["closed_by_replay"],
             "live_run_requires_no_blocking_entries": True,
             "live_run_requires_capability_floor": False,
-            "live_run_requires_replay_invariants": False,
+            "live_run_requires_replay_invariants": True,
             "live_run_requires_behavior_strict": False,
             "live_run_requires_passing_scorecard": False,
             "live_run_requires_exact_build_provenance": True,
@@ -140,6 +218,10 @@ def _ledger(*entries: dict) -> dict:
             "post_run_requires_replay_invariants": True,
             "post_run_requires_behavior_strict": True,
             "post_run_requires_passing_scorecard": True,
+            "live_run_requires_full_regression": True,
+            "live_run_requires_anti_overfit_gate": True,
+            "post_run_requires_full_regression": True,
+            "post_run_requires_anti_overfit_gate": True,
         },
         "entries": list(entries),
     }
@@ -286,6 +368,8 @@ def test_release_gate_passes_contract_audit_but_not_live_without_provenance() ->
         maturity={"passed": True},
         root=ROOT,
         holdout=_holdout(),
+        regression=_regression(),
+        regression_baseline=_regression_baseline(),
         admit_live_run=True,
     )
 
@@ -317,6 +401,8 @@ def test_post_run_acceptance_requires_closed_floor_and_clean_build() -> None:
         root=ROOT,
         provenance=provenance,
         holdout=_holdout(),
+        regression=_regression(),
+        regression_baseline=_regression_baseline(),
         admit_live_run=True,
         accept_release=True,
     )
@@ -351,6 +437,8 @@ def test_clean_pre_run_does_not_require_post_run_capability_results() -> None:
         root=ROOT,
         provenance=provenance,
         holdout=_holdout(),
+        regression=_regression(),
+        regression_baseline=_regression_baseline(),
         admit_live_run=True,
     )
 
@@ -404,6 +492,9 @@ def test_acceptance_runner_routes_live_admission_through_release_gate() -> None:
     assert "--baseline" in script
     assert "holdout_gate.py" in script
     assert "--holdout-report" in script
+    assert "release_regression_gate.py" in script
+    assert "--regression-report" in script
+    assert script.index("release_regression_gate.py") < script.index("scripts/release_gate.py")
 
 
 def test_release_policy_cannot_be_weakened_to_waive_fixed_work(tmp_path: Path) -> None:

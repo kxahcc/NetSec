@@ -25,6 +25,7 @@ from typing import Any
 
 from capability_maturity_gate import evaluate_maturity_gate
 from holdout_gate import TESTS as REQUIRED_HOLDOUT_TESTS
+from release_regression_gate import evaluate_regression_gate_report
 from runtime_ownership_audit import (
     DEFAULT_MANIFEST as DEFAULT_RUNTIME_OWNERSHIP_MANIFEST,
     evaluate_runtime_ownership,
@@ -36,7 +37,10 @@ LEDGER_SCHEMA = "netsec.release_closure_ledger/1"
 BASELINE_SCHEMA = "netsec.release_capability_baseline/1"
 DEFAULT_RUNTIME_BASELINE = Path("docs/release-runtime-baseline.json")
 DEFAULT_HOLDOUT_REPORT = Path("artifacts/release-holdout-gate.json")
+DEFAULT_REGRESSION_REPORT = Path("artifacts/release-regression-gate.json")
+DEFAULT_REGRESSION_BASELINE = Path("docs/release-regression-baseline.json")
 HOLDOUT_SCHEMA = "netsec.holdout_gate/1"
+REGRESSION_SCHEMA = "netsec.release_regression_gate/1"
 ALLOWED_STATUSES = frozenset(
     {
         "open_design",
@@ -144,7 +148,7 @@ def evaluate_closure_ledger(
     expected_policy = {
         "live_run_requires_no_blocking_entries": True,
         "live_run_requires_capability_floor": False,
-        "live_run_requires_replay_invariants": False,
+        "live_run_requires_replay_invariants": True,
         "live_run_requires_behavior_strict": False,
         "live_run_requires_passing_scorecard": False,
         "live_run_requires_exact_build_provenance": True,
@@ -152,6 +156,10 @@ def evaluate_closure_ledger(
         "post_run_requires_replay_invariants": True,
         "post_run_requires_behavior_strict": True,
         "post_run_requires_passing_scorecard": True,
+        "live_run_requires_full_regression": True,
+        "live_run_requires_anti_overfit_gate": True,
+        "post_run_requires_full_regression": True,
+        "post_run_requires_anti_overfit_gate": True,
     }
     for policy_field, expected in expected_policy.items():
         if policy.get(policy_field) is not expected:
@@ -449,6 +457,8 @@ def evaluate_release_gate(
     root: Path = Path("."),
     provenance: Mapping[str, Any] | None = None,
     holdout: Mapping[str, Any] | None = None,
+    regression: Mapping[str, Any] | None = None,
+    regression_baseline: Mapping[str, Any] | None = None,
     admit_live_run: bool = False,
     accept_release: bool = False,
 ) -> dict[str, Any]:
@@ -476,6 +486,15 @@ def evaluate_release_gate(
         if admit_live_run or accept_release
         else {"passed": True, "failures": [], "not_required": True}
     )
+    regression_audit = (
+        evaluate_regression_gate_report(
+            regression,
+            baseline=regression_baseline or {},
+            expected_commit=_git_head(root),
+        )
+        if admit_live_run or accept_release
+        else {"passed": True, "failures": [], "not_required": True}
+    )
     checks = {
         "closure_ledger_valid": bool(ledger_audit.get("passed")),
         "no_blocking_closure_entries": int(ledger_audit.get("blocking_count") or 0)
@@ -483,6 +502,7 @@ def evaluate_release_gate(
         "runtime_ownership": bool(runtime_ownership.get("passed")),
         "exact_build_provenance": bool(provenance_audit.get("passed")),
         "holdout_gate": bool(holdout_audit.get("passed")),
+        "full_regression_gate": bool(regression_audit.get("passed")),
     }
     if mode == "post_run":
         checks["capability_floor"] = bool(capability_floor.get("passed"))
@@ -506,6 +526,7 @@ def evaluate_release_gate(
         "maturity_gate": dict(maturity or {}),
         "provenance": provenance_audit,
         "holdout": holdout_audit,
+        "regression": regression_audit,
     }
 
 
@@ -519,6 +540,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--provenance", type=Path)
     parser.add_argument("--runtime-baseline", type=Path, default=DEFAULT_RUNTIME_BASELINE)
     parser.add_argument("--holdout-report", type=Path, default=DEFAULT_HOLDOUT_REPORT)
+    parser.add_argument("--regression-report", type=Path, default=DEFAULT_REGRESSION_REPORT)
+    parser.add_argument(
+        "--regression-baseline",
+        type=Path,
+        default=DEFAULT_REGRESSION_BASELINE,
+    )
     parser.add_argument(
         "--runtime-ownership",
         type=Path,
@@ -570,6 +597,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.holdout_report and args.holdout_report.exists()
         else None
     )
+    regression = (
+        _load(args.regression_report)
+        if args.regression_report and args.regression_report.exists()
+        else None
+    )
+    regression_baseline = (
+        _load(args.regression_baseline)
+        if args.regression_baseline and args.regression_baseline.exists()
+        else None
+    )
     report = evaluate_release_gate(
         ledger=ledger,
         baseline=baseline,
@@ -579,6 +616,8 @@ def main(argv: list[str] | None = None) -> int:
         root=Path.cwd(),
         provenance=provenance,
         holdout=holdout,
+        regression=regression,
+        regression_baseline=regression_baseline,
         admit_live_run=args.admit_live_run,
         accept_release=args.mode == "post-run",
     )

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -19,6 +20,38 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "scripts"))
+
+
+def _git_value(*args: str) -> str:
+    try:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return completed.stdout.strip() if completed.returncode == 0 else ""
+
+
+def _source_identity() -> tuple[str, bool]:
+    commit = _git_value("rev-parse", "HEAD")
+    if commit:
+        return commit, bool(_git_value("status", "--porcelain"))
+    manifest_path = ROOT / "NETSEC_PACKAGE_MANIFEST.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, TypeError):
+        return "", True
+    source = manifest.get("source") if isinstance(manifest, dict) else {}
+    source = source if isinstance(source, dict) else {}
+    return str(source.get("commit") or "").strip(), bool(
+        source.get("working_tree_dirty", True)
+    )
 
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
@@ -930,6 +963,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     report = replay()
     report["source_run"] = args.source_run
+    commit, dirty = _source_identity()
+    report["commit"] = commit
+    report["dirty"] = dirty
+    report["passed"] = bool(report["passed"] and commit and not dirty)
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

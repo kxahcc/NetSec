@@ -9,6 +9,8 @@ param(
     [string]$CandidateProvenance = "",
     [string]$RuntimeBaseline = "docs/release-runtime-baseline.json",
     [string]$HoldoutReport = "artifacts/release-holdout-gate.json",
+    [string]$RegressionReport = "artifacts/release-regression-gate.json",
+    [string]$RegressionBaseline = "docs/release-regression-baseline.json",
     [ValidateSet("pre-run", "post-run")]
     [string]$ReleaseMode = "pre-run",
     [switch]$AdmitLiveRun
@@ -36,6 +38,7 @@ python -m pytest `
   tests/unit/test_host_contract_replay.py `
   tests/unit/test_runtime_ratchet_gate.py `
   tests/unit/test_holdout_gate.py `
+  tests/unit/test_release_regression_gate.py `
   -q
 Assert-LastExitCode "backend acceptance tests"
 
@@ -84,6 +87,10 @@ if ($ClosureLedger -or $CapabilityBaseline -or $AdmitLiveRun) {
   }
   Write-Host "== fail-closed release admission gate =="
   if ($ReleaseMode -eq "post-run" -or $AdmitLiveRun) {
+    python scripts/release_regression_gate.py `
+      --baseline $RegressionBaseline `
+      --output $RegressionReport
+    Assert-LastExitCode "full unit, guard and deterministic replay gate"
     python scripts/holdout_gate.py --output $HoldoutReport
     Assert-LastExitCode "holdout and anti-overfit gate"
   }
@@ -112,17 +119,15 @@ if ($ClosureLedger -or $CapabilityBaseline -or $AdmitLiveRun) {
   if ($HoldoutReport) {
     $releaseArgs += @("--holdout-report", $HoldoutReport)
   }
+  if ($RegressionReport) {
+    $releaseArgs += @("--regression-report", $RegressionReport)
+  }
+  if ($RegressionBaseline) {
+    $releaseArgs += @("--regression-baseline", $RegressionBaseline)
+  }
   if ($AdmitLiveRun) {
     $releaseArgs += "--admit-live-run"
   }
   python @releaseArgs
   Assert-LastExitCode "release admission gate"
 }
-
-Write-Host "== frontend typecheck/build =="
-Push-Location apps/web
-npm run typecheck
-Assert-LastExitCode "frontend typecheck"
-npm run build
-Assert-LastExitCode "frontend build"
-Pop-Location

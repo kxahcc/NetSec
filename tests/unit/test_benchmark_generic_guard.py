@@ -10,7 +10,10 @@ any of that leaks back in.
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -54,6 +57,7 @@ FIXTURE_SPECIFIC_TOKENS = (
     "synthetic_eval_oracles",
     "Scoreboard",
 )
+BENCHMARK_LITERAL_TOKENS = ("dvwa", "/vulnerabilities/", "/hackable/", "admin/password")
 
 
 def _iter_text_files() -> list[Path]:
@@ -118,8 +122,6 @@ def test_synthetic_oracle_fixtures_live_outside_the_production_packages() -> Non
 
 
 def test_benchmark_profile_file_is_data_only_and_optional() -> None:
-    import yaml
-
     profile_path = ROOT / "configs" / "benchmark-profiles.yaml"
     assert profile_path.is_file(), "the optional operator profile seed must exist"
     data = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
@@ -129,42 +131,122 @@ def test_benchmark_profile_file_is_data_only_and_optional() -> None:
     assert not data.get("profiles")
 
 
+def _python_literal_offenders(root: Path) -> list[str]:
+    offenders: list[str] = []
+    for path in root.rglob("*.py"):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            continue
+        docstrings: set[int] = set()
+        for node in ast.walk(tree):
+            body = getattr(node, "body", None)
+            if not isinstance(body, list) or not body:
+                continue
+            first = body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                docstrings.add(id(first.value))
+        for node in ast.walk(tree):
+            if (
+                not isinstance(node, ast.Constant)
+                or not isinstance(node.value, str)
+                or id(node) in docstrings
+            ):
+                continue
+            lowered = node.value.lower()
+            for token in BENCHMARK_LITERAL_TOKENS:
+                if token in lowered:
+                    offenders.append(
+                        f"{path.relative_to(root)}:{getattr(node, 'lineno', '?')}: {token}"
+                    )
+    return offenders
+
+
+def _string_values(value: object):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield from _string_values(key)
+            yield from _string_values(child)
+    elif isinstance(value, (list, tuple, set)):
+        for child in value:
+            yield from _string_values(child)
+
+
+def _structured_data_offenders(root: Path) -> list[str]:
+    offenders: list[str] = []
+    if not root.is_dir():
+        return offenders
+    for path in root.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in {".yaml", ".yml", ".json"}:
+            continue
+        text = _read(path)
+        try:
+            value = json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
+        except (ValueError, yaml.YAMLError):
+            offenders.append(f"{path.relative_to(root)}: unparseable structured data")
+            continue
+        for item in _string_values(value):
+            lowered = item.lower()
+            for token in BENCHMARK_LITERAL_TOKENS:
+                if token in lowered:
+                    offenders.append(f"{path.relative_to(root)}: {token}")
+    return offenders
+
+
+def _frontend_source_offenders(root: Path) -> list[str]:
+    offenders: list[str] = []
+    if not root.is_dir():
+        return offenders
+    for path in root.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in {".js", ".jsx", ".ts", ".tsx"}:
+            continue
+        lowered = _read(path).lower()
+        for token in BENCHMARK_LITERAL_TOKENS:
+            if token in lowered:
+                offenders.append(f"{path.relative_to(root)}: {token}")
+    return offenders
+
+
 def test_product_python_has_no_dvwa_specific_reachable_literals() -> None:
     """Comments/docstrings may record measurements; executable strings may not know DVWA."""
 
-    tokens = ("dvwa", "/vulnerabilities/", "/hackable/", "admin/password")
     offenders: list[str] = []
     for root in (ROOT / "services", ROOT / "packages", ROOT / "agent"):
-        for path in root.rglob("*.py"):
-            try:
-                tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-            except SyntaxError:
-                continue
-            docstrings: set[int] = set()
-            for node in ast.walk(tree):
-                body = getattr(node, "body", None)
-                if not isinstance(body, list) or not body:
-                    continue
-                first = body[0]
-                if (
-                    isinstance(first, ast.Expr)
-                    and isinstance(first.value, ast.Constant)
-                    and isinstance(first.value.value, str)
-                ):
-                    docstrings.add(id(first.value))
-            for node in ast.walk(tree):
-                if (
-                    not isinstance(node, ast.Constant)
-                    or not isinstance(node.value, str)
-                    or id(node) in docstrings
-                ):
-                    continue
-                lowered = node.value.lower()
-                for token in tokens:
-                    if token in lowered:
-                        offenders.append(
-                            f"{path.relative_to(ROOT)}:{getattr(node, 'lineno', '?')}: {token}"
-                        )
+        offenders.extend(_python_literal_offenders(root))
     assert offenders == [], (
         "benchmark-specific literals are reachable from product code: " + ", ".join(offenders)
     )
+
+
+def test_config_data_and_frontend_source_have_no_benchmark_specific_literals() -> None:
+    offenders = _structured_data_offenders(ROOT / "configs")
+    offenders.extend(_frontend_source_offenders(ROOT / "apps" / "web" / "src"))
+
+    assert offenders == [], (
+        "benchmark-specific literals entered active config or frontend source: "
+        + ", ".join(offenders)
+    )
+
+
+def test_benchmark_literal_guard_rejects_config_and_frontend_fixtures(tmp_path: Path) -> None:
+    config = tmp_path / "configs"
+    frontend = tmp_path / "web"
+    config.mkdir()
+    frontend.mkdir()
+    (config / "bad.yaml").write_text(
+        "route: /vulnerabilities/example\n# harmless comment only\n",
+        encoding="utf-8",
+    )
+    (frontend / "bad.ts").write_text(
+        "export const defaultCredential = 'admin/password';\n",
+        encoding="utf-8",
+    )
+
+    assert _structured_data_offenders(config)
+    assert _frontend_source_offenders(frontend)

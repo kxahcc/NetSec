@@ -13,14 +13,18 @@
     "closed_statuses": ["closed_by_replay"],
     "live_run_requires_no_blocking_entries": true,
     "live_run_requires_capability_floor": false,
-    "live_run_requires_replay_invariants": false,
+    "live_run_requires_replay_invariants": true,
     "live_run_requires_behavior_strict": false,
     "live_run_requires_passing_scorecard": false,
     "live_run_requires_exact_build_provenance": true,
     "post_run_requires_capability_floor": true,
     "post_run_requires_replay_invariants": true,
     "post_run_requires_behavior_strict": true,
-    "post_run_requires_passing_scorecard": true
+    "post_run_requires_passing_scorecard": true,
+    "live_run_requires_full_regression": true,
+    "live_run_requires_anti_overfit_gate": true,
+    "post_run_requires_full_regression": true,
+    "post_run_requires_anti_overfit_gate": true
   },
   "entries": [
     {

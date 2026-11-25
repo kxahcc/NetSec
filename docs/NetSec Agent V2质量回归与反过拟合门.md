@@ -9,7 +9,8 @@ finding、benchmark 特判或运行成本膨胀来“让测试看起来通过”
 
 必需检查：
 
-- 全量 unit 与 guard；
+- `scripts/release_regression_gate.py` 执行全量 unit、guard、deterministic replay、
+  frontend typecheck 与 production build，并生成绑定 commit 的报告；
 - canonical reducer、terminal、lease、report、coverage 不变量；
 - 同一 terminal fact 最多一个 Report Writer completion；
 - 工具失败、重复动作、context compaction 和恢复路径；
@@ -29,6 +30,11 @@ finding、benchmark 特判或运行成本膨胀来“让测试看起来通过”
 
 改动 Host loop、coverage、evidence、context 或 report 后，必须先用 frozen trace 做
 离线 replay。replay 不调用模型，也不访问目标。
+
+live admission 和 post-run acceptance 都强制要求
+`artifacts/release-regression-gate.json`。报告必须来自干净、相同的 commit；unit、guard
+通过数不得低于冻结 floor，replay scenario 数不得低于冻结 floor，frontend typecheck 或
+build 任一失败都会阻断。
 
 ## Gate C：能力不退化
 
@@ -110,11 +116,16 @@ release admission 不只看 `passed=true`，还要求报告中的测试清单与
 注释和 docstring 可以记录历史测量，但不能形成运行时行为。benchmark/oracle 数据只能存在
 测试、脚本或 docs 中，不能进入 Agent prompt。
 
+同一检查还覆盖 `configs/` 中被 YAML/JSON 解析后的活跃字符串，以及
+`apps/web/src` 的前端源码。YAML 注释不会误报，但活跃 route、凭据或 benchmark 名会失败。
+
 ## 标准执行顺序
 
 ```text
 unit + guard
 → deterministic/golden replay
+→ frontend typecheck/build
+→ release-regression-gate report（同 commit、clean）
 → capability release floor
 → runtime ratchet
 → holdout/anti-overfit gate
@@ -136,3 +147,6 @@ live run 失败后不得立即补跑。必须先冻结 trace、形成 fail-first
 - 完整 unit 为 `4602 passed, 4 skipped`，guard 为 `170 passed`；
 - deterministic contract replay 为 `23/23 passed`；
 - frontend typecheck、contract checks 和 production build 通过。
+
+这些结果不只是人工记录：它们必须收进同一份
+`netsec.release_regression_gate/1` 报告，并由 `release_gate.py` 校验后才会授权 live run。
