@@ -161,6 +161,8 @@ _MAX_LOADED_SKILL_GUIDANCE_CHARS = 1_800
 _MAX_SOURCE_USAGE_ROWS = 64
 _MAX_CONTEXT_METRICS = 192
 _MAX_MODEL_CONTRACT_REPAIRS = 3
+_CLAIM_FINALIZATION_RESERVE_TURNS = 2
+_CLAIM_FINALIZATION_TAIL_TURNS = 4
 _MAX_CONTRACT_RECOVERY_CYCLES = 2
 _MAX_REPAIR_CYCLES_WITHOUT_LEDGER_PROGRESS = 3
 _COVERAGE_CONTRACT_REPAIR_MARKERS = (
@@ -193,6 +195,11 @@ MODEL_VISIBLE_BUDGET_KEYS = (
     "claim_repair_tool_turns_remaining",
     "claim_repair_tool_calls_remaining",
     "claim_repair_deferred_obligation_ids",
+    "claim_finalization_active",
+    "claim_finalization_tail_used",
+    "claim_finalization_tail_end_turn",
+    "claim_finalization_required_obligation_ids",
+    "claim_finalization_required_opportunity_ids",
     "claim_submission_cooldown_until_turn",
     "claim_lane_cooldown_until_turn",
     "claim_lane_deferred_reason",
@@ -2347,6 +2354,9 @@ class HostTargetLoopRunner:
             update.budget.pop("claim_repair_obligation_ids", None)
             update.budget["claim_repair_tool_turns_remaining"] = 0
             update.budget["claim_repair_tool_calls_remaining"] = 0
+            remaining_obligations, remaining_opportunities = claim_ready_ids(update)
+            if not remaining_obligations and not remaining_opportunities:
+                update.budget["claim_finalization_active"] = False
         update.claim_submissions = []
         update.loop_condition = ""
         # Verification is a checkpoint, not the end of proof.  A first accepted
@@ -2589,6 +2599,8 @@ class HostTargetLoopRunner:
         return update.model_dump(mode="json")
 
     def _route_from_initialize(self, state: HostTargetLoopState) -> str:
+        if _grant_claim_finalization_tail(state):
+            return AGENT_TURN
         if self._budget_stop_reason(state):
             return "budget_exhausted"
         if state.turn_index >= self._effective_turn_limit(state) and not state.loop_condition:
@@ -2608,6 +2620,17 @@ class HostTargetLoopRunner:
             return "budget_exhausted"
         if state.loop_condition == FINISH:
             return FINISH
+        if (
+            state.loop_condition == "execute_tools"
+            and _claim_finalization_deadline_blocks_tools(
+                state,
+                effective_turn_limit=self._effective_turn_limit(state),
+            )
+        ):
+            _record_claim_finalization_rejection(state)
+            state.pending_tool_calls = []
+            state.loop_condition = ""
+            return AGENT_TURN
         if self._budget_stop_reason(state):
             return "budget_exhausted"
         handoff_reason = self._budget_handoff_reason(state)
@@ -2648,6 +2671,8 @@ class HostTargetLoopRunner:
             return "budget_exhausted"
         if state.loop_condition == FINISH:
             return FINISH
+        if _grant_claim_finalization_tail(state):
+            return AGENT_TURN
         handoff_reason = self._budget_handoff_reason(state)
         if handoff_reason and not bool(state.budget.get("settlement_mode")):
             self._enter_settlement_after_proof_budget(
@@ -7519,13 +7544,13 @@ def open_evidence_opportunities(
                         {"kind": kind, "evidence_refs": sorted(references)}
                     )
             row["evidence_atom_groups"] = atom_groups
-        rows.append(
-            enrich_opportunity_with_proof_plan(
-                row,
-                evidence_facts=state.evidence_facts,
-                evidence_index=state.evidence_index,
-            )
+        enriched = enrich_opportunity_with_proof_plan(
+            row,
+            evidence_facts=state.evidence_facts,
+            evidence_index=state.evidence_index,
         )
+        _reconcile_opportunity_claim_readiness(state, enriched)
+        rows.append(enriched)
     for row in rows:
         row["candidate_claim_drafts"] = _candidate_claim_drafts(row)
         if not _string_values(row.get("suggested_claim_classes")):
@@ -7546,6 +7571,138 @@ def open_evidence_opportunities(
                 }
     rows.sort(key=_evidence_opportunity_priority)
     return rows if limit is None else rows[: max(0, limit)]
+
+
+def _reconcile_opportunity_claim_readiness(
+    state: HostTargetLoopState,
+    row: dict[str, Any],
+) -> None:
+    """Keep proof-plan readiness aligned with the exact claim preflight.
+
+    The opportunity projection and the claim submission contract used to make
+    independent decisions. R171's CSP GET browser execution was marked
+    claim-ready, then the claim preflight correctly required the observed POST
+    form lane and rejected it repeatedly at the settlement boundary. Resolve the
+    transport once here, before claim-ready IDs are exposed to the model.
+    """
+
+    plans = [
+        dict(plan)
+        for plan in row.get("proof_plans") or ()
+        if isinstance(plan, Mapping)
+    ]
+    if not plans:
+        return
+    target = _canonical_endpoint(row.get("target"))
+    for plan in plans:
+        claim_class = canonical_class_name(plan.get("claim_class"))
+        method = str(plan.get("method") or row.get("method") or "GET").strip().upper()
+        parameter = str(
+            plan.get("parameter") or row.get("parameter") or ""
+        ).strip()
+        if claim_class == "xss" and target and not parameter:
+            matching_inputs = [
+                input_point
+                for input_point in state.input_points
+                if isinstance(input_point, Mapping)
+                and _canonical_endpoint(input_point.get("endpoint")) == target
+                and str(input_point.get("method") or "GET").strip().upper()
+                in {"POST", "PUT", "PATCH", "DELETE"}
+                and str(input_point.get("name") or "").strip()
+            ]
+            if matching_inputs:
+                selected = min(
+                    matching_inputs,
+                    key=lambda item: (
+                        str(item.get("method") or "GET").strip().upper(),
+                        str(item.get("name") or "").strip().casefold(),
+                    ),
+                )
+                method = str(selected.get("method") or "GET").strip().upper()
+                parameter = str(selected.get("name") or "").strip()
+        if claim_class != "xss":
+            continue
+        plan["claim_transport"] = {
+            "target": target,
+            "method": method,
+            "parameter": parameter,
+        }
+        if not bool(plan.get("claim_ready")):
+            continue
+        ready_refs = set(_string_values(plan.get("claim_ready_evidence_refs")))
+        if not any(
+            isinstance(fact, Mapping)
+            and ready_refs.intersection(_string_values(fact.get("evidence_refs")))
+            for fact in state.evidence_facts
+        ):
+            # The opportunity retains its own ref/kind index after the raw fact
+            # tail is pruned. Do not invent a new failure from missing raw facts.
+            continue
+        gap = _missing_claim_lane_evidence(
+            state,
+            claim_class=claim_class,
+            target=target,
+            evidence_refs=ready_refs,
+            effect_kind=str(plan.get("effect_kind") or ""),
+            contract={
+                **plan,
+                "method": method,
+                "parameter": parameter,
+            },
+        )
+        if not gap:
+            plan["method"] = method
+            plan["parameter"] = parameter
+            continue
+        plan["claim_ready"] = False
+        plan["claim_ready_evidence_refs"] = []
+        plan["missing_evidence"] = list(
+            dict.fromkeys((*_string_values(plan.get("missing_evidence")), gap))
+        )
+        plan["next_action"] = "execute_required_sequence"
+        projection = plan.get("claim_projection")
+        if isinstance(projection, Mapping):
+            projection = dict(projection)
+            projection["can_submit_claim"] = False
+            projection["next_action"] = "execute_required_sequence"
+            projection["missing_evidence"] = list(plan["missing_evidence"])
+            plan["claim_projection"] = projection
+
+    ready_plans = [plan for plan in plans if bool(plan.get("claim_ready"))]
+    row["proof_plans"] = plans
+    row["claim_ready_classes"] = list(
+        dict.fromkeys(
+            canonical_class_name(plan.get("claim_class"))
+            for plan in ready_plans
+            if canonical_class_name(plan.get("claim_class"))
+        )
+    )
+    row["claim_ready"] = bool(ready_plans)
+    row["claim_ready_evidence_refs"] = list(
+        dict.fromkeys(
+            reference
+            for plan in ready_plans
+            for reference in _string_values(
+                plan.get("claim_ready_evidence_refs")
+            )
+        )
+    )
+    row["missing_proof_evidence"] = list(
+        dict.fromkeys(
+            item
+            for plan in plans
+            for item in _string_values(plan.get("missing_evidence"))
+        )
+    )
+    row["claim_projections"] = [
+        dict(plan["claim_projection"])
+        for plan in plans
+        if isinstance(plan.get("claim_projection"), Mapping)
+    ]
+    if ready_plans:
+        row["next_action"] = "submit_evidence_backed_claim"
+    elif plans:
+        row["next_action"] = "continue_proof"
 
 
 def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -13821,6 +13978,114 @@ def _record_closure_priority_advisory(
     return True
 
 
+def _claim_finalization_ids(state: HostTargetLoopState) -> tuple[list[str], list[str]]:
+    obligations, opportunities = claim_ready_ids(state)
+    return list(obligations), list(opportunities)
+
+
+def _claim_finalization_deadline_blocks_tools(
+    state: HostTargetLoopState,
+    *,
+    effective_turn_limit: int,
+) -> bool:
+    if bool(state.budget.get("settlement_mode")):
+        return False
+    obligations, opportunities = _claim_finalization_ids(state)
+    if not obligations and not opportunities:
+        return False
+    deadline = max(0, effective_turn_limit - _CLAIM_FINALIZATION_RESERVE_TURNS)
+    return _non_negative_int(state.turn_index) >= deadline
+
+
+def _record_claim_finalization_rejection(state: HostTargetLoopState) -> None:
+    obligations, opportunities = _claim_finalization_ids(state)
+    state.budget["claim_finalization_tool_rejection_count"] = (
+        _non_negative_int(state.budget.get("claim_finalization_tool_rejection_count"))
+        + 1
+    )
+    state.transcript.append(
+        _guidance_transcript_message(
+            {
+                "kind": "claim_finalization_required",
+                "ready_obligation_ids": obligations[:8],
+                "ready_opportunity_ids": opportunities[:8],
+                "instruction": (
+                    "Claim-ready evidence exists near the stop boundary. Do not start another "
+                    "target-observation batch. Submit every ready exact claim now so the Judge "
+                    "verdict can become terminal before settlement."
+                ),
+            }
+        )
+    )
+    state.memory.append(
+        {
+            "kind": "claim_finalization_tool_rejected",
+            "ready_obligation_ids": obligations[:8],
+            "ready_opportunity_ids": opportunities[:8],
+            "turn_index": state.turn_index,
+        }
+    )
+
+
+def _grant_claim_finalization_tail(state: HostTargetLoopState) -> bool:
+    if bool(state.budget.get("claim_finalization_tail_used")):
+        return False
+    effective_turn_limit = _non_negative_int(
+        state.budget.get("effective_turn_limit")
+    )
+    if effective_turn_limit <= 0:
+        return False
+    deadline = max(
+        0,
+        effective_turn_limit - _CLAIM_FINALIZATION_RESERVE_TURNS,
+    )
+    if _non_negative_int(state.turn_index) < deadline:
+        # A claim-ready surface early in the run must not consume the one
+        # bounded finalization tail. The tail exists for the stop boundary;
+        # spending it at the first ready opportunity made later evidence arrive
+        # without any claim/Judge runway.
+        return False
+    obligations, opportunities = _claim_finalization_ids(state)
+    if not obligations and not opportunities:
+        return False
+    state.budget["claim_finalization_tail_used"] = True
+    state.budget["claim_finalization_tail_turns"] = _CLAIM_FINALIZATION_TAIL_TURNS
+    state.budget["claim_finalization_tail_end_turn"] = (
+        _non_negative_int(state.turn_index) + _CLAIM_FINALIZATION_TAIL_TURNS
+    )
+    state.budget["effective_turn_limit"] = max(
+        _non_negative_int(state.budget.get("effective_turn_limit")),
+        state.budget["claim_finalization_tail_end_turn"],
+    )
+    state.budget["claim_finalization_active"] = True
+    state.budget["claim_finalization_required_obligation_ids"] = obligations[:8]
+    state.budget["claim_finalization_required_opportunity_ids"] = opportunities[:8]
+    state.transcript.append(
+        _guidance_transcript_message(
+            {
+                "kind": "claim_finalization_tail_granted",
+                "turns": _CLAIM_FINALIZATION_TAIL_TURNS,
+                "ready_obligation_ids": obligations[:8],
+                "ready_opportunity_ids": opportunities[:8],
+                "instruction": (
+                    "The proof deadline is reached with claim-ready evidence. Use this bounded "
+                    "tail only to submit exact claims, absorb Judge feedback, and terminalize them."
+                ),
+            }
+        )
+    )
+    state.memory.append(
+        {
+            "kind": "claim_finalization_tail_granted",
+            "turns": _CLAIM_FINALIZATION_TAIL_TURNS,
+            "ready_obligation_ids": obligations[:8],
+            "ready_opportunity_ids": opportunities[:8],
+            "turn_index": state.turn_index,
+        }
+    )
+    return True
+
+
 def _mandatory_proof_deadline_blocks_turn(
     state: HostTargetLoopState,
 ) -> bool:
@@ -15207,9 +15472,31 @@ def coverage_resolution_reading(
         canonical_state = state.model_copy(deep=True)
         _normalize_model_coverage_requirements(canonical_state)
         ledger = build_canonical_domain_ledger(canonical_state)
+    accepted_state_surfaces = {
+        (
+            canonical_class_name(row.get("claim_class") or row.get("class")),
+            _canonical_endpoint(row.get("target")),
+        )
+        for row in state.obligations.values()
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").strip().lower() == "accepted"
+        and str(row.get("claim_class") or row.get("class") or "").strip()
+        and canonical_class_name(row.get("claim_class") or row.get("class"))
+        in {"csrf", "file_upload", "state_change"}
+        and _canonical_endpoint(row.get("target"))
+    }
     unresolved: list[dict[str, Any]] = []
     for debt in ledger.coverage_debt:
         if debt.kind != "mechanism":
+            continue
+        if (
+            canonical_class_name(debt.mechanism_class),
+            _canonical_endpoint(debt.target),
+        ) in accepted_state_surfaces:
+            # A terminal accepted verdict is stronger than a second model-authored
+            # applicability judgement for the same class and target. Keep the
+            # transport/inventory rows separate, but do not recreate mechanism debt
+            # after the class has already been proven at that surface.
             continue
         units = debt.metadata.get("units") or ()
         if not units:
@@ -17963,7 +18250,40 @@ def validate_agent_decision_turn(
                     "fresh_observation": True,
                     "reuse_policy": "refresh",
                 }
-        stale_successful_replay = bool(
+        cross_turn_suppressed: list[dict[str, Any]] = []
+        cross_turn_kept: list[Any] = []
+        for call in raw_calls:
+            if not isinstance(call, Mapping):
+                cross_turn_kept.append(call)
+                continue
+            tool_id = str(call.get("tool_id") or call.get("name") or "")
+            arguments = call.get("arguments") or call.get("parameters") or call.get("input") or {}
+            action_key = _tool_action_identity_key(tool_id, arguments)
+            if action_key in successful_prior_keys:
+                cross_turn_suppressed.append({"call_id": str(call.get("call_id") or ""), "tool_id": tool_id, "action_key": action_key})
+            else:
+                cross_turn_kept.append(call)
+        cross_turn_all_suppressed = bool(cross_turn_suppressed) and not cross_turn_kept
+        if cross_turn_suppressed:
+            raw_calls = cross_turn_kept
+            turn = {**turn, "tool_calls": raw_calls}
+            action_keys = [_tool_action_identity_key(str(call.get("tool_id") or call.get("name") or ""), call.get("arguments") or call.get("parameters") or call.get("input") or {}) for call in raw_calls if isinstance(call, Mapping)]
+            action_signature = hashlib.sha256("|".join(action_keys).encode("utf-8")).hexdigest()
+            update.budget["cross_turn_duplicate_action_suppressed_count"] = _non_negative_int(update.budget.get("cross_turn_duplicate_action_suppressed_count")) + len(cross_turn_suppressed)
+            update.memory.append({"kind": "cross_turn_successful_actions_suppressed", "suppressed": cross_turn_suppressed[:12], "suppressed_count": len(cross_turn_suppressed), "executed_call_count": len(action_keys), "turn_index": update.turn_index})
+        matching_prior_results = [
+            row
+            for row in matching_prior_results
+            if (
+                str(row.get("argument_fingerprint") or "").strip()
+                or _tool_action_identity_key(
+                    str(row.get("tool_id") or ""),
+                    row.get("request_arguments") or row.get("arguments") or {},
+                )
+            )
+            in action_keys
+        ]
+        stale_successful_replay = cross_turn_all_suppressed or bool(
             matching_prior_results
             and not refresh_requested
             and not state_changed_since_prior_read

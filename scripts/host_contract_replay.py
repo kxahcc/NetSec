@@ -881,6 +881,7 @@ def audit_events(payload: Any) -> dict[str, Any]:
     component_usage: dict[str, dict[str, Any]] = {}
     judge_prefixes: list[str] = []
     judge_batch_sizes: list[int] = []
+    judge_prefix_reuse: list[bool] = []
     for row in model_calls:
         worker = str(row.get("worker_kind") or "unknown")
         summary = str(row.get("summary") or "").lower()
@@ -893,6 +894,10 @@ def audit_events(payload: Any) -> dict[str, Any]:
             batch_size = int(metadata.get("claim_batch_size") or 0)
             if batch_size > 0:
                 judge_batch_sizes.append(batch_size)
+            if bool(metadata.get("judge_prefix_has_previous")):
+                judge_prefix_reuse.append(
+                    bool(metadata.get("judge_request_append_only"))
+                )
         usage = _mapping(row.get("usage"))
         component = component_usage.setdefault(
             worker,
@@ -920,6 +925,27 @@ def audit_events(payload: Any) -> dict[str, Any]:
             component["cached_tokens"] / max(1, component["prompt_tokens"]),
             4,
         )
+    run_prompt_tokens = sum(
+        int(_mapping(row.get("usage")).get("prompt_tokens") or 0)
+        for row in model_calls
+    )
+    run_cached_tokens = sum(
+        int(
+            _mapping(row.get("usage")).get("cached_prompt_tokens")
+            or _mapping(row.get("usage")).get("cache_read_input_tokens")
+            or 0
+        )
+        for row in model_calls
+    )
+    run_model_usage = {
+        "calls": len(model_calls),
+        "prompt_tokens": run_prompt_tokens,
+        "cached_prompt_tokens": run_cached_tokens,
+        "cache_hit_rate": round(
+            run_cached_tokens / max(1, run_prompt_tokens),
+            4,
+        ),
+    }
     prompt_tokens = [
         int(_mapping(row.get("usage")).get("prompt_tokens") or 0)
         for row in model_calls
@@ -978,9 +1004,12 @@ def audit_events(payload: Any) -> dict[str, Any]:
         "coverage_debt": len(coverage_debt),
         "model_calls": int(model_usage.get("calls") or 0),
         "cache_hit_rate": model_usage.get("cache_hit_rate"),
+        "run_model_usage": run_model_usage,
         "component_usage": component_usage,
         "judge_prefix_change_count": (
-            sum(
+            sum(1 for reused in judge_prefix_reuse if not reused)
+            if judge_prefix_reuse
+            else sum(
                 1
                 for previous, current in zip(
                     judge_prefixes,
@@ -992,6 +1021,7 @@ def audit_events(payload: Any) -> dict[str, Any]:
             else None
         ),
         "judge_batch_sizes": judge_batch_sizes,
+        "judge_prefix_reuse": judge_prefix_reuse,
         "tool_usage": tool_usage,
         "prompt_token_median": prompt_tokens[len(prompt_tokens) // 2]
         if prompt_tokens

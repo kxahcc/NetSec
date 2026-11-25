@@ -1144,6 +1144,9 @@ _PROOF_RELATION_CLASSES = frozenset(
         "content_discovery",
     }
 )
+_STATE_CHANGING_ACCEPTED_CLASSES = frozenset(
+    {"csrf", "file_upload", "state_change"}
+)
 _RESOURCE_LEVEL_PARAMETER_ALIASES = frozenset(
     {"path", "file", "url", "endpoint", "route", "resource"}
 )
@@ -1167,6 +1170,25 @@ _NON_CLAIM_COVERAGE_CLASSES = frozenset(
         "waf",
     }
 )
+
+
+def _accepted_class_resolves_mechanism(
+    mechanism_class: str,
+    accepted_class: str,
+) -> bool:
+    """Return whether an accepted verdict covers a sibling mechanism unit."""
+
+    if (
+        mechanism_class == "state_change"
+        and accepted_class == "file_upload"
+    ):
+        return True
+    if accepted_class in _STATE_CHANGING_ACCEPTED_CLASSES:
+        return claim_classes_are_related(mechanism_class, accepted_class)
+    return (
+        mechanism_class in _PROOF_RELATION_CLASSES
+        and claim_classes_are_related(mechanism_class, accepted_class)
+    )
 
 
 def _finding_parameter(claim_class: Any, parameter: Any) -> str:
@@ -2719,7 +2741,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         claim_class = canonical_class_name(verdict.claim_class)
         target = _coverage_target(verdict.target).casefold()
         method = str(verdict.method or "GET").strip().upper()
-        if claim_class in _PROOF_RELATION_CLASSES and target and method:
+        if claim_class and target and method:
             accepted_proof_classes_by_method.setdefault((target, method), set()).add(
                 claim_class
             )
@@ -2750,11 +2772,18 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             for row in infer_mechanism_requirements((normalized,))
             if canonical_class_name(row.get("class"))
         }
-        if accepted_classes and any(
-            hint in _PROOF_RELATION_CLASSES
-            and claim_classes_are_related(hint, accepted_class)
-            for hint in hinted_classes
-            for accepted_class in accepted_classes
+        if accepted_classes and (
+            not hinted_classes
+            or any(
+                accepted_class in {"csrf", "file_upload", "state_change"}
+                for accepted_class in accepted_classes
+            )
+            or any(
+                hint in _PROOF_RELATION_CLASSES
+                and claim_classes_are_related(hint, accepted_class)
+                for hint in hinted_classes
+                for accepted_class in accepted_classes
+            )
         ):
             reviewed_input_keys.add(key)
             continue
@@ -3007,13 +3036,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                         (),
                     )
                     if refs
-                    and mechanism_class in _PROOF_RELATION_CLASSES
-                    and (
-                        claim_classes_are_related(mechanism_class, accepted_class)
-                        or (
-                            mechanism_class == "state_change"
-                            and accepted_class == "file_upload"
-                        )
+                    and _accepted_class_resolves_mechanism(
+                        mechanism_class,
+                        accepted_class,
                     )
                 )
             )
@@ -3122,13 +3147,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     (),
                 )
                 if refs
-                and mechanism_class in _PROOF_RELATION_CLASSES
-                and (
-                    claim_classes_are_related(mechanism_class, accepted_class)
-                    or (
-                        mechanism_class == "state_change"
-                        and accepted_class == "file_upload"
-                    )
+                and _accepted_class_resolves_mechanism(
+                    mechanism_class,
+                    accepted_class,
                 )
             )
         )

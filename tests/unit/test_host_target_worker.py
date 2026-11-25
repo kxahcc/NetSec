@@ -1780,6 +1780,7 @@ def test_judge_conversation_makes_each_successful_call_an_append_only_extension(
         ({"obligation_id": "obligation:one", "evidence_refs": ["ev-1"]},),
         state,
     )
+    first_hashes = host_target_worker._judge_message_hashes(first)
     host_target_worker._record_judge_conversation_turn(
         state,
         first,
@@ -1793,6 +1794,7 @@ def test_judge_conversation_makes_each_successful_call_an_append_only_extension(
                 ]
             }
         ),
+        completed_request_hashes=first_hashes,
     )
 
     second = host_target_worker._judge_messages(
@@ -1802,6 +1804,7 @@ def test_judge_conversation_makes_each_successful_call_an_append_only_extension(
 
     assert second[: len(first)] == first
     assert second[len(first)]["role"] == "assistant"
+    assert state.budget["judge_last_request_message_hashes"] == first_hashes
 
 
 def test_judge_evidence_checkpoints_are_append_only_cache_prefixes() -> None:

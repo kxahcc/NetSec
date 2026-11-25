@@ -145,3 +145,29 @@ def test_runtime_ratchet_rejects_disagreeing_state_projections() -> None:
         "host_model_calls",
         "host_terminal_status",
     } <= mismatches
+
+
+def test_runtime_ratchet_uses_event_run_cache_projection() -> None:
+    scorecard = _scorecard()
+    scorecard["facts"]["cache_hit"] = 0.8388
+    replay = _replay()
+    replay.update(
+        {
+            "cache_hit_rate": 0.8412,
+            "run_model_usage": {
+                "calls": 143,
+                "prompt_tokens": 10_989_103,
+                "cached_prompt_tokens": 9_217_408,
+                "cache_hit_rate": 0.8388,
+            },
+        }
+    )
+
+    report = evaluate_runtime_ratchet(scorecard, replay, _baseline())
+
+    assert report["values"]["cache_hit"] == 0.8388
+    assert not any(
+        row.get("metric") == "cache_hit"
+        for row in report["failures"]
+        if row.get("kind") == "runtime_metric_source_mismatch"
+    )

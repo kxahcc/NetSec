@@ -1319,14 +1319,30 @@ def run_host_target_session(
                 ensure_ascii=False,
                 sort_keys=True,
             ).encode("utf-8")
-            judge_metadata = {
-                "claim_batch_size": len(claim_batch),
-                "judge_stable_prefix_sha": hashlib.sha256(
-                    stable_prefix_payload
-                ).hexdigest(),
-            }
+            stable_prefix_sha = hashlib.sha256(
+                stable_prefix_payload
+            ).hexdigest()
             messages = list(base_messages)
             for attempt in range(_CLAIM_JUDGE_MAX_ATTEMPTS):
+                request_hashes = _judge_message_hashes(messages)
+                previous_hashes = current.budget.get(
+                    "judge_last_request_message_hashes"
+                )
+                previous_hashes = (
+                    [str(item) for item in previous_hashes]
+                    if isinstance(previous_hashes, list)
+                    else []
+                )
+                judge_metadata = {
+                    "claim_batch_size": len(claim_batch),
+                    "judge_stable_prefix_sha": stable_prefix_sha,
+                    "judge_prefix_has_previous": bool(previous_hashes),
+                    "judge_request_append_only": (
+                        not previous_hashes
+                        or request_hashes[: len(previous_hashes)]
+                        == previous_hashes
+                    ),
+                }
                 started = time.perf_counter()
                 with _host_target_lease_heartbeat(
                     client,
@@ -1389,6 +1405,7 @@ def run_host_target_session(
                         current,
                         base_messages,
                         str(content or ""),
+                        completed_request_hashes=request_hashes,
                     )
                     break
                 if attempt + 1 < _CLAIM_JUDGE_MAX_ATTEMPTS:
@@ -3026,10 +3043,26 @@ def _judge_messages(
     return [*head_messages, *history, *new_catalog_messages, claim_message]
 
 
+def _judge_message_hashes(messages: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [
+        hashlib.sha256(
+            json.dumps(
+                dict(row),
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
+        for row in messages
+    ]
+
+
 def _record_judge_conversation_turn(
     state: HostTargetLoopState,
     base_messages: list[dict[str, Any]],
     assistant_content: str,
+    *,
+    completed_request_hashes: Sequence[str] | None = None,
 ) -> None:
     """Append the successful Judge exchange so the next call reuses its prefix."""
 
@@ -3050,6 +3083,10 @@ def _record_judge_conversation_turn(
     if len(history) > _JUDGE_CONVERSATION_MAX_MESSAGES:
         history = history[-_JUDGE_CONVERSATION_KEEP_MESSAGES:]
     state.budget["judge_conversation"] = history
+    if completed_request_hashes is not None:
+        state.budget["judge_last_request_message_hashes"] = list(
+            completed_request_hashes
+        )
 
 
 def _claim_judge_batches(

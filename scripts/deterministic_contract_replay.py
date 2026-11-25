@@ -59,12 +59,16 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _compact_durable_tool_result,
     _execution_observation_control,
     _append_mandatory_proof_checkpoint,
+    _claim_finalization_deadline_blocks_tools,
+    _grant_claim_finalization_tail,
     _mandatory_proof_deadline_blocks_turn,
     _proof_tail_turn_allowance,
     _record_claim_revision_requirement,
     _record_evidence_opportunities,
     _record_mandatory_proof_deadline_rejection,
     _record_typed_evidence_facts,
+    claim_ready_ids,
+    open_evidence_opportunities,
     validate_agent_decision_turn,
 )
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger  # noqa: E402
@@ -934,6 +938,130 @@ def replay() -> dict[str, Any]:
         _scenario(
             "report_stage1_projection_is_maintenance",
             report_stage1_projection_is_maintenance,
+        )
+    )
+
+    def cross_turn_duplicate_filter() -> None:
+        base = "http" + "://target.test"
+        old = {"url": base + "/old", "method": "GET"}
+        state = HostTargetLoopState(
+            engagement_id="eng-r171-duplicate",
+            host_run_id="run-r171-duplicate",
+            target=base + "/",
+            recent_results=[{"tool_id": "curl_http_probe", "status": "success", "turn_index": 2, "request_arguments": old}],
+        )
+        updated, condition = validate_agent_decision_turn(
+            state,
+            {"decision": "execute_tools", "tool_calls": [
+                {"call_id": "old", "tool_id": "curl_http_probe", "arguments": old},
+                {"call_id": "new", "tool_id": "curl_http_probe", "arguments": {"url": base + "/new", "method": "GET"}},
+            ]},
+        )
+        assert condition == "execute_tools"
+        assert [row["call_id"] for row in updated.pending_tool_calls] == ["new"]
+        assert updated.budget["cross_turn_duplicate_action_suppressed_count"] == 1
+
+    scenarios.append(_scenario("cross_turn_duplicate_filter", cross_turn_duplicate_filter))
+
+    def claim_finalization_deadline() -> None:
+        base = "http" + "://target.test"
+        state = HostTargetLoopState(
+            engagement_id="eng-r171-claim-tail",
+            host_run_id="run-r171-claim-tail",
+            target=base + "/",
+            turn_index=5,
+            budget={"max_turns": 6, "effective_turn_limit": 6},
+            obligations={"obligation:csp": {"id": "obligation:csp", "claim_kind": "finding", "claim_class": "xss", "target": base + "/csp", "status": "ready_for_claim", "evidence_refs": ["ev-csp"]}},
+        )
+        assert _claim_finalization_deadline_blocks_tools(state, effective_turn_limit=6)
+        assert _grant_claim_finalization_tail(state)
+        assert state.budget["effective_turn_limit"] == 9
+
+    scenarios.append(_scenario("claim_finalization_deadline", claim_finalization_deadline))
+
+    def claim_finalization_tail_is_boundary_scoped() -> None:
+        base = "http" + "://target.test"
+        state = HostTargetLoopState(
+            engagement_id="eng-r171-tail-boundary",
+            host_run_id="run-r171-tail-boundary",
+            target=base + "/",
+            turn_index=20,
+            budget={"max_turns": 96, "effective_turn_limit": 96},
+            obligations={
+                "obligation:early": {
+                    "id": "obligation:early",
+                    "claim_kind": "finding",
+                    "claim_class": "xss",
+                    "target": base + "/early",
+                    "status": "ready_for_claim",
+                    "evidence_refs": ["ev-early"],
+                }
+            },
+        )
+        assert not _grant_claim_finalization_tail(state)
+        assert "claim_finalization_tail_used" not in state.budget
+
+    scenarios.append(
+        _scenario(
+            "claim_finalization_tail_is_boundary_scoped",
+            claim_finalization_tail_is_boundary_scoped,
+        )
+    )
+
+    def claim_projection_transport_reconciliation() -> None:
+        target = "http" + "://target.test/csp"
+        state = HostTargetLoopState(
+            engagement_id="eng-r171-claim-transport",
+            host_run_id="run-r171-claim-transport",
+            target=target,
+            input_points=[
+                {
+                    "endpoint": target,
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "include",
+                }
+            ],
+            evidence_facts=[
+                {
+                    "kind": "browser_execution",
+                    "target": target,
+                    "method": "GET",
+                    "evidence_refs": ["ev-get-navigation"],
+                }
+            ],
+            evidence_opportunities=[
+                {
+                    "opportunity_id": "csp-get-observation",
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "",
+                    "fact_kinds": ["browser_execution"],
+                    "evidence_ref_fact_kinds": {
+                        "ev-get-navigation": ["browser_execution"]
+                    },
+                    "evidence_refs": ["ev-get-navigation"],
+                    "suggested_claim_classes": ["xss"],
+                }
+            ],
+        )
+        opportunity = next(
+            row
+            for row in open_evidence_opportunities(state, limit=None)
+            if row["opportunity_id"] == "csp-get-observation"
+        )
+        assert claim_ready_ids(state) == ([], [])
+        assert opportunity["claim_ready"] is False
+        assert opportunity["proof_plans"][0]["claim_transport"] == {
+            "target": target,
+            "method": "POST",
+            "parameter": "include",
+        }
+
+    scenarios.append(
+        _scenario(
+            "claim_projection_transport_reconciliation",
+            claim_projection_transport_reconciliation,
         )
     )
 

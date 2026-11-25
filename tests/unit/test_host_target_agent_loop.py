@@ -33,6 +33,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     unreviewed_visited_endpoints,
     unvisited_surface_endpoints,
     settlement_reading,
+    coverage_resolution_reading,
     settlement_ready_for_finish,
     reconcile_host_terminal_outcome,
     validate_agent_decision_turn,
@@ -54,6 +55,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _claim_report_class_consistency_error,
     _append_coverage_closure_checkpoint,
     _append_mandatory_proof_checkpoint,
+    _claim_finalization_deadline_blocks_tools,
+    _grant_claim_finalization_tail,
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
     _prepare_turn_guidance,
@@ -843,6 +846,58 @@ def test_claim_preflight_rejects_get_opportunity_for_a_post_mechanism() -> None:
 
     assert missing == (
         "xss_requires_post_write_and_readback_execution;write_method=POST"
+    )
+
+
+def test_claim_ready_projection_cannot_ignore_a_post_only_xss_lane() -> None:
+    target = "http://target.test/csp"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": "include",
+            }
+        ],
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "method": "GET",
+                "evidence_refs": ["ev-get-navigation"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "csp-get-observation",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["browser_execution"],
+                "evidence_ref_fact_kinds": {
+                    "ev-get-navigation": ["browser_execution"]
+                },
+                "evidence_refs": ["ev-get-navigation"],
+                "suggested_claim_classes": ["xss"],
+            }
+        ],
+    )
+
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row["opportunity_id"] == "csp-get-observation"
+    )
+    plan = opportunity["proof_plans"][0]
+
+    assert opportunity["claim_ready"] is False
+    assert plan["claim_transport"]["method"] == "POST"
+    assert plan["claim_transport"]["parameter"] == "include"
+    assert any(
+        item.startswith("xss_requires_post_write_and_readback_execution")
+        for item in plan["missing_evidence"]
     )
 
 
@@ -17488,3 +17543,172 @@ def test_origin_key_ignores_unexpanded_shell_template_ports() -> None:
     assert _origin_key("http://127.0.0.1:9100/") == ("http", "127.0.0.1", 9100)
     assert _origin_key("http://127.0.0.1:9100$u") is None
     assert _canonical_endpoint("http://127.0.0.1:9100$u") == ""
+
+
+def test_mixed_batch_suppresses_only_previously_successful_action() -> None:
+    base = "http" + "://target.test"
+    old = {"url": base + "/xss_s", "method": "GET"}
+    state = _state(
+        obligations={},
+        recent_results=[{
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "turn_index": 8,
+            "request_arguments": old,
+            "summary": "OK",
+        }],
+    )
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {"decision": "execute_tools", "tool_calls": [
+            {"call_id": "old", "tool_id": "curl_http_probe", "arguments": old},
+            {"call_id": "new", "tool_id": "curl_http_probe", "arguments": {"url": base + "/xss_r", "method": "GET"}},
+        ]},
+    )
+    assert condition == "execute_tools"
+    assert [row["call_id"] for row in updated.pending_tool_calls] == ["new"]
+    assert updated.budget["cross_turn_duplicate_action_suppressed_count"] == 1
+
+
+def test_explicit_refresh_allows_prior_successful_exact_action() -> None:
+    base = "http" + "://target.test"
+    args = {"url": base + "/xss_s", "method": "GET"}
+    state = _state(obligations={}, recent_results=[{"tool_id": "curl_http_probe", "status": "success", "turn_index": 8, "request_arguments": args}])
+    updated, condition = validate_agent_decision_turn(state, {"decision": "execute_tools", "tool_calls": [{"call_id": "refresh", "tool_id": "curl_http_probe", "arguments": {**args, "intentional_refresh": True, "reason": "state changed"}}]})
+    assert condition == "execute_tools"
+    assert updated.pending_tool_calls[0]["call_id"] == "refresh"
+
+
+def test_claim_ready_evidence_gets_a_bounded_finalization_tail() -> None:
+    base = "http" + "://target.test"
+    state = _state(
+        turn_index=5,
+        budget={"max_turns": 6, "effective_turn_limit": 6},
+        obligations={
+            "obligation:csp": {
+                "id": "obligation:csp",
+                "claim_kind": "finding",
+                "claim_class": "xss",
+                "target": base + "/csp",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-csp"],
+            }
+        },
+    )
+    assert _claim_finalization_deadline_blocks_tools(state, effective_turn_limit=6)
+    assert _grant_claim_finalization_tail(state)
+    assert state.budget["claim_finalization_tail_end_turn"] == 9
+    assert state.budget["effective_turn_limit"] == 9
+
+
+def test_claim_finalization_tail_is_reserved_for_the_stop_boundary() -> None:
+    base = "http" + "://target.test"
+    state = _state(
+        turn_index=20,
+        budget={"max_turns": 96, "effective_turn_limit": 96},
+        obligations={
+            "obligation:early": {
+                "id": "obligation:early",
+                "claim_kind": "finding",
+                "claim_class": "xss",
+                "target": base + "/early",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-early"],
+            }
+        },
+    )
+
+    assert not _grant_claim_finalization_tail(state)
+    assert "claim_finalization_tail_used" not in state.budget
+
+
+def test_routes_reserve_claim_finalization_before_budget_exhaustion() -> None:
+    base = "http" + "://target.test"
+    ready = {
+        "id": "obligation:ready",
+        "claim_kind": "finding",
+        "claim_class": "xss",
+        "target": base + "/csp",
+        "status": "ready_for_claim",
+        "evidence_refs": ["ev-csp"],
+    }
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=6,
+        max_settlement_turns=2,
+    )
+    state = _state(
+        turn_index=5,
+        budget={"max_turns": 6, "effective_turn_limit": 6},
+        obligations={ready["id"]: ready},
+        pending_tool_calls=[{"call_id": "late", "tool_id": "curl_http_probe", "arguments": {"url": base + "/late"}}],
+    )
+    state.loop_condition = "execute_tools"
+    assert runner._route_from_agent_turn(state) == AGENT_TURN
+    assert state.pending_tool_calls == []
+    assert state.budget["claim_finalization_tool_rejection_count"] == 1
+
+    state = _state(
+        turn_index=6,
+        budget={"max_turns": 6, "effective_turn_limit": 6},
+        obligations={ready["id"]: ready},
+    )
+    assert runner._route_to_next_turn(state) == AGENT_TURN
+    assert state.budget["claim_finalization_tail_used"] is True
+
+
+def test_accepted_class_surface_does_not_recreate_mechanism_debt() -> None:
+    base = "http" + "://target.test"
+    target = base + "/item"
+    state = _state(
+        input_points=[{"endpoint": target, "method": "GET", "location": "query", "name": "id"}],
+        obligations={
+            "obligation:sqli": {
+                "id": "obligation:sqli",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-sqli"],
+            }
+        },
+    )
+    rows = coverage_resolution_reading(state)["unresolved"]
+    assert not any(row.get("class") == "sqli" for row in rows)
+
+
+def test_accepted_csrf_reviews_unclassified_fields_on_same_transport() -> None:
+    base = "http" + "://target.test"
+    target = base + "/profile"
+    state = _state(
+        input_points=[
+            {"endpoint": target, "method": "POST", "location": "body_form", "name": "bio"},
+            {"endpoint": target, "method": "POST", "location": "body_form", "name": "email"},
+        ],
+        obligations={
+            "obligation:csrf": {
+                "id": "obligation:csrf",
+                "claim_kind": "finding",
+                "claim_class": "csrf",
+                "target": target,
+                "method": "POST",
+                "status": "accepted",
+                "evidence_refs": ["ev-csrf"],
+            }
+        },
+    )
+
+    rows = coverage_resolution_reading(state)["unresolved"]
+    assert not any(
+        row.get("kind") == "surface_review"
+        and row.get("target") == target
+        for row in rows
+    )
+    assert not any(
+        row.get("kind") == "mechanism"
+        and row.get("class") == "csrf"
+        and row.get("target") == target
+        for row in rows
+    )

@@ -83,13 +83,20 @@ def _metric_values(
         if isinstance(replay.get("behavior"), Mapping)
         else {}
     )
+    run_usage = (
+        replay.get("run_model_usage")
+        if isinstance(replay.get("run_model_usage"), Mapping)
+        else {}
+    )
     memory = facts.get("host_memory") if isinstance(facts.get("host_memory"), Mapping) else {}
     raw_values: dict[str, Any] = {
         "confirmed_findings": _first_present(
             facts.get("confirmed_findings"), replay.get("findings")
         ),
         "cache_hit": _first_present(
-            replay.get("cache_hit_rate"), facts.get("cache_hit")
+            run_usage.get("cache_hit_rate"),
+            facts.get("cache_hit"),
+            replay.get("cache_hit_rate"),
         ),
         "prompt_tokens_median": _first_present(
             replay.get("prompt_token_median"), facts.get("prompt_tokens_median")
@@ -164,9 +171,22 @@ def _source_mismatches(
     """Fail when scorecard and replay projections disagree beyond rounding."""
 
     facts = scorecard.get("facts") if isinstance(scorecard.get("facts"), Mapping) else {}
+    run_usage = (
+        replay.get("run_model_usage")
+        if isinstance(replay.get("run_model_usage"), Mapping)
+        else {}
+    )
     pairs = (
         ("confirmed_findings", facts.get("confirmed_findings"), replay.get("findings"), 0.0),
-        ("cache_hit", facts.get("cache_hit"), replay.get("cache_hit_rate"), 0.001),
+        (
+            "cache_hit",
+            facts.get("cache_hit"),
+            _first_present(
+                run_usage.get("cache_hit_rate"),
+                replay.get("cache_hit_rate"),
+            ),
+            0.001,
+        ),
         (
             "prompt_tokens_median",
             facts.get("prompt_tokens_median"),

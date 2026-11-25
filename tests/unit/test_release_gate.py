@@ -154,7 +154,7 @@ def _regression_baseline() -> dict:
         "policy": {
             "unit_min_passed": 4602,
             "guard_min_passed": 170,
-            "replay_min_scenarios": 23,
+            "replay_min_scenarios": 27,
         },
     }
 
@@ -186,7 +186,7 @@ def _regression() -> dict:
                 "commit": commit,
                 "dirty": False,
                 "passed": True,
-                "scenario_count": 23,
+                "scenario_count": 27,
             },
         },
         "frontend": {
@@ -278,10 +278,11 @@ def test_current_ledger_closes_r169_deterministic_blockers_and_keeps_empirical_w
     )
 
     assert ledger_audit["passed"] is True
-    assert ledger_audit["blocking_count"] == 0
+    assert ledger_audit["blocking_count"] == 4
+    assert ledger_audit["status_counts"]["open_implementation"] == 4
     assert ledger_audit["status_counts"]["empirical_pending"] >= 4
     assert capability["passed"] is False
-    assert report["passed"] is True
+    assert report["passed"] is False
     assert report["live_run_authorized"] is False
 
 
@@ -577,7 +578,7 @@ def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> No
     report = replay_deterministic_contracts()
 
     assert report["passed"] is True
-    assert report["scenario_count"] == 23
+    assert report["scenario_count"] == 27
     assert {
         "terminal_obligation_dedup_immutability",
         "terminal_claim_revision_immutability",
