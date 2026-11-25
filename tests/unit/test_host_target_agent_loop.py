@@ -16565,6 +16565,7 @@ def test_critical_proof_deadline_blocks_unrelated_target_action_only() -> None:
     state.loop_condition = "execute_tools"
 
     assert runner._route_from_agent_turn(state) == AGENT_TURN
+    runner._agent_turn_node(state)
     assert state.pending_tool_calls == []
     assert state.budget["mandatory_proof_deadline_rejection_count"] == 1
     assert any(
@@ -17690,6 +17691,44 @@ def test_claim_finalization_deadline_cannot_self_loop_forever() -> None:
     assert not _claim_finalization_deadline_blocks_tools(state, effective_turn_limit=108)
 
 
+def test_claim_finalization_rejection_is_persisted_by_the_agent_node() -> None:
+    base = "http" + "://target.test"
+    called: list[int] = []
+    runner = HostTargetLoopRunner(
+        model_turn=lambda state: called.append(state.turn_index) or {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        turn_index=106,
+        budget={"max_turns": 96, "effective_turn_limit": 108},
+        obligations={
+            "obligation:ready": {
+                "id": "obligation:ready",
+                "claim_kind": "finding",
+                "claim_class": "xss",
+                "target": base + "/csp",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-ready"],
+            }
+        },
+        pending_tool_calls=[
+            {
+                "call_id": "late-tool",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": base + "/late", "method": "GET"},
+            }
+        ],
+    )
+    state.loop_condition = "execute_tools"
+
+    runner._agent_turn_node(state)
+
+    assert called == [106]
+    assert state.pending_tool_calls == []
+    assert state.budget["claim_finalization_tool_rejection_count"] == 1
+
+
 def test_routes_reserve_claim_finalization_before_budget_exhaustion() -> None:
     base = "http" + "://target.test"
     ready = {
@@ -17715,6 +17754,7 @@ def test_routes_reserve_claim_finalization_before_budget_exhaustion() -> None:
     )
     state.loop_condition = "execute_tools"
     assert runner._route_from_agent_turn(state) == AGENT_TURN
+    runner._agent_turn_node(state)
     assert state.pending_tool_calls == []
     assert state.budget["claim_finalization_tool_rejection_count"] == 1
 

@@ -959,6 +959,23 @@ class HostTargetLoopRunner:
     def _agent_turn_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         self._remember(state)
         self.cancellation.raise_if_cancelled()
+        if (
+            state.loop_condition == "execute_tools"
+            and _claim_finalization_deadline_blocks_tools(
+                state,
+                effective_turn_limit=self._effective_turn_limit(state),
+            )
+        ):
+            _record_claim_finalization_rejection(state)
+            state.pending_tool_calls = []
+            state.loop_condition = ""
+        elif (
+            state.loop_condition == "execute_tools"
+            and _mandatory_proof_deadline_blocks_turn(state)
+        ):
+            _record_mandatory_proof_deadline_rejection(state)
+            state.pending_tool_calls = []
+            state.loop_condition = ""
         if state.loop_condition:
             return state.model_dump(mode="json")
         if bool(state.budget.get("settlement_mode")):
@@ -2653,9 +2670,6 @@ class HostTargetLoopRunner:
                 effective_turn_limit=self._effective_turn_limit(state),
             )
         ):
-            _record_claim_finalization_rejection(state)
-            state.pending_tool_calls = []
-            state.loop_condition = ""
             return AGENT_TURN
         if self._budget_stop_reason(state):
             return "budget_exhausted"
@@ -2672,9 +2686,6 @@ class HostTargetLoopRunner:
         if state.loop_condition == "execute_tools" and _mandatory_proof_deadline_blocks_turn(
             state
         ):
-            _record_mandatory_proof_deadline_rejection(state)
-            state.pending_tool_calls = []
-            state.loop_condition = ""
             return AGENT_TURN
         if state.loop_condition == "execute_tools":
             return TOOL_ACTIONS
