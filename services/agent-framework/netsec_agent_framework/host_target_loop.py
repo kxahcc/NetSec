@@ -525,6 +525,31 @@ _LOCAL_FILESYSTEM_MARKERS = (
 )
 
 
+def _copy_state_for_node(state: Any) -> Any:
+    """Copy graph state containers without deep-copying raw evidence payloads.
+
+    A long Host run carries evidence indexes and opportunity projections that can
+    grow into several megabytes. Pydantic deep-copying that graph on every node
+    blocks the worker GIL and turns a normal turn into an apparent stall. The
+    graph already supplies a node-local state object; copy the mutable
+    containers used by node updates while retaining immutable nested evidence
+    rows as shared pointers. Those rows are replaced or copied before mutation.
+    """
+
+    update = state.model_copy(deep=False)
+    for field_name in type(state).model_fields:
+        value = getattr(state, field_name, None)
+        if isinstance(value, dict):
+            update.__dict__[field_name] = dict(value)
+        elif isinstance(value, list):
+            update.__dict__[field_name] = list(value)
+        elif isinstance(value, set):
+            update.__dict__[field_name] = set(value)
+        elif isinstance(value, BaseModel):
+            update.__dict__[field_name] = value.model_copy(deep=False)
+    return update
+
+
 class HostTargetLoopState(BaseModel):
     """Typed state owned by one persistent Host target session."""
 
@@ -943,7 +968,7 @@ class HostTargetLoopRunner:
                 state.budget.get("settlement_model_call_limit")
             )
             if limit and used >= limit:
-                update = state.model_copy(deep=True)
+                update = _copy_state_for_node(state)
                 update.terminal_status = "budget_exhausted"
                 update.loop_condition = ""
                 update.budget["exhausted_reason"] = str(
@@ -973,7 +998,7 @@ class HostTargetLoopRunner:
             # cache-destructive compaction sooner without reducing total input.
             compact_to_ratio=_HOST_TRANSCRIPT_COMPACT_TO_RATIO,
         )
-        state = state.model_copy(deep=True)
+        state = _copy_state_for_node(state)
         _prepare_turn_guidance(state)
         self._remember(state)
         try:
@@ -984,7 +1009,7 @@ class HostTargetLoopRunner:
             self._save_checkpoint(update, AGENT_TURN)
             return update.model_dump(mode="json")
         if self.cancellation.cancelled:
-            update = state.model_copy(deep=True)
+            update = _copy_state_for_node(state)
             update.turn_index += 1
             update.loop_condition = ""
             prompt_metrics = turn.get("_host_target_prompt_metrics")
@@ -1072,7 +1097,7 @@ class HostTargetLoopRunner:
                         row["intentional_refresh"] = True
             annotated_results.append(row)
         results = tuple(annotated_results)
-        update = state.model_copy(deep=True)
+        update = _copy_state_for_node(state)
         update.recent_results.extend(results)
         _record_read_receipts(update, results)
         resource_reads = sum(
@@ -1307,7 +1332,7 @@ class HostTargetLoopRunner:
         turn: Mapping[str, Any],
         error: ValueError,
     ) -> HostTargetLoopState:
-        update = state.model_copy(deep=True)
+        update = _copy_state_for_node(state)
         # A JSON-only repair is a one-turn escape hatch, not a sticky mode.
         # Leaving it set after another malformed response prevented the next
         # repair from gathering the target evidence it had just requested and
@@ -1868,7 +1893,7 @@ class HostTargetLoopRunner:
         return update
 
     def _human_gate_node(self, state: HostTargetLoopState) -> dict[str, Any]:
-        update = state.model_copy(deep=True)
+        update = _copy_state_for_node(state)
         update.loop_condition = HUMAN_GATE
         self._remember(update)
         self._save_checkpoint(update, HUMAN_GATE)
@@ -1992,7 +2017,7 @@ class HostTargetLoopRunner:
             ).strip()
         )
         if not submitted_claims:
-            update = state.model_copy(deep=True)
+            update = _copy_state_for_node(state)
             update.claim_submissions = []
             update.loop_condition = ""
             update.memory.append(
@@ -2110,7 +2135,7 @@ class HostTargetLoopRunner:
                             )
             enriched_verdicts.append(enriched)
         verdicts = tuple(enriched_verdicts)
-        update = state.model_copy(deep=True)
+        update = _copy_state_for_node(state)
         if recovered_no_row_claims:
             update.memory.append(
                 {
@@ -2386,7 +2411,7 @@ class HostTargetLoopRunner:
         return update.model_dump(mode="json")
 
     def _finish_node(self, state: HostTargetLoopState) -> dict[str, Any]:
-        update = state.model_copy(deep=True)
+        update = _copy_state_for_node(state)
         _synchronize_target_graph(update)
         preflight = build_host_preflight_report(update)
         update.budget["preflight"] = preflight.model_dump(mode="json")
@@ -2436,7 +2461,7 @@ class HostTargetLoopRunner:
         return update.model_dump(mode="json")
 
     def _budget_node(self, state: HostTargetLoopState) -> dict[str, Any]:
-        update = state.model_copy(deep=True)
+        update = _copy_state_for_node(state)
         _synchronize_target_graph(update)
         update.loop_condition = ""
         if bool(update.budget.get("settlement_mode")):
@@ -2579,7 +2604,7 @@ class HostTargetLoopRunner:
     ) -> dict[str, Any]:
         """Finalize a model-contract stop without mislabelling it as a budget stop."""
 
-        update = state.model_copy(deep=True)
+        update = _copy_state_for_node(state)
         _synchronize_target_graph(update)
         update.loop_condition = ""
         update.terminal_status = "contract_repair_exhausted"
@@ -2593,7 +2618,7 @@ class HostTargetLoopRunner:
         return update.model_dump(mode="json")
 
     def _cancelled_node(self, state: HostTargetLoopState) -> dict[str, Any]:
-        update = state.model_copy(deep=True)
+        update = _copy_state_for_node(state)
         update.terminal_status = "cancelled"
         update.loop_condition = ""
         return update.model_dump(mode="json")
@@ -3109,7 +3134,7 @@ class HostTargetLoopRunner:
         return ""
 
     def _remember(self, state: HostTargetLoopState) -> None:
-        self._last_state = state.model_copy(deep=True)
+        self._last_state = _copy_state_for_node(state)
 
     def _terminal_result(
         self,
@@ -3171,7 +3196,7 @@ class HostTargetLoopRunner:
         _bind_target_session_identity(state)
         if self.checkpoint is None:
             return
-        self.checkpoint(state.model_copy(deep=True), node_id)
+        self.checkpoint(_copy_state_for_node(state), node_id)
 
     def _cancelled_result(
         self,
@@ -16913,7 +16938,7 @@ def validate_agent_decision_turn(
         else:
             raise ValueError(f"settlement_decision_not_allowed:{decision}")
 
-    update = state.model_copy(deep=True)
+    update = _copy_state_for_node(state)
     journal_row = redact_secrets(
         {
             "schema_version": "netsec.host_model_decision_journal/1",

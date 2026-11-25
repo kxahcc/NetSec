@@ -57,6 +57,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_mandatory_proof_checkpoint,
     _claim_finalization_deadline_blocks_tools,
     _grant_claim_finalization_tail,
+    _copy_state_for_node,
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
     _prepare_turn_guidance,
@@ -17620,6 +17621,25 @@ def test_claim_finalization_tail_is_reserved_for_the_stop_boundary() -> None:
 
     assert not _grant_claim_finalization_tail(state)
     assert "claim_finalization_tail_used" not in state.budget
+
+
+def test_node_copy_does_not_deep_copy_large_evidence_payloads() -> None:
+    payload = {"raw_fact": "x" * 100_000}
+    state = _state(
+        obligations={},
+        budget={"used": 1},
+        evidence_index={"ev-large": payload},
+    )
+
+    copied = _copy_state_for_node(state)
+    stored_payload = state.evidence_index["ev-large"]
+
+    assert copied is not state
+    assert copied.budget is not state.budget
+    assert copied.evidence_index is not state.evidence_index
+    assert copied.evidence_index["ev-large"] is stored_payload
+    copied.budget["used"] = 2
+    assert state.budget["used"] == 1
 
 
 def test_routes_reserve_claim_finalization_before_budget_exhaustion() -> None:
