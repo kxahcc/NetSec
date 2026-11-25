@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-25T12:14:10+08:00",
-  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170"],
+  "updated_at": "2026-11-25T19:25:00+08:00",
+  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171"],
   "release_policy": {
     "blocking_statuses": [
       "open_design",
@@ -748,6 +748,66 @@
       "status": "closed_by_replay",
       "owner": "acceptance-platform",
       "notes": "Discovery retries only transient connection failures with a bounded delay; the regression gate reconfigures stdout/stderr to UTF-8 before rendering JSON."
+    },
+    {
+      "id": "r171-cross-turn-duplicate-action-breaker",
+      "title": "Successful identical target actions must be suppressed across turns",
+      "category": "runtime_convergence",
+      "invariant": "A successful exact target action must not be executed again in a later turn unless the model explicitly requests a justified refresh.",
+      "root_mechanism": "R171 executed 11 successful duplicate curl_http_probe actions across turns, including repeated xss_s, uploads and CSP reads, consuming proof budget without new evidence.",
+      "evidence_runs": ["r171"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "host-agent",
+      "notes": "R171 behavior replay failure signature; frozen in docs/r171-contract-replay.json and docs/r171-behavior-trace.json.gz."
+    },
+    {
+      "id": "r171-csp-claim-terminal-deadline",
+      "title": "Claim-ready evidence must enter Judge before the effective turn limit",
+      "category": "proof_lifecycle",
+      "invariant": "When a mechanism has claim-ready evidence, the runtime must reserve enough turns to submit and Judge the claim before the effective stop boundary.",
+      "root_mechanism": "CSP browser execution and cookie-script evidence existed, but the CSP obligation ended not_attempted with proof_budget_exhausted_before_required_lane_evidence at the turn limit.",
+      "evidence_runs": ["r171"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "host-agent",
+      "notes": "This is the only missing high-value capability in R171 and the direct cause of the capability-floor failure."
+    },
+    {
+      "id": "r171-runtime-projection-and-efficiency",
+      "title": "Scorecard and replay must project cache identically and stay within cost ceilings",
+      "category": "runtime_metrics",
+      "invariant": "One run must have one cache value across scorecard and replay, and prompt/turn/call/contract/duplicate metrics must not regress against the frozen baseline.",
+      "root_mechanism": "R171 scorecard cache was 83.88% while replay reported 84.12%; prompt median, contract failures and duplicate actions also exceeded R170 non-regression ceilings.",
+      "evidence_runs": ["r171"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "acceptance-platform",
+      "notes": "Runtime ratchet correctly failed the run rather than accepting 20 findings with degraded efficiency."
+    },
+    {
+      "id": "r171-coverage-debt-terminalization",
+      "title": "Mandatory proof work must leave turns for coverage terminalization",
+      "category": "coverage_lifecycle",
+      "invariant": "At the effective turn limit there must be no dispositionable review, triage or endpoint debt; proof work must reserve time to terminalize the remaining frontier.",
+      "root_mechanism": "R171 ended budget_exhausted with 25 blocking debt and 3 deferred debt, including 4 unreviewed inputs and 5 unvisited endpoints, after using 168 of 256 tool calls.",
+      "evidence_runs": ["r171"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "host-agent",
+      "notes": "Report Writer completed, but truthful partial report remained draft because coverage debt was unresolved."
     }
   ]
 }

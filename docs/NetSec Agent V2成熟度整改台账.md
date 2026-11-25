@@ -2673,3 +2673,30 @@ stdout/stderr 重配置为 UTF-8。
 审计后 full unit `4611 passed, 4 skipped`；guard `170 passed`；targeted admission tests
 `33 passed`；Ruff、compileall、diff-check 和 PowerShell syntax 通过。当前 ledger 为 40 项，
 其中 closed_by_replay 36、empirical_pending 4、blocking 0。
+
+### R171 clean acceptance run（2026-11-25）
+
+Build `dbec76c94f23`，exact package SHA256
+`4f88abd50f7f5a791e987140bcf4b525a1be9b5f222df788361baeb8e393c8f1`。唯一一次授权
+clean run `eng_r171_dvwa_20261125` 已完成，没有补跑。
+
+Host run 在 turn 116 以 `budget_exhausted / settlement_coverage_incomplete` 结束；
+独立 Report Writer 随后完成，active task/lease 最终归零，但报告仍为 partial draft。
+
+能力结果为 20 unique findings、0 duplicate confirmed、10 classes、core `6/6`、extended
+`7/8`、evidence binding `100%`。CSRF、upload-directory listing、users directory、phpinfo
+和 brute force 已恢复；唯一缺失高价值能力为 CSP bypass。endpoint coverage `83.02%`，
+input coverage `29.27%`。
+
+运行指标：cache `83.88%` scorecard / `84.12%` replay、prompt median `82,151`、116 turns、
+131 model calls、175 completed tool actions、17 replay contract failures、11 duplicate
+successful actions、RSS growth 0。Scorecard `0.6939 / FAIL`，capability historical gate
+PASS，但 release capability floor、behavior-strict、runtime ratchet、maturity 和 release
+gate 均 FAIL。
+
+新增四个 blocking 实现债：跨 turn duplicate action breaker、CSP claim terminal deadline、
+scorecard/replay cache projection 一致性及效率回退、coverage debt 在 stop boundary 前的
+terminalization。R171 不补跑；这些条目关闭并通过 replay/全量/同包/admission 前不得再次
+启动 live run。
+
+完整冻结见 `docs/r171-after-action.md` 与 `docs/r171-*`。

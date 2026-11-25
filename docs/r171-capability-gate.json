@@ -1,0 +1,17 @@
+{
+  "schema_version": "netsec.capability_release_gate/1",
+  "candidate": "docs\\r171-dvwa-oracle.json",
+  "passed": true,
+  "comparisons": [
+    {
+      "baseline": "docs\\r124-dvwa-oracle.json",
+      "passed": true,
+      "failures": []
+    },
+    {
+      "baseline": "docs\\r145-dvwa-oracle.json",
+      "passed": true,
+      "failures": []
+    }
+  ]
+}

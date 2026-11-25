@@ -1,0 +1,67 @@
+{
+  "schema_version": "netsec.acceptance_runtime_failures/1",
+  "engagement_id": "eng_r171_dvwa_20261125",
+  "host_run_id": "host_asset_url_bafd3a744caf88caff06_handoff_023632bd0d173998",
+  "build_commit": "dbec76c94f2384564eca9dd8d8c555f1e0899835",
+  "package_sha256": "4f88abd50f7f5a791e987140bcf4b525a1be9b5f222df788361baeb8e393c8f1",
+  "terminal_status": "budget_exhausted",
+  "terminal_reason": "settlement_coverage_incomplete",
+  "runtime_convergence": {
+    "max_turns": 96,
+    "effective_turn_limit": 116,
+    "proof_tail_turns": 12,
+    "proof_tail_end_turn": 108,
+    "tool_calls_used": 168,
+    "max_tool_calls": 256,
+    "completion_blocking_debt_count": 25,
+    "completion_deferred_debt_count": 3,
+    "coverage_debt_by_kind": {
+      "mechanism": 10,
+      "evidence_triage": 7,
+      "surface_review": 5,
+      "endpoint_visit": 5,
+      "proof": 1
+    }
+  },
+  "failures": [
+    {
+      "id": "duplicate-successful-action-breaker-cross-turn",
+      "count": 11,
+      "tool_id": "curl_http_probe",
+      "examples": [
+        "/vulnerabilities/xss_s re-read at turns 38, 66 and 72 after turn 33",
+        "/hackable/uploads/ re-read at turns 73 and 78 after turn 28",
+        "/vulnerabilities/csp/ re-read at turn 90 after turn 25"
+      ],
+      "root_mechanism": "Duplicate suppression prevents exact repeated provider-batch actions but does not carry a cross-turn successful-action circuit breaker into the next model decision."
+    },
+    {
+      "id": "csp-proof-not-terminal-before-turn-limit",
+      "hypothesis_status": "not_attempted",
+      "reason": "proof_budget_exhausted_before_required_lane_evidence"
+    },
+    {
+      "id": "runtime-non-regression-failures",
+      "prompt_tokens_median": 82151,
+      "prompt_ceiling": 80349,
+      "contract_failures": 17,
+      "contract_failure_ceiling": 15,
+      "duplicate_successful_actions": 11,
+      "duplicate_action_ceiling": 1,
+      "cache_scorecard": 0.8388,
+      "cache_replay": 0.8412
+    },
+    {
+      "id": "coverage-not-terminal",
+      "unreviewed_input_units": 4,
+      "unvisited_endpoints": 5,
+      "unresolved_high_relevance_units": 11
+    },
+    {
+      "id": "report-partial-draft",
+      "report_id": "reportdoc_f61fabf563229db7382b:r1",
+      "report_partial": true,
+      "report_stage": "draft"
+    }
+  ]
+}
