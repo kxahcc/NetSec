@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-25T11:08:24+08:00",
+  "updated_at": "2026-11-25T11:11:46+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170"],
   "release_policy": {
     "blocking_statuses": [
@@ -646,6 +646,23 @@
       "status": "closed_by_replay",
       "owner": "agent-platform",
       "notes": "The guard uses Python AST constants so historical measurement comments remain allowed while executable routes, names and credentials fail release."
+    },
+    {
+      "id": "release-closure-evidence-integrity",
+      "title": "Closed ledger rows must cite real fail-first pytest nodes",
+      "category": "acceptance_policy",
+      "invariant": "A closed closure row must contain a fail-first test whose test file and named pytest node both exist.",
+      "root_mechanism": "The ledger previously required only a non-empty test string, so a closed row could cite a historical but nonexistent test and still appear evidence-backed.",
+      "evidence_runs": ["r163", "r164", "r170"],
+      "fix_commit": "c62613fe1",
+      "fail_first_tests": [
+        "tests/unit/test_release_gate.py::test_closure_ledger_rejects_phantom_fail_first_test_nodes"
+      ],
+      "replay_evidence": ["tests/unit/test_release_gate.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "Release audit now rejects closed rows without fail-first evidence and any test file or named test function that does not exist."
     }
   ]
 }

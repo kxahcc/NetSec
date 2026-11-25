@@ -2612,3 +2612,32 @@ Commit `0d2db5d63` 已关闭 R170 live 暴露的六个 blocking entry，并新�
 `660 passed`；release gate `15 passed`；guard `170 passed`；deterministic replay `23/23`；
 Ruff、compileall、diff-check、frontend typecheck/build 通过。历史 R170 trace 仍保持 FAIL，
 不被本轮离线修复改写。
+
+### R170 后质量回归与反过拟合门（2026-11-25）
+
+Commit `c98821660` 将能力验收从“只看 finding/recall”扩展为四个同时生效的门：
+
+- runtime ratchet：20-finding floor、cache、prompt、turns、Host calls、contract failures、
+  decision loop、duplicate action、RSS 和每 finding 未缓存 token 成本；缺失指标、空基线、
+  零 findings 和 scorecard/replay 口径不一致均 fail closed；
+- holdout gate：non-DVWA unknown-class、ProofPlan、capability conversion、state-change、
+  upload parent observation、body-text 隔离和 benchmark 泄漏守卫；报告必须绑定干净且相同的
+  source commit、完整 canonical test suite 和零返回码；
+- 高价值能力 floor：CSRF password change、CSP bypass、uploads directory 和既有
+  core/extended capabilities 必须逐项命中，不能由总数或低价值项替代；
+- benchmark literal guard：产品 Python 可执行字符串不得包含 benchmark 名、已知模块路径、
+  uploads 路径或默认凭据；注释中的历史测量可以保留。
+
+Commit `c62613fe1` 又关闭了闭合账本自身的证据伪造窗口：closed row 必须引用真实存在且包含
+对应 test function 的 pytest node，只有文件字符串或不存在的历史测试不再算闭合。
+
+冻结 R170 的 scorecard/replay 在新 runtime ratchet 下仍为 FAIL，non-regression 通过但
+targets 明确失败：`budget_exhausted`、cache `83.15%`、116 turns、131 Host calls、
+15 contract failures、1 duplicate action、每 finding `121,852.3` 未缓存 token。历史失败
+没有被新门洗白。当前 closure ledger 为 37 项、blocking 0、closed_by_replay 33、
+empirical_pending 4。
+
+本轮验证：full unit `4602 passed, 4 skipped`；guard `170 passed`；deterministic replay
+`23/23 passed`；quality/holdout/release 定向测试 `33 passed`；release-gate 定向测试
+`19 passed`；holdout dry run `76 passed` 但因 dirty source 正确返回 FAIL；Ruff、compileall、
+diff-check、frontend typecheck/contracts/build 全部通过。没有启动真实 run。
