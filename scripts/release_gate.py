@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -95,6 +96,28 @@ def _relative_exists(path_text: str, *, root: Path) -> bool:
     return path.exists()
 
 
+def _test_reference_exists(reference: str, *, root: Path) -> bool:
+    """Require a fail-first pytest file and, when present, its named test node."""
+
+    parts = str(reference or "").split("::")
+    path_text = parts[0].strip()
+    if not path_text or not _relative_exists(path_text, root=root):
+        return False
+    if len(parts) == 1:
+        return True
+    test_name = parts[-1].split("[", 1)[0].strip()
+    if not test_name:
+        return False
+    path = Path(path_text)
+    if not path.is_absolute():
+        path = root / path
+    try:
+        source = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return bool(re.search(rf"\bdef\s+{re.escape(test_name)}\s*\(", source))
+
+
 def evaluate_closure_ledger(
     ledger: Mapping[str, Any],
     *,
@@ -157,11 +180,16 @@ def evaluate_closure_ledger(
         if status == "closed_by_replay":
             if not str(row.get("fix_commit") or "").strip():
                 row_errors.append("closed_without_fix_commit")
+            if not _items(row.get("fail_first_tests")):
+                row_errors.append("closed_without_fail_first_test")
             if not _items(row.get("replay_evidence")):
                 row_errors.append("closed_without_replay_evidence")
             for evidence in _items(row.get("replay_evidence")):
                 if not _relative_exists(evidence, root=root):
                     row_errors.append(f"missing_replay_evidence:{evidence}")
+        for reference in _items(row.get("fail_first_tests")):
+            if not _test_reference_exists(reference, root=root):
+                row_errors.append(f"missing_fail_first_test:{reference}")
         if status == "fixed_awaiting_replay":
             if not str(row.get("fix_commit") or "").strip():
                 row_errors.append("fixed_without_commit")

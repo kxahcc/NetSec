@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-25T02:35:00+08:00",
+  "updated_at": "2026-11-25T11:08:24+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170"],
   "release_policy": {
     "blocking_statuses": [
@@ -91,7 +91,9 @@
       "root_mechanism": "Surface, input, mechanism, proof and mutation debt have previously been conflated and batch-settled.",
       "evidence_runs": ["r163", "r164"],
       "fix_commit": "1908fabbe",
-      "fail_first_tests": [],
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_surface_review_without_observed_basis_does_not_close_the_endpoint"
+      ],
       "replay_evidence": [
         "docs/r164-blocking-debt-classification.json",
         "docs/r164-deterministic-contract-replay.json"
@@ -567,6 +569,83 @@
       "status": "closed_by_replay",
       "owner": "host-agent",
       "notes": "The model still chooses the exact required surface and action; resource reads and target-less evidence steps remain available."
+    },
+    {
+      "id": "release-runtime-quality-ratchet",
+      "title": "Capability cannot be preserved by degrading runtime quality",
+      "category": "acceptance_policy",
+      "invariant": "A release must not trade findings for lower cache, more turns/calls, larger prompts, contract failures, duplicate actions, memory growth or higher uncached-token cost per finding.",
+      "root_mechanism": "Historical acceptance could treat a finding count as sufficient even while terminal status, cache, context, contract and memory metrics regressed.",
+      "evidence_runs": ["r169", "r170"],
+      "fix_commit": "c98821660",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_ratchet_gate.py::test_runtime_ratchet_rejects_capability_preserved_by_cache_or_turn_regression",
+        "tests/unit/test_runtime_ratchet_gate.py::test_runtime_ratchet_keeps_zero_findings_as_a_measured_regression",
+        "tests/unit/test_runtime_ratchet_gate.py::test_runtime_ratchet_rejects_incomplete_baseline_policy",
+        "tests/unit/test_runtime_ratchet_gate.py::test_runtime_ratchet_rejects_disagreeing_state_projections"
+      ],
+      "replay_evidence": [
+        "tests/unit/test_runtime_ratchet_gate.py",
+        "docs/release-runtime-baseline.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "The ratchet is fail-closed on missing metrics or policy, treats numeric zero as measured, rejects scorecard/replay disagreement, and requires natural terminal completion plus cache, turn, call, contract, duplicate-action and per-finding-cost targets. Frozen R170 remains FAIL."
+    },
+    {
+      "id": "release-holdout-anti-overfit-gate",
+      "title": "Live admission requires a clean same-commit generic holdout suite",
+      "category": "acceptance_policy",
+      "invariant": "No live run may be admitted unless the canonical non-benchmark, ProofPlan, state-change, upload, body-text and benchmark-isolation suite passed on the exact clean source commit.",
+      "root_mechanism": "A DVWA-specific success could hide regressions in unknown target classes and generic proof behavior.",
+      "evidence_runs": ["r124", "r145", "r170"],
+      "fix_commit": "c98821660",
+      "fail_first_tests": [
+        "tests/unit/test_holdout_gate.py::test_holdout_gate_covers_generic_effect_and_anti_overfit_guards",
+        "tests/unit/test_holdout_gate.py::test_holdout_gate_rejects_dirty_source_even_when_tests_pass",
+        "tests/unit/test_release_gate.py::test_holdout_gate_requires_clean_passing_same_commit_report",
+        "tests/unit/test_release_gate.py::test_live_admission_depends_on_the_holdout_gate"
+      ],
+      "replay_evidence": ["tests/unit/test_holdout_gate.py", "tests/unit/test_non_dvwa_holdout.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "The holdout report binds commit, dirty state, exact test suite and return code. Dirty source, a reduced suite, non-zero return code, missing report or commit mismatch blocks admission."
+    },
+    {
+      "id": "release-high-value-capability-floor",
+      "title": "Low-value findings cannot compensate for missing high-value capabilities",
+      "category": "capability_lifecycle",
+      "invariant": "Release capability floors are explicit per capability; count and recall floors cannot substitute low-value observations for CSRF, CSP, uploads directory or other required effects.",
+      "root_mechanism": "A 20-finding total once coexisted with missing CSRF, CSP bypass and uploads directory evidence, allowing total count to hide capability loss.",
+      "evidence_runs": ["r124", "r145", "r170"],
+      "fix_commit": "c98821660",
+      "fail_first_tests": [
+        "tests/unit/test_release_gate.py::test_capability_floor_requires_the_three_high_value_misses"
+      ],
+      "replay_evidence": ["docs/release-capability-baseline.json", "tests/unit/test_release_gate.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "CSRF, CSP bypass and uploads directory are explicit floors alongside every prior core/extended capability. R170 fails these floors instead of being accepted on finding count."
+    },
+    {
+      "id": "release-benchmark-literal-isolation",
+      "title": "Benchmark-specific routes and credentials cannot become product literals",
+      "category": "anti_overfit",
+      "invariant": "Reachable product Python string literals must not contain a benchmark name, known benchmark module route, upload directory or default credential.",
+      "root_mechanism": "Target-specific literals can turn discovery into benchmark-specific shortcuts and produce results that do not generalize.",
+      "evidence_runs": ["r124", "r170"],
+      "fix_commit": "c98821660",
+      "fail_first_tests": [
+        "tests/unit/test_benchmark_generic_guard.py::test_product_python_has_no_dvwa_specific_reachable_literals"
+      ],
+      "replay_evidence": ["tests/unit/test_benchmark_generic_guard.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The guard uses Python AST constants so historical measurement comments remain allowed while executable routes, names and credentials fail release."
     }
   ]
 }

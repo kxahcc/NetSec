@@ -95,7 +95,10 @@ def _entry(
         "root_mechanism": "test mechanism",
         "evidence_runs": ["test-run"],
         "fix_commit": "abc123" if status != "open_design" else "",
-        "fail_first_tests": ["test_release_gate.py"],
+        "fail_first_tests": [
+            str(ROOT / "tests" / "unit" / "test_release_gate.py")
+            + "::test_holdout_gate_requires_clean_passing_same_commit_report"
+        ],
         "replay_evidence": replay_evidence or [],
         "capability_impact": "blocking",
         "status": status,
@@ -198,6 +201,19 @@ def test_current_ledger_closes_r169_deterministic_blockers_and_keeps_empirical_w
     assert capability["passed"] is False
     assert report["passed"] is True
     assert report["live_run_authorized"] is False
+
+
+def test_closure_ledger_rejects_phantom_fail_first_test_nodes() -> None:
+    entry = _entry("phantom-test", "closed_by_replay")
+    entry["fail_first_tests"] = [
+        "tests/unit/test_release_gate.py::test_this_test_does_not_exist"
+    ]
+
+    report = evaluate_closure_ledger(_ledger(entry), root=ROOT)
+
+    assert report["passed"] is False
+    errors = report["invalid_entries"][0]["errors"]
+    assert any(error.startswith("missing_fail_first_test:") for error in errors)
 
 
 def test_package_sidecar_is_accepted_as_exact_clean_provenance() -> None:
