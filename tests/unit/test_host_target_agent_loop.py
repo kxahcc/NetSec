@@ -57,6 +57,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_mandatory_proof_checkpoint,
     _claim_finalization_deadline_blocks_tools,
     _grant_claim_finalization_tail,
+    _record_claim_finalization_rejection,
     _copy_state_for_node,
     _mandatory_proof_deadline_blocks_turn,
     _append_coverage_lane_checkpoint,
@@ -17662,6 +17663,31 @@ def test_critical_deadline_allows_a_target_reachability_control() -> None:
     )
 
     assert not _mandatory_proof_deadline_blocks_turn(state)
+
+
+def test_claim_finalization_deadline_cannot_self_loop_forever() -> None:
+    base = "http" + "://target.test"
+    state = _state(
+        turn_index=106,
+        budget={"max_turns": 96, "effective_turn_limit": 108},
+        obligations={
+            "obligation:ready": {
+                "id": "obligation:ready",
+                "claim_kind": "finding",
+                "claim_class": "xss",
+                "target": base + "/csp",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-ready"],
+            }
+        },
+    )
+
+    assert _claim_finalization_deadline_blocks_tools(state, effective_turn_limit=108)
+    _record_claim_finalization_rejection(state)
+    _record_claim_finalization_rejection(state)
+
+    assert state.budget["claim_finalization_rejection_exhausted"] is True
+    assert not _claim_finalization_deadline_blocks_tools(state, effective_turn_limit=108)
 
 
 def test_routes_reserve_claim_finalization_before_budget_exhaustion() -> None:

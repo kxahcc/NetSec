@@ -163,6 +163,7 @@ _MAX_CONTEXT_METRICS = 192
 _MAX_MODEL_CONTRACT_REPAIRS = 3
 _CLAIM_FINALIZATION_RESERVE_TURNS = 2
 _CLAIM_FINALIZATION_TAIL_TURNS = 4
+_CLAIM_FINALIZATION_REJECTION_LIMIT = 2
 _MAX_CONTRACT_RECOVERY_CYCLES = 2
 _MAX_REPAIR_CYCLES_WITHOUT_LEDGER_PROGRESS = 3
 _COVERAGE_CONTRACT_REPAIR_MARKERS = (
@@ -14015,6 +14016,8 @@ def _claim_finalization_deadline_blocks_tools(
 ) -> bool:
     if bool(state.budget.get("settlement_mode")):
         return False
+    if bool(state.budget.get("claim_finalization_rejection_exhausted")):
+        return False
     obligations, opportunities = _claim_finalization_ids(state)
     if not obligations and not opportunities:
         return False
@@ -14028,6 +14031,22 @@ def _record_claim_finalization_rejection(state: HostTargetLoopState) -> None:
         _non_negative_int(state.budget.get("claim_finalization_tool_rejection_count"))
         + 1
     )
+    if (
+        state.budget["claim_finalization_tool_rejection_count"]
+        >= _CLAIM_FINALIZATION_REJECTION_LIMIT
+    ):
+        # A model that ignores the finalization instruction twice must not be
+        # allowed to turn the route into an unbounded self-loop. Release the
+        # deadline guard after the bounded reminder; the next target action can
+        # produce fresh evidence or expose the target-availability state.
+        state.budget["claim_finalization_rejection_exhausted"] = True
+        state.budget["claim_finalization_active"] = False
+        state.memory.append(
+            {
+                "kind": "claim_finalization_deadline_released_after_bounded_rejections",
+                "turn_index": state.turn_index,
+            }
+        )
     state.transcript.append(
         _guidance_transcript_message(
             {

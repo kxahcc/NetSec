@@ -19,6 +19,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -975,20 +976,27 @@ def _coverage_dispositions_for_state(
     return tuple(sorted(dispositions.values(), key=lambda row: row.disposition_id))
 
 
+@lru_cache(maxsize=8192)
+def _evidence_text_aliases(text: str) -> frozenset[str]:
+    aliases: set[str] = set()
+    for raw in _EVIDENCE_REFERENCE_PATTERN.findall(text):
+        ref = str(raw).strip().strip(".,;()[]{}<>`'\"")
+        if not ref:
+            continue
+        aliases.add(ref)
+        if ":" in ref:
+            suffix = ref.rsplit(":", 1)[-1].strip()
+            if len(suffix) >= 8:
+                aliases.add(suffix)
+    aliases.update(str(item) for item in _EVIDENCE_SUFFIX_PATTERN.findall(text))
+    return frozenset(aliases)
+
+
 def _evidence_aliases(value: Any) -> set[str]:
     aliases: set[str] = set()
     for text in _strings(value):
         aliases.add(text)
-        for raw in _EVIDENCE_REFERENCE_PATTERN.findall(text):
-            ref = str(raw).strip().strip(".,;()[]{}<>`'\"")
-            if not ref:
-                continue
-            aliases.add(ref)
-            if ":" in ref:
-                suffix = ref.rsplit(":", 1)[-1].strip()
-                if len(suffix) >= 8:
-                    aliases.add(suffix)
-        aliases.update(str(item) for item in _EVIDENCE_SUFFIX_PATTERN.findall(text))
+        aliases.update(_evidence_text_aliases(text))
     return aliases
 
 
