@@ -897,6 +897,50 @@ def test_state_change_workflow_uses_readback_when_change_body_is_generic(
     assert payload["post_change_readback_verified"] is True
 
 
+def test_state_change_workflow_rejects_status_only_without_effect_oracle(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-status-only",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body_type": "form",
+                "body": "message=marker",
+                "assert_status": 200,
+            },
+            "rollback": {
+                "url": "http://target.test/clear",
+                "method": "POST",
+                "assert_contains": ["cleared"],
+            },
+            "readback": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["marker"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "invalid_arguments"
+    assert payload["missing_phases"] == ["change"]
+    assert client.calls == []
+
+
 def test_state_change_workflow_rejects_bad_status_before_any_mutation(
     tmp_path,
 ) -> None:
@@ -1570,6 +1614,7 @@ def test_upload_workflow_synthesizes_absence_baseline_for_cleanup(tmp_path) -> N
             "post_change_readback": {
                 "url": "http://target.test/uploads/probe.php",
                 "assert_contains": ["UPLOAD_MARKER"],
+                "load_cookie_jar_path": "artifacts/session.jar",
             },
             "rollback": {
                 "url": "http://target.test/cleanup",
@@ -1682,17 +1727,16 @@ def test_upload_workflow_probes_parent_directory_before_cleanup(tmp_path) -> Non
     assert urls.index("http://target.test/uploads/") < urls.index(
         "http://target.test/cleanup"
     )
-    assert payload["upload_parent_directory_probe"]["exposure_observed"] is True
-    assert payload["typed_evidence_facts"] == [
-        {
-            "kind": "directory-listing",
-            "target": "http://target.test/uploads/",
-            "method": "GET",
-            "summary": (
-                "The upload parent directory listed the live uploaded artifact probe.php."
-            ),
-        }
-    ]
+    assert "exposure_observed" not in payload["upload_parent_directory_probe"]
+    parent_call = next(
+        arguments
+        for _tool_id, arguments in calls
+        if arguments.get("url") == "http://target.test/uploads/"
+    )
+    assert "load_cookie_jar_path" not in parent_call
+    assert payload["typed_evidence_facts"][0]["kind"] == (
+        "upload_parent_directory_observation"
+    )
 
 
 def test_stored_xss_workflow_proves_browser_execution_and_restoration(

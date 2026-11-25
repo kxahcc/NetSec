@@ -16,7 +16,9 @@ R170 在 turn 108 冻结工具时仍有 35 条 canonical debt，但只用了 221
 model-observed mandatory/recommended surface，平台不会执行该动作，并返回精确的合同反馈。
 
 平台仍不选择漏洞类别或具体 payload；artifact/resource read、claim 和收尾仍然允许。模型
-必须从已知 proof/coverage surface 中自行选择下一动作。
+必须从已知 proof/coverage surface 中自行选择下一动作。若模型在同一回合创建或收窄了一个
+可证伪的未知机制 hypothesis，该 hypothesis 的目标 surface 会被放行，避免 critical gate
+误杀 unknown-mechanism 探索。
 
 回归：
 
@@ -28,7 +30,8 @@ model-observed mandatory/recommended surface，平台不会执行该动作，并
 同一 endpoint + mechanism 的多种 reason 现在合并为一个 proof row，并附带统一的
 `action_contract`：change、post_change_readback、rollback、readback、session、marker、
 restoration 以及通用 change response 规则。deadline phase 在 50%、75%、87.5% 分档，
-不会每回合改写缓存前缀。
+不会每回合改写缓存前缀。checkpoint 的缓存签名只包含稳定的 deadline/phase 和 proof 内容，
+不包含逐回合变化的剩余回合数。
 
 回归：
 
@@ -54,16 +57,17 @@ R170 的 stored-XSS POST 返回了 generic acknowledgement，不包含 marker，
 ## 4. Upload 父目录生命周期
 
 上传事务现在从 post-change artifact URL 推导父目录，并在 rollback/cleanup 前执行一次
-只读目录探测。只有响应中实际出现上传文件名时，才产生许可的
-`directory-listing` typed fact；随后仍执行 rollback 和 same-path absence readback。
+只读目录探测。平台只产生 `upload_parent_directory_observation` typed fact，不根据正文里的
+“Index of”等文字自行生成 info-disclosure verdict；模型和 Judge 根据原始 response artifact
+做分类。随后仍执行 rollback 和 same-path absence readback。
 
-这会生成可编辑的 `info_disclosure` candidate，而不是在 cleanup 后看到空目录、再把能力
-误判为不存在。
+这样既保留了 artifact 存在期间的父目录证据，也不会重新引入“目标正文直接决定结论”的旧
+问题。
 
 回归：
 
 - `test_upload_workflow_probes_parent_directory_before_cleanup`
-- `test_upload_parent_probe_becomes_info_disclosure_candidate`
+- `test_upload_parent_probe_becomes_model_classified_observation`
 
 ## 5. Report Writer 单次生命周期
 

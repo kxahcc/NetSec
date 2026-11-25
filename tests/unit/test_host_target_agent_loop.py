@@ -53,6 +53,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _contract_repair_correction,
     _claim_report_class_consistency_error,
     _append_coverage_closure_checkpoint,
+    _append_mandatory_proof_checkpoint,
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
     _prepare_turn_guidance,
@@ -123,6 +124,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
 )
 from netsec_agent_framework.host_coverage_contract import proof_lane_contract  # noqa: E402
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
+import netsec_agent_framework.host_target_loop as host_loop_module  # noqa: E402
 
 
 def _state(**updates) -> HostTargetLoopState:
@@ -3578,7 +3580,7 @@ def test_upload_workflow_request_descriptor_derives_parent_without_explicit_fact
     assert parent["source_ref"] == "ev-upload-transaction"
 
 
-def test_upload_parent_probe_becomes_info_disclosure_candidate() -> None:
+def test_upload_parent_probe_becomes_model_classified_observation() -> None:
     state = _state(obligations={})
     state.evidence_index = {
         "ev-upload-parent": {
@@ -3611,11 +3613,11 @@ def test_upload_parent_probe_becomes_info_disclosure_candidate() -> None:
             "post_change_readback_verified": True,
             "typed_evidence_facts": [
                 {
-                    "kind": "directory-listing",
+                    "kind": "upload_parent_directory_observation",
                     "target": "http://target.test/uploads/",
                     "method": "GET",
                     "summary": (
-                        "The upload parent directory listed the live uploaded artifact probe.php."
+                        "The upload parent-directory response was captured for model classification."
                     ),
                 }
             ],
@@ -3626,15 +3628,20 @@ def test_upload_parent_probe_becomes_info_disclosure_candidate() -> None:
     _record_evidence_opportunities(state, [result])
 
     fact = next(
-        row for row in state.evidence_facts if row["kind"] == "directory-listing"
+        row
+        for row in state.evidence_facts
+        if row["kind"] == "upload_parent_directory_observation"
     )
     assert fact["target"] == "http://target.test/uploads"
     opportunity = next(
         row
-        for row in state.evidence_opportunities
+        for row in open_evidence_opportunities(state)
         if row["target"] == "http://target.test/uploads"
     )
-    assert "info_disclosure" in opportunity["suggested_claim_classes"]
+    assert opportunity.get("suggested_claim_classes", []) == []
+    assert opportunity["unclassified_effect_candidate"]["observed_effects"] == [
+        "upload_parent_directory_observation"
+    ]
 
 
 def test_unresolved_mutation_is_a_mandatory_closure_surface() -> None:
@@ -12680,6 +12687,7 @@ def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() ->
         "evidence_criteria": [],
         "falsification_criteria": [],
         "why": [],
+            "last_updated_turn_index": 1,
     }
 
 
@@ -16417,6 +16425,60 @@ def test_mandatory_proof_rows_merge_reason_variants_for_one_mechanism() -> None:
     ]
 
 
+def test_mandatory_proof_checkpoint_does_not_rewrite_for_turn_count_only() -> None:
+    state = _state(turn_index=72, obligations={}, budget={"max_turns": 96})
+    rows = [
+        {
+            "endpoint": "http://target.test/account/password",
+            "mechanism_class": "csrf",
+            "reasons": ["state_transaction_proof_required"],
+            "method": "POST",
+        }
+    ]
+
+    _append_mandatory_proof_checkpoint(state, rows)
+    first_count = sum(
+        json.loads(row["content"]).get("kind") == "mandatory_proof_checkpoint"
+        for row in state.transcript
+        if row.get("role") == "user"
+    )
+    state.turn_index = 73
+    _append_mandatory_proof_checkpoint(state, rows)
+    second_count = sum(
+        json.loads(row["content"]).get("kind") == "mandatory_proof_checkpoint"
+        for row in state.transcript
+        if row.get("role") == "user"
+    )
+
+    assert first_count == 1
+    assert second_count == 1
+    assert state.budget["mandatory_proof_turns_remaining"] == 23
+
+
+def test_cleared_proof_and_coverage_deadlines_can_emit_again_if_debt_returns() -> None:
+    state = _state(turn_index=90, obligations={}, budget={"max_turns": 96})
+    rows = [
+        {
+            "endpoint": "http://target.test/account/password",
+            "mechanism_class": "csrf",
+            "reasons": ["state_transaction_proof_required"],
+        }
+    ]
+    _append_mandatory_proof_checkpoint(state, rows)
+    state.budget["coverage_closure_signature"] = "stale"
+    state.budget["closure_priority_required_surfaces"] = [
+        "http://target.test/account/password"
+    ]
+    assert "mandatory_proof_checkpoint_signature" in state.budget
+
+    state.transcript = []
+    _prepare_turn_guidance(state)
+
+    assert "mandatory_proof_checkpoint_signature" not in state.budget
+    assert "coverage_closure_signature" not in state.budget
+    assert "closure_priority_required_surfaces" not in state.budget
+
+
 def test_critical_proof_deadline_blocks_unrelated_target_action_only() -> None:
     required = "http://target.test/account/password"
     runner = HostTargetLoopRunner(
@@ -16467,6 +16529,136 @@ def test_critical_proof_deadline_blocks_unrelated_target_action_only() -> None:
     ]
 
     assert runner._route_from_agent_turn(state) == TOOL_ACTIONS
+
+
+def test_critical_proof_deadline_allows_same_turn_unknown_hypothesis() -> None:
+    required = "http://target.test/account/password"
+    unknown_target = "http://target.test/unknown-mechanism"
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=96,
+        max_settlement_turns=4,
+    )
+    state = _state(
+        turn_index=90,
+        hypotheses=[
+            {
+                "id": "hyp:unknown",
+                "claim": "Target-specific trust-boundary flaw",
+                "claim_class": "custom_mechanism",
+                "target": unknown_target,
+                "status": "testing",
+                "last_updated_turn_index": 90,
+            }
+        ],
+        budget={
+            "max_turns": 96,
+            "mandatory_proof_deadline_phase": "critical",
+            "mandatory_proof_required_surfaces": [required],
+            "mandatory_proof_required_details": [{"endpoint": required}],
+        },
+        pending_tool_calls=[
+            {
+                "call_id": "call-unknown",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": unknown_target},
+            }
+        ],
+    )
+    state.loop_condition = "execute_tools"
+
+    assert runner._route_from_agent_turn(state) == TOOL_ACTIONS
+
+
+def test_model_authored_hypothesis_records_its_update_turn() -> None:
+    state = _state(
+        turn_index=37,
+        obligations={},
+        budget={"contract_repair_without_tools": True},
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "validate",
+            "reason": "A novel target-specific mechanism is worth a bounded check.",
+            "hypothesis_updates": [
+                {
+                    "id": "hyp:novel",
+                    "claim": "A target-specific trust boundary can be crossed",
+                    "claim_class": "custom_mechanism",
+                    "target": "http://target.test/novel",
+                }
+            ],
+        },
+    )
+
+    hypothesis = next(
+        row for row in updated.hypotheses if row.get("id") == "hyp:novel"
+    )
+    assert hypothesis["last_updated_turn_index"] == updated.turn_index
+
+
+def test_coverage_deadline_refreshes_same_count_recommended_surfaces() -> None:
+    state = _state(
+        turn_index=90,
+        obligations={},
+        budget={"max_turns": 96},
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/a", "method": "GET"}
+        ],
+        visited_endpoints=[],
+    )
+
+    _append_coverage_closure_checkpoint(state)
+    first_required = list(state.budget["closure_priority_required_surfaces"])
+    state.discovered_endpoints = [
+        {"endpoint": "http://target.test/b", "method": "GET"}
+    ]
+    _append_coverage_closure_checkpoint(state)
+
+    assert "http://target.test/a" in first_required
+    assert "http://target.test/b" in state.budget[
+        "closure_priority_required_surfaces"
+    ]
+    assert "http://target.test/a" not in state.budget[
+        "closure_priority_required_surfaces"
+    ]
+
+
+def test_coverage_deadline_keeps_all_allowed_surfaces_when_details_are_capped(
+    monkeypatch,
+) -> None:
+    state = _state(turn_index=90, obligations={}, budget={"max_turns": 96})
+    mandatory = [
+        {"endpoint": f"http://target.test/mandatory-{index}", "method": "GET"}
+        for index in range(6)
+    ]
+    recommended = [
+        {"endpoint": f"http://target.test/recommended-{index}", "method": "GET"}
+        for index in range(8)
+    ]
+    monkeypatch.setattr(
+        host_loop_module,
+        "exploration_frontier",
+        lambda _state: {
+            "closure_window": True,
+            "debt_count": 14,
+            "unreviewed_input_count": 0,
+            "unvisited_endpoint_count": 14,
+            "unresolved_requirement_count": 0,
+            "mandatory_closure_surfaces": mandatory,
+            "recommended_surfaces": recommended,
+        },
+    )
+
+    _append_coverage_closure_checkpoint(state)
+
+    assert len(state.budget["closure_priority_required_surfaces"]) == 14
+    assert len(state.budget["closure_priority_required_details"]) == 12
 
 
 def test_settlement_last_turn_finish_preserves_triage_as_truthful_partial() -> None:

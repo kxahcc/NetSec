@@ -2599,8 +2599,8 @@ Commit `0d2db5d63` 已关闭 R170 live 暴露的六个 blocking entry，并新�
   state-change 必填阶段；
 - state workflow 允许 generic mutation response + transport/status，但必须由独立
   post-change readback 或合法 effect probe 证明效果；
-- upload 在 cleanup 前自动探测父目录，只有 response 中实际出现文件名时才产生
-  directory-listing typed fact；
+- upload 在 cleanup 前自动探测父目录，只产生可供模型/Judge 分类的
+  `upload_parent_directory_observation`，平台不根据正文文字自行下 info-disclosure 结论；
 - 迟到 `stage1.summary`/prioritisation 不再重开已完成 Report Writer，新 Host fact 仍可重开；
 - Judge 使用 bounded append-only conversation，ready claims 优先批量提交，提升跨 claim cache
   前缀复用；

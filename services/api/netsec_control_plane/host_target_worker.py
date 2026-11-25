@@ -2926,7 +2926,10 @@ def _judge_messages(
                 "sentence. Never infer a "
                 "vulnerability from reachability, a version string, or a platform opinion. "
                 "When claim_obligations supplies accepted_evidence_shapes for an "
-                "obligation, choose the mechanism that actually occurred from that list."
+                "obligation, choose the mechanism that actually occurred from that list. "
+                "Prior Judge turns in this conversation are non-authoritative context: "
+                "they can guide consistency but cannot prove the current claim. Only the "
+                "current claim's cited target-bound evidence may support its verdict."
             ),
         },
         {

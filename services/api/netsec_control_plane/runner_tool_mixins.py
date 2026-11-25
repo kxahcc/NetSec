@@ -83,8 +83,6 @@ def _upload_parent_directory_request(arguments: Mapping[str, Any]) -> dict[str, 
         "method": "GET",
         "headers": headers,
     }
-    if readback.get("load_cookie_jar_path"):
-        request["load_cookie_jar_path"] = readback.get("load_cookie_jar_path")
     if readback.get("cookie"):
         request["cookie"] = readback.get("cookie")
     return request
@@ -2681,16 +2679,10 @@ class _WebTrafficToolMixin:
                 if isinstance(change.get("multipart_file"), Mapping)
                 else ""
             ).strip()
-            exposure_observed = bool(
-                parent_status == 200
-                and uploaded_filename
-                and uploaded_filename.casefold() in parent_body.casefold()
-            )
             upload_parent_directory_payload = {
                 "url": upload_parent_directory_request.get("url"),
                 "status": parent_status,
                 "uploaded_filename": uploaded_filename,
-                "exposure_observed": exposure_observed,
                 "body_preview": parent_body[:2_000],
             }
         effect_probe_payload: dict[str, Any] = {}
@@ -2996,20 +2988,20 @@ class _WebTrafficToolMixin:
             },
             "errors": errors,
         }
-        if upload_parent_directory_payload and upload_parent_directory_payload.get(
-            "exposure_observed"
-        ):
+        if upload_parent_directory_payload:
             parent_url = str(upload_parent_directory_payload.get("url") or "")
             filename = str(
                 upload_parent_directory_payload.get("uploaded_filename") or ""
             )
             payload["typed_evidence_facts"] = [
                 {
-                    "kind": "directory-listing",
+                    "kind": "upload_parent_directory_observation",
                     "target": parent_url,
                     "method": "GET",
                     "summary": (
-                        f"The upload parent directory listed the live uploaded artifact {filename}."
+                        "The upload transaction captured its parent-directory response "
+                        f"while {filename or 'the uploaded artifact'} was expected to exist; "
+                        "the response is evidence for model classification."
                     ),
                 }
             ]

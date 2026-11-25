@@ -25,6 +25,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     _compact_durable_tool_result,
     _execution_observation_control,
+    _append_mandatory_proof_checkpoint,
     _mandatory_proof_deadline_blocks_turn,
     _proof_tail_turn_allowance,
     _record_claim_revision_requirement,
@@ -725,6 +726,7 @@ def replay() -> dict[str, Any]:
 
     def critical_mandatory_proof_deadline() -> None:
         required = "http://target.test/account/password"
+        unknown_target = "http://target.test/unknown-mechanism"
         state = HostTargetLoopState(
             engagement_id="eng-r170-proof-deadline",
             host_run_id="run-r170-proof-deadline",
@@ -748,6 +750,49 @@ def replay() -> dict[str, Any]:
         assert _mandatory_proof_deadline_blocks_turn(state) is True
         _record_mandatory_proof_deadline_rejection(state)
         assert state.budget["mandatory_proof_deadline_rejection_count"] == 1
+        state.pending_tool_calls = [
+            {
+                "call_id": "call-unknown",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": unknown_target},
+            }
+        ]
+        state.hypotheses = [
+            {
+                "id": "hyp:unknown",
+                "claim": "Novel target-specific trust-boundary flaw",
+                "claim_class": "custom_mechanism",
+                "target": unknown_target,
+                "status": "testing",
+                "last_updated_turn_index": state.turn_index,
+            }
+        ]
+        assert _mandatory_proof_deadline_blocks_turn(state) is False
+
+        cache_state = HostTargetLoopState(
+            engagement_id="eng-r170-proof-cache-signature",
+            host_run_id="run-r170-proof-cache-signature",
+            target="http://target.test/",
+            turn_index=72,
+            budget={"max_turns": 96},
+        )
+        rows = [
+            {
+                "endpoint": required,
+                "mechanism_class": "csrf",
+                "reasons": ["state_transaction_proof_required"],
+            }
+        ]
+        _append_mandatory_proof_checkpoint(cache_state, rows)
+        cache_state.turn_index = 73
+        _append_mandatory_proof_checkpoint(cache_state, rows)
+        checkpoints = [
+            row
+            for row in cache_state.transcript
+            if row.get("role") == "user"
+            and "mandatory_proof_checkpoint" in str(row.get("content") or "")
+        ]
+        assert len(checkpoints) == 1
 
     scenarios.append(
         _scenario(
@@ -818,19 +863,22 @@ def replay() -> dict[str, Any]:
                 "post_change_readback_verified": True,
                 "typed_evidence_facts": [
                     {
-                        "kind": "directory-listing",
+                        "kind": "upload_parent_directory_observation",
                         "target": "http://target.test/uploads/",
                         "method": "GET",
-                        "summary": "The live uploaded artifact was listed.",
+                        "summary": "The parent-directory response awaits model classification.",
                     }
                 ],
             },
         }
         _record_typed_evidence_facts(state, [result])
         _record_evidence_opportunities(state, [result])
-        assert any(row["kind"] == "directory-listing" for row in state.evidence_facts)
         assert any(
-            "info_disclosure" in row.get("suggested_claim_classes", ())
+            row["kind"] == "upload_parent_directory_observation"
+            for row in state.evidence_facts
+        )
+        assert any(
+            row.get("suggested_claim_classes", []) == []
             for row in state.evidence_opportunities
         )
 

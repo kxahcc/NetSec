@@ -7045,6 +7045,7 @@ _DEFAULT_CREDENTIAL_REASON = re.compile(
 #: model can reason about mechanisms that are not in this vocabulary.
 _EVIDENCE_OPPORTUNITY_KIND_PRIORITY = {
     "browser_execution": 0,
+    "upload_parent_directory_observation": 1,
     "script-callback-surface": 1,
     "command_output": 0,
     "file_readback": 0,
@@ -7206,6 +7207,26 @@ def _record_evidence_opportunities(
                 # attribution; keeping an unclassified opportunity prevents the
                 # evidence from disappearing when transcript compaction occurs.
                 jobs.append(("", "http_differential", differential))
+        if "upload_parent_directory_observation" in fact_kinds:
+            parent_observation = next(
+                (
+                    row
+                    for row in reversed(facts)
+                    if str(row.get("kind") or "")
+                    == "upload_parent_directory_observation"
+                ),
+                None,
+            )
+            if parent_observation is not None:
+                # Preserve the pre-cleanup directory response without deciding
+                # whether it is an exposure. The model/Judge own that reading.
+                jobs.append(
+                    (
+                        "",
+                        "upload_parent_directory_observation",
+                        parent_observation,
+                    )
+                )
         if {"upload_acceptance", "upload_readback"}.issubset(fact_kinds):
             fact = next(
                 (
@@ -13018,10 +13039,18 @@ def _append_mandatory_proof_checkpoint(
         }
         for row in rows
     ]
+    signature_rows = [
+        {
+            key: value
+            for key, value in row.items()
+            if key != "proof_turns_remaining"
+        }
+        for row in deadline_rows
+    ]
     signature = hashlib.sha256(
         json.dumps(
             {
-                "rows": deadline_rows,
+                "rows": signature_rows,
                 "deadline_phase": deadline_phase,
                 "proof_deadline_turn": proof_limit,
             },
@@ -13144,6 +13173,7 @@ def _prepare_turn_guidance(state: HostTargetLoopState) -> None:
     state.budget.pop("mandatory_proof_deadline_phase", None)
     state.budget.pop("mandatory_proof_deadline_turn", None)
     state.budget.pop("mandatory_proof_turns_remaining", None)
+    state.budget.pop("mandatory_proof_checkpoint_signature", None)
     _append_exploration_switch_checkpoint(state)
     _append_coverage_lane_checkpoint(state)
     _append_coverage_closure_checkpoint(state)
@@ -13644,7 +13674,10 @@ def _turn_addresses_coverage_lane(
 def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
     frontier = exploration_frontier(state)
     if not frontier["closure_window"] or not frontier["debt_count"]:
+        state.budget.pop("coverage_closure_signature", None)
         state.budget.pop("coverage_deadline_phase", None)
+        state.budget.pop("closure_priority_required_surfaces", None)
+        state.budget.pop("closure_priority_required_details", None)
         return
     deadline_phase = _mandatory_proof_deadline_phase(
         state,
@@ -13657,6 +13690,7 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
             frontier["unvisited_endpoint_count"],
             frontier["unresolved_requirement_count"],
             frontier.get("mandatory_closure_surfaces"),
+            frontier.get("recommended_surfaces"),
         ],
         sort_keys=True,
     )
@@ -13678,7 +13712,7 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
     )
     state.budget["coverage_closure_signature"] = signature
     state.budget["coverage_deadline_phase"] = deadline_phase
-    required_details: list[dict[str, Any]] = []
+    all_required_details: list[dict[str, Any]] = []
     seen_required: set[tuple[str, str]] = set()
     for row in (
         *(frontier.get("mandatory_closure_surfaces") or ()),
@@ -13691,7 +13725,7 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
         if not endpoint or (endpoint, mechanism) in seen_required:
             continue
         seen_required.add((endpoint, mechanism))
-        required_details.append(
+        all_required_details.append(
             {
                 key: value
                 for key, value in dict(row).items()
@@ -13712,10 +13746,10 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
         )
     state.budget["closure_priority_required_surfaces"] = list(
         dict.fromkeys(
-            str(row.get("endpoint") or "") for row in required_details
+            str(row.get("endpoint") or "") for row in all_required_details
         )
     )
-    state.budget["closure_priority_required_details"] = required_details[:12]
+    state.budget["closure_priority_required_details"] = all_required_details[:12]
 
 
 def _record_closure_priority_advisory(
@@ -13823,6 +13857,20 @@ def _mandatory_proof_deadline_blocks_turn(
     current = set(
         _surface_focus_from_turn({"tool_calls": state.pending_tool_calls})
     )
+    current_hypothesis_surfaces = {
+        _canonical_endpoint(row.get("target"))
+        for row in state.hypotheses
+        if isinstance(row, Mapping)
+        and _non_negative_int(row.get("last_updated_turn_index"))
+        == _non_negative_int(state.turn_index)
+        and str(row.get("status") or "").strip().lower()
+        not in _TERMINAL_OBLIGATION_STATUSES
+    } - {""}
+    if current.intersection(current_hypothesis_surfaces):
+        # Unknown mechanisms remain model-owned even in the critical window.
+        # A target action is admissible when it consumes a falsifiable
+        # hypothesis authored or narrowed by the model in this same turn.
+        return False
     return bool(current and not current.intersection(required))
 
 
@@ -13834,9 +13882,16 @@ def _record_mandatory_proof_deadline_rejection(
     attempted = sorted(_surface_focus_from_turn({"tool_calls": state.pending_tool_calls}))
     required = [
         dict(row)
-        for row in state.budget.get("mandatory_proof_required_details") or ()
+        for row in (
+            *(
+                state.budget.get("mandatory_proof_required_details") or ()
+            ),
+            *(
+                state.budget.get("closure_priority_required_details") or ()
+            ),
+        )
         if isinstance(row, Mapping)
-    ][:8]
+    ][:12]
     state.budget["mandatory_proof_deadline_rejection_count"] = (
         _non_negative_int(
             state.budget.get("mandatory_proof_deadline_rejection_count")
@@ -17000,6 +17055,7 @@ def validate_agent_decision_turn(
             index=index,
             objective_scope=update.objective_scope,
         )
+        normalized["last_updated_turn_index"] = update.turn_index
         proposed_id = str(normalized.get("id") or "").strip()
         if existing_index is None:
             identity = _hypothesis_semantic_identity(normalized)
@@ -17032,6 +17088,7 @@ def validate_agent_decision_turn(
                     objective_scope=update.objective_scope,
                 )
                 normalized["id"] = primary_id
+                normalized["last_updated_turn_index"] = update.turn_index
                 aliases = list(
                     dict.fromkeys(
                         (
