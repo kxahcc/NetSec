@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-25T11:11:46+08:00",
+  "updated_at": "2026-11-25T12:14:10+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170"],
   "release_policy": {
     "blocking_statuses": [
@@ -667,6 +667,67 @@
       "status": "closed_by_replay",
       "owner": "acceptance-platform",
       "notes": "Release audit now rejects closed rows without fail-first evidence and any test file or named test function that does not exist."
+    },
+    {
+      "id": "release-pre-run-full-regression-binding",
+      "title": "Live admission must carry full unit, guard, replay and frontend evidence",
+      "category": "acceptance_policy",
+      "invariant": "A live run is authorized only when one clean-commit report proves full unit, guard, deterministic replay, frontend typecheck and frontend build all passed.",
+      "root_mechanism": "The admission entrypoint previously ran a backend subset and authorized before the frontend build, so a reduced or later-failing regression could still produce an earlier live-run authorization.",
+      "evidence_runs": ["r170"],
+      "fix_commit": "e4d4081f1",
+      "fail_first_tests": [
+        "tests/unit/test_release_regression_gate.py::test_regression_gate_rejects_reduced_suite_dirty_source_and_replay_regression",
+        "tests/unit/test_release_regression_gate.py::test_regression_gate_rejects_wrong_commit_and_failed_suite",
+        "tests/unit/test_release_gate.py::test_live_admission_depends_on_full_regression_and_replay_evidence"
+      ],
+      "replay_evidence": [
+        "tests/unit/test_release_regression_gate.py",
+        "tests/unit/test_release_gate.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "release_regression_gate.py runs the full suites, replay and frontend checks, binds them to one clean commit and is mandatory in both live admission and post-run acceptance."
+    },
+    {
+      "id": "release-replay-admission-policy",
+      "title": "Replay invariants are a mandatory pre-run gate",
+      "category": "acceptance_policy",
+      "invariant": "The closure release policy and live admission must both require passing deterministic replay invariants before a target or model is invoked.",
+      "root_mechanism": "The ledger declared replay optional for live admission even though the quality documentation said replay had to run first.",
+      "evidence_runs": ["r164", "r170"],
+      "fix_commit": "e4d4081f1",
+      "fail_first_tests": [
+        "tests/unit/test_release_gate.py::test_live_admission_depends_on_full_regression_and_replay_evidence",
+        "tests/unit/test_release_regression_gate.py::test_regression_gate_accepts_full_clean_same_commit_evidence"
+      ],
+      "replay_evidence": [
+        "tests/unit/test_release_gate.py",
+        "tests/unit/test_release_regression_gate.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "live_run_requires_replay_invariants is now true, deterministic reports carry commit/dirty identity, and missing or stale replay evidence blocks admission."
+    },
+    {
+      "id": "release-benchmark-config-frontend-isolation",
+      "title": "Benchmark literals are isolated from active config and frontend source",
+      "category": "anti_overfit",
+      "invariant": "Benchmark routes, names and default credentials cannot appear in active YAML/JSON values or frontend TS/JS source, in addition to product Python literals.",
+      "root_mechanism": "The first guard inspected executable Python strings but left config data and frontend source as unguarded overfitting surfaces.",
+      "evidence_runs": ["r124", "r170"],
+      "fix_commit": "e4d4081f1",
+      "fail_first_tests": [
+        "tests/unit/test_benchmark_generic_guard.py::test_benchmark_literal_guard_rejects_config_and_frontend_fixtures",
+        "tests/unit/test_benchmark_generic_guard.py::test_config_data_and_frontend_source_have_no_benchmark_specific_literals"
+      ],
+      "replay_evidence": ["tests/unit/test_benchmark_generic_guard.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "YAML/JSON are parsed so comments do not create false positives; active values and frontend source literals are checked."
     }
   ]
 }

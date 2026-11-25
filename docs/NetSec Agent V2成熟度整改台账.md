@@ -2641,3 +2641,30 @@ empirical_pending 4。
 `23/23 passed`；quality/holdout/release 定向测试 `33 passed`；release-gate 定向测试
 `19 passed`；holdout dry run `76 passed` 但因 dirty source 正确返回 FAIL；Ruff、compileall、
 diff-check、frontend typecheck/contracts/build 全部通过。没有启动真实 run。
+
+### 准入机制二次审计与收口（2026-11-25）
+
+按“6 个防回退要求 + 4 个 Gate”重新按执行路径审计后，发现并关闭了三个实质缺口：
+
+- Gate A 之前没有 institutional binding：全量 unit/guard 只在人工记录中出现，
+  `run_acceptance.ps1` 实际只跑后端子集；
+- Gate B 文档要求 deterministic replay，但 closure policy 仍把 live replay 标为可选，
+  release gate 也不读取 replay 报告；
+- frontend build 位于 release admission 之后，存在“先授权、后失败”的顺序窗口。
+
+Commit `e4d4081f1` 新增 `scripts/release_regression_gate.py`：一次执行 full unit、full
+guard、deterministic replay、frontend typecheck 和 production build，生成
+`netsec.release_regression_gate/1` 报告。报告绑定同一 clean commit，包含 unit/guard 通过数、
+replay scenario 数及完整返回码；floor 由 `docs/release-regression-baseline.json` 冻结。
+`release_gate.py` 在 live admission 和 post-run acceptance 中强制校验该报告。
+
+closure policy 现已设置 `live_run_requires_replay_invariants=true`，并新增
+`live_run_requires_full_regression=true`、`live_run_requires_anti_overfit_gate=true`。
+deterministic replay 报告自身也携带 commit/dirty identity，不能复用旧 commit 结果。
+
+benchmark literal guard 同时扩展到 YAML/JSON 活跃数据和 `apps/web/src` 前端源码；YAML 先解析
+再检查值，因此注释中的历史 URL 不误报，活跃 route、benchmark 名和默认凭据会失败。
+
+审计后 full unit `4610 passed, 4 skipped`；guard `170 passed`；targeted admission tests
+`33 passed`；Ruff、compileall、diff-check 和 PowerShell syntax 通过。当前 ledger 为 40 项，
+其中 closed_by_replay 36、empirical_pending 4、blocking 0。
