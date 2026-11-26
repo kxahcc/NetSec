@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import gzip
 import hashlib
 import inspect
 import sys
@@ -96,6 +97,44 @@ def test_canonical_provider_result_reports_pep479_iterator_failure() -> None:
 
     with pytest.raises(ValueError, match="provider_tool_calls_iterator_exhausted"):
         host_target_worker._canonical_provider_result(result)
+
+
+def test_r178_final_state_native_tool_call_reaches_host_decision_without_stopiteration() -> None:
+    from netsec_agent_framework.host_target_loop import validate_agent_decision_turn
+
+    fixture = ROOT / "docs" / "r178-final-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+    state.terminal_status = ""
+    state.loop_condition = ""
+
+    call = {
+        "id": "call-r178-finish",
+        "type": "function",
+        "function": {
+            "name": "finish",
+            "arguments": json.dumps(
+                {"reason": "Explicitly finish after the settlement frontier was reviewed."}
+            ),
+        },
+    }
+    result = SimpleNamespace(
+        raw={},
+        message={"role": "assistant", "content": "", "tool_calls": [call]},
+        tool_calls=iter((call,)),
+        usage={},
+    )
+
+    canonical = host_target_worker._canonical_provider_result(result)
+    diagnostics = host_target_worker._provider_response_diagnostics(canonical)
+    decision = host_target_worker._decision_from_provider_result(canonical)
+    updated, condition = validate_agent_decision_turn(state, decision)
+
+    assert diagnostics["tool_calls"][0]["name"] == "finish"
+    assert decision["decision"] == "finish"
+    assert condition in {"", "finish"}
+    assert updated.terminal_status in {"", "finished", "budget_exhausted"}
 
 
 def test_native_control_schemas_expose_explicit_coverage_deferral() -> None:

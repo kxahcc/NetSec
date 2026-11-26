@@ -107,7 +107,8 @@ fail-first 回归：
 - `test_provider_message_tool_calls_survive_a_one_shot_compatibility_iterator`；
 - `test_host_loop_failure_persists_the_original_traceback`；
 - Host loop/worker 聚合 `564 passed`；
-- deterministic replay 的 28 个场景均通过；工作树 dirty 时脚本按设计返回非零。
+- deterministic replay 的 29 个场景均通过；新增 `provider_response_boundary_is_one_shot`，
+  使用 R178 final state 和 native finish tool call 重放完整 decision 边界。
 
 由于 R178 原始 raw provider response 未持久化，这个缺陷目前标记为 deterministic fix awaiting
 replay，而不是宣称 R178 的原始异常已经被百分百复现。没有启动新的 live run。

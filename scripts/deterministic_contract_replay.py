@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import subprocess
 import sys
@@ -90,10 +91,13 @@ from netsec_control_plane.host_target_state_contract import (  # noqa: E402
 )
 from netsec_control_plane.host_target_worker import (  # noqa: E402
     _HOST_TARGET_TOOL_CONTRACT_HINTS,
+    _canonical_provider_result,
+    _decision_from_provider_result,
     _judge_messages,
     _parse_leading_balanced_decision_object,
     _parse_truncated_decision_object,
     _record_judge_conversation_turn,
+    _provider_response_diagnostics,
 )
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
     _normalize_query_parameter_map,
@@ -1068,6 +1072,39 @@ def replay() -> dict[str, Any]:
 
     def acceptance_floor_single_source() -> None:
         assert _profile_thresholds("dvwa")["min_confirmed_findings"] == 20
+
+    def provider_response_boundary_is_one_shot() -> None:
+        fixture = ROOT / "docs" / "r178-final-state.json.gz"
+        with gzip.open(fixture, "rt", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        state = HostTargetLoopState.model_validate(payload["state"])
+        state.terminal_status = ""
+        state.loop_condition = ""
+        call = {
+            "id": "call-r178-finish",
+            "type": "function",
+            "function": {"name": "finish", "arguments": '{"reason":"finish"}'},
+        }
+        result = SimpleNamespace(
+            raw={},
+            message={"role": "assistant", "content": "", "tool_calls": [call]},
+            tool_calls=iter((call,)),
+            usage={},
+        )
+        canonical = _canonical_provider_result(result)
+        diagnostics = _provider_response_diagnostics(canonical)
+        decision = _decision_from_provider_result(canonical)
+        _updated, condition = validate_agent_decision_turn(state, decision)
+        assert diagnostics["tool_calls"][0]["name"] == "finish"
+        assert decision["decision"] == "finish"
+        assert condition in {"", "finish"}
+
+    scenarios.append(
+        _scenario(
+            "provider_response_boundary_is_one_shot",
+            provider_response_boundary_is_one_shot,
+        )
+    )
 
     def explicit_deferral_terminal_contract() -> None:
         target = "http" + "://target.test/csp"
