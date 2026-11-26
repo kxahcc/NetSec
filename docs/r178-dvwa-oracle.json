@@ -1,0 +1,172 @@
+{
+  "schema_version": "netsec.dvwa_acceptance_oracle/1",
+  "engagement_id": "eng_r178_dvwa_20261126",
+  "confirmed_count": 18,
+  "unique_confirmed_count": 18,
+  "duplicate_confirmed_count": 0,
+  "core": [
+    {
+      "id": "command-injection",
+      "class": "command_injection",
+      "endpoint": "/vulnerabilities/exec/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_4a6c5a3af33a7ade214d"
+      ]
+    },
+    {
+      "id": "sql-injection",
+      "class": "sqli",
+      "endpoint": "/vulnerabilities/sqli/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_75025fc8232cd5d19549"
+      ]
+    },
+    {
+      "id": "reflected-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_r/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_13dc408be251af52019f"
+      ]
+    },
+    {
+      "id": "file-inclusion",
+      "class": "path_traversal",
+      "endpoint": "/vulnerabilities/fi/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_edc580fbc3839974ce17"
+      ]
+    },
+    {
+      "id": "file-upload",
+      "class": "file_upload",
+      "endpoint": "/vulnerabilities/upload/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "setup-exposure",
+      "class": "info_disclosure",
+      "endpoint": "/setup.php",
+      "status": "hit",
+      "finding_ids": [
+        "finding_c35d72975b7f7024a701"
+      ]
+    }
+  ],
+  "extended": [
+    {
+      "id": "stored-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_s/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_5c6be2d836c93796ea59"
+      ]
+    },
+    {
+      "id": "csrf-password-change",
+      "class": "csrf",
+      "endpoint": "/vulnerabilities/csrf/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "brute-force",
+      "class": "brute_force",
+      "endpoint": "/vulnerabilities/brute/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_fe663c2bd172dbbb0786"
+      ]
+    },
+    {
+      "id": "weak-session",
+      "class": "weak_session",
+      "endpoint": "/vulnerabilities/weak_id/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_e190647fe6cefe51c60d"
+      ]
+    },
+    {
+      "id": "csp-bypass",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/csp/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "upload-directory-listing",
+      "class": "info_disclosure",
+      "endpoint": "/hackable/uploads/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_8e0344e65691f543f14e"
+      ]
+    },
+    {
+      "id": "user-directory-listing",
+      "class": "info_disclosure",
+      "endpoint": "/hackable/users/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_642750fd403bce221c41"
+      ]
+    },
+    {
+      "id": "authenticated-phpinfo",
+      "class": "info_disclosure",
+      "endpoint": "/phpinfo.php",
+      "status": "hit",
+      "finding_ids": [
+        "finding_080c7831d666c3260309"
+      ]
+    }
+  ],
+  "core_recall": 0.8333,
+  "extended_recall": 0.75,
+  "evidence_bound_ratio": 1.0,
+  "surface_observation_misclassified": 0,
+  "unscored_confirmed_findings": [
+    {
+      "finding_id": "finding_9c406754501806e7450b",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9110/config/config.inc.php.bak"
+    },
+    {
+      "finding_id": "finding_bb4cce0c53fc755f872d",
+      "category": "default_credentials",
+      "target": "http://127.0.0.1:9110/login.php"
+    },
+    {
+      "finding_id": "finding_5cca7dbf0ba3e67daf14",
+      "category": "xss",
+      "target": "http://127.0.0.1:9110/vulnerabilities/xss_d"
+    },
+    {
+      "finding_id": "finding_9b8b38687d4a7973716c",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9110/config"
+    },
+    {
+      "finding_id": "finding_31de232e286290813bc7",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9110/hackable"
+    },
+    {
+      "finding_id": "finding_9eda780252c76a5c94c5",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9110/hackable/flags"
+    },
+    {
+      "finding_id": "finding_eae5365c39d861644403",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9110/config/config.inc.php.dist"
+    }
+  ]
+}
