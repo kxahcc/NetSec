@@ -111,4 +111,14 @@ R179 不补跑。下一轮 live run 前必须：
 3. 审计 artifact read URI 合同和 F01；
 4. 重新通过 full regression、replay、holdout、exact package 和 release gate。
 
-当前状态重新为 **NO-GO**，不得把 R179 的 target_unreachable 结果归因为模型能力结论。
+后置修复 `079784993` 已关闭前三项中的确定性缺陷：
+
+- `check_dvwa_preflight.ps1` 现在默认且强制规范目标 `127.0.0.1:9100`，并要求
+  Kali 端返回 DVWA marker，而不是只看端口或裸 200；修正后的端到端 preflight 已通过。
+- 成功的 exact mutating action 现在跨 turn 和同批次均被抑制；只有
+  `fresh_observation`、`reuse_policy=refresh` 或 `force_new_login` 可以显式重放。
+- worker 的 `resource_read` 接受 `pattern`/`regex` 作为 typed grep query 别名。
+- target_unreachable 后 settlement 只允许一次模型调用，不再用 4 次模型轮次拖延无法恢复的目标故障。
+
+R179 历史结果继续保持 FAIL；但 `target_unreachable` 属于外部目标链路故障，不能作为
+Agent capability regression 的有效证据。完整能力恢复仍需下一次健康目标的 clean run。

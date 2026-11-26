@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-27T00:15:00+08:00",
+  "updated_at": "2026-11-27T00:25:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178"],
   "release_policy": {
     "blocking_statuses": [
@@ -1085,16 +1085,20 @@
       "invariant": "A live target link is healthy only while its reverse tunnel owner and end-to-end HTTP path are both alive; loss must terminate as an external target-unreachable result without continuing to consume settlement model calls.",
       "root_mechanism": "R179 lost its 9110 reverse tunnel during the run. Turn 77 issued a command-injection POST and stored-XSS GET that both timed out after 30 seconds, setting target_unreachable_streak=2 and freezing all remaining proof tools. Kali retained a dead 9110 listener while the current Windows DVWA endpoint on 9100 remained healthy.",
       "evidence_runs": ["r179"],
-      "fix_commit": "",
-      "fail_first_tests": [],
+      "fix_commit": "079784993",
+      "fail_first_tests": [
+        "tests/unit/test_deploy_assets.py::test_dvwa_preflight_pins_canonical_target_and_end_to_end_marker"
+      ],
       "replay_evidence": [
         "docs/r179-final-state.json.gz",
-        "docs/r179-behavior-trace.json.gz"
+        "docs/r179-behavior-trace.json.gz",
+        "docs/r179-tunnel-preflight.json",
+        "docs/r179-postfix-deterministic-replay.json"
       ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "acceptance-platform",
-      "notes": "Before another live run, the exact package preflight must validate the tunnel process identity, remote listener, and end-to-end target response together, with restart or hard refusal on drift."
+      "notes": "The canonical preflight now rejects any non-9100 target unless explicitly overridden, requires the Kali-side DVWA marker, verifies security low, an empty uploads directory, an established login and zero active work. The corrected end-to-end preflight passed on the active 9100 tunnel."
     },
     {
       "id": "r179-mutating-post-duplicate",
@@ -1103,13 +1107,19 @@
       "invariant": "An exact successful command-injection POST must not execute twice across turns without an explicit intentional refresh or a changed proof contract.",
       "root_mechanism": "R179 executed the same successful command-injection body at turns 74 and 75. The read-only GET duplicate guard worked, but mutating POST identity was still treated as non-reusable and re-executed.",
       "evidence_runs": ["r179"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": ["docs/r179-behavior-trace.json.gz"],
+      "fix_commit": "079784993",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_adapters.py::test_exact_successful_mutating_post_is_suppressed_without_refresh",
+        "tests/unit/test_host_target_adapters.py::test_identical_post_calls_in_one_batch_are_suppressed"
+      ],
+      "replay_evidence": [
+        "docs/r179-behavior-trace.json.gz",
+        "docs/r179-postfix-deterministic-replay.json"
+      ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
+      "status": "closed_by_replay",
       "owner": "agent-runtime",
-      "notes": "A deterministic replay must classify exact successful mutating repeats as already observed unless the model supplies an intentional refresh contract."
+      "notes": "Exact successful action identity now suppresses cross-turn and same-batch repeats for writes as well as reads. An explicit fresh_observation, reuse_policy=refresh or force_new_login remains the only intentional replay path. The deterministic scenario mutating_duplicate_is_suppressed passes."
     },
     {
       "id": "r179-target-truncated-capability",

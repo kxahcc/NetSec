@@ -2800,10 +2800,11 @@ endpoint coverage `96.67%`、input coverage `14.89%`、cache `85.22%`、prompt m
 - 因 turn 77 断链，upload、stored XSS、CSRF、brute force、CSP 和目录/setup 长尾没有继续证明；
   R179 的 8 findings 不能证明这些能力本身不可用。
 
-closure ledger 新增 `r179-target-transport-health`、`r179-mutating-post-duplicate` 为
-`open_implementation`，新增 `r179-target-truncated-capability` 为 `empirical_pending`。因此当前
-再次为 **NO-GO for another live run**；必须先修 target tunnel 生命周期和 mutating duplicate，
-再完成同包/离线门后才能讨论下一轮。
+后置修复 `079784993` 已将 `r179-target-transport-health` 和
+`r179-mutating-post-duplicate` 关闭为 `closed_by_replay`；R179 的
+`r179-target-truncated-capability` 继续作为 `empirical_pending`。修正后的 9100 端到端
+DVWA preflight 通过，34 个 deterministic replay 场景全部通过。R179 历史 FAIL 保持不变，
+但其 `target_unreachable` 不能作为 Agent capability regression 的有效证据。
 
 ### R179 clean acceptance 与目标隧道故障（2026-11-26）
 

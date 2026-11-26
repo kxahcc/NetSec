@@ -159,7 +159,7 @@ def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
     assert "agent-runtime/worker-pool:tick" not in verifier
 
 
-def test_dvwa_preflight_pins_the_canonical_nine_thousand_one_hundred_target() -> None:
+def test_dvwa_preflight_pins_canonical_target_and_end_to_end_marker() -> None:
     preflight = (REPO_ROOT / "scripts" / "check_dvwa_preflight.ps1").read_text(
         encoding="utf-8"
     )

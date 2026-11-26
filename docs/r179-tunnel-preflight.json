@@ -1,0 +1,18 @@
+{
+  "schema_version": "netsec.acceptance_target_preflight/1",
+  "generated_at": "2026-11-27T00:22:00+08:00",
+  "canonical_target": "http://127.0.0.1:9100/login.php",
+  "runner": "kali@10.134.86.80",
+  "runner_http_status": 200,
+  "runner_dvwa_marker": true,
+  "local_http_status": 200,
+  "security_level": "low",
+  "uploads_directory": "empty",
+  "login_outcome": "established",
+  "active_run_count": 0,
+  "active_lane_count": 0,
+  "active_lease_count": 0,
+  "has_ready": false,
+  "passed": true,
+  "notes": "R179 used the non-canonical stale 9110 listener. The corrected preflight pins the documented 9100 target and requires the Kali-side DVWA marker, not only a TCP listener or bare HTTP 200."
+}
