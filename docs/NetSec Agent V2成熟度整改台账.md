@@ -2772,3 +2772,67 @@ R178 唯一 clean acceptance run 保留为 FAIL：18 findings、29 blocking debt
 Ruff 通过；deterministic replay 新增四个 R178 场景，当前共 33 个场景全部通过。R178 历史
 live 数字没有被追认；upload claim、CSP/CSRF、contract failure、cache 和 terminal success
 仍需未来授权的同一构建验收验证。
+
+### R179 clean acceptance 与目标隧道故障（2026-11-26）
+
+R179 在 exact package `5af0f9493`、dirty=false、Kali 新控制面已激活的前提下仅运行一次。
+Host 在 turn 81 以 `budget_exhausted / target_unreachable` 结束，Report Writer 完成但报告保持
+draft/partial。完整冻结见 `docs/r179-after-action.md` 和 `docs/r179-*`。
+
+结果：8 confirmed findings、11 verdicts、core recall `5/6`、extended recall `1/8`、
+endpoint coverage `96.67%`、input coverage `14.89%`、cache `85.22%`、prompt median `58,334`、
+81 turns、90 Host calls、10 contract failures、1 duplicate successful action、0 invalid arguments。
+
+结构改善保留：
+
+- R178 → R179：turns `112→81`、calls `125→90`、prompt median `84,687→58,334`、cache
+  `83.89%→85.22%`、invalid arguments `7→0`、duplicate actions `9→1`。
+- context hard cap 与上传 artifact proof 物化没有在 live run 中产生新的状态崩溃；Report Writer
+  最终完成，运行后 task/lease 均归零。
+
+失败根因：
+
+- turn 77 的 command-injection POST 与 stored-XSS GET 同时 30 秒超时，Host 按合同在
+  `target_unreachable_streak=2` 后关闭 target tools。Kali 的 9110 仍有悬挂 listener，而 Windows
+  当前实际 DVWA 在 9100 正常响应，证明是 reverse-tunnel/转发生命周期失败。
+- turn 74/75 的 exact command-injection POST 被成功执行两次；只读 GET 去重有效，但 mutating
+  POST 的 exact 重放仍没有显式 refresh 合同。
+- 因 turn 77 断链，upload、stored XSS、CSRF、brute force、CSP 和目录/setup 长尾没有继续证明；
+  R179 的 8 findings 不能证明这些能力本身不可用。
+
+closure ledger 新增 `r179-target-transport-health`、`r179-mutating-post-duplicate` 为
+`open_implementation`，新增 `r179-target-truncated-capability` 为 `empirical_pending`。因此当前
+再次为 **NO-GO for another live run**；必须先修 target tunnel 生命周期和 mutating duplicate，
+再完成同包/离线门后才能讨论下一轮。
+
+### R179 clean acceptance 与目标隧道故障（2026-11-26）
+
+R179 在 exact package `5af0f9493`、dirty=false、Kali 新控制面已激活的前提下仅运行一次。
+Host 在 turn 81 以 `budget_exhausted / target_unreachable` 结束，Report Writer 完成但报告保持
+draft/partial。完整冻结见 `docs/r179-after-action.md` 和 `docs/r179-*`。
+
+结果：8 confirmed findings、11 verdicts、core recall `5/6`、extended recall `1/8`、
+endpoint coverage `96.67%`、input coverage `14.89%`、cache `85.22%`、prompt median `58,334`、
+81 turns、90 Host calls、10 contract failures、1 duplicate successful action、0 invalid arguments。
+
+结构改善保留：
+
+- R178 → R179：turns `112→81`、calls `125→90`、prompt median `84,687→58,334`、cache
+  `83.89%→85.22%`、invalid arguments `7→0`、duplicate actions `9→1`。
+- context hard cap 与上传 artifact proof 物化没有在 live run 中产生新的状态崩溃；Report Writer
+  最终完成，运行后 task/lease 均归零。
+
+失败根因：
+
+- turn 77 的 command-injection POST 与 stored-XSS GET 同时 30 秒超时，Host 按合同在
+  `target_unreachable_streak=2` 后关闭 target tools。Kali 的 9110 仍有悬挂 listener，而 Windows
+  当前实际 DVWA 在 9100 正常响应，证明是 reverse-tunnel/转发生命周期失败。
+- turn 74/75 的 exact command-injection POST 被成功执行两次；只读 GET 去重有效，但 mutating
+  POST 的 exact 重放仍没有显式 refresh 合同。
+- 因 turn 77 断链，upload、stored XSS、CSRF、brute force、CSP 和目录/setup 长尾没有继续证明；
+  R179 的 8 findings 不能证明这些能力本身不可用。
+
+closure ledger 新增 `r179-target-transport-health`、`r179-mutating-post-duplicate` 为
+`open_implementation`，新增 `r179-target-truncated-capability` 为 `empirical_pending`。因此当前
+再次为 **NO-GO for another live run**；必须先修 target tunnel 生命周期和 mutating duplicate，
+再完成同包/离线门后才能讨论下一轮。

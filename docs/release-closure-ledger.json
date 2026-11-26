@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-26T22:30:00+08:00",
+  "updated_at": "2026-11-27T00:15:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178"],
   "release_policy": {
     "blocking_statuses": [
@@ -1077,6 +1077,57 @@
       "status": "closed_by_replay",
       "owner": "agent-runtime",
       "notes": "Cross-turn reuse and batch deduplication now use the call's GET/HEAD semantics rather than the tool's broad mutation capability. Explicit fresh_observation or reuse_policy=refresh still bypasses reuse."
+    },
+    {
+      "id": "r179-target-transport-health",
+      "title": "Acceptance target transport must be health-managed and fail independently",
+      "category": "execution_environment",
+      "invariant": "A live target link is healthy only while its reverse tunnel owner and end-to-end HTTP path are both alive; loss must terminate as an external target-unreachable result without continuing to consume settlement model calls.",
+      "root_mechanism": "R179 lost its 9110 reverse tunnel during the run. Turn 77 issued a command-injection POST and stored-XSS GET that both timed out after 30 seconds, setting target_unreachable_streak=2 and freezing all remaining proof tools. Kali retained a dead 9110 listener while the current Windows DVWA endpoint on 9100 remained healthy.",
+      "evidence_runs": ["r179"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [
+        "docs/r179-final-state.json.gz",
+        "docs/r179-behavior-trace.json.gz"
+      ],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "acceptance-platform",
+      "notes": "Before another live run, the exact package preflight must validate the tunnel process identity, remote listener, and end-to-end target response together, with restart or hard refusal on drift."
+    },
+    {
+      "id": "r179-mutating-post-duplicate",
+      "title": "Exact successful mutating actions require explicit refresh or suppression",
+      "category": "runtime_contract",
+      "invariant": "An exact successful command-injection POST must not execute twice across turns without an explicit intentional refresh or a changed proof contract.",
+      "root_mechanism": "R179 executed the same successful command-injection body at turns 74 and 75. The read-only GET duplicate guard worked, but mutating POST identity was still treated as non-reusable and re-executed.",
+      "evidence_runs": ["r179"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r179-behavior-trace.json.gz"],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "agent-runtime",
+      "notes": "A deterministic replay must classify exact successful mutating repeats as already observed unless the model supplies an intentional refresh contract."
+    },
+    {
+      "id": "r179-target-truncated-capability",
+      "title": "R179 capability regression must be re-tested after target-transport recovery",
+      "category": "capability",
+      "invariant": "The next clean live run must recover the historical capability floor after the target link remains healthy for the entire run.",
+      "root_mechanism": "R179 reached only 8 findings and extended recall 1/8 because the target link disappeared at turn 77 with eight mandatory proof surfaces still open. This is not accepted as proof that upload, CSP, CSRF, stored XSS or brute force are unsupported.",
+      "evidence_runs": ["r179"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [
+        "docs/r179-acceptance-scorecard.json",
+        "docs/r179-dvwa-oracle.json"
+      ],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "acceptance-platform",
+      "notes": "Historical R179 remains 8 findings / core 5/6 / extended 1/8. Future capability recovery cannot be claimed until the transport guard is closed and a new authorized clean run completes naturally."
     }
   ]
 }
