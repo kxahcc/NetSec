@@ -986,9 +986,9 @@
         "docs/r178-final-state.json.gz"
       ],
       "capability_impact": "blocking",
-      "status": "fixed_awaiting_replay",
+      "status": "closed_by_replay",
       "owner": "agent-runtime",
-      "notes": "The provider response is now converted once into immutable _CanonicalProviderResult before diagnostics or decision parsing. message.tool_calls is authoritative and result.tool_calls is never consumed twice. Host failures persist failure_type and traceback. R178 raw provider response was not retained, so the exact live response cannot yet be counterfactual-replayed; targeted tests and the 28 deterministic scenarios pass, but live-risk closure remains pending."
+      "notes": "The provider response is now converted once into immutable _CanonicalProviderResult before diagnostics or decision parsing. message.tool_calls is authoritative and result.tool_calls is never consumed twice. The R178 final Host state now replays a native finish tool call through diagnostics, decision parsing and settlement validation in scenario provider_response_boundary_is_one_shot; one-shot iterator and PEP479 regression tests pass. Host failures additionally persist failure_type and traceback. The historical R178 live run remains failed and its other capability/coverage gaps are not rewritten by this deterministic closure."
     }
   ]
 }
