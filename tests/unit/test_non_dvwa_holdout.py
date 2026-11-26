@@ -45,8 +45,16 @@ class _TenantCacheHandler(BaseHTTPRequestHandler):
         return
 
 
+class _LoopbackHTTPServer(ThreadingHTTPServer):
+    """Release-gate-safe HTTP fixture with a non-tiny accept backlog."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 64
+
+
 def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _TenantCacheHandler)
+    server = _LoopbackHTTPServer(("127.0.0.1", 0), _TenantCacheHandler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base_url = f"http://127.0.0.1:{server.server_port}"
@@ -132,7 +140,7 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
             # (TimeoutError on the baseline request) without changing any
             # product contract. Ten seconds keeps the real transport path while
             # removing that test-infrastructure race.
-            with urlopen(request, timeout=10) as response:  # noqa: S310 - loopback fixture only
+            with urlopen(request, timeout=30) as response:  # noqa: S310 - loopback fixture only
                 body = response.read().decode()
             evidence_id = (
                 "ev_holdout_tenant_cache"
@@ -217,7 +225,15 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
         "last_transcript": result.state.transcript[-4:],
     }
     obligation = result.state.obligations[obligation_id]
-    assert result.status == "finished"
+    assert result.status == "finished", {
+        "status": result.status,
+        "reason": result.reason,
+        "terminal_reason": result.state.budget.get("terminal_reason"),
+        "failure_reason": result.state.budget.get("failure_reason"),
+        "turn_index": result.state.turn_index,
+        "obligation": obligation,
+        "last_transcript": result.state.transcript[-4:],
+    }
     assert obligation["status"] == "accepted"
     assert obligation["claim_class"] == "custom_data_access"
     assert obligation["effect_kind"] == "data_access"
