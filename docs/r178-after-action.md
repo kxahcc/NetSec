@@ -95,6 +95,8 @@ release gate、exact package 和 Kali 同包门禁后，才能讨论新的 live 
 - diagnostics 和 decision normalization 不再分别消费 `result.tool_calls`；
 - 仅当 message 没有工具调用时才读取 list/tuple 形式的兼容字段，生成器不会被二次消费；
 - Host loop 的任意异常现在持久化 `failure_type` 和最多 12K 字符的完整 `failure_traceback`。
+- provider 返回值在进入 diagnostics/decision 前一次性转换为 immutable
+  `_CanonicalProviderResult`；缓存前缀、decision parser 和事件诊断后续只读这个稳定对象。
 
 fail-first 回归：
 

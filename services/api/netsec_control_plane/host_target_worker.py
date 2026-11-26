@@ -8,6 +8,7 @@ import copy
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1083,6 +1084,7 @@ def run_host_target_session(
                 metadata={"prompt_prefix": prompt_diagnostics},
             )
             raise
+        result = _canonical_provider_result(result)
         usage = _usage_with_estimated_cost(
             dict(getattr(result, "usage", {}) or {}),
             provider_meta,
@@ -2209,6 +2211,44 @@ def _provider_message_text(content: Any) -> str:
     return str(content or "")
 
 
+@dataclass(frozen=True)
+class _CanonicalProviderResult:
+    """Immutable, side-effect-free provider response consumed by Host code."""
+
+    raw: dict[str, Any]
+    message: dict[str, Any]
+    tool_calls: tuple[dict[str, Any], ...]
+    usage: dict[str, Any]
+
+
+def _canonical_provider_result(result: Any) -> _CanonicalProviderResult:
+    """Normalize a compatible provider result exactly once and idempotently."""
+
+    if isinstance(result, _CanonicalProviderResult):
+        return result
+    raw_value = getattr(result, "raw", {})
+    raw = dict(raw_value) if isinstance(raw_value, Mapping) else {}
+    message_value = getattr(result, "message", {})
+    message = dict(message_value) if isinstance(message_value, Mapping) else {}
+    tool_calls = _provider_message_tool_calls(message)
+    if not tool_calls:
+        compatible_calls = getattr(result, "tool_calls", ()) or ()
+        if isinstance(compatible_calls, (list, tuple)):
+            tool_calls = tuple(
+                dict(row) for row in compatible_calls if isinstance(row, Mapping)
+            )
+    if tool_calls:
+        message["tool_calls"] = [dict(row) for row in tool_calls]
+    usage_value = getattr(result, "usage", {})
+    usage = dict(usage_value) if isinstance(usage_value, Mapping) else {}
+    return _CanonicalProviderResult(
+        raw=raw,
+        message=message,
+        tool_calls=tool_calls,
+        usage=usage,
+    )
+
+
 def _provider_message_tool_calls(message: Any) -> tuple[dict[str, Any], ...]:
     """Return the response's authoritative message tool-call list once.
 
@@ -2294,6 +2334,7 @@ def _provider_tool_choice(
 def _provider_response_diagnostics(result: Any) -> dict[str, Any]:
     """Record non-sensitive response shape for contract-failure diagnosis."""
 
+    result = _canonical_provider_result(result)
     message = getattr(result, "message", None)
     message = dict(message) if isinstance(message, Mapping) else {}
     raw = getattr(result, "raw", None)
@@ -2527,6 +2568,7 @@ def _content_control_decision_is_actionable(decision: Mapping[str, Any]) -> bool
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
+    result = _canonical_provider_result(result)
     message = getattr(result, "message", None)
     content = _provider_message_text(
         message.get("content", "") if isinstance(message, Mapping) else ""

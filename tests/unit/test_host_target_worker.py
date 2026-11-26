@@ -48,9 +48,12 @@ def test_provider_message_tool_calls_survive_a_one_shot_compatibility_iterator()
             raise AssertionError("the normalized message list must be authoritative")
 
     result = _OneShotResult()
-    diagnostics = host_target_worker._provider_response_diagnostics(result)
-    decision = host_target_worker._decision_from_provider_result(result)
+    canonical = host_target_worker._canonical_provider_result(result)
+    diagnostics = host_target_worker._provider_response_diagnostics(canonical)
+    decision = host_target_worker._decision_from_provider_result(canonical)
 
+    assert host_target_worker._canonical_provider_result(canonical) is canonical
+    assert canonical.tool_calls[0]["function"]["name"] == "finish"
     assert diagnostics["tool_call_count"] == 1
     assert decision["decision"] == "finish"
 
