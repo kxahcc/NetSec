@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-26T08:42:00+08:00",
-  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177"],
+  "updated_at": "2026-11-26T19:55:00+08:00",
+  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178"],
   "release_policy": {
     "blocking_statuses": [
       "open_design",
@@ -965,6 +965,28 @@
       "status": "empirical_pending",
       "owner": "acceptance-platform",
       "notes": "The historical R177 cache remains 81.27%. A future run must demonstrate the live cache gain and non-regression ratchet."
+    },
+    {
+      "id": "r178-provider-tool-call-double-consumption",
+      "title": "Provider response diagnostics must not consume decision tool calls",
+      "category": "runtime_contract",
+      "invariant": "The normalized provider message tool-call list is a stable response value and must be read identically by diagnostics and decision parsing without consuming a compatibility iterator twice.",
+      "root_mechanism": "R178 completed the native model call with one tool call, then failed before Host turn commit with RuntimeError: generator raised StopIteration. Worker diagnostics and decision normalization both read result.tool_calls; a one-shot compatibility iterator can be exhausted on the second read and become PEP 479 RuntimeError.",
+      "evidence_runs": ["r178"],
+      "fix_commit": "5e08de4ed",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_worker.py::test_provider_message_tool_calls_survive_a_one_shot_compatibility_iterator",
+        "tests/unit/test_host_target_agent_loop.py::test_host_loop_failure_persists_the_original_traceback"
+      ],
+      "replay_evidence": [
+        "docs/r178-host-contract-trace.json.gz",
+        "docs/r178-behavior-trace.json.gz",
+        "docs/r178-final-state.json.gz"
+      ],
+      "capability_impact": "blocking",
+      "status": "fixed_awaiting_replay",
+      "owner": "agent-runtime",
+      "notes": "message.tool_calls is now authoritative and diagnostics/decision code no longer consume result.tool_calls twice. Host failures persist failure_type and traceback. R178 raw provider response was not retained, so the exact live response cannot yet be counterfactual-replayed; targeted tests and the 28 deterministic scenarios pass, but live-risk closure remains pending."
     }
   ]
 }
