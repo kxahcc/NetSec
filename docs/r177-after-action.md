@@ -109,5 +109,7 @@ frontend 和 exact-package 门后才算 deterministic 收口。
 - Kali strict package verification：PASS，manifest commit `05467dbd107f`，46 个 required paths，
   SBOM 406 components。
 - Kali same-package targeted regression：`715 passed`。
+- Kali 退役 release 目录清理：保留 active `quality-532c54a78` 与新 build
+  `quality-05467dbd1`，释放约 2.6GB；根盘 available 从 9.4GB 恢复到 12GB。
 
 运行中的 control plane 仍保留旧 build；本轮没有在未授权情况下切换 service 或启动 live run。
