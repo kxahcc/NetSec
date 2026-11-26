@@ -94,3 +94,20 @@ provider 稳定前缀因此整体失效，cache 从 proof 阶段的可复用前�
 
 R177 的原始 live 读数仍保持 FAIL。新的终态合同只有通过 replay、全量、guard、holdout、
 frontend 和 exact-package 门后才算 deterministic 收口。
+
+## 收口结果（commit `05467dbd1`）
+
+- full unit：`4635 passed, 4 skipped`。
+- guard：`170 passed`。
+- deterministic contract replay：`28/28 passed`，`dirty=false`。
+- holdout gate：`89 passed`，`dirty=false`。
+- release regression gate：`passed=true`，unit/guard/replay/frontend 全部绑定同一 clean commit。
+- closure ledger：52 项，blocking `0`；43 项 `closed_by_replay`，9 项 `empirical_pending`。
+- pre-run release gate：`passed=true`、`contracts_ready=true`；未使用 `--admit-live-run`。
+- exact package：`netsec-agent-v2-phase-r-v2-05467dbd1.zip`，SHA256
+  `2de946755fe66f5daddd01b6a21ada860b047f2f052952f300339f21708a3a11`。
+- Kali strict package verification：PASS，manifest commit `05467dbd107f`，46 个 required paths，
+  SBOM 406 components。
+- Kali same-package targeted regression：`715 passed`。
+
+运行中的 control plane 仍保留旧 build；本轮没有在未授权情况下切换 service 或启动 live run。

@@ -2713,3 +2713,33 @@ terminalization。R171 不补跑；这些条目关闭并通过 replay/全量/同
 - 验证：full unit `4621 passed, 4 skipped`；guard `170 passed`；deterministic replay `27/27` 场景通过（工作树 dirty 时按设计返回非零）；frontend typecheck/build、Ruff、compileall、diff-check 和 runtime ownership audit 通过。
 
 闭合账本现为 deterministic blocking 0；CSP capability、live efficiency 和 live coverage terminalization 作为独立 `empirical_pending` 保留。下一轮 live run 前仍须完成同一 clean commit 的 regression、holdout、exact package 和 Kali 同包门禁。
+
+### R177 后终态与 cache 收口（2026-11-26）
+
+R177 原始 clean run 保留为 FAIL：21 findings、23 verdicts，但 turn 116 仍以
+`budget_exhausted / unresolved_work_at_settlement_end` 结束。完整冻结与 17 条残余债见
+`docs/r177-after-action.md` 和 `docs/r177-*`。
+
+实现提交 `b9e1e7e87` 关闭了两个新的 deterministic 根因：
+
+- proof boundary 后不再只有“证明完”或“budget exhausted”两条互斥路径。模型可以针对
+  canonical ledger 中精确存在、目标证据已绑定、风险和未决效果可解释的残余 debt 提出
+  explicit deferral；平台验证 debt identity、目标/机制、证据、completion policy 和冻结快照。
+  deferral 不移除 debt，不计 proven/refuted，终态为 `finished_with_explicit_deferral`。
+  `coverage_complete`、mutation/finding-contract 债、伪造 identity、跨目标证据和 settlement
+  后的新目标事实均 fail closed。
+- settlement 从“丢弃 338 条 transcript 并写一条 handoff”改为 append-only handoff。R177
+  81.27% cache 的结构性前缀重置被关闭；900K/1M transcript floors 不变，也不通过增加
+  compaction 降成本。
+
+R177 exact Host state 离线反事实测试保留 21 findings/23 verdicts、17 debt 和 17 deferred
+coverage disposition，终态零 blocking debt 且无 budget exhaustion。同一 clean commit 的
+full unit `4635 passed, 4 skipped`、guard `170 passed`、replay `28/28`、holdout `89 passed`、
+frontend typecheck/build、Ruff/compileall/diff-check 和 runtime ownership 全部通过。
+
+closure ledger 现为 52 项：`closed_by_replay=43`、`empirical_pending=9`、blocking `0`。
+pre-run release gate 为 `passed=true / contracts_ready=true`，但没有使用
+`--admit-live-run`。exact package `netsec-agent-v2-phase-r-v2-05467dbd1.zip` SHA256
+`2de946755fe66f5daddd01b6a21ada860b047f2f052952f300339f21708a3a11` 已在新 Kali 目录严格
+校验，同包定向回归 `715 passed`。模型 live deferral 使用和 settlement cache 改善仍是
+独立 `empirical_pending`，不能由离线报告追认。
