@@ -104,11 +104,14 @@ frontend 和 exact-package 门后才算 deterministic 收口。
 - release regression gate：`passed=true`，unit/guard/replay/frontend 全部绑定同一 clean commit。
 - closure ledger：52 项，blocking `0`；43 项 `closed_by_replay`，9 项 `empirical_pending`。
 - pre-run release gate：`passed=true`、`contracts_ready=true`；未使用 `--admit-live-run`。
-- exact package：`netsec-agent-v2-phase-r-v2-05467dbd1.zip`，SHA256
-  `2de946755fe66f5daddd01b6a21ada860b047f2f052952f300339f21708a3a11`。
+- exact package：按最终 clean HEAD 重新构建；archive hash、manifest 和 SBOM 写入同包
+  provenance artifact，不以文档提交前生成的旧包代替最终构建。
 - Kali strict package verification：PASS，manifest commit `05467dbd107f`，46 个 required paths，
   SBOM 406 components。
 - Kali same-package targeted regression：`715 passed`。
+- 非 DVWA loopback holdout 的 3 秒 client timeout 在 full gate 负载下可复现为
+  `TimeoutError`；fixture 保持真实 HTTP 交易，仅将 client timeout 提升到 10 秒，避免测试
+  基础设施竞态，不改变产品合同或 oracle。
 - Kali 退役 release 目录清理：保留 active `quality-532c54a78` 与新 build
   `quality-05467dbd1`，释放约 2.6GB；根盘 available 从 9.4GB 恢复到 12GB。
 

@@ -126,7 +126,13 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
             arguments = call.get("arguments") or {}
             headers = arguments.get("headers") if isinstance(arguments.get("headers"), dict) else {}
             request = Request(str(arguments.get("url") or ""), headers=headers)
-            with urlopen(request, timeout=3) as response:  # noqa: S310 - loopback fixture only
+            # This fixture is intentionally a real loopback HTTP transaction,
+            # but the full release gate can briefly saturate the host thread
+            # pool. A 3-second client timeout made the holdout nondeterministic
+            # (TimeoutError on the baseline request) without changing any
+            # product contract. Ten seconds keeps the real transport path while
+            # removing that test-infrastructure race.
+            with urlopen(request, timeout=10) as response:  # noqa: S310 - loopback fixture only
                 body = response.read().decode()
             evidence_id = (
                 "ev_holdout_tenant_cache"
