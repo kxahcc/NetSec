@@ -196,10 +196,27 @@ def build_control_plane_tool_adapter(
             f"tool_arguments_schema_invalid:{resolved_tool_id}:{details}"
         )
 
+    def state_mutating(call: Mapping[str, Any]) -> bool:
+        """Use the registry's mutation semantics for duplicate suppression."""
+
+        tool_id = registry.resolve(str(call.get("tool_id") or ""))
+        if not registry.has(tool_id):
+            return True
+        arguments = call.get("arguments")
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+        if tool_id == "curl_http_probe":
+            return bool(
+                str(arguments.get("method") or "GET").strip().upper()
+                not in {"GET", "HEAD"}
+                or durable_mutation_signal(tool_id, arguments)
+            )
+        return bool(registry.get(tool_id).mutates_target_state)
+
     return HostToolGatewayAdapter(
         gateway,
         cancellation=cancellation,
         parallel_safe=parallel_safe,
+        state_mutating=state_mutating,
         argument_validator=validate_arguments,
     )
 

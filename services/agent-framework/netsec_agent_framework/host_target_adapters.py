@@ -70,6 +70,7 @@ SelfReviewGate = Callable[
     tuple[Iterable[Mapping[str, Any]], Mapping[str, Any]],
 ]
 ToolParallelSafety = Callable[[Mapping[str, Any]], bool]
+ToolMutationClassifier = Callable[[Mapping[str, Any]], bool]
 ToolCallPreparer = Callable[
     [Mapping[str, Any], HostTargetLoopState],
     Mapping[str, Any],
@@ -145,6 +146,7 @@ class HostToolGatewayAdapter:
         *,
         cancellation: ExecutionCancellation | None = None,
         parallel_safe: ToolParallelSafety | None = None,
+        state_mutating: ToolMutationClassifier | None = None,
         prepare_call: ToolCallPreparer | None = None,
         argument_validator: Callable[[str, dict[str, Any]], None] | None = None,
         max_workers: int = 4,
@@ -152,6 +154,7 @@ class HostToolGatewayAdapter:
         self.gateway = gateway
         self.cancellation = cancellation or ExecutionCancellation()
         self.parallel_safe = parallel_safe
+        self.state_mutating = state_mutating
         self.prepare_call = prepare_call
         self.argument_validator = argument_validator
         self.max_workers = max(1, int(max_workers))
@@ -337,7 +340,7 @@ class HostToolGatewayAdapter:
                 "reused_prior_result": True,
                 **(
                     {"suppressed_duplicate_mutation": True}
-                    if not self._state_neutral_read_call(call)
+                    if self._call_mutates_target(call)
                     else {}
                 ),
             },
@@ -379,7 +382,7 @@ class HostToolGatewayAdapter:
                 "reused_prior_result": True,
                 **(
                     {"suppressed_duplicate_mutation": True}
-                    if not self._state_neutral_read_call(call)
+                    if self._call_mutates_target(call)
                     else {}
                 ),
             },
@@ -428,6 +431,11 @@ class HostToolGatewayAdapter:
             "GET",
             "HEAD",
         }
+
+    def _call_mutates_target(self, call: Mapping[str, Any]) -> bool:
+        if self.state_mutating is not None:
+            return bool(self.state_mutating(call))
+        return not self._state_neutral_read_call(call)
 
     @staticmethod
     def _prior_successful_result(

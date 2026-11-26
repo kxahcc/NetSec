@@ -227,9 +227,10 @@ def test_registry_mutation_contract_controls_tool_reuse() -> None:
         state.model_copy(update={"recent_results": [first_change]}),
     )[0]
 
-    assert second_change["status"] == "success"
+    assert second_change["status"] == "reused_prior_result"
+    assert second_change["reused_from_call_id"] == "state-1"
+    assert second_change["observation_control"]["suppressed_duplicate_mutation"] is True
     assert executions == [
         "curl_http_probe",
-        "http_state_change_workflow",
         "http_state_change_workflow",
     ]
