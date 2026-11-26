@@ -74,7 +74,13 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     validate_agent_decision_turn,
 )
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger  # noqa: E402
-from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
+from netsec_agent_framework.host_target_adapters import HostToolGatewayAdapter  # noqa: E402
+from netsec_agent_framework.host_target_context import (  # noqa: E402
+    HostTargetPromptAssembler,
+    _bounded_turn_context,
+    _current_turn_context,
+    _provider_history_projection,
+)
 from netsec_agent_framework.tool_gateway import durable_mutation_signal  # noqa: E402
 from netsec_control_plane import agent_worker_runner  # noqa: E402
 from netsec_control_plane.agent_runtime import (  # noqa: E402
@@ -1103,6 +1109,174 @@ def replay() -> dict[str, Any]:
         _scenario(
             "provider_response_boundary_is_one_shot",
             provider_response_boundary_is_one_shot,
+        )
+    )
+
+    def observation_controls_are_not_tool_arguments() -> None:
+        call = HostToolGatewayAdapter._validate_call(
+            {
+                "call_id": "call-r178-refresh",
+                "tool_id": "curl_http_probe",
+                "reason": "Request a fresh target observation.",
+                "arguments": {
+                    "url": "http://target.test/phpinfo.php",
+                    "method": "GET",
+                    "fresh_observation": True,
+                    "reuse_policy": "refresh",
+                },
+            }
+        )
+        assert call["arguments"] == {
+            "url": "http://target.test/phpinfo.php",
+            "method": "GET",
+            "reason": "Request a fresh target observation.",
+        }
+        assert call["fresh_observation"] is True
+        assert call["reuse_policy"] == "refresh"
+
+    scenarios.append(
+        _scenario(
+            "observation_controls_are_not_tool_arguments",
+            observation_controls_are_not_tool_arguments,
+        )
+    )
+
+    def upload_artifact_readback_materializes_the_proof_lane() -> None:
+        target = "http://target.test/files/probe.txt"
+        state = HostTargetLoopState(
+            engagement_id="eng-r178-upload-replay",
+            host_run_id="run-r178-upload-replay",
+            target="http://target.test/",
+            evidence_refs=["ev-upload"],
+            recent_results=[],
+        )
+        result = {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "evidence_refs": ["ev-upload"],
+            "request_arguments": {
+                "change": {
+                    "url": "http://target.test/upload",
+                    "method": "POST",
+                    "multipart_file": {
+                        "name": "uploaded",
+                        "filename": "probe.txt",
+                        "content": "UPLOAD_MARKER",
+                    },
+                    "assert_status": 200,
+                },
+                "post_change_readback": {
+                    "url": target,
+                    "method": "GET",
+                    "assert_contains": ["UPLOAD_MARKER"],
+                },
+            },
+            "payload": {
+                "change_verified": True,
+                "post_change_readback_verified": True,
+                "assertions": {
+                    "change": {
+                        "assert_status": [200],
+                        "assert_contains": [],
+                        "assert_not_contains": [],
+                    },
+                    "post_change_readback": {
+                        "assert_status": [],
+                        "assert_contains": ["UPLOAD_MARKER"],
+                        "assert_not_contains": [],
+                    },
+                },
+            },
+        }
+        _record_typed_evidence_facts(state, (result,))
+        kinds = {row["kind"] for row in state.evidence_facts}
+        assert {"upload_acceptance", "upload_readback"} <= kinds
+
+    scenarios.append(
+        _scenario(
+            "upload_artifact_readback_materializes_the_proof_lane",
+            upload_artifact_readback_materializes_the_proof_lane,
+        )
+    )
+
+    def tested_404_opportunity_is_terminal() -> None:
+        target = "http://target.test/missing.txt"
+        state = HostTargetLoopState(
+            engagement_id="eng-r178-404-replay",
+            host_run_id="run-r178-404-replay",
+            target="http://target.test/",
+            evidence_refs=["ev-404"],
+            evidence_facts=[
+                {
+                    "kind": "http_response",
+                    "target": target,
+                    "summary": "HTTP 404 Not Found",
+                    "evidence_refs": ["ev-404"],
+                }
+            ],
+            evidence_opportunities=[
+                {
+                    "opportunity_id": "opp-404",
+                    "target": target,
+                    "method": "GET",
+                    "fact_kinds": ["content_readback", "http_response"],
+                    "evidence_refs": ["ev-404"],
+                    "suggested_claim_classes": ["info_disclosure"],
+                }
+            ],
+            surface_review_records=[
+                {
+                    "endpoint": target,
+                    "method": "GET",
+                    "disposition": "tested",
+                    "basis": ["ev-404"],
+                    "evidence_refs": ["ev-404"],
+                    "reason": "Apache returned a 404 error page and no file bytes.",
+                    "decided_by": "model",
+                }
+            ],
+        )
+        ledger = build_canonical_domain_ledger(state)
+        assert not any(row.kind == "evidence_triage" for row in ledger.coverage_debt)
+
+    scenarios.append(
+        _scenario(
+            "tested_404_opportunity_is_terminal",
+            tested_404_opportunity_is_terminal,
+        )
+    )
+
+    def r178_context_projection_stays_bounded() -> None:
+        with gzip.open(
+            ROOT / "docs" / "r178-final-state.json.gz",
+            "rt",
+            encoding="utf-8",
+        ) as handle:
+            state = HostTargetLoopState.model_validate(json.load(handle)["state"])
+        transcript, _metrics = _provider_history_projection(
+            state.transcript,
+            max_chars_before_compaction=400_000,
+        )
+        context = _bounded_turn_context(
+            _current_turn_context(state),
+            max_chars=28_000,
+            list_limits={
+                "unreviewed": 48,
+                "endpoints": 48,
+                "surface_review_records": 48,
+                "unresolved_surface_reviews": 8,
+                "context_only": 12,
+                "coverage": 32,
+                "applicability": 48,
+            },
+        )
+        assert len(json.dumps(transcript, ensure_ascii=False)) <= 140_000
+        assert len(json.dumps(context, ensure_ascii=False, sort_keys=True)) <= 28_000
+
+    scenarios.append(
+        _scenario(
+            "r178_context_projection_stays_bounded",
+            r178_context_projection_stays_bounded,
         )
     )
 

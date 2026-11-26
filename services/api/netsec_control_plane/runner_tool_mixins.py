@@ -2434,6 +2434,17 @@ class _WebTrafficToolMixin:
                 default=str,
             )
 
+        def _readback_names_uploaded_artifact(request: Mapping[str, Any]) -> bool:
+            multipart_file = change.get("multipart_file")
+            if not isinstance(multipart_file, Mapping):
+                return False
+            filename = str(multipart_file.get("filename") or "").strip()
+            url = str(request.get("url") or request.get("target") or "").strip()
+            if not filename or not url:
+                return False
+            path = unquote(urlparse(url).path).rstrip("/")
+            return path.rsplit("/", 1)[-1].casefold() == filename.casefold()
+
         def _read_only_baseline(request: Mapping[str, Any]) -> dict[str, Any]:
             """Strip write-shaped fields from a credential pre-state oracle."""
 
@@ -2726,18 +2737,24 @@ class _WebTrafficToolMixin:
         upload_request = bool(
             change.get("multipart_file") or change.get("multipart_fields")
         )
+        upload_readback_exact = bool(
+            not upload_request
+            or _readback_names_uploaded_artifact(post_change_readback)
+        )
         if (
             upload_request
             and post_change_result is not None
             and post_change_ok
             and post_change_readback
             and _phase_has_content_assertion(post_change_readback)
+            and upload_readback_exact
         ):
             # For multipart writes, the independent post-change readback is the
             # stronger acceptance signal. A target may omit or change the
             # human-readable success string while still serving the uploaded
-            # bytes; do not discard that proof because the change assertion was
-            # phrased against the wrong marker.
+            # bytes. The response must name the exact uploaded artifact; a
+            # parent-directory autoindex is an observation, not proof that the
+            # child file exists.
             change_ok = True
         effect_probe_status = (
             str(getattr(getattr(effect_probe_result, "output", None), "status", "") or "")
@@ -2778,6 +2795,7 @@ class _WebTrafficToolMixin:
             and post_change_result is not None
             and post_change_ok
             and _phase_has_content_assertion(post_change_readback)
+            and upload_readback_exact
         ):
             # A state-changing endpoint may return a generic acknowledgement
             # while the durable effect is visible only through an independent
@@ -2871,6 +2889,8 @@ class _WebTrafficToolMixin:
             stage = "rollback"
         elif restored_to_baseline is False:
             stage = "restoration_mismatch"
+        elif upload_request and not upload_readback_exact:
+            stage = "post_change_readback"
         elif not change_ok:
             stage = "change"
         elif not post_change_ok:

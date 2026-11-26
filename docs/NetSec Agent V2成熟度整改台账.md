@@ -2743,3 +2743,32 @@ pre-run release gate 为 `passed=true / contracts_ready=true`，但没有使用
 `2de946755fe66f5daddd01b6a21ada860b047f2f052952f300339f21708a3a11` 已在新 Kali 目录严格
 校验，同包定向回归 `715 passed`。模型 live deferral 使用和 settlement cache 改善仍是
 独立 `empirical_pending`，不能由离线报告追认。
+
+### R178 provider 边界与后置确定性收口（2026-11-26）
+
+R178 唯一 clean acceptance run 保留为 FAIL：18 findings、29 blocking debt、112 turns、
+125 Host calls、83.89% cache、84,687 prompt median，turn 112 后因 provider response
+`generator raised StopIteration` 失败。完整结果和冻结产物见 `docs/r178-after-action.md`。
+
+后续离线审计按同一条失败 trace 依次关闭：
+
+- provider tool-call 双重消费：response 在 diagnostics/decision 前一次性转成 immutable
+  canonical result，message tool calls 为权威值，PEP 479 失败有明确合同错误和 traceback。
+- observation control：7 次 `fresh_observation`/`reuse_policy` 误入工具 arguments；adapter
+  现在先提升到调用级调度控制，再校验真实工具参数。
+- upload proof：exact uploaded-artifact readback 可独立满足 multipart effect phase；只对
+  精确 artifact 物化 `upload_acceptance`/`upload_readback`，父目录 autoindex 不能冒充。
+  verified cleanup 同时物化 `upload_cleanup_verified`。
+- coverage triage：tested 404 只有在 canonical 404 fact 与 exact opportunity evidence
+  同时匹配时才终态化；R178 frozen debt 由 29 降到 27。
+- duplicate read：exact curl GET/HEAD 按具体调用语义跨回合复用，不再被工具级 POST 能力
+  挡住；显式 refresh 仍可绕开。
+- context：历史投影 chunk 去除冗余 judgments/tools/guidance，protected frontier 服从硬预算。
+  R178 冻结状态的 transcript projection 为 133,608 字符、context 为 27,268 字符，估算总
+  prompt 约 192K 字符；未降低 316,800-token watermark，也未重写 append-only 历史。
+
+验证：adapter `54 passed`、Host loop `490 passed`、context `87 passed`、canonical ledger
+`68 passed`、phase-G tool depth `65 passed`、worker `77 passed`、tool contracts `32 passed`，
+Ruff 通过；deterministic replay 新增四个 R178 场景，当前共 33 个场景全部通过。R178 历史
+live 数字没有被追认；upload claim、CSP/CSRF、contract failure、cache 和 terminal success
+仍需未来授权的同一构建验收验证。

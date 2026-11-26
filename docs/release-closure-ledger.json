@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-26T19:55:00+08:00",
+  "updated_at": "2026-11-26T22:30:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178"],
   "release_policy": {
     "blocking_statuses": [
@@ -989,6 +989,94 @@
       "status": "closed_by_replay",
       "owner": "agent-runtime",
       "notes": "The provider response is now converted once into immutable _CanonicalProviderResult before diagnostics or decision parsing. message.tool_calls is authoritative and result.tool_calls is never consumed twice. The R178 final Host state now replays a native finish tool call through diagnostics, decision parsing and settlement validation in scenario provider_response_boundary_is_one_shot; one-shot iterator and PEP479 regression tests pass. Host failures additionally persist failure_type and traceback. The historical R178 live run remains failed and its other capability/coverage gaps are not rewritten by this deterministic closure."
+    },
+    {
+      "id": "r178-observation-control-schema-boundary",
+      "title": "Host observation controls must not be validated as tool arguments",
+      "category": "runtime_contract",
+      "invariant": "fresh_observation, reuse_policy and intentional_refresh remain Host scheduling controls even when a provider serializes them inside tool arguments; only registered tool parameters reach the tool schema.",
+      "root_mechanism": "R178 sent the same observation-control fields inside curl_http_probe arguments seven times. The tool correctly rejected them as additionalProperties, but the Host adapter had already failed to separate scheduling metadata from transport arguments, wasting repair turns.",
+      "evidence_runs": ["r178"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_adapters.py::test_observation_controls_are_hoisted_before_tool_schema_validation"
+      ],
+      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "The adapter now removes these three fields before schema validation, preserves them on the call envelope, and keeps the canonical request arguments limited to actual tool parameters. The replay scenario observation_controls_are_not_tool_arguments covers the exact R178 failure signature."
+    },
+    {
+      "id": "r178-upload-artifact-proof-materialization",
+      "title": "A verified upload artifact must materialize upload proof facts",
+      "category": "evidence_contract",
+      "invariant": "A multipart upload is proof-ready only when the change is accepted or independently observed and the readback names the exact uploaded artifact; an empty parent autoindex cannot substitute for artifact readback.",
+      "root_mechanism": "R178 turn 74 read the exact uploaded artifact and verified cleanup, but the Host projector required a content marker in the upload response before projecting transaction proof. It retained only a generic state readback and parent-directory observation, so the file_upload lane stayed missing despite artifact evidence.",
+      "evidence_runs": ["r178"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_upload_artifact_readback_supplies_the_proof_lane_without_a_change_marker",
+        "tests/unit/test_host_target_agent_loop.py::test_upload_parent_autoindex_cannot_supply_upload_artifact_facts",
+        "tests/unit/test_phase_g_tool_depth.py::test_upload_parent_autoindex_is_not_the_uploaded_artifact_readback"
+      ],
+      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-agent",
+      "notes": "Exact artifact readback now satisfies the independent-effect phase for multipart writes and emits upload_acceptance, upload_readback and upload_cleanup_verified. Parent-directory autoindex remains model-classifiable observation evidence and fails the artifact readback contract."
+    },
+    {
+      "id": "r178-tested-404-triage-terminal",
+      "title": "A model-tested 404 surface must not recreate evidence-triage debt",
+      "category": "coverage_lifecycle",
+      "invariant": "A tested disposition with exact target evidence terminally triages the matching 404 opportunity while leaving unrelated opportunities open.",
+      "root_mechanism": "R178 explicitly dispositioned cmdproof77 artifacts as tested 404 pages, but the canonical reducer only honored not_applicable/duplicate/out_of_scope surface reviews. Two stale content-readback opportunities recreated blocking evidence-triage debt and claim-ready work.",
+      "evidence_runs": ["r178"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_tested_surface_review_triages_only_the_opportunity_it_cited",
+        "tests/unit/test_canonical_domain_ledger.py::test_tested_surface_review_does_not_consume_vulnerability_evidence"
+      ],
+      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "Tested disposition now closes an opportunity only when the canonical response fact is HTTP 404 and the review cites that opportunity's exact evidence. Setup, disclosure and vulnerability evidence cannot be consumed merely by being visited. The R178 frozen state now projects 27 instead of 29 blocking debts."
+    },
+    {
+      "id": "r178-context-history-workboard-budget",
+      "title": "Frozen prompt projection must stay below its workboard budget",
+      "category": "context_efficiency",
+      "invariant": "Historical tool/result digests and the settlement workboard must enforce declared character ceilings without lowering the 316800-token transcript watermark or rewriting append-only history.",
+      "root_mechanism": "R178 projected 352 old messages into about 204K characters of dense historical chunks and the protected settlement lists pushed the nominal 28K context above 31K. The resulting prompt median was 84,687 tokens with 83.89% cache.",
+      "evidence_runs": ["r178"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_context.py::test_r178_frozen_state_projects_without_replaying_redundant_history"
+      ],
+      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "History chunks now retain fewer decisions/tools/guidance rows with tighter summaries, and protected frontier rows are compacted to identity plus evidence pointers when the hard cap is reached. The R178 frozen projection is 133,608 transcript characters and 27,268 context characters, yielding an estimated 192,047-character prompt without changing transcript retention."
+    },
+    {
+      "id": "r178-state-neutral-read-reuse",
+      "title": "Repeated state-neutral GETs must reuse the prior receipt",
+      "category": "runtime_efficiency",
+      "invariant": "An exact curl GET/HEAD without an intentional refresh must reuse a successful prior receipt even though the tool supports mutating methods.",
+      "root_mechanism": "R178 produced nine duplicate successful actions. The adapter correctly classified GET as state-neutral, but reuse also required the tool-wide parallel-safe flag, which remains false for a POST-capable curl tool.",
+      "evidence_runs": ["r178"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_adapters.py::test_exact_curl_get_is_reused_across_turns_even_for_a_post_capable_tool"
+      ],
+      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Cross-turn reuse and batch deduplication now use the call's GET/HEAD semantics rather than the tool's broad mutation capability. Explicit fresh_observation or reuse_policy=refresh still bypasses reuse."
     }
   ]
 }

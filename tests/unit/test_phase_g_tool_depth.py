@@ -1299,13 +1299,18 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
         envelope={"risk_mode": "open_mode", "target": {}},
     )
     calls: list[tuple[str, dict[str, Any]]] = []
+    uploaded = {"present": False}
 
     def fake_transport(tool_id: str, arguments: dict[str, Any]):
         calls.append((tool_id, dict(arguments)))
         url = str(arguments.get("url") or "")
         if url.endswith("/upload"):
+            uploaded["present"] = True
             status, body = 200, "UPLOAD_MARKER accepted"
-        elif url.endswith("/pre-readback"):
+        elif url.endswith("/cleanup"):
+            uploaded["present"] = False
+            status, body = 404, "Not Found"
+        elif url.endswith("/uploads/probe.txt") and uploaded["present"]:
             status, body = 200, "UPLOAD_MARKER"
         else:
             status, body = 404, "Not Found"
@@ -1323,7 +1328,7 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
     result = runtime._call_http_state_change_workflow(
         {
             "baseline": {
-                "url": "http://target.test/post-readback",
+                    "url": "http://target.test/uploads/probe.txt",
                 "assert_status": 404,
                 "assert_not_contains": ["UPLOAD_MARKER"],
             },
@@ -1339,7 +1344,7 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
                 "assert_contains": ["UPLOAD_MARKER"],
             },
             "post_change_readback": {
-                "url": "http://target.test/pre-readback",
+                    "url": "http://target.test/uploads/probe.txt",
                 "assert_status": 200,
                 "assert_contains": ["UPLOAD_MARKER"],
             },
@@ -1349,7 +1354,7 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
                 "assert_not_contains": ["UPLOAD_MARKER"],
             },
             "readback": {
-                "url": "http://target.test/post-readback",
+                    "url": "http://target.test/uploads/probe.txt",
                 "assert_status": 404,
                 "assert_not_contains": ["UPLOAD_MARKER"],
             },
@@ -1369,13 +1374,15 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
         "curl_http_probe",
         "curl_http_probe",
         "curl_http_probe",
+        "curl_http_probe",
     ]
     assert [arguments["url"] for _tool_id, arguments in calls] == [
-        "http://target.test/post-readback",
+        "http://target.test/uploads/probe.txt",
         "http://target.test/upload",
-        "http://target.test/pre-readback",
+        "http://target.test/uploads/probe.txt",
+        "http://target.test/uploads/",
         "http://target.test/cleanup",
-        "http://target.test/post-readback",
+        "http://target.test/uploads/probe.txt",
     ]
     assert calls[1][1]["multipart_file"]["filename"] == "probe.txt"
     assert calls[1][1]["reason"] == "http_state_change_workflow:change"
@@ -1383,6 +1390,7 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
         "http_state_change_workflow:baseline",
         "http_state_change_workflow:change",
         "http_state_change_workflow:post_change_readback",
+        "http_state_change_workflow:upload_parent_directory",
         "http_state_change_workflow:rollback",
         "http_state_change_workflow:readback",
     ]
@@ -1737,6 +1745,85 @@ def test_upload_workflow_probes_parent_directory_before_cleanup(tmp_path) -> Non
     assert payload["typed_evidence_facts"][0]["kind"] == (
         "upload_parent_directory_observation"
     )
+
+
+def test_upload_parent_autoindex_is_not_the_uploaded_artifact_readback(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-upload-parent-not-artifact",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    def fake_transport(tool_id: str, arguments: dict[str, Any]):
+        url = str(arguments.get("url") or "")
+        method = str(arguments.get("method") or "GET").upper()
+        if url.endswith("/upload") and method == "POST":
+            status, body = 200, "file upload form"
+        elif url.endswith("/uploads/"):
+            status, body = 200, '<a href="probe.txt">probe.txt</a>'
+        elif url.endswith("/uploads/probe.txt") and method == "DELETE":
+            status, body = 200, "deleted"
+        elif url.endswith("/uploads/probe.txt"):
+            status, body = 404, "Not Found"
+        else:
+            status, body = 200, "File Upload"
+        return runtime._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary=f"HTTP/1.1 {status}",
+            stdout={"status": status, "body": body},
+            stderr="",
+            command=("curl", url),
+            request_arguments=arguments,
+        )
+
+    runtime._call_tool_runtime = fake_transport  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "baseline": {
+                "url": "http://target.test/uploads/probe.txt",
+                "assert_status": 404,
+            },
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "probe.txt",
+                    "content": "UPLOAD_MARKER",
+                },
+                "assert_status": 200,
+            },
+            "post_change_readback": {
+                "url": "http://target.test/uploads/",
+                "assert_contains": ["probe.txt"],
+            },
+            "rollback": {
+                "url": "http://target.test/uploads/probe.txt",
+                "method": "DELETE",
+                "assert_status": 200,
+            },
+            "readback": {
+                "url": "http://target.test/uploads/probe.txt",
+                "assert_status": 404,
+                "assert_not_contains": ["probe.txt"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "failed"
+    assert payload["stage"] == "post_change_readback"
+    assert payload["change_verified"] is False
 
 
 def test_stored_xss_workflow_proves_browser_execution_and_restoration(

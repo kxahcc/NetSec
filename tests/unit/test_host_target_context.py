@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import sys
 from pathlib import Path
@@ -2176,6 +2177,43 @@ def test_hard_context_compaction_preserves_all_actionable_evidence_opportunities
         "evidence_opportunities", 0
     ) == 0
     assert len(prompt.context_message["content"]) <= 28_000
+
+
+def test_r178_frozen_state_projects_without_replaying_redundant_history() -> None:
+    fixture = ROOT / "docs" / "r178-final-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    projected_transcript, metrics = _provider_history_projection(
+        state.transcript,
+        max_chars_before_compaction=400_000,
+    )
+    context = _bounded_turn_context(
+        _current_turn_context(state),
+        max_chars=28_000,
+        list_limits={
+            "unreviewed": 48,
+            "endpoints": 48,
+            "surface_review_records": 48,
+            "unresolved_surface_reviews": 8,
+            "context_only": 12,
+            "coverage": 32,
+            "applicability": 48,
+        },
+    )
+
+    assert metrics["history_projection_compacted_messages"] == 352
+    assert len(json.dumps(projected_transcript, ensure_ascii=False)) <= 140_000
+    assert len(json.dumps(context, ensure_ascii=False, sort_keys=True)) <= 28_000
+    assert context["coverage_debt"]
+    assert {
+        row["opportunity_id"]
+        for row in context["evidence_opportunities"]
+    } >= {
+        "evidence-opportunity-934c84212d66b742",
+        "evidence-opportunity-bc2f3a9faefeabee",
+    }
 
 
 def test_claim_ready_contracts_survive_the_standard_context_compression() -> None:

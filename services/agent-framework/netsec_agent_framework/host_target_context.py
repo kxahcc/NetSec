@@ -148,9 +148,9 @@ _MAX_OPEN_OBLIGATION_IDS = 32
 _MAX_REPLAY_CONTEXT_MESSAGES = 1
 _HISTORY_FULL_TAIL_MESSAGES = 24
 _HISTORY_CHUNK_MESSAGES = 32
-_HISTORY_TOOL_SUMMARY_CHARS = 220
-_HISTORY_DECISION_REASON_CHARS = 240
-_HISTORY_GUIDANCE_CHARS = 480
+_HISTORY_TOOL_SUMMARY_CHARS = 180
+_HISTORY_DECISION_REASON_CHARS = 200
+_HISTORY_GUIDANCE_CHARS = 320
 _MIN_HISTORY_COMPACTION_TRIGGER_CHARS = 400_000
 _HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO = 0.85
 
@@ -637,12 +637,12 @@ def _provider_history_projection(
             "kind": "historical_transcript_chunk",
             "start_message_index": chunk_start,
             "message_count": len(chunk),
-            "decisions": decisions[-8:],
-            "tools": tools[-16:],
-            "guidance": guidance[-8:],
-            "omitted_decisions": max(0, len(decisions) - 8),
-            "omitted_tools": max(0, len(tools) - 16),
-            "omitted_guidance": max(0, len(guidance) - 8),
+            "decisions": decisions[-4:],
+            "tools": tools[-6:],
+            "guidance": guidance[-3:],
+            "omitted_decisions": max(0, len(decisions) - 4),
+            "omitted_tools": max(0, len(tools) - 6),
+            "omitted_guidance": max(0, len(guidance) - 3),
         }
         projected.append(
             {
@@ -2444,7 +2444,13 @@ def _bounded_turn_context(
         coverage_value = projected.get("coverage_gaps")
         coverage_debt_value = projected.get("coverage_debt")
         protected_lists = {
-            key: projected[key]
+            key: _bounded_json_value(
+                list(projected[key])[:4]
+                if isinstance(projected[key], (list, tuple))
+                else projected[key],
+                max_string=180,
+                max_items=4,
+            )
             for key in _HARD_CONTEXT_PROTECTED_LISTS
             if key in projected
         }
@@ -2486,6 +2492,45 @@ def _bounded_turn_context(
             projected["coverage_gaps"] = _compact_coverage_for_hard_budget(
                 coverage_value
             )
+        if _serialized_chars(projected) > body_budget:
+            identity_fields = (
+                "opportunity_id",
+                "obligation_id",
+                "debt_id",
+                "kind",
+                "target",
+                "method",
+                "parameter",
+                "class",
+                "mechanism_class",
+                "effect_kind",
+                "evidence_refs",
+                "suggested_claim_classes",
+                "claim_ready",
+                "missing_proof_evidence",
+                "reason",
+            )
+            for key in (
+                "evidence_opportunities",
+                "claim_ready_opportunities",
+                "deferred_claim_drafts",
+            ):
+                rows = projected.get(key)
+                if not isinstance(rows, (list, tuple)):
+                    continue
+                projected[key] = [
+                    {
+                        field: _bounded_json_value(
+                            row.get(field),
+                            max_string=120,
+                            max_items=4,
+                        )
+                        for field in identity_fields
+                        if row.get(field) not in (None, "", [], {})
+                    }
+                    for row in rows[:4]
+                    if isinstance(row, Mapping)
+                ]
     if _serialized_chars(projected) > body_budget and isinstance(
         projected.get("target_state"), Mapping
     ):

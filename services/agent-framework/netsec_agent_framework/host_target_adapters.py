@@ -105,7 +105,10 @@ _REUSE_METADATA_ARGUMENTS = frozenset(
     {
         "asset_id",
         "evidence_goal",
+        "fresh_observation",
+        "intentional_refresh",
         "reason",
+        "reuse_policy",
     }
 )
 
@@ -398,11 +401,21 @@ class HostToolGatewayAdapter:
         return reused
 
     def _can_reuse_call(self, call: Mapping[str, Any]) -> bool:
+        state_neutral = self._state_neutral_read_call(call)
+        reusable_read = bool(
+            state_neutral
+            and str(call.get("tool_id") or "") == "curl_http_probe"
+        )
         return bool(
-            self._state_neutral_read_call(call)
+            state_neutral
             and
-            self.parallel_safe is not None
-            and self.parallel_safe(call)
+            (
+                reusable_read
+                or (
+                    self.parallel_safe is not None
+                    and self.parallel_safe(call)
+                )
+            )
             and str(call.get("reuse_policy") or "reuse_read_only") != "refresh"
             and not bool(call.get("fresh_observation"))
         )
@@ -463,6 +476,23 @@ class HostToolGatewayAdapter:
                 f"tool call {tool_id!r} arguments must be an object"
             )
         normalized_arguments = dict(arguments)
+        # Observation reuse is a Host scheduling contract, not part of the
+        # underlying tool schema. Providers sometimes serialize the control
+        # fields inside ``arguments`` even though the tool itself rejects
+        # additionalProperties. Preserve their meaning on the call envelope so
+        # dedup/refresh still works, while dispatching only the registered tool
+        # parameters.
+        observation_control: dict[str, Any] = {}
+        for key in (
+            "fresh_observation",
+            "reuse_policy",
+            "intentional_refresh",
+        ):
+            if key not in normalized_arguments:
+                continue
+            value = normalized_arguments.pop(key)
+            if value not in (None, "", [], {}):
+                observation_control[key] = value
         call_reason = str(
             call.get("reason")
             or call.get("why")
@@ -497,11 +527,13 @@ class HostToolGatewayAdapter:
                 "baseline (for credential changes), change, post_change_readback, "
                 "rollback and readback; raw mutating curl/browser calls are not executable."
             )
-        return {
+        prepared_call = {
             **dict(call),
             "tool_id": tool_id,
             "arguments": normalized_arguments,
         }
+        prepared_call.update(observation_control)
+        return prepared_call
 
     @staticmethod
     def _policy_blocked_result(

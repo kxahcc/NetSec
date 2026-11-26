@@ -3601,6 +3601,18 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         and _coverage_target(raw.get("endpoint"))
         and str(raw.get("reason") or "").strip()
     }
+    model_tested_404_reviews = {
+        (
+            _coverage_target(raw.get("endpoint")).casefold(),
+            str(raw.get("method") or "GET").strip().upper(),
+        ): raw
+        for raw in (getattr(state, "surface_review_records", ()) or ())
+        if isinstance(raw, Mapping)
+        and str(raw.get("decided_by") or "model").strip().lower() == "model"
+        and str(raw.get("disposition") or "").strip().lower() == "tested"
+        and _coverage_target(raw.get("endpoint")).casefold() in not_found_targets
+        and str(raw.get("reason") or "").strip()
+    }
     for raw in canonical_evidence_opportunities(state):
         refs = _strings(raw.get("evidence_refs"))
         opportunity_id = str(raw.get("opportunity_id") or "")
@@ -3692,12 +3704,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 # review of the observed input. Historical opportunity rows must
                 # not recreate evidence-triage debt after that review.
                 continue
-        surface_review = model_surface_reviews.get(
-            (
-                _coverage_target(raw.get("target")).casefold(),
-                opportunity_method,
-            )
+        surface_review_key = (
+            _coverage_target(raw.get("target")).casefold(),
+            opportunity_method,
         )
+        surface_review = model_surface_reviews.get(
+            surface_review_key
+        ) or model_tested_404_reviews.get(surface_review_key)
         if surface_review:
             review_refs = _evidence_aliases(
                 (

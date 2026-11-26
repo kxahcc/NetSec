@@ -178,6 +178,79 @@ def test_control_plane_tool_adapter_normalizes_and_preflights_schema_aliases() -
     assert "target" not in gateway.calls[0][1]
 
 
+def test_observation_controls_are_hoisted_before_tool_schema_validation() -> None:
+    schema = {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+            "url": {"type": "string"},
+            "method": {"type": "string"},
+            "reason": {"type": "string"},
+        },
+        "additionalProperties": False,
+    }
+
+    class Registry:
+        def resolve(self, tool_id: str) -> str:
+            return tool_id
+
+        def has(self, _tool_id: str) -> bool:
+            return True
+
+        def get(self, _tool_id: str):
+            return SimpleNamespace(repeatable=True, mutates_target_state=True)
+
+        def parameters_schema(self, _tool_id: str) -> dict:
+            return schema
+
+    class Gateway:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict]] = []
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls.append((tool_id, dict(arguments)))
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "page"},
+                request_arguments=dict(arguments),
+            )
+
+    gateway = Gateway()
+    adapter = build_control_plane_tool_adapter(gateway, registry=Registry())
+    result = adapter(
+        (
+            {
+                "call_id": "call-observation-control",
+                "tool_id": "curl_http_probe",
+                "reason": "Read the target without reusing a stale observation.",
+                "arguments": {
+                    "url": "http://target.test/item",
+                    "method": "GET",
+                    "fresh_observation": True,
+                    "reuse_policy": "refresh",
+                    "intentional_refresh": True,
+                },
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["status"] == "success"
+    assert gateway.calls == [
+        (
+            "curl_http_probe",
+            {
+                "url": "http://target.test/item",
+                "method": "GET",
+                "reason": "Read the target without reusing a stale observation.",
+            },
+        )
+    ]
+    assert result["observation_control"]["fresh_observation"] is True
+    assert result["observation_control"]["reuse_policy"] == "refresh"
+
+
 def test_control_plane_tool_schema_failure_never_reaches_gateway() -> None:
     schema = {
         "type": "object",
@@ -282,6 +355,66 @@ def test_curl_get_is_reusable_even_when_the_tool_can_issue_post() -> None:
     assert gateway.calls == 1
     assert results[0]["status"] == "success"
     assert results[1]["status"] == "reused_prior_result"
+
+
+def test_exact_curl_get_is_reused_across_turns_even_for_a_post_capable_tool() -> None:
+    schema = {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+            "url": {"type": "string"},
+            "method": {"type": "string"},
+            "reason": {"type": "string"},
+        },
+    }
+
+    class Registry:
+        def resolve(self, tool_id: str) -> str:
+            return tool_id
+
+        def has(self, _tool_id: str) -> bool:
+            return True
+
+        def get(self, _tool_id: str):
+            return SimpleNamespace(repeatable=True, mutates_target_state=True)
+
+        def parameters_schema(self, _tool_id: str) -> dict:
+            return schema
+
+    class Gateway:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls += 1
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "page"},
+                request_arguments=dict(arguments),
+                evidence_refs=("ev-page",),
+                envelope={"envelope_id": "env-page"},
+                evidence_records=({"evidence_id": "ev-page"},),
+            )
+
+    gateway = Gateway()
+    adapter = build_control_plane_tool_adapter(gateway, registry=Registry())
+    call = {
+        "call_id": "get-1",
+        "tool_id": "curl_http_probe",
+        "reason": "Read the stable page.",
+        "arguments": {
+            "url": "http://target.test/item",
+            "method": "GET",
+        },
+    }
+    first = adapter((call,), _state())[0]
+    state = _state(recent_results=[first])
+    second = adapter(({**call, "call_id": "get-2"},), state)[0]
+
+    assert first["status"] == "success"
+    assert second["status"] == "reused_prior_result"
+    assert gateway.calls == 1
 
 
 def test_resource_read_gateway_result_emits_target_bound_content_readback() -> None:

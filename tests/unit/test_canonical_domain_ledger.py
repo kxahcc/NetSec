@@ -2424,6 +2424,63 @@ def test_model_surface_review_triages_opportunity_with_exact_evidence() -> None:
     assert not any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
 
 
+def test_tested_surface_review_triages_only_the_opportunity_it_cited() -> None:
+    target = "http://target.test/missing.txt"
+    state = HostTargetLoopState(
+        engagement_id="eng-tested-opportunity-review",
+        host_run_id="run-tested-opportunity-review",
+        target="http://target.test/",
+        evidence_refs=["ev-404"],
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "target": target,
+                "summary": "HTTP 404 Not Found",
+                "evidence_refs": ["ev-404"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-404",
+                "target": target,
+                "method": "GET",
+                "fact_kinds": ["content_readback", "http_response"],
+                "evidence_refs": ["ev-404"],
+                "suggested_claim_classes": ["info_disclosure"],
+            },
+            {
+                "opportunity_id": "opp-other",
+                "target": "http://target.test/actual-secret",
+                "method": "GET",
+                "fact_kinds": ["content_readback", "http_response"],
+                "evidence_refs": ["ev-secret"],
+                "suggested_claim_classes": ["info_disclosure"],
+            },
+        ],
+        surface_review_records=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "disposition": "tested",
+                "basis": ["ev-404"],
+                "evidence_refs": ["ev-404"],
+                "reason": "The response was a 404 Apache error page and disclosed no file.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    triage_targets = {
+        debt.target
+        for debt in ledger.coverage_debt
+        if debt.kind == "evidence_triage"
+    }
+    assert target not in triage_targets
+    assert "http://target.test/actual-secret" in triage_targets
+
+
 def test_terminal_surface_review_batches_inputs_on_the_same_transport() -> None:
     endpoint = "http://target.test/vulnerabilities/captcha"
     state = HostTargetLoopState(

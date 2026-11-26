@@ -110,5 +110,44 @@ fail-first 回归：
 - deterministic replay 的 29 个场景均通过；新增 `provider_response_boundary_is_one_shot`，
   使用 R178 final state 和 native finish tool call 重放完整 decision 边界。
 
-由于 R178 原始 raw provider response 未持久化，这个缺陷目前标记为 deterministic fix awaiting
-replay，而不是宣称 R178 的原始异常已经被百分百复现。没有启动新的 live run。
+由于 R178 原始 raw provider response 未持久化，这个缺陷通过 final state、native finish
+counterfactual、one-shot iterator 和 PEP 479 合同重放关闭，而不是宣称原始 Python frame 已被
+百分百复现。历史 R178 仍为失败；没有启动新的 live run。
+
+## 后置排查：工具合同、上传证明与上下文投影（2026-11-26）
+
+在 provider response 边界后用 R178 冻结 trace 继续审计，又关闭了五个可由同一运行证据直接
+证明的共同根因。R178 历史运行仍保持 `failed`，没有把离线修复追认成 live 成功。
+
+- observation control：R178 有 7 次把 `fresh_observation`/`reuse_policy` 写进
+  `curl_http_probe.arguments`，随后被工具 schema 正确拒绝。Host adapter 现在先把这些字段
+  提升为调用级调度控制，再对真实工具参数做 schema 校验；刷新语义保留，工具本身不再收到未知字段。
+- upload proof：R178 turn 74 已对 `proofmark73.txt` 完成精确 artifact readback 和 verified
+  cleanup，但旧 projector 要求上传响应本身带 content marker，最终只留下 generic
+  `state_change_readback`。现在 exact artifact readback 可以独立满足 multipart effect phase，
+  并物化 `upload_acceptance`、`upload_readback`、`upload_cleanup_verified`。父目录 autoindex
+  只能作为模型分类观察，不能冒充 artifact readback。
+- 404 triage：模型已用 exact evidence 把两个 cmdproof 路径判为 tested 404，但 reducer 只承认
+  `not_applicable`/`duplicate`/`out_of_scope`，于是重新生成 blocking triage debt。现在只有
+  canonical `HTTP 404` fact、exact opportunity evidence 和 model reason 同时存在时才终态化；
+  setup/disclosure/vulnerability evidence 不会因为 visited/tested 被静默吞掉。
+- duplicate GET：工具级 `mutates_target_state=true` 阻止了状态中性的 exact GET reuse，R178 因此
+  仍有 9 次成功重复动作。跨回合和同批 reuse 现在按具体 GET/HEAD 语义判断；显式
+  `fresh_observation` 或 `reuse_policy=refresh` 仍可绕过复用。
+- context projection：R178 的 352 条历史消息被压成约 204K 字符的 dense chunk，且 settlement
+  workboard 的 28K 硬上限实际达到 31K。历史 chunk 现在保留更少的决策/工具/guidance 行和更短
+  摘要，protected frontier 在硬预算下只保留 identity、evidence refs 和行动所需字段。R178
+  冻结状态的新投影为 133,608 字符 transcript + 27,268 字符 context，估算总 prompt 约 192K
+  字符；316,800 token transcript watermark 和 append-only 历史均未降低。
+
+新增 deterministic replay：
+
+- `observation_controls_are_not_tool_arguments`
+- `upload_artifact_readback_materializes_the_proof_lane`
+- `tested_404_opportunity_is_terminal`
+- `r178_context_projection_stays_bounded`
+
+新增/更新定向回归覆盖 adapter、Host loop、canonical ledger、state-change workflow 和 frozen
+context projection。R178 frozen state 的 evidence-triage debt 从 5 降到 3；历史 upload 事务
+仍是旧 build 的持久化事实，因此不会事后补写 finding。下一次 live 验收前仍需用当前 build
+证明 upload claim、CSP/CSRF、低 contract failure、cache 和 terminal success 同时成立。

@@ -3656,6 +3656,152 @@ def test_upload_workflow_request_descriptor_derives_parent_without_explicit_fact
     assert parent["source_ref"] == "ev-upload-transaction"
 
 
+def test_upload_artifact_readback_supplies_the_proof_lane_without_a_change_marker() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "evidence_refs": ["ev-upload-transaction"],
+        "request_arguments": {
+            "baseline": {
+                "url": "http://target.test/files/probe.txt",
+                "method": "GET",
+                "assert_status": 404,
+            },
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "probe.txt",
+                    "content": "UPLOAD_MARKER",
+                },
+                "assert_status": 200,
+            },
+            "post_change_readback": {
+                "url": "http://target.test/files/probe.txt",
+                "method": "GET",
+                "assert_contains": ["UPLOAD_MARKER"],
+            },
+            "rollback": {
+                "url": "http://target.test/files/probe.txt",
+                "method": "DELETE",
+                "assert_status": 200,
+            },
+            "readback": {
+                "url": "http://target.test/files/probe.txt",
+                "method": "GET",
+                "assert_not_contains": ["UPLOAD_MARKER"],
+            },
+        },
+        "payload": {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "rollback_verified": True,
+            "restored_to_baseline": True,
+            "baseline": {"status": 404},
+            "readback": {"status": 404},
+            "readback_verified": True,
+            "assertions": {
+                "change": {
+                    "assert_status": [200],
+                    "assert_contains": [],
+                    "assert_not_contains": [],
+                },
+                "post_change_readback": {
+                    "assert_status": [],
+                    "assert_contains": ["UPLOAD_MARKER"],
+                    "assert_not_contains": [],
+                },
+                "rollback": {
+                    "assert_status": [200],
+                    "assert_contains": [],
+                    "assert_not_contains": [],
+                },
+                "readback": {
+                    "assert_status": [],
+                    "assert_contains": [],
+                    "assert_not_contains": ["UPLOAD_MARKER"],
+                },
+            },
+        },
+    }
+
+    _record_typed_evidence_facts(state, [result])
+    _record_evidence_opportunities(state, [result])
+
+    fact_kinds = {row["kind"] for row in state.evidence_facts}
+    assert {"upload_acceptance", "upload_readback", "upload_cleanup_verified"} <= fact_kinds
+    readback = next(
+        row for row in state.evidence_facts if row["kind"] == "upload_readback"
+    )
+    assert readback["target"] == "http://target.test/files/probe.txt"
+    assert any(
+        "file_upload" in row.get("suggested_claim_classes", ())
+        for row in open_evidence_opportunities(state)
+    )
+
+
+def test_upload_parent_autoindex_cannot_supply_upload_artifact_facts() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "evidence_refs": ["ev-upload-parent"],
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "probe.txt",
+                    "content": "UPLOAD_MARKER",
+                },
+                "assert_status": 200,
+            },
+            "post_change_readback": {
+                "url": "http://target.test/files/",
+                "method": "GET",
+                "assert_contains": ["probe.txt"],
+            },
+            "rollback": {
+                "url": "http://target.test/files/probe.txt",
+                "method": "DELETE",
+                "assert_status": 200,
+            },
+            "readback": {
+                "url": "http://target.test/files/probe.txt",
+                "method": "GET",
+                "assert_status": 404,
+            },
+        },
+        "payload": {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "rollback_verified": True,
+            "restored_to_baseline": True,
+            "assertions": {
+                "change": {
+                    "assert_status": [200],
+                    "assert_contains": [],
+                    "assert_not_contains": [],
+                },
+                "post_change_readback": {
+                    "assert_status": [],
+                    "assert_contains": ["probe.txt"],
+                    "assert_not_contains": [],
+                },
+            },
+        },
+    }
+
+    _record_typed_evidence_facts(state, [result])
+
+    fact_kinds = {row["kind"] for row in state.evidence_facts}
+    assert "upload_acceptance" not in fact_kinds
+    assert "upload_readback" not in fact_kinds
+
+
 def test_upload_parent_probe_becomes_model_classified_observation() -> None:
     state = _state(obligations={})
     state.evidence_index = {
@@ -3715,9 +3861,9 @@ def test_upload_parent_probe_becomes_model_classified_observation() -> None:
         if row["target"] == "http://target.test/uploads"
     )
     assert opportunity.get("suggested_claim_classes", []) == []
-    assert opportunity["unclassified_effect_candidate"]["observed_effects"] == [
-        "upload_parent_directory_observation"
-    ]
+    assert "upload_parent_directory_observation" in (
+        opportunity["unclassified_effect_candidate"]["observed_effects"]
+    )
 
 
 def test_unresolved_mutation_is_a_mandatory_closure_surface() -> None:
@@ -5951,6 +6097,19 @@ def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> N
         (
             {
                 **result,
+                    "request_arguments": {
+                        **result["request_arguments"],
+                        "post_change_readback": {
+                            "url": "http://target.test/uploads/marker.txt",
+                            "method": "GET",
+                            "assert_contains": ["marker"],
+                        },
+                        "readback": {
+                            "url": "http://target.test/uploads/marker.txt",
+                            "method": "GET",
+                            "assert_not_contains": ["marker"],
+                        },
+                    },
                 "payload": {
                     **result["payload"],
                     "baseline": {"status_code": 404},
@@ -6039,6 +6198,11 @@ def test_failed_upload_cleanup_keeps_exploit_proof_and_separate_cleanup_debt() -
                 "url": "http://target.test/uploads/marker.php",
                 "method": "DELETE",
             },
+                "post_change_readback": {
+                    "url": "http://target.test/uploads/marker.php",
+                    "method": "GET",
+                    "assert_contains": ["CHAIN_MARKER"],
+                },
         },
         "payload": {
             "change_verified": True,

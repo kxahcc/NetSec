@@ -5053,6 +5053,22 @@ def _upload_request_descriptor(
     return None
 
 
+def _upload_readback_names_artifact(
+    request: Mapping[str, Any],
+    descriptor: tuple[str, str, str, str] | None,
+) -> bool:
+    """Whether a readback URL names the exact uploaded artifact."""
+
+    if descriptor is None:
+        return False
+    filename = str(descriptor[3] or "").strip()
+    url = str(request.get("url") or request.get("target") or "").strip()
+    if not filename or not url:
+        return False
+    path = unquote(urlparse(url).path).rstrip("/")
+    return path.rsplit("/", 1)[-1].casefold() == filename.casefold()
+
+
 def _workflow_cleanup_verified(payload: Mapping[str, Any]) -> bool:
     """Whether a transaction carries semantic rollback/readback proof."""
 
@@ -6391,12 +6407,21 @@ def _record_typed_evidence_facts(
                 reported_key="post_change_readback_semantic_assertion_present",
             )
         )
+        upload_request = _upload_request_descriptor(arguments)
+        upload_readback_exact = _upload_readback_names_artifact(
+            post_change_request,
+            upload_request,
+        )
         transaction_proof = bool(
             tool_id == "http_state_change_workflow"
             and payload.get("change_verified")
             and payload.get("post_change_readback_verified")
-            and change_semantic
             and post_change_semantic
+            and (
+                change_semantic
+                or (upload_request is not None and upload_readback_exact)
+            )
+            and (upload_request is None or upload_readback_exact)
         )
         if status not in _TOOL_READ_COMPLETED_STATUSES and not transaction_proof:
             continue
@@ -6629,7 +6654,6 @@ def _record_typed_evidence_facts(
                 )
                 fact_targets["state_change_readback"] = post_change_target
                 fact_methods["state_change_readback"] = post_change_method
-            upload_request = _upload_request_descriptor(arguments)
             if upload_request:
                 url, _, parameter, filename = upload_request
                 readback_url = _canonical_endpoint(
