@@ -111,7 +111,7 @@ R179 不补跑。下一轮 live run 前必须：
 3. 审计 artifact read URI 合同和 F01；
 4. 重新通过 full regression、replay、holdout、exact package 和 release gate。
 
-后置修复 `079784993` 已关闭前三项中的确定性缺陷：
+后置修复 `c67524aa0` 已关闭前三项中的确定性缺陷：
 
 - `check_dvwa_preflight.ps1` 现在默认且强制规范目标 `127.0.0.1:9100`，并要求
   Kali 端返回 DVWA marker，而不是只看端口或裸 200；修正后的端到端 preflight 已通过。

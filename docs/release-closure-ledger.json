@@ -1085,7 +1085,7 @@
       "invariant": "A live target link is healthy only while its reverse tunnel owner and end-to-end HTTP path are both alive; loss must terminate as an external target-unreachable result without continuing to consume settlement model calls.",
       "root_mechanism": "R179 lost its 9110 reverse tunnel during the run. Turn 77 issued a command-injection POST and stored-XSS GET that both timed out after 30 seconds, setting target_unreachable_streak=2 and freezing all remaining proof tools. Kali retained a dead 9110 listener while the current Windows DVWA endpoint on 9100 remained healthy.",
       "evidence_runs": ["r179"],
-      "fix_commit": "079784993",
+      "fix_commit": "c67524aa0",
       "fail_first_tests": [
         "tests/unit/test_deploy_assets.py::test_dvwa_preflight_pins_canonical_target_and_end_to_end_marker"
       ],
@@ -1107,7 +1107,7 @@
       "invariant": "An exact successful command-injection POST must not execute twice across turns without an explicit intentional refresh or a changed proof contract.",
       "root_mechanism": "R179 executed the same successful command-injection body at turns 74 and 75. The read-only GET duplicate guard worked, but mutating POST identity was still treated as non-reusable and re-executed.",
       "evidence_runs": ["r179"],
-      "fix_commit": "079784993",
+      "fix_commit": "c67524aa0",
       "fail_first_tests": [
         "tests/unit/test_host_target_adapters.py::test_exact_successful_mutating_post_is_suppressed_without_refresh",
         "tests/unit/test_host_target_adapters.py::test_identical_post_calls_in_one_batch_are_suppressed"
