@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import threading
+import traceback
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
 from urllib.parse import parse_qs, parse_qsl, unquote, urljoin, urlparse, urlunsplit
@@ -862,6 +863,8 @@ class HostTargetLoopRunner:
             )
         except Exception as exc:  # noqa: BLE001 - surfaced as loop failure
             state = self._last_state or state
+            state.budget["failure_type"] = type(exc).__name__
+            state.budget["failure_traceback"] = traceback.format_exc(limit=24)[-12_000:]
             if isinstance(exc, ExecutionCancelledError):
                 return self._cancelled_result(state, exc)
             state.terminal_status = "failed"

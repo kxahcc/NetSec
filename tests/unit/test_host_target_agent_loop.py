@@ -163,6 +163,23 @@ def test_judge_owned_and_terminal_obligation_statuses_are_distinct() -> None:
     }
 
 
+def test_host_loop_failure_persists_the_original_traceback() -> None:
+    def stop_iteration_turn(_state: HostTargetLoopState) -> dict[str, Any]:
+        raise StopIteration("synthetic provider iterator exhaustion")
+
+    result = HostTargetLoopRunner(
+        model_turn=stop_iteration_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    ).run(_state())
+
+    assert result.status == "failed"
+    assert result.state.budget["failure_type"] in {"StopIteration", "RuntimeError"}
+    assert "Traceback" in result.state.budget["failure_traceback"]
+    assert "StopIteration" in result.state.budget["failure_traceback"]
+
+
 def test_identical_no_progress_tool_batch_is_blocked_without_contract_failure() -> None:
     state = _state(obligations={})
     turn = {

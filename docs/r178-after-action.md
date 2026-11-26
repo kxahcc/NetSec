@@ -76,3 +76,32 @@ provider 的 `tool_calls`：该值由 `getattr(result, "tool_calls", ())` 转成
 R178 不补跑。`generator raised StopIteration` 必须在离线 replay/fault injection 中先复现并关闭，
 同时修复 contract failure、重复动作和 partial settlement，重新通过 full regression、holdout、
 release gate、exact package 和 Kali 同包门禁后，才能讨论新的 live run。
+
+## 后置排查：tool-call 双重消费（2026-11-26）
+
+事件时间线确认故障不在 provider 网络调用：turn 114 的 Host model request 已完成并记录了
+1 个 native tool call，15.6 秒完成，cache hit，随后才在 Host decision/route 边界失败。运行器当时
+只保留了异常字符串，没有保存 traceback，因此无法从 R178 直接得到具体 Python frame。
+
+代码审计发现一个确定的实现缺陷：provider response diagnostics 与
+`_decision_from_provider_result` 都通过 `getattr(result, "tool_calls")` 读取工具调用。
+虽然当前 `LLMResult` 正常构造为 tuple，但 worker 接受鸭子类型的 provider result；一次性迭代器
+或兼容生成器在第二次读取时可能触发 PEP 479 的 `RuntimeError: generator raised StopIteration`。
+这与 R178 的“模型调用 completed、随后 decision 阶段 RuntimeError”一致。
+
+修正：
+
+- 新增 `_provider_message_tool_calls`，优先从已经规范化的 `message["tool_calls"]` 读取；
+- diagnostics 和 decision normalization 不再分别消费 `result.tool_calls`；
+- 仅当 message 没有工具调用时才读取 list/tuple 形式的兼容字段，生成器不会被二次消费；
+- Host loop 的任意异常现在持久化 `failure_type` 和最多 12K 字符的完整 `failure_traceback`。
+
+fail-first 回归：
+
+- `test_provider_message_tool_calls_survive_a_one_shot_compatibility_iterator`；
+- `test_host_loop_failure_persists_the_original_traceback`；
+- Host loop/worker 聚合 `562 passed`；
+- deterministic replay 的 28 个场景均通过；工作树 dirty 时脚本按设计返回非零。
+
+由于 R178 原始 raw provider response 未持久化，这个缺陷目前标记为 deterministic fix awaiting
+replay，而不是宣称 R178 的原始异常已经被百分百复现。没有启动新的 live run。

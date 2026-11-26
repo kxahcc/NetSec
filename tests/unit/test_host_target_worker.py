@@ -27,6 +27,34 @@ from netsec_control_plane import agent_worker_runner  # noqa: E402
 from netsec_control_plane.host_target_session import _host_judgement_rows  # noqa: E402
 
 
+def test_provider_message_tool_calls_survive_a_one_shot_compatibility_iterator() -> None:
+    class _OneShotResult:
+        message = {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call-finish",
+                    "type": "function",
+                    "function": {"name": "finish", "arguments": "{}"},
+                }
+            ],
+        }
+        raw = {}
+        usage = {}
+
+        @property
+        def tool_calls(self):
+            raise AssertionError("the normalized message list must be authoritative")
+
+    result = _OneShotResult()
+    diagnostics = host_target_worker._provider_response_diagnostics(result)
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert diagnostics["tool_call_count"] == 1
+    assert decision["decision"] == "finish"
+
+
 def test_native_control_schemas_expose_explicit_coverage_deferral() -> None:
     schemas = {
         tool["function"]["name"]: tool["function"]["parameters"]

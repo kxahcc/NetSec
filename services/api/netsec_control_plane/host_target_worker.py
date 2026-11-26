@@ -2209,6 +2209,27 @@ def _provider_message_text(content: Any) -> str:
     return str(content or "")
 
 
+def _provider_message_tool_calls(message: Any) -> tuple[dict[str, Any], ...]:
+    """Return the response's authoritative message tool-call list once.
+
+    Some provider adapters expose ``result.tool_calls`` through an iterator-like
+    compatibility property. Reading that property in both diagnostics and
+    decision normalization can exhaust it and turn an internal StopIteration
+    into PEP 479's ``RuntimeError: generator raised StopIteration``. The
+    normalized chat message already contains the stable list, so prefer it and
+    never consume a one-shot provider iterator a second time.
+    """
+
+    if not isinstance(message, Mapping):
+        return ()
+    value = message.get("tool_calls")
+    if isinstance(value, Mapping):
+        value = (value,)
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(dict(row) for row in value if isinstance(row, Mapping))
+
+
 def _provider_tools_for_mode(
     tools: tuple[dict[str, Any], ...] | list[dict[str, Any]],
     *,
@@ -2281,7 +2302,13 @@ def _provider_response_diagnostics(result: Any) -> dict[str, Any]:
     choice = choices[0] if choices and isinstance(choices[0], Mapping) else {}
     content = _provider_message_text(message.get("content", ""))
     reasoning = _provider_message_text(message.get("reasoning_content", ""))
-    tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
+    tool_calls = _provider_message_tool_calls(message)
+    if not tool_calls:
+        compatible_calls = getattr(result, "tool_calls", ()) or ()
+        if isinstance(compatible_calls, (list, tuple)):
+            tool_calls = tuple(
+                dict(row) for row in compatible_calls if isinstance(row, Mapping)
+            )
     parsed_content = _parse_json_value(content)
     decision_keys: list[str] = []
     decision_name = ""
@@ -2537,7 +2564,13 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
             if reasoning_decision:
                 reasoning_decision["usage"] = dict(getattr(result, "usage", {}) or {})
                 return reasoning_decision
-    tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
+    tool_calls = _provider_message_tool_calls(message)
+    if not tool_calls:
+        compatible_calls = getattr(result, "tool_calls", ()) or ()
+        if isinstance(compatible_calls, (list, tuple)):
+            tool_calls = tuple(
+                dict(row) for row in compatible_calls if isinstance(row, Mapping)
+            )
     if not tool_calls and isinstance(message, Mapping):
         legacy_call = message.get("function_call")
         if isinstance(legacy_call, Mapping) and legacy_call:
