@@ -792,6 +792,12 @@ def host_target_event_payload(
             # canonical checkpoint/projection.
             "applicability_record_count": len(state.applicability_records),
             "applicability_records": list(state.applicability_records)[-64:],
+            "deferred_coverage_record_count": len(
+                state.deferred_coverage_records
+            ),
+            "deferred_coverage_records": list(
+                state.deferred_coverage_records
+            )[-64:],
             # Context Planner material is part of the Host prompt even before
             # the model chooses a skill_load/knowledge_search.  Publish the
             # bounded seed set separately from measured tool usage so the UI

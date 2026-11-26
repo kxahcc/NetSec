@@ -199,9 +199,18 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
         server.server_close()
         thread.join(timeout=3)
 
-    obligation = result.state.obligations[
-        "obligation:hypothesis:hyp-tenant-cache-scope"
-    ]
+    obligation_id = "obligation:hypothesis:hyp-tenant-cache-scope"
+    assert obligation_id in result.state.obligations, {
+        "status": result.status,
+        "reason": result.reason,
+        "terminal_reason": result.state.budget.get("terminal_reason"),
+        "failure_reason": result.state.budget.get("failure_reason"),
+        "turn_index": result.state.turn_index,
+        "hypotheses": result.state.hypotheses[-4:],
+        "evidence_refs": result.state.evidence_refs[-8:],
+        "last_transcript": result.state.transcript[-4:],
+    }
+    obligation = result.state.obligations[obligation_id]
     assert result.status == "finished"
     assert obligation["status"] == "accepted"
     assert obligation["claim_class"] == "custom_data_access"

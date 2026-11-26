@@ -69,6 +69,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_typed_evidence_facts,
     claim_ready_ids,
     open_evidence_opportunities,
+    settlement_reading,
     validate_agent_decision_turn,
 )
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger  # noqa: E402
@@ -1067,6 +1068,79 @@ def replay() -> dict[str, Any]:
 
     def acceptance_floor_single_source() -> None:
         assert _profile_thresholds("dvwa")["min_confirmed_findings"] == 20
+
+    def explicit_deferral_terminal_contract() -> None:
+        target = "http" + "://target.test/csp"
+        unit = {
+            "endpoint": target,
+            "method": "POST",
+            "location": "body_form",
+            "name": "include",
+        }
+        state = HostTargetLoopState(
+            engagement_id="eng-explicit-deferral",
+            host_run_id="run-explicit-deferral",
+            target=target,
+            obligations={},
+            input_points=[unit],
+            evidence_refs=["ev-observed"],
+            evidence_index={"ev-observed": {"evidence_ref": "ev-observed"}},
+            evidence_facts=[
+                {
+                    "kind": "http_response",
+                    "target": target,
+                    "evidence_refs": ["ev-observed"],
+                }
+            ],
+            applicability_records=[
+                {
+                    **unit,
+                    "classes": ["xss"],
+                    "narrowed": [],
+                    "basis": ["ev-observed"],
+                    "reason": "Execution remains possible but is not proven.",
+                    "decided_by": "model",
+                }
+            ],
+        )
+        debt = next(
+            row
+            for row in settlement_reading(state)["blocking_debts"]
+            if row["kind"] == "mechanism"
+        )
+        updated, condition = validate_agent_decision_turn(
+            state,
+            {
+                "decision": "finish",
+                "phase_label": "close",
+                "reason": "Explicitly defer the exact residual proof.",
+                "deferred_coverage_records": [
+                    {
+                        "debt_id": debt["debt_id"],
+                        "kind": debt["kind"],
+                        "target": debt["target"],
+                        "mechanism_class": debt.get("mechanism_class") or "",
+                        "basis": ["ev-observed"],
+                        "evidence_refs": ["ev-observed"],
+                        "reason": "The tool boundary prevents the final execution.",
+                        "unresolved_effect": "No execution is claimed.",
+                        "risk_rationale": "The residual risk remains explicit.",
+                    }
+                ],
+            },
+        )
+        reading = settlement_reading(updated)
+        assert condition == "finish"
+        assert reading["complete"] is False
+        assert reading["safe_to_finish"] is True
+        assert reading["explicit_deferral_debt_count"] == 1
+
+    scenarios.append(
+        _scenario(
+            "explicit_deferral_terminal_contract",
+            explicit_deferral_terminal_contract,
+        )
+    )
 
     scenarios.append(
         _scenario(

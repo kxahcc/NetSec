@@ -581,6 +581,12 @@ def register_engagement_host_routes(
             )
         partial_coverage = coverage_disposition in _PARTIAL_COVERAGE_DISPOSITIONS
         settlement = settlement_reading(state)
+        explicit_deferral_finish = bool(
+            loop_status == "finished"
+            and coverage_disposition == "finished_with_explicit_deferral"
+            and settlement["safe_to_finish"]
+            and int(settlement.get("explicit_deferral_debt_count") or 0) > 0
+        )
         truthful_partial_finish = bool(
             partial_coverage
             and (
@@ -606,6 +612,7 @@ def register_engagement_host_routes(
         if (
             loop_status == "finished"
             and not truthful_partial_finish
+            and not explicit_deferral_finish
             and not settlement["complete"]
         ):
             raise ContractViolation(
@@ -671,6 +678,10 @@ def register_engagement_host_routes(
                 "coverage_disposition": coverage_disposition,
                 "partial_coverage": partial_coverage,
                 "truthful_partial_finish": truthful_partial_finish,
+                "explicit_deferral_finish": explicit_deferral_finish,
+                "explicit_deferral_debt_count": int(
+                    settlement.get("explicit_deferral_debt_count") or 0
+                ),
                 "completion_mode": str(
                     state.budget.get("completion_mode") or ""
                 ),

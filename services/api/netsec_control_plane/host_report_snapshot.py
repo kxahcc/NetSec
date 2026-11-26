@@ -10,6 +10,7 @@ from netsec_agent_framework.domain_ledger import CanonicalDomainLedger
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     _completion_debt_partition,
+    _valid_explicit_deferral_for_debt,
 )
 
 
@@ -68,6 +69,11 @@ def build_host_report_snapshot(
     counts["confirmed_finding_count"] = len(ledger.findings)
     counts["completion_blocking_debt_count"] = len(blocking_debts)
     counts["completion_deferred_debt_count"] = len(deferrable_debts)
+    counts["completion_explicit_deferral_debt_count"] = sum(
+        1
+        for debt in deferrable_debts
+        if _valid_explicit_deferral_for_debt(state, debt) is not None
+    )
     counts["completion_safe_to_finish"] = bool(
         not blocking_debts
         and (
@@ -116,6 +122,7 @@ def build_host_report_snapshot(
                     "exhausted_reason",
                     "coverage_disposition",
                     "completion_mode",
+                    "completion_explicit_deferral_debt_count",
                 )
                 if key in budget
             },

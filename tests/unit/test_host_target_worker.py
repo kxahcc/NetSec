@@ -27,6 +27,27 @@ from netsec_control_plane import agent_worker_runner  # noqa: E402
 from netsec_control_plane.host_target_session import _host_judgement_rows  # noqa: E402
 
 
+def test_native_control_schemas_expose_explicit_coverage_deferral() -> None:
+    schemas = {
+        tool["function"]["name"]: tool["function"]["parameters"]
+        for tool in host_target_worker._HOST_TARGET_CONTROL_TOOLS
+    }
+
+    for control in ("record_state", "finish"):
+        records = schemas[control]["properties"]["deferred_coverage_records"]
+        item = records["items"]
+        assert item["required"] == [
+            "debt_id",
+            "basis",
+            "evidence_refs",
+            "reason",
+            "unresolved_effect",
+            "risk_rationale",
+        ]
+        assert item["properties"]["debt_id"]["minLength"] == 1
+    assert "deferred_coverage_records" in host_target_worker._HOST_TARGET_PROVIDER_STATE_FIELDS
+
+
 def test_text_protocol_tool_calls_become_executable_actions() -> None:
     result = SimpleNamespace(
         message={

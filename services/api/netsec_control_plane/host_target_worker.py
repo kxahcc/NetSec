@@ -102,6 +102,48 @@ _SOURCE_USAGE_ITEM_SCHEMA: dict[str, Any] = {
     },
     "required": ["claim_id"],
 }
+_DEFERRED_COVERAGE_ITEM_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "debt_id": {"type": "string", "minLength": 1, "maxLength": 240},
+        "kind": {"type": "string"},
+        "target": {"type": "string"},
+        "method": {"type": "string"},
+        "mechanism_class": {"type": "string"},
+        "basis": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {"type": "string", "maxLength": 400},
+        },
+        "evidence_refs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {"type": "string", "maxLength": 400},
+        },
+        "reason": {"type": "string", "minLength": 1, "maxLength": 800},
+        "unresolved_effect": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 800,
+        },
+        "risk_rationale": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 800,
+        },
+    },
+    "required": [
+        "debt_id",
+        "basis",
+        "evidence_refs",
+        "reason",
+        "unresolved_effect",
+        "risk_rationale",
+    ],
+}
 _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "type": "function",
@@ -195,7 +237,8 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
         "function": {
             "name": "record_state",
             "description": (
-                "Persist bounded applicability, surface-review or source-attribution "
+                "Persist bounded applicability, surface-review, explicit coverage "
+                "deferral or source-attribution "
                 "facts without testing new target surfaces. Include at least one "
                 "actual typed record; counts or a prose summary alone are invalid. "
                 "Use source_usage with claim_id=session after a Skill, knowledge or "
@@ -283,6 +326,11 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                             ],
                         },
                     },
+                    "deferred_coverage_records": {
+                        "type": "array",
+                        "maxItems": 16,
+                        "items": _DEFERRED_COVERAGE_ITEM_SCHEMA,
+                    },
                     "input_unit_updates": {"type": "array", "items": {"type": "object"}},
                     "surface_endpoint_updates": {"type": "array", "items": {"type": "object"}},
                     "source_usage": {
@@ -304,9 +352,11 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                 "Finish when the canonical frontier is safe, or in settlement when no "
                 "remaining evidence supports another claim. A partial finish is valid "
                 "only in settlement; blocking and deferred debt are preserved explicitly "
-                "in the partial report. Include structured applicability or surface-review "
-                "dispositions in the same call when they triage already-observed debt. During "
-                "proof, blocking debt must be resolved first."
+                "in the report. Use deferred_coverage_records only for exact already-observed "
+                "debt IDs that cannot be proven before the tool boundary; a deferral is "
+                "unresolved risk, never proof. Include structured applicability or "
+                "surface-review dispositions in the same call when they triage already-observed "
+                "debt. During proof, blocking debt must be resolved first."
             ),
             "parameters": {
                 "type": "object",
@@ -364,6 +414,11 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                                 "reason",
                             ],
                         },
+                    },
+                    "deferred_coverage_records": {
+                        "type": "array",
+                        "maxItems": 16,
+                        "items": _DEFERRED_COVERAGE_ITEM_SCHEMA,
                     },
                 },
                 "required": ["reason", "phase_label"]
@@ -427,6 +482,7 @@ _HOST_TARGET_PROVIDER_STATE_FIELDS = frozenset(
     {
         "applicability_records",
         "surface_review_records",
+        "deferred_coverage_records",
         "input_unit_updates",
         "surface_endpoint_updates",
         "target_resource_updates",

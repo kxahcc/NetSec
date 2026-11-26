@@ -589,6 +589,11 @@ class HostTargetLoopState(BaseModel):
     surface_focus_streaks: dict[str, int] = Field(default_factory=dict)
     last_surface_targets: list[str] = Field(default_factory=list)
     surface_review_records: list[dict[str, Any]] = Field(default_factory=list)
+    #: Model-authored risk acceptance for residual, already-observed coverage
+    #: debt. The platform validates each exact debt identity and keeps the
+    #: underlying debt in the canonical ledger. A deferral is not proof and may
+    #: never remove the debt from reports or capability scoring.
+    deferred_coverage_records: list[dict[str, Any]] = Field(default_factory=list)
     #: Tools surfaced by tool_search and not yet exercised.  This is a durable
     #: cache of the discovery result, so transcript compaction cannot turn a
     #: successful search back into "no specialist tool was available".
@@ -2448,6 +2453,11 @@ class HostTargetLoopRunner:
         )
         if completion["complete"]:
             update.budget["completion_mode"] = "coverage_complete"
+        elif (
+            completion["safe_to_finish"]
+            and int(completion.get("explicit_deferral_debt_count") or 0) > 0
+        ):
+            update.budget["completion_mode"] = "finished_with_explicit_deferral"
         elif bool(update.budget.get("settlement_model_partial_finish")):
             update.budget["completion_mode"] = "truthful_partial_finish"
         elif bool(update.budget.get("settlement_contract_repair_partial_finish")):
@@ -2457,6 +2467,13 @@ class HostTargetLoopRunner:
         if completion["complete"]:
             if not existing_disposition or existing_disposition.startswith("partial_"):
                 update.budget["coverage_disposition"] = "complete"
+        elif (
+            completion["safe_to_finish"]
+            and int(completion.get("explicit_deferral_debt_count") or 0) > 0
+        ):
+            update.budget["coverage_disposition"] = (
+                "finished_with_explicit_deferral"
+            )
         elif not existing_disposition.startswith("partial_"):
             update.budget["coverage_disposition"] = (
                 "partial_after_deferred_coverage"
@@ -2467,8 +2484,16 @@ class HostTargetLoopRunner:
         update.budget["completion_deferred_debt_count"] = completion[
             "deferrable_debt_count"
         ]
+        update.budget["completion_explicit_deferral_debt_count"] = int(
+            completion.get("explicit_deferral_debt_count") or 0
+        )
+        update.budget["completion_explicit_deferrals"] = list(
+            completion.get("explicit_deferrals") or ()
+        )[:64]
         update.budget.pop("exhausted_reason", None)
         update.budget.pop("terminal_reason", None)
+        if update.budget.get("completion_mode") == "finished_with_explicit_deferral":
+            update.budget["terminal_reason"] = "explicit_coverage_deferral"
         # The checkpoint is the first durable terminal decision consumed by the
         # worker completion callback. Apply the independent consistency guard
         # before saving it so a truthful partial finish cannot be checkpointed as
@@ -2544,6 +2569,14 @@ class HostTargetLoopRunner:
                     "complete_after_settlement_budget"
                 )
                 update.budget["completion_mode"] = "coverage_complete"
+            elif int(completion.get("explicit_deferral_debt_count") or 0) > 0:
+                update.budget["coverage_disposition"] = (
+                    "finished_with_explicit_deferral"
+                )
+                update.budget["completion_mode"] = (
+                    "finished_with_explicit_deferral"
+                )
+                update.budget["terminal_reason"] = "explicit_coverage_deferral"
             else:
                 update.budget["coverage_disposition"] = (
                     "partial_after_deferred_coverage"
@@ -2558,6 +2591,12 @@ class HostTargetLoopRunner:
             update.budget["completion_deferred_debt_count"] = completion[
                 "deferrable_debt_count"
             ]
+            update.budget["completion_explicit_deferral_debt_count"] = int(
+                completion.get("explicit_deferral_debt_count") or 0
+            )
+            update.budget["completion_explicit_deferrals"] = list(
+                completion.get("explicit_deferrals") or ()
+            )[:64]
             if blocked and not truthful_settlement_partial:
                 update.budget["exhausted_reason"] = (
                     "target_unreachable"
@@ -2605,6 +2644,13 @@ class HostTargetLoopRunner:
             else:
                 update.budget.pop("exhausted_reason", None)
                 update.budget.pop("terminal_reason", None)
+                if (
+                    update.budget.get("completion_mode")
+                    == "finished_with_explicit_deferral"
+                ):
+                    update.budget["terminal_reason"] = (
+                        "explicit_coverage_deferral"
+                    )
         else:
             update.terminal_status = "budget_exhausted"
             if not str(update.budget.get("exhausted_reason") or "").strip():
@@ -3009,13 +3055,14 @@ class HostTargetLoopRunner:
             # not let contract repair turn an infrastructure outage into an
             # unbounded model-call loop.
             state.budget["settlement_model_call_limit"] = 4
-        # Proof and closure are different jobs.  Keeping the full proof-loop
-        # transcript made models repeat execute_tools from an outdated action
-        # pattern even after provider tools were removed.  Typed target state,
-        # evidence references, report fields and coverage gaps are the durable
-        # memory needed for closure; old tool chatter is not.
+        # Proof and closure are different jobs, but settlement is not a new
+        # provider conversation. Replacing the transcript here destroyed the
+        # reusable cache prefix on every proof-to-close transition (R177 lost
+        # 338 messages and cache fell to 81.27%). Keep history append-only and
+        # make the settlement contract the newest instruction.
         previous_messages = len(state.transcript)
         state.transcript = [
+            *state.transcript,
             {
                 "role": "user",
                 "content": json.dumps(
@@ -3036,7 +3083,7 @@ class HostTargetLoopRunner:
                             "record_state",
                             "finish",
                         ],
-                        "prior_transcript_messages_dropped": previous_messages,
+                        "prior_transcript_messages": previous_messages,
                     }),
                     ensure_ascii=False,
                     sort_keys=True,
@@ -3051,6 +3098,7 @@ class HostTargetLoopRunner:
                 "kind": "settlement_transcript_handoff",
                 "prior_transcript_messages": previous_messages,
                 "remaining_transcript_messages": len(state.transcript),
+                "history_mode": "append_only",
             }
         )
         state.pending_tool_calls = []
@@ -9115,7 +9163,11 @@ def _settlement_record_state_is_disposition_only(
 
     if list(turn.get("tool_calls") or ()):
         return False
-    disposition_keys = ("applicability_records", "surface_review_records")
+    disposition_keys = (
+        "applicability_records",
+        "surface_review_records",
+        "deferred_coverage_records",
+    )
     if not any(list(turn.get(key) or ()) for key in disposition_keys):
         return False
     mutation_keys = (
@@ -12587,6 +12639,7 @@ def _coverage_ledger_signature(state: HostTargetLoopState) -> str:
             "input_points": state.input_points,
             "discovered_endpoints": state.discovered_endpoints,
             "surface_review_records": state.surface_review_records,
+            "deferred_coverage_records": state.deferred_coverage_records,
             "applicability_records": state.applicability_records,
             "target_resources": state.target_state.get("target_resources") or (),
             "target_relations": state.target_state.get("target_relations") or (),
@@ -14296,6 +14349,18 @@ def _enforce_finished_state_consistency(
             state.budget["finished_deferred_debt"] = list(
                 settlement["deferrable_debts"]
             )[:64]
+        explicit_count = int(settlement.get("explicit_deferral_debt_count") or 0)
+        state.budget["finished_explicit_deferral_debt_count"] = explicit_count
+        state.budget["finished_explicit_deferrals"] = list(
+            settlement.get("explicit_deferrals") or ()
+        )[:64]
+        if explicit_count > 0 and not bool(settlement.get("complete")):
+            state.budget["completion_mode"] = "finished_with_explicit_deferral"
+            state.budget["coverage_disposition"] = (
+                "finished_with_explicit_deferral"
+            )
+            state.budget["terminal_reason"] = "explicit_coverage_deferral"
+            state.budget.pop("exhausted_reason", None)
         state.budget["terminal_guard_completion_safe"] = True
         return state
     open_ids = settlement["open_obligation_ids"]
@@ -15979,8 +16044,13 @@ def _completion_debt_partition(
     for debt in coverage_debts:
         metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
         basis = str(metadata.get("basis") or "").strip().lower()
-        deferred = False
-        if policy.mode == "coverage_complete":
+        explicit_record = _valid_explicit_deferral_for_debt(state, debt)
+        deferred = explicit_record is not None
+        if explicit_record is not None:
+            # A model-authored deferral is risk acceptance, not proof. The debt
+            # remains in the canonical ledger and is marked explicitly below.
+            deferred = True
+        elif policy.mode == "coverage_complete":
             deferred = False
         elif debt.kind not in blocking_kinds:
             deferred = True
@@ -16002,6 +16072,299 @@ def _completion_debt_partition(
             deferred = priority < policy.deferred_endpoint_priority_floor
         (deferrable if deferred else blocking).append(debt)
     return blocking, deferrable
+
+
+_EXPLICIT_DEFERRAL_DEBT_KINDS = frozenset(
+    {"surface_review", "mechanism", "evidence_triage", "endpoint_visit"}
+)
+
+
+def _known_evidence_aliases_for_state(state: HostTargetLoopState) -> set[str]:
+    """Every evidence identity that a model deferral may cite."""
+
+    refs = [str(value) for value in state.evidence_refs if str(value)]
+    refs.extend(str(value) for value in state.evidence_index if str(value))
+    for row in state.evidence_facts:
+        if not isinstance(row, Mapping):
+            continue
+        refs.extend(_string_values(row.get("evidence_refs")))
+        refs.extend(_string_values(row.get("evidence_ref")))
+    return _evidence_reference_aliases(tuple(refs))
+
+
+def _target_bound_evidence_aliases_for_state(
+    state: HostTargetLoopState,
+    target: Any,
+) -> set[str]:
+    """Evidence aliases whose current run row is bound to ``target``."""
+
+    normalized_target = _canonical_endpoint(target)
+    if not normalized_target:
+        return set()
+    refs: list[str] = []
+    for row in state.evidence_facts:
+        if not isinstance(row, Mapping):
+            continue
+        if _canonical_endpoint(row.get("target") or row.get("endpoint")) != normalized_target:
+            continue
+        refs.extend(_string_values(row.get("evidence_refs")))
+        refs.extend(_string_values(row.get("evidence_ref")))
+    for evidence_ref, row in state.evidence_index.items():
+        if not isinstance(row, Mapping):
+            continue
+        binding = (
+            row.get("target_binding")
+            if isinstance(row.get("target_binding"), Mapping)
+            else {}
+        )
+        row_target = (
+            row.get("target")
+            or row.get("endpoint")
+            or binding.get("url")
+        )
+        if _canonical_endpoint(row_target) != normalized_target:
+            continue
+        refs.append(str(evidence_ref))
+        refs.extend(_string_values(row.get("evidence_refs")))
+        refs.extend(_string_values(row.get("evidence_ref")))
+    return _evidence_reference_aliases(tuple(refs))
+
+
+def _debt_method(debt: Any) -> str:
+    metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
+    return str(metadata.get("method") or "GET").strip().upper()
+
+
+def _valid_explicit_deferral_for_debt(
+    state: HostTargetLoopState,
+    debt: Any,
+) -> dict[str, Any] | None:
+    """Return an exact, platform-valid risk acceptance for ``debt``.
+
+    Records are intentionally matched by immutable ledger identity, not by URL
+    or prose similarity. A stale record cannot defer a regenerated or different
+    debt, and evidence aliases must still resolve in the current run.
+    """
+
+    debt_id = str(getattr(debt, "debt_id", "") or "").strip()
+    if not debt_id:
+        return None
+    record = next(
+        (
+            row
+            for row in state.deferred_coverage_records
+            if isinstance(row, Mapping)
+            and str(row.get("debt_id") or "").strip() == debt_id
+        ),
+        None,
+    )
+    if not isinstance(record, Mapping):
+        return None
+    policy = state.completion_policy
+    kind = str(getattr(debt, "kind", "") or "").strip().lower()
+    if (
+        policy.mode != "risk_saturation"
+        or not policy.allow_partial_completion
+        or kind not in _EXPLICIT_DEFERRAL_DEBT_KINDS
+        or str(record.get("kind") or "").strip().lower() != kind
+        or _canonical_endpoint(record.get("target"))
+        != _canonical_endpoint(getattr(debt, "target", ""))
+        or canonical_class_name(record.get("mechanism_class"))
+        != canonical_class_name(getattr(debt, "mechanism_class", ""))
+        or str(record.get("method") or "GET").strip().upper() != _debt_method(debt)
+    ):
+        return None
+    if not str(record.get("reason") or "").strip():
+        return None
+    if not str(record.get("unresolved_effect") or "").strip():
+        return None
+    if not str(record.get("risk_rationale") or "").strip():
+        return None
+    if not _string_values(record.get("basis")):
+        return None
+    evidence_refs = _string_values(record.get("evidence_refs"))
+    if not evidence_refs:
+        return None
+    if not _evidence_reference_aliases(tuple(evidence_refs)).intersection(
+        _target_bound_evidence_aliases_for_state(
+            state,
+            getattr(debt, "target", ""),
+        )
+    ):
+        return None
+    return dict(record)
+
+
+def _normalize_explicit_deferrals(
+    state: HostTargetLoopState,
+    rows: Iterable[Any],
+) -> list[dict[str, Any]]:
+    """Fail closed on fabricated or policy-ineligible coverage deferrals."""
+
+    from .domain_ledger import build_canonical_domain_ledger
+
+    debts = {
+        str(debt.debt_id): debt
+        for debt in build_canonical_domain_ledger(state.model_copy(deep=True)).coverage_debt
+    }
+    known_evidence = _known_evidence_aliases_for_state(state)
+    existing = {
+        str(row.get("debt_id") or ""): dict(row)
+        for row in state.deferred_coverage_records
+        if isinstance(row, Mapping) and str(row.get("debt_id") or "")
+    }
+    accepted: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    policy = state.completion_policy
+    for index, raw in enumerate(rows):
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"deferred_coverage_record_must_be_object:{index}")
+        debt_id = str(raw.get("debt_id") or raw.get("coverage_debt_id") or "").strip()
+        if not debt_id:
+            raise ValueError(f"deferred_coverage_record_requires_debt_id:{index}")
+        if debt_id in seen:
+            raise ValueError(f"duplicate_deferred_coverage_debt_id:{debt_id}")
+        seen.add(debt_id)
+        debt = debts.get(debt_id)
+        if debt is None:
+            raise ValueError(f"deferred_coverage_debt_identity_mismatch:{debt_id}")
+        kind = str(debt.kind or "").strip().lower()
+        target = _canonical_endpoint(debt.target)
+        mechanism_class = canonical_class_name(debt.mechanism_class)
+        method = _debt_method(debt)
+        supplied_kind = str(raw.get("kind") or kind).strip().lower()
+        supplied_target = _canonical_endpoint(raw.get("target") or target)
+        supplied_class = canonical_class_name(
+            raw.get("mechanism_class") or mechanism_class
+        )
+        supplied_method = str(raw.get("method") or method).strip().upper()
+        if (
+            supplied_kind != kind
+            or supplied_target != target
+            or supplied_class != mechanism_class
+            or supplied_method != method
+        ):
+            raise ValueError(f"deferred_coverage_debt_identity_mismatch:{debt_id}")
+        if policy.mode != "risk_saturation" or not policy.allow_partial_completion:
+            raise ValueError(
+                f"deferred_coverage_risk_acceptance_not_permitted:{debt_id}"
+            )
+        if kind not in _EXPLICIT_DEFERRAL_DEBT_KINDS:
+            raise ValueError(f"deferred_coverage_debt_not_deferable:{debt_id}:{kind}")
+        basis = _string_values(raw.get("basis"))
+        evidence_refs = list(
+            dict.fromkeys(
+                (
+                    *_string_values(raw.get("evidence_refs")),
+                    *_string_values(raw.get("evidence_ref")),
+                    *(
+                        item
+                        for item in basis
+                        if str(item).startswith(
+                            ("ev_", "ev-", "evidence_", "evidence-")
+                        )
+                    ),
+                )
+            )
+        )
+        reason = _bounded_text(raw.get("reason") or "", limit=800)
+        unresolved_effect = _bounded_text(
+            raw.get("unresolved_effect")
+            or raw.get("unresolved_work")
+            or "",
+            limit=800,
+        )
+        risk_rationale = _bounded_text(
+            raw.get("risk_rationale")
+            or raw.get("risk_reason")
+            or "",
+            limit=800,
+        )
+        if not basis or not reason or not unresolved_effect or not risk_rationale:
+            raise ValueError(f"deferred_coverage_record_incomplete:{debt_id}")
+        if not evidence_refs:
+            raise ValueError(f"deferred_coverage_record_requires_evidence:{debt_id}")
+        if not _evidence_reference_aliases(tuple(evidence_refs)).intersection(
+            known_evidence
+        ):
+            raise ValueError(
+                f"deferred_coverage_record_unknown_evidence:{debt_id}"
+            )
+        if not _evidence_reference_aliases(tuple(evidence_refs)).intersection(
+            _target_bound_evidence_aliases_for_state(state, target)
+        ):
+            raise ValueError(
+                f"deferred_coverage_record_requires_target_bound_evidence:{debt_id}"
+            )
+        normalized = {
+            "schema_version": "netsec.host_coverage_deferral/1",
+            "debt_id": debt_id,
+            "kind": kind,
+            "target": target,
+            "method": method,
+            "mechanism_class": mechanism_class,
+            "reason": reason,
+            "basis": basis[:12],
+            "evidence_refs": evidence_refs[:16],
+            "unresolved_effect": unresolved_effect,
+            "risk_rationale": risk_rationale,
+            "decided_by": "model",
+            "validated_by": "platform",
+            "turn_index": state.turn_index,
+        }
+        prior = existing.get(debt_id)
+        if prior is not None:
+            ignored_keys = {
+                "schema_version",
+                "turn_index",
+                "decided_by",
+                "validated_by",
+            }
+            comparable_prior = {
+                key: value for key, value in prior.items() if key not in ignored_keys
+            }
+            comparable_new = {
+                key: value for key, value in normalized.items() if key not in ignored_keys
+            }
+            if comparable_prior != comparable_new:
+                raise ValueError(
+                    f"terminal_deferred_coverage_record_cannot_be_mutated:{debt_id}"
+                )
+            normalized = prior
+        accepted.append(normalized)
+    return accepted
+
+
+def _record_explicit_deferrals(
+    state: HostTargetLoopState,
+    rows: Iterable[Any],
+) -> list[dict[str, Any]]:
+    normalized = _normalize_explicit_deferrals(state, rows)
+    if not normalized:
+        return []
+    by_id = {
+        str(row.get("debt_id") or ""): dict(row)
+        for row in state.deferred_coverage_records
+        if isinstance(row, Mapping) and str(row.get("debt_id") or "")
+    }
+    for row in normalized:
+        by_id[str(row["debt_id"])] = row
+    state.deferred_coverage_records = list(by_id.values())[
+        -_MAX_DISCOVERED_ENDPOINTS:
+    ]
+    state.memory.append(
+        {
+            "kind": "coverage_explicitly_deferred",
+            "debt_ids": [str(row["debt_id"]) for row in normalized],
+            "deferred_count": len(normalized),
+            "instruction": (
+                "These debts remain unresolved coverage risk. They are not "
+                "proven, refuted, or completed."
+            ),
+            "turn_index": state.turn_index,
+        }
+    )
+    return normalized
 
 
 def _settlement_disposition_debts(
@@ -16036,8 +16399,11 @@ def _settlement_has_followup_turn(state: HostTargetLoopState) -> bool:
     return _non_negative_int(state.turn_index) + 1 < proof_limit + settlement_turns
 
 
-def _compact_coverage_debt(debt: Any) -> dict[str, Any]:
-    return {
+def _compact_coverage_debt(
+    debt: Any,
+    explicit_deferral: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    row = {
         "debt_id": str(debt.debt_id or ""),
         "kind": str(debt.kind or ""),
         "target": str(debt.target or ""),
@@ -16047,6 +16413,23 @@ def _compact_coverage_debt(debt: Any) -> dict[str, Any]:
         if isinstance(debt.metadata, Mapping)
         else "",
     }
+    if isinstance(explicit_deferral, Mapping):
+        row.update(
+            {
+                "disposition": "explicit_deferral",
+                "deferral_reason": str(explicit_deferral.get("reason") or ""),
+                "unresolved_effect": str(
+                    explicit_deferral.get("unresolved_effect") or ""
+                ),
+                "risk_rationale": str(
+                    explicit_deferral.get("risk_rationale") or ""
+                ),
+                "evidence_refs": _string_values(
+                    explicit_deferral.get("evidence_refs")
+                ),
+            }
+        )
+    return row
 
 
 def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
@@ -16340,7 +16723,16 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
     )
     ready_obligations, ready_opportunities = claim_ready_ids(canonical_state)
     blocking_debts = [_compact_coverage_debt(debt) for debt in blocking_rows]
-    deferrable_debts = [_compact_coverage_debt(debt) for debt in deferrable_rows]
+    deferrable_debts = [
+        _compact_coverage_debt(
+            debt,
+            _valid_explicit_deferral_for_debt(canonical_state, debt),
+        )
+        for debt in deferrable_rows
+    ]
+    explicit_deferrals = [
+        row for row in deferrable_debts if row.get("disposition") == "explicit_deferral"
+    ]
     safe_to_finish = not blocking_debts and not ready_obligations and not ready_opportunities and (
         policy.allow_partial_completion or debt_count == 0
     )
@@ -16351,9 +16743,13 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "debt_count": debt_count,
         "blocking_debt_count": len(blocking_debts),
         "deferrable_debt_count": len(deferrable_debts),
+        "explicit_deferral_debt_count": len(explicit_deferrals),
+        "planned_deferral_debt_count": len(deferrable_debts)
+        - len(explicit_deferrals),
         "accepted_finding_count": len(domain_ledger.findings),
         "blocking_debts": blocking_debts[:64],
         "deferrable_debts": deferrable_debts[:64],
+        "explicit_deferrals": explicit_deferrals[:64],
         "completion_policy": policy.model_dump(mode="json"),
         "counts": counts,
         "open_obligation_ids": open_ids,
@@ -16951,6 +17347,7 @@ def validate_agent_decision_turn(
             list(turn.get(key) or ())
             for key in (
                 "surface_review_records",
+                "deferred_coverage_records",
                 "applicability_records",
                 "input_unit_updates",
                 "surface_endpoint_updates",
@@ -16988,6 +17385,7 @@ def validate_agent_decision_turn(
                 "target_flow_updates",
                 "applicability_records",
                 "surface_review_records",
+                "deferred_coverage_records",
             )
         ):
             # A no-op record_state cannot mutate settlement truth. Finish is the
@@ -17183,11 +17581,13 @@ def validate_agent_decision_turn(
     target_relation_updates = list(turn.get("target_relation_updates") or ())
     target_flow_updates = list(turn.get("target_flow_updates") or ())
     surface_review_updates = list(turn.get("surface_review_records") or ())
+    deferred_coverage_updates = list(turn.get("deferred_coverage_records") or ())
     if decision == "record_state" and any(
         _non_negative_int(turn.get(key)) > 0
         for key in (
             "applicability_update_count",
             "surface_review_update_count",
+            "deferred_coverage_update_count",
             "input_unit_update_count",
             "surface_endpoint_update_count",
             "target_resource_update_count",
@@ -17199,6 +17599,7 @@ def validate_agent_decision_turn(
         for key in (
             "applicability_records",
             "surface_review_records",
+            "deferred_coverage_records",
             "input_unit_updates",
             "surface_endpoint_updates",
             "target_resource_updates",
@@ -17245,6 +17646,7 @@ def validate_agent_decision_turn(
         structured_coverage_present = bool(
             turn.get("applicability_records")
             or surface_review_updates
+            or deferred_coverage_updates
             or input_unit_updates
             or surface_endpoint_updates
                 or target_resource_updates
@@ -17300,6 +17702,7 @@ def validate_agent_decision_turn(
                     target_relation_updates,
                     target_flow_updates,
                 surface_review_updates,
+                deferred_coverage_updates,
                 turn.get("applicability_records"),
             )
         ) or (allow_provider_hypothesis_update and bool(hypothesis_updates))
@@ -17355,6 +17758,7 @@ def validate_agent_decision_turn(
             input_unit_updates,
             surface_endpoint_updates,
             surface_review_updates,
+            deferred_coverage_updates,
         )
     ):
         raise ValueError("too_many_state_updates_in_one_turn")
@@ -18039,6 +18443,11 @@ def validate_agent_decision_turn(
         update.applicability_records = list(merged.values())[
             -_MAX_APPLICABILITY_RECORDS:
         ]
+    if deferred_coverage_updates:
+        _record_explicit_deferrals(
+            update,
+            deferred_coverage_updates[:_MAX_UPDATES_PER_TURN],
+        )
     _synchronize_coverage_guidance(update)
     if decision == "record_state":
         settlement = settlement_reading(update)
@@ -19967,6 +20376,7 @@ def validate_agent_decision_turn(
         "claim_count": len(update.claim_submissions),
         "applicability_update_count": len(raw_applicability or ()),
         "surface_review_update_count": len(surface_review_updates),
+        "deferred_coverage_update_count": len(deferred_coverage_updates),
         "input_unit_update_count": len(input_unit_updates),
         "surface_endpoint_update_count": len(surface_endpoint_updates),
         "target_resource_update_count": len(target_resource_updates),
@@ -19974,6 +20384,9 @@ def validate_agent_decision_turn(
         "target_flow_update_count": len(target_flow_updates),
         "applicability_record_total": len(update.applicability_records),
         "surface_review_record_total": len(update.surface_review_records),
+        "deferred_coverage_record_total": len(
+            update.deferred_coverage_records
+        ),
         "input_point_total": len(update.input_points),
         "discovered_endpoint_total": len(update.discovered_endpoints),
     }

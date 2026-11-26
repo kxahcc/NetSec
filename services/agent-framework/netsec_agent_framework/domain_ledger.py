@@ -875,6 +875,32 @@ def _coverage_dispositions_for_state(
             turn_index=raw.get("turn_index") or 0,
         )
 
+    for raw in getattr(state, "deferred_coverage_records", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        debt_id = str(raw.get("debt_id") or "").strip()
+        reason = str(raw.get("reason") or "").strip()
+        basis = _strings(raw.get("basis"))
+        evidence_refs = _strings(raw.get("evidence_refs"))
+        if not debt_id or not reason or not basis or not evidence_refs:
+            continue
+        add(
+            "explicit_deferral",
+            debt_id,
+            status="deferred",
+            target=raw.get("target"),
+            method=raw.get("method") or "GET",
+            mechanism_class=raw.get("mechanism_class"),
+            basis=(*basis, "platform_validated_explicit_deferral"),
+            evidence_refs=evidence_refs,
+            reason=(
+                f"{reason} Unresolved effect: "
+                f"{str(raw.get('unresolved_effect') or '').strip()} "
+                f"Risk rationale: {str(raw.get('risk_rationale') or '').strip()}"
+            ),
+            turn_index=raw.get("turn_index") or 0,
+        )
+
     for raw in getattr(state, "applicability_records", ()) or ():
         if not isinstance(raw, Mapping):
             continue

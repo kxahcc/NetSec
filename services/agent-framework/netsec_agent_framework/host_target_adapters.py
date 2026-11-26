@@ -1010,6 +1010,9 @@ class HostTargetTransitionEventSink:
             "metadata": {
                 "applicability_record_count": len(state.applicability_records),
                 "applicability_records": list(state.applicability_records)[-64:],
+                "deferred_coverage_records": list(
+                    state.deferred_coverage_records
+                )[-64:],
             },
         }
         fingerprint = hashlib.sha256(

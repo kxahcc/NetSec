@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import gzip
 import sys
 from pathlib import Path
 from typing import Any
@@ -14519,9 +14520,19 @@ def test_tool_work_at_proof_budget_automatically_enters_settlement() -> None:
     assert model_states[2].budget["settlement_mode"] is True
     assert model_states[2].budget["proof_budget_handoff_done"] is True
     assert model_states[2].turn_index == 2
-    assert len(model_states[2].transcript) == 2
-    assert "settlement_handoff" in model_states[2].transcript[0]["content"]
-    assert "coverage_closure_checkpoint" in model_states[2].transcript[1]["content"]
+    prior_transcript = model_states[1].transcript
+    assert len(model_states[2].transcript) > len(prior_transcript)
+    assert model_states[2].transcript[: len(prior_transcript)] == prior_transcript
+    assert any(
+        json.loads(row["content"]).get("kind") == "settlement_handoff"
+        for row in model_states[2].transcript[len(prior_transcript) :]
+        if row.get("role") == "user"
+    )
+    assert any(
+        "coverage_closure_checkpoint" in row["content"]
+        for row in model_states[2].transcript
+        if row.get("role") == "user"
+    )
     assert result.state.turn_index == 3
 
 
@@ -17819,4 +17830,419 @@ def test_accepted_csrf_reviews_unclassified_fields_on_same_transport() -> None:
         and row.get("class") == "csrf"
         and row.get("target") == target
         for row in rows
+    )
+
+
+def _deferred_mechanism_state(**updates) -> HostTargetLoopState:
+    target = "http" + "://target.test/csp"
+    unit = {
+        "endpoint": target,
+        "method": "POST",
+        "location": "body_form",
+        "name": "include",
+    }
+    values = {
+        "obligations": {},
+        "input_points": [unit],
+        "evidence_refs": ["ev-csp-baseline"],
+        "evidence_index": {
+            "ev-csp-baseline": {
+                "evidence_ref": "ev-csp-baseline",
+                "target": target,
+            }
+        },
+        "applicability_records": [
+            {
+                **unit,
+                "classes": ["xss"],
+                "narrowed": [],
+                "basis": ["ev-csp-baseline"],
+                "reason": "A client-side effect remains possible but was not executed.",
+                "decided_by": "model",
+            }
+        ],
+    }
+    values.update(updates)
+    return _state(**values)
+
+
+def _deferral_payload(debt: dict[str, Any], **updates) -> dict[str, Any]:
+    row = {
+        "debt_id": debt["debt_id"],
+        "kind": debt["kind"],
+        "target": debt["target"],
+        "mechanism_class": debt.get("mechanism_class") or "",
+        "basis": ["ev-csp-baseline"],
+        "evidence_refs": ["ev-csp-baseline"],
+        "reason": "Target tools are frozen before the required execution can complete.",
+        "unresolved_effect": "No confirmed client-side execution is claimed.",
+        "risk_rationale": "The residual risk is retained explicitly for the report.",
+    }
+    row.update(updates)
+    return row
+
+
+def test_explicit_coverage_deferral_finishes_without_hiding_debt() -> None:
+    state = _deferred_mechanism_state()
+    before = settlement_reading(state)
+    debt = next(row for row in before["blocking_debts"] if row["kind"] == "mechanism")
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "finish",
+            "phase_label": "close",
+            "reason": "Target observation is frozen; defer the exact unresolved proof.",
+            "deferred_coverage_records": [_deferral_payload(debt)],
+        },
+    )
+
+    assert condition == "finish"
+    reading = settlement_reading(updated)
+    assert reading["complete"] is False
+    assert reading["safe_to_finish"] is True
+    assert reading["blocking_debt_count"] == 0
+    assert reading["explicit_deferral_debt_count"] == 1
+    assert reading["explicit_deferrals"][0]["debt_id"] == debt["debt_id"]
+    assert reading["explicit_deferrals"][0]["disposition"] == "explicit_deferral"
+
+
+def test_finish_after_explicit_deferral_does_not_reopen_settlement() -> None:
+    state = _deferred_mechanism_state()
+    debt = next(
+        row for row in settlement_reading(state)["blocking_debts"] if row["kind"] == "mechanism"
+    )
+    state, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "close",
+            "deferred_coverage_records": [_deferral_payload(debt)],
+        },
+    )
+    model_calls = [0]
+
+    def model_turn(_state: HostTargetLoopState) -> dict[str, Any]:
+        model_calls[0] += 1
+        return {
+            "decision": "finish",
+            "phase_label": "close",
+            "reason": "The explicit deferral is already recorded.",
+        }
+
+    result = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+    ).run(state)
+
+    assert result.status == "finished", result.reason
+    assert model_calls[0] == 1
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["completion_mode"] == "finished_with_explicit_deferral"
+    assert result.state.budget["completion_blocking_debt_count"] == 0
+    assert result.state.budget["completion_explicit_deferral_debt_count"] == 1
+
+
+def test_explicit_coverage_deferral_cannot_be_fabricated_or_empty() -> None:
+    state = _deferred_mechanism_state()
+
+    with pytest.raises(ValueError, match="deferred_coverage_debt_identity_mismatch"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "deferred_coverage_records": [
+                    {
+                        "debt_id": "debt_fabricated",
+                        "basis": ["unobserved claim"],
+                        "evidence_refs": ["ev-does-not-exist"],
+                        "reason": "skip this proof",
+                        "unresolved_effect": "unknown",
+                        "risk_rationale": "not needed",
+                    }
+                ],
+            },
+        )
+
+
+def test_explicit_coverage_deferral_respects_completion_policy() -> None:
+    state = _deferred_mechanism_state()
+    state.completion_policy = state.completion_policy.model_copy(
+        update={"mode": "coverage_complete"}
+    )
+    debt = next(
+        row
+        for row in settlement_reading(state)["blocking_debts"]
+        if row["kind"] == "mechanism"
+    )
+
+    with pytest.raises(ValueError, match="risk_acceptance_not_permitted"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "deferred_coverage_records": [_deferral_payload(debt)],
+            },
+        )
+
+
+def test_explicit_coverage_deferral_requires_exact_snapshot_identity() -> None:
+    state = _deferred_mechanism_state()
+    debt = next(
+        row
+        for row in settlement_reading(state)["blocking_debts"]
+        if row["kind"] == "mechanism"
+    )
+
+    with pytest.raises(ValueError, match="identity_mismatch"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "deferred_coverage_records": [
+                    _deferral_payload(debt, target="http://target.test/other")
+                ],
+            },
+        )
+
+
+def test_settlement_cannot_combine_deferral_with_new_target_facts() -> None:
+    state = _deferred_mechanism_state(
+        budget={
+            "settlement_mode": True,
+            "max_turns": 4,
+            "proof_budget_handoff_turn": 4,
+            "max_settlement_turns": 2,
+        }
+    )
+    debt = next(
+        row
+        for row in settlement_reading(state)["blocking_debts"]
+        if row["kind"] == "mechanism"
+    )
+
+    with pytest.raises(ValueError, match="settlement_decision_not_allowed"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "deferred_coverage_records": [_deferral_payload(debt)],
+                "input_unit_updates": [
+                    {
+                        "endpoint": "http://target.test/new",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "q",
+                    }
+                ],
+            },
+        )
+
+
+def test_deferred_coverage_survives_canonical_report_projection() -> None:
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
+
+    state = _deferred_mechanism_state()
+    debt = next(
+        row
+        for row in settlement_reading(state)["blocking_debts"]
+        if row["kind"] == "mechanism"
+    )
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "close",
+            "deferred_coverage_records": [_deferral_payload(debt)],
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(updated)
+    assert any(row.debt_id == debt["debt_id"] for row in ledger.coverage_debt)
+    disposition = next(
+        row
+        for row in ledger.coverage_dispositions
+        if row.kind == "explicit_deferral" and row.status == "deferred"
+    )
+    assert disposition.evidence_refs == ("ev-csp-baseline",)
+
+
+def test_r177_shaped_seventeen_deferrals_terminalize_without_budget_exhaustion() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/r177/{index}",
+            "method": "GET",
+            "location": "query",
+            "name": f"field{index}",
+        }
+        for index in range(17)
+    ]
+    state = _state(
+        obligations={},
+        input_points=units,
+        evidence_refs=["ev-r177-observed"],
+        evidence_index={
+            "ev-r177-observed": {
+                "evidence_ref": "ev-r177-observed",
+                "target": units[0]["endpoint"],
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "target": unit["endpoint"],
+                "evidence_refs": ["ev-r177-observed"],
+            }
+            for unit in units
+        ],
+        applicability_records=[
+            {
+                **unit,
+                "classes": ["xss" if index % 2 == 0 else "path_traversal"],
+                "narrowed": [],
+                "basis": ["ev-r177-observed"],
+                "reason": "Target observation exists; the required proof is incomplete.",
+                "decided_by": "model",
+            }
+            for index, unit in enumerate(units)
+        ],
+    )
+    blocking = settlement_reading(state)["blocking_debts"]
+    assert len(blocking) >= 17
+    records = [
+        _deferral_payload(
+            debt,
+            reason="The proof boundary froze the target before this observed debt closed.",
+            unresolved_effect="The mechanism remains unproven and is not claimed.",
+            risk_rationale="Residual risk remains visible and blocks a complete-coverage claim.",
+            basis=["ev-r177-observed"],
+            evidence_refs=["ev-r177-observed"],
+        )
+        for debt in blocking[:17]
+    ]
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "finish",
+            "phase_label": "close",
+            "reason": "Explicitly defer the exact residual frontier.",
+            "deferred_coverage_records": records,
+        },
+    )
+    reading = settlement_reading(updated)
+
+    assert condition == "finish"
+    assert reading["complete"] is False
+    assert reading["safe_to_finish"] is True
+    assert reading["explicit_deferral_debt_count"] == 17
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+    terminal = HostTargetLoopState.model_validate(runner._finish_node(updated))
+    assert terminal.terminal_status == "finished"
+    assert terminal.budget["completion_mode"] == "finished_with_explicit_deferral"
+    assert terminal.budget["coverage_disposition"] == "finished_with_explicit_deferral"
+    assert terminal.budget["completion_explicit_deferral_debt_count"] == 17
+
+
+def test_r177_frozen_trace_terminalizes_seventeen_exact_deferrals() -> None:
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
+
+    fixture = ROOT / "docs" / "r177-final-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+    state.deferred_coverage_records = []
+    before = settlement_reading(state)
+    assert before["blocking_debt_count"] == 17
+
+    def evidence_for(target: str) -> list[str]:
+        canonical = _canonical_endpoint(target)
+        refs: list[str] = []
+        for fact in state.evidence_facts:
+            if _canonical_endpoint(fact.get("target")) == canonical:
+                refs.extend(
+                    str(value)
+                    for value in fact.get("evidence_refs") or ()
+                    if str(value)
+                )
+        for row in state.input_points:
+            if _canonical_endpoint(row.get("endpoint")) == canonical:
+                source_ref = str(row.get("source_ref") or "")
+                if source_ref:
+                    refs.append(source_ref)
+        for evidence_ref, row in state.evidence_index.items():
+            binding = row.get("target_binding") or {}
+            row_target = row.get("target") or binding.get("url")
+            if _canonical_endpoint(row_target) == canonical:
+                refs.append(str(evidence_ref))
+        return list(dict.fromkeys(refs))
+
+    records = []
+    for debt in before["blocking_debts"]:
+        refs = evidence_for(str(debt["target"]))
+        assert refs, debt["debt_id"]
+        records.append(
+            {
+                "debt_id": debt["debt_id"],
+                "kind": debt["kind"],
+                "target": debt["target"],
+                "mechanism_class": debt.get("mechanism_class") or "",
+                "basis": [refs[0]],
+                "evidence_refs": [refs[0]],
+                "reason": "Target tools were frozen before the residual proof completed.",
+                "unresolved_effect": "The unresolved mechanism remains unclaimed.",
+                "risk_rationale": "The exact residual risk remains visible in the report.",
+            }
+        )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "finish",
+            "phase_label": "close",
+            "reason": "Explicitly defer the exact R177 residual debt snapshot.",
+            "deferred_coverage_records": records,
+        },
+    )
+    reading = settlement_reading(updated)
+
+    assert condition == "finish"
+    assert reading["complete"] is False
+    assert reading["safe_to_finish"] is True
+    assert reading["blocking_debt_count"] == 0
+    assert reading["explicit_deferral_debt_count"] == 17
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+    terminal = HostTargetLoopState.model_validate(runner._finish_node(updated))
+    ledger = build_canonical_domain_ledger(terminal)
+    assert terminal.terminal_status == "finished"
+    assert terminal.budget["completion_mode"] == "finished_with_explicit_deferral"
+    assert terminal.budget["coverage_disposition"] == "finished_with_explicit_deferral"
+    assert terminal.budget["completion_blocking_debt_count"] == 0
+    assert terminal.budget["completion_explicit_deferral_debt_count"] == 17
+    assert len(ledger.findings) == 21
+    assert len(ledger.verdicts) == 23
+    assert len(ledger.coverage_debt) == 17
+    assert (
+        sum(
+            row.kind == "explicit_deferral" and row.status == "deferred"
+            for row in ledger.coverage_dispositions
+        )
+        == 17
     )

@@ -53,7 +53,7 @@ _SYSTEM_POLICY = (
     "Endpoint visitation is discovery, not coverage. Exercised fields are recorded automatically; applicability and narrowing are model judgements. A negative browser/HTTP test closes a mechanism only via record_state.applicability_records with narrowed=[class], evidence basis, and reason; a resource-level record batches endpoint/method transports. Memory notes do not close coverage. Triage opportunities by exact claim or evidence-backed same endpoint/method surface_review_record; tool receipts do not consume them. Stage-1 floors are hints; preserve unknown mechanisms and do not build a fixed class matrix. Unknown mechanisms need an evidence-backed effect; tested needs target-bound effect evidence. "
     "Only the Judge writes terminal verdicts. Batch up to eight exact claims sharing target state and cite evidence. One claim is one falsifiable mechanism/effect; never bundle a proven core with speculative impact. For a live class, load matching methodology or record why it is not applicable; never infer privilege from labels. Continue justified breadth. If evidence supports only a narrower condition, open a new, precisely scoped hypothesis id. claim_revision_opportunities are Judge feedback, not acceptance: resolve each with a narrower claim or explicit limitation. "
     "Explore by trust boundary and observed data flow. Compare a control with the smallest safe perturbation and require an independent readback, execution or callback signal for the effect. Resolve a ready claim or proof-complete evidence opportunity before opening an unrelated surface. While relevant unvisited endpoints remain, include a new observation in non-repair batches; repeat reads only for a changed control or explicit fresh reason, not by default. When exploration.switch_recommended is true and no active claim repair requires the current surface, switch to a recommended surface. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes only from that complete frontier. "
-    "Never return decision=execute_tools without a concrete provider-native tool call. Batch 3-8 independent, safe tool calls when useful. During proof, use record_state to persist only evidence-backed coverage judgments. When budget.settlement_mode is true, tools and coverage mutation are frozen: submit claims, record triage, or finish truthfully. long finish payloads can be truncated; include final applicability_records and surface_review_records together rather than in a separate no-progress turn. Use a discovered delegation capability for an independent obligation only when it reduces coupling; consume evidence-backed child results. "
+    "Never return decision=execute_tools without a concrete provider-native tool call. Batch 3-8 independent, safe tool calls when useful. During proof, use record_state to persist only evidence-backed coverage judgments. When budget.settlement_mode is true, mutation is frozen: submit claims, triage, or defer exact observed debt IDs with evidence; deferral is risk, never proof; long finish payloads can be truncated, so put final applicability, surface-review and deferral records in one finish payload. Use a discovered delegation capability for an independent obligation only when it reduces coupling; consume evidence-backed child results. "
     "When provider tools are available, submit_claims, record_state and finish are native control-tool calls: invoke the function with schema-complete arguments instead of serializing a control decision as free-form JSON. If a native control call is rejected, correct only the failed arguments; do not repeat the same prose decision. Consume typed_evidence_facts and effect receipts before reading an artifact. When exact bytes are still required, combine related markers into one bounded regex read rather than issuing adjacent resource_read calls for each field. "
     "When no tool is needed, return exactly one JSON object with no prose: "
     "{\"decision\":\"execute_tools|request_gate|submit_claims|record_state|finish\",\"reason\":\"...\",\"phase_label\":\"observe|hypothesize|validate|exploit|verify|close\",\"tool_calls\":[],\"hypothesis_updates\":[],\"obligation_updates\":[],\"claim_submissions\":[],\"memory_updates\":[],\"input_unit_updates\":[],\"surface_endpoint_updates\":[],\"surface_review_records\":[],\"applicability_records\":[],\"source_usage\":[],\"pending_gate\":{}}. "
@@ -69,7 +69,7 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "tool call: submit_claims, a disposition-only record_state, or finish. If native control calls are unavailable, "
     "return exactly one equivalent JSON object with no prose. Allowed decisions are submit_claims, "
     "finish, and execute_tools only when every tool call is resource_read. request_gate is invalid. record_state or finish may only persist "
-    "applicability_records or surface_review_records for already observed facts, including opportunity triage; it may not add "
+    "applicability_records, surface_review_records or deferred_coverage_records for already observed facts, including opportunity triage; it may not add "
     "target tools, hypotheses, claims or new target facts. A tool freeze is not proof: do not narrow a mechanism merely because "
     "settlement forbids the proof action, and never cite settlement_tool_policy as a negative disposition. Submit at most "
     "two evidence-ready claims per closure turn, then return for the next bounded batch or finish. Submit every "
@@ -1639,6 +1639,14 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             "basis": ["ev_..."],
             "reason": "what the evidence tested and why this mechanism is not established",
         }
+        coverage_context["explicit_deferral_template"] = {
+            "debt_id": "<exact blocking_debts[].debt_id>",
+            "basis": ["target-bound observation supporting the risk decision"],
+            "evidence_refs": ["ev_..."],
+            "reason": "why proof cannot complete before the tool boundary",
+            "unresolved_effect": "what remains unknown and is not claimed",
+            "risk_rationale": "why finishing with this unresolved risk is acceptable",
+        }
     # Stage-1 guidance can predate the structural input classifier. Replace its
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as
@@ -1695,6 +1703,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "safe_to_finish": bool(settlement.get("safe_to_finish")),
         "blocking_debt_count": int(settlement.get("blocking_debt_count") or 0),
         "deferred_debt_count": int(settlement.get("deferrable_debt_count") or 0),
+        "explicit_deferral_debt_count": int(
+            settlement.get("explicit_deferral_debt_count") or 0
+        ),
         "blocking_debt_kinds": dict(sorted(blocking_debt_counts.items())),
         "blocking_targets": [
             {
@@ -1707,7 +1718,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "policy": (
             "When safe_to_finish is true in the final proof window, finish "
             "instead of opening an unrelated surface. Deferred debt remains "
-            "visible in the partial report; it is not false completion."
+            "visible in the report; it is not false completion."
         ),
     }
     if bool(state.budget.get("settlement_mode")):
@@ -1866,6 +1877,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             ],
             max_string=140,
             max_items=limits["applicability"],
+        ),
+        "deferred_coverage_records": _bounded_json_value(
+            list(state.deferred_coverage_records)[-4:],
+            max_string=180,
+            max_items=4,
         ),
         "obligation_window": obligations["window"],
         "memory": _bounded_json_value(

@@ -14346,6 +14346,7 @@ _NON_EXECUTABLE_ANALYTICS_TOOL_IDS = frozenset(
     {
         "applicability_records",
         "claim_dummy",
+        "deferred_coverage_records",
         "finish",
         "hypothesis_updates",
         "input_unit_updates",
