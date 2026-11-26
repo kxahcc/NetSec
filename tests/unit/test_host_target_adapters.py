@@ -417,6 +417,87 @@ def test_exact_curl_get_is_reused_across_turns_even_for_a_post_capable_tool() ->
     assert gateway.calls == 1
 
 
+def test_exact_successful_mutating_post_is_suppressed_without_refresh() -> None:
+    schema = {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+            "url": {"type": "string"},
+            "method": {"type": "string"},
+            "body": {"type": "string"},
+            "reason": {"type": "string"},
+        },
+    }
+
+    class Registry:
+        def resolve(self, tool_id: str) -> str:
+            return tool_id
+
+        def has(self, _tool_id: str) -> bool:
+            return True
+
+        def get(self, _tool_id: str):
+            return SimpleNamespace(repeatable=True, mutates_target_state=True)
+
+        def parameters_schema(self, _tool_id: str) -> dict:
+            return schema
+
+    class Gateway:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls += 1
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "command output uid=33(www-data)"},
+                request_arguments=dict(arguments),
+                evidence_refs=("ev-command-output",),
+                envelope={"envelope_id": "env-command-output"},
+                evidence_records=({"evidence_id": "ev-command-output"},),
+            )
+
+    gateway = Gateway()
+    adapter = build_control_plane_tool_adapter(gateway, registry=Registry())
+    call = {
+        "call_id": "post-1",
+        "tool_id": "curl_http_probe",
+        "reason": "Prove command injection with one bounded request.",
+        "arguments": {
+            "url": "http://target.test/vulnerabilities/exec/",
+            "method": "POST",
+            "body": "ip=127.0.0.1;id&Submit=Submit",
+        },
+    }
+    first = adapter((call,), _state())[0]
+    repeated = adapter(
+        ({**call, "call_id": "post-2"},),
+        _state(recent_results=[first]),
+    )[0]
+
+    assert first["status"] == "success"
+    assert repeated["status"] == "reused_prior_result"
+    assert repeated["reused_from_call_id"] == "post-1"
+    assert repeated["observation_control"]["suppressed_duplicate_mutation"] is True
+    assert gateway.calls == 1
+
+    refreshed = adapter(
+        (
+            {
+                **call,
+                "call_id": "post-3",
+                "fresh_observation": True,
+                "reason": "The target state changed; execute the POST again.",
+            },
+        ),
+        _state(recent_results=[first]),
+    )[0]
+
+    assert refreshed["status"] == "success"
+    assert gateway.calls == 2
+
+
 def test_resource_read_gateway_result_emits_target_bound_content_readback() -> None:
     class Gateway:
         def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
@@ -1165,7 +1246,7 @@ def test_identical_safe_reads_in_one_batch_are_deduped_even_when_marked_fresh() 
     assert results[1]["reused_from_call_id"] == "fresh-1"
 
 
-def test_identical_post_calls_are_never_deduped_as_reads() -> None:
+def test_identical_post_calls_in_one_batch_are_suppressed() -> None:
     class Gateway:
         def __init__(self) -> None:
             self.executions = 0
@@ -1211,8 +1292,12 @@ def test_identical_post_calls_are_never_deduped_as_reads() -> None:
         _state(),
     )
 
-    assert gateway.executions == 2
-    assert [result["status"] for result in results] == ["success", "success"]
+    assert gateway.executions == 1
+    assert [result["status"] for result in results] == [
+        "success",
+        "reused_prior_result",
+    ]
+    assert results[1]["observation_control"]["suppressed_duplicate_mutation"] is True
 
 
 def test_argument_fingerprint_uses_raw_call_not_redacted_tool_echo() -> None:

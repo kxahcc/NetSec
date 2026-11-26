@@ -6368,13 +6368,19 @@ class _TaskToolRuntime(
                 }
         path = f"/engagements/{quote(self.config.engagement_id, safe='')}/resources:read"
         try:
+            query = str(
+                arguments.get("query")
+                or arguments.get("pattern")
+                or arguments.get("regex")
+                or ""
+            )
             response = self.client.post_json(
                 path,
                 {
                     "actor_id": self.config.actor_id,
                     "uri": uri,
                     "mode": str(arguments.get("mode") or "head"),
-                    "query": str(arguments.get("query") or ""),
+                    "query": query,
                     "start_line": arguments.get("start_line"),
                     "line_count": int(arguments.get("line_count") or 80),
                     "context_lines": int(arguments.get("context_lines") or 1),

@@ -1,12 +1,13 @@
 param(
     [string]$BaseUrl = "http://127.0.0.1:18000",
-    [string]$LabBase = "http://192.168.78.1:9100",
+    [string]$LabBase = "http://127.0.0.1:9100",
     [string]$LabUser = "admin",
     [string]$LabPassword = "password",
     [string]$ScratchEngagement = "eng_preflight_dvwa",
     [string]$KaliHost = "kali@10.134.86.80",
     [string]$ControlPlaneBase = "http://127.0.0.1:9100",
-    [string]$ControlPlaneTarget = ""
+    [string]$ControlPlaneTarget = "",
+    [switch]$AllowNonCanonicalTarget
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +16,13 @@ $base = $BaseUrl.TrimEnd("/")
 $controlPlaneBase = $ControlPlaneBase.TrimEnd("/")
 if (-not $ControlPlaneTarget) {
     $ControlPlaneTarget = "$controlPlaneBase/login.php"
+}
+
+if (-not $AllowNonCanonicalTarget) {
+    $targetUri = [Uri]::new($ControlPlaneTarget)
+    if ($targetUri.Port -ne 9100) {
+        Fail "canonical DVWA acceptance target must use Kali 127.0.0.1:9100; got $ControlPlaneTarget. Use -AllowNonCanonicalTarget only for an explicitly isolated experiment."
+    }
 }
 
 function Fail($message) {
@@ -57,6 +65,10 @@ if ($KaliHost) {
     $controlPlaneCode = $controlPlaneCode.Trim()
     if ($LASTEXITCODE -ne 0 -or $controlPlaneCode -ne "200") {
         Fail "control-plane target path is unavailable at $KaliHost $ControlPlaneTarget (http=$controlPlaneCode); run scripts/start_dvwa_tunnel.ps1"
+    }
+    $controlPlaneMarker = [string](& ssh -o BatchMode=yes -o ConnectTimeout=8 $KaliHost "curl -fsS --max-time 15 '$ControlPlaneTarget' | grep -qi 'Damn Vulnerable Web Application' && printf ok")
+    if ($LASTEXITCODE -ne 0 -or $controlPlaneMarker.Trim() -ne "ok") {
+        Fail "Kali target path returned HTTP 200 without the expected DVWA login marker: $ControlPlaneTarget"
     }
     Write-Host "control-plane target path: $ControlPlaneTarget via $KaliHost -> $controlPlaneCode"
 }

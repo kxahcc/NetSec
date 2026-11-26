@@ -2232,6 +2232,26 @@ def test_target_unreachable_has_a_hard_settlement_model_call_cap() -> None:
     assert updated.budget["terminal_reason"] == "target_unreachable"
 
 
+def test_target_unreachable_settlement_allows_exactly_one_model_turn() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=8,
+        max_settlement_turns=16,
+    )
+    state = _state(budget={"max_turns": 8, "turn_index": 8})
+
+    runner._enter_settlement_after_proof_budget(
+        state,
+        force=True,
+        reason="target_unreachable",
+    )
+
+    assert state.budget["settlement_model_call_limit"] == 1
+    assert state.budget["proof_budget_handoff_reason"] == "target_unreachable"
+
+
 def _sqli_proof_fact(target: str, evidence_ref: str) -> dict:
     return {
         "kind": "sql_injection_signal",

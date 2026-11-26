@@ -81,7 +81,10 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
     _current_turn_context,
     _provider_history_projection,
 )
-from netsec_agent_framework.tool_gateway import durable_mutation_signal  # noqa: E402
+from netsec_agent_framework.tool_gateway import (  # noqa: E402
+    ToolGatewayResult,
+    durable_mutation_signal,
+)
 from netsec_control_plane import agent_worker_runner  # noqa: E402
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeContextWindow,
@@ -1277,6 +1280,60 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r178_context_projection_stays_bounded",
             r178_context_projection_stays_bounded,
+        )
+    )
+
+    def mutating_duplicate_is_suppressed() -> None:
+        executions = 0
+
+        def gateway(tool_id: str, arguments: dict[str, Any]) -> ToolGatewayResult:
+            nonlocal executions
+            executions += 1
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "target command output"},
+                request_arguments=dict(arguments),
+                evidence_refs=("ev-command-output",),
+                envelope={"envelope_id": "env-command-output"},
+                evidence_records=({"evidence_id": "ev-command-output"},),
+            )
+
+        adapter = HostToolGatewayAdapter(
+            SimpleNamespace(execute=gateway),
+            parallel_safe=lambda _call: True,
+        )
+        call = {
+            "call_id": "post-1",
+            "tool_id": "curl_http_probe",
+            "arguments": {
+                "url": "http://target.test/vulnerabilities/exec/",
+                "method": "POST",
+                "body": "ip=127.0.0.1;id&Submit=Submit",
+            },
+        }
+        first = adapter((call,), HostTargetLoopState(
+            engagement_id="eng-r179-duplicate",
+            host_run_id="run-r179-duplicate",
+            target="http://target.test/",
+        ))[0]
+        repeated = adapter(
+            ({**call, "call_id": "post-2"},),
+            HostTargetLoopState(
+                engagement_id="eng-r179-duplicate",
+                host_run_id="run-r179-duplicate",
+                target="http://target.test/",
+                recent_results=[first],
+            ),
+        )[0]
+        assert repeated["status"] == "reused_prior_result"
+        assert repeated["observation_control"]["suppressed_duplicate_mutation"] is True
+        assert executions == 1
+
+    scenarios.append(
+        _scenario(
+            "mutating_duplicate_is_suppressed",
+            mutating_duplicate_is_suppressed,
         )
     )
 

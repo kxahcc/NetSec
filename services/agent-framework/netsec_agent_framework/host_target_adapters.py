@@ -269,26 +269,11 @@ class HostToolGatewayAdapter:
         )
 
     def _batch_reuse_key(self, call: Mapping[str, Any]) -> str:
-        if not self._state_neutral_read_call(call):
-            return ""
-        probe_call = dict(call)
-        probe_call["fresh_observation"] = False
-        arguments = call.get("arguments")
-        if isinstance(arguments, Mapping):
-            probe_call["arguments"] = {
-                **dict(arguments),
-                "fresh_observation": False,
-            }
-        # Two identical read-only calls in one batch cannot observe a state
-        # transition caused by the other: they are either parallel or execute
-        # back-to-back before the model can mutate the target. Deduplicate that
-        # batch even when the model requested a refresh, while cross-turn
-        # refreshes remain an explicit observation choice.
-        if not (
-            self.parallel_safe is not None
-            and self.parallel_safe(probe_call)
-        ):
-            return ""
+        # Identical actions in one model batch describe one intent. This applies
+        # to writes as well: replaying the same POST twice cannot introduce new
+        # information beyond the first response and can duplicate a side effect.
+        # ``fresh_observation`` only permits refresh across turns; it cannot make
+        # two byte-identical actions in the same planned batch distinct intents.
         return host_tool_reuse_key(
             str(call.get("tool_id") or ""),
             call.get("arguments"),
@@ -350,6 +335,11 @@ class HostToolGatewayAdapter:
             "observation_control": {
                 **self._observation_control(call),
                 "reused_prior_result": True,
+                **(
+                    {"suppressed_duplicate_mutation": True}
+                    if not self._state_neutral_read_call(call)
+                    else {}
+                ),
             },
         }
         with self._lock:
@@ -387,6 +377,11 @@ class HostToolGatewayAdapter:
             "observation_control": {
                 **self._observation_control(call),
                 "reused_prior_result": True,
+                **(
+                    {"suppressed_duplicate_mutation": True}
+                    if not self._state_neutral_read_call(call)
+                    else {}
+                ),
             },
         }
         with self._lock:
@@ -401,23 +396,24 @@ class HostToolGatewayAdapter:
         return reused
 
     def _can_reuse_call(self, call: Mapping[str, Any]) -> bool:
-        state_neutral = self._state_neutral_read_call(call)
-        reusable_read = bool(
-            state_neutral
-            and str(call.get("tool_id") or "") == "curl_http_probe"
-        )
+        # Exact successful action identity is a statement about intent. Reads
+        # are always reusable; writes are suppressed unless the model explicitly
+        # requests a fresh execution. Re-running an exact successful POST cannot
+        # discover a new response and may duplicate a target-side side effect.
+        return not self._explicit_refresh_requested(call)
+
+    @staticmethod
+    def _explicit_refresh_requested(call: Mapping[str, Any]) -> bool:
+        arguments = call.get("arguments")
+        arguments = arguments if isinstance(arguments, Mapping) else {}
         return bool(
-            state_neutral
-            and
-            (
-                reusable_read
-                or (
-                    self.parallel_safe is not None
-                    and self.parallel_safe(call)
-                )
-            )
-            and str(call.get("reuse_policy") or "reuse_read_only") != "refresh"
-            and not bool(call.get("fresh_observation"))
+            call.get("fresh_observation")
+            or arguments.get("fresh_observation")
+            or call.get("intentional_refresh")
+            or arguments.get("intentional_refresh")
+            or str(call.get("reuse_policy") or arguments.get("reuse_policy") or "")
+            == "refresh"
+            or arguments.get("force_new_login") is True
         )
 
     @staticmethod

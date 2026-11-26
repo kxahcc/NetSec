@@ -110,6 +110,55 @@ def test_worker_resource_read_sends_plain_and_netsec_artifact_paths_to_control_p
     )
 
 
+def test_worker_resource_read_accepts_pattern_as_the_grep_query_alias() -> None:
+    class Client:
+        def __init__(self) -> None:
+            self.payloads: list[dict] = []
+
+        def post_json(self, _path: str, payload: dict) -> dict:
+            self.payloads.append(dict(payload))
+            return {
+                "status": "ok",
+                "uri": payload["uri"],
+                "resolved_uri": "artifacts/runs/host-run-current/evidence/x.txt",
+                "text": "matched evidence",
+            }
+
+    client = Client()
+    runtime = type(
+        "Runtime",
+        (),
+        {
+            "client": client,
+            "config": type(
+                "Config",
+                (),
+                {"engagement_id": "eng-resource", "actor_id": "unit-test"},
+            )(),
+            "task": {"host_run_id": "host-run-current"},
+            "session": type(
+                "Session",
+                (),
+                {"record_event": lambda *_args, **_kwargs: None},
+            )(),
+        },
+    )()
+
+    response = _TaskToolRuntime._read_control_plane_resource(
+        runtime,
+        {
+            "uri": "artifacts/runs/host-run-current/evidence/x.txt",
+            "mode": "grep",
+            "pattern": "uid=|command output",
+            "reason": "inspect command output",
+        },
+    )
+
+    assert response is not None
+    assert response["status"] == "ok"
+    assert client.payloads[0]["query"] == "uid=|command output"
+
+
 def test_unique_indexed_evidence_basename_repairs_worker_run_id_separator(tmp_path: Path) -> None:
     canonical_uri = (
         "artifacts/runs/aw-host_pentest-fe067/evidence/"

@@ -3053,11 +3053,11 @@ class HostTargetLoopRunner:
             reason or "proof_turn_budget_exhausted"
         )
         if reason == "target_unreachable":
-            # No target bytes can arrive. Keep a small allowance to submit
-            # already-proven claims and persist existing observations, but do
-            # not let contract repair turn an infrastructure outage into an
-            # unbounded model-call loop.
-            state.budget["settlement_model_call_limit"] = 4
+            # No target bytes can arrive. Keep one final model turn to submit
+            # already-proven claims or finish truthfully, then close the session
+            # as target-unreachable. Additional settlement calls cannot create
+            # new target evidence and only delay the external failure.
+            state.budget["settlement_model_call_limit"] = 1
         # Proof and closure are different jobs, but settlement is not a new
         # provider conversation. Replacing the transcript here destroyed the
         # reusable cache prefix on every proof-to-close transition (R177 lost

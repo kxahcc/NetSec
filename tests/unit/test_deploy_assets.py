@@ -159,6 +159,18 @@ def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
     assert "agent-runtime/worker-pool:tick" not in verifier
 
 
+def test_dvwa_preflight_pins_the_canonical_nine_thousand_one_hundred_target() -> None:
+    preflight = (REPO_ROOT / "scripts" / "check_dvwa_preflight.ps1").read_text(
+        encoding="utf-8"
+    )
+
+    assert '[string]$LabBase = "http://127.0.0.1:9100"' in preflight
+    assert '[string]$ControlPlaneBase = "http://127.0.0.1:9100"' in preflight
+    assert "$targetUri.Port -ne 9100" in preflight
+    assert "Damn Vulnerable Web Application" in preflight
+    assert "AllowNonCanonicalTarget" in preflight
+
+
 def test_kali_launch_path_refuses_stale_or_dirty_code() -> None:
     launcher = (
         REPO_ROOT / "deploy" / "scripts" / "kali" / "start-control-plane.sh"
