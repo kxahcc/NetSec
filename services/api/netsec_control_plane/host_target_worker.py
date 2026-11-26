@@ -2237,6 +2237,20 @@ def _canonical_provider_result(result: Any) -> _CanonicalProviderResult:
             tool_calls = tuple(
                 dict(row) for row in compatible_calls if isinstance(row, Mapping)
             )
+        elif hasattr(compatible_calls, "__iter__") and not isinstance(
+            compatible_calls, (str, bytes)
+        ):
+            # A provider adapter may expose a one-shot compatibility iterator.
+            # Consume it here exactly once and replace it with an immutable tuple.
+            # PEP 479 can surface an internal StopIteration as RuntimeError, so
+            # convert that implementation detail into a stable contract error.
+            try:
+                compatible_calls = tuple(compatible_calls)
+            except (StopIteration, RuntimeError) as exc:
+                raise ValueError("provider_tool_calls_iterator_exhausted") from exc
+            tool_calls = tuple(
+                dict(row) for row in compatible_calls if isinstance(row, Mapping)
+            )
     if tool_calls:
         message["tool_calls"] = [dict(row) for row in tool_calls]
     usage_value = getattr(result, "usage", {})
@@ -2344,6 +2358,34 @@ def _provider_response_diagnostics(result: Any) -> dict[str, Any]:
     content = _provider_message_text(message.get("content", ""))
     reasoning = _provider_message_text(message.get("reasoning_content", ""))
     tool_calls = _provider_message_tool_calls(message)
+    diagnostic_tool_calls: list[dict[str, Any]] = []
+    for call in tool_calls[:8]:
+        arguments: Any = {}
+        argument_error = ""
+        try:
+            arguments = tool_call_arguments(call)
+        except (TypeError, ValueError) as exc:
+            argument_error = f"{type(exc).__name__}: {exc}"
+            arguments = (
+                call.get("function", {}).get("arguments", "")
+                if isinstance(call.get("function"), Mapping)
+                else ""
+            )
+        rendered_arguments = json.dumps(
+            redact_secrets(arguments),
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        )
+        diagnostic_tool_calls.append(
+            {
+                "call_id": str(call.get("id") or call.get("call_id") or "")[:160],
+                "name": tool_call_function_name(call)[:160],
+                "arguments": rendered_arguments[:4000],
+                "arguments_truncated": len(rendered_arguments) > 4000,
+                "argument_error": argument_error[:500],
+            }
+        )
     if not tool_calls:
         compatible_calls = getattr(result, "tool_calls", ()) or ()
         if isinstance(compatible_calls, (list, tuple)):
@@ -2373,6 +2415,7 @@ def _provider_response_diagnostics(result: Any) -> dict[str, Any]:
         "reasoning_head": str(redact_secrets(reasoning[:240])),
         "message_keys": sorted(str(key) for key in message),
         "tool_call_count": len(tool_calls),
+        "tool_calls": diagnostic_tool_calls,
         "decision_name": decision_name,
         "decision_keys": decision_keys,
         "claim_submission_count": claim_submission_count,

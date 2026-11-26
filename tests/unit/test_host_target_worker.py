@@ -55,7 +55,47 @@ def test_provider_message_tool_calls_survive_a_one_shot_compatibility_iterator()
     assert host_target_worker._canonical_provider_result(canonical) is canonical
     assert canonical.tool_calls[0]["function"]["name"] == "finish"
     assert diagnostics["tool_call_count"] == 1
+    assert diagnostics["tool_calls"][0]["name"] == "finish"
+    assert diagnostics["tool_calls"][0]["arguments"] == "{}"
     assert decision["decision"] == "finish"
+
+
+def test_canonical_provider_result_consumes_a_result_only_generator_once() -> None:
+    call = {
+        "id": "call-finish",
+        "type": "function",
+        "function": {"name": "finish", "arguments": "{}"},
+    }
+    result = SimpleNamespace(
+        raw={},
+        message={"role": "assistant", "content": ""},
+        tool_calls=iter((call,)),
+        usage={},
+    )
+
+    canonical = host_target_worker._canonical_provider_result(result)
+    decision = host_target_worker._decision_from_provider_result(canonical)
+
+    assert canonical.tool_calls == (call,)
+    assert canonical.message["tool_calls"] == [call]
+    assert decision["decision"] == "finish"
+
+
+def test_canonical_provider_result_reports_pep479_iterator_failure() -> None:
+    def broken_iterator():
+        if False:  # pragma: no cover - makes this a generator
+            yield {}
+        raise StopIteration("exhausted")
+
+    result = SimpleNamespace(
+        raw={},
+        message={"role": "assistant", "content": ""},
+        tool_calls=broken_iterator(),
+        usage={},
+    )
+
+    with pytest.raises(ValueError, match="provider_tool_calls_iterator_exhausted"):
+        host_target_worker._canonical_provider_result(result)
 
 
 def test_native_control_schemas_expose_explicit_coverage_deferral() -> None:

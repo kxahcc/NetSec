@@ -97,12 +97,16 @@ release gate、exact package 和 Kali 同包门禁后，才能讨论新的 live 
 - Host loop 的任意异常现在持久化 `failure_type` 和最多 12K 字符的完整 `failure_traceback`。
 - provider 返回值在进入 diagnostics/decision 前一次性转换为 immutable
   `_CanonicalProviderResult`；缓存前缀、decision parser 和事件诊断后续只读这个稳定对象。
+- 兼容字段支持 list/tuple 和一次性 generator；generator 只消费一次，PEP 479 异常会转换为明确的
+  `provider_tool_calls_iterator_exhausted` contract error，而不是未归因 RuntimeError。
+- persisted response diagnostics 现在包含脱敏后的 tool 名称和参数，后续 raw response 缺失时仍可
+  重放 decision 边界。
 
 fail-first 回归：
 
 - `test_provider_message_tool_calls_survive_a_one_shot_compatibility_iterator`；
 - `test_host_loop_failure_persists_the_original_traceback`；
-- Host loop/worker 聚合 `562 passed`；
+- Host loop/worker 聚合 `564 passed`；
 - deterministic replay 的 28 个场景均通过；工作树 dirty 时脚本按设计返回非零。
 
 由于 R178 原始 raw provider response 未持久化，这个缺陷目前标记为 deterministic fix awaiting
