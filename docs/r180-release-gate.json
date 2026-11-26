@@ -1,0 +1,366 @@
+{
+  "schema_version": "netsec.release_gate/1",
+  "mode": "post_run",
+  "passed": false,
+  "contracts_ready": false,
+  "live_run_authorized": false,
+  "release_accepted": false,
+  "checks": {
+    "closure_ledger_valid": true,
+    "no_blocking_closure_entries": true,
+    "runtime_ownership": true,
+    "exact_build_provenance": false,
+    "holdout_gate": false,
+    "full_regression_gate": false,
+    "capability_floor": false,
+    "maturity_gate": false
+  },
+  "closure_ledger": {
+    "schema_version": "netsec.release_closure_audit/1",
+    "passed": true,
+    "errors": [],
+    "invalid_entries": [],
+    "entry_count": 61,
+    "status_counts": {
+      "closed_by_replay": 51,
+      "deferred_with_operator_reason": 0,
+      "empirical_pending": 10,
+      "fixed_awaiting_replay": 0,
+      "open_design": 0,
+      "open_implementation": 0
+    },
+    "blocking_entries": [],
+    "blocking_count": 0
+  },
+  "capability_floor": {
+    "schema_version": "netsec.release_capability_floor/1",
+    "passed": false,
+    "failures": [
+      {
+        "kind": "confirmed_findings_below_floor",
+        "baseline": 20.0,
+        "candidate": 13.0
+      },
+      {
+        "kind": "core_recall_below_floor",
+        "baseline": 1.0,
+        "candidate": 0.8333
+      },
+      {
+        "kind": "extended_recall_below_floor",
+        "baseline": 0.8333,
+        "candidate": 0.25
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "core",
+        "capability_id": "file-upload"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "stored-xss"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "csrf-password-change"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "csp-bypass"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "upload-directory-listing"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "user-directory-listing"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "authenticated-phpinfo"
+      }
+    ]
+  },
+  "runtime_ownership": {
+    "schema_version": "netsec.runtime_ownership_audit/1",
+    "passed": true,
+    "owner_count": 10,
+    "failures": []
+  },
+  "maturity_gate": {
+    "schema_version": "netsec.capability_maturity_gate/1",
+    "candidate": "docs\\r180-dvwa-oracle.json",
+    "replay": "docs\\r180-host-contract-replay.json",
+    "scorecard": "docs\\r180-acceptance-scorecard.json",
+    "passed": false,
+    "checks": {
+      "capability_high_watermarks": false,
+      "replay_invariants": true,
+      "behavior_strict": false,
+      "scorecard_pass": false,
+      "runtime_non_regression": false
+    },
+    "capability_gate": {
+      "schema_version": "netsec.capability_release_gate/1",
+      "candidate": "docs\\r180-dvwa-oracle.json",
+      "passed": false,
+      "comparisons": [
+        {
+          "baseline": "docs\\r124-dvwa-oracle.json",
+          "passed": false,
+          "failures": [
+            {
+              "kind": "capability_regressed",
+              "section": "core",
+              "capability_id": "file-upload",
+              "class": "file_upload",
+              "endpoint": "/vulnerabilities/upload/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "stored-xss",
+              "class": "xss",
+              "endpoint": "/vulnerabilities/xss_s/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "csrf-password-change",
+              "class": "csrf",
+              "endpoint": "/vulnerabilities/csrf/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "upload-directory-listing",
+              "class": "info_disclosure",
+              "endpoint": "/hackable/uploads/"
+            },
+            {
+              "kind": "confirmed_findings_regressed",
+              "baseline": 20.0,
+              "candidate": 13.0
+            },
+            {
+              "kind": "core_recall_regressed",
+              "baseline": 1.0,
+              "candidate": 0.8333
+            },
+            {
+              "kind": "extended_recall_regressed",
+              "baseline": 0.8333,
+              "candidate": 0.25
+            }
+          ]
+        },
+        {
+          "baseline": "docs\\r145-dvwa-oracle.json",
+          "passed": false,
+          "failures": [
+            {
+              "kind": "capability_regressed",
+              "section": "core",
+              "capability_id": "file-upload",
+              "class": "file_upload",
+              "endpoint": "/vulnerabilities/upload/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "csrf-password-change",
+              "class": "csrf",
+              "endpoint": "/vulnerabilities/csrf/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "upload-directory-listing",
+              "class": "info_disclosure",
+              "endpoint": "/hackable/uploads/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "user-directory-listing",
+              "class": "info_disclosure",
+              "endpoint": "/hackable/users/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "authenticated-phpinfo",
+              "class": "info_disclosure",
+              "endpoint": "/phpinfo.php"
+            },
+            {
+              "kind": "confirmed_findings_regressed",
+              "baseline": 16.0,
+              "candidate": 13.0
+            },
+            {
+              "kind": "core_recall_regressed",
+              "baseline": 1.0,
+              "candidate": 0.8333
+            },
+            {
+              "kind": "extended_recall_regressed",
+              "baseline": 0.625,
+              "candidate": 0.25
+            }
+          ]
+        }
+      ]
+    },
+    "behavior_failures": [
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 23,
+        "first_turn": 15,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "effa78ae83843cd593a8a387a3362938bcf0101757b0004e7d0ad345df10fcc3"
+      }
+    ],
+    "runtime_ratchet": {
+      "schema_version": "netsec.runtime_ratchet_gate/1",
+      "passed": false,
+      "non_regression_passed": false,
+      "targets_passed": false,
+      "source_run": "r170",
+      "values": {
+        "confirmed_findings": 13.0,
+        "cache_hit": 0.8136,
+        "prompt_tokens_median": 60812.0,
+        "host_turns": 116.0,
+        "host_model_calls": 127.0,
+        "contract_failures": 16.0,
+        "decision_loop_breaker_count": 1.0,
+        "duplicate_successful_tool_actions": 1.0,
+        "rss_growth_bytes": 0.0,
+        "uncached_tokens_per_confirmed_finding": 166854.8,
+        "host_terminal_status": "finished"
+      },
+      "failures": [
+        {
+          "kind": "runtime_metric_source_mismatch",
+          "metric": "prompt_tokens_median",
+          "scorecard": 60791.0,
+          "replay": 60812.0,
+          "tolerance": 0.0
+        },
+        {
+          "kind": "capability_count_regressed",
+          "metric": "confirmed_findings",
+          "baseline": 20.0,
+          "actual": 13.0
+        },
+        {
+          "kind": "cache_hit_regressed",
+          "metric": "cache_hit",
+          "baseline": 0.8314,
+          "actual": 0.8136
+        },
+        {
+          "kind": "contract_failures_regressed",
+          "metric": "contract_failures",
+          "ceiling": 15.0,
+          "actual": 16.0
+        },
+        {
+          "kind": "finding_cost_regressed",
+          "metric": "uncached_tokens_per_confirmed_finding",
+          "ceiling": 121852.3,
+          "actual": 166854.8
+        }
+      ],
+      "target_failures": [
+        {
+          "kind": "cache_target_missed",
+          "metric": "cache_hit",
+          "target": 0.9,
+          "actual": 0.8136
+        },
+        {
+          "kind": "turn_target_missed",
+          "metric": "host_turns",
+          "target": 80.0,
+          "actual": 116.0
+        },
+        {
+          "kind": "model_call_target_missed",
+          "metric": "host_model_calls",
+          "target": 90.0,
+          "actual": 127.0
+        },
+        {
+          "kind": "contract_target_missed",
+          "metric": "contract_failures",
+          "target": 0.0,
+          "actual": 16.0
+        },
+        {
+          "kind": "duplicate_action_target_missed",
+          "metric": "duplicate_successful_tool_actions",
+          "target": 0.0,
+          "actual": 1.0
+        },
+        {
+          "kind": "finding_cost_target_missed",
+          "metric": "uncached_tokens_per_confirmed_finding",
+          "target": 90000.0,
+          "actual": 166854.8
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "passed": false,
+    "failures": [
+      {
+        "kind": "provenance_missing"
+      }
+    ]
+  },
+  "holdout": {
+    "passed": false,
+    "failures": [
+      {
+        "kind": "holdout_test_suite_mismatch",
+        "required_count": 21,
+        "reported_count": 15
+      },
+      {
+        "kind": "holdout_commit_mismatch",
+        "expected": "b9f7db73c687d400ca87cc61af03c57565486489",
+        "actual": "dbec76c94f2384564eca9dd8d8c555f1e0899835"
+      }
+    ]
+  },
+  "regression": {
+    "passed": false,
+    "failures": [
+      {
+        "kind": "unit_suite_count_regressed",
+        "baseline": 4635,
+        "actual": 4625
+      },
+      {
+        "kind": "deterministic_replay_scenarios_regressed",
+        "baseline": 29,
+        "actual": 27
+      },
+      {
+        "kind": "regression_commit_mismatch",
+        "expected": "b9f7db73c687d400ca87cc61af03c57565486489",
+        "actual": "532c54a7839c9c65781e999beed1e38f16086fc3"
+      }
+    ]
+  }
+}
