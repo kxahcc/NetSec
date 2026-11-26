@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-25T22:18:52+08:00",
-  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171"],
+  "updated_at": "2026-11-26T08:42:00+08:00",
+  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177"],
   "release_policy": {
     "blocking_statuses": [
       "open_design",
@@ -885,6 +885,86 @@
       "status": "empirical_pending",
       "owner": "host-agent",
       "notes": "The claim/transport deadlock and CSRF sibling projection are closed offline; the next run must demonstrate disposition and terminalization under real target evidence."
+    },
+    {
+      "id": "r177-explicit-deferral-terminal",
+      "title": "Explicit residual-coverage deferral must replace proof-freeze budget exhaustion",
+      "category": "coverage_lifecycle",
+      "invariant": "After target tools freeze, every exact observed residual debt must either be proven, explicitly deferred with evidence and risk rationale, or remain a truthful partial failure; it may never become proven by deferral.",
+      "root_mechanism": "R177 ended with 17 blocking debts after the proof boundary. Finish required zero blocking debt while settlement forbade the target interaction needed to reduce it, making budget_exhausted the only possible terminal.",
+      "evidence_runs": ["r177"],
+      "fix_commit": "b9e1e7e87",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_explicit_coverage_deferral_finishes_without_hiding_debt",
+        "tests/unit/test_host_target_agent_loop.py::test_explicit_coverage_deferral_cannot_be_fabricated_or_empty",
+        "tests/unit/test_host_target_agent_loop.py::test_explicit_coverage_deferral_respects_completion_policy",
+        "tests/unit/test_host_target_agent_loop.py::test_explicit_coverage_deferral_requires_exact_snapshot_identity",
+        "tests/unit/test_host_target_agent_loop.py::test_settlement_cannot_combine_deferral_with_new_target_facts",
+        "tests/unit/test_host_target_agent_loop.py::test_deferred_coverage_survives_canonical_report_projection",
+        "tests/unit/test_host_target_agent_loop.py::test_finish_after_explicit_deferral_does_not_reopen_settlement",
+        "tests/unit/test_host_target_agent_loop.py::test_r177_frozen_trace_terminalizes_seventeen_exact_deferrals",
+        "tests/unit/test_host_target_worker.py::test_native_control_schemas_expose_explicit_coverage_deferral"
+      ],
+      "replay_evidence": [
+        "docs/r177-postfix-deterministic-replay.json",
+        "docs/r177-holdout-gate.json",
+        "docs/r177-release-regression-gate.json",
+        "docs/r177-final-state.json.gz"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-agent",
+      "notes": "The exact R177 17-debt snapshot now projects 21 findings and 23 verdicts unchanged, retains all 17 debts, records 17 deferred coverage dispositions, and terminates finished_with_explicit_deferral with zero blocking debt. Fabricated IDs, mismatched targets/classes, unknown or cross-target evidence, coverage_complete policy, and post-freeze target facts fail closed."
+    },
+    {
+      "id": "r177-append-only-settlement-cache",
+      "title": "Settlement handoff must preserve the provider cache prefix",
+      "category": "context_runtime",
+      "invariant": "Proof-to-close transition must append the settlement contract without replacing the historical transcript or lowering the configured transcript watermark.",
+      "root_mechanism": "R177 turn 108 replaced 338 transcript messages with one handoff, invalidating the provider prefix and contributing to an 81.27% cache rate.",
+      "evidence_runs": ["r177"],
+      "fix_commit": "b9e1e7e87",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_tool_work_at_proof_budget_automatically_enters_settlement"
+      ],
+      "replay_evidence": [
+        "docs/r177-postfix-deterministic-replay.json",
+        "docs/r177-release-regression-gate.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Settlement now appends its instruction to the existing transcript. The 900K floor remains 316800 tokens and the 1M floor remains 320000; workboard/projection controls prompt size without resetting the provider prefix."
+    },
+    {
+      "id": "r177-live-explicit-deferral-use",
+      "title": "Live model-authored explicit deferral must be exercised after the proof boundary",
+      "category": "capability",
+      "invariant": "A live run with residual debt must end finished_with_explicit_deferral rather than budget_exhausted, while keeping every deferred debt visible and non-proven.",
+      "root_mechanism": "R177 supplied the exact golden debt snapshot but did not itself author deferrals because the implementation landed after that run.",
+      "evidence_runs": ["r177"],
+      "fix_commit": "b9e1e7e87",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r177-postfix-deterministic-replay.json"],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "host-agent",
+      "notes": "Only a future authorized live run can certify model selection and reporting of explicit deferrals end to end."
+    },
+    {
+      "id": "r177-live-cache-improvement",
+      "title": "Settlement cache rate must recover without capability regression",
+      "category": "runtime_metrics",
+      "invariant": "Append-only settlement must improve cache versus R177's 81.27% while preserving findings, coverage and terminal truthfulness.",
+      "root_mechanism": "R177 established the historical cache floor after resetting its transcript at settlement.",
+      "evidence_runs": ["r177"],
+      "fix_commit": "b9e1e7e87",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r177-release-regression-gate.json"],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "acceptance-platform",
+      "notes": "The historical R177 cache remains 81.27%. A future run must demonstrate the live cache gain and non-regression ratchet."
     }
   ]
 }
