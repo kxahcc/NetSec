@@ -2837,3 +2837,38 @@ closure ledger 新增 `r179-target-transport-health`、`r179-mutating-post-dupli
 `open_implementation`，新增 `r179-target-truncated-capability` 为 `empirical_pending`。因此当前
 再次为 **NO-GO for another live run**；必须先修 target tunnel 生命周期和 mutating duplicate，
 再完成同包/离线门后才能讨论下一轮。
+
+### R180 clean acceptance 与回退根因修复（2026-11-27）
+
+R180 在 build `b9f7db73c` 上只运行一次，45 分钟后冻结为历史 FAIL：13 个原始 finding、
+core recall `5/6`、extended recall `2/8`、cache `81.36%`、116 turns、127 Host calls。
+worker 最终状态为 `budget_exhausted / unresolved_work_at_settlement_end`，settlement 仍有
+22 条 blocking debt。完整证据见 `docs/r180-after-action.md` 和 `docs/r180-*`。
+
+本轮确认了四个跨层根因并完成 deterministic 修复：
+
+- **终态提交竞态。** Host state 先持久化 `finished@116`，最终审计随后要纠正为
+  `budget_exhausted@116`。终态不可重写 guard 令 `target-loop:complete` 返回 400，
+  Report Writer 没有入队。现在只允许带
+  `completion_state_reconciliation=worker_terminal_outcome_overrides_host_state` 的同 revision
+  单向降级；普通终态重写和 resurrect 仍 fail closed。worker 还拒绝 completion 响应状态与
+  提交状态不一致。
+- **state-change 失败不可恢复。** R180 的 stored-XSS workflow 四次失败，先后使用错误的
+  `txtname` 和错误的 302 预期。workflow 现在返回真实 form action/method、字段名、required、
+  预期与实际 HTTP 状态；Host reflexion 会携带这些 facts。failure-shape 去重忽略仅 marker
+  变化，但字段名或状态合同修复会形成新的合法 action，避免重复猜测。
+- **资源型 finding identity 分裂。** `config.inc.php.bak` 与其 PoC 被 misbound 到
+  `config.inc.php`，生成第二条 accepted finding。资源型 finding 现在绑定 PoC 的首个明确
+  request subject；R180 冻结状态重新投影为 12 个语义 finding，两个 backup verdict 合并，
+  不再虚增数量。
+- **316,800-token transcript watermark 没有被执行。** R180 budget 含
+  `transcript_max_tokens=316800` 但没有 `max_context_tokens`，assembler 错误回落到 400K
+  characters，提前产生 8 个历史 chunk/258 条 projected messages，直接损伤 cache。现在优先
+ 读取 `transcript_max_tokens`；R180 冻结 transcript 为 0 chunk、0 projected-message
+  compaction，小窗口配置仍会正常压缩。
+
+验证：全量 unit `4660 passed, 4 skipped`；guard `170 passed`；Ruff 通过；clean commit
+`f37076286` 上 deterministic replay `34/34 passed`。closure ledger 新增上述四项为
+`closed_by_replay`，R180 的 live capability 仍记 `empirical_pending`。R180 历史数字保持 FAIL，
+不能由离线修复追认；下一次 live run 仍需单独授权，并继续受 R124/R145 capability floor
+与报告生命周期门约束。

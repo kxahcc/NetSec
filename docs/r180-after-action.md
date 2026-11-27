@@ -120,3 +120,25 @@ finished@116 -> budget_exhausted@116
 6. 保持 900K profile 的 transcript watermark 不低于 316,800；通过稳定前缀和动态 workboard 布局改善缓存，不能缩短 transcript。
 7. 强制记录周期 RSS 样本。
 8. 只有上述门、R124/R145 能力 floor、behavior-strict、报告生命周期和 scorecard 全部通过，才能批准下一次 live run。
+
+## R180 后置确定性修复
+
+历史 R180 结果保持不变。以下修复已由 commit `f37076286` 落地，并在 clean tree 上通过
+`34/34` deterministic replay、`4660 passed` unit 与 `170 passed` guard：
+
+- Host completion 现在允许唯一的、同 revision 的 worker 审计降级
+  `finished -> budget_exhausted/contract_repair_exhausted/failed/cancelled`，且必须携带
+  `worker_terminal_outcome_overrides_host_state` 标记；没有标记的终态改写和任何 resurrect
+  仍被拒绝。worker 也会拒绝控制面回写的 completion status 不一致。
+- state-change workflow 的 baseline 或后续阶段失败会返回真实 form 字段、required、action、
+  method、预期与实际状态码，并在 Host 中形成结构化 action reflexion。只改 payload marker
+  的重复提交归入同一 failure shape；修正字段名或状态合同才会形成新的 action shape。
+- 资源型 finding 的 canonical subject 取 PoC 的首个明确 request subject。R180 冻结状态重新
+  投影为 12 个语义 finding，`config.inc.php.bak` 的两个 accepted verdict 合并到同一 finding，
+  不再把 control request 当作第二个漏洞。
+- provider history projection 优先使用 `budget.transcript_max_tokens`。R180 的
+  `316800-token` 配置不再错误回落到 400K-character 阈值；冻结 transcript 重新投影为
+  0 history chunk、0 projected-message compaction，同时小窗口配置仍正常压缩。
+
+这些是 deterministic contract 修复，不会把 R180 的 13 个历史 finding 追认成更高能力。
+R180 capability recovery 仍为 `empirical_pending`，下一次 live run 仍需单独授权。

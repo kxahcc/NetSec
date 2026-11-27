@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-27T00:25:00+08:00",
-  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178"],
+  "updated_at": "2026-11-27T08:00:00+08:00",
+  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180"],
   "release_policy": {
     "blocking_statuses": [
       "open_design",
@@ -1120,6 +1120,110 @@
       "status": "closed_by_replay",
       "owner": "agent-runtime",
       "notes": "Exact successful action identity now suppresses cross-turn and same-batch repeats for writes as well as reads. An explicit fresh_observation, reuse_policy=refresh or force_new_login remains the only intentional replay path. The deterministic scenario mutating_duplicate_is_suppressed passes."
+    },
+    {
+      "id": "r180-terminal-outcome-reconciliation",
+      "title": "Final worker audit must reconcile a persisted finished checkpoint exactly once",
+      "category": "state_transaction",
+      "invariant": "A Host worker may downgrade an optimistic finished checkpoint to a more conservative terminal outcome at the same revision, but the correction must carry the explicit reconciliation marker and must never revive or arbitrarily rewrite a terminal state.",
+      "root_mechanism": "R180 persisted finished@116 before the worker's final settlement audit, then tried to correct it to budget_exhausted@116 during target-loop:complete. The terminal-state immutability guard rejected the correction with HTTP 400, leaving the Host run running and preventing Report Writer enqueue.",
+      "evidence_runs": ["r180"],
+      "fix_commit": "f37076286",
+      "fail_first_tests": [
+        "tests/unit/test_control_plane_store.py::test_store_persists_one_host_target_state_outside_the_event_payload",
+        "tests/unit/test_control_plane_sql_store.py::test_sql_store_enforces_monotonic_non_resurrecting_target_state",
+        "tests/unit/test_agent_framework.py::test_host_target_budget_completion_reconciles_finished_state",
+        "tests/unit/test_host_target_worker.py::test_completion_rejects_a_control_plane_status_mismatch"
+      ],
+      "replay_evidence": [
+        "docs/r180-final-state.json.gz",
+        "docs/r180-events.json.gz",
+        "docs/r180-postfix-deterministic-replay.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The persistence boundary now permits only the worker-marked one-way downgrade from finished while keeping the same revision; normal terminal rewrites, revision changes and resurrection to finished remain rejected. The completion client also rejects a 200 response whose recorded status differs from the submitted outcome."
+    },
+    {
+      "id": "r180-state-change-repair-grounding",
+      "title": "Failed state-change workflows must expose exact form and status repair facts",
+      "category": "agent_capability",
+      "invariant": "A semantic state-change failure must return observed field names, form action/method, expected status and actual status, and a marker-only retry must retain the same failure shape.",
+      "root_mechanism": "R180 attempted the stored-XSS transaction four times. It asserted the nonexistent field txtname, later assumed POST would return 302 while the target returned 200, and changed payload markers without changing the failing contract.",
+      "evidence_runs": ["r180"],
+      "fix_commit": "f37076286",
+      "fail_first_tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_failure_exposes_exact_form_repair_facts",
+        "tests/unit/test_host_target_agent_loop.py::test_failed_state_change_semantic_contract_creates_structured_reflexion",
+        "tests/unit/test_host_target_agent_loop.py::test_state_change_failure_shape_ignores_marker_but_detects_structural_repairs"
+      ],
+      "replay_evidence": ["docs/r180-postfix-deterministic-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Baseline and later workflow failures now emit repair_facts with exact observed form controls, action/method, expected and actual HTTP status. The no-progress failure key ignores marker-only changes but changes when a field name or expected status is corrected, so repeated guessing is blocked while a real contract repair is allowed."
+    },
+    {
+      "id": "r180-resource-finding-poc-identity",
+      "title": "Resource-level findings bind to the first proved PoC subject",
+      "category": "ledger_identity",
+      "invariant": "For resource-level disclosure findings, the canonical subject is the first explicit request subject in model-authored PoC evidence; control requests may be cited but must not create a second accepted finding.",
+      "root_mechanism": "R180 accepted both config.inc.php.bak and a target mislabeled as config.inc.php for the same backup-source evidence. Exact URL dedupe therefore reported zero duplicates and inflated the canonical finding count by one.",
+      "evidence_runs": ["r180"],
+      "fix_commit": "f37076286",
+      "fail_first_tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_resource_level_finding_uses_explicit_backup_poc_as_canonical_subject",
+        "tests/unit/test_canonical_domain_ledger.py::test_r180_config_backup_aliases_collapse_under_the_live_trace"
+      ],
+      "replay_evidence": [
+        "docs/r180-final-state.json.gz",
+        "docs/r180-postfix-deterministic-replay.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "R180 now replays to 12 semantic findings, with both config backup verdicts merged under config.inc.php.bak and no accepted verdict silently dropped. Directory-index findings continue to bind to the proved Index of path rather than the initiating form."
+    },
+    {
+      "id": "r180-transcript-workset-ceiling",
+      "title": "Provider history projection must honor the configured transcript ceiling",
+      "category": "context_cache",
+      "invariant": "For the 900K profile, the provider may use the full configured 316,800-token transcript watermark; historical projection must not compact at the old 400K-character fallback when that ceiling is configured.",
+      "root_mechanism": "R180 state carried transcript_max_tokens=316800 but omitted max_context_tokens. The assembler read only max_context_tokens, fell back to 400K characters, compacted 258 history messages into eight chunks and lost provider cache despite zero exceptional compactions.",
+      "evidence_runs": ["r180"],
+      "fix_commit": "f37076286",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_context.py::test_provider_history_projection_honours_the_transcript_ceiling",
+        "tests/unit/test_host_target_context.py::test_provider_history_projection_still_compacts_a_small_transcript_ceiling",
+        "tests/unit/test_host_target_context.py::test_r180_transcript_uses_the_configured_full_workset_without_projection"
+      ],
+      "replay_evidence": [
+        "docs/r180-final-state.json.gz",
+        "docs/r180-postfix-deterministic-replay.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "The provider projection now derives its threshold from transcript_max_tokens first, with max_context_tokens only as fallback. The R180 transcript replays with zero history chunks and zero compacted messages while small explicitly configured windows still compact."
+    },
+    {
+      "id": "r180-capability-recovery",
+      "title": "R180 capability regression requires a new clean measurement after deterministic closure",
+      "category": "capability",
+      "invariant": "The next clean run must preserve the R124/R145 capability floor while executing state-changing mechanisms with the repaired contracts.",
+      "root_mechanism": "R180 reached 13 raw findings, 12 semantic findings, core recall 5/6 and extended recall 2/8. File upload, stored XSS, CSRF, CSP and directory surfaces remained open; deterministic code fixes cannot manufacture live evidence.",
+      "evidence_runs": ["r180"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [
+        "docs/r180-acceptance-scorecard.json",
+        "docs/r180-dvwa-oracle.json"
+      ],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "acceptance-platform",
+      "notes": "R180 remains a failed capability baseline. No live result may be claimed from the post-fix replays; they prove the deterministic lifecycle, identity, context and repair contracts only."
     },
     {
       "id": "r179-target-truncated-capability",
