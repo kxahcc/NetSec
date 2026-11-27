@@ -254,6 +254,74 @@ def _extract_html_form_token(body: Any) -> tuple[str, str]:
     return "", ""
 
 
+def _extract_html_forms(body: Any) -> list[dict[str, Any]]:
+    """Return bounded form metadata for structured state-change repair."""
+
+    text = str(body or "")
+    if not text.strip():
+        return []
+    forms: list[dict[str, Any]] = []
+    control_re = re.compile(
+        r"<(input|textarea|select|button)\b(?P<attrs>[^>]*)>",
+        re.IGNORECASE,
+    )
+    attr_re = re.compile(
+        r"([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')"
+    )
+    for form_match in re.finditer(
+        r"<form\b(?P<attrs>[^>]*)>(?P<body>.*?)</form>",
+        text,
+        re.IGNORECASE | re.DOTALL,
+    ):
+        form_attrs = {
+            name.lower(): (double if double is not None else single or "")
+            for name, double, single in attr_re.findall(
+                form_match.group("attrs") or ""
+            )
+        }
+        fields: list[dict[str, Any]] = []
+        for control_match in control_re.finditer(form_match.group("body") or ""):
+            attrs = {
+                name.lower(): (double if double is not None else single or "")
+                for name, double, single in attr_re.findall(
+                    control_match.group("attrs") or ""
+                )
+            }
+            name = str(attrs.get("name") or "").strip()
+            if not name:
+                continue
+            tag = control_match.group(1).lower()
+            fields.append(
+                {
+                    "name": name,
+                    "type": str(attrs.get("type") or tag).strip().lower(),
+                    "value": str(attrs.get("value") or "")[:240],
+                    "required": bool(
+                        re.search(
+                            r"\brequired\b",
+                            control_match.group("attrs") or "",
+                            re.IGNORECASE,
+                        )
+                    ),
+                    "selector": (
+                        f'{tag}[name="{name.replace(chr(34), "")[:120]}"]'
+                    ),
+                }
+            )
+        if fields:
+            forms.append(
+                {
+                    "action": str(form_attrs.get("action") or ""),
+                    "method": str(form_attrs.get("method") or "GET").upper(),
+                    "enctype": str(form_attrs.get("enctype") or ""),
+                    "fields": fields[:16],
+                }
+            )
+        if len(forms) >= 4:
+            break
+    return forms
+
+
 def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
     """One line about a capability: what it is for, what it costs to use, where the schema is.
 
@@ -2579,6 +2647,10 @@ class _WebTrafficToolMixin:
             baseline_snapshot or {},
         )
         if not baseline_ok:
+            observed_forms = _extract_html_forms(
+                (baseline_snapshot or {}).get("body")
+            )
+            first_form = observed_forms[0] if observed_forms else {}
             return self._synthetic_result(
                 tool_id="http_state_change_workflow",
                 status="failed",
@@ -2590,6 +2662,41 @@ class _WebTrafficToolMixin:
                     "baseline_verified": False,
                     "change_executed": False,
                     "rollback_attempted": False,
+                    "repair_facts": {
+                        "schema_version": "netsec.state_change_repair_facts/1",
+                        "failure_stage": "baseline",
+                        "failed_action_kind": "http_state_change_workflow",
+                        "error_type": "state_change_semantic_contract",
+                        "error": str(
+                            baseline_result.output.stderr
+                            or baseline_result.output.summary
+                        )[:900],
+                        "instruction": (
+                            "Read the exact baseline response, then use the observed "
+                            "form field names and status markers. Do not repeat a "
+                            "misspelled field or an assumed status."
+                        ),
+                        "available_fields": [
+                            field
+                            for form in observed_forms
+                            for field in form.get("fields") or ()
+                            if isinstance(field, Mapping)
+                        ][:16],
+                        "available_form_action": str(
+                            first_form.get("action") or ""
+                        ),
+                        "available_form_method": str(
+                            first_form.get("method") or ""
+                        ),
+                        "expected_baseline_status": list(
+                            _normalize_assert_status(
+                                baseline.get("assert_status")
+                            )
+                        ),
+                        "actual_baseline_status": (baseline_snapshot or {}).get(
+                            "status"
+                        ),
+                    },
                     "errors": [str(baseline_result.output.stderr or baseline_result.output.summary)],
                 },
                 stderr=str(baseline_result.output.stderr or baseline_result.output.summary),
@@ -2925,6 +3032,46 @@ class _WebTrafficToolMixin:
                 "credential/state in post_change_readback before repeating the exact baseline "
                 "read request after rollback"
             )
+        observed_forms = _extract_html_forms(
+            (baseline_snapshot or {}).get("body")
+        )
+        available_fields = [
+            field
+            for form in observed_forms
+            for field in form.get("fields") or ()
+            if isinstance(field, Mapping)
+        ][:16]
+        first_form = observed_forms[0] if observed_forms else {}
+        repair_facts = (
+            {
+                "schema_version": "netsec.state_change_repair_facts/1",
+                "failure_stage": stage,
+                "failed_action_kind": "http_state_change_workflow",
+                "error_type": "state_change_semantic_contract",
+                "error": "; ".join(errors)[:900],
+                "instruction": (
+                    repair_hint
+                    + " Use the exact field names and response status shown by the "
+                    "target. Do not retain a misspelled field or an assumed redirect "
+                    "status when the observed form/response says otherwise."
+                ),
+                "available_fields": available_fields,
+                "available_form_action": str(first_form.get("action") or ""),
+                "available_form_method": str(first_form.get("method") or ""),
+                "expected_change_status": list(
+                    _normalize_assert_status(change.get("assert_status"))
+                ),
+                "actual_change_status": (change_snapshot or {}).get("status"),
+                "expected_readback_status": list(
+                    _normalize_assert_status(
+                        post_change_readback.get("assert_status")
+                    )
+                ),
+                "actual_readback_status": (post_change_snapshot or {}).get("status"),
+            }
+            if not ok
+            else {}
+        )
         payload = {
             "type": "http_state_change_workflow",
             "stage": stage,
@@ -3006,6 +3153,7 @@ class _WebTrafficToolMixin:
                     ("readback", readback),
                 )
             },
+            "repair_facts": repair_facts,
             "errors": errors,
         }
         if upload_parent_directory_payload:

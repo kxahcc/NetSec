@@ -320,6 +320,30 @@ def test_store_rejects_stale_terminal_and_identity_corrupting_state_writes() -> 
             host_run.run_id,
             {**terminal, "turn_index": 5},
         )
+    with pytest.raises(ContractViolation, match="terminal host target state is immutable"):
+        store.save_host_target_state(
+            engagement_id,
+            host_run.run_id,
+            {**terminal, "terminal_status": "budget_exhausted"},
+        )
+
+    reconciled = {
+        **terminal,
+        "terminal_status": "budget_exhausted",
+        "budget": {
+            "completion_state_reconciled_from": "finished",
+            "completion_state_reconciliation": (
+                "worker_terminal_outcome_overrides_host_state"
+            ),
+        },
+    }
+    store.save_host_target_state(engagement_id, host_run.run_id, reconciled)
+    with pytest.raises(ContractViolation, match="terminal host target state is immutable"):
+        store.save_host_target_state(
+            engagement_id,
+            host_run.run_id,
+            {**reconciled, "terminal_status": "finished"},
+        )
 
 
 def test_store_model_usage_ledger_records_and_survives_delete() -> None:

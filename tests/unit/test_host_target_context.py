@@ -2534,6 +2534,72 @@ def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() 
     assert report["transcript_chars_after"] < report["transcript_chars_before"]
 
 
+def test_provider_history_projection_honours_the_transcript_ceiling() -> None:
+    transcript = [
+        {
+            "role": "user" if index % 2 else "assistant",
+            "content": json.dumps(
+                {
+                    "decision": "execute_tools",
+                    "reason": "r" * 5_000,
+                    "turn": index,
+                }
+            ),
+        }
+        for index in range(120)
+    ]
+
+    _projected, report = _provider_history_projection(
+        transcript,
+        max_chars_before_compaction=1_077_120,
+    )
+
+    assert report["history_projection_chunk_count"] == 0
+    assert report["history_projection_compacted_messages"] == 0
+
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            transcript=transcript,
+            budget={"transcript_max_tokens": 316_800},
+        )
+    )
+    assert prompt.segment_metrics["history_projection_chunk_count"] == 0
+    assert prompt.segment_metrics["history_projection_compacted_messages"] == 0
+
+
+def test_provider_history_projection_still_compacts_a_small_transcript_ceiling() -> None:
+    transcript = [
+        {
+            "role": "user" if index % 2 else "assistant",
+            "content": json.dumps({"turn": index, "reason": "r" * 3_000}),
+        }
+        for index in range(120)
+    ]
+
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            transcript=transcript,
+            budget={"transcript_max_tokens": 48_000},
+        )
+    )
+
+    assert prompt.segment_metrics["history_projection_chunk_count"] > 0
+    assert prompt.segment_metrics["history_projection_compacted_messages"] > 0
+
+
+def test_r180_transcript_uses_the_configured_full_workset_without_projection() -> None:
+    fixture = ROOT / "docs" / "r180-final-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    prompt = HostTargetPromptAssembler()(state)
+
+    assert state.budget["transcript_max_tokens"] == 316_800
+    assert prompt.segment_metrics["history_projection_chunk_count"] == 0
+    assert prompt.segment_metrics["history_projection_compacted_messages"] == 0
+
+
 def test_host_compaction_can_keep_only_the_recent_quarter() -> None:
     transcript = [
         {

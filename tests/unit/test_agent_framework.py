@@ -4207,8 +4207,13 @@ def test_host_target_budget_completion_reconciles_finished_state(
     state["terminal_status"] = "finished"
     state["loop_condition"] = ""
     state["budget"]["coverage_disposition"] = (
-        "terminal_after_coverage_contract_repairs"
+        "partial_after_settlement_budget"
     )
+    checkpointed = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:checkpoint",
+        json={"node_id": "budget_exhausted", "state": state},
+    )
+    assert checkpointed.status_code == 200, checkpointed.text
 
     completed = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",

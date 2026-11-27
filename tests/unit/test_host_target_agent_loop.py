@@ -7838,6 +7838,64 @@ def test_browser_failure_shape_is_stable_across_payload_marker_changes() -> None
     )
 
 
+def test_state_change_failure_shape_ignores_marker_but_detects_structural_repairs() -> None:
+    first = {
+        "baseline": {"url": "http://target.test/guestbook", "assert_contains": ["txtname"]},
+        "change": {
+            "url": "http://target.test/guestbook",
+            "method": "POST",
+            "body_type": "form",
+            "body": {"txtname": "ONE", "mtxMessage": "ONE"},
+            "assert_contains": ["ONE"],
+        },
+        "rollback": {
+            "url": "http://target.test/guestbook",
+            "method": "POST",
+            "body_type": "form",
+            "body": {"btnClear": "Clear"},
+        },
+        "readback": {"url": "http://target.test/guestbook", "assert_not_contains": ["ONE"]},
+    }
+    marker_only_change = {
+        **first,
+        "change": {
+            **first["change"],
+            "body": {"txtname": "TWO", "mtxMessage": "TWO"},
+            "assert_contains": ["TWO"],
+        },
+        "readback": {
+            **first["readback"],
+            "assert_not_contains": ["TWO"],
+        },
+    }
+    field_repair = {
+        **first,
+        "baseline": {
+            **first["baseline"],
+            "assert_contains": ["txtName"],
+        },
+        "change": {
+            **first["change"],
+            "body": {"txtName": "ONE", "mtxMessage": "ONE"},
+        },
+    }
+    status_repair = {
+        **first,
+        "change": {**first["change"], "assert_status": [200]},
+    }
+
+    base_key = _tool_failure_action_key("http_state_change_workflow", first)
+    assert _tool_failure_action_key(
+        "http_state_change_workflow", marker_only_change
+    ) == base_key
+    assert _tool_failure_action_key(
+        "http_state_change_workflow", field_repair
+    ) != base_key
+    assert _tool_failure_action_key(
+        "http_state_change_workflow", status_repair
+    ) != base_key
+
+
 def test_action_reflexion_is_tail_only_and_clears_after_a_successful_repair() -> None:
     state = _state(obligations={}, turn_index=10)
     assembler = HostTargetPromptAssembler()
@@ -7951,6 +8009,65 @@ def test_invalid_tool_arguments_create_a_generic_reflexion_fact() -> None:
         "readback",
         "rollback",
     ]
+
+
+def test_failed_state_change_semantic_contract_creates_structured_reflexion() -> None:
+    state = _state(obligations={}, turn_index=13)
+    failure = {
+        "tool_id": "http_state_change_workflow",
+        "status": "failed",
+        "turn_index": 13,
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+            }
+        },
+        "payload": {
+            "stage": "baseline",
+            "repair_facts": {
+                "failure_stage": "baseline",
+                "failed_action_kind": "http_state_change_workflow",
+                "error_type": "state_change_semantic_contract",
+                "error": "assertion_failed: txtname",
+                "available_form_action": "/guestbook",
+                "available_form_method": "POST",
+                "available_fields": [
+                    {
+                        "name": "txtName",
+                        "type": "text",
+                        "value": "",
+                        "required": True,
+                        "selector": 'input[name="txtName"]',
+                    },
+                    {
+                        "name": "mtxMessage",
+                        "type": "textarea",
+                        "value": "",
+                        "required": False,
+                        "selector": 'textarea[name="mtxMessage"]',
+                    },
+                ],
+                "expected_change_status": [302],
+                "actual_change_status": 200,
+            },
+        },
+        "summary": "State-change workflow stopped at baseline",
+    }
+
+    _record_tool_repair_facts(state, (failure,))
+    _append_action_reflexion_checkpoint(state, (failure,))
+
+    reflexion = json.loads(state.transcript[-1]["content"])
+    repair = reflexion["repair_facts"]
+    assert reflexion["kind"] == "action_reflexion_required"
+    assert repair["failure_stage"] == "baseline"
+    assert repair["available_form_action"] == "/guestbook"
+    assert repair["available_form_method"] == "POST"
+    assert repair["available_fields"][0]["name"] == "txtName"
+    assert repair["available_fields"][0]["required"] is True
+    assert repair["expected_change_status"] == [302]
+    assert repair["actual_change_status"] == 200
 
 
 def test_reflexion_reminder_is_appended_after_the_tool_result_pair() -> None:

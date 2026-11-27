@@ -17,6 +17,14 @@ TERMINAL_HOST_TARGET_STATUSES = frozenset(
         "contract_repair_exhausted",
     }
 )
+_TERMINAL_RECONCILIATION_STATUSES = frozenset(
+    {
+        "budget_exhausted",
+        "contract_repair_exhausted",
+        "failed",
+        "cancelled",
+    }
+)
 _IDENTITY_FIELDS = (
     "engagement_id",
     "host_run_id",
@@ -36,6 +44,39 @@ def host_target_state_revision(state: Mapping[str, Any]) -> int:
         return max(0, int(raw or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _is_worker_terminal_reconciliation(
+    old: Mapping[str, Any],
+    new: Mapping[str, Any],
+    *,
+    old_terminal: str,
+    new_terminal: str,
+    old_revision: int,
+    new_revision: int,
+) -> bool:
+    """Allow the one-way downgrade produced by the worker's final audit.
+
+    The graph can persist an optimistic ``finished`` checkpoint before the
+    worker checks settlement completeness.  ``reconcile_host_terminal_outcome``
+    may then downgrade that same revision to a more conservative terminal
+    status.  This is not terminal revival and must remain explicitly marked;
+    all other terminal rewrites stay prohibited.
+    """
+
+    if old_terminal != "finished" or new_terminal not in _TERMINAL_RECONCILIATION_STATUSES:
+        return False
+    if old_revision != new_revision:
+        return False
+    budget = new.get("budget")
+    if not isinstance(budget, Mapping):
+        return False
+    return (
+        str(budget.get("completion_state_reconciled_from") or "").strip().lower()
+        == "finished"
+        and str(budget.get("completion_state_reconciliation") or "").strip()
+        == "worker_terminal_outcome_overrides_host_state"
+    )
 
 
 def validate_host_target_state_transition(
@@ -70,7 +111,19 @@ def validate_host_target_state_transition(
     old_terminal = str(old.get("terminal_status") or "").strip().lower()
     new_terminal = str(new.get("terminal_status") or "").strip().lower()
     if old_terminal in TERMINAL_HOST_TARGET_STATUSES:
-        if new_terminal != old_terminal or new_revision != old_revision:
+        same_terminal_checkpoint = (
+            new_terminal == old_terminal
+            and new_revision == old_revision
+        )
+        worker_reconciliation = _is_worker_terminal_reconciliation(
+            old,
+            new,
+            old_terminal=old_terminal,
+            new_terminal=new_terminal,
+            old_revision=old_revision,
+            new_revision=new_revision,
+        )
+        if not same_terminal_checkpoint and not worker_reconciliation:
             raise ContractViolation(
                 "terminal host target state is immutable: "
                 f"{old_terminal}@{old_revision} -> "

@@ -3336,7 +3336,93 @@ def host_tool_reuse_key(tool_id: str, arguments: Any) -> str:
 
 
 def _tool_failure_action_key(tool_id: str, arguments: Any) -> str:
-    """Identify a failed browser action shape without ignoring the wrong selector."""
+    """Identify a failed action shape without ignoring its structural defect."""
+
+    if str(tool_id or "") == "http_state_change_workflow" and isinstance(
+        arguments, Mapping
+    ):
+        phases: dict[str, Any] = {}
+        for phase in (
+            "baseline",
+            "change",
+            "post_change_readback",
+            "rollback",
+            "readback",
+        ):
+            request = arguments.get(phase)
+            if not isinstance(request, Mapping):
+                continue
+            body = request.get("body")
+            if isinstance(body, Mapping):
+                body_shape: Any = sorted(str(key) for key in body)
+            elif isinstance(body, str) and body.strip():
+                body_shape = sorted(
+                    key for key, _value in parse_qsl(body, keep_blank_values=True)
+                )
+            else:
+                body_shape = []
+            multipart_fields = request.get("multipart_fields")
+            multipart_file = request.get("multipart_file")
+            phases[phase] = {
+                "url": str(request.get("url") or request.get("target") or ""),
+                "method": str(request.get("method") or "GET").upper(),
+                "body_type": str(request.get("body_type") or ""),
+                "body_fields": body_shape,
+                "query_fields": sorted(
+                    str(key)
+                    for key in (request.get("query_params") or {})
+                )
+                if isinstance(request.get("query_params"), Mapping)
+                else [],
+                "multipart_fields": sorted(
+                    str(key) for key in multipart_fields
+                )
+                if isinstance(multipart_fields, Mapping)
+                else [],
+                "multipart_file_field": (
+                    str(multipart_file.get("name") or "")
+                    if isinstance(multipart_file, Mapping)
+                    else ""
+                ),
+                "assert_status": [
+                    int(item)
+                    for item in (
+                        request.get("assert_status")
+                        if isinstance(
+                            request.get("assert_status"), (list, tuple, set)
+                        )
+                        else (request.get("assert_status"),)
+                    )
+                    if str(item).strip().isdigit()
+                ],
+                "has_contains_assertion": bool(
+                    request.get("assert_contains")
+                ),
+                "has_not_contains_assertion": bool(
+                    request.get("assert_not_contains")
+                ),
+            }
+        effect_probe = arguments.get("effect_probe")
+        if isinstance(effect_probe, Mapping):
+            probe_arguments = effect_probe.get("arguments")
+            script = (
+                probe_arguments.get("script")
+                if isinstance(probe_arguments, Mapping)
+                else {}
+            )
+            actions = script.get("actions") if isinstance(script, Mapping) else []
+            phases["effect_probe"] = {
+                "tool_id": str(effect_probe.get("tool_id") or ""),
+                "action_shapes": [
+                    (
+                        str(action.get("kind") or ""),
+                        str(action.get("selector") or ""),
+                    )
+                    for action in actions or ()
+                    if isinstance(action, Mapping)
+                ],
+            }
+        return host_tool_reuse_key(str(tool_id), phases)
 
     if str(tool_id or "") != "browser_verify" or not isinstance(arguments, Mapping):
         return host_tool_reuse_key(tool_id, arguments)
@@ -3441,6 +3527,8 @@ def _compact_tool_repair_facts(repair: Mapping[str, Any] | None) -> dict[str, An
             {
                 "name": _bounded_text(row.get("name"), limit=120),
                 "type": _bounded_text(row.get("type"), limit=80),
+                "value": _bounded_text(row.get("value"), limit=240),
+                "required": bool(row.get("required")),
                 "selector": _bounded_text(row.get("selector"), limit=220),
             }
             for row in list(available)[:8]
@@ -3455,19 +3543,33 @@ def _compact_tool_repair_facts(repair: Mapping[str, Any] | None) -> dict[str, An
         lowered_key = str(key).lower()
         if key in compact or not any(
             token in lowered_key
-            for token in ("available", "expected", "required", "missing", "unknown")
+            for token in (
+                "actual",
+                "available",
+                "expected",
+                "required",
+                "missing",
+                "unknown",
+            )
         ):
             continue
         if isinstance(value, (list, tuple)):
             compact[str(key)] = [
-                _bounded_text(item, limit=240) for item in list(value)[:12]
+                item
+                if isinstance(item, bool | int | float)
+                else _bounded_text(item, limit=240)
+                for item in list(value)[:12]
             ]
         elif isinstance(value, Mapping):
             compact[str(key)] = [
                 _bounded_text(item, limit=80) for item in list(value)[:16]
             ]
         else:
-            compact[str(key)] = _bounded_text(value, limit=300)
+            compact[str(key)] = (
+                value
+                if isinstance(value, bool | int | float)
+                else _bounded_text(value, limit=300)
+            )
     return compact
 
 

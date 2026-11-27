@@ -244,6 +244,33 @@ def test_sql_store_enforces_monotonic_non_resurrecting_target_state(tmp_path: Pa
                 host_run.run_id,
                 {**terminal, "turn_index": 5},
             )
+        with pytest.raises(ContractViolation, match="terminal host target state is immutable"):
+            store.save_host_target_state(
+                engagement.engagement_id,
+                host_run.run_id,
+                {**terminal, "terminal_status": "budget_exhausted"},
+            )
+        reconciled = {
+            **terminal,
+            "terminal_status": "budget_exhausted",
+            "budget": {
+                "completion_state_reconciled_from": "finished",
+                "completion_state_reconciliation": (
+                    "worker_terminal_outcome_overrides_host_state"
+                ),
+            },
+        }
+        store.save_host_target_state(
+            engagement.engagement_id,
+            host_run.run_id,
+            reconciled,
+        )
+        with pytest.raises(ContractViolation, match="terminal host target state is immutable"):
+            store.save_host_target_state(
+                engagement.engagement_id,
+                host_run.run_id,
+                {**reconciled, "terminal_status": "finished"},
+            )
         with store.engine.connect() as conn:
             write_revision = conn.execute(
                 text(
@@ -251,7 +278,7 @@ def test_sql_store_enforces_monotonic_non_resurrecting_target_state(tmp_path: Pa
                     "WHERE engagement_id='eng-target-state-guard'"
                 )
             ).scalar_one()
-        assert write_revision == 2
+        assert write_revision == 3
 
 
 def test_latest_global_event_query_returns_one_row_per_engagement(tmp_path: Path) -> None:

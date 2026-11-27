@@ -245,14 +245,22 @@ class HostTargetPromptAssembler:
                 replay_context_count += 1
                 replay_context_chars += len(str(message.get("content") or ""))
             raw_transcript.append(message)
-        max_context_tokens = int(state.budget.get("max_context_tokens") or 0)
-        history_compaction_trigger_chars = max(
-            _MIN_HISTORY_COMPACTION_TRIGGER_CHARS,
-            int(
-                max_context_tokens
-                * 4
-                * _HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO
-            ),
+        transcript_ceiling_tokens = int(
+            state.budget.get("transcript_max_tokens")
+            or state.budget.get("max_context_tokens")
+            or 0
+        )
+        history_compaction_trigger_chars = (
+            max(
+                1,
+                int(
+                    transcript_ceiling_tokens
+                    * 4
+                    * _HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO
+                ),
+            )
+            if transcript_ceiling_tokens > 0
+            else _MIN_HISTORY_COMPACTION_TRIGGER_CHARS
         )
         projected_transcript, history_projection_metrics = (
             _provider_history_projection(

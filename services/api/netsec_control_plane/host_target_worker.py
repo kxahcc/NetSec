@@ -787,7 +787,7 @@ def complete_host_target_session(
         engagement_id,
         run_id,
     )
-    client.post_json(
+    response = client.post_json(
         complete_path,
         {
             "status": result.status,
@@ -795,6 +795,13 @@ def complete_host_target_session(
             "state": result.state.model_dump(mode="json"),
         },
     )
+    if isinstance(response, Mapping):
+        recorded_status = str(response.get("status") or "").strip()
+        if recorded_status and recorded_status != result.status:
+            raise RuntimeError(
+                "host target completion status mismatch: "
+                f"sent={result.status!r} recorded={recorded_status!r}"
+            )
 
 
 def run_host_target_session(

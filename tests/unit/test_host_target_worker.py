@@ -1573,6 +1573,31 @@ def test_contract_repair_exhaustion_is_reported_as_its_own_terminal_status() -> 
     )
 
 
+def test_completion_rejects_a_control_plane_status_mismatch() -> None:
+    class _Client:
+        def post_json(self, path: str, payload: dict) -> dict:
+            return {"status": "running"}
+
+    result = host_target_worker.HostTargetLoopResult(
+        status="budget_exhausted",
+        state=HostTargetLoopState(
+            engagement_id="eng-1",
+            host_run_id="run-1",
+            target="http://target.test/",
+            terminal_status="budget_exhausted",
+            budget={"coverage_disposition": "partial_after_settlement_budget"},
+        ),
+        reason="unresolved_work_at_settlement_end",
+    )
+
+    with pytest.raises(RuntimeError, match="completion status mismatch"):
+        host_target_worker.complete_host_target_session(
+            client=_Client(),
+            task={"engagement_id": "eng-1", "host_run_id": "run-1"},
+            result=result,
+        )
+
+
 def test_superseded_duplicate_never_terminalizes_the_host_run() -> None:
     class _Client:
         def __init__(self) -> None:

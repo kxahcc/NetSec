@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gzip
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -1086,6 +1088,91 @@ def test_resource_level_finding_deduplicates_synthetic_path_parameters() -> None
     assert len(ledger.findings) == 1
     assert ledger.findings[0].claim_class == "info_disclosure"
     assert ledger.findings[0].parameter == ""
+    assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
+
+
+def test_resource_level_finding_uses_explicit_backup_poc_as_canonical_subject() -> None:
+    backup_target = "http://target.test/config/config.inc.php.bak"
+    submitted_target = "http://target.test/config/config.inc.php"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        evidence_refs=["ev-backup", "ev-control"],
+        evidence_index={
+            "ev-backup": {
+                "tool_id": "curl_http_probe",
+                "target_binding": {"url": backup_target},
+            },
+            "ev-control": {
+                "tool_id": "curl_http_probe",
+                "target_binding": {"url": submitted_target},
+            },
+        },
+        obligations={
+            "obligation:backup": {
+                "status": "accepted",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": backup_target,
+                "method": "GET",
+                "parameter": "",
+                "evidence_refs": ["ev-backup", "ev-control"],
+                "report_fields": {
+                    "title": "Configuration backup disclosed",
+                    "description": "The active PHP file executes, but its backup is served as source.",
+                    "impact": "Database credentials are disclosed.",
+                    "poc": "GET /config/config.inc.php.bak",
+                    "remediation": "Remove backup files from the web root.",
+                },
+            },
+            "obligation:misbound": {
+                "status": "accepted",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": submitted_target,
+                "method": "GET",
+                "parameter": "file",
+                "evidence_refs": ["ev-backup", "ev-control"],
+                "report_fields": {
+                    "title": "Configuration source disclosed via /config/config.inc.php.bak",
+                    "description": "The active config.inc.php executes and returns no source bytes.",
+                    "impact": "The backup exposes database credentials.",
+                    "poc": "GET /config/config.inc.php.bak",
+                    "remediation": "Remove backup files from the web root.",
+                },
+            },
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert [
+        (finding.target, finding.parameter, len(finding.merged_verdict_ids))
+        for finding in ledger.findings
+    ] == [(backup_target, "", 2)]
+    assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
+
+
+def test_r180_config_backup_aliases_collapse_under_the_live_trace() -> None:
+    fixture = ROOT / "docs" / "r180-final-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert len(ledger.findings) == 12
+    assert not any(
+        finding.target == "http://127.0.0.1:9100/config/config.inc.php"
+        for finding in ledger.findings
+    )
+    backup = next(
+        finding
+        for finding in ledger.findings
+        if finding.target == "http://127.0.0.1:9100/config/config.inc.php.bak"
+    )
+    assert len(backup.merged_verdict_ids) == 2
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
 
 

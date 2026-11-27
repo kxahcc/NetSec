@@ -21,7 +21,7 @@ import re
 from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse, urlunsplit
 
 from netsec_v2_contracts import OBLIGATION_TERMINAL_STATUSES
 from netsec_v2_contracts.class_names import (
@@ -1254,8 +1254,17 @@ def _resource_finding_subject(
         str(report_fields.get(key) or "")
         for key in ("title", "description", "impact", "poc", "repro")
     )
+    strong_text = "\n".join(
+        str(report_fields.get(key) or "")
+        for key in ("title", "poc", "repro")
+    )
     lowered = text.casefold()
-    if not any(
+    strong_lowered = strong_text.casefold()
+    resource_level = (
+        canonical_class_name(verdict.claim_class)
+        in _RESOURCE_LEVEL_FINDING_CLASSES
+    )
+    if not resource_level and not any(
         marker in lowered
         for marker in (
             "directory listing",
@@ -1284,25 +1293,117 @@ def _resource_finding_subject(
             continue
         if candidate.casefold() != original_target.casefold():
             candidates.append(candidate)
+    # A model-authored PoC often names the exact request path while the
+    # submitted verdict target names the entry point that led to it.  Promote
+    # explicit paths from title/PoC/repro into the subject comparison so the
+    # canonical finding is bound to the resource that actually produced the
+    # evidence, rather than whichever URL happened to be submitted first.
+    for raw_path in re.findall(
+        r"(?<![A-Za-z0-9._:/\\-])/[A-Za-z0-9._~!$&'()*+,;=:@%/\-]+",
+        strong_text,
+    ):
+        path_text = raw_path.rstrip(".,;:")
+        if not path_text:
+            continue
+        candidates.append(
+            urlunsplit(
+                (
+                    original.scheme,
+                    original.netloc,
+                    path_text,
+                    "",
+                    "",
+                )
+            )
+        )
     index_paths = {
         match.rstrip("/").casefold()
-        for match in re.findall(r"Index of\s+(/[^\s<>'\"]+)", text, re.IGNORECASE)
+        for match in re.findall(
+            r"Index of\s+(/[^\s<>'\".,;:]+)",
+            text,
+            re.IGNORECASE,
+        )
     }
+    if index_paths:
+        selected_path = sorted(index_paths, key=lambda path: (-len(path), path))[0]
+        return (
+            urlunsplit(
+                (
+                    original.scheme,
+                    original.netloc,
+                    selected_path,
+                    "",
+                    "",
+                )
+            ),
+            "GET",
+        )
+    poc_text = str(report_fields.get("poc") or "")
+    primary_poc_paths: list[str] = []
+    poc_references = [
+        *re.findall(r"https?://[^\s<>'\"`)\\\}]+", poc_text, re.IGNORECASE),
+        *[
+            match.group(1)
+            for match in re.finditer(
+                r"\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+(/[^\s<>'\"]+)",
+                poc_text,
+                re.IGNORECASE,
+            )
+        ],
+    ]
+    for raw_reference in poc_references:
+        parsed_reference = urlparse(str(raw_reference).rstrip(".,;:"))
+        reference_path = unquote(parsed_reference.path).rstrip("/").casefold()
+        if reference_path:
+            primary_poc_paths.append(reference_path)
+    primary_poc_path = primary_poc_paths[0] if primary_poc_paths else ""
     scored: list[tuple[int, str]] = []
+    def path_occurs_in(path: str, haystack: str) -> bool:
+        if not path or not haystack:
+            return False
+        for match in re.finditer(
+            rf"{re.escape(path)}(?![A-Za-z0-9_.-])",
+            haystack,
+        ):
+            start = match.start()
+            preceding = haystack[start - 1] if start else ""
+            if not preceding or not re.match(r"[A-Za-z0-9._-]", preceding):
+                return True
+            prefix = haystack[max(0, start - 96) : start]
+            if re.search(r"https?://[^/\s]+$", prefix):
+                return True
+        return False
+
     for candidate in dict.fromkeys(candidates):
         path = unquote(urlparse(candidate).path).rstrip("/").casefold()
         score = 0
         if path and path in index_paths:
             score += 10
-        if path and path in lowered:
+        if path_occurs_in(path, lowered):
             score += 3
+        if path_occurs_in(path, strong_lowered):
+            score += 12
+        if path and path == primary_poc_path:
+            score += 24
         if candidate.casefold() == original_target.casefold():
             score += 2
         scored.append((score, candidate))
     if scored:
         score, selected = max(scored, key=lambda row: (row[0], len(row[1])))
         if score > 0:
-            method = "GET" if "directory listing" in lowered or "autoindex" in lowered else original_method
+            selected_path = unquote(urlparse(selected).path).rstrip("/")
+            method_match = re.search(
+                rf"\b(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\s+{re.escape(selected_path)}(?:\b|[/?#])",
+                strong_text,
+                re.IGNORECASE,
+            )
+            method = (
+                method_match.group(1).upper()
+                if method_match
+                else "GET"
+                if "directory listing" in lowered or "autoindex" in lowered
+                else original_method
+            )
             return selected, method
     return original_target, original_method
 

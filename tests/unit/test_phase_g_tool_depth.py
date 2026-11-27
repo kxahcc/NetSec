@@ -3112,3 +3112,75 @@ def test_curl_multipart_file_path_reads_agent_owned_content(tmp_path) -> None:
 
     assert plan.stdin == "<?php echo 'UPLOAD_MARKER'; ?>"
     assert "uploaded=@-;filename=probe.php" in " ".join(plan.argv)
+
+
+def test_state_change_failure_exposes_exact_form_repair_facts(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-repair-facts",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    def fake_transport(tool_id: str, arguments: dict[str, Any]):
+        body = (
+            '<form action="/guestbook" method="POST">'
+            '<input name="txtName" type="text" required>'
+            '<textarea name="mtxMessage"></textarea>'
+            '<input name="btnSign" type="submit" value="Sign Guestbook">'
+            "</form>"
+        )
+        return runtime._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary="HTTP/1.1 200",
+            stdout={"response_status": 200, "response_preview": body},
+            stderr="",
+            command=("curl", str(arguments.get("url") or "")),
+            request_arguments=arguments,
+        )
+
+    runtime._call_tool_runtime = fake_transport  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "baseline": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["txtname"],
+            },
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "multipart_fields": {"txtName": "probe", "mtxMessage": "probe"},
+                "assert_contains": ["probe"],
+            },
+            "rollback": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "multipart_fields": {"btnClear": "Clear Guestbook"},
+            },
+            "readback": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["probe"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "failed"
+    assert payload["stage"] == "baseline"
+    repair = payload["repair_facts"]
+    assert repair["failure_stage"] == "baseline"
+    assert repair["available_form_method"] == "POST"
+    assert repair["available_form_action"] == "/guestbook"
+    assert [row["name"] for row in repair["available_fields"]] == [
+        "txtName",
+        "mtxMessage",
+        "btnSign",
+    ]
+    assert repair["available_fields"][0]["required"] is True
