@@ -551,12 +551,23 @@ def register_engagement_host_routes(
             raise ContractViolation(
                 "Host target loop completion identity does not match its Host run"
             )
+        persisted_state = active_store.get_host_target_state(engagement_id, run_id)
+        persisted_terminal_status = str(
+            (persisted_state or {}).get("terminal_status") or ""
+        ).strip()
         state = reconcile_host_terminal_outcome(
             state,
             worker_status=loop_status,
             reason=str(payload.get("reason") or ""),
+            prior_terminal_status=persisted_terminal_status,
         )
-        state_reconciled = state.terminal_status != original_terminal_status
+        state_reconciled = bool(
+            state.terminal_status != original_terminal_status
+            or (
+                persisted_terminal_status.strip().lower() == "finished"
+                and loop_status != "finished"
+            )
+        )
         if loop_status == "finished" and state.terminal_status != "finished":
             raise ContractViolation("Host target loop cannot finish from a non-terminal state")
         coverage_disposition = str(

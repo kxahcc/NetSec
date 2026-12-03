@@ -8251,6 +8251,23 @@ def test_worker_budget_exhaustion_cannot_leave_host_state_finished() -> None:
     assert reconciled.budget["completion_state_reconciled_from"] == "finished"
 
 
+def test_already_downgraded_worker_state_still_marks_the_persisted_finished_revision() -> None:
+    state = _state(obligations={}, terminal_status="budget_exhausted")
+
+    reconciled = reconcile_host_terminal_outcome(
+        state,
+        worker_status="budget_exhausted",
+        reason="terminal_coverage_incomplete",
+        prior_terminal_status="finished",
+    )
+
+    assert reconciled.terminal_status == "budget_exhausted"
+    assert reconciled.budget["completion_state_reconciled_from"] == "finished"
+    assert reconciled.budget["completion_state_reconciliation"] == (
+        "worker_terminal_outcome_overrides_host_state"
+    )
+
+
 def test_normalized_tool_call_uses_tool_id_for_surface_focus() -> None:
     turn = {
         "tool_calls": [

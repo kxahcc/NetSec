@@ -16946,6 +16946,7 @@ def reconcile_host_terminal_outcome(
     *,
     worker_status: str,
     reason: str = "",
+    prior_terminal_status: str = "",
 ) -> HostTargetLoopState:
     """Make persisted Host state agree with the worker's terminal outcome.
 
@@ -16968,12 +16969,21 @@ def reconcile_host_terminal_outcome(
     }:
         return state
     current = str(state.terminal_status or "").strip().lower()
-    if current == requested or requested == "finished":
+    prior = str(prior_terminal_status or "").strip().lower()
+    persisted_finished_needs_downgrade = bool(
+        requested != "finished"
+        and prior == "finished"
+        and current == requested
+    )
+    if (
+        current == requested and not persisted_finished_needs_downgrade
+    ) or requested == "finished":
         return state
     update = state.model_copy(deep=True)
-    update.terminal_status = requested
+    if current != requested:
+        update.terminal_status = requested
     update.loop_condition = ""
-    update.budget["completion_state_reconciled_from"] = current or "unset"
+    update.budget["completion_state_reconciled_from"] = prior or current or "unset"
     update.budget["completion_state_reconciliation"] = (
         "worker_terminal_outcome_overrides_host_state"
     )
