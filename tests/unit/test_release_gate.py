@@ -579,7 +579,7 @@ def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> No
     report = replay_deterministic_contracts()
 
     assert report["passed"] is True
-    assert report["scenario_count"] == 39
+    assert report["scenario_count"] == 40
     assert {
         "terminal_obligation_dedup_immutability",
         "terminal_claim_revision_immutability",

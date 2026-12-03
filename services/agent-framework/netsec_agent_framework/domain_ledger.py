@@ -1522,6 +1522,10 @@ def evidence_opportunity_is_model_linked(
             refs
             and terminal_refs.intersection(_evidence_aliases(refs))
             and (not suggested or claim_class in suggested)
+            and (
+                not is_resource_level_claim_class(claim_class)
+                or _coverage_target(raw.get("target")).casefold() == target
+            )
         ):
             # One Judge-reviewed artifact may be observed under a broader route
             # than the exact request URL (for example, a state-workflow action

@@ -78,6 +78,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
 from netsec_agent_framework.domain_ledger import (  # noqa: E402
     _resource_finding_subject,
     build_canonical_domain_ledger,
+    canonical_evidence_opportunities,
 )
 from netsec_agent_framework.host_target_adapters import HostToolGatewayAdapter  # noqa: E402
 from netsec_agent_framework.host_target_context import (  # noqa: E402
@@ -1356,6 +1357,48 @@ def replay() -> dict[str, Any]:
         _scenario(
             "setup_identity_ignores_poc_login_bootstrap",
             setup_identity_ignores_poc_login_bootstrap,
+        )
+    )
+
+    def directory_claim_does_not_consume_sibling_resource() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-r185-directory-identity",
+            host_run_id="run-r185-directory-identity",
+            target="http://target.test/",
+            evidence_refs=["ev-listing"],
+            evidence_index={"ev-listing": {"evidence_id": "ev-listing"}},
+            hypotheses=[
+                {
+                    "id": "claim-hackable",
+                    "status": "accepted",
+                    "claim_class": "info_disclosure",
+                    "target": "http://target.test/hackable",
+                    "method": "GET",
+                    "evidence_refs": ["ev-listing"],
+                }
+            ],
+            evidence_opportunities=[
+                {
+                    "opportunity_id": "opportunity-users-listing",
+                    "target": "http://target.test/hackable/users",
+                    "method": "GET",
+                    "fact_kinds": ["directory-listing", "http_response"],
+                    "evidence_refs": ["ev-listing"],
+                    "suggested_claim_classes": ["info_disclosure"],
+                }
+            ],
+        )
+
+        rows = canonical_evidence_opportunities(state)
+
+        assert [row["target"] for row in rows] == [
+            "http://target.test/hackable/users"
+        ]
+
+    scenarios.append(
+        _scenario(
+            "directory_claim_does_not_consume_sibling_resource",
+            directory_claim_does_not_consume_sibling_resource,
         )
     )
 

@@ -63,7 +63,9 @@ special-casing:
    the PoC authenticated there first; frozen trace replay now retains `/setup.php`.
 5. Claim-ready opportunities sort before unready exploration opportunities in the bounded
    prompt, preventing actionable directory/evidence findings from being crowded out by lower
-   value unready observations.
+   value unready observations. A broad directory claim also no longer consumes a distinct
+   sibling directory merely because both cite one shared evidence reference; frozen R185 state
+   now keeps `/hackable/users` as a claim-ready info-disclosure opportunity.
 
 These fixes target the R185 turn sink rather than its target URL. They do not alter the frozen
 R185 live result.
