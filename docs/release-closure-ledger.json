@@ -1468,6 +1468,27 @@
       "notes": "The workflow now fails before target mutation when its declared rollback readback cannot distinguish restored from mutated state. Same-surface marker removal, complete baseline marker restoration or equal baseline/readback status with marker absence are accepted."
     },
     {
+      "id": "r185-resource-finding-identity",
+      "title": "Accepted resource findings must not be retargeted to an authentication bootstrap URL",
+      "category": "evidence",
+      "invariant": "A model-authored PoC may begin with an identity-check request, but that first request must not replace an already-correct resource-level verdict target. Title and description evidence outrank PoC ordering.",
+      "root_mechanism": "R185 accepted a valid /setup.php information-disclosure verdict, but finding projection chose /index.php because it was the first request in the PoC. The oracle therefore reported setup exposure as missing even though the canonical ledger contained an accepted verdict.",
+      "evidence_runs": ["r185"],
+      "fix_commit": "a8ff62758",
+      "fail_first_tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_setup_finding_is_not_retargeted_to_the_poc_login_bootstrap",
+        "tests/unit/test_canonical_domain_ledger.py::test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection"
+      ],
+      "replay_evidence": [
+        "docs/r185-final-state.json.gz",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "Frozen R185 state now projects the accepted setup finding to /setup.php. Resource identity weights title/description and preserves the verdict subject; the first PoC request is only a weak hint. Claim-ready opportunities also sort ahead of unready exploration opportunities so discovered directory evidence is not silently omitted from the bounded prompt."
+    },
+    {
       "id": "r185-capability-regression",
       "title": "R185 terminates successfully but remains below the 20-finding capability floor",
       "category": "capability",
