@@ -1287,7 +1287,117 @@
       "capability_impact": "empirical",
       "status": "empirical_pending",
       "owner": "agent-runtime",
-      "notes": "R181: 17 unique, core 6/6, extended 4/8, evidence binding 100%, cache 89.68%. R124 remains the 20-finding high watermark. This row is evidence debt, not a waiver of deterministic contracts."
+      "notes": "R181: 17 unique, core 6/6, extended 4/8, evidence binding 100%, cache 89.68%. R124 remains the 20-finding high watermark. The deterministic control-flow and surface-inventory defects behind the three regressions are tracked separately below; this row remains empirical evidence debt until a new authorized clean run measures capability."
+    },
+    {
+      "id": "r181-safe-get-deadline-advisory",
+      "title": "A completion deadline reminder must not veto the model's target-choice action",
+      "category": "ownership",
+      "invariant": "The platform owns proof completeness and settlement acceptance; the model owns target exploration, mechanism choice and tool selection. Deadline guidance may rank work but must not discard a bounded target action before it can produce evidence.",
+      "root_mechanism": "At R181 turn 102 the model selected the target-discovered /hackable/users surface. The critical proof deadline rejected the entire batch because the safe GET was not on the platform's mandatory state-transaction list, so the directory was never fetched and the platform's own frontier remained unresolved.",
+      "evidence_runs": ["r181"],
+      "fix_commit": "fbca2ebb3",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_keeps_model_target_choice_advisory"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r181-after-action.md"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Deadline priority is now advisory. The model's bounded action executes; unresolved mandatory debt remains fail-closed at settlement rather than being converted into an evidence-producing action veto."
+    },
+    {
+      "id": "r181-auth-retry-frontier",
+      "title": "A followed authentication redirect must not satisfy protected-surface discovery",
+      "category": "coverage",
+      "invariant": "An anonymous response that redirects to login does not contain the protected endpoint's content and must remain eligible for an authenticated retry.",
+      "root_mechanism": "R181 requested phpinfo anonymously, followed the 302 to login.php and received a final 200 login page. The visit reducer used the last status and marked /phpinfo.php visited, removing the authenticated retry from the frontier.",
+      "evidence_runs": ["r181"],
+      "fix_commit": "fbca2ebb3",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_followed_auth_redirect_is_not_recorded_as_protected_content",
+        "tests/unit/test_http_response_structure.py::test_curl_parser_marks_a_followed_login_redirect_as_not_protected_content"
+      ],
+      "replay_evidence": ["docs/r181-after-action.md"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "The HTTP parser preserves the response chain and the Host visit reducer rejects redirect chains that terminate at authentication UI. A later authenticated request remains visible frontier work."
+    },
+    {
+      "id": "r181-incomplete-http-delta",
+      "title": "A baseline-vs-perturbation difference must survive as an incomplete experiment",
+      "category": "proof_contract",
+      "invariant": "A changed status from one altered parameter value is not enough to claim SQL injection, but it must remain an explicit observation that requests a same-parameter control and perturbation.",
+      "root_mechanism": "R181 sent one quoted value to the blind-SQLi selector and received a 404. Exact differential pairing grouped only requests with identical parameter sets, so the baseline 200 and perturbed 404 disappeared and the mechanism received no follow-up evidence opportunity.",
+      "evidence_runs": ["r181"],
+      "fix_commit": "fbca2ebb3",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_baseline_vs_single_perturbation_is_preserved_as_incomplete_delta"
+      ],
+      "replay_evidence": ["docs/r181-after-action.md"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "http_perturbation_delta is durable but explicitly not claim-ready. It preserves the observed path baseline, parameter set and evidence refs, and instructs the next experiment to compare two values for the same parameter."
+    },
+    {
+      "id": "r181-dynamic-operation-surface",
+      "title": "Action-only forms and dynamic HTML fields must enter the Host frontier",
+      "category": "surface",
+      "invariant": "A completed HTML response contributes its observed forms and operation controls to input coverage without injecting the complete response body into the prompt.",
+      "root_mechanism": "R181 fetched the weak-ID module but its only submit operation was filtered as a generic button. The page therefore contributed no reachable Generate operation, so no session-identifier sequence could be attempted.",
+      "evidence_runs": ["r181"],
+      "fix_commit": "fbca2ebb3",
+      "fail_first_tests": [
+        "tests/unit/test_surface_inputs.py::test_action_only_form_is_preserved_as_an_operation_surface",
+        "tests/unit/test_surface_discovery.py::test_action_only_form_remains_a_reviewable_operation_surface",
+        "tests/unit/test_host_target_agent_loop.py::test_completed_html_form_contributes_dynamic_input_surface",
+        "tests/unit/test_http_response_structure.py::test_curl_parser_keeps_full_body_forms_not_only_preview_text"
+      ],
+      "replay_evidence": ["docs/r181-after-action.md"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Forms with data fields still treat submit buttons as controls, not review units. Hidden-token-plus-submit forms and other action-only forms are retained as operation surfaces. The full HTML body is parsed once; only compact form fields and evidence pointers enter state."
+    },
+    {
+      "id": "r181-strategy-reflexion",
+      "title": "Repeated same-target failure must escalate from argument repair to strategy change",
+      "category": "reflexion",
+      "invariant": "After two failed attempts for the same tool/target strategy, the agent must change evidence path, input, sink or session, narrow the claim, or record a precise blocked disposition; marker-only retries are insufficient.",
+      "root_mechanism": "R181 repeatedly changed the upload script marker after accepted writes failed to become retrievable resources. The existing reflexion repaired fields and markers but did not challenge the disproved delivery strategy, allowing the CSP proof lane to consume the deadline.",
+      "evidence_runs": ["r181"],
+      "fix_commit": "fbca2ebb3",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_target_failure_escalates_to_strategy_reconsideration"
+      ],
+      "replay_evidence": ["docs/r181-after-action.md"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Strategy failures are tracked by tool and canonical target. One cache-safe tail reminder is emitted after the second failure; it clears after a successful observation on that target."
+    },
+    {
+      "id": "r181-session-sequence-proof",
+      "title": "Predictable session identifiers require an explicit sequence proof shape",
+      "category": "proof_contract",
+      "invariant": "Weak-session proof may use cookie script access, session replay, fixation or a bounded same-session identifier sequence; cookie flags alone are not a claim.",
+      "root_mechanism": "The weak-session proof plan covered script access, replay and fixation but had no first-class sequence evidence shape. A module whose observed effect is predictable identifier generation therefore could not form a conservative claim from that effect.",
+      "evidence_runs": ["r181"],
+      "fix_commit": "fbca2ebb3",
+      "fail_first_tests": [
+        "tests/unit/test_proof_plan.py::test_transaction_and_resource_selectors_have_explicit_sequences",
+        "tests/unit/test_host_target_agent_loop.py::test_numeric_session_identifier_sequence_becomes_weak_session_evidence"
+      ],
+      "replay_evidence": ["docs/r181-after-action.md"],
+      "capability_impact": "empirical",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "The deterministic contract is closed. R181 still did not exercise the weak-ID Generate action, so live weak-ID capability remains covered by the empirical capability-delta row."
     },
     {
       "id": "r179-target-truncated-capability",
