@@ -2872,3 +2872,37 @@ worker 最终状态为 `budget_exhausted / unresolved_work_at_settlement_end`，
 `closed_by_replay`，R180 的 live capability 仍记 `empirical_pending`。R180 历史数字保持 FAIL，
 不能由离线修复追认；下一次 live run 仍需单独授权，并继续受 R124/R145 capability floor
 与报告生命周期门约束。
+
+### R181 checkpoint 恢复成功与能力缺口（2026-12-03）
+
+R181 的探索状态已冻结，包含 17 个唯一 finding、core recall 6/6、evidence binding 100%、
+cache 89.68%。此前 completion callback 把 model-authored truthful partial finish 错判为
+`budget_exhausted`，Host run 长时间停在 running。修复后从同一 checkpoint 离线完成终态和报告，
+没有重新发起 Stage 1、proof 或任何目标请求：
+
+- Host run：`succeeded`
+- terminal：`finished`
+- report：`reportdoc_7c0598180a1bc39a7920:r1`
+- active tasks / leases / report pending：`0 / 0 / false`
+- behavior-strict replay：PASS，finding 数保持 17
+
+这是 **checkpoint recovery success**，不是同 build clean acceptance。finding 状态由
+`4e2be5f70` 产生，终态协议由 `45d69ce75` 恢复。
+
+相对 R124 的 20-finding 高水位，R181 可解释的净缺口为三项具体行为：
+
+1. blind SQLi：false predicate 的 HTTP 404 被当成端点错误，没有与 true predicate 组成差分对；
+2. CSP：依赖上传同源 script，上传后持续 404，没有从已观察的 policy-allowed host/JSONP helper
+   构造第二条 proof plan；
+3. `/hackable/users/`：已被父目录 index 发现，但 mandatory proof deadline 在 turn 102 拒绝了
+   该 optional GET，最终未访问。
+
+另外，`/vulnerabilities/weak_id/` 只读取 landing page，没有点击 Generate 或做序列比较，因此
+模块级 weak-ID 未成立；authenticated phpinfo 只做了匿名请求并得到 302，没有用现有认证会话
+重试。R181 仍通过 login.php cookie flags 证明了 broad weak-session 弱会话能力，并额外得到
+security-level cookie tampering 和 config backup disclosure，解释了为什么总 finding 数
+不是简单的 20-3。
+
+本轮全量 unit `4663 passed, 4 skipped`，guard `170 passed`。closure ledger 新增
+`r181-truthful-partial-finished`、`r181-checkpoint-closeout-recovery` 为 `closed_by_replay`，
+`r181-capability-delta` 保持 `empirical_pending`。

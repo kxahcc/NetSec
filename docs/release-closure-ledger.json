@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-11-27T08:00:00+08:00",
-  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180"],
+  "updated_at": "2026-12-03T16:00:00+08:00",
+  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181"],
   "release_policy": {
     "blocking_statuses": [
       "open_design",
@@ -1224,6 +1224,70 @@
       "status": "empirical_pending",
       "owner": "acceptance-platform",
       "notes": "R180 remains a failed capability baseline. No live result may be claimed from the post-fix replays; they prove the deterministic lifecycle, identity, context and repair contracts only."
+    },
+    {
+      "id": "r181-truthful-partial-finished",
+      "title": "A model-authored truthful partial finish must terminate successfully without hiding debt",
+      "category": "terminal_state",
+      "invariant": "When the model explicitly finishes, no claim-ready work remains and residual coverage debt is preserved, the run is a successful partial completion; only actual resource exhaustion or unresolved claim-ready work is budget-blocked.",
+      "root_mechanism": "R181/R182/R183 all reached model-authored truthful partial states, but the terminal guard rewrote them to budget_exhausted. This made completed, evidence-bearing runs permanently unusable and misrepresented settlement-turn exhaustion as token/provider exhaustion.",
+      "evidence_runs": ["r181", "r182", "r183"],
+      "fix_commit": "45d69ce75",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_settlement_model_finish_allows_a_truthful_partial_result",
+        "tests/unit/test_host_target_agent_loop.py::test_settlement_finish_cannot_discard_ready_claim_evidence_silently",
+        "tests/unit/test_agent_framework.py::test_host_target_contract_repair_partial_finish_accepts_open_obligations"
+      ],
+      "replay_evidence": [
+        "docs/r181-final-state.json.gz",
+        "docs/r181-host-contract-replay.json",
+        "docs/r181-run-report.md"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Explicit partial finish now yields HostRun succeeded and terminal finished while report partiality, blocking debt, deferrable debt and exact residual IDs remain visible. Claim-ready work, actual token/provider exhaustion and target-unreachable outcomes remain fail-closed."
+    },
+    {
+      "id": "r181-checkpoint-closeout-recovery",
+      "title": "A terminal closeout defect must be recoverable from the frozen checkpoint",
+      "category": "recovery",
+      "invariant": "A run whose exploration is complete and whose only defect is terminal/report closeout must be repairable without issuing new Stage 1, proof or target requests.",
+      "root_mechanism": "R181 already held 17 unique findings and passed behavior replay, but remained running after a completion callback failure. Re-running the target would waste the entire exploration budget and confound capability measurement.",
+      "evidence_runs": ["r181"],
+      "fix_commit": "45d69ce75",
+      "fail_first_tests": [
+        "tests/unit/test_agent_framework.py::test_host_target_budget_completion_reconciles_finished_state",
+        "tests/unit/test_control_plane_store.py::test_store_persists_one_host_target_state_outside_the_event_payload"
+      ],
+      "replay_evidence": [
+        "docs/r181-final-state.json.gz",
+        "docs/r181-host-contract-replay.json",
+        "docs/r181-run-report.md"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "R181 was replayed from the frozen checkpoint with no target requests. HostRun is succeeded, terminal_status finished, report is present, and active tasks/leases/report-pending are zero."
+    },
+    {
+      "id": "r181-capability-delta",
+      "title": "R181 retains 17 unique findings but still trails the R124 capability high-watermark",
+      "category": "capability",
+      "invariant": "Core capability must remain complete while regressions in blind SQLi, CSP proof chains and discovered directory surfaces are measured explicitly rather than hidden by unrelated extra findings.",
+      "root_mechanism": "R181 kept core 6/6 and 17 unique findings but missed blind SQLi differential pairing, the CSP same-origin execution chain, and the discovered /hackable/users listing. Weak-ID module proof and authenticated phpinfo were also absent.",
+      "evidence_runs": ["r181", "r124", "r145"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [
+        "docs/r181-dvwa-oracle.json",
+        "docs/r181-acceptance-scorecard.json",
+        "docs/r181-after-action.md"
+      ],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "agent-runtime",
+      "notes": "R181: 17 unique, core 6/6, extended 4/8, evidence binding 100%, cache 89.68%. R124 remains the 20-finding high watermark. This row is evidence debt, not a waiver of deterministic contracts."
     },
     {
       "id": "r179-target-truncated-capability",
