@@ -41,7 +41,9 @@ Implementation commit: `fbca2ebb3`.
 - Guard suite: 170 passed.
 - Final full unit run: 4672 passed, 4 skipped. The only warnings are pre-existing Pytest collection
   warnings for request/store model classes named with a `Test` prefix.
-- Deterministic replay: 34/34 passed. Closure ledger: 75 entries, 63 `closed_by_replay`, 12
+- Deterministic replay: 38/38 passed, including authentication-retry frontier, incomplete HTTP delta,
+  dynamic operation-surface and repeated-failure strategy scenarios. Closure ledger: 75 entries,
+  63 `closed_by_replay`, 12
   `empirical_pending`, 0 open design or implementation blockers.
 
 ## Remaining empirical debt
