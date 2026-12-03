@@ -135,8 +135,10 @@ _CLAIM_SUBMIT_REPAIR_POLICY = (
     "though current_target_state contains evidence-ready work. Target execution and "
     "coverage mutation are disabled for this one repair turn. Return exactly one native "
     "submit_claims call with one or two exact ready obligation or opportunity IDs and "
-    "their already-recorded evidence_refs. Do not return an empty array, infer new "
-    "evidence, or broaden reconnaissance."
+    "their already-recorded evidence_refs. When claim_repair_safe_drafts are present, "
+    "copy the matching draft's target, method, parameter, claim_class, conservative "
+    "claim, evidence_refs and report fields exactly. Do not return an empty array, "
+    "infer new evidence, or broaden reconnaissance."
 )
 
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = OBLIGATION_TERMINAL_STATUSES
@@ -2196,6 +2198,22 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "pending_gate": state.pending_gate,
     }
+    safe_claim_drafts = [
+        dict(row)
+        for row in dict(state.budget.get("claim_repair_safe_drafts") or {}).values()
+        if isinstance(row, Mapping)
+    ][:4]
+    if safe_claim_drafts:
+        payload["claim_repair_safe_drafts"] = _bounded_json_value(
+            safe_claim_drafts,
+            max_string=500,
+            max_items=4,
+        )
+    claim_failure_counts = dict(
+        state.budget.get("claim_contract_failure_counts") or {}
+    )
+    if claim_failure_counts:
+        payload["claim_contract_failure_counts"] = claim_failure_counts
     settlement_mode = bool(state.budget.get("settlement_mode"))
     if settlement_mode:
         return _bounded_turn_context(

@@ -68,6 +68,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_evidence_opportunities,
     _record_mandatory_proof_deadline_rejection,
     _record_typed_evidence_facts,
+    _claim_repair_safe_draft,
+    _record_claim_contract_failures,
     claim_ready_ids,
     open_evidence_opportunities,
     settlement_reading,
@@ -1211,6 +1213,119 @@ def replay() -> dict[str, Any]:
         _scenario(
             "provider_response_boundary_is_one_shot",
             provider_response_boundary_is_one_shot,
+        )
+    )
+
+    def double_nested_dynamic_tool_wrapper() -> None:
+        result = SimpleNamespace(
+            message={"content": "probe"},
+            tool_calls=(
+                {
+                    "id": "call-nested-wrapper",
+                    "function": {
+                        "name": "http_intruder",
+                        "arguments": json.dumps(
+                            {
+                                "tool_id": "http_intruder",
+                                "arguments": {
+                                    "tool_id": "http_intruder",
+                                    "arguments": {
+                                        "url": "http://target.test/login.php",
+                                        "insertion_point": "form:password",
+                                        "payloads": ["bad-1", "known-valid"],
+                                    },
+                                },
+                            }
+                        ),
+                    },
+                },
+            ),
+            usage={},
+        )
+
+        decision = _decision_from_provider_result(result)
+
+        assert decision["decision"] == "execute_tools"
+        assert decision["tool_calls"][0]["arguments"] == {
+            "url": "http://target.test/login.php",
+            "insertion_point": "form:password",
+            "payloads": ["bad-1", "known-valid"],
+        }
+
+    scenarios.append(
+        _scenario(
+            "double_nested_dynamic_tool_wrapper",
+            double_nested_dynamic_tool_wrapper,
+        )
+    )
+
+    def repeated_claim_failure_uses_exact_safe_draft() -> None:
+        obligation_id = "obligation:hypothesis:claim_replay_xss"
+        target = "http://target.test/xss"
+        state = HostTargetLoopState(
+            engagement_id="eng-r185-claim-repair",
+            host_run_id="run-r185-claim-repair",
+            target=target,
+            obligations={
+                obligation_id: {
+                    "id": obligation_id,
+                    "status": "ready_for_claim",
+                    "claim_class": "xss",
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "name",
+                    "evidence_refs": ["ev-browser"],
+                }
+            },
+            evidence_index={
+                "ev-browser": {
+                    "evidence_id": "ev-browser",
+                    "target": target,
+                    "auth_modes": ["authenticated"],
+                }
+            },
+            evidence_facts=[
+                {
+                    "kind": "browser_execution",
+                    "target": target,
+                    "evidence_refs": ["ev-browser"],
+                }
+            ],
+            evidence_opportunities=[
+                {
+                    "opportunity_id": "opportunity-replay-xss",
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "name",
+                    "fact_kinds": ["browser_execution"],
+                    "evidence_refs": ["ev-browser"],
+                    "claim_ready": True,
+                    "claim_ready_evidence_refs": ["ev-browser"],
+                    "suggested_claim_classes": ["xss"],
+                    "proof_plans": [
+                        {
+                            "claim_class": "xss",
+                            "claim_ready": True,
+                            "claim_ready_evidence_refs": ["ev-browser"],
+                        }
+                    ],
+                }
+            ],
+        )
+
+        draft = _claim_repair_safe_draft(state, obligation_id)
+        assert draft["claim_class"] == "xss"
+        assert "cross-user" not in draft["claim"].casefold()
+        assert _record_claim_contract_failures(state, [obligation_id]) == set()
+        assert _record_claim_contract_failures(state, [obligation_id]) == {
+            obligation_id
+        }
+        assert state.budget["claim_contract_failure_counts"][obligation_id] == 2
+
+    scenarios.append(
+        _scenario(
+            "repeated_claim_failure_uses_exact_safe_draft",
+            repeated_claim_failure_uses_exact_safe_draft,
         )
     )
 

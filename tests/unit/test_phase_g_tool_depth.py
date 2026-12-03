@@ -1283,6 +1283,59 @@ def test_state_change_workflow_accepts_nested_request_envelopes(tmp_path) -> Non
     assert len([path for path, _ in client.calls if path.endswith("/web-traffic/replay")]) == 3
 
 
+def test_state_change_workflow_rejects_a_rollback_that_cannot_remove_the_marker(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-restoration-preflight",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "baseline": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["Guestbook"],
+            },
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body": "message=%3Cscript%3EXSS_MARKER%3C%2Fscript%3E",
+                "assert_contains": ["XSS_MARKER"],
+            },
+            "post_change_readback": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["XSS_MARKER"],
+            },
+            "rollback": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body": "message=cleanup-marker",
+                "assert_contains": ["cleanup-marker"],
+            },
+            "readback": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["cleanup-marker"],
+            },
+        }
+    )
+
+    assert result.output.status == "invalid_arguments"
+    assert json.loads(result.output.stdout)["error"] == (
+        "rollback_readback_does_not_prove_restoration"
+    )
+    assert not any(path.endswith("/web-traffic/replay") for path, _ in client.calls)
+
+
 def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
     tmp_path,
 ) -> None:
@@ -2639,12 +2692,16 @@ def test_state_change_workflow_applies_shared_headers_and_string_assertions(
     result = runtime._call_http_state_change_workflow(
         {
             "headers": {"Cookie": "PHPSESSID=session; security=low"},
+                "baseline": {
+                    "url": "http://target.test/change",
+                    "assert_contains": "blocked",
+                },
             "change": {
                 "url": "http://target.test/change",
                 "assert_contains": "blocked",
             },
             "post_change_readback": {
-                "url": "http://target.test/change/readback",
+                    "url": "http://target.test/change",
                 "assert_contains": "blocked",
             },
             "rollback": {
@@ -2652,8 +2709,8 @@ def test_state_change_workflow_applies_shared_headers_and_string_assertions(
                 "assert_contains": "blocked",
             },
             "readback": {
-                "url": "http://target.test/restore/readback",
-                "assert_contains": "blocked",
+                    "url": "http://target.test/change",
+                    "assert_contains": "blocked",
             },
         }
     )
@@ -2664,7 +2721,7 @@ def test_state_change_workflow_applies_shared_headers_and_string_assertions(
         for path, payload in client.calls
         if path.endswith("/web-traffic/replay")
     ]
-    assert len(replay_payloads) == 4
+    assert len(replay_payloads) == 5
     assert all(
         payload["headers_override"]
         == {"Cookie": "PHPSESSID=session; security=low"}

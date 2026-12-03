@@ -9720,6 +9720,94 @@ def test_claim_repair_can_run_tools_before_settlement() -> None:
     assert updated.pending_tool_calls[0]["tool_id"] == "browser_verify"
 
 
+def test_repeated_same_claim_contract_failure_uses_one_exact_safe_draft() -> None:
+    obligation_id = "obligation:hypothesis:claim_repeated_xss"
+    target = "http://target.test/vulnerabilities/xss_r"
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "status": "ready_for_claim",
+                "claim_class": "xss",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "evidence_refs": ["ev-browser"],
+            }
+        },
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["authenticated"],
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "evidence_refs": ["ev-browser"],
+                "auth_modes": ["authenticated"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opportunity-repeated-xss",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        budget={
+            "claim_repair_active": True,
+            "claim_repair_obligation_ids": [obligation_id],
+            "claim_contract_failure_counts": {obligation_id: 1},
+        },
+    )
+    error = ValueError(
+        "claim_lane_evidence_missing:"
+        + json.dumps(
+            {
+                "deferred_claims": [
+                    {
+                        "obligation_id": obligation_id,
+                        "reason": "xss_claim_exceeds_evidence:cross_user_execution",
+                    }
+                ]
+            }
+        )
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=8,
+    )
+
+    updated = runner._model_contract_repair_state(state, {}, error)
+
+    assert updated.budget["claim_submit_repair_active"] is True
+    assert updated.budget["contract_repair_without_tools"] is True
+    assert updated.budget["claim_repair_active"] is False
+    assert updated.budget["claim_submit_repair_obligation_ids"] == [obligation_id]
+    draft = updated.budget["claim_repair_safe_drafts"][obligation_id]
+    assert draft["claim_class"] == "xss"
+    assert "cross-user" not in draft["claim"].casefold()
+    assert "another user" not in draft["report_fields"]["impact"].casefold()
+
+
 def test_typed_state_snapshot_is_recorded_once_for_prefix_reuse() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})

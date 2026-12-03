@@ -322,6 +322,43 @@ def test_text_protocol_function_call_alias_is_executable() -> None:
     }
 
 
+def test_double_nested_dynamic_tool_wrapper_is_fully_unwrapped() -> None:
+    result = SimpleNamespace(
+        message={"content": "probe"},
+        tool_calls=(
+            {
+                "id": "call-double-wrapper",
+                "function": {
+                    "name": "http_intruder",
+                    "arguments": json.dumps(
+                        {
+                            "arguments": {
+                                "tool_id": "http_intruder",
+                                "arguments": {
+                                    "url": "http://target.test/login.php",
+                                    "insertion_point": "form:password",
+                                    "payloads": ["bad-1", "known-valid"],
+                                },
+                            },
+                            "tool_id": "http_intruder",
+                        }
+                    ),
+                },
+            },
+        ),
+        usage={},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert decision["tool_calls"][0]["arguments"] == {
+        "url": "http://target.test/login.php",
+        "insertion_point": "form:password",
+        "payloads": ["bad-1", "known-valid"],
+    }
+
+
 def test_json_decision_can_be_recovered_from_reasoning_content() -> None:
     result = SimpleNamespace(
         raw={"choices": [{"finish_reason": "stop"}]},

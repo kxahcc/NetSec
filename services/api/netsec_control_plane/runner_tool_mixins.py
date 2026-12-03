@@ -2210,6 +2210,98 @@ class _WebTrafficToolMixin:
                 command=("web-traffic", "state-change-workflow", ""),
                 request_arguments=arguments,
             )
+        # Before writing, verify that the declared post-rollback readback can
+        # actually distinguish restoration from the mutated state. A rollback
+        # that merely writes a second marker cannot prove cleanup of the first.
+        post_readback_url = str(
+            post_change_readback.get("url")
+            or post_change_readback.get("target")
+            or ""
+        ).strip()
+        rollback_readback_url = str(
+            readback.get("url") or readback.get("target") or ""
+        ).strip()
+        if post_readback_url and rollback_readback_url:
+            post_markers = {
+                str(item).strip()
+                for item in post_change_readback.get("assert_contains") or ()
+                if str(item).strip()
+            }
+            baseline_markers = {
+                str(item).strip()
+                for item in baseline.get("assert_contains") or ()
+                if str(item).strip()
+            }
+            absent_markers = {
+                str(item).strip()
+                for item in readback.get("assert_not_contains") or ()
+                if str(item).strip()
+            }
+            restored_markers = {
+                str(item).strip()
+                for item in readback.get("assert_contains") or ()
+                if str(item).strip()
+            }
+            same_readback_surface = post_readback_url.rstrip("/") == (
+                rollback_readback_url.rstrip("/")
+            )
+            proves_marker_removal = bool(post_markers.intersection(absent_markers))
+            baseline_status = {
+                int(item)
+                for item in baseline.get("assert_status") or ()
+                if str(item).strip().lstrip("-").isdigit()
+            }
+            rollback_status = {
+                int(item)
+                for item in readback.get("assert_status") or ()
+                if str(item).strip().lstrip("-").isdigit()
+            }
+            proves_same_absent_state = bool(
+                baseline_status
+                and baseline_status == rollback_status
+                and proves_marker_removal
+            )
+            proves_baseline_restored = bool(
+                baseline_markers
+                and baseline_markers.issubset(restored_markers)
+            )
+            if post_markers and not (
+                (
+                    same_readback_surface
+                    and (proves_marker_removal or proves_baseline_restored)
+                )
+                or proves_same_absent_state
+            ):
+                summary = (
+                    "Rollback readback cannot prove restoration: repeat the exact "
+                    "post-change readback surface and assert the change marker is "
+                    "absent, or assert the complete baseline identity. No mutation "
+                    "was executed."
+                )
+                return self._synthetic_result(
+                    tool_id="http_state_change_workflow",
+                    status="invalid_arguments",
+                    summary=summary,
+                    stdout={
+                        "type": "http_state_change_workflow",
+                        "stage": "preflight",
+                        "error": "rollback_readback_does_not_prove_restoration",
+                        "mutation_executed": False,
+                        "change_markers": sorted(post_markers),
+                        "baseline_markers": sorted(baseline_markers),
+                        "readback_assert_contains": sorted(restored_markers),
+                        "readback_assert_not_contains": sorted(absent_markers),
+                        "post_change_readback_url": post_readback_url,
+                        "rollback_readback_url": rollback_readback_url,
+                    },
+                    stderr="rollback_readback_does_not_prove_restoration",
+                    command=(
+                        "web-traffic",
+                        "state-change-workflow",
+                        "restoration-preflight",
+                    ),
+                    request_arguments=arguments,
+                )
         if effect_probe and (
             effect_probe_tool_id
             not in {"browser_verify", "interaction_poll"}

@@ -45,6 +45,23 @@ change/readback/rollback requests needed for later repair. The run recovered eno
 to close, but model turns were spent reconstructing request details. The fix preserves
 redacted workflow requests and artifact references on every durable mutation record.
 
+## Post-R185 deterministic fixes
+
+The frozen trace exposed three additional mechanisms that can be repaired without target
+special-casing:
+
+1. Provider wrappers may be nested more than once. A self-identifying dynamic wrapper is now
+   peeled recursively at the provider boundary until the real tool schema is reached.
+2. Repeated claim-scope failures are tracked by exact obligation. The second failure exposes
+   one conservative platform-projected draft made only from already-cited evidence; the second
+   or third failure cannot reopen an unbounded free-form repair loop.
+3. A state-change workflow now rejects its rollback plan before mutation when the post-rollback
+   readback cannot prove removal of the post-change marker or restoration of the complete
+   baseline identity. This specifically prevents a rollback that merely writes a second marker.
+
+These fixes target the R185 turn sink rather than its target URL. They do not alter the frozen
+R185 live result.
+
 ## Decision
 
 R185 is a successful run and can be used as a clean terminal-lifecycle baseline. It is not a

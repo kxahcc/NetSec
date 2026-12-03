@@ -2904,11 +2904,19 @@ def _tool_call_from_provider(call: Mapping[str, Any]) -> dict[str, Any]:
         # arguments={"tool_id":"kali_bash_exec","arguments":{...}}. Detect only
         # a self-identifying wrapper so tools that legitimately use a nested
         # ``tool_id`` field (for example an effect probe) keep their schema.
-        nested_tool_id, nested_arguments, _nested_reason = (
-            normalize_dynamic_tool_call_arguments(arguments)
-        )
-        if nested_tool_id == tool_id:
-            arguments = dict(nested_arguments)
+        # Some providers wrap the dynamic call twice, yielding
+        # ``arguments.arguments.tool_id``. Peel only self-identifying wrappers and
+        # stop immediately on the first real tool schema.
+        for _ in range(3):
+            nested_tool_id, nested_arguments, _nested_reason = (
+                normalize_dynamic_tool_call_arguments(arguments)
+            )
+            if nested_tool_id != tool_id or not isinstance(nested_arguments, Mapping):
+                break
+            normalized_arguments = dict(nested_arguments)
+            if normalized_arguments == arguments:
+                break
+            arguments = normalized_arguments
     return {
         "call_id": call_id,
         "tool_id": tool_id,

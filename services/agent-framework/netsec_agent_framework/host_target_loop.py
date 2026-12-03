@@ -1462,6 +1462,20 @@ class HostTargetLoopRunner:
                     )
                 )
             )
+            hard_repair_ids = _record_claim_contract_failures(
+                update,
+                claim_repair_ids,
+            )
+            terminalized_claim_ids = set(
+                _string_values(
+                    update.budget.get("claim_contract_terminalized_ids")
+                )
+            )
+            claim_repair_ids = [
+                obligation_id
+                for obligation_id in claim_repair_ids
+                if obligation_id not in terminalized_claim_ids
+            ]
             if claim_repair_ids:
                 if bool(update.budget.get("settlement_mode")):
                     closed = _terminalize_unresolved_obligations(
@@ -1481,6 +1495,28 @@ class HostTargetLoopRunner:
                                 "settlement cannot reopen target tools for missing "
                                 "proof-lane evidence"
                             ),
+                            "turn_index": update.turn_index,
+                        }
+                    )
+                elif hard_repair_ids:
+                    # The model has already attempted the same obligation with
+                    # incompatible claim scope at least twice. Switch from a
+                    # free-form repair loop to one bounded exact-draft decision.
+                    # The platform does not accept the draft; the model must still
+                    # submit or reject it explicitly.
+                    update.budget["claim_repair_active"] = False
+                    update.budget["claim_repair_tool_turns_remaining"] = 0
+                    update.budget["claim_repair_tool_calls_remaining"] = 0
+                    update.budget["claim_submit_repair_active"] = True
+                    update.budget["claim_submit_repair_obligation_ids"] = sorted(
+                        hard_repair_ids
+                    )
+                    update.budget["claim_submit_repair_opportunity_ids"] = []
+                    update.budget["contract_repair_without_tools"] = True
+                    update.memory.append(
+                        {
+                            "kind": "claim_contract_exact_draft_repair",
+                            "obligation_ids": sorted(hard_repair_ids),
                             "turn_index": update.turn_index,
                         }
                     )
@@ -8215,6 +8251,144 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return drafts[:3]
+
+
+def _claim_repair_safe_draft(
+    state: HostTargetLoopState,
+    obligation_id: str,
+) -> dict[str, Any]:
+    """Project the narrowest existing evidence-backed claim for one obligation."""
+
+    obligation = state.obligations.get(obligation_id)
+    if not isinstance(obligation, Mapping):
+        return {}
+    target = _canonical_endpoint(obligation.get("target"))
+    claim_class = canonical_class_name(
+        obligation.get("claim_class") or obligation.get("class")
+    )
+    refs = set(_string_values(obligation.get("evidence_refs")))
+    if not target or not claim_class or not refs:
+        return {}
+    matching_opportunities = [
+        dict(row)
+        for row in open_evidence_opportunities(state, limit=None)
+        if _canonical_endpoint(row.get("target")) == target
+        and (
+            not row.get("suggested_claim_classes")
+            or claim_class
+            in {
+                canonical_class_name(item)
+                for item in row.get("suggested_claim_classes") or ()
+            }
+        )
+        and refs.intersection(_string_values(row.get("claim_ready_evidence_refs")))
+    ]
+    for opportunity in matching_opportunities:
+        for draft in _candidate_claim_drafts(opportunity):
+            if canonical_class_name(draft.get("claim_class")) != claim_class:
+                continue
+            return {
+                **draft,
+                "obligation_id": obligation_id,
+                "opportunity_id": str(opportunity.get("opportunity_id") or ""),
+                "source": "platform_projected_from_existing_evidence",
+            }
+    fact_kinds = [
+        str(fact.get("kind") or "")
+        for fact in state.evidence_facts
+        if isinstance(fact, Mapping)
+        and refs.intersection(_string_values(fact.get("evidence_refs")))
+    ]
+    projected_row = {
+        "target": target,
+        "method": str(obligation.get("method") or "GET").strip().upper(),
+        "parameter": str(obligation.get("parameter") or "").strip(),
+        "fact_kinds": list(dict.fromkeys(kind for kind in fact_kinds if kind)),
+        "evidence_ref_auth_modes": {
+            reference: _string_values(
+                (
+                    state.evidence_index.get(reference)
+                    if isinstance(state.evidence_index.get(reference), Mapping)
+                    else {}
+                ).get("auth_modes")
+            )
+            for reference in refs
+        },
+        "proof_plans": [
+            {
+                "claim_class": claim_class,
+                "claim_ready": True,
+                "claim_ready_evidence_refs": sorted(refs),
+            }
+        ],
+    }
+    drafts = _candidate_claim_drafts(projected_row)
+    if not drafts:
+        return {}
+    return {
+        **drafts[0],
+        "obligation_id": obligation_id,
+        "opportunity_id": "",
+        "source": "platform_projected_from_obligation_evidence",
+    }
+
+
+def _record_claim_contract_failures(
+    state: HostTargetLoopState,
+    obligation_ids: Iterable[str],
+) -> set[str]:
+    """Track per-obligation claim failures and converge repeated overclaims."""
+
+    counts = dict(state.budget.get("claim_contract_failure_counts") or {})
+    drafts = dict(state.budget.get("claim_repair_safe_drafts") or {})
+    hard_repair: set[str] = set()
+    terminalized: list[str] = []
+    for obligation_id in dict.fromkeys(
+        str(item) for item in obligation_ids if str(item)
+    ):
+        count = _non_negative_int(counts.get(obligation_id)) + 1
+        counts[obligation_id] = count
+        draft = _claim_repair_safe_draft(state, obligation_id)
+        if draft:
+            drafts[obligation_id] = draft
+        if count >= 2:
+            if draft:
+                hard_repair.add(obligation_id)
+            else:
+                closed = _terminalize_unresolved_obligations(
+                    state,
+                    reason="claim_contract_failure_without_safe_draft",
+                    obligation_ids=(obligation_id,),
+                )
+                terminalized.extend(closed)
+        if count >= 3:
+            closed = _terminalize_unresolved_obligations(
+                state,
+                reason="claim_contract_failure_repeated",
+                obligation_ids=(obligation_id,),
+            )
+            terminalized.extend(closed)
+            hard_repair.discard(obligation_id)
+    state.budget["claim_contract_failure_counts"] = counts
+    state.budget["claim_repair_safe_drafts"] = drafts
+    state.budget["claim_contract_hard_repair_ids"] = sorted(hard_repair)
+    state.budget["claim_contract_terminalized_ids"] = list(
+        dict.fromkeys(terminalized)
+    )
+    if terminalized:
+        state.memory.append(
+            {
+                "kind": "claim_contract_failure_terminalized",
+                "obligation_ids": list(dict.fromkeys(terminalized)),
+                "turn_index": state.turn_index,
+                "instruction": (
+                    "These claims could not be made compatible with their cited "
+                    "evidence after bounded repair. They remain unresolved and were "
+                    "not accepted."
+                ),
+            }
+        )
+    return hard_repair
 
 
 def priority_typed_evidence_facts(
