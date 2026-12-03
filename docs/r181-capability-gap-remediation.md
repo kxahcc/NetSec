@@ -38,10 +38,11 @@ Implementation commit: `fbca2ebb3`.
 
 - Focused Host/proof/parser regression: 519 passed.
 - Surface discovery/input/release subset: 558 passed.
-- Guard suite: 170 passed before the final surface refinement; rerun as part of final full-unit gate.
-- Full unit run on the pre-final tree: 4668 passed, 4 skipped, 2 release-gate failures. Both failures were
-  the expected stale ledger test path and stale deterministic replay expectation; both were corrected and
-  passed in the focused release subset.
+- Guard suite: 170 passed.
+- Final full unit run: 4672 passed, 4 skipped. The only warnings are pre-existing Pytest collection
+  warnings for request/store model classes named with a `Test` prefix.
+- Deterministic replay: 34/34 passed. Closure ledger: 75 entries, 63 `closed_by_replay`, 12
+  `empirical_pending`, 0 open design or implementation blockers.
 
 ## Remaining empirical debt
 
