@@ -1581,11 +1581,13 @@ def run_host_target_session(
         execute_tools=execute_tools,
         verify_claims=verify_claims,
         max_turns=_session_turn_limit(state, fallback=max_turns),
-        # Settlement is a bounded closeout, not a second proof phase. R93 spent
-        # all 16 model turns repeatedly observing that tools were frozen while
-        # no evidence-ready claim remained. Six turns still permit a claim
-        # batch, bounded record_state batches and a final truthful finish.
-        max_settlement_turns=8,
+        # Settlement is a bounded closeout, not a second proof phase. Eight
+        # turns were insufficient in R181/R182 when the final ledger still had
+        # roughly thirty independently reviewable debts; both runs used every
+        # settlement turn while the model was still producing useful triage.
+        # Sixteen remains bounded but leaves room for claim batches, grouped
+        # record_state dispositions and a final truthful finish.
+        max_settlement_turns=16,
         checkpoint=checkpoint,
         cancellation=cancellation,
         maintenance_callback=maintain_memory,
