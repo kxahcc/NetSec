@@ -1411,6 +1411,63 @@
       "notes": "Mutation rows now preserve recursive redacted request arguments, workflow requests, artifact and evidence references, envelope identity and a bounded result summary. Cookies and credential-shaped keys remain redacted."
     },
     {
+      "id": "r185-claim-scope-repair-convergence",
+      "title": "Repeated overclaim failures must converge through one exact evidence draft",
+      "category": "contract",
+      "invariant": "The platform may not accept a model claim, but after the same obligation fails twice it must switch from a free-form evidence-repair loop to one bounded decision over a conservative evidence-backed draft, then close truthfully if that also fails.",
+      "root_mechanism": "R185 spent thirteen contract-failure records on claim-lane evidence errors. The same info-disclosure and XSS obligations repeatedly asserted conditions absent from their cited evidence, while the generic repair loop kept returning to target exploration.",
+      "evidence_runs": ["r185", "r181", "r124"],
+      "fix_commit": "4f0236318",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_same_claim_contract_failure_uses_one_exact_safe_draft"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r185-after-action.md"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Failure count is keyed by exact obligation. The second failure exposes one platform-projected conservative draft; the model still owns submission. A third failure terminalizes the obligation as not accepted, preventing infinite scope-repair turns."
+    },
+    {
+      "id": "r185-provider-wrapper-normalization",
+      "title": "Provider-added nested dynamic tool wrappers must not become invalid tool arguments",
+      "category": "provider_contract",
+      "invariant": "A self-identifying dynamic-call wrapper may be peeled recursively at the provider boundary without changing a real tool schema.",
+      "root_mechanism": "R185 produced a double-nested http_intruder call. The existing normalizer removed one wrapper and the tool then rejected tool_id/arguments as unknown fields, wasting a turn and losing the intended proof action.",
+      "evidence_runs": ["r185"],
+      "fix_commit": "4f0236318",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_worker.py::test_double_nested_dynamic_tool_wrapper_is_fully_unwrapped"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r185-after-action.md"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "control-plane-runtime",
+      "notes": "The boundary peels at most three self-identifying wrappers, stops when the inner schema is reached, and never strips a legitimate nested tool_id field from effect probes."
+    },
+    {
+      "id": "r185-restoration-preflight",
+      "title": "A state-change workflow must reject rollback plans that cannot prove removal of the mutation marker",
+      "category": "evidence",
+      "invariant": "When the post-change readback asserts a marker, rollback verification must repeat the meaningful readback surface and prove that marker absent or prove the complete baseline identity restored before the mutation executes.",
+      "root_mechanism": "R185 attempted stored XSS with a rollback that created a second benign marker and then asserted the benign marker, not removal of the XSS marker. The mutation executed, restoration could not be verified, and later turns carried unresolved cleanup debt.",
+      "evidence_runs": ["r185"],
+      "fix_commit": "4f0236318",
+      "fail_first_tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_rejects_a_rollback_that_cannot_remove_the_marker"
+      ],
+      "replay_evidence": ["docs/r185-host-contract-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "tool-runtime",
+      "notes": "The workflow now fails before target mutation when its declared rollback readback cannot distinguish restored from mutated state. Same-surface marker removal, complete baseline marker restoration or equal baseline/readback status with marker absence are accepted."
+    },
+    {
       "id": "r185-capability-regression",
       "title": "R185 terminates successfully but remains below the 20-finding capability floor",
       "category": "capability",
