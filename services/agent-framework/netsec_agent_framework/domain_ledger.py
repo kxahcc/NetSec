@@ -20,6 +20,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from functools import lru_cache
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse, urlunsplit
 
@@ -1524,7 +1525,20 @@ def evidence_opportunity_is_model_linked(
             and (not suggested or claim_class in suggested)
             and (
                 not is_resource_level_claim_class(claim_class)
-                or _coverage_target(raw.get("target")).casefold() == target
+                or _coverage_target(
+                    _resource_finding_subject(
+                        SimpleNamespace(
+                            claim_class=claim_class,
+                            target=raw.get("target"),
+                            method=raw.get("method"),
+                            parameter=raw.get("parameter") or raw.get("param"),
+                        ),
+                        raw.get("report_fields")
+                        if isinstance(raw.get("report_fields"), Mapping)
+                        else {},
+                    )[0]
+                ).casefold()
+                == target
             )
         ):
             # One Judge-reviewed artifact may be observed under a broader route
