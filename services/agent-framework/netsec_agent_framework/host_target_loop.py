@@ -4669,6 +4669,14 @@ def reopen_host_settlement_after_budget_raise(
         )
     if not reopen_reason:
         return ""
+    if state.terminal_status == "budget_exhausted":
+        # An explicit resource increase is the operator's authorization to
+        # reopen the run. Keeping the terminal status while clearing
+        # settlement_mode made the next state persistence write nonterminal
+        # over a terminal checkpoint and fail before the resumed model call.
+        state.terminal_status = ""
+        state.budget.pop("exhausted_reason", None)
+        state.budget.pop("terminal_reason", None)
     # ``prove`` is a claim goal, not a Host phase label.  Legacy settlement
     # checkpoints without a recorded phase must reopen in a valid proof phase;
     # writing the old fallback made the next state validation fail at close.

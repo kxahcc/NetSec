@@ -12534,6 +12534,35 @@ def test_host_settlement_reopens_only_when_its_budget_is_raised() -> None:
     assert state.context_metrics[-1]["kind"] == "settlement_reopened_by_budget_raise"
 
 
+def test_budget_raise_reopens_a_terminal_settlement_run() -> None:
+    state = _state(
+        phase_label="close",
+        terminal_status="budget_exhausted",
+        budget={
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_reason": "proof_turn_budget_exhausted",
+            "settlement_phase_before": "verify",
+            "settlement_basis_per_run_token_budget": 100_000,
+            "settlement_basis_max_turns": 96,
+            "per_run_token_budget": 100_000,
+            "max_turns": 120,
+            "exhausted_reason": "settlement_coverage_incomplete",
+            "terminal_reason": "settlement_coverage_incomplete",
+        },
+    )
+    previous = {**state.budget, "max_turns": 96}
+
+    assert (
+        reopen_host_settlement_after_budget_raise(state, previous)
+        == "proof_turn_budget_increased"
+    )
+    assert state.terminal_status == ""
+    assert "exhausted_reason" not in state.budget
+    assert "terminal_reason" not in state.budget
+    assert state.phase_label == "verify"
+
+
 def test_host_settlement_stays_closed_when_a_different_budget_changes() -> None:
     state = _state(
         budget={
