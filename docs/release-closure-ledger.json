@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
   "updated_at": "2026-12-03T16:00:00+08:00",
-  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181"],
+  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
       "open_design",
@@ -1235,7 +1235,7 @@
       "fix_commit": "45d69ce75",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_settlement_model_finish_allows_a_truthful_partial_result",
-        "tests/unit/test_host_target_agent_loop.py::test_settlement_finish_cannot_discard_ready_claim_evidence_silently",
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_settlement_finish_preserves_unsubmitted_ready_claim_as_partial",
         "tests/unit/test_agent_framework.py::test_host_target_contract_repair_partial_finish_accepts_open_obligations"
       ],
       "replay_evidence": [
@@ -1288,6 +1288,107 @@
       "status": "empirical_pending",
       "owner": "agent-runtime",
       "notes": "R181: 17 unique, core 6/6, extended 4/8, evidence binding 100%, cache 89.68%. R124 remains the 20-finding high watermark. This row is evidence debt, not a waiver of deterministic contracts."
+    },
+    {
+      "id": "r184-single-terminal-closeout",
+      "title": "Settlement-window exhaustion must close as truthful partial, not fake budget exhaustion",
+      "category": "settlement",
+      "invariant": "A frozen-tool settlement that has no hard token, tool or provider budget stop must end finished with exact residual debt; infinite disposition corrections may not convert coverage debt into budget_exhausted.",
+      "root_mechanism": "R184 used all 32 settlement model calls and still held 24 blocking debts. The finish path rejected disposition debt repeatedly, then the budget node labelled the resulting settlement-window expiry as settlement_coverage_incomplete under budget_exhausted even though only 176/256 tool calls and a positive engagement allowance remained.",
+      "evidence_runs": ["r184", "r181", "r124"],
+      "fix_commit": "07597bf5c",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_r184_shaped_repeated_finish_closes_partial_without_budget_exhaustion",
+        "tests/unit/test_host_target_agent_loop.py::test_r184_shaped_settlement_expiry_is_truthful_partial_not_budget_failure",
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_settlement_finish_preserves_unsubmitted_ready_claim_as_partial"
+      ],
+      "replay_evidence": [
+        "docs/r184-terminal-causality.json",
+        "docs/NetSec Agent V2单一终止合同.md",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "First unsafe finish receives one structured correction. A repeated finish or settlement expiry closes as finished/truthful_partial_finish when not target-unreachable and no hard budget stop exists. Unsubmitted claim-ready IDs and all blocking/deferrable debt identities remain in the terminal reading."
+    },
+    {
+      "id": "r184-contract-shape-convergence",
+      "title": "Repeated settlement contract failure shapes must converge or close",
+      "category": "contract",
+      "invariant": "The first contract failure returns a targeted correction; a second occurrence of the same non-workflow failure shape may not consume another identical repair turn.",
+      "root_mechanism": "R184 accumulated 37 contract failures, including repeated claim cooldown and settlement_decision_not_allowed:record_state responses. Alternating phrase changes reset the old consecutive counter without changing the failure mechanism.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "07597bf5c",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_same_settlement_contract_shape_closes_truthful_partial",
+        "tests/unit/test_host_target_agent_loop.py::test_settlement_contract_repair_exhaustion_finishes_partial_truthfully"
+      ],
+      "replay_evidence": [
+        "docs/r184-terminal-causality.json",
+        "docs/NetSec Agent V2单一终止合同.md"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Per-signature lifetime counts now survive valid turns. A second identical non-workflow failure shape in settlement triggers truthful partial close instead of another marker-only repair. Workflow evidence-production corrections remain in their own lane."
+    },
+    {
+      "id": "r184-atomic-host-start-compensation",
+      "title": "Host start and checkpoint authorization must not leave a running orphan",
+      "category": "recovery",
+      "invariant": "A resume precondition must commit before running status, and any post-launch initialization failure must roll the exact start transaction back to prepared or explicitly terminalize it.",
+      "root_mechanism": "R184 moved HostRunRecord to running before terminal checkpoint authorization persisted. The later write failure left a running record without a claimable target task and required a manual cancel/prepare/start sequence.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "07597bf5c",
+      "fail_first_tests": [
+        "tests/unit/test_host_run_scheduler.py::test_scheduler_rolls_back_a_started_run_with_the_exact_start_token",
+        "tests/unit/test_host_run_scheduler.py::test_scheduler_rollback_rejects_a_stale_start_token",
+        "tests/unit/test_host_run_scheduler.py::test_scheduler_compensates_when_the_started_row_commit_fails"
+      ],
+      "replay_evidence": [
+        "docs/r184-terminal-causality.json",
+        "docs/NetSec Agent V2单一终止合同.md"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "control-plane-runtime",
+      "notes": "Resume state reset now commits before start. Scheduler start rows compensate on commit failure. Post-launch initialization uses the durable started_at token for rollback; stale rollback attempts fail closed."
+    },
+    {
+      "id": "r184-evidence-alias-resolution",
+      "title": "Run-id separator aliases must not make one real artifact unreadable",
+      "category": "evidence",
+      "invariant": "URI-spelling ambiguity may resolve only when exactly one referenced candidate exists on disk; multiple real files remain ambiguous and must fail closed.",
+      "root_mechanism": "Two R184 artifact reads failed because the same evidence basename was indexed under aw-host_pentest and aw-host-pentest. The resolver counted the two URI spellings as ambiguous before checking that only one candidate file existed in the active package.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "07597bf5c",
+      "fail_first_tests": [
+        "tests/unit/test_resource_read_observation.py::test_separator_aliases_do_not_make_one_existing_artifact_ambiguous"
+      ],
+      "replay_evidence": [
+        "docs/r184-terminal-causality.json",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "control-plane-runtime",
+      "notes": "Resolver candidates are filtered to unique existing files before ambiguity is declared. Multiple real files still preserve fail-closed behavior."
+    },
+    {
+      "id": "r184-capability-floor-regression",
+      "title": "R184 remains below the R124/R145 capability floor and requires live capability evidence",
+      "category": "capability",
+      "invariant": "Terminal-contract correctness does not excuse capability regression; the next authorized acceptance run must restore the release capability floor.",
+      "root_mechanism": "R184 ended with 16 unique findings, core recall 5/6 and extended recall 5/8. It recovered brute force and user-directory listing during checkpoint continuation but missed file upload, Weak-ID, CSP bypass and authenticated phpinfo.",
+      "evidence_runs": ["r184", "r124", "r145"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r184-terminal-causality.json"],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "host-agent",
+      "notes": "This deterministic redesign closes false failure and recovery defects but does not rewrite historical R184 capability. A later authorized live run must satisfy the unchanged capability floor."
     },
     {
       "id": "r179-target-truncated-capability",
