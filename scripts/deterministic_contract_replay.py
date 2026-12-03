@@ -112,6 +112,10 @@ from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
     _normalize_query_parameter_map,
     _state_change_snapshot_identity,
 )
+from netsec_control_plane.resource_reader import (  # noqa: E402
+    ResourceReferenceIndex,
+    _resolve_resource_path,
+)
 from agent.integrations.mcp import _mcp_resource_path  # noqa: E402
 from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_v2_contracts import ContractViolation  # noqa: E402
@@ -573,13 +577,74 @@ def replay() -> dict[str, Any]:
 
         payload = runner._finish_node(state)
 
-        assert payload["terminal_status"] == "budget_exhausted"
-        assert checkpoints[-1] == ("finish", "budget_exhausted")
+        assert payload["terminal_status"] == "finished"
+        assert checkpoints[-1] == ("finish", "finished")
+        assert payload["budget"]["completion_mode"] == "truthful_partial_finish"
+        assert payload["budget"][
+            "settlement_unsubmitted_claim_ready_obligation_ids"
+        ] == ["obligation:open"]
 
     scenarios.append(
         _scenario(
             "single_terminal_decision_checkpoint",
             single_terminal_decision_checkpoint,
+        )
+    )
+
+    def r184_settlement_expiry_truthful_partial() -> None:
+        units = [
+            {
+                "endpoint": f"http://target.test/r184/{index}",
+                "method": "GET",
+                "location": "query",
+                "name": f"field{index}",
+            }
+            for index in range(24)
+        ]
+        runner = HostTargetLoopRunner(
+            model_turn=lambda _state: {},
+            execute_tools=lambda _calls, _state: (),
+            verify_claims=lambda _claims, _state: (),
+            max_turns=144,
+            max_settlement_turns=16,
+        )
+        state = HostTargetLoopState(
+            engagement_id="eng-r184-terminal",
+            host_run_id="run-r184-terminal",
+            target="http://target.test/",
+            turn_index=160,
+            obligations={
+                "obligation:r184-ready": {
+                    "id": "obligation:r184-ready",
+                    "claim_class": "xss",
+                    "target": units[0]["endpoint"],
+                    "status": "ready_for_claim",
+                    "evidence_refs": ["ev-r184-ready"],
+                }
+            },
+            input_points=units,
+            budget={
+                "max_turns": 144,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 144,
+                "max_settlement_turns": 16,
+            },
+        )
+
+        payload = runner._budget_node(state)
+
+        assert payload["terminal_status"] == "finished"
+        assert payload["budget"]["completion_mode"] == "truthful_partial_finish"
+        assert "exhausted_reason" not in payload["budget"]
+        assert payload["budget"][
+            "settlement_unsubmitted_claim_ready_obligation_ids"
+        ] == ["obligation:r184-ready"]
+
+    scenarios.append(
+        _scenario(
+            "r184_settlement_expiry_truthful_partial",
+            r184_settlement_expiry_truthful_partial,
         )
     )
 
@@ -710,6 +775,40 @@ def replay() -> dict[str, Any]:
         _scenario(
             "artifact_uri_separator_normalization",
             artifact_uri_separator_normalization,
+        )
+    )
+
+    def artifact_alias_ambiguity_requires_one_existing_file() -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            canonical_uri = (
+                "artifacts/runs/aw-host_pentest-r184/evidence/"
+                "000136.20261203T112151855332Z.curl_http_probe.stdout.txt"
+            )
+            alias_uri = canonical_uri.replace(
+                "aw-host_pentest",
+                "aw-host-pentest",
+            )
+            canonical = root / canonical_uri
+            canonical.parent.mkdir(parents=True)
+            canonical.write_text("proof", encoding="utf-8")
+
+            path, resolved_uri, warnings = _resolve_resource_path(
+                alias_uri,
+                index=ResourceReferenceIndex(
+                    referenced_uris={canonical_uri, alias_uri}
+                ),
+                workspace_root=root,
+            )
+
+        assert path == canonical.resolve()
+        assert resolved_uri == str(canonical.resolve())
+        assert warnings == []
+
+    scenarios.append(
+        _scenario(
+            "artifact_alias_ambiguity_requires_one_existing_file",
+            artifact_alias_ambiguity_requires_one_existing_file,
         )
     )
 

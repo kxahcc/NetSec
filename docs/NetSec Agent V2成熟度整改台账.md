@@ -2906,3 +2906,33 @@ security-level cookie tampering 和 config backup disclosure，解释了为什�
 本轮全量 unit `4663 passed, 4 skipped`，guard `170 passed`。closure ledger 新增
 `r181-truthful-partial-finished`、`r181-checkpoint-closeout-recovery` 为 `closed_by_replay`，
 `r181-capability-delta` 保持 `empirical_pending`。
+
+### R184 单一终止合同、启动原子性与 evidence alias 收口（2026-12-03）
+
+R184 历史 live 结果保持 FAIL：16 unique findings、core 5/6、extended 5/8、cache 92.15%、
+160 turns、176 Host calls，终态为 `budget_exhausted / settlement_coverage_incomplete`。该结果
+不再通过补跑洗白。冻结 trace 证明 32 次 settlement 调用后仍有 24 条 blocking debt，同时
+tool budget 仅使用 `176/256`、engagement uncached allowance 仍有 `3,948,871`，因此该终态
+不是实际 token/tool/provider 预算耗尽。
+
+本轮按一条统一合同修正四个跨层缺陷：
+
+- settlement-window expiry 不再自动伪造 `budget_exhausted`；只有 target-unreachable 或真实
+  hard budget stop 才进入该终态；
+- 第一次不安全 `finish` 返回一次结构化纠正，第二次 `finish` 或第二次相同 non-workflow
+  contract failure shape 关闭为 `finished / truthful_partial_finish`；
+- partial closeout 精确保留全部 blocking/deferrable debt 与未提交的 claim-ready
+  obligation/opportunity IDs，不把它们升级为 finding，也不把 coverage 标成 complete；
+- resume authorization 在 running 前持久化；scheduler start commit 失败或 post-launch
+  initialization 失败时，以 `started_at` 事务令牌补偿回 `prepared`，陈旧 worker 无法回滚；
+- evidence basename 同时以 `aw-host_pentest` / `aw-host-pentest` 出现时，先过滤真实文件；
+  仅一个真实文件存在才解析，多个真实文件继续 fail closed。
+
+新增 R184-shaped 离线回放覆盖 24 条结算债务、claim-ready 未提交身份、settlement expiry、
+重复 contract shape、start rollback/compensation 和 evidence separator alias。设计合同见
+`docs/NetSec Agent V2单一终止合同.md`，冻结因果摘要见 `docs/r184-terminal-causality.json`。
+
+验证阶段记录：全量 unit 首轮为 `4668 passed, 4 skipped, 2 failed`；两个失败均来自旧测试名
+与 replay scenario count 的发布门引用漂移，修复后 `test_release_gate.py` 通过。当前仍不
+启动 live run；R124/R145 capability floor 和 R184 capability delta 继续保持
+`empirical_pending`，必须由后续授权验收 run 认证。

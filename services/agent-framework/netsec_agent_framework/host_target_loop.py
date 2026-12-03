@@ -1393,6 +1393,38 @@ class HostTargetLoopRunner:
             update.budget.pop("model_contract_failure_signature", None)
         else:
             update.budget["model_contract_failure_signature"] = signature
+        signature_counts = dict(
+            update.budget.get("model_contract_failure_signature_counts") or {}
+        )
+        signature_count = _non_negative_int(signature_counts.get(signature)) + 1
+        signature_counts[signature] = signature_count
+        update.budget["model_contract_failure_signature_counts"] = signature_counts
+        if (
+            not workflow_correction
+            and bool(update.budget.get("settlement_mode"))
+            and signature_count >= 2
+        ):
+            # A settlement cannot keep alternating malformed outputs forever.
+            # The first occurrence receives the ordinary typed correction; a
+            # second occurrence of the exact same failure shape closes the
+            # frozen-tool session as a truthful partial result with every debt
+            # and evidence-ready identity retained.
+            _mark_settlement_truthful_partial(
+                update,
+                turn=turn,
+                reason="repeated_settlement_contract_failure_shape",
+            )
+            update.budget["contract_repeated_shape_closed_count"] = (
+                _non_negative_int(
+                    update.budget.get("contract_repeated_shape_closed_count")
+                )
+                + 1
+            )
+            update.budget["contract_repeated_shape_closed_signature"] = signature
+            update.loop_condition = FINISH
+            self._remember(update)
+            self._save_checkpoint(update, AGENT_TURN)
+            return update
         claim_repair_ids: list[str] = list(
             dict.fromkeys(
                 str(item)
@@ -2511,9 +2543,10 @@ class HostTargetLoopRunner:
         _synchronize_target_graph(update)
         update.loop_condition = ""
         if bool(update.budget.get("settlement_mode")):
-            ready_obligations_before_close, ready_opportunities_before_close = (
-                claim_ready_ids(update)
-            )
+            (
+                ready_obligations_before_close,
+                ready_opportunities_before_close,
+            ) = claim_ready_ids(update)
             # A consumed closure budget must not turn accepted findings into a
             # failed mission.  Any unresolved obligation is closed as an explicit
             # non-finding disposition, while every Judge-owned terminal verdict
@@ -2543,11 +2576,11 @@ class HostTargetLoopRunner:
             completion = settlement_reading(update)
             blocked = bool(completion["blocking_debt_count"])
             target_unreachable = bool(update.budget.get("target_unreachable"))
+            hard_budget_stop_reason = self._budget_stop_reason(update)
             truthful_settlement_partial = bool(
                 blocked
                 and not target_unreachable
-                and not ready_obligations_before_close
-                and not ready_opportunities_before_close
+                and not hard_budget_stop_reason
             )
             update.terminal_status = (
                 "budget_exhausted"
@@ -2604,7 +2637,8 @@ class HostTargetLoopRunner:
                 update.budget["exhausted_reason"] = (
                     "target_unreachable"
                     if bool(update.budget.get("target_unreachable"))
-                    else "settlement_coverage_incomplete"
+                    else hard_budget_stop_reason
+                    or "settlement_coverage_incomplete"
                 )
                 update.budget["terminal_reason"] = update.budget["exhausted_reason"]
                 update.budget["settlement_unresolved_coverage_gap_count"] = (
@@ -2621,8 +2655,10 @@ class HostTargetLoopRunner:
                 )
             elif truthful_settlement_partial:
                 # The Agent used its complete settlement window without leaving
-                # an unsubmitted claim-ready item. This is a successful session
-                # with explicit partial coverage, not a runtime budget failure.
+                # a runtime budget stop. Claim-ready items that were not submitted
+                # remain explicit residual work; they are not discarded and do
+                # not turn a frozen-tool coverage close into a token/provider
+                # failure. This distinction is the R184 root cause.
                 update.budget["settlement_model_partial_finish"] = True
                 update.budget["completion_mode"] = "truthful_partial_finish"
                 update.budget["coverage_disposition"] = (
@@ -2643,6 +2679,12 @@ class HostTargetLoopRunner:
                 update.budget["settlement_unvisited_endpoints"] = list(
                     unvisited_endpoints
                 )
+                update.budget[
+                    "settlement_unsubmitted_claim_ready_obligation_ids"
+                ] = list(ready_obligations_before_close)
+                update.budget[
+                    "settlement_unsubmitted_claim_ready_opportunity_ids"
+                ] = list(ready_opportunities_before_close)
                 update.budget.pop("exhausted_reason", None)
             else:
                 update.budget.pop("exhausted_reason", None)
@@ -2653,6 +2695,10 @@ class HostTargetLoopRunner:
                 ):
                     update.budget["terminal_reason"] = (
                         "explicit_coverage_deferral"
+                    )
+                if hard_budget_stop_reason:
+                    update.budget["settlement_hard_budget_stop_reason"] = (
+                        hard_budget_stop_reason
                     )
         else:
             update.terminal_status = "budget_exhausted"
@@ -14520,36 +14566,11 @@ def _enforce_finished_state_consistency(
     )
     if forced_partial_finish:
         ready_obligations, ready_opportunities = claim_ready_before_terminalize
-        if ready_obligations or ready_opportunities or blocked_claim_triage_ids:
-            update.terminal_status = "budget_exhausted"
-            update.loop_condition = ""
-            update.budget["terminal_guard_completion_safe"] = False
-            update.budget["terminal_guard_finished_partial"] = False
-            update.budget["terminal_guard_partial_budget_exhausted"] = True
-            update.budget["exhausted_reason"] = "claim_ready_work_remains"
-            update.budget["coverage_disposition"] = (
-                str(update.budget.get("coverage_disposition") or "").strip()
-                or "partial_at_terminal_guard"
-            )
-            update.budget["completion_blocking_debt_count"] = settlement[
-                "blocking_debt_count"
-            ]
-            update.budget["completion_deferred_debt_count"] = settlement[
-                "deferrable_debt_count"
-            ]
-            update.budget["terminal_guard_unresolved_obligation_ids"] = list(
-                dict.fromkeys((*open_ids, *unresolved_ids))
-            )
-            update.budget["terminal_guard_remaining_coverage_gap_count"] = (
-                settlement["debt_count"]
-            )
-            update.budget["terminal_guard_settlement_reading"] = settlement
-            return update
-        # The model explicitly finished and no claim-ready work remains. The
-        # remaining debts are preserved as partial coverage, not promoted into a
-        # fake budget failure. R181/R182/R183 exhausted settlement turns after
-        # the model had already authored this truthful completion, which made the
-        # run permanently terminal despite retaining valuable findings.
+        # The model explicitly finished. Any evidence-ready item it did not
+        # submit remains exact residual work: it is recorded by identity and is
+        # never promoted into an accepted finding or hidden as completed
+        # coverage. Unsubmitted work is not, by itself, a token/provider budget
+        # failure (R184 misclassified this distinction).
         update.terminal_status = "finished"
         update.loop_condition = ""
         update.budget["terminal_guard_completion_safe"] = False
@@ -14579,6 +14600,18 @@ def _enforce_finished_state_consistency(
         update.budget["terminal_guard_unresolved_obligation_ids"] = list(
             dict.fromkeys((*open_ids, *unresolved_ids))
         )
+        update.budget[
+            "settlement_unsubmitted_claim_ready_obligation_ids"
+        ] = list(dict.fromkeys((*ready_obligations, *blocked_claim_triage_ids)))
+        update.budget[
+            "settlement_unsubmitted_claim_ready_opportunity_ids"
+        ] = list(ready_opportunities)
+        if ready_obligations or ready_opportunities or blocked_claim_triage_ids:
+            update.budget["terminal_guard_unsubmitted_claim_ready_ids"] = list(
+                dict.fromkeys(
+                    (*ready_obligations, *ready_opportunities, *blocked_claim_triage_ids)
+                )
+            )
         update.budget["terminal_guard_remaining_coverage_gap_count"] = (
             settlement["debt_count"]
         )
@@ -17459,6 +17492,81 @@ def _claim_lane_surface_signature(
     )
 
 
+def _mark_settlement_truthful_partial(
+    state: HostTargetLoopState,
+    *,
+    turn: Mapping[str, Any],
+    claim_ready_obligation_ids: Iterable[str] = (),
+    claim_ready_opportunity_ids: Iterable[str] = (),
+    reason: str,
+) -> None:
+    """Close a frozen-tool settlement as an explicit partial result.
+
+    This is used only after the model has decided to finish. It never accepts a
+    claim, changes target evidence, or marks coverage complete. Exact unresolved
+    debts and unsubmitted claim-ready identities remain in the terminal reading.
+    """
+
+    unresolved_obligation_ids = _terminalize_unresolved_obligations(
+        state,
+        reason="model_finished_partial_after_tools_frozen",
+    )
+    settlement = settlement_reading(state)
+    partial_closeout = turn.get("partial_closeout")
+    partial_closeout = (
+        dict(partial_closeout)
+        if isinstance(partial_closeout, Mapping)
+        else {}
+    )
+    unsubmitted_obligations = list(
+        dict.fromkeys(str(item) for item in claim_ready_obligation_ids if str(item))
+    )
+    unsubmitted_opportunities = list(
+        dict.fromkeys(str(item) for item in claim_ready_opportunity_ids if str(item))
+    )
+    state.budget["settlement_model_partial_finish"] = True
+    state.budget["settlement_partial_closeout_reason"] = _bounded_text(
+        reason,
+        limit=240,
+    )
+    state.budget["settlement_partial_closeout_turn_reason"] = _bounded_text(
+        str(turn.get("reason") or ""),
+        limit=600,
+    )
+    if partial_closeout:
+        state.budget["settlement_partial_closeout"] = partial_closeout
+    state.budget["completion_mode"] = "truthful_partial_finish"
+    state.budget["coverage_disposition"] = "partial_after_model_finish"
+    state.budget["settlement_unresolved_obligation_ids"] = list(
+        unresolved_obligation_ids
+    )
+    state.budget["settlement_unsubmitted_claim_ready_obligation_ids"] = (
+        unsubmitted_obligations
+    )
+    state.budget["settlement_unsubmitted_claim_ready_opportunity_ids"] = (
+        unsubmitted_opportunities
+    )
+    state.budget["completion_blocking_debt_count"] = int(
+        settlement.get("blocking_debt_count") or 0
+    )
+    state.budget["completion_deferred_debt_count"] = int(
+        settlement.get("deferrable_debt_count") or 0
+    )
+    state.memory.append(
+        {
+            "kind": "settlement_model_partial_finish",
+            "reason": _bounded_text(reason, limit=240),
+            "turn_reason": _bounded_text(str(turn.get("reason") or ""), limit=600),
+            "unresolved_obligation_ids": list(unresolved_obligation_ids),
+            "unsubmitted_claim_ready_obligation_ids": unsubmitted_obligations,
+            "unsubmitted_claim_ready_opportunity_ids": unsubmitted_opportunities,
+            "blocking_debt_count": settlement["blocking_debt_count"],
+            "deferrable_debt_count": settlement["deferrable_debt_count"],
+            "turn_index": state.turn_index,
+        }
+    )
+
+
 def validate_agent_decision_turn(
     state: HostTargetLoopState,
     turn: dict[str, Any],
@@ -20283,6 +20391,9 @@ def validate_agent_decision_turn(
         triage_rejections = _non_negative_int(
             update.budget.get("settlement_finish_triage_rejections")
         )
+        finish_correction_count = _non_negative_int(
+            update.budget.get("settlement_finish_correction_count")
+        )
         target_unreachable = bool(settlement.get("target_unreachable")) or isinstance(
             update.budget.get("target_unreachable"), Mapping
         )
@@ -20293,6 +20404,7 @@ def validate_agent_decision_turn(
             bool(update.budget.get("settlement_mode"))
             and (triage_obligation_ids or triage_opportunity_ids)
             and triage_rejections < 1
+            and finish_correction_count < 1
             and _settlement_has_followup_turn(update)
             and not target_unreachable
         ):
@@ -20301,6 +20413,9 @@ def validate_agent_decision_turn(
             )
             update.budget["settlement_claim_triage_blocked_ids"] = list(
                 dict.fromkeys((*triage_obligation_ids, *triage_opportunity_ids))
+            )
+            update.budget["settlement_finish_correction_count"] = (
+                finish_correction_count + 1
             )
             update.loop_condition = ""
             update.memory.append(
@@ -20328,10 +20443,14 @@ def validate_agent_decision_turn(
             bool(update.budget.get("settlement_mode"))
             and not _has_model_session_source_attribution(update)
             and source_attribution_rejections < 1
+            and finish_correction_count < 1
             and _settlement_has_followup_turn(update)
             and not target_unreachable
         ):
             update.budget["settlement_finish_source_attribution_rejections"] = 1
+            update.budget["settlement_finish_correction_count"] = (
+                finish_correction_count + 1
+            )
             update.loop_condition = ""
             used_sources = sorted(
                 {
@@ -20382,6 +20501,7 @@ def validate_agent_decision_turn(
             not settlement["safe_to_finish"]
             and bool(update.budget.get("settlement_mode"))
             and _settlement_disposition_debts(settlement)
+            and finish_correction_count < 1
             and _settlement_has_followup_turn(update)
         ):
             rejection_count = (
@@ -20396,6 +20516,9 @@ def validate_agent_decision_turn(
             update.budget[
                 "settlement_finish_disposition_rejections"
             ] = rejection_count
+            update.budget["settlement_finish_correction_count"] = (
+                finish_correction_count + 1
+            )
             update.loop_condition = ""
             update.memory.append(
                 {
@@ -20422,26 +20545,22 @@ def validate_agent_decision_turn(
         elif (
             not settlement["safe_to_finish"]
             and bool(update.budget.get("settlement_mode"))
-            and not _settlement_has_followup_turn(update)
+            and not target_unreachable
+            and (
+                finish_correction_count >= 1
+                or not _settlement_has_followup_turn(update)
+            )
         ):
-            unresolved_obligation_ids = _terminalize_unresolved_obligations(
+            _mark_settlement_truthful_partial(
                 update,
-                reason="model_finished_partial_after_tools_frozen",
-            )
-            update.budget["settlement_model_partial_finish"] = True
-            update.budget["coverage_disposition"] = "partial_after_model_finish"
-            update.budget["settlement_unresolved_obligation_ids"] = list(
-                unresolved_obligation_ids
-            )
-            update.memory.append(
-                {
-                    "kind": "settlement_model_partial_finish",
-                    "reason": str(turn.get("reason") or "model_finished_partial"),
-                    "unresolved_obligation_ids": list(unresolved_obligation_ids),
-                    "blocking_debt_count": settlement["blocking_debt_count"],
-                    "deferrable_debt_count": settlement["deferrable_debt_count"],
-                    "turn_index": update.turn_index,
-                }
+                turn=turn,
+                claim_ready_obligation_ids=triage_obligation_ids,
+                claim_ready_opportunity_ids=triage_opportunity_ids,
+                reason=(
+                    "repeated_finish_after_one_structured_correction"
+                    if finish_correction_count >= 1
+                    else "settlement_window_frozen_before_finish"
+                ),
             )
         elif not settlement["safe_to_finish"]:
             rejections = int(

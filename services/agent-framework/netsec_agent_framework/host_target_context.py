@@ -125,8 +125,9 @@ _SETTLEMENT_NO_TOOL_CONTRACT_REPAIR_POLICY = (
     "submit_claims or finish call. If native calls are unavailable, return exactly one "
     "JSON object with decision submit_claims or finish and no prose. Use only evidence "
     "and opportunity IDs already present in current_target_state; never invent target "
-    "effects, evidence, or coverage dispositions. A finish may truthfully end partial, "
-    "but it must not be used to bypass an evidence-ready claim or opportunity."
+    "effects, evidence, or coverage dispositions. A finish may truthfully end partial "
+    "with partial_closeout; unsubmitted evidence-ready work remains explicit residual "
+    "work and must never be reported as completed coverage."
 )
 
 _CLAIM_SUBMIT_REPAIR_POLICY = (
@@ -1655,6 +1656,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             "unresolved_effect": "what remains unknown and is not claimed",
             "risk_rationale": "why finishing with this unresolved risk is acceptable",
         }
+        coverage_context["partial_closeout_template"] = {
+            "unresolved_effect": "what remains unproven and must not be reported as a finding",
+            "risk_rationale": "why the frozen tool boundary prevents further lawful proof",
+            "evidence_refs": ["ev_..."],
+        }
+        coverage_context["finish_policy"] = (
+            "Resolve the highest-priority triage/deferral opportunity once when it is "
+            "actionable. After one structured correction, repeat finish only as a "
+            "truthful partial close with partial_closeout; exact residual debt remains "
+            "in the terminal ledger and is never promoted to completion."
+        )
     # Stage-1 guidance can predate the structural input classifier. Replace its
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as

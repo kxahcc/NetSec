@@ -16415,17 +16415,21 @@ def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> 
 
     assert result.status == "finished"
     assert result.state.terminal_status == "finished"
-    assert result.state.budget["coverage_disposition"] == (
-        "partial_after_settlement_contract_repairs"
-    )
-    assert result.state.budget["completion_mode"] == "contract_repair_partial_finish"
+    assert result.state.budget["coverage_disposition"] == "partial_after_model_finish"
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.obligations["obligation:open"]["retry_open"] is False
     assert result.state.budget["settlement_unresolved_obligation_ids"] == [
         "obligation:open"
     ]
-    assert result.state.budget["settlement_forced_finish_reason"]
-    assert calls == 4
+    assert result.state.budget["contract_repeated_shape_closed_count"] == 1
+    assert result.state.budget["contract_repeated_shape_closed_signature"] == (
+        "surface_review_record_incomplete"
+    )
+    assert result.state.budget["settlement_partial_closeout_reason"] == (
+        "repeated_settlement_contract_failure_shape"
+    )
+    assert calls == 2
 
 
 def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
@@ -16650,7 +16654,7 @@ def test_settlement_finish_first_rejects_dispositionable_coverage_debt() -> None
     )
 
 
-def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> None:
+def test_repeated_settlement_finish_preserves_unsubmitted_ready_claim_as_partial() -> None:
     model_calls = 0
 
     def model_turn(_state: HostTargetLoopState) -> dict:
@@ -16691,17 +16695,201 @@ def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> Non
         )
     )
 
-    assert model_calls == 3
-    assert result.status == "budget_exhausted"
+    assert model_calls == 2
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
     assert result.state.budget["settlement_finish_triage_rejections"] == 1
-    assert result.state.budget["terminal_guard_finished_partial"] is False
-    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
-    assert result.state.budget["terminal_guard_completion_safe"] is False
+    assert result.state.budget["settlement_finish_correction_count"] == 1
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is False
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
+    assert result.state.budget[
+        "settlement_unsubmitted_claim_ready_obligation_ids"
+    ] == ["obligation:ready"]
     assert any(
         row.get("kind") == "settlement_finish_rejected_for_claim_triage"
         for row in result.state.memory
     )
+    assert any(
+        row.get("kind") == "settlement_model_partial_finish"
+        and row.get("unsubmitted_claim_ready_obligation_ids")
+        == ["obligation:ready"]
+        for row in result.state.memory
+    )
     assert result.state.obligations["obligation:ready"]["status"] == "not_attempted"
+
+
+def test_r184_shaped_repeated_finish_closes_partial_without_budget_exhaustion() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/r184/{index}",
+            "method": "GET",
+            "location": "query",
+            "name": f"field{index}",
+        }
+        for index in range(24)
+    ]
+    model_calls = 0
+
+    def model_turn(_state: HostTargetLoopState) -> dict[str, Any]:
+        nonlocal model_calls
+        model_calls += 1
+        return {
+            "decision": "finish",
+            "phase_label": "close",
+            "reason": "Target tools are frozen; the exact residual debt is not claimed.",
+            "partial_closeout": {
+                "unresolved_effect": "Twenty-four observed surfaces remain unproven.",
+                "risk_rationale": "The tool boundary prevents further lawful proof.",
+            },
+        }
+
+    result = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=144,
+        max_settlement_turns=16,
+    ).run(
+        _state(
+            turn_index=144,
+            obligations={},
+            input_points=units,
+            evidence_refs=["ev-r184-observed"],
+            evidence_index={
+                "ev-r184-observed": {
+                    "evidence_ref": "ev-r184-observed",
+                    "target": units[0]["endpoint"],
+                }
+            },
+            evidence_facts=[
+                {
+                    "kind": "http_response",
+                    "target": unit["endpoint"],
+                    "evidence_refs": ["ev-r184-observed"],
+                }
+                for unit in units
+            ],
+            budget={
+                "max_turns": 144,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 144,
+                "max_settlement_turns": 16,
+            },
+        )
+    )
+
+    assert model_calls == 2
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["settlement_finish_correction_count"] == 1
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
+    assert result.state.budget["completion_blocking_debt_count"] >= 24
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is False
+    assert result.state.budget["settlement_partial_closeout"]["unresolved_effect"]
+
+
+def test_r184_shaped_settlement_expiry_is_truthful_partial_not_budget_failure() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/r184-expiry/{index}",
+            "method": "GET",
+            "location": "query",
+            "name": f"field{index}",
+        }
+        for index in range(24)
+    ]
+    state = _state(
+        turn_index=160,
+        obligations={
+            "obligation:r184-ready": {
+                "id": "obligation:r184-ready",
+                "status": "ready_for_claim",
+                "claim_class": "xss",
+                "target": units[0]["endpoint"],
+                "evidence_refs": ["ev-r184-ready"],
+            }
+        },
+        input_points=units,
+        budget={
+            "max_turns": 144,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 144,
+            "max_settlement_turns": 16,
+        },
+    )
+
+    terminal = HostTargetLoopState.model_validate(
+        HostTargetLoopRunner(
+            model_turn=lambda _state: {},
+            execute_tools=lambda _calls, _state: (),
+            verify_claims=lambda _claims, _state: (),
+            max_turns=144,
+            max_settlement_turns=16,
+        )._budget_node(state)
+    )
+
+    assert terminal.terminal_status == "finished"
+    assert terminal.budget["completion_mode"] == "truthful_partial_finish"
+    assert terminal.budget["coverage_disposition"] == "partial_after_settlement_budget"
+    assert terminal.budget[
+        "settlement_unsubmitted_claim_ready_obligation_ids"
+    ] == [
+        "obligation:r184-ready"
+    ]
+    assert "exhausted_reason" not in terminal.budget
+
+
+def test_repeated_same_settlement_contract_shape_closes_truthful_partial() -> None:
+    model_calls = 0
+
+    def invalid_turn(_state: HostTargetLoopState) -> dict[str, Any]:
+        nonlocal model_calls
+        model_calls += 1
+        raise ValueError("settlement_decision_not_allowed:record_state")
+
+    result = HostTargetLoopRunner(
+        model_turn=invalid_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+        max_settlement_turns=8,
+    ).run(
+        _state(
+            turn_index=4,
+            obligations={},
+            input_points=[
+                {
+                    "endpoint": "http://target.test/r184-contract",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                }
+            ],
+            budget={
+                "max_turns": 4,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 4,
+                "max_settlement_turns": 8,
+            },
+        )
+    )
+
+    assert model_calls == 2
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["contract_repeated_shape_closed_count"] == 1
+    assert result.state.budget["contract_repeated_shape_closed_signature"] == (
+        "settlement_decision_not_allowed"
+    )
+    assert result.state.budget["settlement_partial_closeout_reason"] == (
+        "repeated_settlement_contract_failure_shape"
+    )
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
 
 
 def test_claim_ready_work_always_blocks_partial_finish() -> None:

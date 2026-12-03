@@ -17592,6 +17592,7 @@ def _initialize_prepared_host_graph(
     transition that activates runtime execution.
     """
 
+    started_here = False
     if record.status.value == "prepared" and not record.execution_requested:
         if not start_runtime:
             _materialize_host_target_runtime_task(
@@ -17602,7 +17603,17 @@ def _initialize_prepared_host_graph(
                 runtime=runtime,
             )
             return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
+        # Resume authorization is a durable precondition of start. Commit it
+        # before the HostRunRecord transitions to running so a failed checkpoint
+        # write cannot leave a running record without a claimable task (R184).
+        if bool(record.resume_checkpoint_id):
+            _reset_host_target_state_for_recovery(
+                engagement_id=record.engagement_id,
+                record=record,
+                active_store=runtime.active_store,
+            )
         record = runtime.active_host_scheduler.start_host_run(record.engagement_id, record.run_id, actor=actor_id)
+        started_here = record.status.value == "running"
     if record.status.value != "running":
         return record
     root_task = _host_target_root_runtime_task(
@@ -17622,43 +17633,97 @@ def _initialize_prepared_host_graph(
         )
         or (start_runtime and bool(record.resume_checkpoint_id))
     ):
-        _reset_host_target_state_for_recovery(
-            engagement_id=record.engagement_id,
-            record=record,
-            active_store=runtime.active_store,
-        )
-        _materialize_host_target_runtime_task(
-            engagement_id=record.engagement_id,
-            run_id=record.run_id,
-            actor_id=actor_id,
-            reason=reason,
-            runtime=runtime,
-        )
-        _complete_host_runtime_start_gate_after_direct_start(
-            record,
-            actor_id=actor_id,
-            reason=reason,
-            runtime=runtime,
-        )
-        _materialize_host_target_runtime_task(
-            engagement_id=record.engagement_id,
-            run_id=record.run_id,
-            actor_id=actor_id,
-            reason=f"{reason}; release persistent Host target task after start gate",
-            runtime=runtime,
-        )
-        # Materialization can project a terminal/blocked task gate from the old
-        # checkpoint.  Re-arm last so the final durable task state is ready,
-        # rather than immediately overwriting the explicit recovery re-arm.
-        _rearm_host_target_run_agent(
-            engagement_id=record.engagement_id,
-            record=record,
-            actor_id=actor_id,
-            reason=reason,
-            active_model_config_store=runtime.active_model_config_store,
-            active_store=runtime.active_store,
-        )
-        return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
+        try:
+            _materialize_host_target_runtime_task(
+                engagement_id=record.engagement_id,
+                run_id=record.run_id,
+                actor_id=actor_id,
+                reason=reason,
+                runtime=runtime,
+            )
+            _complete_host_runtime_start_gate_after_direct_start(
+                record,
+                actor_id=actor_id,
+                reason=reason,
+                runtime=runtime,
+            )
+            _materialize_host_target_runtime_task(
+                engagement_id=record.engagement_id,
+                run_id=record.run_id,
+                actor_id=actor_id,
+                reason=f"{reason}; release persistent Host target task after start gate",
+                runtime=runtime,
+            )
+            # Materialization can project a terminal/blocked task gate from the old
+            # checkpoint.  Re-arm last so the final durable task state is ready,
+            # rather than immediately overwriting the explicit recovery re-arm.
+            _rearm_host_target_run_agent(
+                engagement_id=record.engagement_id,
+                record=record,
+                actor_id=actor_id,
+                reason=reason,
+                active_model_config_store=runtime.active_model_config_store,
+                active_store=runtime.active_store,
+            )
+            return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
+        except Exception as exc:  # noqa: BLE001 - startup compensation is mandatory
+            if not started_here or record.started_at is None:
+                raise
+            try:
+                snapshot = current_engagement_agent_runtime(
+                    record.engagement_id,
+                    active_model_config_store=runtime.active_model_config_store,
+                    active_store=runtime.active_store,
+                    lightweight=True,
+                )
+                active_tasks = [
+                    task
+                    for task in snapshot.tasks
+                    if task.host_run_id == record.run_id
+                    and (
+                        task.status in {"running", "leased"}
+                        or (
+                            task.lease is not None
+                            and task.lease.status == "active"
+                        )
+                    )
+                ]
+                if active_tasks:
+                    _cancel_host_runtime_tasks(
+                        record,
+                        actor_id=actor_id,
+                        reason="Host runtime initialization failed; rolling back start",
+                        blocker="host_runtime_initialization_failed",
+                        active_model_config_store=runtime.active_model_config_store,
+                        active_store=runtime.active_store,
+                    )
+                runtime.active_host_scheduler.rollback_host_run_start(
+                    record.engagement_id,
+                    record.run_id,
+                    expected_started_at=record.started_at,
+                    actor=actor_id,
+                    reason=f"{type(exc).__name__}: {exc}",
+                )
+            except Exception as compensation_exc:  # noqa: BLE001
+                try:
+                    runtime.active_host_scheduler.cancel_host_run(
+                        record.engagement_id,
+                        record.run_id,
+                        actor=actor_id,
+                        reason=(
+                            "Host runtime initialization and start rollback failed: "
+                            f"{type(compensation_exc).__name__}: {compensation_exc}"
+                        ),
+                        terminate_process=True,
+                    )
+                except Exception:  # noqa: BLE001 - preserve the original startup error
+                    pass
+                raise ContractViolation(
+                    "host_runtime_initialization_failed_and_start_rollback_failed:"
+                    f"{type(exc).__name__}:{exc};"
+                    f"rollback={type(compensation_exc).__name__}:{compensation_exc}"
+                ) from exc
+            raise
     raise ContractViolation(
         "legacy_host_stage_graph_retired: a Host run without the persistent "
         "host_target_loop entrypoint cannot be initialized"

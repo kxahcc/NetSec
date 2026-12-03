@@ -421,6 +421,28 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                         "maxItems": 16,
                         "items": _DEFERRED_COVERAGE_ITEM_SCHEMA,
                     },
+                    "partial_closeout": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "unresolved_effect": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1200,
+                            },
+                            "risk_rationale": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1200,
+                            },
+                            "evidence_refs": {
+                                "type": "array",
+                                "maxItems": 16,
+                                "items": {"type": "string", "minLength": 1},
+                            },
+                        },
+                        "required": ["unresolved_effect", "risk_rationale"],
+                    },
                 },
                 "required": ["reason", "phase_label"]
             }
