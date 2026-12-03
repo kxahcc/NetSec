@@ -117,6 +117,20 @@ def validate_host_target_state_transition(
         )
         new_budget = new.get("budget") if isinstance(new.get("budget"), Mapping) else {}
         old_budget = old.get("budget") if isinstance(old.get("budget"), Mapping) else {}
+        resume_override = (
+            new_budget.get("operator_resume_budget_override")
+            if isinstance(new_budget.get("operator_resume_budget_override"), Mapping)
+            else {}
+        )
+        override_previous_turns = int(
+            resume_override.get("previous_max_turns") or 0
+        )
+        new_max_turns = int(new_budget.get("max_turns") or 0)
+        max_turns_increased = new_max_turns > int(old_budget.get("max_turns") or 0)
+        if override_previous_turns > 0:
+            max_turns_increased = max_turns_increased or (
+                new_max_turns > override_previous_turns
+            )
         authorized_budget_resume = (
             old_terminal == "budget_exhausted"
             and not new_terminal
@@ -125,8 +139,7 @@ def validate_host_target_state_transition(
             == "operator_resume_budget_increase"
             and str(new_budget.get("terminal_reopen_from") or "")
             == "budget_exhausted"
-            and int(new_budget.get("max_turns") or 0)
-            > int(old_budget.get("max_turns") or 0)
+            and max_turns_increased
         )
         worker_reconciliation = _is_worker_terminal_reconciliation(
             old,

@@ -9525,6 +9525,15 @@ def _reset_host_target_state_for_recovery(
     # graph/task after an interruption, but it must never reopen target tools or
     # grant another proof window.  Before that boundary, a bounded continuation
     # window is useful for interrupted target work.
+    resume_override = budget.get("operator_resume_budget_override")
+    resume_override = (
+        dict(resume_override) if isinstance(resume_override, Mapping) else {}
+    )
+    operator_budget_resume = bool(
+        int(resume_override.get("max_turns") or 0)
+        > int(resume_override.get("previous_max_turns") or 0)
+        > 0
+    )
     if not bool(budget.get("proof_budget_handoff_done")):
         turn_window = 32
         tool_window = 256
@@ -9536,6 +9545,12 @@ def _reset_host_target_state_for_recovery(
             int(budget.get("max_tool_calls") or tool_window),
             int(budget.get("tool_calls_used") or 0) + tool_window,
         )
+    elif operator_budget_resume:
+        budget["terminal_reopen_authorization"] = (
+            "operator_resume_budget_increase"
+        )
+        budget["terminal_reopen_from"] = "budget_exhausted"
+        budget["settlement_phase_before"] = "validate"
     budget["resume_count"] = int(budget.get("resume_count") or 0) + 1
     budget["last_resumed_at"] = datetime.now(timezone.utc).isoformat()
     resumed = state.model_copy(
