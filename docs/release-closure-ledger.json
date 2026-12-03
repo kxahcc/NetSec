@@ -1391,6 +1391,45 @@
       "notes": "This deterministic redesign closes false failure and recovery defects but does not rewrite historical R184 capability. A later authorized live run must satisfy the unchanged capability floor."
     },
     {
+      "id": "r185-mutation-recovery-provenance",
+      "title": "Durable mutation debt must retain the exact requests required for cleanup",
+      "category": "evidence",
+      "invariant": "A mutation projected as unresolved debt must carry redacted request arguments, phase requests, artifact references and result summary sufficient to reconstruct compensation without replaying volatile model prose.",
+      "root_mechanism": "R185 created a command-output/readback mutation whose cleanup path disappeared from the mutation projection; later repair had to recover it from the decision journal and external artifact. A second durable-state mutation exposed the same gap.",
+      "evidence_runs": ["r185"],
+      "fix_commit": "f2f49a7ed",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_durable_mutation_preserves_redacted_workflow_recovery_requests"
+      ],
+      "replay_evidence": [
+        "docs/r185-after-action.md",
+        "docs/r185-host-contract-replay.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Mutation rows now preserve recursive redacted request arguments, workflow requests, artifact and evidence references, envelope identity and a bounded result summary. Cookies and credential-shaped keys remain redacted."
+    },
+    {
+      "id": "r185-capability-regression",
+      "title": "R185 terminates successfully but remains below the 20-finding capability floor",
+      "category": "capability",
+      "invariant": "Normal terminal lifecycle is not a substitute for capability; the release candidate must preserve R124/R145 discovery and proof coverage.",
+      "root_mechanism": "R185 reached 13 findings in 112 turns. Missing oracle capabilities include setup exposure, stored XSS, CSRF, module-level weak-ID, CSP and user-directory listing. Contract repairs, decision loop breakers and mutation cleanup consumed proof turns.",
+      "evidence_runs": ["r185", "r124", "r145", "r181"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [
+        "docs/r185-dvwa-oracle.json",
+        "docs/r185-acceptance-scorecard.json",
+        "docs/r185-host-contract-replay.json"
+      ],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "host-agent",
+      "notes": "R185 is a successful terminal/report baseline but not a capability acceptance baseline. It cannot replace R124's 20 findings or the historical recall floor."
+    },
+    {
       "id": "r179-target-truncated-capability",
       "title": "R179 capability regression must be re-tested after target-transport recovery",
       "category": "capability",
