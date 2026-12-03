@@ -261,7 +261,7 @@ def _candidate(*, count: int = 20, core_hit: bool = True) -> dict:
     }
 
 
-def test_current_ledger_closes_r169_deterministic_blockers_and_keeps_empirical_work() -> None:
+def test_current_ledger_reports_r184_open_release_blockers() -> None:
     ledger = _load("docs/release-closure-ledger.json")
     baseline = _load("docs/release-capability-baseline.json")
     candidate = _load("docs/r164-dvwa-oracle.json")
@@ -278,12 +278,13 @@ def test_current_ledger_closes_r169_deterministic_blockers_and_keeps_empirical_w
     )
 
     assert ledger_audit["passed"] is True
-    assert ledger_audit["blocking_count"] == 0
-    assert ledger_audit["status_counts"].get("open_implementation", 0) == 0
+    assert ledger_audit["blocking_count"] == 3
+    assert ledger_audit["status_counts"].get("open_design", 0) == 1
+    assert ledger_audit["status_counts"].get("open_implementation", 0) == 2
     assert ledger_audit["status_counts"]["empirical_pending"] >= 7
     assert capability["passed"] is False
-    assert report["passed"] is True
-    assert report["contracts_ready"] is True
+    assert report["passed"] is False
+    assert report["contracts_ready"] is False
     assert report["live_run_authorized"] is False
 
 

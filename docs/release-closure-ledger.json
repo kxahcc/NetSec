@@ -1416,6 +1416,85 @@
       "status": "empirical_pending",
       "owner": "acceptance-platform",
       "notes": "Historical R179 remains 8 findings / core 5/6 / extended 1/8. Future capability recovery cannot be claimed until the transport guard is closed and a new authorized clean run completes naturally."
+    },
+    {
+      "id": "r184-budget-resume-proven",
+      "title": "A terminal Host settlement can resume from the same checkpoint after an explicit budget increase",
+      "category": "recovery",
+      "invariant": "An operator-authorized budget increase may reopen the same terminal Host checkpoint without rerunning Stage 1 or discarding evidence, but no ordinary resume may revive a terminal run.",
+      "root_mechanism": "R184 initially stopped at turn 124 with settlement_coverage_incomplete. The persisted budget_exhausted state rejected the recovery checkpoint even though the operator raised the turn budget, so the HostRunRecord could become running without a claimable target task.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "02f93795b",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_operator_resume_budget_override_reopens_a_terminal_settlement_run",
+        "tests/unit/test_r29_regressions.py::test_host_resume_after_operator_budget_raise_marks_terminal_reopen",
+        "tests/unit/test_control_plane_store.py::test_store_persists_one_host_target_state_outside_the_event_payload"
+      ],
+      "replay_evidence": ["docs/r184-final-state.json.gz", "docs/r184-host-contract-trace.json.gz"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "The same R184 run resumed from turn 124 to turn 160 without rerunning Stage 1. The lower-level start lifecycle still needs rollback when post-launch state persistence fails."
+    },
+    {
+      "id": "r184-settlement-does-not-converge",
+      "title": "Settlement still exhausts after the recovery window with 24 blocking debts",
+      "category": "settlement",
+      "invariant": "A settlement extension must produce a truthful final finish or stop with a precise reason; repeated record_state turns may not consume the extension while unresolved debt remains enough to prevent completion.",
+      "root_mechanism": "R184 resumed at turn 124 and ran to turn 160 with 32 cumulative settlement model calls. Findings improved from 14 to 16 and debt fell from 30 to 24, but no truthful final finish was produced and 24 blocking debts remained.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r184-final-state.json.gz", "docs/r184-host-contract-replay.json"],
+      "capability_impact": "blocking",
+      "status": "open_design",
+      "owner": "agent-runtime",
+      "notes": "Final debt: 10 surface_review, 7 mechanism, 4 evidence_triage, 2 endpoint_visit and 1 proof. Do not authorize another live run to debug settlement."
+    },
+    {
+      "id": "r184-contract-recovery-volume",
+      "title": "Contract recovery and repeated model decisions still consume the run",
+      "category": "contract",
+      "invariant": "A mature Host loop must not accumulate 37 contract failures or three decision-loop breakers in one acceptance run.",
+      "root_mechanism": "R184 produced 37 contract failures, 14 model-contract failure records, 3 decision-loop breakers, 5 invalid-argument calls and one duplicate successful browser action.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r184-host-contract-replay.json", "docs/r184-behavior-trace.json.gz"],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "agent-runtime",
+      "notes": "Replay must reproduce each failure shape and prove the second occurrence selects a different legal strategy or closes explicitly."
+    },
+    {
+      "id": "r184-evidence-artifact-resolution",
+      "title": "Accepted evidence projection still contains unreadable artifact references",
+      "category": "evidence",
+      "invariant": "Every accepted finding must cite an artifact that the evidence reader can resolve; accepted evidence must not score below 95% artifact parseability.",
+      "root_mechanism": "R184 retained 100% oracle evidence binding by identity but artifact parseability was 0.939, so at least one accepted evidence reference could not be resolved.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r184-acceptance-scorecard.json", "docs/r184-final-state.json.gz"],
+      "capability_impact": "blocking",
+      "status": "open_implementation",
+      "owner": "acceptance-platform",
+      "notes": "Trace the exact unresolved references before any further capability measurement."
+    },
+    {
+      "id": "r184-capability-floor-regression",
+      "title": "R184 reaches 16 findings but remains below the R124 capability floor",
+      "category": "capability",
+      "invariant": "A release candidate must preserve the R124/R145 capability floor, including file upload, weak session, CSP and authenticated phpinfo where required.",
+      "root_mechanism": "R184 reached 16 unique findings, core recall 5/6 and extended recall 5/8. It recovered brute force and user-directory listing during checkpoint continuation but still missed file upload, weak-ID, CSP bypass and authenticated phpinfo.",
+      "evidence_runs": ["r184", "r124", "r145"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r184-dvwa-oracle.json", "docs/r184-acceptance-scorecard.json"],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "host-agent",
+      "notes": "The 16 findings are evidence-bound, but the release capability floor fails. This cannot be waived by replay."
     }
   ]
 }
