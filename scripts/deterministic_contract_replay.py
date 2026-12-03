@@ -59,11 +59,15 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     _compact_durable_tool_result,
     _execution_observation_control,
+    _append_strategy_reflexion_checkpoint,
     _append_mandatory_proof_checkpoint,
     _claim_finalization_deadline_blocks_tools,
     _grant_claim_finalization_tail,
     _mandatory_proof_deadline_blocks_turn,
     _proof_tail_turn_allowance,
+    _paired_http_differential_facts,
+    _result_contains_observed_content,
+    _merge_observed_surface,
     _record_claim_revision_requirement,
     _record_evidence_opportunities,
     _record_typed_evidence_facts,
@@ -850,6 +854,129 @@ def replay() -> dict[str, Any]:
         _scenario(
             "critical_mandatory_proof_deadline",
             critical_mandatory_proof_deadline,
+        )
+    )
+
+    def followed_auth_redirect_does_not_consume_the_surface() -> None:
+        result = {
+            "status": "success",
+            "summary": (
+                "HTTP/1.1 302 Found\nLocation: login.php\n\n"
+                "HTTP/1.1 200 OK\n\nlogin form"
+            ),
+            "payload": {"auth_redirect_observed": True},
+        }
+        assert _result_contains_observed_content(result) is False
+        assert _result_contains_observed_content(
+            {"status": "success", "summary": "HTTP/1.1 200 OK\n\nprotected"}
+        )
+
+    scenarios.append(
+        _scenario(
+            "followed_auth_redirect_preserves_retry",
+            followed_auth_redirect_does_not_consume_the_surface,
+        )
+    )
+
+    def baseline_perturbation_remains_incomplete() -> None:
+        def result(url: str, status: int, ref: str) -> dict[str, Any]:
+            return {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "turn_index": 1,
+                "request_arguments": {"method": "GET", "url": url},
+                "summary": f"HTTP/1.1 {status} Response\nContent-Length: 10\n\nbody-{status}",
+                "evidence_refs": [ref],
+            }
+
+        facts = _paired_http_differential_facts(
+            (
+                result("http://target.test/probe", 200, "ev-baseline"),
+                result("http://target.test/probe?id=1%27", 404, "ev-perturbed"),
+            )
+        )
+        assert [fact["kind"] for fact in facts] == ["http_perturbation_delta"]
+        assert facts[0]["durable"] is True
+
+    scenarios.append(
+        _scenario(
+            "baseline_perturbation_remains_incomplete",
+            baseline_perturbation_remains_incomplete,
+        )
+    )
+
+    def dynamic_operation_surface_reaches_host() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-r181-dynamic-surface",
+            host_run_id="run-r181-dynamic-surface",
+            target="http://target.test/",
+        )
+        _merge_observed_surface(
+            state,
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "request_arguments": {"url": "http://target.test/session-lab"},
+                "evidence_refs": ["ev-session-lab"],
+                "summary": "HTTP/1.1 200 OK\n\n<form method='post'>",
+                "payload": {
+                    "forms": [
+                        {
+                            "action": "",
+                            "method": "POST",
+                            "fields": [
+                                {"name": "Generate", "type": "operation"}
+                            ],
+                        }
+                    ]
+                },
+            },
+        )
+        assert any(
+            row.get("name") == "Generate"
+            and row.get("source_kind") == "observed_html_form"
+            for row in state.input_points
+        )
+
+    scenarios.append(
+        _scenario(
+            "dynamic_operation_surface_reaches_host",
+            dynamic_operation_surface_reaches_host,
+        )
+    )
+
+    def repeated_failure_changes_strategy() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-r181-strategy-reflexion",
+            host_run_id="run-r181-strategy-reflexion",
+            target="http://target.test/",
+            turn_index=20,
+        )
+        failure = {
+            "tool_id": "http_state_change_workflow",
+            "status": "failed",
+            "request_arguments": {
+                "change": {"url": "http://target.test/csp", "method": "POST"}
+            },
+            "payload": {"stage": "post_change_readback"},
+            "summary": "write accepted but resource remained absent",
+        }
+        _append_strategy_reflexion_checkpoint(state, (failure,))
+        _append_strategy_reflexion_checkpoint(state, (failure,))
+        messages = [
+            json.loads(row["content"])
+            for row in state.transcript
+            if row.get("role") == "user"
+        ]
+        assert sum(
+            row.get("kind") == "action_strategy_reconsideration_required"
+            for row in messages
+        ) == 1
+
+    scenarios.append(
+        _scenario(
+            "repeated_failure_changes_strategy",
+            repeated_failure_changes_strategy,
         )
     )
 
