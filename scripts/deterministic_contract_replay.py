@@ -66,7 +66,6 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _proof_tail_turn_allowance,
     _record_claim_revision_requirement,
     _record_evidence_opportunities,
-    _record_mandatory_proof_deadline_rejection,
     _record_typed_evidence_facts,
     claim_ready_ids,
     open_evidence_opportunities,
@@ -798,9 +797,11 @@ def replay() -> dict[str, Any]:
             ],
         )
         state.loop_condition = "execute_tools"
-        assert _mandatory_proof_deadline_blocks_turn(state) is True
-        _record_mandatory_proof_deadline_rejection(state)
-        assert state.budget["mandatory_proof_deadline_rejection_count"] == 1
+        # Deadline priority is advisory. The model owns target exploration and
+        # may still obtain a target-bound observation that closes real debt.
+        assert _mandatory_proof_deadline_blocks_turn(state) is False
+        assert state.pending_tool_calls[0]["call_id"] == "call-unrelated"
+        assert "mandatory_proof_deadline_rejection_count" not in state.budget
         state.pending_tool_calls = [
             {
                 "call_id": "call-unknown",

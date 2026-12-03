@@ -79,6 +79,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_typed_evidence_facts,
     _record_tool_repair_facts,
     _append_action_reflexion_checkpoint,
+    _append_strategy_reflexion_checkpoint,
+    _result_contains_observed_content,
     _compact_durable_tool_result,
     _execution_observation_control,
     _state_change_is_relevant_to_read,
@@ -16910,7 +16912,7 @@ def test_cleared_proof_and_coverage_deadlines_can_emit_again_if_debt_returns() -
     assert "closure_priority_required_surfaces" not in state.budget
 
 
-def test_critical_proof_deadline_blocks_unrelated_target_action_only() -> None:
+def test_critical_proof_deadline_keeps_model_target_choice_advisory() -> None:
     required = "http://target.test/account/password"
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -16937,15 +16939,11 @@ def test_critical_proof_deadline_blocks_unrelated_target_action_only() -> None:
     )
     state.loop_condition = "execute_tools"
 
-    assert runner._route_from_agent_turn(state) == AGENT_TURN
-    runner._agent_turn_node(state)
-    assert state.pending_tool_calls == []
-    assert state.budget["mandatory_proof_deadline_rejection_count"] == 1
-    assert any(
-        json.loads(row["content"]).get("kind") == "mandatory_proof_deadline_rejected"
-        for row in state.transcript
-        if row.get("role") == "user"
-    )
+    assert runner._route_from_agent_turn(state) == TOOL_ACTIONS
+    assert _mandatory_proof_deadline_blocks_turn(state) is False
+    assert [call["call_id"] for call in state.pending_tool_calls] == [
+        "call-unrelated"
+    ]
 
     state.loop_condition = "execute_tools"
     state.pending_tool_calls = [
@@ -18608,3 +18606,174 @@ def test_r177_frozen_trace_terminalizes_seventeen_exact_deferrals() -> None:
         )
         == 17
     )
+
+
+def test_baseline_vs_single_perturbation_is_preserved_as_incomplete_delta() -> None:
+    def result(url: str, status: int, length: int, ref: str, turn: int) -> dict:
+        return {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "turn_index": turn,
+            "request_arguments": {"method": "GET", "url": url},
+            "summary": (
+                f"HTTP/1.1 {status} Response\nContent-Length: {length}\n\n"
+                f"response-{status}-{length}"
+            ),
+            "evidence_refs": [ref],
+        }
+
+    facts = _paired_http_differential_facts(
+        (
+            result("http://target.test/probe", 200, 100, "ev-baseline", 7),
+            result("http://target.test/probe?id=1%27", 404, 180, "ev-perturbed", 8),
+        )
+    )
+
+    assert [row["kind"] for row in facts] == ["http_perturbation_delta"]
+    assert facts[0]["evidence_refs"] == ["ev-baseline", "ev-perturbed"]
+    assert facts[0]["parameter_sets"][0]["role"] == "path_baseline"
+    assert facts[0]["parameter_sets"][1]["parameters"] == ["id"]
+    assert facts[0]["durable"] is True
+
+
+def test_followed_auth_redirect_is_not_recorded_as_protected_content() -> None:
+    result = {
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 302 Found\nLocation: login.php\nContent-Length: 0\n\n"
+            "HTTP/1.1 200 OK\nContent-Type: text/html\n\nlogin form"
+        ),
+        "payload": {
+            "response_chain": [
+                {"status": 302, "location": "login.php", "redirects_to_auth": True},
+                {"status": 200, "location": "", "redirects_to_auth": False},
+            ],
+            "auth_redirect_observed": True,
+        },
+    }
+
+    assert _result_contains_observed_content(result) is False
+    assert _result_contains_observed_content(
+        {
+            "status": "success",
+            "summary": "HTTP/1.1 200 OK\n\nprotected content",
+        }
+    )
+
+
+def test_completed_html_form_contributes_dynamic_input_surface() -> None:
+    state = _state(
+        obligations={},
+        target="http://target.test/",
+        input_points=[],
+    )
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "turn_index": 12,
+        "request_arguments": {
+            "url": "http://target.test/session-lab/",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-session-page"],
+        "summary": "HTTP/1.1 200 OK\n\n<form method='post'>",
+        "payload": {
+            "forms": [
+                {
+                    "action": "",
+                    "method": "POST",
+                    "fields": [
+                        {"name": "Generate", "type": "submit", "value": "Generate"}
+                    ],
+                }
+            ]
+        },
+    }
+
+    _merge_observed_surface(state, result)
+
+    assert any(
+        row["endpoint"] == "http://target.test/session-lab"
+        and row["method"] == "POST"
+        and row["name"] == "Generate"
+        and row.get("source_kind") == "observed_html_form"
+        for row in state.input_points
+    )
+
+
+def test_repeated_target_failure_escalates_to_strategy_reconsideration() -> None:
+    state = _state(obligations={}, turn_index=20)
+    failure = {
+        "tool_id": "http_state_change_workflow",
+        "status": "failed",
+        "turn_index": 20,
+        "request_arguments": {
+            "change": {"url": "http://target.test/csp", "method": "POST"}
+        },
+        "payload": {
+            "stage": "post_change_readback",
+            "repair_facts": {
+                "failure_stage": "post_change_readback",
+                "error_type": "resource_not_served",
+            }
+        },
+        "summary": "write accepted but expected resource returned 404",
+    }
+
+    _append_strategy_reflexion_checkpoint(state, (failure,))
+    assert not any(
+        json.loads(row["content"]).get("kind")
+        == "action_strategy_reconsideration_required"
+        for row in state.transcript
+        if row.get("role") == "user"
+    )
+
+    _append_strategy_reflexion_checkpoint(state, (dict(failure, turn_index=21),))
+    messages = [
+        json.loads(row["content"])
+        for row in state.transcript
+        if row.get("role") == "user"
+    ]
+    assert sum(
+        row.get("kind") == "action_strategy_reconsideration_required"
+        for row in messages
+    ) == 1
+    assert messages[-1]["failures"][0]["failure_stage"] == "post_change_readback"
+
+    _append_strategy_reflexion_checkpoint(state, (dict(failure, turn_index=22),))
+    assert sum(
+        json.loads(row["content"]).get("kind")
+        == "action_strategy_reconsideration_required"
+        for row in state.transcript
+        if row.get("role") == "user"
+    ) == 1
+
+
+def test_numeric_session_identifier_sequence_becomes_weak_session_evidence() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "http_intruder",
+        "status": "success",
+        "turn_index": 9,
+        "request_arguments": {
+            "url": "http://target.test/session-lab/",
+            "method": "POST",
+        },
+        "evidence_refs": ["ev-session-sequence"],
+        "payload": {
+            "session_identifier_sequence": {
+                "session_id": ["101", "102", "103", "104", "105"]
+            }
+        },
+        "summary": "five generation requests completed",
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    fact = next(
+        row
+        for row in state.evidence_facts
+        if row["kind"] == "session_sequence_delta"
+    )
+
+    assert fact["target"] == "http://target.test"
+    assert fact["evidence_refs"] == ["ev-session-sequence"]

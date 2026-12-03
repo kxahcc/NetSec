@@ -446,7 +446,7 @@
       "evidence_runs": ["r170"],
       "fix_commit": "a5aa89b81",
       "fail_first_tests": [
-        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only"
+      "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_keeps_model_target_choice_advisory"
       ],
       "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
       "capability_impact": "blocking",
@@ -566,7 +566,7 @@
       "evidence_runs": ["r170"],
       "fix_commit": "a5aa89b81",
       "fail_first_tests": [
-        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only"
+      "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_keeps_model_target_choice_advisory"
       ],
       "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
       "capability_impact": "blocking",

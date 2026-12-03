@@ -86,6 +86,35 @@ def test_failed_tool_output_cannot_expand_attack_surface() -> None:
     assert found == {"discovered_endpoints": [], "discovered_input_points": []}
 
 
+def test_action_only_form_remains_a_reviewable_operation_surface() -> None:
+    html = (
+        b"<html><body><form method='post'>"
+        b"<input type='hidden' name='user_token' value='n'>"
+        b"<button type='submit' name='Generate'>Generate</button>"
+        b"</form></body></html>"
+    )
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {"url": "http://target.test/session-lab"},
+            "evidence_refs": ["ev-session-lab"],
+            "artifact_refs": {"workflow_stdout": "artifacts/session-lab.txt"},
+        },
+        target="http://target.test/",
+        read_bytes=lambda _uri: html,
+    )
+
+    operation = next(
+        row
+        for row in found["discovered_input_points"]
+        if row["name"] == "Generate"
+    )
+    assert operation["endpoint"] == "http://target.test/session-lab"
+    assert operation["method"] == "POST"
+    assert operation["declared_type"] == "operation"
+
+
 def test_browser_dom_snapshot_inventories_javascript_created_forms() -> None:
     found = discover_surface_observations(
         {

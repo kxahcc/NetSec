@@ -126,10 +126,12 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
         "sql_error_signal",
         "sql_injection_signal",
         "http_differential",
+        "http_perturbation_delta",
         "dom_source_sink",
         "insecure_session_cookie",
         "session_cookie_script_access",
         "session_replay_success",
+        "session_sequence_delta",
         "session_fixation_signal",
     }
 )
@@ -1216,6 +1218,7 @@ class HostTargetLoopRunner:
         )
         update.transcript.extend(_tool_transcript_messages(transcript_results))
         _append_action_reflexion_checkpoint(update, results)
+        _append_strategy_reflexion_checkpoint(update, results)
         _record_artifact_read_efficiency(
             update,
             results,
@@ -3755,6 +3758,127 @@ def _append_action_reflexion_checkpoint(
                 ensure_ascii=False,
                 sort_keys=True,
             ),
+        }
+    )
+
+
+def _append_strategy_reflexion_checkpoint(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+) -> None:
+    """Escalate repeated action failures from argument repair to strategy change.
+
+    Argument-level reflexion was not enough when an otherwise valid workflow
+    kept relying on the same disproved delivery assumption (for example, a
+    write succeeded but the expected readback resource never became available).
+    After two failed attempts against the same tool/target shape, surface the
+    failed phase and require a different observed evidence path instead of
+    another marker-only retry.
+    """
+
+    raw_ledger = state.budget.get("action_strategy_failures")
+    ledger = {
+        str(key): dict(value)
+        for key, value in (
+            raw_ledger.items() if isinstance(raw_ledger, Mapping) else ()
+        )
+        if isinstance(value, Mapping)
+    }
+    newly_escalated: list[dict[str, Any]] = []
+    for result in results:
+        tool_id = str(result.get("tool_id") or "").strip()
+        arguments = _tool_request_arguments(result, _result_payload_mapping(result))
+        target = _canonical_endpoint(
+            arguments.get("url")
+            or arguments.get("target")
+            or (
+                (arguments.get("change") or {}).get("url")
+                if isinstance(arguments.get("change"), Mapping)
+                else ""
+            )
+        )
+        if not tool_id or not target:
+            continue
+        key = f"{tool_id}|{target}"
+        status = str(result.get("status") or "").strip().lower()
+        if status in {"success", "completed", "ok"}:
+            ledger.pop(key, None)
+            emitted = state.budget.get("strategy_reflexion_emitted")
+            if isinstance(emitted, Mapping) and key in emitted:
+                remaining = dict(emitted)
+                remaining.pop(key, None)
+                state.budget["strategy_reflexion_emitted"] = remaining
+            continue
+        if status not in {
+            "failed",
+            "error",
+            "timeout",
+            "invalid_arguments",
+            "blocked",
+        }:
+            continue
+        payload = _result_payload_mapping(result)
+        repair = (
+            dict(payload.get("repair_facts"))
+            if isinstance(payload.get("repair_facts"), Mapping)
+            else {}
+        )
+        prior = ledger.get(key, {})
+        attempts = _non_negative_int(prior.get("attempt_count")) + 1
+        row = {
+            "tool_id": tool_id,
+            "target": target,
+            "attempt_count": attempts,
+            "failure_stage": str(
+                repair.get("failure_stage")
+                or payload.get("stage")
+                or prior.get("failure_stage")
+                or ""
+            )[:120],
+            "error_type": str(
+                repair.get("error_type")
+                or payload.get("error_type")
+                or prior.get("error_type")
+                or status
+            )[:120],
+            "summary": tool_result_summary(result, limit=500),
+            "turn_index": state.turn_index,
+        }
+        ledger[key] = row
+        emitted = state.budget.get("strategy_reflexion_emitted")
+        emitted = dict(emitted) if isinstance(emitted, Mapping) else {}
+        if attempts >= 2 and key not in emitted:
+            emitted[key] = attempts
+            state.budget["strategy_reflexion_emitted"] = emitted
+            newly_escalated.append(row)
+    state.budget["action_strategy_failures"] = ledger
+    if not newly_escalated:
+        return
+    state.transcript.append(
+        _guidance_transcript_message(
+            {
+                "kind": "action_strategy_reconsideration_required",
+                "failures": newly_escalated[:4],
+                "instruction": (
+                    "The same tool/target strategy has failed at least twice. "
+                    "Do not retry it with only a changed marker or payload value. "
+                    "Use one of the already observed alternatives: inspect the new "
+                    "response/state, exercise a different observed input, sink or "
+                    "session, narrow the claim to evidence actually obtained, or "
+                    "record a blocked/deferred disposition with the exact missing "
+                    "precondition. A successful observation of the same target with "
+                    "a different strategy clears this escalation."
+                ),
+            }
+        )
+    )
+    state.memory.append(
+        {
+            "kind": "action_strategy_reconsideration_required",
+            "keys": sorted(
+                f"{row['tool_id']}|{row['target']}" for row in newly_escalated
+            )[:8],
+            "turn_index": state.turn_index,
         }
     )
 
@@ -6989,6 +7113,43 @@ def _record_typed_evidence_facts(
                     f"{parsed_target.scheme.casefold()}://"
                     f"{parsed_target.netloc.casefold()}"
                 )
+        session_sequence = payload.get("session_identifier_sequence")
+        if session_sequence is None:
+            session_sequence = payload.get("set_cookie_sequence")
+        sequence_values: list[str] = []
+        if isinstance(session_sequence, Mapping):
+            for raw_values in session_sequence.values():
+                if isinstance(raw_values, (list, tuple)):
+                    sequence_values = [str(value).strip() for value in raw_values]
+                    break
+        elif isinstance(session_sequence, (list, tuple)):
+            sequence_values = [str(value).strip() for value in session_sequence]
+        numeric_values = [
+            int(value)
+            for value in sequence_values
+            if re.fullmatch(r"\d+", value)
+        ]
+        if (
+            len(numeric_values) >= 5
+            and len(numeric_values) == len(sequence_values)
+            and all(
+                right == left + 1
+                for left, right in zip(numeric_values, numeric_values[1:])
+            )
+        ):
+            kinds.append(
+                (
+                    "session_sequence_delta",
+                    "Repeated session-identifier generation produced a strictly "
+                    "increasing target-issued sequence.",
+                )
+            )
+            parsed_target = urlparse(target)
+            if parsed_target.scheme and parsed_target.netloc:
+                fact_targets["session_sequence_delta"] = (
+                    f"{parsed_target.scheme.casefold()}://"
+                    f"{parsed_target.netloc.casefold()}"
+                )
         for kind, text in kinds:
             fact_target = fact_targets.get(kind, target)
             if kind in {
@@ -6999,6 +7160,7 @@ def _record_typed_evidence_facts(
                 "sql_injection_signal",
                 "sql_error_signal",
                 "http_differential",
+                "session_sequence_delta",
             }:
                 # Mechanism facts bind to an endpoint, not to a replay URL that
                 # can embed passwords, session values or long payloads. The exact
@@ -7133,7 +7295,7 @@ def _paired_http_differential_facts(
         )
         target = _canonical_endpoint(arguments.get("url") or arguments.get("target"))
         parameter_names = _http_parameter_names(arguments)
-        if not target or not parameter_names:
+        if not target:
             continue
         method = str(arguments.get("method") or "GET").strip().upper()
         evidence_refs = _string_values(
@@ -7151,7 +7313,8 @@ def _paired_http_differential_facts(
     facts: list[dict[str, Any]] = []
     for (target, method, parameter_names), rows in groups.items():
         if (
-            len(rows) < 2
+            not parameter_names
+            or len(rows) < 2
             or len({row[1] for row in rows}) < 2
             or not any(row[2] in current_refs for row in rows)
         ):
@@ -7201,6 +7364,79 @@ def _paired_http_differential_facts(
                     _non_negative_int(row[0].get("turn_index")) for row in rows
                 ),
                 "resource_kind": "http_request_pair",
+                "resource_id": target,
+            }
+        )
+    # A single parameterised request can differ from the same path's observed
+    # baseline even though it is not yet a valid control/payload pair. Keep that
+    # as an explicitly incomplete observation so "the altered value returned
+    # 404" drives the next experiment instead of ending the mechanism.
+    # This fact is deliberately not claim-ready: only a same-parameter control
+    # and perturbation may satisfy the SQLi proof contract.
+    by_target: dict[
+        tuple[str, str],
+        list[tuple[tuple[str, ...], Mapping[str, Any], tuple[int, int, str], str]],
+    ] = {}
+    for (target, method, parameter_names), rows in groups.items():
+        for result, signature, evidence_ref in rows:
+            by_target.setdefault((target, method), []).append(
+                (parameter_names, result, signature, evidence_ref)
+            )
+    for (target, method), rows in by_target.items():
+        baselines = [row for row in rows if not row[0]]
+        perturbations = [row for row in rows if row[0]]
+        if not baselines or not perturbations:
+            continue
+        base = baselines[-1]
+        perturbed = perturbations[-1]
+        if base[2] == perturbed[2] or not {
+            base[3],
+            perturbed[3],
+        }.intersection(current_refs):
+            continue
+        evidence_refs = list(dict.fromkeys((base[3], perturbed[3])))
+        fact_id = hashlib.sha256(
+            "|".join(
+                (
+                    "http_perturbation_delta",
+                    target,
+                    method,
+                    ",".join(perturbed[0]),
+                    *evidence_refs,
+                )
+            ).encode("utf-8")
+        ).hexdigest()[:20]
+        facts.append(
+            {
+                "fact_id": fact_id,
+                "kind": "http_perturbation_delta",
+                "durable": True,
+                "target": target,
+                "method": method,
+                "summary": (
+                    "A same-path baseline and one altered parameter set produced "
+                    "different target-bound HTTP response signatures. This is an "
+                    "incomplete differential until a same-parameter control is run."
+                ),
+                "evidence_refs": evidence_refs,
+                "artifact_refs": {},
+                "parameter_sets": [
+                    {
+                        "evidence_ref": base[3],
+                        "parameters": [],
+                        "role": "path_baseline",
+                    },
+                    {
+                        "evidence_ref": perturbed[3],
+                        "parameters": list(perturbed[0]),
+                        "role": "single_perturbation",
+                    },
+                ],
+                "turn_index": max(
+                    _non_negative_int(base[1].get("turn_index")),
+                    _non_negative_int(perturbed[1].get("turn_index")),
+                ),
+                "resource_kind": "http_baseline_perturbation",
                 "resource_id": target,
             }
         )
@@ -7269,6 +7505,7 @@ _EVIDENCE_OPPORTUNITY_HINTS = {
     "insecure_session_cookie": "weak_session",
     "session_cookie_script_access": "weak_session",
     "session_replay_success": "weak_session",
+    "session_sequence_delta": "weak_session",
     "upload_acceptance": "file_upload",
     "upload_readback": "file_upload",
     "bounded_repetition_observation": "brute_force",
@@ -7301,10 +7538,12 @@ _EVIDENCE_OPPORTUNITY_KIND_PRIORITY = {
     "upload_readback": 0,
     "csrf_state_change": 1,
     "http_differential": 1,
+    "http_perturbation_delta": 1,
     "insecure_session_cookie": 1,
     "session_cookie_reading": 2,
     "session_cookie_script_access": 1,
     "session_replay_success": 1,
+    "session_sequence_delta": 1,
     "state_change_readback": 2,
     # A publicly reachable setup/install surface is a concrete exposure, not
     # generic page metadata. Rank it with other immediately actionable evidence
@@ -7329,7 +7568,7 @@ def _evidence_opportunity_priority(
         default=3,
     )
     if not _string_values(row.get("suggested_claim_classes")) and (
-        "http_differential" in kinds
+        kinds.intersection({"http_differential", "http_perturbation_delta"})
     ):
         # An unexplained differential may represent an unknown mechanism. It
         # must not be pushed behind familiar informational observations.
@@ -7454,6 +7693,20 @@ def _record_evidence_opportunities(
                 # attribution; keeping an unclassified opportunity prevents the
                 # evidence from disappearing when transcript compaction occurs.
                 jobs.append(("", "http_differential", differential))
+        if "http_perturbation_delta" in fact_kinds:
+            delta = next(
+                (
+                    row
+                    for row in reversed(facts)
+                    if str(row.get("kind") or "") == "http_perturbation_delta"
+                ),
+                None,
+            )
+            if delta is not None:
+                # Preserve the observation without naming a vulnerability. The
+                # next proof step must compare two values for the same parameter
+                # set; a changed status on an unpaired payload is not a claim.
+                jobs.append(("", "http_perturbation_delta", delta))
         if "upload_parent_directory_observation" in fact_kinds:
             parent_observation = next(
                 (
@@ -7711,6 +7964,16 @@ def _record_evidence_opportunities(
                 "suggested_claim_classes": suggestions,
                 "turn_index": int(result.get("turn_index") or state.turn_index),
                 "policy": "triage only; the model owns hypothesis selection and the Judge owns verdicts",
+                **(
+                    {
+                        "next_action": (
+                            "Run a same-parameter control and perturbation for the "
+                            "observed input, then compare both target responses."
+                        )
+                    }
+                    if fact_kind == "http_perturbation_delta"
+                    else {}
+                ),
             }
     state.evidence_opportunities = list(existing.values())[
         -_MAX_EVIDENCE_OPPORTUNITIES:
@@ -14334,83 +14597,19 @@ def _grant_claim_finalization_tail(state: HostTargetLoopState) -> bool:
 def _mandatory_proof_deadline_blocks_turn(
     state: HostTargetLoopState,
 ) -> bool:
-    """Block only unrelated target work in the critical proof window.
+    """Keep deadline priority advisory; never replace the model's target choice.
 
-    The model still owns which required surface and which tool to use. At the
-    critical deadline the platform refuses an unrelated target request because
-    it cannot close any of the model-observed mandatory contracts before tools
-    freeze. Artifact reads and other target-less evidence steps remain allowed.
+    R181 selected a target-bound GET for a directory that the target itself had
+    just exposed. The deadline gate rejected the whole batch because that valid
+    exploration was not on the platform's mandatory state-transaction list.
+    That violates the ownership split: the platform owns completion debt and
+    final acceptance, while the model owns target exploration and tool choice.
+    Completion remains fail-closed through settlement, not by suppressing the
+    evidence-producing action.
     """
 
-    mandatory_critical = (
-        str(state.budget.get("mandatory_proof_deadline_phase") or "")
-        == "critical"
-    )
-    coverage_critical = (
-        str(state.budget.get("coverage_deadline_phase") or "") == "critical"
-    )
-    if not mandatory_critical and not coverage_critical:
-        return False
-    required = {
-        _canonical_endpoint(value)
-        for value in (
-            *(
-                state.budget.get("mandatory_proof_required_surfaces") or ()
-            ),
-            *(
-                state.budget.get("closure_priority_required_surfaces") or ()
-            ),
-        )
-    } - {""}
-    if not required:
-        return False
-    reachability_streak = _non_negative_int(
-        state.budget.get("target_unreachable_streak")
-    )
-    pending_calls = [
-        dict(call)
-        for call in state.pending_tool_calls
-        if isinstance(call, Mapping)
-    ]
-    if reachability_streak and pending_calls:
-        target_origin = _origin_key(state.target)
-        # A target availability control is not unrelated proof exploration. If
-        # the previous batch ended in transport failures, the model must be able
-        # to test the exact target origin once before declaring the target
-        # unreachable. Blocking that control made the critical deadline loop on
-        # the same request until LangGraph hit its recursion limit.
-        if target_origin and all(
-            str(call.get("tool_id") or call.get("name") or "") == "curl_http_probe"
-            and str(
-                (call.get("arguments") or call.get("parameters") or call.get("input") or {}).get("method")
-                or "GET"
-            ).strip().upper()
-            == "GET"
-            and _origin_key(
-                (call.get("arguments") or call.get("parameters") or call.get("input") or {}).get("url")
-            )
-            == target_origin
-            for call in pending_calls
-        ):
-            return False
-    current = set(
-        _surface_focus_from_turn({"tool_calls": state.pending_tool_calls})
-    )
-    current_hypothesis_surfaces = {
-        _canonical_endpoint(row.get("target"))
-        for row in state.hypotheses
-        if isinstance(row, Mapping)
-        and _non_negative_int(row.get("last_updated_turn_index"))
-        == _non_negative_int(state.turn_index)
-        and str(row.get("status") or "").strip().lower()
-        not in _TERMINAL_OBLIGATION_STATUSES
-    } - {""}
-    if current.intersection(current_hypothesis_surfaces):
-        # Unknown mechanisms remain model-owned even in the critical window.
-        # A target action is admissible when it consumes a falsifiable
-        # hypothesis authored or narrowed by the model in this same turn.
-        return False
-    return bool(current and not current.intersection(required))
+    _ = state
+    return False
 
 
 def _record_mandatory_proof_deadline_rejection(
@@ -14880,6 +15079,97 @@ def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
     return reconciled
 
 
+def _payload_form_records(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return bounded structured forms embedded anywhere in a tool payload."""
+
+    rows: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+
+    def visit(value: Any, depth: int) -> None:
+        if depth > 5 or len(rows) >= 64:
+            return
+        if isinstance(value, list):
+            for item in value:
+                visit(item, depth + 1)
+            return
+        if not isinstance(value, Mapping):
+            return
+        identity = id(value)
+        if identity in seen_ids:
+            return
+        seen_ids.add(identity)
+        forms = value.get("forms")
+        if isinstance(forms, list):
+            rows.extend(dict(form) for form in forms if isinstance(form, Mapping))
+        for key in ("findings", "results", "result", "observations", "payload"):
+            if key in value:
+                visit(value.get(key), depth + 1)
+
+    visit(payload, 0)
+    return rows[:64]
+
+
+def _derived_input_points_from_evidence(
+    result: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    *,
+    target: str,
+) -> list[dict[str, Any]]:
+    """Turn a completed HTML response's forms into Host input coverage units."""
+
+    arguments = _tool_request_arguments(result, payload)
+    base_url = str(arguments.get("url") or arguments.get("target") or "").strip()
+    evidence_refs = _string_values(
+        result.get("evidence_refs") or result.get("evidence_ref") or payload.get("evidence_refs")
+    )
+    source_ref = evidence_refs[0] if evidence_refs else ""
+    tool_id = str(result.get("tool_id") or "").strip()
+    rows: list[dict[str, Any]] = []
+    for form in _payload_form_records(payload):
+        action = str(form.get("action") or "").strip()
+        endpoint = _canonical_endpoint(urljoin(base_url, action) if base_url else action)
+        if not endpoint or _origin_key(endpoint) != _origin_key(target):
+            continue
+        method = str(form.get("method") or "GET").strip().upper() or "GET"
+        fields = form.get("fields")
+        for field in fields if isinstance(fields, list) else ():
+            if not isinstance(field, Mapping):
+                continue
+            name = str(field.get("name") or "").strip()
+            if not is_valid_input_name(name):
+                continue
+            field_type = str(field.get("type") or "text").strip().lower()
+            rows.append(
+                {
+                    "endpoint": endpoint,
+                    "method": method,
+                    "location": (
+                        "upload"
+                        if field_type == "file"
+                        else "query"
+                        if method == "GET"
+                        else "body_form"
+                    ),
+                    "name": name,
+                    "declared_type": field_type,
+                    "required": bool(field.get("required")),
+                    "is_token": field_type == "hidden"
+                    and bool(
+                        re.search(
+                            r"(?:csrf|xsrf|token|nonce|authenticity)",
+                            name,
+                            re.IGNORECASE,
+                        )
+                    ),
+                    "sample": _bounded_text(field.get("value") or "", limit=120),
+                    "source_ref": source_ref,
+                    "tool_id": tool_id,
+                    "source_kind": "observed_html_form",
+                }
+            )
+    return rows
+
+
 def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any]) -> None:
     """Persist deterministic discovery fields attached by the tool adapter."""
 
@@ -14906,6 +15196,25 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
                     "kind": "derived_probe_surfaces_recorded",
                     "count": added,
                     "surfaces": [row["endpoint"] for row in derived_surfaces][:8],
+                    "turn_index": state.turn_index,
+                }
+            )
+    payload = _result_payload_mapping(result)
+    derived_inputs = _derived_input_points_from_evidence(
+        result,
+        payload,
+        target=state.target,
+    )
+    if derived_inputs:
+        added_inputs = _merge_input_points(state, derived_inputs, target=state.target)
+        if added_inputs:
+            state.memory.append(
+                {
+                    "kind": "observed_form_inputs_recorded",
+                    "count": added_inputs,
+                    "endpoints": sorted(
+                        {row["endpoint"] for row in derived_inputs}
+                    )[:8],
                     "turn_index": state.turn_index,
                 }
             )
@@ -15501,6 +15810,17 @@ def _result_contains_observed_content(result: Mapping[str, Any]) -> bool:
     structured_statuses: list[int] = []
     payload = result.get("payload")
     if isinstance(payload, Mapping):
+        if bool(payload.get("auth_redirect_observed")):
+            # curl -L follows the login page. Its final 200 is authentication
+            # UI, not the protected endpoint's content. Counting it as a visit
+            # made the post-authentication retry disappear from the frontier.
+            return False
+        response_chain = payload.get("response_chain")
+        if isinstance(response_chain, list) and any(
+            isinstance(row, Mapping) and bool(row.get("redirects_to_auth"))
+            for row in response_chain
+        ):
+            return False
         for key in ("status_code", "http_status", "status"):
             value = payload.get(key)
             if isinstance(value, int) or (
@@ -15512,6 +15832,13 @@ def _result_contains_observed_content(result: Mapping[str, Any]) -> bool:
     if structured_statuses:
         return structured_statuses[-1] // 100 == 2
     summary = str(result.get("summary") or "")
+    if re.search(
+        r"(?im)^HTTP/\S+\s+3\d{2}\b[\s\S]{0,4096}?^Location:\s*"
+        r"(?:https?://[^/\s]+)?/(?:[^/\s]*/)*"
+        r"(?:log-?in|sign-?in|auth|session)(?:[/?.?#\s]|$)",
+        summary,
+    ):
+        return False
     summary_statuses = [
         int(match.group(1))
         for match in re.finditer(

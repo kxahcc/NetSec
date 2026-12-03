@@ -195,6 +195,7 @@ _ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
         "session_cookie_script_access",
         "session_replay_success",
         "session_fixation_signal",
+        "session_sequence_delta",
     ),
     # A directory index or exposed setup/diagnostic page is already content
     # disclosure. Requiring a second readback/differential for the same bytes
@@ -385,6 +386,12 @@ def surface_frontier_priority(
     if normalized_source_kind == "upload_parent_directory":
         score += 80
         reasons.append("target_confirmed_uploaded_child_below_directory")
+    elif normalized_source_kind == "directory_index_child":
+        # The parent response proved that this child is linkable. Exposure is
+        # still decided only after the child is fetched and judged, but a
+        # target-emitted link is stronger than a guessed directory name.
+        score += 64
+        reasons.append("target_index_exposed_child_directory")
     elif str(priority_hint or "").strip().lower() == "high":
         score += 24
         reasons.append("evidence_bound_high_priority_surface")

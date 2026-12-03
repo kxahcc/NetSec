@@ -194,8 +194,16 @@ def _required_sequence(
         ]
     if claim_class == "weak_session":
         return [
+            {
+                "step": "single_session_control",
+                "evidence": "repeat the observed session-identifier generation action in one client session",
+            },
+            {
+                "step": "identifier_sequence",
+                "evidence": "capture the exact target-issued identifiers and establish a predictable relation without leaving scope",
+            },
             {"step": "cookie_scope_readback", "evidence": "the session cookie is observed at the target origin with its exact flags"},
-            {"step": "script_or_replay_effect", "evidence": "either page JavaScript reads the cookie or an independent client reproduces the session"},
+            {"step": "script_replay_or_sequence_effect", "evidence": "page JavaScript reads the cookie, an independent client replays it, or the observed sequence is predictably generated"},
             {"step": "impact_boundary", "evidence": "the claim states only the demonstrated readability or replay effect"},
         ]
     if claim_class == "xss":

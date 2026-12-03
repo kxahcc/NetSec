@@ -105,6 +105,7 @@ def test_weak_session_requires_a_script_replay_or_fixation_effect() -> None:
         "session_cookie_script_access",
         "session_replay_success",
         "session_fixation_signal",
+        "session_sequence_delta",
     ]
     assert script_readback["claim_ready"] is True
     assert login_only["claim_ready"] is False
@@ -375,8 +376,10 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
         "cleanup_if_written",
     ]
     assert [row["step"] for row in weak["proof_plans"][0]["required_sequence"]] == [
+        "single_session_control",
+        "identifier_sequence",
         "cookie_scope_readback",
-        "script_or_replay_effect",
+        "script_replay_or_sequence_effect",
         "impact_boundary",
     ]
     assert [
