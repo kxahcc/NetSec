@@ -7417,8 +7417,8 @@ def _evidence_opportunity_priority(
         # must not be pushed behind familiar informational observations.
         rank = min(rank, 1)
     return (
-        rank,
         0 if bool(row.get("claim_ready")) else 1,
+        rank,
         -_non_negative_int(row.get("turn_index")),
         str(row.get("opportunity_id") or ""),
     )

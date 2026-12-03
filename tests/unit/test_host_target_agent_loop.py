@@ -88,6 +88,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _request_auth_provenance,
     _append_judge_catalog_facts,
     _record_evidence_opportunities,
+    _evidence_opportunity_priority,
     _candidate_claim_drafts,
     _reconcile_terminal_hypothesis_status,
     _apply_source_hypothesis_verdict,
@@ -17118,6 +17119,25 @@ def test_claim_ready_work_suspends_competing_breadth_guidance() -> None:
         for row in state.transcript
         if row.get("role") == "user"
     )
+
+
+def test_claim_ready_opportunity_outranks_an_unready_high_value_surface() -> None:
+    ready = {
+        "opportunity_id": "ready-users-directory",
+        "fact_kinds": ["http_response"],
+        "claim_ready": True,
+        "turn_index": 10,
+    }
+    unready = {
+        "opportunity_id": "unready-setup",
+        "fact_kinds": ["setup-surface-exposure"],
+        "claim_ready": False,
+        "turn_index": 20,
+    }
+
+    ordered = sorted((unready, ready), key=_evidence_opportunity_priority)
+
+    assert ordered[0] is ready
 
 
 def test_mandatory_state_change_proof_suspends_generic_breadth_guidance() -> None:

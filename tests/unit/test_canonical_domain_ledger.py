@@ -69,6 +69,34 @@ def test_directory_finding_keeps_the_exact_proved_child_directory() -> None:
     assert method == "GET"
 
 
+def test_setup_finding_is_not_retargeted_to_the_poc_login_bootstrap() -> None:
+    verdict = SimpleNamespace(
+        claim_class="info_disclosure",
+        target="http://target.test/setup.php",
+        method="GET",
+        parameter="",
+    )
+
+    target, method = _resource_finding_subject(
+        verdict,
+        {
+            "title": "DVWA Setup / Reset DB page reachable after installation",
+            "description": (
+                "GET /setup.php returns the installation page and environment "
+                "details to the supplied authenticated session."
+            ),
+            "poc": (
+                "1) GET /index.php and confirm the session identity. "
+                "2) GET /setup.php and read the installation page."
+            ),
+            "repro": "GET /setup.php after authenticating.",
+        },
+    )
+
+    assert target == "http://target.test/setup.php"
+    assert method == "GET"
+
+
 def test_input_surface_review_debts_collapse_to_one_page_batch() -> None:
     rows = _merge_coverage_debts(
         (
@@ -1174,6 +1202,20 @@ def test_r180_config_backup_aliases_collapse_under_the_live_trace() -> None:
     )
     assert len(backup.merged_verdict_ids) == 2
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
+
+
+def test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection() -> None:
+    fixture = ROOT / "docs" / "r185-final-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    ledger = build_canonical_domain_ledger(state)
+    setup = [finding for finding in ledger.findings if "setup" in finding.target]
+
+    assert len(setup) == 1
+    assert setup[0].target == "http://127.0.0.1:9100/setup.php"
+    assert setup[0].claim_class == "info_disclosure"
 
 
 def test_visited_static_endpoint_is_an_observation_not_bookkeeping_debt() -> None:

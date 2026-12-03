@@ -75,7 +75,10 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     settlement_reading,
     validate_agent_decision_turn,
 )
-from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger  # noqa: E402
+from netsec_agent_framework.domain_ledger import (  # noqa: E402
+    _resource_finding_subject,
+    build_canonical_domain_ledger,
+)
 from netsec_agent_framework.host_target_adapters import HostToolGatewayAdapter  # noqa: E402
 from netsec_agent_framework.host_target_context import (  # noqa: E402
     HostTargetPromptAssembler,
@@ -1326,6 +1329,33 @@ def replay() -> dict[str, Any]:
         _scenario(
             "repeated_claim_failure_uses_exact_safe_draft",
             repeated_claim_failure_uses_exact_safe_draft,
+        )
+    )
+
+    def setup_identity_ignores_poc_login_bootstrap() -> None:
+        verdict = SimpleNamespace(
+            claim_class="info_disclosure",
+            target="http://target.test/setup.php",
+            method="GET",
+            parameter="",
+        )
+        target, method = _resource_finding_subject(
+            verdict,
+            {
+                "title": "DVWA Setup / Reset DB page reachable after installation",
+                "description": "GET /setup.php exposes installation details.",
+                "poc": "1) GET /index.php to check login. 2) GET /setup.php.",
+                "repro": "GET /setup.php after authenticating.",
+            },
+        )
+
+        assert target == "http://target.test/setup.php"
+        assert method == "GET"
+
+    scenarios.append(
+        _scenario(
+            "setup_identity_ignores_poc_login_bootstrap",
+            setup_identity_ignores_poc_login_bootstrap,
         )
     )
 

@@ -58,6 +58,12 @@ special-casing:
 3. A state-change workflow now rejects its rollback plan before mutation when the post-rollback
    readback cannot prove removal of the post-change marker or restoration of the complete
    baseline identity. This specifically prevents a rollback that merely writes a second marker.
+4. Resource-finding identity no longer treats the first PoC request as the vulnerability
+   subject. R185's accepted `setup.php` disclosure had been projected as `/index.php` because
+   the PoC authenticated there first; frozen trace replay now retains `/setup.php`.
+5. Claim-ready opportunities sort before unready exploration opportunities in the bounded
+   prompt, preventing actionable directory/evidence findings from being crowded out by lower
+   value unready observations.
 
 These fixes target the R185 turn sink rather than its target URL. They do not alter the frozen
 R185 live result.

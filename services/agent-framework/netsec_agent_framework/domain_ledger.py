@@ -1258,6 +1258,8 @@ def _resource_finding_subject(
         str(report_fields.get(key) or "")
         for key in ("title", "poc", "repro")
     )
+    title_text = str(report_fields.get("title") or "").casefold()
+    description_text = str(report_fields.get("description") or "").casefold()
     lowered = text.casefold()
     strong_lowered = strong_text.casefold()
     resource_level = (
@@ -1383,8 +1385,15 @@ def _resource_finding_subject(
             score += 3
         if path_occurs_in(path, strong_lowered):
             score += 12
+        if path_occurs_in(path, description_text):
+            score += 10
+        if path_occurs_in(path, title_text):
+            score += 20
         if path and path == primary_poc_path:
-            score += 24
+            # POCs often begin with an authentication/bootstrap request before
+            # the vulnerable resource. A first-request bonus must not outrank
+            # the verdict target or the resource named in title/description.
+            score += 8
         if candidate.casefold() == original_target.casefold():
             score += 2
         scored.append((score, candidate))
