@@ -345,6 +345,26 @@ def test_store_rejects_stale_terminal_and_identity_corrupting_state_writes() -> 
             {**reconciled, "terminal_status": "finished"},
         )
 
+    resumed_after_budget_raise = {
+        **reconciled,
+        "terminal_status": "",
+        "budget": {
+            **reconciled["budget"],
+            "max_turns": 128,
+            "terminal_reopen_authorization": "operator_resume_budget_increase",
+            "terminal_reopen_from": "budget_exhausted",
+        },
+    }
+    store.save_host_target_state(
+        engagement_id,
+        host_run.run_id,
+        resumed_after_budget_raise,
+    )
+    assert store.get_host_target_state(
+        engagement_id,
+        host_run.run_id,
+    )["terminal_status"] == ""
+
 
 def test_store_model_usage_ledger_records_and_survives_delete() -> None:
     store, engagement_id, _asset_id = populated_store()

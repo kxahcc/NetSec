@@ -115,6 +115,19 @@ def validate_host_target_state_transition(
             new_terminal == old_terminal
             and new_revision == old_revision
         )
+        new_budget = new.get("budget") if isinstance(new.get("budget"), Mapping) else {}
+        old_budget = old.get("budget") if isinstance(old.get("budget"), Mapping) else {}
+        authorized_budget_resume = (
+            old_terminal == "budget_exhausted"
+            and not new_terminal
+            and new_revision == old_revision
+            and str(new_budget.get("terminal_reopen_authorization") or "")
+            == "operator_resume_budget_increase"
+            and str(new_budget.get("terminal_reopen_from") or "")
+            == "budget_exhausted"
+            and int(new_budget.get("max_turns") or 0)
+            > int(old_budget.get("max_turns") or 0)
+        )
         worker_reconciliation = _is_worker_terminal_reconciliation(
             old,
             new,
@@ -123,7 +136,11 @@ def validate_host_target_state_transition(
             old_revision=old_revision,
             new_revision=new_revision,
         )
-        if not same_terminal_checkpoint and not worker_reconciliation:
+        if (
+            not same_terminal_checkpoint
+            and not worker_reconciliation
+            and not authorized_budget_resume
+        ):
             raise ContractViolation(
                 "terminal host target state is immutable: "
                 f"{old_terminal}@{old_revision} -> "

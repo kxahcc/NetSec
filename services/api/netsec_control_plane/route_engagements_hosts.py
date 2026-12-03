@@ -876,6 +876,35 @@ def register_engagement_host_routes(
             checkpoint=request.checkpoint,
             actor=request.actor_id,
         )
+        if request.max_turns is not None:
+            stored_state = active_store.get_host_target_state(engagement_id, run_id)
+            if not isinstance(stored_state, Mapping):
+                raise ContractViolation(
+                    "resume budget override requires a persisted Host target state"
+                )
+            state = HostTargetLoopState.model_validate(dict(stored_state))
+            previous_max_turns = int(state.budget.get("max_turns") or 0)
+            if request.max_turns <= previous_max_turns:
+                raise ContractViolation(
+                    "resume max_turns must increase the persisted Host budget: "
+                    f"{previous_max_turns} -> {request.max_turns}"
+                )
+            state.budget["max_turns"] = request.max_turns
+            state.budget["effective_turn_limit"] = max(
+                request.max_turns,
+                int(state.budget.get("proof_tail_end_turn") or 0),
+            )
+            state.budget["operator_resume_budget_override"] = {
+                "max_turns": request.max_turns,
+                "previous_max_turns": previous_max_turns,
+                "actor_id": request.actor_id,
+                "reason": "operator resumed a terminal checkpoint with more turns",
+            }
+            active_store.save_host_target_state(
+                engagement_id,
+                run_id,
+                state.model_dump(mode="json"),
+            )
         record = _initialize_prepared_host_graph(
             record,
             actor_id=request.actor_id,

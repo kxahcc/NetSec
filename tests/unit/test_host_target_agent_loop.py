@@ -12565,6 +12565,43 @@ def test_budget_raise_reopens_a_terminal_settlement_run() -> None:
     assert state.phase_label == "verify"
 
 
+def test_operator_resume_budget_override_reopens_a_terminal_settlement_run() -> None:
+    state = _state(
+        phase_label="close",
+        terminal_status="budget_exhausted",
+        budget={
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_reason": "proof_turn_budget_exhausted",
+            "settlement_phase_before": "validate",
+            "settlement_basis_per_run_token_budget": 1_800_000,
+            "settlement_basis_max_turns": 96,
+            "per_run_token_budget": 1_800_000,
+            "max_turns": 128,
+            "exhausted_reason": "settlement_coverage_incomplete",
+            "operator_resume_budget_override": {
+                "max_turns": 128,
+                "previous_max_turns": 96,
+            },
+        },
+    )
+    previous = {
+        **state.budget,
+        "max_turns": 96,
+        "operator_resume_budget_override": {},
+    }
+
+    assert (
+        reopen_host_settlement_after_budget_raise(state, previous)
+        == "operator_resume_turn_budget_increased"
+    )
+    assert state.terminal_status == ""
+    assert state.budget["terminal_reopen_authorization"] == (
+        "operator_resume_budget_increase"
+    )
+    assert state.budget["terminal_reopen_from"] == "budget_exhausted"
+
+
 def test_host_settlement_stays_closed_when_a_different_budget_changes() -> None:
     state = _state(
         budget={

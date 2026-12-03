@@ -4746,6 +4746,18 @@ def reopen_host_settlement_after_budget_raise(
 
     if not bool(state.budget.get("settlement_mode")):
         return ""
+    resume_override = state.budget.get("operator_resume_budget_override")
+    resume_override = (
+        dict(resume_override) if isinstance(resume_override, Mapping) else {}
+    )
+    override_turns = _non_negative_int(resume_override.get("max_turns"))
+    override_previous_turns = _non_negative_int(
+        resume_override.get("previous_max_turns")
+    )
+    override_raised = bool(
+        override_turns > override_previous_turns > 0
+        and override_turns <= _non_negative_int(state.budget.get("max_turns"))
+    )
     token_budget = _non_negative_int(state.budget.get("per_run_token_budget"))
     previous_token_budget = _non_negative_int(previous_budget.get("per_run_token_budget"))
     recorded_token_budget = _non_negative_int(
@@ -4775,7 +4787,9 @@ def reopen_host_settlement_after_budget_raise(
         )
         remaining_raised = remaining > max(previous_remaining, recorded_remaining)
     handoff_reason = str(state.budget.get("proof_budget_handoff_reason") or "")
-    if handoff_reason == "proof_turn_budget_exhausted":
+    if override_raised:
+        reopen_reason = "operator_resume_turn_budget_increased"
+    elif handoff_reason == "proof_turn_budget_exhausted":
         reopen_reason = "proof_turn_budget_increased" if turns_raised else ""
     elif handoff_reason == "engagement_uncached_budget_reserve":
         reopen_reason = (
@@ -4799,6 +4813,10 @@ def reopen_host_settlement_after_budget_raise(
         # settlement_mode made the next state persistence write nonterminal
         # over a terminal checkpoint and fail before the resumed model call.
         state.terminal_status = ""
+        state.budget["terminal_reopen_authorization"] = (
+            "operator_resume_budget_increase"
+        )
+        state.budget["terminal_reopen_from"] = "budget_exhausted"
         state.budget.pop("exhausted_reason", None)
         state.budget.pop("terminal_reason", None)
     # ``prove`` is a claim goal, not a Host phase label.  Legacy settlement
