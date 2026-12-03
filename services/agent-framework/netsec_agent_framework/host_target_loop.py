@@ -14501,6 +14501,10 @@ def _enforce_finished_state_consistency(
         state.budget["terminal_guard_completion_safe"] = True
         return state
     open_ids = settlement["open_obligation_ids"]
+    claim_ready_before_terminalize = claim_ready_ids(state)
+    blocked_claim_triage_ids = _string_values(
+        state.budget.get("settlement_claim_triage_blocked_ids")
+    )
     update = state.model_copy(deep=True)
     unresolved_ids = _terminalize_unresolved_obligations(
         update,
@@ -14515,19 +14519,56 @@ def _enforce_finished_state_consistency(
         or update.budget.get("settlement_model_partial_finish")
     )
     if forced_partial_finish:
-        # A truthful partial result remains useful evidence, but it is not a
-        # successful completion. Reporting it as `finished` hid unresolved
-        # claim-ready work from C02/C06 and repeatedly made capability
-        # regressions look like clean runs.
-        update.terminal_status = "budget_exhausted"
+        ready_obligations, ready_opportunities = claim_ready_before_terminalize
+        if ready_obligations or ready_opportunities or blocked_claim_triage_ids:
+            update.terminal_status = "budget_exhausted"
+            update.loop_condition = ""
+            update.budget["terminal_guard_completion_safe"] = False
+            update.budget["terminal_guard_finished_partial"] = False
+            update.budget["terminal_guard_partial_budget_exhausted"] = True
+            update.budget["exhausted_reason"] = "claim_ready_work_remains"
+            update.budget["coverage_disposition"] = (
+                str(update.budget.get("coverage_disposition") or "").strip()
+                or "partial_at_terminal_guard"
+            )
+            update.budget["completion_blocking_debt_count"] = settlement[
+                "blocking_debt_count"
+            ]
+            update.budget["completion_deferred_debt_count"] = settlement[
+                "deferrable_debt_count"
+            ]
+            update.budget["terminal_guard_unresolved_obligation_ids"] = list(
+                dict.fromkeys((*open_ids, *unresolved_ids))
+            )
+            update.budget["terminal_guard_remaining_coverage_gap_count"] = (
+                settlement["debt_count"]
+            )
+            update.budget["terminal_guard_settlement_reading"] = settlement
+            return update
+        # The model explicitly finished and no claim-ready work remains. The
+        # remaining debts are preserved as partial coverage, not promoted into a
+        # fake budget failure. R181/R182/R183 exhausted settlement turns after
+        # the model had already authored this truthful completion, which made the
+        # run permanently terminal despite retaining valuable findings.
+        update.terminal_status = "finished"
         update.loop_condition = ""
         update.budget["terminal_guard_completion_safe"] = False
-        update.budget["terminal_guard_finished_partial"] = False
-        update.budget["terminal_guard_partial_budget_exhausted"] = True
-        update.budget["exhausted_reason"] = "unresolved_work_at_settlement_end"
+        update.budget["terminal_guard_finished_partial"] = True
+        update.budget["terminal_guard_partial_budget_exhausted"] = False
+        update.budget.pop("exhausted_reason", None)
+        update.budget["terminal_reason"] = "truthful_partial_finish"
+        update.budget["completion_mode"] = (
+            "contract_repair_partial_finish"
+            if bool(update.budget.get("settlement_contract_repair_partial_finish"))
+            else "truthful_partial_finish"
+        )
+        existing_disposition = str(
+            update.budget.get("coverage_disposition") or ""
+        ).strip()
         update.budget["coverage_disposition"] = (
-            str(update.budget.get("coverage_disposition") or "").strip()
-            or "partial_at_terminal_guard"
+            existing_disposition
+            if existing_disposition.startswith("partial_")
+            else "partial_after_model_finish"
         )
         update.budget["completion_blocking_debt_count"] = settlement[
             "blocking_debt_count"
@@ -20257,6 +20298,9 @@ def validate_agent_decision_turn(
         ):
             update.budget["settlement_finish_triage_rejections"] = (
                 triage_rejections + 1
+            )
+            update.budget["settlement_claim_triage_blocked_ids"] = list(
+                dict.fromkeys((*triage_obligation_ids, *triage_opportunity_ids))
             )
             update.loop_condition = ""
             update.memory.append(

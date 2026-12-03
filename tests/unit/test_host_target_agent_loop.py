@@ -14533,14 +14533,14 @@ def test_claim_settlement_records_unfixable_lane_gap_honestly() -> None:
         )
     )
 
-    assert result.status == "budget_exhausted", result.reason
+    assert result.status == "finished", result.reason
     assert result.state.turn_index <= 6
     assert result.state.budget["judge_evidence_tail_segments"] == 1
     assert result.state.obligations["obligation:custom"]["status"] == "not_attempted"
     assert result.state.budget["claim_repair_active"] is False
     assert result.state.budget["settlement_mode"] is True
-    assert result.state.budget["terminal_guard_finished_partial"] is False
-    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is False
     assert result.state.budget["terminal_guard_completion_safe"] is False
     assert not settlement_reading(result.state)["complete"]
 
@@ -16396,7 +16396,7 @@ def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> 
                 "obligation:open": {
                     "id": "obligation:open",
                     "status": "needs_evidence",
-                    "retry_open": True,
+                    "retry_open": False,
                     "missing": ["target became unreachable"],
                 }
             },
@@ -16413,14 +16413,12 @@ def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> 
         )
     )
 
-    assert result.status == "budget_exhausted"
-    assert result.state.terminal_status == "budget_exhausted"
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_settlement_contract_repairs"
     )
-    assert result.state.budget["completion_mode"] == (
-        "contract_repair_partial_finish"
-    )
+    assert result.state.budget["completion_mode"] == "contract_repair_partial_finish"
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.obligations["obligation:open"]["retry_open"] is False
     assert result.state.budget["settlement_unresolved_obligation_ids"] == [
@@ -16451,7 +16449,7 @@ def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
                     "claim_class": "xss",
                     "target": "http://target.test/xss",
                     "status": "needs_evidence",
-                    "retry_open": True,
+                    "retry_open": False,
                 }
             },
             budget={
@@ -16464,11 +16462,11 @@ def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
         )
     )
 
-    assert result.status == "budget_exhausted"
-    assert result.state.terminal_status == "budget_exhausted"
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
     assert result.state.budget["settlement_model_partial_finish"] is True
-    assert result.state.budget["terminal_guard_finished_partial"] is False
-    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is False
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_model_finish"
@@ -16498,7 +16496,7 @@ def test_finish_checkpoint_uses_the_reconciled_partial_terminal_status() -> None
                 "claim_class": "xss",
                 "target": "http://target.test/xss",
                 "status": "needs_evidence",
-                "retry_open": True,
+                "retry_open": False,
             }
         },
         budget={
@@ -16514,8 +16512,8 @@ def test_finish_checkpoint_uses_the_reconciled_partial_terminal_status() -> None
 
     payload = runner._finish_node(state)
 
-    assert payload["terminal_status"] == "budget_exhausted"
-    assert checkpoints[-1] == ("finish", "budget_exhausted")
+    assert payload["terminal_status"] == "finished"
+    assert checkpoints[-1] == ("finish", "finished")
 
 
 def test_settlement_requires_one_model_source_attribution_before_finish() -> None:
@@ -17137,12 +17135,12 @@ def test_settlement_last_turn_finish_preserves_triage_as_truthful_partial() -> N
     )
 
     assert model_calls == 1
-    assert result.status == "budget_exhausted"
-    assert result.state.terminal_status == "budget_exhausted"
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
     assert result.state.budget.get("settlement_finish_triage_rejections") is None
     assert result.state.budget["settlement_model_partial_finish"] is True
-    assert result.state.budget["terminal_guard_finished_partial"] is False
-    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is False
     assert result.state.obligations["obligation:ready"]["status"] == "not_attempted"
 
 
@@ -17385,10 +17383,10 @@ def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
         )
     )
 
-    assert result.status == "budget_exhausted"
-    assert result.state.terminal_status == "budget_exhausted"
-    assert result.state.budget["terminal_guard_finished_partial"] is False
-    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is False
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_model_finish"
     )
@@ -17491,10 +17489,10 @@ def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited
         )
     )
 
-    assert result.status == "budget_exhausted"
-    assert result.state.terminal_status == "budget_exhausted"
-    assert result.state.budget["terminal_guard_finished_partial"] is False
-    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is False
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_model_finish"
     )

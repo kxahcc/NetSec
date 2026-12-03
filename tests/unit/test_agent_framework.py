@@ -4244,6 +4244,74 @@ def test_host_target_budget_completion_reconciles_finished_state(
     assert terminal_events[-1].payload["completion_reconciled"] is True
 
 
+def test_host_target_contract_repair_partial_finish_accepts_open_obligations(
+    tmp_path: Path,
+) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            host_run_executor=_FakeHostRunExecutor(),
+            model_config_store=_configured_recorded_model_store(tmp_path / "model"),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                langgraph_checkpoint_uri=(
+                    f"sqlite:///{tmp_path / 'host-contract-partial.sqlite3'}"
+                ),
+            ),
+        )
+    )
+    engagement_id = "eng-host-contract-partial"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+        use_target_loop=True,
+    )
+    if not detect_agent_framework_stack().ready:
+        pytest.skip("LangGraph stack is required for contract partial coverage")
+    host_run = store.get_host_run(engagement_id, run_id)
+    start_request = next(
+        item
+        for item in client.get(
+            f"/conversations/{host_run.conversation_id}/action-requests"
+        ).json()["action_requests"]
+        if item["gate_type"] == "host_runtime_start"
+    )
+    started = client.post(
+        f"/action-requests/{start_request['action_request_id']}:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "start contract partial coverage",
+        },
+    )
+    assert started.status_code == 200, started.text
+    state = client.get(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
+    ).json()["state"]
+    state["terminal_status"] = "finished"
+    state["loop_condition"] = ""
+    state["budget"].update(
+        {
+            "coverage_disposition": "partial_after_settlement_contract_repairs",
+            "completion_mode": "contract_repair_partial_finish",
+            "settlement_contract_repair_partial_finish": True,
+        }
+    )
+    completed = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
+        json={
+            "status": "finished",
+            "reason": "contract repair partial finish",
+            "state": state,
+        },
+    )
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["status"] == "succeeded"
+
+
 def test_host_target_contract_repair_completion_is_distinct_from_budget_stop(
     tmp_path: Path,
 ) -> None:

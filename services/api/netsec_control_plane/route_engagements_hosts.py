@@ -618,6 +618,7 @@ def register_engagement_host_routes(
             loop_status == "finished"
             and settlement["open_obligation_ids"]
             and not bool(state.budget.get("settlement_model_partial_finish"))
+            and not bool(state.budget.get("settlement_contract_repair_partial_finish"))
         ):
             raise ContractViolation("Host target loop has open required obligations")
         if (
