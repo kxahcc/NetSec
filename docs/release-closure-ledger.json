@@ -1489,6 +1489,26 @@
       "notes": "Frozen R185 state now projects the accepted setup finding to /setup.php. Resource identity weights title/description and preserves the verdict subject; the first PoC request is only a weak hint. Claim-ready opportunities also sort ahead of unready exploration opportunities so discovered directory evidence is not silently omitted from the bounded prompt."
     },
     {
+      "id": "r185-sibling-directory-claim-consumption",
+      "title": "A broad resource claim must not silently consume a distinct sibling resource",
+      "category": "evidence",
+      "invariant": "Shared evidence references may link a model claim to its own resource, but a resource-level verdict for a parent/action route may not close a distinct sibling directory or file opportunity unless its finding identity covers that sibling.",
+      "root_mechanism": "R185 accepted a broad info-disclosure claim whose evidence list included /hackable/users, but whose canonical finding was /hackable or uploads. Exact ref overlap marked the users-directory opportunity as model-linked, making a fully evidenced directory disappear before the model could submit it.",
+      "evidence_runs": ["r185", "r180"],
+      "fix_commit": "db5d1f87c",
+      "fail_first_tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection"
+      ],
+      "replay_evidence": [
+        "docs/r185-final-state.json.gz",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "Resource-level claim classes now require target identity as well as shared evidence before consuming an opportunity. Frozen R185 state again exposes /hackable/users as a claim-ready info-disclosure opportunity."
+    },
+    {
       "id": "r185-capability-regression",
       "title": "R185 terminates successfully but remains below the 20-finding capability floor",
       "category": "capability",
