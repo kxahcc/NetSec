@@ -14722,6 +14722,35 @@ def _durable_mutation_endpoints(value: Any) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _redact_durable_mutation_arguments(value: Any) -> Any:
+    """Keep recovery-relevant requests while removing credentials."""
+
+    sensitive_keys = {
+        "authorization",
+        "cookie",
+        "set-cookie",
+        "x-api-key",
+        "api-key",
+        "apikey",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+    }
+    if isinstance(value, Mapping):
+        return {
+            str(key): (
+                "[redacted]"
+                if str(key).strip().lower() in sensitive_keys
+                else _redact_durable_mutation_arguments(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_durable_mutation_arguments(item) for item in value]
+    return redact_secrets(value)
+
+
 def _record_durable_mutation_outcome(
     state: HostTargetLoopState,
     result: Mapping[str, Any],
@@ -14736,6 +14765,12 @@ def _record_durable_mutation_outcome(
     arguments = (
         result.get("request_arguments")
         if isinstance(result.get("request_arguments"), Mapping)
+        else {}
+    )
+    redacted_arguments_value = _redact_durable_mutation_arguments(dict(arguments))
+    redacted_arguments = (
+        dict(redacted_arguments_value)
+        if isinstance(redacted_arguments_value, Mapping)
         else {}
     )
     signal = durable_mutation_signal(tool_id, arguments)
@@ -14798,6 +14833,29 @@ def _record_durable_mutation_outcome(
     # hyperlinks; treating every URL in a response as target state creates
     # cleanup debt on hosts that were never touched.
     endpoints = _durable_mutation_endpoints(arguments)
+    workflow_request_fields = (
+        "baseline",
+        "change",
+        "post_change_readback",
+        "rollback",
+        "readback",
+        "effect_probe",
+    )
+    workflow_requests = {
+        field: redacted_arguments[field]
+        for field in workflow_request_fields
+        if isinstance(redacted_arguments.get(field), Mapping)
+    }
+    artifact_refs = result.get("artifact_refs")
+    artifact_refs = (
+        {
+            str(key): str(value)
+            for key, value in artifact_refs.items()
+            if str(value)
+        }
+        if isinstance(artifact_refs, Mapping)
+        else {}
+    )
     record = {
         "mutation_id": hashlib.sha256(
             json.dumps(
@@ -14825,6 +14883,19 @@ def _record_durable_mutation_outcome(
         "readback_present": readback_present,
         "change_verified": transfer_verified,
         "endpoints": endpoints,
+        # A later repair turn must be able to reconstruct the exact durable
+        # transaction without replaying raw model prose. R185's command-output
+        # mutation could be read back and changed but its cleanup path vanished
+        # from the projected mutation row, forcing the model to guess.
+        "request_arguments": redacted_arguments,
+        "workflow_requests": workflow_requests,
+        "artifact_refs": artifact_refs,
+        "envelope_id": str(result.get("envelope_id") or ""),
+        "evidence_refs": _string_values(result.get("evidence_refs")),
+        "result_summary": _bounded_text(
+            str(result.get("summary") or ""),
+            limit=800,
+        ),
     }
     # A later transaction proves only its own baseline/readback pair. It cannot
     # retroactively prove that an earlier mutation was restored, especially when

@@ -2936,3 +2936,29 @@ tool budget 仅使用 `176/256`、engagement uncached allowance 仍有 `3,948,87
 与 replay scenario count 的发布门引用漂移，修复后 `test_release_gate.py` 通过。当前仍不
 启动 live run；R124/R145 capability floor 和 R184 capability delta 继续保持
 `empirical_pending`，必须由后续授权验收 run 认证。
+
+### R185 clean acceptance 与 mutation provenance 缺口（2026-12-04）
+
+R185 在 exact package `1b00a3804` 上完成一次正常成功运行：Host `succeeded / finished`，
+Report Writer 完成，active tasks / leases / report pending 均为 0。canonical ledger 为
+13 unique findings、evidence binding `100%`、core recall `5/6`、extended recall `3/8`、
+cache `88.03%`、112 turns、127 Host calls，scorecard `0.7347 / FAIL`。
+
+相对 finding 速度：
+
+- R124：20 / 117 turns，约 5.85 turns/finding；
+- R181：17 / 113 turns，约 6.65 turns/finding；
+- R185：13 / 112 turns，约 8.62 turns/finding。
+
+R185 的成功点是终态和报告链正常结束；失败点是能力高水位仍未恢复，且 contract failure、
+decision-loop breaker 和 cleanup 回合挤占了 finding 产出。缺失能力为 setup exposure、stored
+XSS、CSRF password change、模块级 weak-ID、CSP bypass、user-directory listing。
+
+本轮 live trace 暴露一个确定性实现缺口：`durable_mutations` 保留了事务端点和 cleanup
+状态，却没有保留后续修复所需的 change/readback/rollback 精确请求，导致模型必须从历史
+journal/artifact 重建。已增加 mutation recovery provenance，保存脱敏后的完整 request
+arguments、workflow phase requests、artifact/envelope/evidence refs 和结果摘要，并增加
+fail-first 回归。R185 本身保持历史结果，不由该离线修复追认。
+
+结果与 oracle/scorecard/replay 见 `docs/r185-after-action.md`、`docs/r185-dvwa-oracle.json`、
+`docs/r185-acceptance-scorecard.json` 和 `docs/r185-host-contract-replay.json`。

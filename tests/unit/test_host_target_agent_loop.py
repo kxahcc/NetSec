@@ -3080,6 +3080,67 @@ def test_durable_mutation_binds_request_targets_not_html_links() -> None:
     ]
 
 
+def test_durable_mutation_preserves_redacted_workflow_recovery_requests() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "failed",
+            "summary": "restoration mismatch",
+            "request_arguments": {
+                "headers": {"Cookie": "PHPSESSID=secret-cookie"},
+                "change": {
+                    "url": "http://target.test/exec",
+                    "method": "POST",
+                    "body": "ip=127.0.0.1;id>../../uploads/proof.txt",
+                },
+                "post_change_readback": {
+                    "url": "http://target.test/fi?file=proof.txt",
+                    "method": "GET",
+                    "assert_contains": "uid=",
+                },
+                "rollback": {
+                    "url": "http://target.test/exec",
+                    "method": "POST",
+                    "body": "ip=127.0.0.1;rm -f ../../uploads/proof.txt",
+                },
+                "readback": {
+                    "url": "http://target.test/fi?file=proof.txt",
+                    "method": "GET",
+                    "assert_not_contains": "uid=",
+                },
+            },
+            "payload": {
+                "change_executed": True,
+                "change_status": "success",
+                "change_verified": True,
+                "readback_verified": True,
+                "restored_to_baseline": False,
+            },
+            "artifact_refs": {
+                "workflow_stdout": "artifacts/runs/r185/proof.json"
+            },
+            "envelope_id": "toolenv-r185-proof",
+            "evidence_refs": ["ev-r185-proof"],
+        },
+    )
+
+    record = state.durable_mutations[0]
+    assert record["workflow_requests"]["change"]["body"].endswith(
+        "../../uploads/proof.txt"
+    )
+    assert record["workflow_requests"]["rollback"]["body"].endswith(
+        "../../uploads/proof.txt"
+    )
+    assert record["artifact_refs"]["workflow_stdout"] == (
+        "artifacts/runs/r185/proof.json"
+    )
+    assert record["request_arguments"]["headers"]["Cookie"] != (
+        "PHPSESSID=secret-cookie"
+    )
+
+
 def test_durable_mutation_ignores_urls_inside_command_and_body_payloads() -> None:
     endpoints = _durable_mutation_endpoints(
         {
