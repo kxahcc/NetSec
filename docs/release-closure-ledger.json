@@ -1495,7 +1495,7 @@
       "invariant": "Shared evidence references may link a model claim to its own resource, but a resource-level verdict for a parent/action route may not close a distinct sibling directory or file opportunity unless its finding identity covers that sibling.",
       "root_mechanism": "R185 accepted a broad info-disclosure claim whose evidence list included /hackable/users, but whose canonical finding was /hackable or uploads. Exact ref overlap marked the users-directory opportunity as model-linked, making a fully evidenced directory disappear before the model could submit it.",
       "evidence_runs": ["r185", "r180"],
-      "fix_commit": "db5d1f87c",
+      "fix_commit": "0f8b19a95",
       "fail_first_tests": [
         "tests/unit/test_canonical_domain_ledger.py::test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection"
       ],
