@@ -2330,6 +2330,7 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "uncovered_candidate_inputs": 4,
     "discovered_endpoints": 4,
     "unreviewed_visited_endpoints": 3,
+    "authenticated_retry_candidates": 4,
     # A discovery cohort is intentionally one canonical debt but expands into
     # exact endpoint actions. Keep one turn-sized batch visible so the model can
     # resolve the cohort without repeatedly receiving only the first two rows.

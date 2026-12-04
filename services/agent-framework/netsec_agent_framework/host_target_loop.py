@@ -14056,6 +14056,32 @@ def _prepare_turn_guidance(state: HostTargetLoopState) -> None:
     state.budget.pop("proof_priority_ready_obligation_ids", None)
     state.budget.pop("proof_priority_ready_opportunity_ids", None)
     state.budget.pop("ready_claim_batch_signature", None)
+    retry_candidates = [
+        dict(row)
+        for row in state.target_state.get("authenticated_retry_candidates") or ()
+        if isinstance(row, Mapping)
+    ]
+    retry_signature = hashlib.sha256(
+        json.dumps(retry_candidates, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    if retry_candidates and state.budget.get("authenticated_retry_signature") != retry_signature:
+        state.transcript.append(
+            _guidance_transcript_message(
+                {
+                    "kind": "authenticated_retry_candidates",
+                    "candidates": retry_candidates[:32],
+                    "instruction": (
+                        "A reusable authenticated session exists. Re-observe each listed "
+                        "endpoint with the attached session before treating its earlier "
+                        "redirect or 401/403 response as covered. These are candidate "
+                        "surfaces, not findings."
+                    ),
+                }
+            )
+        )
+        state.budget["authenticated_retry_signature"] = retry_signature
+    elif not retry_candidates:
+        state.budget.pop("authenticated_retry_signature", None)
     frontier = exploration_frontier(state)
     mandatory_proof = _mandatory_proof_rows(frontier)
     if mandatory_proof:
@@ -15483,6 +15509,7 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
                 }
             )
     if not _result_contains_observed_content(result):
+        _record_auth_gated_retry_candidate(state, result)
         return
     arguments = (
         result.get("request_arguments")
@@ -15508,6 +15535,7 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
         value = arguments.get(key)
         if value:
             _record_visited_value(state, value, method=request_method)
+            _clear_auth_gated_retry_candidate(state, value, method=request_method)
     for stage in ("change", "rollback", "readback"):
         nested = arguments.get(stage)
         if isinstance(nested, Mapping):
@@ -15521,6 +15549,11 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
                 value = nested.get(key)
                 if value:
                     _record_visited_value(state, value, method=stage_method)
+                    _clear_auth_gated_retry_candidate(
+                        state,
+                        value,
+                        method=stage_method,
+                    )
 
 
 def _derived_probe_surfaces_from_evidence(
@@ -15822,6 +15855,27 @@ def _merge_successful_login_coverage(
         "decided_by": "tool_effect",
     }
     state.surface_review_records = list(reviews.values())[-_MAX_DISCOVERED_ENDPOINTS:]
+    target_state = dict(state.target_state)
+    retry_candidates = [
+        dict(row)
+        for row in target_state.get("post_auth_retry_surfaces") or ()
+        if isinstance(row, Mapping)
+    ]
+    if retry_candidates:
+        target_state["authenticated_retry_candidates"] = retry_candidates[-32:]
+        target_state.pop("post_auth_retry_surfaces", None)
+        state.target_state = target_state
+        state.memory.append(
+            {
+                "kind": "authenticated_retry_candidates_promoted",
+                "count": len(retry_candidates),
+                "endpoints": [
+                    str(row.get("endpoint") or "")
+                    for row in retry_candidates[:16]
+                ],
+                "turn_index": state.turn_index,
+            }
+        )
 
 
 def _transaction_request_field_names(arguments: Mapping[str, Any]) -> set[str]:
@@ -16119,6 +16173,128 @@ def _result_contains_observed_content(result: Mapping[str, Any]) -> bool:
         )
     ]
     return not summary_statuses or summary_statuses[-1] // 100 == 2
+
+
+def _result_http_status(result: Mapping[str, Any]) -> int:
+    """Read the first structured response status from a tool result."""
+
+    payload = result.get("payload")
+    if isinstance(payload, Mapping):
+        for key in ("status_code", "http_status", "status"):
+            value = payload.get(key)
+            if isinstance(value, int) or (
+                isinstance(value, str) and value.strip().isdigit()
+            ):
+                candidate = int(value)
+                if 100 <= candidate <= 599:
+                    return candidate
+    summary = str(result.get("summary") or "")
+    match = re.search(
+        r"(?:HTTP(?:/\d(?:\.\d)?)?|Status\s*:?)\s+(\d{3})\b",
+        summary,
+        flags=re.IGNORECASE,
+    )
+    return int(match.group(1)) if match else 0
+
+
+def _record_auth_gated_retry_candidate(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    """Remember a single endpoint that answered only with an auth boundary.
+
+    The model still chooses whether to retry. This record keeps the candidate
+    visible after a later successful login instead of treating the 3xx/401/403
+    transport as a completed content observation.
+    """
+
+    status = _result_http_status(result)
+    if status not in {301, 302, 307, 308, 401, 403}:
+        return
+    arguments = (
+        result.get("request_arguments")
+        if isinstance(result.get("request_arguments"), Mapping)
+        else {}
+    )
+    endpoint = _canonical_endpoint(
+        arguments.get("url")
+        or arguments.get("target")
+        or arguments.get("endpoint")
+        or arguments.get("uri")
+    )
+    if not endpoint:
+        return
+    method = str(arguments.get("method") or "GET").strip().upper() or "GET"
+    target_state = dict(state.target_state)
+    existing = {
+        (
+            _canonical_endpoint(row.get("endpoint")),
+            str(row.get("method") or "GET").strip().upper(),
+        ): dict(row)
+        for row in target_state.get("post_auth_retry_surfaces") or ()
+        if isinstance(row, Mapping)
+    }
+    existing[(endpoint, method)] = {
+        "endpoint": endpoint,
+        "method": method,
+        "observed_status": status,
+        "evidence_refs": _string_values(result.get("evidence_refs"))[:8],
+        "reason": (
+            "The request reached an authentication or redirect boundary without "
+            "content; retry only after a reusable authenticated session exists."
+        ),
+    }
+    target_state["post_auth_retry_surfaces"] = list(existing.values())[-32:]
+    state.target_state = target_state
+    state.memory.append(
+        {
+            "kind": "auth_gated_retry_candidate_recorded",
+            "endpoint": endpoint,
+            "method": method,
+            "status": status,
+            "turn_index": state.turn_index,
+        }
+    )
+
+
+def _clear_auth_gated_retry_candidate(
+    state: HostTargetLoopState,
+    value: Any,
+    *,
+    method: str = "GET",
+) -> None:
+    endpoint = _canonical_endpoint(value)
+    if not endpoint:
+        return
+    normalized_method = str(method or "GET").strip().upper() or "GET"
+    target_state = dict(state.target_state)
+    changed = False
+    for key in (
+        "post_auth_retry_surfaces",
+        "authenticated_retry_candidates",
+    ):
+        rows = [
+            dict(row)
+            for row in target_state.get(key) or ()
+            if isinstance(row, Mapping)
+        ]
+        retained = [
+            row
+            for row in rows
+            if not (
+                _canonical_endpoint(row.get("endpoint")) == endpoint
+                and str(row.get("method") or "GET").strip().upper()
+                == normalized_method
+            )
+        ]
+        if len(retained) != len(rows):
+            changed = True
+            if retained:
+                target_state[key] = retained
+            else:
+                target_state.pop(key, None)
+    if changed:
+        state.target_state = target_state
 
 
 def _reviewed_applicability_keys(
@@ -16675,6 +16851,15 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
     unvisited_live = unvisited_surface_endpoints(state, limit=None)
     guidance["unvisited_endpoints"] = unvisited_live[:64]
     guidance["unvisited_endpoint_count"] = len(unvisited_live)
+    authenticated_retry_candidates = [
+        dict(row)
+        for row in state.target_state.get("authenticated_retry_candidates") or ()
+        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+    ]
+    guidance["authenticated_retry_candidates"] = authenticated_retry_candidates[:32]
+    guidance["authenticated_retry_candidate_count"] = len(
+        authenticated_retry_candidates
+    )
     # A successful GET plus recorded bytes is already a surface observation.
     # It is not a security-test debt merely because no worker hand-wrote a
     # disposition for a static page. Input-bearing endpoints remain covered by

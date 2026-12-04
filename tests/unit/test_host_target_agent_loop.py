@@ -10148,6 +10148,62 @@ def test_r187_frozen_state_projects_the_claim_ready_safe_drafts() -> None:
     assert "http://127.0.0.1:9100/hackable/uploads" in by_target
 
 
+def test_auth_gated_surface_remains_a_retry_candidate_after_login() -> None:
+    target = "http://target.test/diagnostics"
+    state = _state(
+        obligations={},
+        target_state={},
+        discovered_endpoints=[{"endpoint": target, "method": "GET"}],
+    )
+    _merge_observed_surface(
+        state,
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": "HTTP/1.1 302 Found\nLocation: /login",
+            "request_arguments": {"url": target, "method": "GET"},
+            "evidence_refs": ["ev-auth-gated"],
+        },
+    )
+
+    assert target not in state.visited_endpoints
+    assert state.target_state["post_auth_retry_surfaces"][0]["endpoint"] == target
+
+    _merge_successful_login_coverage(
+        state,
+        {
+            "tool_id": "web_login_form",
+            "status": "success",
+            "payload": {"outcome": "established", "session_id": "session-1"},
+            "request_arguments": {"target": "http://target.test/login"},
+            "evidence_refs": ["ev-login"],
+        },
+    )
+    _synchronize_coverage_guidance(state)
+    _prepare_turn_guidance(state)
+
+    assert state.target_state["authenticated_retry_candidates"][0]["endpoint"] == target
+    assert state.coverage_gaps["authenticated_retry_candidates"][0]["endpoint"] == target
+    assert any(
+        json.loads(row.get("content") or "{}").get("kind")
+        == "authenticated_retry_candidates"
+        for row in state.transcript
+        if isinstance(row, dict)
+    )
+
+    _merge_observed_surface(
+        state,
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": "HTTP/1.1 200 OK\nruntime diagnostics",
+            "request_arguments": {"url": target, "method": "GET"},
+            "evidence_refs": ["ev-auth-diagnostics"],
+        },
+    )
+    assert "authenticated_retry_candidates" not in state.target_state
+
+
 def test_typed_state_snapshot_is_recorded_once_for_prefix_reuse() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})

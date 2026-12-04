@@ -68,6 +68,9 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_evidence_opportunities,
     _record_mandatory_proof_deadline_rejection,
     _record_typed_evidence_facts,
+    _merge_observed_surface,
+    _merge_successful_login_coverage,
+    _synchronize_coverage_guidance,
     _derived_probe_surfaces_from_evidence,
     _claim_repair_safe_draft,
     _apply_repeated_claim_safe_draft,
@@ -1981,6 +1984,48 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r187_cross_site_transaction_materializes_csrf_claim",
             r187_cross_site_transaction_materializes_csrf_claim,
+        )
+    )
+
+    def r187_auth_gated_surface_survives_login_for_retry() -> None:
+        target = "http" + "://target.test/diagnostics"
+        state = HostTargetLoopState(
+            engagement_id="eng-r187-auth-retry",
+            host_run_id="run-r187-auth-retry",
+            target="http" + "://target.test/",
+            obligations={},
+            discovered_endpoints=[{"endpoint": target, "method": "GET"}],
+        )
+        _merge_observed_surface(
+            state,
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "HTTP/1.1 302 Found\nLocation: /login",
+                "request_arguments": {"url": target, "method": "GET"},
+                "evidence_refs": ["ev-r187-auth-gated"],
+            },
+        )
+        assert target not in state.visited_endpoints
+        _merge_successful_login_coverage(
+            state,
+            {
+                "tool_id": "web_login_form",
+                "status": "success",
+                "payload": {"outcome": "established", "session_id": "session-r187"},
+                "request_arguments": {"target": "http" + "://target.test/login"},
+                "evidence_refs": ["ev-r187-login"],
+            },
+        )
+        _synchronize_coverage_guidance(state)
+        assert state.coverage_gaps["authenticated_retry_candidates"][0][
+            "endpoint"
+        ] == target
+
+    scenarios.append(
+        _scenario(
+            "r187_auth_gated_surface_survives_login_for_retry",
+            r187_auth_gated_surface_survives_login_for_retry,
         )
     )
 
