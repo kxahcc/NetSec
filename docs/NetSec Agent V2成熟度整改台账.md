@@ -3056,7 +3056,7 @@ capability floor 与 maturity gate 仍阻断 release。完整结果见 `docs/r18
 证据能无损投影，并修复 claim cooldown、settlement tail 和 metric-source 三项，不得继续以
 完整 run 作为调试器。
 
-### R187 后 claim、能力身份、指标源与 CSRF 收口（2026-12-04）
+### R187 后 claim、能力身份、指标源与 CSRF 收口（2026-12-05）
 
 R187 的冻结 trace 已完成第二轮离线修复，代码提交为 `a2b650135`：
 
