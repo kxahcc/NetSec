@@ -152,6 +152,10 @@ def _required_sequence(
                 "step": "baseline_readback",
                 "evidence": "read the pre-change state with a non-mutating control request",
             },
+            {
+                "step": "ambient_cross_site_context",
+                "evidence": "deliver the state-changing request from a different origin using the victim's ambient authenticated session",
+            },
             {"step": "tokenless_change", "evidence": "mutation request omits the anti-CSRF token"},
             {
                 "step": "post_change_readback",

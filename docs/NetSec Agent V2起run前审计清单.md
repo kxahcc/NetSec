@@ -718,3 +718,18 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
 
 当前继续保持 **NO-GO for another live run**。完整归因见
 `docs/r161-after-action.md`。
+
+### R185 后能力投影门
+
+- [x] accepted verdict 不再因非阻断 limitation 被 projection 层降级；无 evidence 仍 fail closed。
+- [x] R124/R145 accepted verdict 反事实投影保持 `20/20` 与 `16/16`。
+- [x] weak-session origin 与精确目录身份不再被报告中的其它 URL 合并。
+- [x] CSRF Host/tool 两条路径统一要求 cross-site ambient-session proof。
+- [x] weak-ID 可预测序列和 CSP policy observation 已进入 typed evidence/proof plan。
+- [x] stored-XSS cleanup preflight 与完整 proof path 已纳入 holdout gate。
+- [ ] 当前修改的 exact clean commit 全量 unit、guard、deterministic replay、holdout、
+  regression 与 pre-run release gate 尚未完成。
+- [ ] 真实 CSRF、CSP、weak-ID、stored-XSS 路径仍需最终授权 live run 认证。
+
+当前继续保持 **NO-GO for another live run**。详见
+`docs/r186-pre-run-capability-closure.md`。

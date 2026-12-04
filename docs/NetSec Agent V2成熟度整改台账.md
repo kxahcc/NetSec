@@ -2962,3 +2962,27 @@ fail-first 回归。R185 本身保持历史结果，不由该离线修复追认�
 
 结果与 oracle/scorecard/replay 见 `docs/r185-after-action.md`、`docs/r185-dvwa-oracle.json`、
 `docs/r185-acceptance-scorecard.json` 和 `docs/r185-host-contract-replay.json`。
+
+### R185 后能力投影与 proof contract 收口（2026-12-04）
+
+R185 之后没有启动新的 live run，而是先对“历史 accepted evidence 为什么不能重新投影成
+finding”做反事实审计。新增 `scripts/capability_counterfactual_replay.py`：丢弃冻结 finding，
+把 R124/R145 的 accepted verdict 重新喂给当前 canonical reducer。修复后 R124 为 `20 -> 20`，
+R145 为 `16 -> 16`，没有 accepted verdict 丢失。
+
+本轮根因和修复：
+
+- accepted verdict 的 `missing` 被错误当成统一阻断条件，导致 7 条 R124 已接受能力被投影层
+  降级；现在 Judge 终态保持权威，但无 target-bound evidence 的 accepted finding 仍 fail closed；
+- 弱会话和父/子目录 finding 会被报告中的其它 URL 重定向或合并；现在弱会话绑定 origin，
+  响应中明确证明的目录 URL 保持独立身份；
+- Host 与通用 tool evidence 的 CSRF 推导不一致；现在两条路径都要求 tokenless change、
+  independent readback、verified restoration 和 cross-site ambient-session proof；
+- 新增 `session_identifier_sequence_observation`，模块级 weak-ID 可由目标签发的可预测序列
+  形成 claim-ready 证据；普通落地页或随机 ID 不会生成该事实；
+- 新增 `csp_policy_observation`，CSP 页面观察会自动绑定同页已发现的 POST 输入，向模型暴露
+  browser-execution 缺口，避免继续依赖失败的上传 proof 路线。
+
+离线验证：canonical/historical capability `78 passed`，Host target loop `504 passed`，
+holdout suite `97 passed`。R186 当前仍为 **NO-GO**；尚未运行完整 unit/guard/replay/regression
+exact-commit 门，也没有启动 live run。

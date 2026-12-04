@@ -66,6 +66,44 @@ def test_browser_script_cookie_readback_becomes_session_effect_fact() -> None:
     assert "PHPSESSID" in browser[0]["summary"]
 
 
+def test_content_security_policy_observation_is_preserved_for_proof() -> None:
+    facts = _facts(
+        "curl_http_probe",
+        {
+            "response_preview": (
+                "HTTP/1.1 200 OK\r\n"
+                "Content-Security-Policy: script-src 'self' https://helper.test\r\n\r\n"
+                '<form method="post"><input name="include"></form>'
+            )
+        },
+    )
+
+    assert {row["kind"] for row in facts} == {"csp_policy_observation"}
+
+
+def test_verified_session_identifier_sequence_becomes_weakness_fact() -> None:
+    sequence = _facts(
+        "http_replay_workflow",
+        {
+            "session_identifier_sequence": ["4100", "4101", "4102"],
+            "session_identifier_sequence_verified": True,
+        },
+    )
+    random_values = _facts(
+        "http_replay_workflow",
+        {"session_identifier_sequence": ["a91fd2", "2b8ae1"]},
+    )
+
+    assert {row["kind"] for row in sequence} == {
+        "session_identifier_sequence_observation"
+    }
+    assert sequence[0]["resource_kind"] == "session"
+    assert not any(
+        row["kind"] == "session_identifier_sequence_observation"
+        for row in random_values
+    )
+
+
 def test_transaction_and_differential_tools_emit_their_structural_evidence() -> None:
     transaction = _facts(
         "http_state_change_workflow",

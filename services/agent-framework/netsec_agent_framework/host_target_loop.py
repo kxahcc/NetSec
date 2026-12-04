@@ -130,7 +130,9 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
         "insecure_session_cookie",
         "session_cookie_script_access",
         "session_replay_success",
+        "session_identifier_sequence_observation",
         "session_fixation_signal",
+        "csp_policy_observation",
     }
 )
 _MAX_READ_RECEIPTS = 128
@@ -6515,6 +6517,64 @@ def _append_judge_catalog_facts(
     state.budget["judge_catalog_pending"] = pending
 
 
+def _session_identifier_sequence_signal(payload: Mapping[str, Any]) -> str:
+    """Return a proof summary only for a validated target-issued ID sequence."""
+
+    raw = payload.get("session_identifier_sequence")
+    if raw in (None, "", (), [], {}):
+        raw = payload.get("session_ids")
+    if isinstance(raw, Mapping):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return ""
+    values: list[str] = []
+    for item in raw[:16]:
+        if isinstance(item, Mapping):
+            item = (
+                item.get("identifier")
+                or item.get("session_id")
+                or item.get("id")
+                or item.get("value")
+            )
+        value = str(item or "").strip()
+        if value:
+            values.append(value)
+    if len(set(values)) < 2:
+        return ""
+    relation = str(
+        payload.get("session_identifier_sequence_relation")
+        or payload.get("identifier_sequence_relation")
+        or ""
+    ).strip().casefold()
+    verified = bool(
+        payload.get("session_identifier_sequence_verified")
+        or payload.get("identifier_sequence_verified")
+    )
+    numeric = [int(value) for value in values if re.fullmatch(r"[0-9]{1,32}", value)]
+    predictable_numeric = False
+    if len(numeric) == len(values) and len(numeric) >= 2:
+        deltas = [right - left for left, right in zip(numeric, numeric[1:])]
+        predictable_numeric = bool(deltas) and len(set(deltas)) == 1 and deltas[0] != 0
+    relation_verified = any(
+        marker in relation
+        for marker in (
+            "sequential",
+            "monotonic",
+            "increment",
+            "decrement",
+            "predictable",
+            "correlated",
+            "static",
+        )
+    )
+    if not (verified or predictable_numeric or relation_verified):
+        return ""
+    return (
+        f"The target issued {len(values)} session identifiers whose observed "
+        "sequence was explicitly verified as predictable."
+    )
+
+
 def _record_typed_evidence_facts(
     state: HostTargetLoopState,
     results: Iterable[Mapping[str, Any]],
@@ -6748,6 +6808,17 @@ def _record_typed_evidence_facts(
             r"document\.write|innerHTML|outerHTML|eval\s*\(", classification_text, re.I
         ):
             kinds.append(("dom_source_sink", "A DOM source is connected to a script sink"))
+        if dynamic_source_target and re.search(
+            r"content-security-policy|script-src\s+[^;\r\n]+|script-src\s*'self'",
+            classification_text,
+            re.I,
+        ):
+            kinds.append(
+                (
+                    "csp_policy_observation",
+                    "The target response exposed a Content-Security-Policy script boundary",
+                )
+            )
         if re.search(r"^Set-Cookie:|set-cookie:", classification_text, re.I | re.M):
             kinds.append(("cookie_set", "Target issued or changed a cookie"))
         if (
@@ -6897,17 +6968,25 @@ def _record_typed_evidence_facts(
             change = arguments.get("change")
             change = dict(change) if isinstance(change, Mapping) else {}
             request_blob = json.dumps(change or arguments, ensure_ascii=False).lower()
+            cross_site_verified = any(
+                payload.get(key) is True
+                for key in (
+                    "cross_site_verified",
+                    "csrf_verified",
+                    "same_site_cross_request_verified",
+                )
+            )
             if any(
                 marker in request_blob
                 for marker in ("password_new", "password_conf", "new_password", "confirm_password")
             ) and not any(
                 marker in request_blob
                 for marker in ("csrf_token", "user_token", "authenticity_token", "xsrf")
-            ):
+            ) and cross_site_verified:
                 kinds.append(
                     (
                         "csrf_state_change",
-                        "A tokenless state-changing request completed and was restored",
+                        "A cross-site tokenless state change completed and was restored",
                     )
                 )
                 fact_targets["csrf_state_change"] = _canonical_endpoint(
@@ -7003,6 +7082,20 @@ def _record_typed_evidence_facts(
                 )
             )
             fact_methods["browser_execution"] = request_method or "GET"
+        session_sequence_summary = _session_identifier_sequence_signal(payload)
+        if session_sequence_summary:
+            kinds.append(
+                (
+                    "session_identifier_sequence_observation",
+                    session_sequence_summary,
+                )
+            )
+            parsed_target = urlparse(target)
+            if parsed_target.scheme and parsed_target.netloc:
+                fact_targets["session_identifier_sequence_observation"] = (
+                    f"{parsed_target.scheme.casefold()}://"
+                    f"{parsed_target.netloc.casefold()}"
+                )
         session_readings = payload.get("session_readings")
         if isinstance(session_readings, list):
             session_rows = [
@@ -7351,6 +7444,8 @@ _EVIDENCE_OPPORTUNITY_HINTS = {
     "insecure_session_cookie": "weak_session",
     "session_cookie_script_access": "weak_session",
     "session_replay_success": "weak_session",
+    "session_identifier_sequence_observation": "weak_session",
+    "csp_policy_observation": "xss",
     "upload_acceptance": "file_upload",
     "upload_readback": "file_upload",
     "bounded_repetition_observation": "brute_force",
@@ -7387,6 +7482,8 @@ _EVIDENCE_OPPORTUNITY_KIND_PRIORITY = {
     "session_cookie_reading": 2,
     "session_cookie_script_access": 1,
     "session_replay_success": 1,
+    "session_identifier_sequence_observation": 1,
+    "csp_policy_observation": 2,
     "state_change_readback": 2,
     # A publicly reachable setup/install surface is a concrete exposure, not
     # generic page metadata. Rank it with other immediately actionable evidence
@@ -8032,6 +8129,7 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
             "insecure_session_cookie",
             "session_cookie_script_access",
             "session_replay_success",
+            "session_identifier_sequence_observation",
             "setup-surface-exposure",
             "source-or-config-exposure",
             "sql_error_signal",
@@ -8466,6 +8564,7 @@ _EFFECT_METHOD_AGNOSTIC_KINDS = frozenset(
         "session_cookie_reading",
         "session_cookie_script_access",
         "session_replay_success",
+        "session_identifier_sequence_observation",
         "upload_readback",
         "upload_cleanup_verified",
     }

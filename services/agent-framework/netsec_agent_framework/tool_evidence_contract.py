@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import urlparse
 
 
-_CONTENT_KEYS = ("text", "body", "content", "stdout", "output", "result_preview", "summary")
+_CONTENT_KEYS = (
+    "text",
+    "body",
+    "content",
+    "stdout",
+    "output",
+    "result_preview",
+    "response_preview",
+    "summary",
+)
 _FILE_SUFFIXES = (
     ".bak",
     ".backup",
@@ -58,6 +68,58 @@ def _non_negative_int(value: Any) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _verified_identifier_sequence(payload: Mapping[str, Any]) -> list[str]:
+    raw = payload.get("session_identifier_sequence")
+    if raw in (None, "", (), [], {}):
+        raw = payload.get("session_ids")
+    if isinstance(raw, Mapping):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return []
+    values: list[str] = []
+    for item in raw[:16]:
+        if isinstance(item, Mapping):
+            item = (
+                item.get("identifier")
+                or item.get("session_id")
+                or item.get("id")
+                or item.get("value")
+            )
+        value = _bounded(item, 240)
+        if value:
+            values.append(value)
+    if len(set(values)) < 2:
+        return []
+    relation = str(
+        payload.get("session_identifier_sequence_relation")
+        or payload.get("identifier_sequence_relation")
+        or ""
+    ).casefold()
+    verified = _bool_flag(
+        payload,
+        "session_identifier_sequence_verified",
+        "identifier_sequence_verified",
+    )
+    numeric = [int(value) for value in values if re.fullmatch(r"[0-9]{1,32}", value)]
+    numeric_predictable = False
+    if len(numeric) == len(values) and len(numeric) >= 2:
+        deltas = [right - left for left, right in zip(numeric, numeric[1:])]
+        numeric_predictable = bool(deltas) and len(set(deltas)) == 1 and deltas[0] != 0
+    relation_verified = any(
+        marker in relation
+        for marker in (
+            "sequential",
+            "monotonic",
+            "increment",
+            "decrement",
+            "predictable",
+            "correlated",
+            "static",
+        )
+    )
+    return values if verified or numeric_predictable or relation_verified else []
 
 
 def _structured_sqli_signal(payload: Mapping[str, Any]) -> bool:
@@ -244,6 +306,21 @@ def normalize_tool_typed_evidence_facts(
             "browser_execution",
             "Browser execution assertion was satisfied at the observed client-side sink.",
         )
+    observed_text = "\n".join(
+        (
+            _payload_text(payload),
+            str(payload.get("headers") or ""),
+        )
+    )
+    if re.search(
+        r"content-security-policy|script-src\s+[^;\r\n]+|script-src\s*'self'",
+        observed_text,
+        re.I,
+    ):
+        add(
+            "csp_policy_observation",
+            "The target response exposed a Content-Security-Policy script boundary.",
+        )
     if tool_id == "browser_verify" and _bool_flag(
         payload,
         "session_cookie_script_access",
@@ -269,6 +346,14 @@ def normalize_tool_typed_evidence_facts(
             "An independent HTTP client replayed the target session and received authenticated content.",
             resource_kind="session",
             resource_id=_bounded(payload.get("session_id"), 240),
+        )
+    identifier_sequence = _verified_identifier_sequence(payload)
+    if identifier_sequence:
+        add(
+            "session_identifier_sequence_observation",
+            "The target issued session identifiers whose observed sequence was explicitly verified as predictable.",
+            resource_kind="session",
+            resource_id=",".join(identifier_sequence[:4]),
         )
     if tool_id == "web_login_form":
         outcome = str(payload.get("outcome") or "").strip().lower()

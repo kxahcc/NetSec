@@ -100,6 +100,30 @@ def test_setup_finding_is_not_retargeted_to_the_poc_login_bootstrap() -> None:
     assert method == "GET"
 
 
+def test_weak_session_finding_is_not_retargeted_to_report_demo_page() -> None:
+    verdict = SimpleNamespace(
+        claim_class="weak_session",
+        target="http://target.test/",
+        method="GET",
+        parameter="",
+    )
+
+    target, method = _resource_finding_subject(
+        verdict,
+        {
+            "title": "Session cookie lacks HttpOnly",
+            "description": (
+                "The cookie was read while demonstrating execution on "
+                "http://target.test/vulnerabilities/xss_r/."
+            ),
+            "poc": "Browse http://target.test/vulnerabilities/xss_r/ and read document.cookie.",
+        },
+    )
+
+    assert target == "http://target.test"
+    assert method == "GET"
+
+
 def test_input_surface_review_debts_collapse_to_one_page_batch() -> None:
     rows = _merge_coverage_debts(
         (
@@ -833,14 +857,14 @@ def test_accepted_revision_does_not_inherit_missing_scope_from_a_lost_revision()
     assert len(ledger.findings) == 1
 
 
-def test_accepted_verdict_with_missing_evidence_fails_closed_before_finding() -> None:
+def test_accepted_verdict_keeps_judge_authority_when_limitations_remain() -> None:
     state = _state()
-    state.obligations["obligation:hypothesis:hyp-sqli"] = {
-        "id": "obligation:hypothesis:hyp-sqli",
-        "source_hypothesis_id": "hyp-sqli",
+    state.obligations["obligation:hypothesis:hyp-limited"] = {
+        "id": "obligation:hypothesis:hyp-limited",
+        "source_hypothesis_id": "hyp-limited",
         "claim_class": "sqli",
         "claim_kind": "finding",
-        "target": "http://target.test/item",
+        "target": "http://target.test/limited",
         "method": "GET",
         "parameter": "id",
         "status": "accepted",
@@ -852,20 +876,55 @@ def test_accepted_verdict_with_missing_evidence_fails_closed_before_finding() ->
             "description": "The id parameter reaches SQL.",
             "risk_level": "high",
             "impact": "The backend query result is readable.",
-            "poc": "GET /item?id=payload",
+            "poc": "GET /limited?id=payload",
             "remediation": "Use a parameterized query.",
         },
     }
 
     ledger = build_canonical_domain_ledger(state)
-    verdict = next(row for row in ledger.verdicts if row.hypothesis_id == "hyp-sqli")
+    verdict = next(row for row in ledger.verdicts if row.hypothesis_id == "hyp-limited")
 
-    assert verdict.status == "needs_evidence"
+    assert verdict.status == "accepted"
     assert verdict.missing == ("control and payload readback",)
-    assert ledger.findings == ()
     assert any(
-        debt.kind == "finding_contract"
-        and "missing evidence" in debt.reason
+        finding.target == "http://target.test/limited"
+        and finding.title == "SQL injection"
+        for finding in ledger.findings
+    )
+
+
+def test_accepted_verdict_without_evidence_cannot_become_a_finding() -> None:
+    state = _state()
+    state.obligations["obligation:hypothesis:hyp-unbound"] = {
+        "id": "obligation:hypothesis:hyp-unbound",
+        "source_hypothesis_id": "hyp-unbound",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": "http://target.test/unbound",
+        "method": "GET",
+        "parameter": "id",
+        "status": "accepted",
+        "evidence_refs": [],
+        "missing": [],
+        "decided_by": "evidence_judge",
+        "report_fields": {
+            "title": "Unbound SQL injection",
+            "description": "No target-bound evidence is cited.",
+            "risk_level": "high",
+            "impact": "The claim is not admissible.",
+            "poc": "GET /unbound?id=payload",
+            "remediation": "Use parameterized queries.",
+        },
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        finding.target == "http://target.test/unbound"
+        for finding in ledger.findings
+    )
+    assert any(
+        debt.kind == "finding_contract" and "no target-bound evidence" in debt.reason
         for debt in ledger.coverage_debt
     )
 

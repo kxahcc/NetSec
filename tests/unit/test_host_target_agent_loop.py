@@ -5880,6 +5880,84 @@ def test_weak_session_claim_does_not_inherit_an_unrelated_form_parameter() -> No
     ) == ("", "")
 
 
+def test_verified_session_identifier_sequence_becomes_claim_ready_weakness() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "http_replay_workflow",
+        "status": "success",
+        "summary": "Generated two target session identifiers.",
+        "request_arguments": {"url": "http://target.test/session/generate"},
+        "payload": {
+            "session_identifier_sequence": ["4100", "4101"],
+            "session_identifier_sequence_verified": True,
+        },
+        "evidence_refs": ["ev-session-sequence"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    fact = next(
+        row
+        for row in state.evidence_facts
+        if row["kind"] == "session_identifier_sequence_observation"
+    )
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if "weak_session" in row["suggested_claim_classes"]
+    )
+    assert fact["target"] == "http://target.test"
+    assert opportunity["claim_ready"] is True
+    assert opportunity["claim_ready_evidence_refs"] == ["ev-session-sequence"]
+
+
+def test_csp_policy_observation_is_routed_to_the_observed_post_proof_lane() -> None:
+    target = "http://target.test/report"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": "include",
+                "declared_type": "text",
+            }
+        ],
+    )
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 200 OK\n"
+            "Content-Security-Policy: script-src 'self' https://helper.test\n"
+            '<form method="post"><input name="include"></form>'
+        ),
+        "request_arguments": {"url": target, "method": "GET"},
+        "evidence_refs": ["ev-csp-policy"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if "csp_policy_observation" in row["fact_kinds"]
+    )
+    plan = next(
+        row for row in opportunity["proof_plans"] if row["claim_class"] == "xss"
+    )
+    assert plan["claim_transport"] == {
+        "target": target,
+        "method": "POST",
+        "parameter": "include",
+    }
+    assert plan["claim_ready"] is False
+    assert plan["missing_evidence"] == ["browser_execution"]
+
+
 def test_weak_session_semantic_identity_ignores_incidental_parameters() -> None:
     target = "http://target.test/"
     identities = {
@@ -6336,6 +6414,7 @@ def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() ->
             "post_change_readback_verified": True,
             "readback_verified": True,
             "rollback_verified": True,
+            "cross_site_verified": True,
             "rollback_semantic_assertion_present": True,
             "readback_semantic_assertion_present": True,
         },
@@ -6355,6 +6434,39 @@ def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() ->
     assert open_evidence_opportunities(state)[0]["suggested_claim_classes"] == [
         "csrf"
     ]
+
+
+def test_tokenless_host_transaction_without_cross_site_proof_is_not_csrf() -> None:
+    url = "http://target.test/password"
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "summary": "Tokenless state-change workflow completed.",
+        "request_arguments": {
+            "change": {
+                "url": url,
+                "method": "POST",
+                "body": "password_new=probe&password_conf=probe",
+            }
+        },
+        "payload": {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "rollback_verified": True,
+            "cross_site_verified": False,
+            "change_semantic_assertion_present": True,
+            "post_change_readback_semantic_assertion_present": True,
+            "readback_semantic_assertion_present": True,
+        },
+        "evidence_refs": ["ev-tokenless-same-site"],
+    }
+    state = _state(obligations={})
+
+    _record_typed_evidence_facts(state, (result,))
+
+    assert "csrf_state_change" not in {
+        row["kind"] for row in state.evidence_facts
+    }
 
 
 def test_csrf_claim_requires_the_transaction_lane_evidence() -> None:
@@ -15242,6 +15354,7 @@ def test_terminal_claim_resubmit_does_not_restore_settlement_coverage_mutation()
                     "method": "GET",
                     "parameter": "id",
                     "status": "accepted",
+                    "evidence_refs": ["ev-1"],
                 }
             },
             input_points=[unit],

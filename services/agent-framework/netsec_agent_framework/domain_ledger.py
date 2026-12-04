@@ -1263,10 +1263,20 @@ def _resource_finding_subject(
     description_text = str(report_fields.get("description") or "").casefold()
     lowered = text.casefold()
     strong_lowered = strong_text.casefold()
-    resource_level = (
-        canonical_class_name(verdict.claim_class)
-        in _RESOURCE_LEVEL_FINDING_CLASSES
-    )
+    claim_class = canonical_class_name(verdict.claim_class)
+    # A weak-session verdict is owned by the origin/session authority, not by
+    # whichever page happened to demonstrate object access. Report prose often
+    # names that demonstration page (for example, a reflected-XSS endpoint),
+    # and using it as the finding subject silently retargets the cookie finding.
+    # Keep the already-proved subject for authentication/session classes and
+    # only use report-mentioned resources for concrete disclosed content.
+    resource_level = claim_class in {
+        "info_disclosure",
+        "security_misconfiguration",
+        "default_credentials",
+    }
+    if claim_class == "weak_session":
+        return original_target, original_method
     if not resource_level and not any(
         marker in lowered
         for marker in (
@@ -1328,6 +1338,13 @@ def _resource_finding_subject(
         )
     }
     if index_paths:
+        original_path = unquote(original.path).rstrip("/").casefold()
+        if original_path in index_paths:
+            # A response can name sibling and child directories while proving
+            # the exact directory the verdict already targets. Preserve that
+            # proved subject; otherwise parent and child findings collapse into
+            # the longest URL mentioned in the narrative.
+            return original_target, original_method
         selected_path = sorted(index_paths, key=lambda path: (-len(path), path))[0]
         return (
             urlunsplit(
@@ -2407,25 +2424,15 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         for identity, verdict in semantic_verdicts.items()
     }
 
-    # Accepted is a proof-complete state. A Judge response that still lists
-    # missing evidence is contradictory and cannot become authoritative merely
-    # because its status string says accepted. Demote it to the actual workflow
-    # state (needs_evidence) before findings/report metrics are projected. The
-    # original Judge decision remains visible in the reason and proof history.
-    for identity, verdict in tuple(canonical_verdicts.items()):
-        if verdict.status != "accepted" or not verdict.missing:
-            continue
-        canonical_verdicts[identity] = verdict.model_copy(
-            update={
-                "status": "needs_evidence",
-                "decided_by": "accepted_verdict_missing_evidence_guard",
-                "reason": (
-                    "The Judge status was accepted but the verdict still listed "
-                    "missing evidence; finding promotion is blocked. "
-                    + verdict.reason
-                ).strip(),
-            }
-        )
+    # Judge status is the terminal security decision. Historical and current
+    # Judge responses use ``missing`` for two different things: blocking gaps
+    # and limitations/not-proven extensions that must be removed from report
+    # scope. Once the winning revision is accepted, the projection layer may
+    # not silently convert it back to needs_evidence: doing so discarded seven
+    # valid R124 capabilities because their accepted reports explicitly
+    # narrowed impact while retaining an itemized limitation list. Blocking
+    # gaps are enforced before acceptance by the Judge-update path; the ledger
+    # preserves the accepted decision and its evidence provenance here.
 
     report_fields_by_hypothesis: dict[str, dict[str, Any]] = {}
     for raw in obligations.values():
@@ -2446,8 +2453,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     finding_contract_debts: list[CoverageDebt] = []
     for verdict in canonical_verdicts.values():
         if (
-            verdict.decided_by == "accepted_verdict_missing_evidence_guard"
+            verdict.status == "accepted"
             and verdict.claim_class
+            and not verdict.evidence_refs
+            and (
+                verdict.claim_kind == "finding"
+                or (not verdict.claim_kind and bool(verdict.report_fields))
+            )
         ):
             finding_contract_debts.append(
                 CoverageDebt(
@@ -2456,10 +2468,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     target=verdict.target,
                     hypothesis_id=verdict.hypothesis_id,
                     mechanism_class=verdict.claim_class,
-                    reason=(
-                        "accepted verdict has missing evidence; finding promotion "
-                        "is blocked until the recorded gaps are closed"
-                    ),
+                    reason="accepted verdict has no target-bound evidence reference",
                 )
             )
     finding_candidates: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -2467,6 +2476,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         if (
             verdict.status != "accepted"
             or not verdict.claim_class
+            or not verdict.evidence_refs
             or not (
                 verdict.claim_kind == "finding"
                 or (not verdict.claim_kind and bool(verdict.report_fields))
