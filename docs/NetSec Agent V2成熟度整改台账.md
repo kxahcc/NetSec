@@ -3076,8 +3076,11 @@ R187 的冻结 trace 已完成第二轮离线修复，代码提交为 `a2b650135
   origin、change 必须携带现有会话 Cookie、不得含 anti-CSRF token，且该模式禁止自动注入
   form token。只有完整 change/readback/rollback 成功后才产生 `cross_site_verified=true`。
   这为 CSRF 提供了真实可执行路径，但不替代 Judge。
+- 3xx/401/403 响应不再把 endpoint 当作内容已覆盖。Host 记录 post-auth retry candidate；
+  login 成功后把候选提升到 typed workboard，直到带认证内容响应真正到达才清除。该机制不自动
+  探测目标，只防止受保护页面在登录后从前线消失。
 
-验证：full unit `4697 passed, 4 skipped`、guard `170 passed`、deterministic replay
-`46/46`、R124/R145 counterfactual `20/20`、`16/16`。R187 post-fix replay 的 invariants 与
+验证：full unit `4698 passed, 4 skipped`、guard `170 passed`、deterministic replay
+`47/47`、R124/R145 counterfactual `20/20`、`16/16`。R187 post-fix replay 的 invariants 与
 behavior 均 PASS。当前仍为 **NO-GO for another live run**：safe drafts 尚未经过 Judge，CSP 与
 authenticated phpinfo 的 empirical evidence 仍未收口，context/cache/turn 成本也未达到 ratchet。

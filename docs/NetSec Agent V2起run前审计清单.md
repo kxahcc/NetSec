@@ -770,7 +770,9 @@ R186 后新增离线门：
 - [x] scorecard/replay prompt median 统一使用 `statistics.median`；R187 两侧均为 `95,882`。
 - [x] CSRF workflow 支持 `cross_site_origin`，异源、session Cookie、无 anti-CSRF token 和
   禁止自动 token 注入四项同时满足后才可产生 `cross_site_verified`。
-- [x] full unit `4697 passed, 4 skipped`、guard `170 passed`、deterministic replay `46/46`、
+- [x] 3xx/401/403 endpoint 保持为 post-auth retry candidate，登录后进入 typed workboard，
+  只有认证后的真实内容响应才清除。
+- [x] full unit `4698 passed, 4 skipped`、guard `170 passed`、deterministic replay `47/47`、
   R124/R145 counterfactual `20/20`、`16/16`。
 - [ ] 6 个 safe drafts 尚需 Judge 与新的 live trace 认证。
 - [ ] CSP browser execution、authenticated phpinfo 和 context/cache/turn ratchet 仍未收口。

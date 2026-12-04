@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-04T22:30:00+08:00",
+  "updated_at": "2026-12-05T01:00:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -1633,6 +1633,27 @@
       "status": "closed_by_replay",
       "owner": "tool-runtime",
       "notes": "The workflow rejects same-origin, missing-cookie and token-bearing cross-site attempts. It emits cross_site_verified only after complete restoration. A future target run still must exercise the action."
+    },
+    {
+      "id": "r187-auth-gated-retry-candidate",
+      "title": "Auth-gated endpoints must remain visible after a successful login",
+      "category": "coverage",
+      "invariant": "A redirect or 401/403 response proves an authentication boundary, not completed content coverage; a later successful session must expose the endpoint as an explicit retry candidate until an authenticated content response is observed.",
+      "root_mechanism": "R187 recorded protected/inaccessible endpoints in the visited/discovered projections without preserving them as post-authentication work. The authenticated phpinfo capability therefore disappeared from practical exploration.",
+      "evidence_runs": ["r187", "r145"],
+      "fix_commit": "791000741",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_auth_gated_surface_remains_a_retry_candidate_after_login"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r187-postfix-deterministic-replay.json",
+        "docs/r187-final-state.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The candidate is surfaced in target_state and coverage guidance; a successful authenticated read removes it. No automatic target sweep or vulnerability classification is introduced."
     }
   ]
 }

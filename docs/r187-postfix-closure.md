@@ -46,12 +46,19 @@ full run.
    This adds the missing agency that R187's same-site transaction could not provide; it remains a
    ProofPlan precondition, not an automatic verdict.
 
+6. **Auth-gated surfaces survive the login boundary as retry candidates.**
+   A 3xx/401/403 response no longer marks a content surface as covered. The endpoint is kept as a
+   typed post-auth retry candidate; after a successful login it appears in the workboard and remains
+   until an authenticated content response is actually observed. This targets the missing
+   authenticated diagnostics/phpinfo behavior without letting the platform perform an automatic
+   target sweep.
+
 ## Verification
 
-- Full unit after the code changes: `4697 passed, 4 skipped`
+- Full unit after the code changes: `4698 passed, 4 skipped`
 - Guard suite: `170 passed`
-- Deterministic contract replay: `46/46` scenarios pass
-- Clean `release_regression_gate`: PASS (`dirty=false`, `4697` unit, `170` guard, `46/46`
+- Deterministic contract replay: `47/47` scenarios pass
+- Clean `release_regression_gate`: PASS (`dirty=false`, `4698` unit, `170` guard, `47/47`
   deterministic, frontend typecheck/build/checks PASS)
 - Clean `holdout_gate`: PASS (`98 passed`, `dirty=false`)
 - R124/R145 accepted-verdict counterfactual projection: `20/20` and `16/16`
@@ -63,8 +70,9 @@ full run.
 - R187 historical live remains 14 findings and is not retroactively accepted as a 20-finding run.
 - The six safe drafts must be accepted by the Judge in a future trace; their offline projection is
   not an acceptance verdict.
-- CSP still lacks browser execution evidence, and authenticated phpinfo is not present in the
-  frozen R187 evidence.
+- Auth-gated retry is now represented generically, but authenticated phpinfo still needs the next
+  trace to prove that the model actually retries the surfaced candidate.
+- CSP still lacks browser execution evidence in the frozen R187 trace.
 - Context/cache/turn efficiency remain below the runtime ratchet; the metric-source bug is fixed,
   but the historical run remains expensive.
 - No new live run is authorized from these fixes alone.
