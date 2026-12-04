@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.holdout_gate/1",
-  "generated_at": "2026-12-04T16:21:25.554274+00:00",
-  "commit": "791000741188244a232da039d8d5b62cc995a16d",
+  "generated_at": "2026-12-04T17:41:22.177818+00:00",
+  "commit": "58e1e2950d78d5008ffa85b610071e66fbed5eb3",
   "dirty": false,
   "tests": [
     "tests/unit/test_non_dvwa_holdout.py",
@@ -63,6 +63,6 @@
   ],
   "returncode": 0,
   "passed": true,
-  "stdout_tail": "........................................................................ [ 73%]\n..........................                                               [100%]\n98 passed in 19.18s",
+  "stdout_tail": "........................................................................ [ 73%]\n..........................                                               [100%]\n98 passed in 19.42s",
   "stderr_tail": ""
 }

@@ -2,7 +2,7 @@
   "schema_version": "netsec.deterministic_contract_replay/1",
   "source_run": "r164",
   "passed": true,
-  "scenario_count": 47,
+  "scenario_count": 48,
   "scenarios": [
     {
       "name": "scalar_query_parameters",
@@ -285,8 +285,14 @@
       "status": "passed",
       "error_type": "",
       "error": ""
+    },
+    {
+      "name": "r187_network_tool_batch_keeps_head_tail_within_budget",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
     }
   ],
-  "commit": "791000741188244a232da039d8d5b62cc995a16d",
+  "commit": "58e1e2950d78d5008ffa85b610071e66fbed5eb3",
   "dirty": false
 }

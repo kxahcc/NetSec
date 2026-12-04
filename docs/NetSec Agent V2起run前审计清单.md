@@ -772,7 +772,10 @@ R186 后新增离线门：
   禁止自动 token 注入四项同时满足后才可产生 `cross_site_verified`。
 - [x] 3xx/401/403 endpoint 保持为 post-auth retry candidate，登录后进入 typed workboard，
   只有认证后的真实内容响应才清除。
-- [x] full unit `4698 passed, 4 skipped`、guard `170 passed`、deterministic replay `47/47`、
+- [x] 网络工具 transcript 按 batch 共享摘要预算并保留 head/tail marker；历史参数、重复
+  ready-claim checkpoint、旧 Judge/reflection 文本均保持 append-only 但降低单条体积，
+  Host transcript watermark 未降低。
+- [x] full unit `4699 passed, 4 skipped`、guard `170 passed`、deterministic replay `48/48`、
   R124/R145 counterfactual `20/20`、`16/16`。
 - [ ] 6 个 safe drafts 尚需 Judge 与新的 live trace 认证。
 - [ ] CSP browser execution、authenticated phpinfo 和 context/cache/turn ratchet 仍未收口。

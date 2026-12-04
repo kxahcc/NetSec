@@ -3079,8 +3079,12 @@ R187 的冻结 trace 已完成第二轮离线修复，代码提交为 `a2b650135
 - 3xx/401/403 响应不再把 endpoint 当作内容已覆盖。Host 记录 post-auth retry candidate；
   login 成功后把候选提升到 typed workboard，直到带认证内容响应真正到达才清除。该机制不自动
   探测目标，只防止受保护页面在登录后从前线消失。
+- transcript 写入成本进一步压缩：网络工具结果按 batch 共享 digest 预算并保留 head/tail
+  marker；历史工具参数在 paired result/evidence handle 已存在后仅保留极小 preview；重复
+  ready-claim checkpoint 只保留计数和代表 ID；旧 Judge/reflection 文本结构化裁剪。完整的
+  Host transcript 和 316.8K watermark 没有被降低。
 
-验证：full unit `4698 passed, 4 skipped`、guard `170 passed`、deterministic replay
-`47/47`、R124/R145 counterfactual `20/20`、`16/16`。R187 post-fix replay 的 invariants 与
+验证：full unit `4699 passed, 4 skipped`、guard `170 passed`、deterministic replay
+`48/48`、R124/R145 counterfactual `20/20`、`16/16`。R187 post-fix replay 的 invariants 与
 behavior 均 PASS。当前仍为 **NO-GO for another live run**：safe drafts 尚未经过 Judge，CSP 与
 authenticated phpinfo 的 empirical evidence 仍未收口，context/cache/turn 成本也未达到 ratchet。

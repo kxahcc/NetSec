@@ -53,12 +53,19 @@ full run.
    authenticated diagnostics/phpinfo behavior without letting the platform perform an automatic
    target sweep.
 
+7. **Transcript append cost is bounded without shortening the Host watermark.**
+   Network tool summaries share one per-batch preview budget and retain head/tail markers;
+   historical tool arguments are reduced after execution because the paired result, evidence ref,
+   and artifact handle remain authoritative. Repeated ready-claim checkpoints keep counts plus a
+   small representative ID set, and old Judge/reflection guidance is structurally compacted. The
+   full Host transcript and the 316.8K-token watermark are unchanged.
+
 ## Verification
 
-- Full unit after the code changes: `4698 passed, 4 skipped`
+- Full unit after the code changes: `4699 passed, 4 skipped`
 - Guard suite: `170 passed`
-- Deterministic contract replay: `47/47` scenarios pass
-- Clean `release_regression_gate`: PASS (`dirty=false`, `4698` unit, `170` guard, `47/47`
+- Deterministic contract replay: `48/48` scenarios pass
+- Clean `release_regression_gate`: PASS (`dirty=false`, `4699` unit, `170` guard, `48/48`
   deterministic, frontend typecheck/build/checks PASS)
 - Clean `holdout_gate`: PASS (`98 passed`, `dirty=false`)
 - R124/R145 accepted-verdict counterfactual projection: `20/20` and `16/16`

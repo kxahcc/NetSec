@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-05T01:00:00+08:00",
+  "updated_at": "2026-12-05T02:00:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -1654,6 +1654,28 @@
       "status": "closed_by_replay",
       "owner": "agent-platform",
       "notes": "The candidate is surfaced in target_state and coverage guidance; a successful authenticated read removes it. No automatic target sweep or vulnerability classification is introduced."
+    },
+    {
+      "id": "r187-transcript-entry-budget",
+      "title": "Host transcript append cost must preserve evidence and cache shape without oversized prose",
+      "category": "runtime",
+      "invariant": "Historical tool output, arguments, claim checkpoints and repair guidance may be bounded only when typed facts, evidence refs and artifact handles remain durable; the context ceiling and transcript watermark must not be reduced as a proxy.",
+      "root_mechanism": "R187 prompt median reached 95,882 tokens with 538,619 transcript characters: tool results 268K, assistant tool-call arguments 127K, repeated ready-claim checkpoints 22K, reflected guidance and Judge feedback accumulated in append-only history.",
+      "evidence_runs": ["r187", "r186"],
+      "fix_commit": "adbe74d7f",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_network_tool_summary_batch_preserves_markers_within_budget",
+        "tests/unit/test_host_target_agent_loop.py::test_historical_tool_arguments_are_bounded_after_execution"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r187-postfix-deterministic-replay.json",
+        "docs/r187-postfix-regression-gate.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "Network result batches now share a bounded head-tail summary budget; executed-call arguments keep a minimal historical preview; repeated checkpoints carry counts and representative IDs. The full transcript and 316.8K-token watermark remain unchanged. Future live metrics are still required to certify the efficiency target."
     }
   ]
 }
