@@ -51,6 +51,9 @@ full run.
 - Full unit after the code changes: `4697 passed, 4 skipped`
 - Guard suite: `170 passed`
 - Deterministic contract replay: `46/46` scenarios pass
+- Clean `release_regression_gate`: PASS (`dirty=false`, `4697` unit, `170` guard, `46/46`
+  deterministic, frontend typecheck/build/checks PASS)
+- Clean `holdout_gate`: PASS (`98 passed`, `dirty=false`)
 - R124/R145 accepted-verdict counterfactual projection: `20/20` and `16/16`
 - R187 post-fix trace replay: invariants PASS, behavior PASS, violations `0`
 - R187 prompt median after the parity fix: `95,882` in both scorecard and replay
@@ -65,3 +68,10 @@ full run.
 - Context/cache/turn efficiency remain below the runtime ratchet; the metric-source bug is fixed,
   but the historical run remains expensive.
 - No new live run is authorized from these fixes alone.
+
+The post-fix release gate confirms `closure_ledger_valid=true`,
+`no_blocking_closure_entries=true`, `runtime_ownership=true`, `holdout_gate=true`, and
+`full_regression_gate=true`. It remains FAIL only for historical R187 capability/metrics (and the
+absence of a new run-bound release provenance): `14` findings, core `5/6`, extended `2/8`, cache
+`87.47%`, 109 turns and 120 Host calls. This is the intended fail-closed result, not a new failure of
+the offline fixes.
