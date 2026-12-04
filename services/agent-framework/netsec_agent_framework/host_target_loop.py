@@ -8456,6 +8456,153 @@ def _claim_repair_safe_draft(
     }
 
 
+def _claim_safe_draft_matches_claim(
+    draft: Mapping[str, Any],
+    claim: Mapping[str, Any],
+) -> bool:
+    """Return whether a stored safe draft describes the exact claim surface."""
+
+    draft_refs = set(_string_values(draft.get("evidence_refs")))
+    claim_refs = set(_string_values(claim.get("evidence_refs") or claim.get("evidence_ref")))
+    if draft_refs and claim_refs and not draft_refs.intersection(claim_refs):
+        return False
+    for key in ("target", "method", "parameter", "claim_class"):
+        expected = str(draft.get(key) or "").strip()
+        actual = str(claim.get(key) or claim.get("class") or "").strip()
+        if not expected or not actual:
+            continue
+        if key == "target":
+            if _canonical_endpoint(expected) != _canonical_endpoint(actual):
+                return False
+        elif key == "method":
+            if expected.upper() != actual.upper():
+                return False
+        elif key == "parameter":
+            if expected.casefold() != actual.casefold():
+                return False
+        elif canonical_class_name(expected) != canonical_class_name(actual):
+            return False
+    return True
+
+
+def _apply_repeated_claim_safe_draft(
+    state: HostTargetLoopState,
+    claim: dict[str, Any],
+    obligation_id: str,
+) -> bool:
+    """Use the platform's conservative draft after two failed model claims.
+
+    This is a contract normalizer, not an acceptance path: the exact draft is
+    still submitted to the independent Judge. R187 showed that merely showing
+    the safe draft in the prompt did not prevent a third overclaim from
+    terminalising an otherwise claim-ready reflected-XSS obligation.
+    """
+
+    counts = state.budget.get("claim_contract_failure_counts")
+    if not isinstance(counts, Mapping) or _non_negative_int(counts.get(obligation_id)) < 2:
+        return False
+    drafts = state.budget.get("claim_repair_safe_drafts")
+    draft = drafts.get(obligation_id) if isinstance(drafts, Mapping) else None
+    if not isinstance(draft, Mapping) or not _claim_safe_draft_matches_claim(draft, claim):
+        return False
+    refs = _string_values(draft.get("evidence_refs"))
+    report_fields = draft.get("report_fields")
+    if not refs or not isinstance(report_fields, Mapping):
+        return False
+    claim.update(
+        {
+            "claim_class": str(draft.get("claim_class") or claim.get("claim_class") or ""),
+            "claim_kind": "finding",
+            "claim": str(draft.get("claim") or "").strip(),
+            "evidence_refs": refs,
+            "target": str(draft.get("target") or claim.get("target") or ""),
+            "method": str(draft.get("method") or claim.get("method") or "GET").upper(),
+            "parameter": str(draft.get("parameter") or ""),
+            "report_fields": dict(report_fields),
+        }
+    )
+    state.budget["claim_safe_draft_applied_ids"] = list(
+        dict.fromkeys(
+            (
+                *_string_values(state.budget.get("claim_safe_draft_applied_ids")),
+                obligation_id,
+            )
+        )
+    )
+    state.memory.append(
+        {
+            "kind": "claim_safe_draft_applied_after_repeated_contract_failure",
+            "obligation_id": obligation_id,
+            "turn_index": state.turn_index,
+        }
+    )
+    return True
+
+
+def _settlement_safe_claim_drafts(
+    state: HostTargetLoopState,
+    obligation_ids: Iterable[str],
+    opportunity_ids: Iterable[str],
+    *,
+    limit: int = _MAX_CLAIMS_PER_TURN,
+) -> list[dict[str, Any]]:
+    """Project at most one conservative finding draft per claim-ready identity."""
+
+    drafts: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str, tuple[str, ...]]] = set()
+
+    def add(draft: Mapping[str, Any], subject_id: str) -> None:
+        refs = tuple(sorted(_string_values(draft.get("evidence_refs"))))
+        claim_class = canonical_class_name(draft.get("claim_class"))
+        target = _canonical_endpoint(draft.get("target"))
+        method = str(draft.get("method") or "GET").strip().upper()
+        parameter = str(draft.get("parameter") or "").strip().casefold()
+        report_fields = draft.get("report_fields")
+        if (
+            len(drafts) >= limit
+            or not subject_id
+            or not claim_class
+            or not target
+            or not refs
+            or not isinstance(report_fields, Mapping)
+        ):
+            return
+        identity = (claim_class, target.casefold(), method, parameter, refs)
+        if identity in seen:
+            return
+        seen.add(identity)
+        drafts.append(
+            {
+                **dict(draft),
+                "obligation_id": subject_id,
+                "claim_class": claim_class,
+                "claim_kind": "finding",
+                "target": target,
+                "method": method,
+                "parameter": parameter,
+                "evidence_refs": list(refs),
+                "report_fields": dict(report_fields),
+                "source": "platform_projected_from_existing_evidence",
+            }
+        )
+
+    for obligation_id in dict.fromkeys(str(item) for item in obligation_ids if item):
+        add(_claim_repair_safe_draft(state, obligation_id), obligation_id)
+    opportunity_rows = {
+        str(row.get("opportunity_id") or ""): row
+        for row in open_evidence_opportunities(state, limit=None)
+        if str(row.get("opportunity_id") or "")
+    }
+    for opportunity_id in dict.fromkeys(str(item) for item in opportunity_ids if item):
+        opportunity = opportunity_rows.get(opportunity_id)
+        if not isinstance(opportunity, Mapping):
+            continue
+        for draft in _candidate_claim_drafts(opportunity):
+            add(draft, opportunity_id)
+            break
+    return drafts
+
+
 def _record_claim_contract_failures(
     state: HostTargetLoopState,
     obligation_ids: Iterable[str],
@@ -19933,6 +20080,7 @@ def validate_agent_decision_turn(
             claim["obligation_id"] = obligation_id
             submission_obligation_ids.append(obligation_id)
             bound_obligation = update.obligations[obligation_id]
+            _apply_repeated_claim_safe_draft(update, claim, obligation_id)
             claim_evidence_refs = _string_values(
                 claim.get("evidence_refs") or claim.get("evidence_ref")
             )
@@ -20815,10 +20963,56 @@ def validate_agent_decision_turn(
         target_unreachable = bool(settlement.get("target_unreachable")) or isinstance(
             update.budget.get("target_unreachable"), Mapping
         )
+        settlement_safe_drafts: list[dict[str, Any]] = []
+        safe_draft_auto_count = _non_negative_int(
+            update.budget.get("settlement_safe_draft_auto_submit_count")
+        )
+        if (
+            bool(update.budget.get("settlement_mode"))
+            and (triage_obligation_ids or triage_opportunity_ids)
+            and safe_draft_auto_count < 2
+            and _settlement_has_followup_turn(update)
+            and not target_unreachable
+        ):
+            settlement_safe_drafts = _settlement_safe_claim_drafts(
+                update,
+                triage_obligation_ids,
+                triage_opportunity_ids,
+            )
         source_attribution_rejections = _non_negative_int(
             update.budget.get("settlement_finish_source_attribution_rejections")
         )
-        if (
+        if settlement_safe_drafts:
+            update.budget["settlement_safe_draft_auto_submit_count"] = (
+                safe_draft_auto_count + 1
+            )
+            update.budget["settlement_safe_draft_auto_submit_ids"] = [
+                str(row.get("obligation_id") or "") for row in settlement_safe_drafts
+            ]
+            update.claim_submissions = settlement_safe_drafts
+            update.loop_condition = VERIFY_CLAIMS
+            decision = "submit_claims"
+            update.memory.append(
+                {
+                    "kind": "settlement_safe_drafts_submitted",
+                    "obligation_ids": [
+                        str(row.get("obligation_id") or "")
+                        for row in settlement_safe_drafts
+                    ],
+                    "claim_classes": [
+                        str(row.get("claim_class") or "")
+                        for row in settlement_safe_drafts
+                    ],
+                    "turn_index": update.turn_index,
+                    "instruction": (
+                        "The model finished after tool freeze while exact claim-ready "
+                        "evidence remained. The platform submitted only conservative "
+                        "drafts projected from those evidence refs; the independent "
+                        "Judge remains authoritative."
+                    ),
+                }
+            )
+        elif (
             bool(update.budget.get("settlement_mode"))
             and (triage_obligation_ids or triage_opportunity_ids)
             and triage_rejections < 1

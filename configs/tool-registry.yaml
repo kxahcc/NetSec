@@ -381,6 +381,9 @@ tools:
           - required: [assert_contains]
           - required: [assert_not_contains]
       headers: optional_string_map
+      cross_site_origin:
+        type: string
+        description: "Optional foreign http(s) origin for a tokenless cross-site state-change proof. The change phase receives Origin/Referer from this origin and must already carry the target session Cookie; same-origin values or token-bearing changes are rejected."
       timeout_seconds: optional_integer
       reason: optional_string
     output_parser: http_response_summary

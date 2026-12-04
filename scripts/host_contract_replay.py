@@ -14,6 +14,7 @@ import gzip
 import hashlib
 import json
 import re
+from statistics import median
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Mapping
@@ -1023,11 +1024,11 @@ def audit_events(payload: Any) -> dict[str, Any]:
         "judge_batch_sizes": judge_batch_sizes,
         "judge_prefix_reuse": judge_prefix_reuse,
         "tool_usage": tool_usage,
-        "prompt_token_median": prompt_tokens[len(prompt_tokens) // 2]
+        "prompt_token_median": int(median(prompt_tokens))
         if prompt_tokens
         else None,
         "host_prompt_token_median": (
-            host_prompt_tokens[len(host_prompt_tokens) // 2]
+            int(median(host_prompt_tokens))
             if host_prompt_tokens
             else None
         ),

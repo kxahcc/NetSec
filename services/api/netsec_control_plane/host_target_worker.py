@@ -494,7 +494,9 @@ _HOST_TARGET_TOOL_CONTRACT_HINTS = {
         "baseline, change, post-change readback, "
         "rollback, and the same readback after rollback. For stored client-side "
         "execution, set effect_probe to browser_verify while the write is still "
-        "present; rollback remains mandatory and executes afterward."
+        "present; rollback remains mandatory and executes afterward. For CSRF, "
+        "supply cross_site_origin with a foreign http(s) origin while the change "
+        "carries the existing session Cookie and no anti-CSRF token."
     ),
     "resource_read": (
         "Prefer typed facts and read receipts; read an exact artifact or virtual "

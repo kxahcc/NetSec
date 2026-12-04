@@ -645,6 +645,19 @@ class _AllMatchedIntruderClient(_FakeWorkflowClient):
         return super().post_json(path, payload)
 
 
+class _TokenFormWorkflowClient(_FakeWorkflowClient):
+    def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+        response = super().post_json(path, payload)
+        if path.endswith("/web-traffic/replay") and not payload.get(
+            "headers_override"
+        ):
+            response["response_preview"] = (
+                '<form method="post"><input type="hidden" '
+                'name="user_token" value="server-token"></form>'
+            )
+        return response
+
+
 class _MixedIntruderClient(_FakeWorkflowClient):
     def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         if path.endswith("/web-traffic/intruder:run"):
@@ -773,6 +786,213 @@ def test_state_change_workflow_executes_rollback_and_readback(tmp_path) -> None:
         "/engagements/eng-state-change/web-traffic/replay",
         "/engagements/eng-state-change/web-traffic/replay",
     ]
+
+
+def test_state_change_workflow_cross_site_origin_proves_tokenless_session_request(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-cross-site",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "cross_site_origin": "https://csrf-proof.invalid",
+            "baseline": {
+                "url": "http://target.test/account",
+                "method": "GET",
+                "assert_contains": ["old-state"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "change": {
+                "url": "http://target.test/password",
+                "method": "POST",
+                "body_type": "form",
+                "body": "password_new=new&password_conf=new&Change=Change",
+                "assert_contains": ["Password Changed"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "post_change_readback": {
+                "url": "http://target.test/account",
+                "method": "GET",
+                "assert_contains": ["new-state"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "rollback": {
+                "url": "http://target.test/password",
+                "method": "POST",
+                "body_type": "form",
+                "body": "password_new=old&password_conf=old&Change=Change",
+                "assert_contains": ["Password Changed"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "readback": {
+                "url": "http://target.test/account",
+                "method": "GET",
+                "assert_contains": ["old-state"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+        }
+    )
+
+    assert result.output.status == "success"
+    payload = json.loads(result.output.stdout)
+    assert payload["cross_site_origin"] == "https://csrf-proof.invalid"
+    assert payload["cross_site_verified"] is True
+    change_call = next(
+        row
+        for _, row in client.calls
+        if isinstance(row.get("body_override"), str)
+        and "password_new=new" in str(row.get("body_override"))
+    )
+    headers = change_call["headers_override"]
+    assert headers["Origin"] == "https://csrf-proof.invalid"
+    assert headers["Referer"] == "https://csrf-proof.invalid/"
+    assert headers["Cookie"] == "PHPSESSID=session"
+
+
+def test_state_change_workflow_rejects_same_origin_csrf_label(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-same-origin",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    result = runtime._call_http_state_change_workflow(
+        {
+            "cross_site_origin": "http://target.test",
+            "change": {
+                "url": "http://target.test/password",
+                "assert_contains": ["ok"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "rollback": {
+                "url": "http://target.test/password",
+                "assert_contains": ["ok"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "readback": {
+                "url": "http://target.test/account",
+                "assert_contains": ["ok"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+        }
+    )
+    assert result.output.status == "invalid_arguments"
+    assert "must differ" in result.output.summary
+
+
+def test_state_change_workflow_cross_site_rejects_anti_csrf_token(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-token",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    result = runtime._call_http_state_change_workflow(
+        {
+            "cross_site_origin": "https://csrf-proof.invalid",
+            "change": {
+                "url": "http://target.test/password",
+                "body_type": "form",
+                "body": "password_new=new&user_token=secret&Change=Change",
+                "assert_contains": ["ok"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "rollback": {
+                "url": "http://target.test/password",
+                "assert_contains": ["ok"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "readback": {
+                "url": "http://target.test/account",
+                "assert_contains": ["ok"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+        }
+    )
+    assert result.output.status == "invalid_arguments"
+    assert "anti-CSRF token" in result.output.summary
+
+
+def test_cross_site_workflow_does_not_auto_inject_an_anti_csrf_token(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _TokenFormWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-no-token-injection",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    result = runtime._call_http_state_change_workflow(
+        {
+            "cross_site_origin": "https://csrf-proof.invalid",
+            "baseline": {
+                "url": "http://target.test/password",
+                "method": "GET",
+                "assert_contains": ["token"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "change": {
+                "url": "http://target.test/password",
+                "method": "POST",
+                "body_type": "form",
+                "body": "password_new=new&password_conf=new&Change=Change",
+                "assert_contains": ["ok"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "rollback": {
+                "url": "http://target.test/password",
+                "method": "POST",
+                "body_type": "form",
+                "body": "password_new=old&password_conf=old&Change=Change",
+                "assert_contains": ["ok"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+            "readback": {
+                "url": "http://target.test/password",
+                "method": "GET",
+                "assert_contains": ["token"],
+                "headers": {"Cookie": "PHPSESSID=session"},
+            },
+        }
+    )
+    payload = json.loads(result.output.stdout)
+    assert payload["auto_form_token_injected"] == ""
+    change_call = next(
+        row
+        for _, row in client.calls
+        if isinstance(row.get("body_override"), str)
+        and "password_new=new" in str(row.get("body_override"))
+    )
+    assert "user_token=" not in str(change_call["body_override"])
 
 
 def test_state_change_workflow_accepts_multi_status_assertions(tmp_path) -> None:

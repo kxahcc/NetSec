@@ -58,6 +58,9 @@ CLASS_ALIASES: dict[str, str] = {
     "insecure_file_storage_directory_listing": "info_disclosure",
     "misconfiguration": "security_misconfiguration",
     "weak_authentication": "auth",
+    "brute_force_authentication": "brute_force",
+    "bruteforce": "brute_force",
+    "credential_brute_force": "brute_force",
     "insufficient_session_entropy": "weak_session",
     "insecure_session_cookie": "weak_session",
     # Models legitimately describe the observed effect before naming the

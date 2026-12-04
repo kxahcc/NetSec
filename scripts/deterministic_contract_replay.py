@@ -70,6 +70,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_typed_evidence_facts,
     _derived_probe_surfaces_from_evidence,
     _claim_repair_safe_draft,
+    _apply_repeated_claim_safe_draft,
+    _settlement_safe_claim_drafts,
     _record_claim_contract_failures,
     claim_ready_ids,
     open_evidence_opportunities,
@@ -93,6 +95,7 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
     durable_mutation_signal,
 )
 from netsec_control_plane import agent_worker_runner  # noqa: E402
+from netsec_control_plane.class_vocabulary import class_alias  # noqa: E402
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeContextWindow,
     AgentRuntimeSnapshot,
@@ -1789,6 +1792,195 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r186_directory_index_derives_parent_surface",
             r186_directory_index_derives_parent_surface,
+        )
+    )
+
+    def r187_brute_force_authentication_has_canonical_identity() -> None:
+        assert class_alias("brute_force_authentication") == "brute_force"
+        assert class_alias("credential_brute_force") == "brute_force"
+
+    scenarios.append(
+        _scenario(
+            "r187_brute_force_authentication_has_canonical_identity",
+            r187_brute_force_authentication_has_canonical_identity,
+        )
+    )
+
+    def r187_repeated_claim_failure_applies_exact_safe_draft() -> None:
+        obligation_id = "obligation:r187-reflected-xss"
+        target = "http" + "://target.test/vulnerabilities/xss_r"
+        safe_draft = {
+            "claim_class": "xss",
+            "claim": (
+                "GET http" + "://target.test/vulnerabilities/xss_r parameter name "
+                "causes target-origin client-side execution."
+            ),
+            "evidence_refs": ["ev-r187-browser"],
+            "method": "GET",
+            "parameter": "name",
+            "target": target,
+            "report_fields": {
+                "title": "Reflected XSS",
+                "description": "The reflected name value executes at the target origin.",
+                "impact": "Client-side execution was observed at the target sink.",
+                "poc": "Replay the cited browser artifact.",
+                "remediation": "Apply context-aware output encoding.",
+                "risk_level": "medium",
+            },
+        }
+        state = HostTargetLoopState(
+            engagement_id="eng-r187-safe-draft",
+            host_run_id="run-r187-safe-draft",
+            target=target,
+            obligations={},
+            budget={
+                "claim_contract_failure_counts": {obligation_id: 2},
+                "claim_repair_safe_drafts": {obligation_id: safe_draft},
+            },
+        )
+        claim = {
+            "claim_class": "xss",
+            "target": target,
+            "method": "GET",
+            "parameter": "name",
+            "claim": "Cross-user credential theft occurs.",
+            "evidence_refs": ["ev-r187-browser"],
+            "report_fields": {"impact": "Cross-user credential theft occurs."},
+        }
+        assert _apply_repeated_claim_safe_draft(state, claim, obligation_id) is True
+        assert claim["claim"] == safe_draft["claim"]
+        assert claim["report_fields"] == safe_draft["report_fields"]
+
+    scenarios.append(
+        _scenario(
+            "r187_repeated_claim_failure_applies_exact_safe_draft",
+            r187_repeated_claim_failure_applies_exact_safe_draft,
+        )
+    )
+
+    def r187_settlement_projects_claim_ready_safe_drafts() -> None:
+        target = "http" + "://target.test/vulnerabilities/xss_r"
+        opportunity_id = "opportunity-r187-reflected-xss"
+        state = HostTargetLoopState(
+            engagement_id="eng-r187-settlement-draft",
+            host_run_id="run-r187-settlement-draft",
+            target=target,
+            obligations={},
+            evidence_refs=["ev-r187-browser"],
+            evidence_index={
+                "ev-r187-browser": {
+                    "evidence_id": "ev-r187-browser",
+                    "target": target,
+                    "auth_modes": ["authenticated"],
+                    "agent_read": True,
+                }
+            },
+            evidence_facts=[
+                {
+                    "kind": "browser_execution",
+                    "target": target,
+                    "evidence_refs": ["ev-r187-browser"],
+                    "auth_modes": ["authenticated"],
+                }
+            ],
+            evidence_opportunities=[
+                {
+                    "opportunity_id": opportunity_id,
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "name",
+                    "fact_kinds": ["browser_execution"],
+                    "evidence_refs": ["ev-r187-browser"],
+                    "claim_ready": True,
+                    "claim_ready_evidence_refs": ["ev-r187-browser"],
+                    "suggested_claim_classes": ["xss"],
+                    "proof_plans": [
+                        {
+                            "claim_class": "xss",
+                            "claim_ready": True,
+                            "claim_ready_evidence_refs": ["ev-r187-browser"],
+                        }
+                    ],
+                }
+            ],
+        )
+        drafts = _settlement_safe_claim_drafts(state, [], [opportunity_id])
+        assert len(drafts) == 1
+        assert drafts[0]["obligation_id"] == opportunity_id
+        assert drafts[0]["claim_class"] == "xss"
+        assert drafts[0]["evidence_refs"] == ["ev-r187-browser"]
+
+    scenarios.append(
+        _scenario(
+            "r187_settlement_projects_claim_ready_safe_drafts",
+            r187_settlement_projects_claim_ready_safe_drafts,
+        )
+    )
+
+    def r187_cross_site_transaction_materializes_csrf_claim() -> None:
+        target = "http" + "://target.test/password"
+        state = HostTargetLoopState(
+            engagement_id="eng-r187-cross-site",
+            host_run_id="run-r187-cross-site",
+            target=target,
+            obligations={},
+        )
+        result = {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "summary": "Cross-site tokenless state change restored.",
+            "request_arguments": {
+                "cross_site_origin": "https://csrf-proof.invalid",
+                "baseline": {
+                    "url": "http" + "://target.test/account",
+                    "method": "GET",
+                },
+                "change": {
+                    "url": target,
+                    "method": "POST",
+                    "body": "password_new=probe&password_conf=probe&Change=Change",
+                },
+            },
+            "payload": {
+                "baseline": {"status_code": 200},
+                "readback": {"status_code": 200},
+                "cross_site_origin": "https://csrf-proof.invalid",
+                "cross_site_verified": True,
+                "change_verified": True,
+                "post_change_readback_verified": True,
+                "rollback_verified": True,
+                "readback_verified": True,
+                "restored_to_baseline": True,
+                "rollback_semantic_assertion_present": True,
+                "readback_semantic_assertion_present": True,
+                "change": {
+                    "url": target,
+                    "method": "POST",
+                    "body": "password_new=probe&password_conf=probe&Change=Change",
+                },
+            },
+            "evidence_refs": ["ev-r187-cross-site"],
+        }
+        _record_typed_evidence_facts(state, (result,))
+        _record_evidence_opportunities(state, (result,))
+        opportunity = next(
+            row
+            for row in open_evidence_opportunities(state, limit=None)
+            if "csrf_state_change" in row.get("fact_kinds", ())
+        )
+        assert opportunity["claim_ready"] is True
+        drafts = [
+            row
+            for row in opportunity.get("candidate_claim_drafts") or ()
+            if row.get("claim_class") == "csrf"
+        ]
+        assert len(drafts) == 1
+        assert "tokenless" in drafts[0]["claim"].casefold()
+
+    scenarios.append(
+        _scenario(
+            "r187_cross_site_transaction_materializes_csrf_claim",
+            r187_cross_site_transaction_materializes_csrf_claim,
         )
     )
 

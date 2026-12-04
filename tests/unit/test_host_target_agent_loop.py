@@ -90,6 +90,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_evidence_opportunities,
     _evidence_opportunity_priority,
     _candidate_claim_drafts,
+    _settlement_safe_claim_drafts,
     _reconcile_terminal_hypothesis_status,
     _apply_source_hypothesis_verdict,
     _record_claim_revision_requirement,
@@ -9887,6 +9888,7 @@ def test_repeated_same_claim_contract_failure_uses_one_exact_safe_draft() -> Non
                 "evidence_id": "ev-browser",
                 "target": target,
                 "auth_modes": ["authenticated"],
+                "agent_read": True,
             }
         },
         evidence_facts=[
@@ -9953,6 +9955,197 @@ def test_repeated_same_claim_contract_failure_uses_one_exact_safe_draft() -> Non
     assert draft["claim_class"] == "xss"
     assert "cross-user" not in draft["claim"].casefold()
     assert "another user" not in draft["report_fields"]["impact"].casefold()
+
+
+def test_second_claim_contract_failure_applies_exact_safe_draft_before_judge() -> None:
+    obligation_id = "obligation:hypothesis:claim_r187_reflected_xss"
+    target = "http://target.test/vulnerabilities/xss_r"
+    safe_draft = {
+        "claim_class": "xss",
+        "claim": (
+            "GET http://target.test/vulnerabilities/xss_r parameter name causes "
+            "target-origin execution of attacker-controlled client-side content."
+        ),
+        "evidence_refs": ["ev-browser"],
+        "method": "GET",
+        "parameter": "name",
+        "target": target,
+        "report_fields": {
+            "title": "Client-side script execution at the target origin",
+            "description": "The name parameter executes script at the target origin.",
+            "impact": (
+                "Attacker-controlled client-side content executed at the observed target "
+                "sink. No cross-user delivery or credential theft is asserted."
+            ),
+            "poc": "Replay the cited browser artifact.",
+            "repro": "Use the cited target-bound browser evidence.",
+            "remediation": "Apply context-aware output encoding.",
+            "cwe": "CWE-79",
+            "risk_level": "medium",
+        },
+        "obligation_id": obligation_id,
+        "source": "platform_projected_from_obligation_evidence",
+    }
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "status": "ready_for_claim",
+                "claim_class": "xss",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "evidence_refs": ["ev-browser"],
+            }
+        },
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["authenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "evidence_refs": ["ev-browser"],
+                "auth_modes": ["authenticated"],
+            }
+        ],
+        budget={
+            "claim_contract_failure_counts": {obligation_id: 2},
+            "claim_repair_safe_drafts": {obligation_id: safe_draft},
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": obligation_id,
+                    "claim_class": "xss",
+                    "claim_kind": "finding",
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "name",
+                    "claim": "This delivers cross-user execution to every victim.",
+                    "evidence_refs": ["ev-browser"],
+                    "report_fields": {
+                        "title": "Reflected XSS",
+                        "description": "Reflected input executes.",
+                        "impact": "Cross-user execution steals every user's credentials.",
+                        "poc": "Open the reflected payload.",
+                        "remediation": "Encode output.",
+                        "risk_level": "high",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.loop_condition == VERIFY_CLAIMS
+    assert len(updated.claim_submissions) == 1
+    submitted = updated.claim_submissions[0]
+    assert submitted["claim"] == safe_draft["claim"]
+    assert submitted["report_fields"] == safe_draft["report_fields"]
+    assert "cross-user" not in submitted["claim"].casefold()
+    assert obligation_id in updated.budget["claim_safe_draft_applied_ids"]
+
+
+def test_settlement_finish_submits_exact_safe_claims_before_partial_finish() -> None:
+    target = "http://target.test/vulnerabilities/xss_r"
+    opportunity_id = "evidence-opportunity-r187-reflected-xss"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["authenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "evidence_refs": ["ev-browser"],
+                "auth_modes": ["authenticated"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": opportunity_id,
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        budget={
+            "settlement_mode": True,
+            "proof_budget_handoff_turn": 10,
+            "max_settlement_turns": 16,
+            "max_turns": 10,
+        },
+        turn_index=12,
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {"decision": "finish", "reason": "Tools are frozen."},
+    )
+
+    assert condition == "submit_claims"
+    assert updated.loop_condition == VERIFY_CLAIMS
+    assert len(updated.claim_submissions) == 1
+    assert updated.claim_submissions[0]["obligation_id"] == opportunity_id
+    assert updated.claim_submissions[0]["claim_class"] == "xss"
+    assert updated.claim_submissions[0]["evidence_refs"] == ["ev-browser"]
+    assert updated.budget["settlement_safe_draft_auto_submit_count"] == 1
+    assert any(
+        row.get("kind") == "settlement_safe_drafts_submitted"
+        for row in updated.memory
+        if isinstance(row, dict)
+    )
+
+
+def test_r187_frozen_state_projects_the_claim_ready_safe_drafts() -> None:
+    fixture = ROOT / "docs" / "r187-final-state.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    obligation_ids, opportunity_ids = claim_ready_ids(state)
+    drafts = _settlement_safe_claim_drafts(state, obligation_ids, opportunity_ids)
+
+    by_target = {str(row.get("target") or ""): row for row in drafts}
+    assert len(drafts) == 6
+    reflected_xss = by_target["http://127.0.0.1:9100/vulnerabilities/xss_r"]
+    assert reflected_xss["claim_class"] == "xss"
+    assert reflected_xss["evidence_refs"] == [
+        "ev_tool_host_asset_url_bafd3a744caf88caff06_handoff_036508131d799cb8:91f61d354a1df1d78aab59ae"
+    ]
+    assert "http://127.0.0.1:9100/hackable/users" in by_target
+    assert "http://127.0.0.1:9100/hackable/uploads" in by_target
 
 
 def test_typed_state_snapshot_is_recorded_once_for_prefix_reuse() -> None:

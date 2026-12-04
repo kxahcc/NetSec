@@ -1417,6 +1417,9 @@ def test_proof_frontier_exposes_concrete_browser_and_bruteforce_actions() -> Non
     csrf_contract = by_endpoint["/account/password"]["tool_contract"]
     assert csrf_contract["tool_id"] == "http_state_change_workflow"
     assert csrf_contract["tool_arguments_template"]["change"]["method"] == "GET"
+    assert csrf_contract["tool_arguments_template"]["cross_site_origin"].startswith(
+        "https://"
+    )
     assert csrf_contract["tool_arguments_template"]["rollback"]["query_params"]
 
     upload_contract = by_endpoint["/upload"]["tool_contract"]

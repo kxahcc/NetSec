@@ -127,8 +127,11 @@ def test_replay_passes_a_consistent_evidence_bound_session() -> None:
     assert result["invariants_pass"] is True
     assert result["violations"] == []
     assert result["findings"] == 1
+    # The report projection uses statistics.median for even-length call sets.
+    # Replay must use the same source or the maturity gate rejects one run as
+    # an artificial metric-source mismatch.
     assert result["prompt_token_median"] == 4000
-    assert result["host_prompt_token_median"] == 6000
+    assert result["host_prompt_token_median"] == 5000
     assert result["component_usage"]["host_pentest"]["calls"] == 2
     assert result["component_usage"]["evidence_judge"]["calls"] == 1
     assert result["judge_batch_sizes"] == [2]

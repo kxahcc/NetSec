@@ -993,6 +993,7 @@ def _csrf_tool_contract(endpoint: str, method: str, parameter: str) -> dict[str,
             ),
         },
         "tool_arguments_template": {
+            "cross_site_origin": "https://<foreign-authorized-proof-origin>",
             "baseline": {
                 "url": "<independent read-only state oracle; repeat exactly after rollback>",
                 "method": "GET",
