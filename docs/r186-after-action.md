@@ -97,3 +97,14 @@ The R186 trace was used to close four generic gaps without changing guards:
 
 Deterministic replay now has 42 scenarios, including CSP-to-POST action binding and directory
 parent derivation. The new floor is ratcheted to 42.
+
+Clean-commit verification at `1367c5e9c`:
+
+- unit `4690 passed, 4 skipped`
+- guard `170 passed`
+- deterministic replay `42/42`
+- holdout `98 passed`
+- frontend typecheck/build PASS
+- R124/R145 counterfactual projection PASS (`20/20`, `16/16`)
+- pre-run release gate PASS with live authorization deferred to operator
+- package SHA256 `e321b1a71e8ca3d7aee4677883219287a38aa4408ffa9ac112e05907740af93f`
