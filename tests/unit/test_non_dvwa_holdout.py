@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
@@ -51,6 +53,23 @@ class _LoopbackHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
     request_queue_size = 64
+
+
+def _loopback_get(url: str, headers: dict[str, str]) -> bytes:
+    """Retry only transient local accepted-connection failures."""
+
+    last_error: BaseException | None = None
+    for delay in (0.0, 0.05, 0.2, 0.5):
+        if delay:
+            time.sleep(delay)
+        try:
+            request = Request(url, headers=headers)
+            with urlopen(request, timeout=5) as response:  # noqa: S310 - loopback fixture only
+                return response.read()
+        except (TimeoutError, URLError) as exc:
+            last_error = exc
+    assert last_error is not None
+    raise last_error
 
 
 def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> None:
@@ -133,15 +152,16 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
         for call in calls:
             arguments = call.get("arguments") or {}
             headers = arguments.get("headers") if isinstance(arguments.get("headers"), dict) else {}
-            request = Request(str(arguments.get("url") or ""), headers=headers)
             # This fixture is intentionally a real loopback HTTP transaction,
             # but the full release gate can briefly saturate the host thread
             # pool. A 3-second client timeout made the holdout nondeterministic
             # (TimeoutError on the baseline request) without changing any
             # product contract. Ten seconds keeps the real transport path while
             # removing that test-infrastructure race.
-            with urlopen(request, timeout=30) as response:  # noqa: S310 - loopback fixture only
-                body = response.read().decode()
+            body = _loopback_get(
+                str(arguments.get("url") or ""),
+                headers,
+            ).decode()
             evidence_id = (
                 "ev_holdout_tenant_cache"
                 if "CACHE_SCOPE_CONFUSION_MARKER_7A" in body
