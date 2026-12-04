@@ -8826,6 +8826,33 @@ def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
         assert parsed["typed_evidence_facts"][0]["kind"] == "file_readback"
 
 
+def test_network_tool_summary_batch_preserves_markers_within_budget() -> None:
+    results = tuple(
+        {
+            "call_id": f"call-{index}",
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": (
+                f"HTTP/1.1 200 OK\nHEAD-MARKER-{index}\n"
+                + ("body " * 4_000)
+                + f"\nTAIL-MARKER-{index}"
+            ),
+            "request_arguments": {"url": f"http://target.test/{index}"},
+            "evidence_refs": [f"ev-{index}"],
+        }
+        for index in range(4)
+    )
+
+    messages = _tool_transcript_messages(results)
+    total_chars = sum(len(message["content"]) for message in messages)
+
+    assert total_chars < 4_000
+    for index, message in enumerate(messages):
+        parsed = json.loads(message["content"])
+        assert f"HEAD-MARKER-{index}" in parsed["summary"]
+        assert f"TAIL-MARKER-{index}" in parsed["summary"]
+
+
 def test_host_loop_is_one_target_session_not_a_stage_pipeline() -> None:
     graph = build_host_target_agent_loop_graph_spec()
 

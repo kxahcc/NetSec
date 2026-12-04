@@ -330,7 +330,7 @@ _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
 _MAX_PROOF_TAIL_TURNS = 12
 _MAX_PROOF_TAIL_SEGMENTS = 1
-_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 320
+_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 192
 _HOST_TRANSCRIPT_COMPACT_TO_RATIO = 0.25
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
@@ -469,6 +469,8 @@ _MODEL_SUMMARY_TOOL_LIMITS = {
 # more than 200K characters of duplicated tool output.
 _TOOL_BATCH_OUTPUT_CHAR_BUDGET = 800
 _MIN_TOOL_OUTPUT_CHARS = 140
+_TOOL_BATCH_SUMMARY_CHAR_BUDGET = 480
+_MIN_TOOL_SUMMARY_CHARS = 72
 _TRANSCRIPT_GUIDANCE_MAX_CHARS = 3_000
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
@@ -3818,6 +3820,52 @@ def _append_action_reflexion_checkpoint(
     state.budget["active_action_reflexion"] = active
     if attempts > 2:
         return
+    repair_facts = latest_failure["repair_facts"]
+    repair_facts = repair_facts if isinstance(repair_facts, Mapping) else {}
+    compact_repair_facts = {
+        key: repair_facts.get(key)
+        for key in (
+            "failure_stage",
+            "failed_action_kind",
+            "error_type",
+            "error",
+            "instruction",
+            "available_form_action",
+            "available_form_method",
+            "expected_baseline_status",
+            "actual_baseline_status",
+            "expected_change_status",
+            "actual_change_status",
+            "expected_readback_status",
+            "actual_readback_status",
+        )
+        if repair_facts.get(key) not in (None, "", [], {})
+    }
+    available_fields = [
+        {
+            key: row.get(key)
+            for key in ("name", "field", "type", "required")
+            if row.get(key) not in (None, "", [], {})
+        }
+        for row in repair_facts.get("available_fields") or ()
+        if isinstance(row, Mapping)
+    ][:12]
+    if available_fields:
+        compact_repair_facts["available_fields"] = available_fields
+    for key in ("missing", "available_request_fields", "suggested_selectors"):
+        values = [
+            _bounded_text(str(item), limit=120)
+            for item in repair_facts.get(key) or ()
+            if str(item).strip()
+        ][:12]
+        if values:
+            compact_repair_facts[key] = values
+    compact_repair_facts["error"] = _bounded_text(
+        str(repair_facts.get("error") or ""), limit=500
+    )
+    compact_repair_facts["instruction"] = _bounded_text(
+        str(repair_facts.get("instruction") or ""), limit=500
+    )
     state.transcript.append(
         {
             "role": "user",
@@ -3826,7 +3874,7 @@ def _append_action_reflexion_checkpoint(
                     "kind": "action_reflexion_required",
                     "attempt_count": attempts,
                     "failure_signature": signature,
-                    "repair_facts": latest_failure["repair_facts"],
+                    "repair_facts": compact_repair_facts,
                     "instruction": (
                         "Before the next target action, use the structured repair facts. "
                         "Do not repeat the same failed tool argument/action shape with only "
@@ -10536,6 +10584,7 @@ def _tool_transcript_message(
     result: Mapping[str, Any],
     *,
     output_limit: int | None = None,
+    summary_limit_override: int | None = None,
 ) -> dict[str, Any]:
     tool_id = str(result.get("tool_id") or "")
     model_output = _content_tool_output(
@@ -10544,6 +10593,8 @@ def _tool_transcript_message(
         limit_override=output_limit,
     )
     summary_limit = _MODEL_SUMMARY_TOOL_LIMITS.get(tool_id, 500)
+    if summary_limit_override is not None:
+        summary_limit = min(summary_limit, max(1, int(summary_limit_override)))
     if model_output:
         # HTTP summaries traditionally duplicated headers/body previews in
         # both ``summary`` and ``output``.  r61 grew to 539K transcript chars
@@ -10575,12 +10626,11 @@ def _tool_transcript_message(
             "nmap_scan",
             "whatweb_fingerprint",
         }
-        and len(summary) >= summary_limit
         and len(str(result.get("summary") or "")) > summary_limit
     ):
         raw_summary = str(result.get("summary") or "")
-        head_chars = max(120, summary_limit // 2)
-        tail_chars = max(120, summary_limit - head_chars - 20)
+        head_chars = max(24, summary_limit * 3 // 5)
+        tail_chars = max(16, summary_limit - head_chars - 20)
         summary = (
             raw_summary[:head_chars].rstrip()
             + " ... [middle omitted] ... "
@@ -10659,8 +10709,16 @@ def _tool_transcript_messages(
         _MIN_TOOL_OUTPUT_CHARS,
         _TOOL_BATCH_OUTPUT_CHAR_BUDGET // max(1, len(results)),
     )
+    per_call_summary = max(
+        _MIN_TOOL_SUMMARY_CHARS,
+        _TOOL_BATCH_SUMMARY_CHAR_BUDGET // max(1, len(results)),
+    )
     return tuple(
-        _tool_transcript_message(result, output_limit=per_call)
+        _tool_transcript_message(
+            result,
+            output_limit=per_call,
+            summary_limit_override=per_call_summary,
+        )
         for result in results
     )
 
@@ -11362,12 +11420,12 @@ def _compact_verdicts(
                 "status": str(
                     verdict.get("status") or verdict.get("verdict") or ""
                 ),
-                "missing": _string_values(verdict.get("missing"))[:16],
-                "reason": _bounded_text(verdict.get("reason") or "", limit=600),
+                "missing": _string_values(verdict.get("missing"))[:8],
+                "reason": _bounded_text(verdict.get("reason") or "", limit=360),
                 "evidence_refs": _string_values(
                     verdict.get("evidence_refs")
                     or verdict.get("evidence_ref")
-                )[:24],
+                )[:12],
             }
         )
     return rows[:48]
@@ -11515,7 +11573,7 @@ def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
     if len(rendered_arguments) > _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS:
         arguments = {
             "truncated_arguments_json": rendered_arguments[
-                : _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS - 200
+                : max(40, _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS - 120)
             ],
             "original_chars": len(rendered_arguments),
         }
@@ -14030,22 +14088,22 @@ def _prepare_turn_guidance(state: HostTargetLoopState) -> None:
             ).encode("utf-8")
         ).hexdigest()
         if state.budget.get("ready_claim_batch_signature") != signature:
+            obligation_ids = list(ready_obligations)
+            opportunity_ids = list(ready_opportunities)
             state.transcript.append(
                 _guidance_transcript_message(
                     {
                         "kind": "ready_claim_batch_checkpoint",
-                        "ready_obligation_ids": list(ready_obligations)[
-                            :_MAX_CLAIMS_PER_TURN
-                        ],
-                        "ready_opportunity_ids": list(ready_opportunities)[
-                            :_MAX_CLAIMS_PER_TURN
-                        ],
+                        "ready_obligation_count": len(obligation_ids),
+                        "ready_opportunity_count": len(opportunity_ids),
+                        "ready_obligation_ids": obligation_ids[:3],
+                        "ready_opportunity_ids": opportunity_ids[:3],
+                        "additional_obligation_count": max(0, len(obligation_ids) - 3),
+                        "additional_opportunity_count": max(0, len(opportunity_ids) - 3),
                         "instruction": (
-                            "Submit every ready finding claim in one submit_claims "
-                            "batch, up to the contract limit. Do not spend one Judge "
-                            "call per available claim; keep evidence-specific report "
-                            "fields exact, then let the independent Judge return one "
-                            "verdict per submission."
+                            "Submit the complete ready finding batch now. Exact current IDs "
+                            "and evidence are in current_target_state; let the independent "
+                            "Judge return one verdict per submission."
                         ),
                     }
                 )
@@ -21105,7 +21163,7 @@ def validate_agent_decision_turn(
                                 "name": str(unit.get("name") or "").strip(),
                                 "evidence_shape": _bounded_text(
                                     str(row.get("evidence_shape") or ""),
-                                    limit=320,
+                                    limit=160,
                                 ),
                                 "tools": list(
                                     _string_values(contract.get("candidate_tools"))
@@ -21127,7 +21185,7 @@ def validate_agent_decision_turn(
                                 "state or finish only when the canonical frontier "
                                 "permits it."
                             ),
-                            "unresolved_mechanisms": unresolved_mechanisms[:6],
+                            "unresolved_mechanisms": unresolved_mechanisms[:4],
                         }
                     )
                 )
@@ -21578,7 +21636,7 @@ def provider_tool_calls(calls: Iterable[Mapping[str, Any]]) -> list[dict[str, An
             rendered_arguments = json.dumps(
                 {
                     "truncated_historical_arguments": rendered_arguments[
-                        : _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS - 200
+                        : max(40, _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS - 120)
                     ],
                     "original_chars": len(rendered_arguments),
                     "note": (

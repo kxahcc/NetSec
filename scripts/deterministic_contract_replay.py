@@ -58,6 +58,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
     HostTargetLoopState,
     _compact_durable_tool_result,
+    _tool_transcript_messages,
     _execution_observation_control,
     _append_mandatory_proof_checkpoint,
     _claim_finalization_deadline_blocks_tools,
@@ -2026,6 +2027,36 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r187_auth_gated_surface_survives_login_for_retry",
             r187_auth_gated_surface_survives_login_for_retry,
+        )
+    )
+
+    def r187_network_tool_batch_keeps_head_tail_within_budget() -> None:
+        results = tuple(
+            {
+                "call_id": f"call-{index}",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": (
+                    f"HTTP/1.1 200 OK\nHEAD-MARKER-{index}\n"
+                    + ("body " * 4_000)
+                    + f"\nTAIL-MARKER-{index}"
+                ),
+                "request_arguments": {"url": f"http://target.test/{index}"},
+                "evidence_refs": [f"ev-{index}"],
+            }
+            for index in range(4)
+        )
+        messages = _tool_transcript_messages(results)
+        assert sum(len(message["content"]) for message in messages) < 4_000
+        for index, message in enumerate(messages):
+            parsed = json.loads(message["content"])
+            assert f"HEAD-MARKER-{index}" in parsed["summary"]
+            assert f"TAIL-MARKER-{index}" in parsed["summary"]
+
+    scenarios.append(
+        _scenario(
+            "r187_network_tool_batch_keeps_head_tail_within_budget",
+            r187_network_tool_batch_keeps_head_tail_within_budget,
         )
     )
 
