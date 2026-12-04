@@ -1,0 +1,148 @@
+{
+  "schema_version": "netsec.host_contract_replay/1",
+  "turns": 118,
+  "state_snapshots": 118,
+  "terminal_status": "finished",
+  "findings": 16,
+  "verdicts": 20,
+  "coverage_debt": 29,
+  "model_calls": 133,
+  "cache_hit_rate": 0.9104,
+  "run_model_usage": {
+    "calls": 145,
+    "prompt_tokens": 16612719,
+    "cached_prompt_tokens": 14939008,
+    "cache_hit_rate": 0.8993
+  },
+  "component_usage": {
+    "web_surface": {
+      "calls": 5,
+      "prompt_tokens": 114116,
+      "cached_tokens": 91776,
+      "completion_tokens": 12847,
+      "duration_ms": 58777,
+      "cache_hit_rate": 0.8042
+    },
+    "host_pentest": {
+      "calls": 118,
+      "prompt_tokens": 15224288,
+      "cached_tokens": 13843072,
+      "completion_tokens": 344143,
+      "duration_ms": 3247286,
+      "cache_hit_rate": 0.9093
+    },
+    "evidence_judge": {
+      "calls": 22,
+      "prompt_tokens": 1274315,
+      "cached_tokens": 1004160,
+      "completion_tokens": 56322,
+      "duration_ms": 277326,
+      "cache_hit_rate": 0.788
+    }
+  },
+  "judge_prefix_change_count": 0,
+  "judge_batch_sizes": [
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    1,
+    1,
+    1,
+    1
+  ],
+  "judge_prefix_reuse": [
+    true,
+    true,
+    true,
+    true
+  ],
+  "tool_usage": [
+    {
+      "tool_id": "curl_http_probe",
+      "calls": 98,
+      "successful_calls": 84,
+      "failed_calls": 1
+    },
+    {
+      "tool_id": "web_login_form",
+      "calls": 1,
+      "successful_calls": 1,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "resource_read",
+      "calls": 24,
+      "successful_calls": 22,
+      "failed_calls": 2
+    },
+    {
+      "tool_id": "sqlmap_safe_probe",
+      "calls": 2,
+      "successful_calls": 2,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "browser_verify",
+      "calls": 15,
+      "successful_calls": 14,
+      "failed_calls": 1
+    },
+    {
+      "tool_id": "tool_search",
+      "calls": 1,
+      "successful_calls": 1,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "tool_detail",
+      "calls": 1,
+      "successful_calls": 1,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "http_intruder",
+      "calls": 2,
+      "successful_calls": 2,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "http_state_change_workflow",
+      "calls": 6,
+      "successful_calls": 0,
+      "failed_calls": 4
+    }
+  ],
+  "prompt_token_median": 115302,
+  "host_prompt_token_median": 136671,
+  "contract_failures": 18,
+  "decision_loop_breaker_count": 6,
+  "violations": [],
+  "invariants_pass": true,
+  "behavior": {
+    "schema_version": "netsec.host_behavior_replay/1",
+    "events": 1095,
+    "tool_batches": 62,
+    "settlement_window_count": 1,
+    "bounded_settlement_reopen_turns": [],
+    "unbounded_settlement_reopen_turns": [],
+    "report_writer_completion_count": 1,
+    "failures": [],
+    "passed": true
+  },
+  "baseline_failures": []
+}

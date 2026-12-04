@@ -733,3 +733,14 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
 
 当前继续保持 **NO-GO for another live run**。详见
 `docs/r186-pre-run-capability-closure.md`。
+
+### R186 唯一 live acceptance 结果
+
+- [x] Host `succeeded / finished`，Report Writer 完成，active tasks/leases 为 0。
+- [x] replay state/behavior invariants PASS，report/ledger consistency=true。
+- [x] setup finding 的 control-URL 投影错误已由 fail-first test 修复。
+- [ ] R186 live 只有 16 findings、core 5/6、extended 5/8、cache 89.93%，低于能力门。
+- [ ] CSRF、CSP、users listing 和 total finding floor 仍未通过。
+- [ ] scorecard 与 post-run release gate 均为 FAIL；当前分支不得 stage-lock。
+
+当前继续保持 **NO-GO for another live full run**。详见 `docs/r186-after-action.md`。

@@ -2986,3 +2986,22 @@ R145 为 `16 -> 16`，没有 accepted verdict 丢失。
 离线验证：canonical/historical capability `78 passed`，Host target loop `504 passed`，
 holdout suite `97 passed`。R186 当前仍为 **NO-GO**；尚未运行完整 unit/guard/replay/regression
 exact-commit 门，也没有启动 live run。
+
+### R186 clean acceptance 结果（失败，禁止补跑）
+
+R186 已在 exact package `ef94c0485` 上完成唯一一次 live run。Host 正常
+`succeeded / finished`，Report Writer 完成，active tasks/leases/report pending 均为 0，但不是
+能力验收成功：16 findings、core `5/6`、extended `5/8`、cache `89.93%`、118 turns、
+133 Host model calls、18 contract failures、6 loop breakers、scorecard `0.7245 / FAIL`。
+
+缺失能力为 setup exposure（live report 身份错误）、CSRF、CSP、user-directory listing 和总数
+20。CSRF/CSP 都诚实保留为 blocked surface debt，没有把只读观察提升为 finding。
+
+本轮发现并修复一个确定性问题：accepted setup verdict 的 target 为 `/setup.php`，但报告中的
+`/phpinfo.php` 匿名控制请求被当成 finding subject，导致 setup 丢失。投影层现在会在标题明确
+命名 server-side resource stem 时保留原 target。对 R186 冻结状态反事实重投影仍为 16
+findings，但 core 恢复为 `6/6`；这不追认 live report，也不改变 16 的总数。
+
+结果见 `docs/r186-after-action.md`、`docs/r186-dvwa-oracle.json`、
+`docs/r186-acceptance-scorecard.json`、`docs/r186-contract-replay.json`、
+`docs/r186-capability-gate.json` 和 `docs/r186-release-gate.json`。

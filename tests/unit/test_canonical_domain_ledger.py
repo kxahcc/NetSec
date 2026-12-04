@@ -100,6 +100,35 @@ def test_setup_finding_is_not_retargeted_to_the_poc_login_bootstrap() -> None:
     assert method == "GET"
 
 
+def test_setup_finding_ignores_phpinfo_control_url_in_poc() -> None:
+    verdict = SimpleNamespace(
+        claim_class="info_disclosure",
+        target="http://target.test/setup.php",
+        method="GET",
+        parameter="",
+    )
+
+    target, method = _resource_finding_subject(
+        verdict,
+        {
+            "title": "Setup / Reset DB page reachable without authentication",
+            "description": (
+                "GET /setup.php returns the setup form anonymously. The authenticated "
+                "view also returns it."
+            ),
+            "poc": (
+                "1) GET /phpinfo.php as an anonymous control -> 302 login. "
+                "2) GET /setup.php anonymously -> 200 setup page. "
+                "3) GET /phpinfo.php again to confirm the control remains anonymous."
+            ),
+            "repro": "Repeat /phpinfo.php and /setup.php, observing 302 then 200.",
+        },
+    )
+
+    assert target == "http://target.test/setup.php"
+    assert method == "GET"
+
+
 def test_weak_session_finding_is_not_retargeted_to_report_demo_page() -> None:
     verdict = SimpleNamespace(
         claim_class="weak_session",

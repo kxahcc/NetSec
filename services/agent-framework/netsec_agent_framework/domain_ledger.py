@@ -1263,6 +1263,29 @@ def _resource_finding_subject(
     description_text = str(report_fields.get("description") or "").casefold()
     lowered = text.casefold()
     strong_lowered = strong_text.casefold()
+    original_path = unquote(urlparse(original_target).path).rstrip("/").casefold()
+    if original_path and re.search(
+        rf"(?<![A-Za-z0-9_.-]){re.escape(original_path)}(?:/)?(?![A-Za-z0-9_.-])",
+        title_text,
+    ):
+        # The report title names the proved resource itself. Control requests
+        # and comparative examples in the PoC/description must not replace it.
+        return original_target, original_method
+    original_filename = original_path.rsplit("/", 1)[-1]
+    original_stem = original_filename.split(".", 1)[0]
+    if (
+        "." in original_filename
+        and len(original_stem) >= 3
+        and re.search(
+            rf"(?<![A-Za-z0-9_./-]){re.escape(original_stem)}"
+            r"(?![A-Za-z0-9_.-])",
+            title_text,
+        )
+    ):
+        # A title such as "Setup / Reset DB page..." identifies the proved
+        # server-side resource even when it omits the ``.php`` suffix and the
+        # PoC repeatedly names a different control endpoint.
+        return original_target, original_method
     claim_class = canonical_class_name(verdict.claim_class)
     # A weak-session verdict is owned by the origin/session authority, not by
     # whichever page happened to demonstrate object access. Report prose often
