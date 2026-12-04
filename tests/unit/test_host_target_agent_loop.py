@@ -8816,8 +8816,8 @@ def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
     content_chars = [len(message["content"]) for message in messages]
 
     assert len(messages) == 8
-    assert max(content_chars) < 1_200
-    assert sum(content_chars) < 6_000
+    assert max(content_chars) < 800
+    assert sum(content_chars) < 4_000
     for index, message in enumerate(messages):
         parsed = json.loads(message["content"])
         assert f"MARKER-{index}-" in parsed["output"]

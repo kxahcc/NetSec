@@ -94,6 +94,11 @@ The R186 trace was used to close four generic gaps without changing guards:
 - The attempted early provider-history projection was rejected by the 316.8K transcript
   watermark regression test and reverted. Context efficiency remains open; full Host transcript
   retention is not being traded for a lower prompt metric.
+- The actual prompt bulk was historical tool output: R186's 617,182-character final transcript
+  contained 333,228 characters of tool rows. Re-encoding the 149 observable R186 tool results
+  with typed facts, 600-character network summaries, head+tail body previews and an 800-character
+  batch budget reduces those rows from 294,155 to 126,342 characters (about 57.1% less), while
+  artifacts and evidence handles remain intact.
 
 Deterministic replay now has 42 scenarios, including CSP-to-POST action binding and directory
 parent derivation. The new floor is ratcheted to 42.

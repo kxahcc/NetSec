@@ -3016,4 +3016,7 @@ R186 后离线归因进一步确认：
   可被继续审查并发现 sibling users；
 - 尝试提前 provider history projection 被 316.8K transcript watermark 回归测试拒绝，已撤回；
   上下文效率仍未关闭，不能以缩短 Host transcript 换取 prompt 指标；
+- 改用写入时证据摘要：保持全 Host transcript 和 watermark 不变，网络工具历史 summary
+  降到 600 chars、批预算 800 chars，并使用 head+tail 保留正文 marker。R186 的 149 个可重放
+  tool result 从 294,155 chars 降到 126,342 chars，约减少 57.1%；
 - deterministic replay 从 40 提升并 ratchet 到 42。

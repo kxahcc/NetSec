@@ -453,22 +453,22 @@ _MODEL_OUTPUT_TOOL_LIMITS = {
     "skill_chain": 3_000,
 }
 _MODEL_SUMMARY_TOOL_LIMITS = {
-    "curl_http_probe": 1_200,
-    "sqlmap_safe_probe": 1_200,
-    "browser_verify": 1_200,
-    "ffuf_content_discovery": 1_200,
-    "httpx_probe": 1_200,
-    "katana_crawl": 1_200,
-    "nuclei_safe_templates": 1_200,
-    "nmap_scan": 1_200,
-    "whatweb_fingerprint": 1_000,
+    "curl_http_probe": 600,
+    "sqlmap_safe_probe": 600,
+    "browser_verify": 600,
+    "ffuf_content_discovery": 600,
+    "httpx_probe": 600,
+    "katana_crawl": 600,
+    "nuclei_safe_templates": 600,
+    "nmap_scan": 600,
+    "whatweb_fingerprint": 500,
 }
 # The transcript is cached input, not an evidence store.  Keep enough bounded
 # preview for the next decision while exact bytes remain addressable through
 # evidence/artifact refs.  A 4K batch budget over 117 calls in r53 accumulated
 # more than 200K characters of duplicated tool output.
-_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 1_200
-_MIN_TOOL_OUTPUT_CHARS = 200
+_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 800
+_MIN_TOOL_OUTPUT_CHARS = 140
 _TRANSCRIPT_GUIDANCE_MAX_CHARS = 3_000
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
@@ -10402,7 +10402,7 @@ def _tool_transcript_message(
         # both ``summary`` and ``output``.  r61 grew to 539K transcript chars
         # and compacted at 180K.  Keep the status/header digest small once the
         # body-bearing output is present; full bytes remain artifact-addressable.
-        summary_limit = min(summary_limit, 450)
+        summary_limit = min(summary_limit, 300)
     summary_source: Mapping[str, Any] = result
     if model_output:
         # Do not let the generic summary fall back to the same payload that is
@@ -10415,6 +10415,30 @@ def _tool_transcript_message(
             if key not in {"payload", "output", "stdout"}
         }
     summary = tool_result_summary(summary_source, limit=summary_limit)
+    if (
+        tool_id
+        in {
+            "curl_http_probe",
+            "sqlmap_safe_probe",
+            "browser_verify",
+            "ffuf_content_discovery",
+            "httpx_probe",
+            "katana_crawl",
+            "nuclei_safe_templates",
+            "nmap_scan",
+            "whatweb_fingerprint",
+        }
+        and len(summary) >= summary_limit
+        and len(str(result.get("summary") or "")) > summary_limit
+    ):
+        raw_summary = str(result.get("summary") or "")
+        head_chars = max(120, summary_limit // 2)
+        tail_chars = max(120, summary_limit - head_chars - 20)
+        summary = (
+            raw_summary[:head_chars].rstrip()
+            + " ... [middle omitted] ... "
+            + raw_summary[-tail_chars:].lstrip()
+        )
     if model_output and summary and model_output in summary:
         summary = summary.split(model_output, 1)[0].rstrip()
     typed_fact_preview = bounded_typed_evidence_facts(
@@ -10427,7 +10451,7 @@ def _tool_transcript_message(
         repair_facts = result.get("repair_facts")
     repair_facts = dict(repair_facts) if isinstance(repair_facts, Mapping) else {}
     if typed_fact_preview:
-        summary_limit = min(summary_limit, 320)
+        summary_limit = min(summary_limit, 240)
     content = json.dumps(
         redact_secrets({
             "kind": "tool_result",

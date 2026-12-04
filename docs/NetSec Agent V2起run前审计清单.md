@@ -752,6 +752,7 @@ R186 后新增离线门：
 - [x] directory index parent link 必须派生父目录 probe surface。
 - [x] deterministic replay floor 提升到 42。
 - [x] 316.8K transcript watermark 未被提前 projection 改动。
+- [x] tool transcript 写入改为 typed-fact/evidence-pointer 摘要；R186 可重放工具历史约减少 57.1%。
 - [ ] context median、CSRF live transaction、CSP live execution 和 users live finding 仍需后续验证。
 
 当前仍是 **NO-GO for another live full run**。
