@@ -19,6 +19,7 @@ BASELINE_SCHEMA = "netsec.release_regression_baseline/1"
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BASELINE = Path("docs/release-regression-baseline.json")
 SUITES = {"unit": "tests/unit", "guard": "tests/guard"}
+PYTEST_SUITE_ARGS = ("-q", "--tb=short")
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -64,7 +65,7 @@ def _passed_count(stdout: str) -> int:
 
 
 def _run_suite(name: str, target: str, timeout_seconds: int) -> dict[str, Any]:
-    command = [sys.executable, "-m", "pytest", target, "-vv", "--tb=short"]
+    command = [sys.executable, "-m", "pytest", target, *PYTEST_SUITE_ARGS]
     completed = subprocess.run(
         command,
         cwd=ROOT,

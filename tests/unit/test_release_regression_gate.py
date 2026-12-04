@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from release_regression_gate import (  # noqa: E402
     BASELINE_SCHEMA,
+    PYTEST_SUITE_ARGS,
     SCHEMA_VERSION,
     evaluate_regression_gate_report,
     evaluate_regression_gate,
@@ -150,3 +151,11 @@ def test_regression_baseline_cannot_drop_below_frozen_floors() -> None:
     assert policy["unit_min_passed"] >= 4611
     assert policy["guard_min_passed"] >= 170
     assert policy["replay_min_scenarios"] >= 27
+
+
+def test_regression_gate_uses_bounded_pytest_output() -> None:
+    # Capturing full ``-vv`` output from 4,600+ Windows tests caused an access
+    # violation inside the gate process. Quiet mode preserves the exact test
+    # set, exit status and pass count while keeping captured output bounded.
+    assert PYTEST_SUITE_ARGS == ("-q", "--tb=short")
+    assert "-vv" not in PYTEST_SUITE_ARGS
