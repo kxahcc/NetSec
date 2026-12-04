@@ -3020,3 +3020,36 @@ R186 后离线归因进一步确认：
   降到 600 chars、批预算 800 chars，并使用 head+tail 保留正文 marker。R186 的 149 个可重放
   tool result 从 294,155 chars 降到 126,342 chars，约减少 57.1%；
 - deterministic replay 从 40 提升并 ratchet 到 42。
+
+### R187 clean acceptance 结果（生命周期成功，能力验收失败）
+
+R187 在 exact package `7cfc3b759` 上自然结束，Host 为 `succeeded / finished`，Report Writer
+完成，active tasks / leases / report pending 均为 `0 / 0 / false`。这不是能力验收成功：14
+个 canonical findings、16 个 accepted verdicts、34 条 blocking coverage debt、core recall
+`5/6`、extended recall `2/8`、cache `87.47%`、109 turns、120 Host calls、13 contract
+failures、5 loop breakers；scorecard `0.7449 / FAIL`，capability 与 maturity gate 均 FAIL。
+当前分支不得 stage-lock，历史结果不得离线追认。
+
+相对 R124 的 20-finding floor，canonical gate 缺失 reflected XSS、CSRF password change、
+upload-directory listing 和 canonical brute-force binding；总数下降 6。相对 R145 还缺
+user-directory listing 与 authenticated phpinfo。CSP bypass 也仍未完成，虽然有 CSP
+观察和可执行 proof contract。
+
+本轮确认四项新的通用根因：
+
+- reflected-XSS 的浏览器执行证据已经 claim-ready，但 turn 105 的 claim 连续违反合同后，
+  obligation 以 `claim_contract_failure_repeated` 非终态关闭；claim cooldown 跨过 stop
+  boundary，说明 proof tail 的优先级仍未压过冷却器。
+- brute force 已由 target-bound artifact 接受为 `brute_force_authentication`，但没有投影到
+  canonical `brute_force` capability identity；finding 保留、能力计数丢失。
+- 模型在 34 条 blocking debt、工具冻结和 claim cooldown 下选择 truthful partial finish；
+  lifecycle 成功不等于 settlement 完整。
+- scorecard 与 replay 的 prompt median 分别为 `95,882` 与 `96,749`，maturity gate 因
+  zero-tolerance source mismatch 阻断，说明报告与 replay 尚未共享同一指标源。
+
+离线回归结果：unit `4690 passed, 4 skipped`、guard `170 passed`、holdout `98 passed`、
+deterministic scenario `42/42` 均通过。首轮 regression/holdout wrapper 因新增证据文件尚未
+提交而将 dirty worktree 标为失败；该状态原样保留，不修改 gate 报告。完整结果见
+`docs/r187-after-action.md`、`docs/r187-*`。下一次 live run 前必须先用冻结 trace 证明
+reflected-XSS 与 brute-force 证据能无损投影，并修复 claim cooldown、settlement tail 和
+metric-source 三项，不得继续以完整 run 作为调试器。
