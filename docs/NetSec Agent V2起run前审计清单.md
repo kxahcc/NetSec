@@ -756,3 +756,23 @@ R186 后新增离线门：
 - [ ] context median、CSRF live transaction、CSP live execution 和 users live finding 仍需后续验证。
 
 当前仍是 **NO-GO for another live full run**。
+
+### R187 后离线修复复核
+
+- [x] 同一 obligation 第 2 次 claim contract failure 后，exact evidence-derived safe draft
+  会在 preflight 前确定性补齐，Judge 仍是唯一 acceptance authority。
+- [x] settlement finish 遇到 claim-ready evidence 时先提交最多两批 safe drafts，再允许
+  truthful partial close。
+- [x] R187 冻结状态可投影 6 个 exact safe drafts，包括 reflected XSS、users/uploads 目录与
+  `/hackable`/`/docs` 暴露。
+- [x] `brute_force_authentication` / `credential_brute_force` canonical 到 `brute_force`；
+  R187 反事实 oracle 的 extended recall 恢复为 `3/8`。
+- [x] scorecard/replay prompt median 统一使用 `statistics.median`；R187 两侧均为 `95,882`。
+- [x] CSRF workflow 支持 `cross_site_origin`，异源、session Cookie、无 anti-CSRF token 和
+  禁止自动 token 注入四项同时满足后才可产生 `cross_site_verified`。
+- [x] full unit `4697 passed, 4 skipped`、guard `170 passed`、deterministic replay `46/46`、
+  R124/R145 counterfactual `20/20`、`16/16`。
+- [ ] 6 个 safe drafts 尚需 Judge 与新的 live trace 认证。
+- [ ] CSP browser execution、authenticated phpinfo 和 context/cache/turn ratchet 仍未收口。
+
+当前仍是 **NO-GO for another live full run**。详见 `docs/r187-postfix-closure.md`。

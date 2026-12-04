@@ -3055,3 +3055,29 @@ capability floor 与 maturity gate 仍阻断 release。完整结果见 `docs/r18
 `docs/r187-*`。下一次 live run 前必须先用冻结 trace 证明 reflected-XSS 与 brute-force
 证据能无损投影，并修复 claim cooldown、settlement tail 和 metric-source 三项，不得继续以
 完整 run 作为调试器。
+
+### R187 后 claim、能力身份、指标源与 CSRF 收口（2026-12-04）
+
+R187 的冻结 trace 已完成第二轮离线修复，代码提交为 `a2b650135`：
+
+- repeated claim contract failure 达到第二次后，平台会把同一 obligation/evidence identity 的
+  提交替换为已经存在的 conservative safe draft，再交给独立 Judge；不再要求模型手工复制
+  safe draft 才能避免第三次失败。
+- settlement `finish` 在仍有 claim-ready evidence 时先自动提交最多两批 exact safe drafts。
+  R187 冻结状态可无损投影 6 个候选：reflected XSS、`/hackable`、`/docs`、
+  `/hackable/users`、`/hackable/flags`、`/hackable/uploads`。它们仍需 Judge 接受，不是
+  自动 finding。
+- `brute_force_authentication` 与 `credential_brute_force` 现规范化为 `brute_force`。对 R187
+  原报告重新评分只恢复已 accepted verdict 的能力身份，不修改历史 report；extended recall
+  反事实读数从 `2/8` 恢复为 `3/8`。
+- replay 与 report 现在都用 `statistics.median`。R187 prompt median 从两侧不一致的
+  `95,882 / 96,749` 统一为 `95,882`，runtime metric-source mismatch 已消失。
+- `http_state_change_workflow` 新增 generic `cross_site_origin` proof：必须是异源 http(s)
+  origin、change 必须携带现有会话 Cookie、不得含 anti-CSRF token，且该模式禁止自动注入
+  form token。只有完整 change/readback/rollback 成功后才产生 `cross_site_verified=true`。
+  这为 CSRF 提供了真实可执行路径，但不替代 Judge。
+
+验证：full unit `4697 passed, 4 skipped`、guard `170 passed`、deterministic replay
+`46/46`、R124/R145 counterfactual `20/20`、`16/16`。R187 post-fix replay 的 invariants 与
+behavior 均 PASS。当前仍为 **NO-GO for another live run**：safe drafts 尚未经过 Judge，CSP 与
+authenticated phpinfo 的 empirical evidence 仍未收口，context/cache/turn 成本也未达到 ratchet。

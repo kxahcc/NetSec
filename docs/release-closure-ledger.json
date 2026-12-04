@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-03T16:00:00+08:00",
+  "updated_at": "2026-12-04T22:30:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -1544,6 +1544,95 @@
       "status": "empirical_pending",
       "owner": "acceptance-platform",
       "notes": "Historical R179 remains 8 findings / core 5/6 / extended 1/8. Future capability recovery cannot be claimed until the transport guard is closed and a new authorized clean run completes naturally."
+    },
+    {
+      "id": "r187-claim-safe-draft-finalization",
+      "title": "Repeated claim failures and frozen-settlement finish must not discard exact claim-ready evidence",
+      "category": "evidence",
+      "invariant": "After bounded contradictory claim attempts, an exact evidence-derived safe draft must reach the Judge; a settlement finish with claim-ready evidence must first materialize conservative safe drafts instead of silently closing partial.",
+      "root_mechanism": "R187 reflected-XSS evidence was claim-ready, but the third model-authored claim exceeded the evidence and became not_attempted after cooldowns crossed the proof boundary. Twelve claim-ready opportunities also remained unsubmitted at finish.",
+      "evidence_runs": ["r187"],
+      "fix_commit": "a2b650135",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_second_claim_contract_failure_applies_exact_safe_draft_before_judge",
+        "tests/unit/test_host_target_agent_loop.py::test_settlement_finish_submits_exact_safe_claims_before_partial_finish",
+        "tests/unit/test_host_target_agent_loop.py::test_r187_frozen_state_projects_the_claim_ready_safe_drafts"
+      ],
+      "replay_evidence": [
+        "docs/r187-final-state.json",
+        "scripts/deterministic_contract_replay.py",
+        "docs/r187-postfix-contract-replay.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "R187 frozen state now projects six exact safe drafts: reflected XSS, /hackable, /docs, /hackable/users, /hackable/flags and /hackable/uploads. Judge acceptance remains separate and no historical live result was rewritten."
+    },
+    {
+      "id": "r187-mechanism-capability-alias",
+      "title": "Accepted mechanism aliases must retain canonical capability identity",
+      "category": "evidence",
+      "invariant": "An accepted finding with a valid synonym for a canonical vulnerability class must be counted under that canonical class.",
+      "root_mechanism": "R187 accepted a bounded brute-force finding as brute_force_authentication, but the capability oracle expects brute_force, causing a proven capability to disappear from the floor.",
+      "evidence_runs": ["r187"],
+      "fix_commit": "a2b650135",
+      "fail_first_tests": [
+        "tests/unit/test_candidate_finding_dedup.py::test_class_knowledge_lives_in_one_module",
+        "tests/unit/test_release_gate.py::test_post_r168_deterministic_contract_replay_passes_all_known_shapes"
+      ],
+      "replay_evidence": [
+        "docs/r187-counterfactual-oracle.json",
+        "docs/r187-dvwa-oracle.json",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "The unchanged R187 finding now satisfies brute-force identity; counterfactual extended recall is 3/8. The historical oracle file remains unchanged."
+    },
+    {
+      "id": "r187-metric-source-parity",
+      "title": "Scorecard and replay must use one median definition for prompt tokens",
+      "category": "runtime",
+      "invariant": "The same model-call population must produce the same prompt-token median in report/scorecard and replay projections.",
+      "root_mechanism": "For even-length call sets, report used statistics.median while replay selected the upper middle value, producing a 95,882 versus 96,749 false runtime source mismatch.",
+      "evidence_runs": ["r187"],
+      "fix_commit": "a2b650135",
+      "fail_first_tests": [
+        "tests/unit/test_host_contract_replay.py::test_replay_passes_a_consistent_evidence_bound_session",
+        "tests/unit/test_runtime_ratchet_gate.py::test_runtime_ratchet_rejects_disagreeing_state_projections"
+      ],
+      "replay_evidence": [
+        "docs/r187-postfix-contract-replay.json",
+        "docs/r187-postfix-maturity-gate.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "R187 replay and scorecard now both report a 95,882-token prompt median; the maturity gate no longer emits runtime_metric_source_mismatch."
+    },
+    {
+      "id": "r187-cross-site-csrf-action",
+      "title": "CSRF proof needs a bounded cross-site origin action with token and session guarantees",
+      "category": "tool-contract",
+      "invariant": "A tokenless state-change workflow proves CSRF only when the change is explicitly cross-origin, carries the existing session Cookie, contains no anti-CSRF token, and completes change/readback/rollback restoration.",
+      "root_mechanism": "R187 completed a successful same-site password mutation with rollback, but it could not become csrf_state_change because no cross-site request proof existed. Automatically injecting a form token also made POST CSRF proof unsound.",
+      "evidence_runs": ["r187", "r124", "r145"],
+      "fix_commit": "a2b650135",
+      "fail_first_tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_cross_site_origin_proves_tokenless_session_request",
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_rejects_same_origin_csrf_label",
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_cross_site_rejects_anti_csrf_token",
+        "tests/unit/test_phase_g_tool_depth.py::test_cross_site_workflow_does_not_auto_inject_an_anti_csrf_token"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r187-postfix-contract-replay.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "tool-runtime",
+      "notes": "The workflow rejects same-origin, missing-cookie and token-bearing cross-site attempts. It emits cross_site_verified only after complete restoration. A future target run still must exercise the action."
     }
   ]
 }
