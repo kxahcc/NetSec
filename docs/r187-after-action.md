@@ -96,13 +96,13 @@ accepted, but its class did not match the external capability identity.
 
 Replay invariants passed, behavior-strict passed, all 42 deterministic scenarios passed, unit tests
 passed (`4690 passed, 4 skipped`), guard tests passed (`170 passed`), and holdout tests passed
-(`98 passed`). The regression and holdout gate wrappers marked their reports non-passing because the
-new evidence files were still untracked at execution time; those reports are preserved rather than
-edited.
+(`98 passed`). The wrappers were rerun on the clean evidence commit `e2730081a`, where both
+`full_regression_gate` and `holdout_gate` reported PASS with `dirty=false`.
 
-The post-run release gate is FAIL. Its independent closure ledger and runtime-ownership checks pass,
-but exact-build provenance, holdout wrapper, full-regression wrapper, capability floor and maturity
-gate remain blocked. No release or stage lock is authorized.
+The post-run release gate is FAIL. Its independent closure ledger, runtime-ownership check, holdout
+gate and full-regression gate pass. Exact-build provenance for the live package is not represented
+by the evidence commit, and the capability floor and maturity gate remain blocked. No release or
+stage lock is authorized.
 
 ## Decision
 

@@ -10,8 +10,8 @@
     "no_blocking_closure_entries": true,
     "runtime_ownership": true,
     "exact_build_provenance": false,
-    "holdout_gate": false,
-    "full_regression_gate": false,
+    "holdout_gate": true,
+    "full_regression_gate": true,
     "capability_floor": false,
     "maturity_gate": false
   },
@@ -315,31 +315,11 @@
     ]
   },
   "holdout": {
-    "passed": false,
-    "failures": [
-      {
-        "kind": "holdout_tests_failed"
-      },
-      {
-        "kind": "holdout_source_not_clean"
-      }
-    ]
+    "passed": true,
+    "failures": []
   },
   "regression": {
-    "passed": false,
-    "failures": [
-      {
-        "kind": "deterministic_replay_failed"
-      },
-      {
-        "kind": "source_worktree_dirty"
-      },
-      {
-        "kind": "regression_source_not_clean"
-      },
-      {
-        "kind": "regression_report_marked_failed"
-      }
-    ]
+    "passed": true,
+    "failures": []
   }
 }

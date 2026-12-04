@@ -3048,8 +3048,10 @@ user-directory listing 与 authenticated phpinfo。CSP bypass 也仍未完成，
   zero-tolerance source mismatch 阻断，说明报告与 replay 尚未共享同一指标源。
 
 离线回归结果：unit `4690 passed, 4 skipped`、guard `170 passed`、holdout `98 passed`、
-deterministic scenario `42/42` 均通过。首轮 regression/holdout wrapper 因新增证据文件尚未
-提交而将 dirty worktree 标为失败；该状态原样保留，不修改 gate 报告。完整结果见
-`docs/r187-after-action.md`、`docs/r187-*`。下一次 live run 前必须先用冻结 trace 证明
-reflected-XSS 与 brute-force 证据能无损投影，并修复 claim cooldown、settlement tail 和
-metric-source 三项，不得继续以完整 run 作为调试器。
+deterministic scenario `42/42` 均通过。证据在 commit `e2730081a` 冻结后，regression 与
+holdout wrapper 在 `dirty=false` 的工作树上重跑并 PASS；post-run release gate 的 closure
+ledger、runtime ownership、holdout 和 regression 均 PASS，但 exact-build provenance、
+capability floor 与 maturity gate 仍阻断 release。完整结果见 `docs/r187-after-action.md`、
+`docs/r187-*`。下一次 live run 前必须先用冻结 trace 证明 reflected-XSS 与 brute-force
+证据能无损投影，并修复 claim cooldown、settlement tail 和 metric-source 三项，不得继续以
+完整 run 作为调试器。
