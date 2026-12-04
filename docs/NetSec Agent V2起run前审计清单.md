@@ -744,3 +744,14 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
 - [ ] scorecard 与 post-run release gate 均为 FAIL；当前分支不得 stage-lock。
 
 当前继续保持 **NO-GO for another live full run**。详见 `docs/r186-after-action.md`。
+
+R186 后新增离线门：
+
+- [x] CSRF baseline/changed/restored state 必须使用同一个独立 oracle。
+- [x] CSP policy observation 必须携带同页 POST browser action。
+- [x] directory index parent link 必须派生父目录 probe surface。
+- [x] deterministic replay floor 提升到 42。
+- [x] 316.8K transcript watermark 未被提前 projection 改动。
+- [ ] context median、CSRF live transaction、CSP live execution 和 users live finding 仍需后续验证。
+
+当前仍是 **NO-GO for another live full run**。

@@ -5,6 +5,6 @@
   "policy": {
     "unit_min_passed": 4635,
     "guard_min_passed": 170,
-    "replay_min_scenarios": 29
+    "replay_min_scenarios": 42
   }
 }

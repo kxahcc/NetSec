@@ -464,6 +464,35 @@ def test_directory_index_derives_child_directories_without_oracle_terms() -> Non
     assert surfaces[0]["source_ref"] == "ev-storage-index"
 
 
+def test_nested_directory_index_derives_its_parent_probe_surface() -> None:
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 200 OK\r\n\r\n"
+            "<title>Index of /hackable/uploads</title>"
+            "<a href=\"../\">Parent Directory</a>"
+            "<a href=\"probe.txt\">probe.txt</a>"
+        ),
+        "payload": {"output": "<title>Index of /hackable/uploads</title>"},
+        "request_arguments": {
+            "url": "http://target.test/hackable/uploads/",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-uploads-index"],
+    }
+
+    surfaces = _derived_probe_surfaces_from_evidence(result)
+
+    parent = next(
+        row
+        for row in surfaces
+        if row["endpoint"] == "http://target.test/hackable/"
+    )
+    assert parent["source_kind"] == "directory_index_parent"
+    assert parent["source_ref"] == "ev-uploads-index"
+
+
 def test_observed_document_derives_same_origin_script_surfaces() -> None:
     result = {
         "tool_id": "curl_http_probe",
@@ -5956,6 +5985,11 @@ def test_csp_policy_observation_is_routed_to_the_observed_post_proof_lane() -> N
     }
     assert plan["claim_ready"] is False
     assert plan["missing_evidence"] == ["browser_execution"]
+    assert plan["browser_action_template"]["parameter_selector"] == '[name="include"]'
+    assert plan["browser_action_template"]["required_action_kinds"] == ["fill", "click"]
+    assert "browser_execution_at_sink" in {
+        row["step"] for row in plan["required_sequence"]
+    }
 
 
 def test_weak_session_semantic_identity_ignores_incidental_parameters() -> None:

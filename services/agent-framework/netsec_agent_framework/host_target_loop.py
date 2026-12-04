@@ -51,7 +51,7 @@ from .host_domain_contract import (
     effect_kind_for_claim,
 )
 from .host_preflight import HostPreflightError, build_host_preflight_report
-from .proof_plan import enrich_opportunity_with_proof_plan
+from .proof_plan import browser_action_template, enrich_opportunity_with_proof_plan
 from .subject_identity import subject_key, subject_tokens
 from .sdk_message_window import message_token_count, trim_message_window
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
@@ -8028,6 +8028,31 @@ def _reconcile_opportunity_claim_readiness(
             "method": method,
             "parameter": parameter,
         }
+        if method in {"POST", "PUT", "PATCH"} and parameter:
+            plan["browser_action_template"] = browser_action_template(parameter)
+            if not plan.get("required_sequence"):
+                plan["required_sequence"] = [
+                    {
+                        "step": "control_observation",
+                        "evidence": "record a benign control through the observed form path",
+                    },
+                    {
+                        "step": "payload_request_response",
+                        "evidence": "submit the observed form with the model-chosen marker",
+                    },
+                    {
+                        "step": "independent_readback_if_state_changed",
+                        "evidence": "read the marker back separately when the form persists state",
+                    },
+                    {
+                        "step": "browser_execution_at_sink",
+                        "evidence": "assert target-triggered execution at the exact client sink",
+                    },
+                    {
+                        "step": "cleanup_if_persisted",
+                        "evidence": "remove a durable marker and prove its absence",
+                    },
+                ]
         if not bool(plan.get("claim_ready")):
             continue
         ready_refs = set(_string_values(plan.get("claim_ready_evidence_refs")))
@@ -15430,16 +15455,19 @@ def _derived_probe_surfaces_from_evidence(
         base_path = base.path or "/"
         if not base_path.endswith("/"):
             base_path = base_path.rsplit("/", 1)[0] + "/"
+        parent_href_seen = False
         for raw_href in re.findall(
             r"href\s*=\s*['\"]([^'\"]+)['\"]",
             response_text,
             re.IGNORECASE,
         ):
             href = unquote(raw_href).strip()
+            if href in {"../", ".."}:
+                parent_href_seen = True
+                continue
             if (
                 not href
                 or href.startswith(("#", "?"))
-                or href in {"../", ".."}
                 or href.startswith("/icons/")
             ):
                 continue
@@ -15469,6 +15497,28 @@ def _derived_probe_surfaces_from_evidence(
                     "priority": "medium",
                 },
             )
+        if parent_href_seen:
+            parent_path = base_path.rstrip("/").rsplit("/", 1)[0] + "/"
+            if parent_path != "/" and parent_path != base_path:
+                endpoint = urlunsplit(
+                    (base.scheme, base.netloc, parent_path, "", "")
+                )
+                derived.setdefault(
+                    endpoint,
+                    {
+                        "endpoint": endpoint,
+                        "method": "GET",
+                        "source_ref": result_refs[0] if result_refs else "",
+                        "tool_id": str(result.get("tool_id") or "").strip(),
+                        "source_kind": "directory_index_parent",
+                        "derivation_reason": (
+                            "The target's directory index linked its parent directory. "
+                            "The parent may expose evidence-bound sibling directories; "
+                            "discovery is not an exposure claim until the target answers."
+                        ),
+                        "priority": "medium",
+                    },
+                )
     if base.scheme in {"http", "https"} and base.netloc:
         # A same-origin script referenced by an observed document is a concrete
         # executable surface. This is generic document discovery: the script

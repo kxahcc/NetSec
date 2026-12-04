@@ -78,3 +78,22 @@ This counterfactual does not rewrite the historical live report. The official R1
 R186 is a successful lifecycle and honest-reporting run, not a release acceptance. The next work
 must remain offline until CSRF, CSP, users listing and the context/turn regressions have replay
 coverage; another live full run is not justified by this result.
+
+## Post-run offline closure
+
+The R186 trace was used to close four generic gaps without changing guards:
+
+- CSRF proof planning now requires one independent state oracle for baseline, changed-state
+  readback and post-rollback readback. Repeating only the mutation form or using an unrelated
+  baseline page cannot satisfy restoration.
+- CSP policy opportunities now carry the executable fill/click browser-action template and the
+  browser-execution sequence even though the initial evidence comes from a GET observation.
+- A directory index with a parent link now exposes its parent directory as an evidence-bound
+  probe surface. This allows a child such as an upload directory to lead to an observed parent
+  and its sibling directories without guessing names.
+- The attempted early provider-history projection was rejected by the 316.8K transcript
+  watermark regression test and reverted. Context efficiency remains open; full Host transcript
+  retention is not being traded for a lower prompt metric.
+
+Deterministic replay now has 42 scenarios, including CSP-to-POST action binding and directory
+parent derivation. The new floor is ratcheted to 42.

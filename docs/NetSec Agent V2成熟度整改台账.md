@@ -3005,3 +3005,15 @@ findings，但 core 恢复为 `6/6`；这不追认 live report，也不改变 16
 结果见 `docs/r186-after-action.md`、`docs/r186-dvwa-oracle.json`、
 `docs/r186-acceptance-scorecard.json`、`docs/r186-contract-replay.json`、
 `docs/r186-capability-gate.json` 和 `docs/r186-release-gate.json`。
+
+R186 后离线归因进一步确认：
+
+- CSRF 的两次尝试分别败在 oracle baseline 和 restoration preflight；proof plan 现在要求
+  baseline、changed-state readback 与 post-rollback readback 使用同一个独立 state oracle；
+- CSP GET policy observation 会附带同页 POST 的 fill/click browser-action 和 execution
+  sequence，不再只留下一个不可执行的缺口；
+- directory index 的 `../` 父目录链接会派生 evidence-bound parent surface，使 uploads 的父目录
+  可被继续审查并发现 sibling users；
+- 尝试提前 provider history projection 被 316.8K transcript watermark 回归测试拒绝，已撤回；
+  上下文效率仍未关闭，不能以缩短 Host transcript 换取 prompt 指标；
+- deterministic replay 从 40 提升并 ratchet 到 42。

@@ -301,6 +301,25 @@ def _required_sequence(
     return []
 
 
+def browser_action_template(parameter: str) -> dict[str, Any]:
+    """Return the tool-neutral Chromium action contract for one form field."""
+
+    return {
+        "parameter_selector": f'[name="{parameter}"]',
+        "submit_selector": (
+            "form input[type='submit'], form button[type='submit'], "
+            "form button:has-text('Include'), form button:has-text('Submit'), "
+            "form button"
+        ),
+        "required_action_kinds": ["fill", "click"],
+        "instruction": (
+            "Submit the observed form in Chromium with the model-chosen "
+            "marker payload, then assert target-triggered execution. A "
+            "GET navigation containing the parameter does not exercise a POST sink."
+        ),
+    }
+
+
 def _normalize_ref_kinds(value: Any) -> dict[str, list[str]]:
     rows = value if isinstance(value, Mapping) else {}
     normalized: dict[str, list[str]] = {}
@@ -665,20 +684,7 @@ def enrich_opportunity_with_proof_plan(
             and str(row.get("parameter") or row.get("name") or "").strip()
         ):
             parameter = str(row.get("parameter") or row.get("name") or "").strip()
-            plan["browser_action_template"] = {
-                "parameter_selector": f'[name="{parameter}"]',
-                "submit_selector": (
-                    "form input[type='submit'], form button[type='submit'], "
-                    "form button:has-text('Include'), form button:has-text('Submit'), "
-                    "form button"
-                ),
-                "required_action_kinds": ["fill", "click"],
-                "instruction": (
-                    "Submit the observed form in Chromium with the model-chosen "
-                    "marker payload, then assert target-triggered execution. A "
-                    "GET navigation containing the parameter does not exercise a POST sink."
-                ),
-            }
+            plan["browser_action_template"] = browser_action_template(parameter)
         if (
             str(plan.get("claim_class") or "").strip().lower()
             == "info_disclosure"
@@ -836,5 +842,6 @@ def enrich_opportunity_with_proof_plan(
 __all__ = [
     "PROOF_PLAN_SCHEMA_VERSION",
     "build_proof_plan",
+    "browser_action_template",
     "enrich_opportunity_with_proof_plan",
 ]

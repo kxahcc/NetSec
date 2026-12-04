@@ -579,7 +579,7 @@ def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> No
     report = replay_deterministic_contracts()
 
     assert report["passed"] is True
-    assert report["scenario_count"] == 40
+    assert report["scenario_count"] == 42
     assert {
         "terminal_obligation_dedup_immutability",
         "terminal_claim_revision_immutability",
@@ -595,5 +595,7 @@ def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> No
         "upload_parent_directory_fact",
         "report_stage1_projection_is_maintenance",
         "acceptance_floor_single_source",
+        "r186_csp_observation_has_executable_post_contract",
+        "r186_directory_index_derives_parent_surface",
     }.issubset({row["name"] for row in report["scenarios"]})
     assert {row["status"] for row in report["scenarios"]} == {"passed"}

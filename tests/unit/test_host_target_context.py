@@ -14,6 +14,7 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
     HostTargetPromptModelAdapter,
     _bounded_turn_context,
     _current_turn_context,
+    _csrf_tool_contract,
     _proof_frontier_rows,
     _provider_history_projection,
     _transcript_char_breakdown,
@@ -52,6 +53,22 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_csrf_contract_requires_the_same_independent_state_oracle() -> None:
+    contract = _csrf_tool_contract(
+        "http://target.test/account/password",
+        "POST",
+        "password_new",
+    )
+    template = contract["tool_arguments_template"]
+
+    assert template["baseline"]["url"] == (
+        "<independent read-only state oracle; repeat exactly after rollback>"
+    )
+    assert template["readback"]["url"] == "<exact baseline state-oracle request>"
+    assert "same oracle" in contract["state_oracle_contract"]["changed_request"]
+    assert "must match" in contract["state_oracle_contract"]["rule"]
 
 
 def test_provider_history_projection_keeps_facts_and_bounds_old_messages() -> None:

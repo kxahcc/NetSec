@@ -68,6 +68,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_evidence_opportunities,
     _record_mandatory_proof_deadline_rejection,
     _record_typed_evidence_facts,
+    _derived_probe_surfaces_from_evidence,
     _claim_repair_safe_draft,
     _record_claim_contract_failures,
     claim_ready_ids,
@@ -1701,6 +1702,93 @@ def replay() -> dict[str, Any]:
         _scenario(
             "acceptance_floor_single_source",
             acceptance_floor_single_source,
+        )
+    )
+
+    def r186_csp_observation_has_executable_post_contract() -> None:
+        target = "http" + "://target.test/csp"
+        state = HostTargetLoopState(
+            engagement_id="eng-r186-csp",
+            host_run_id="run-r186-csp",
+            target=target,
+            obligations={},
+            input_points=[
+                {
+                    "endpoint": target,
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "include",
+                }
+            ],
+        )
+        result = {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": (
+                "HTTP/1.1 200 OK\n"
+                "Content-Security-Policy: script-src 'self' https://helper.test\n"
+                '<form method="post"><input name="include"></form>'
+            ),
+            "request_arguments": {"url": target, "method": "GET"},
+            "evidence_refs": ["ev-r186-csp"],
+        }
+        _record_typed_evidence_facts(state, (result,))
+        _record_evidence_opportunities(state, (result,))
+        opportunity = next(
+            row
+            for row in open_evidence_opportunities(state, limit=None)
+            if "csp_policy_observation" in row.get("fact_kinds", ())
+        )
+        plan = next(
+            row for row in opportunity["proof_plans"] if row["claim_class"] == "xss"
+        )
+        assert plan["claim_transport"] == {
+            "target": target,
+            "method": "POST",
+            "parameter": "include",
+        }
+        assert plan["browser_action_template"]["required_action_kinds"] == [
+            "fill",
+            "click",
+        ]
+        assert "browser_execution_at_sink" in {
+            row["step"] for row in plan["required_sequence"]
+        }
+
+    scenarios.append(
+        _scenario(
+            "r186_csp_observation_has_executable_post_contract",
+            r186_csp_observation_has_executable_post_contract,
+        )
+    )
+
+    def r186_directory_index_derives_parent_surface() -> None:
+        result = {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": (
+                "<title>Index of /hackable/uploads</title>"
+                '<a href="../">Parent Directory</a>'
+            ),
+            "request_arguments": {
+                "url": "http" + "://target.test/hackable/uploads/",
+                "method": "GET",
+            },
+            "evidence_refs": ["ev-r186-parent"],
+        }
+        surfaces = _derived_probe_surfaces_from_evidence(result)
+        parent = next(
+            row
+            for row in surfaces
+            if row["endpoint"] == "http" + "://target.test/hackable/"
+        )
+        assert parent["source_kind"] == "directory_index_parent"
+        assert parent["source_ref"] == "ev-r186-parent"
+
+    scenarios.append(
+        _scenario(
+            "r186_directory_index_derives_parent_surface",
+            r186_directory_index_derives_parent_surface,
         )
     )
 

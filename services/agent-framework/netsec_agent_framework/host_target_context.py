@@ -983,9 +983,18 @@ def _csrf_tool_contract(endpoint: str, method: str, parameter: str) -> dict[str,
             "state_change_readback",
             "verified restoration",
         ],
+        "state_oracle_contract": {
+            "baseline_request": "read-only oracle for the exact pre-change state",
+            "changed_request": "the same oracle using the changed credential/value",
+            "restoration_request": "repeat the exact baseline request; only the expected assertion may differ",
+            "rule": (
+                "The final readback surface and identity must match the baseline "
+                "state oracle. The mutation response alone is not sufficient."
+            ),
+        },
         "tool_arguments_template": {
             "baseline": {
-                "url": endpoint,
+                "url": "<independent read-only state oracle; repeat exactly after rollback>",
                 "method": "GET",
                 "assert_contains": ["<current authenticated state marker>"],
             },
@@ -1002,7 +1011,7 @@ def _csrf_tool_contract(endpoint: str, method: str, parameter: str) -> dict[str,
                 "assert_contains": ["<observed success marker>"],
             },
             "post_change_readback": {
-                "url": endpoint,
+                "url": "<same state oracle with the changed credential/value>",
                 "method": "GET",
                 "assert_contains": ["<changed-state marker>"],
             },
@@ -1019,7 +1028,7 @@ def _csrf_tool_contract(endpoint: str, method: str, parameter: str) -> dict[str,
                 "assert_contains": ["<observed restoration marker>"],
             },
             "readback": {
-                "url": endpoint,
+                "url": "<exact baseline state-oracle request>",
                 "method": "GET",
                 "assert_contains": ["<original state marker>"],
             },
