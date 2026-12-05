@@ -720,9 +720,10 @@ def _validate_host_target_execution_identity(
     """Reject a task/state pairing that would execute another Host run."""
 
     task_run_id = str(task.get("host_run_id") or "").strip()
+    task_metadata = task.get("metadata")
     metadata_run_id = str(
-        (task.get("metadata") or {}).get("host_run_id")
-        if isinstance(task.get("metadata"), Mapping)
+        task_metadata.get("host_run_id") or ""
+        if isinstance(task_metadata, Mapping)
         else ""
     ).strip()
     if metadata_run_id and task_run_id and metadata_run_id != task_run_id:

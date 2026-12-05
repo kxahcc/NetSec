@@ -129,6 +129,23 @@ def test_host_target_worker_rejects_task_metadata_run_collision() -> None:
         )
 
 
+def test_host_target_worker_treats_null_metadata_run_as_absent() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-identity",
+        host_run_id="fork-run",
+        target="http://target.test/",
+    )
+
+    host_target_worker._validate_host_target_execution_identity(
+        state,
+        task={
+            "engagement_id": "eng-identity",
+            "host_run_id": "fork-run",
+            "metadata": {"host_run_id": None},
+        },
+    )
+
+
 def test_canonical_provider_result_consumes_a_result_only_generator_once() -> None:
     call = {
         "id": "call-finish",
