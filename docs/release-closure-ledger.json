@@ -1757,6 +1757,26 @@
       "status": "closed_by_replay",
       "owner": "agent-context",
       "notes": "R189 frozen state now yields a 165,884-character provider prompt with 9 history chunks and 325,536 characters saved, while the durable transcript remains available. The watermark is unchanged."
+    },
+    {
+      "id": "r190-terminal-judge-status-immutability",
+      "title": "Late Judge rows cannot reopen terminal obligations",
+      "category": "state_architecture",
+      "invariant": "An obligation in accepted, refuted, inconclusive, not_attempted or closed state must remain terminal when a later Judge response returns for the same identity; new evidence requires a revision obligation.",
+      "root_mechanism": "R190 reached a terminal not_attempted SQLi obligation, then a late Judge row returned needs_evidence for the same obligation. The verify node wrote that status locally, and the persistence boundary correctly rejected not_attempted -> needs_evidence, turning an otherwise recoverable Host session into a failed run.",
+      "evidence_runs": ["r190"],
+      "fix_commit": "10d1a8ae1",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_terminal_obligation_ignores_a_late_needs_evidence_judge_row"
+      ],
+      "replay_evidence": [
+        "tests/unit/test_host_target_agent_loop.py",
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The verify node now records the late row as audit feedback and preserves the terminal row. The persistence guard remains the independent final authority; the new test proves the earlier boundary no longer violates it."
     }
   ]
 }
