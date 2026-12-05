@@ -17605,6 +17605,22 @@ def _initialize_prepared_host_graph(
     """
 
     started_here = False
+    # A Host run normally auto-pauses its worker pool when the previous attempt
+    # reaches a terminal Host state.  An explicit checkpoint resume is therefore
+    # also an execution request: without re-enabling the pool, start/rearm can
+    # leave a running HostRun with a ready task that no worker will ever claim.
+    # Keep ordinary prepared starts unchanged; only the checkpoint-bound
+    # recovery path owns this pool transition.
+    if bool(record.resume_checkpoint_id):
+        _apply_session_worker_pool_control(
+            record.engagement_id,
+            control="resume",
+            actor_id=actor_id,
+            reason=f"{reason}; resume worker pool for checkpoint recovery",
+            events=[],
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
+        )
     if record.status.value == "prepared" and not record.execution_requested:
         if not start_runtime:
             _materialize_host_target_runtime_task(

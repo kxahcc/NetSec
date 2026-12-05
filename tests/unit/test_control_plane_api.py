@@ -9874,6 +9874,18 @@ def test_control_plane_api_exposes_host_run_recovery_state() -> None:
                 actor_id="operator",
             )
         )
+        disabled_pool = client.put(
+            f"/engagements/{engagement_id}/agent-runtime/worker-pool",
+            json={
+                "actor_id": "operator",
+                "enabled": False,
+                "paused": True,
+                "reason": "terminal run auto-paused pool before checkpoint resume",
+            },
+        )
+        assert disabled_pool.status_code == 200
+        assert disabled_pool.json()["policy"]["enabled"] is False
+
         started = client.post(
             f"/engagements/{engagement_id}/host-runs/{run_id}:start",
             json={"actor_id": "operator"},
@@ -9883,6 +9895,12 @@ def test_control_plane_api_exposes_host_run_recovery_state() -> None:
         assert started.json()["host_run"]["status"] == "running"
         assert executor.started[-1].run_id == run_id
         assert executor.started[-1].resume_checkpoint_id == latest_checkpoint["checkpoint_id"]
+        resumed_pool = client.get(
+            f"/engagements/{engagement_id}/agent-runtime/worker-pool"
+        )
+        assert resumed_pool.status_code == 200
+        assert resumed_pool.json()["policy"]["enabled"] is True
+        assert resumed_pool.json()["policy"]["paused"] is False
 
 
 def test_control_plane_api_updates_model_provider_without_returning_secret() -> None:
