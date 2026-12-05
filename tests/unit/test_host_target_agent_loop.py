@@ -16784,6 +16784,63 @@ def test_judge_with_no_rows_becomes_non_accepting_recoverable_disposition() -> N
     )
 
 
+def test_terminal_obligation_ignores_a_late_needs_evidence_judge_row() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: {
+            "verdicts": [
+                {
+                    "obligation_id": "obligation:terminal",
+                    "status": "needs_evidence",
+                    "reason": "late duplicate judge row",
+                }
+            ]
+        },
+    )
+    terminal_row = {
+        "id": "obligation:terminal",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": "http://target.test/item",
+        "method": "GET",
+        "parameter": "id",
+        "status": "not_attempted",
+        "retry_open": False,
+        "evidence_refs": ["ev-terminal"],
+    }
+    state = _state(
+        obligations={"obligation:terminal": terminal_row},
+        evidence_refs=["ev-terminal"],
+        claim_submissions=[
+            {
+                "obligation_id": "obligation:terminal",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": ["ev-terminal"],
+            }
+        ],
+        budget={},
+    )
+
+    updated = HostTargetLoopState.model_validate(
+        runner._verify_claims_node(state)
+    )
+
+    assert updated.obligations["obligation:terminal"]["status"] == "not_attempted"
+    assert updated.obligations["obligation:terminal"]["retry_open"] is False
+    assert updated.obligations["obligation:terminal"]["evidence_refs"] == [
+        "ev-terminal"
+    ]
+    assert any(
+        row.get("kind") == "terminal_judge_status_ignored"
+        for row in updated.memory
+    )
+
+
 def test_missing_claim_with_open_proof_gets_one_control_only_repair() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},

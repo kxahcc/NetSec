@@ -2339,6 +2339,25 @@ class HostTargetLoopRunner:
                     f"claim_judge_unknown_obligation:{obligation_id}"
                 )
             row = update.obligations[obligation_id]
+            current_status = str(row.get("status") or "").strip().lower()
+            if current_status in _TERMINAL_OBLIGATION_STATUSES:
+                # A late Judge row can arrive after an obligation has already
+                # reached a terminal status (for example not_attempted).  It
+                # must be audit feedback, never a status regression back to
+                # needs_evidence: reopening a terminal identity both violates
+                # the persistence contract and discards the terminal history.
+                # New evidence requires a revision obligation, not mutation of
+                # the terminal one.
+                update.memory.append(
+                    {
+                        "kind": "terminal_judge_status_ignored",
+                        "obligation_id": obligation_id,
+                        "terminal_status": current_status,
+                        "incoming_status": status,
+                    }
+                )
+                judged_obligations.add(obligation_id)
+                continue
             source_hypothesis_id = str(
                 row.get("source_hypothesis_id") or ""
             ).strip()
