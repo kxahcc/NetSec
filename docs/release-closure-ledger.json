@@ -1777,6 +1777,44 @@
       "status": "closed_by_replay",
       "owner": "agent-platform",
       "notes": "The verify node now records the late row as audit feedback and preserves the terminal row. The persistence guard remains the independent final authority; the new test proves the earlier boundary no longer violates it."
+    },
+    {
+      "id": "r190-breadth-while-claim-ready",
+      "title": "Ready claim checkpoints must not hide aged breadth work",
+      "category": "coverage",
+      "invariant": "A claim-ready batch may take priority for the current model decision, but aged endpoint/input/mechanism debt must remain visibly scheduled and must not be suppressed until the run ends.",
+      "root_mechanism": "R190 produced twelve claim-ready auto-promotions; the ready-claim checkpoint returned before coverage-lane scheduling, so no breadth checkpoint messages were emitted and fifteen discovered endpoints remained unvisited.",
+      "evidence_runs": ["r190"],
+      "fix_commit": "ddb524892",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_ready_claim_checkpoint_does_not_hide_aged_breadth_frontier"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The coverage checkpoint is now still emitted when a ready claim batch exists. It does not select a target or class; it only keeps the aged surface frontier in the model-visible guidance."
+    },
+    {
+      "id": "r190-directory-resource-identity",
+      "title": "A transactional upload listing binds to the directory response, not the upload action",
+      "category": "evidence",
+      "invariant": "When a state workflow captures a parent-directory autoindex, the directory-listing opportunity must use that parent directory target/method rather than the outer upload endpoint.",
+      "root_mechanism": "R190 recorded a directory-listing observation against GET /vulnerabilities/upload because the outer workflow request supplied the URL, while the typed parent artifact was /hackable/uploads. The resulting opportunity was misaddressed and could not support the upload-directory capability.",
+      "evidence_runs": ["r190"],
+      "fix_commit": "ddb524892",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_upload_parent_listing_uses_the_directory_resource_not_the_upload_action"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The typed upload-parent fact is now authoritative for directory-listing opportunity identity. The Judge still decides whether and how the listing is reported."
     }
   ]
 }
