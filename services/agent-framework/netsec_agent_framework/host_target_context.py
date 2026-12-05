@@ -154,8 +154,14 @@ _HISTORY_CHUNK_MESSAGES = 32
 _HISTORY_TOOL_SUMMARY_CHARS = 180
 _HISTORY_DECISION_REASON_CHARS = 200
 _HISTORY_GUIDANCE_CHARS = 320
-_MIN_HISTORY_COMPACTION_TRIGGER_CHARS = 400_000
-_HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO = 0.85
+# The provider transcript ceiling is a hard safety limit, not the prompt-cost
+# target. R189 reached 486K prompt characters (~121K tokens) with no
+# projection compaction because the old trigger was 85% of a 316.8K-token
+# ceiling. Compact the historical provider projection at one quarter of the
+# durable ceiling instead; the persisted transcript and its watermark remain
+# unchanged, so artifact recovery and the full workset stay available.
+_MIN_HISTORY_COMPACTION_TRIGGER_CHARS = 190_000
+_HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO = 0.25
 
 
 class HostTargetPrompt(BaseModel):

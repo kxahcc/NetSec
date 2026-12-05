@@ -205,6 +205,9 @@ MODEL_VISIBLE_BUDGET_KEYS = (
     "claim_finalization_required_obligation_ids",
     "claim_finalization_required_opportunity_ids",
     "claim_submission_cooldown_until_turn",
+    "claim_submission_cooldown_obligation_ids",
+    "claim_binding_cooldown_until_turn",
+    "claim_binding_cooldown_obligation_ids",
     "claim_lane_cooldown_until_turn",
     "claim_lane_deferred_reason",
     "coverage_lane_cooldown_until_turn",
@@ -230,11 +233,24 @@ MODEL_VISIBLE_BUDGET_KEYS = (
 def model_visible_budget_snapshot(budget: Mapping[str, Any]) -> dict[str, Any]:
     """Return bounded execution budget fields without internal receipt ledgers."""
 
-    return {
+    visible = {
         key: budget.get(key)
         for key in MODEL_VISIBLE_BUDGET_KEYS
         if key in budget and budget.get(key) not in (None, "", [], {})
     }
+    if visible.get("claim_submission_cooldown_until_turn"):
+        visible["claim_submission_cooldown_scope"] = (
+            "only claim_submission_cooldown_obligation_ids"
+            if visible.get("claim_submission_cooldown_obligation_ids")
+            else "no_effect_without_obligation_ids"
+        )
+    if visible.get("claim_binding_cooldown_until_turn"):
+        visible["claim_binding_cooldown_scope"] = (
+            "only claim_binding_cooldown_obligation_ids"
+            if visible.get("claim_binding_cooldown_obligation_ids")
+            else "no_effect_without_obligation_ids"
+        )
+    return visible
 
 #: Exact repeated reads inside one context generation are pointer lookups, not
 #: new observations. Keep a small typed receipt ledger outside the recently
@@ -993,6 +1009,22 @@ class HostTargetLoopRunner:
             _record_mandatory_proof_deadline_rejection(state)
             state.pending_tool_calls = []
             state.loop_condition = ""
+        if (
+            not state.loop_condition
+            and not state.pending_tool_calls
+            and not bool(state.budget.get("settlement_mode"))
+            and not bool(state.budget.get("claim_repair_active"))
+            and _seed_ready_claim_submissions(state)
+        ):
+            # Evidence conversion is a platform contract, not a prompt-memory
+            # test. Once a typed proof plan is claim-ready, route its narrow
+            # conservative draft to the Judge before asking the model for
+            # another unrelated exploration turn. The Judge remains the sole
+            # verdict authority; this only prevents already-proven evidence
+            # from disappearing because the model forgot to transcribe it.
+            self._remember(state)
+            self._save_checkpoint(state, AGENT_TURN)
+            return state.model_dump(mode="json")
         if state.loop_condition:
             return state.model_dump(mode="json")
         if bool(state.budget.get("settlement_mode")):
@@ -7112,6 +7144,13 @@ def _record_typed_evidence_facts(
                     "A target-bound authenticated session is available for reuse",
                 )
             )
+            for kind in (
+                "authentication_success",
+                "credential_accepted",
+                "authenticated_session",
+            ):
+                fact_targets[kind] = target
+                fact_methods[kind] = "POST"
         browser_execution_signal = _browser_execution_signal(payload)
         request_blob = unquote(
             " ".join(
@@ -7794,6 +7833,24 @@ def _record_evidence_opportunities(
             parameter = _request_input_parameter(request_surface)
             if not parameter:
                 parameter = _request_input_parameter({"url": str(fact.get("target") or "")})
+            if (
+                str(result.get("tool_id") or "") == "web_login_form"
+                and fact_kind
+                in {
+                    "authentication_success",
+                    "authenticated_session",
+                    "credential_accepted",
+                }
+            ):
+                # web_login_form always drives the form's POST transport even
+                # when the model omitted method from request_arguments. Keeping
+                # the GET default here split the successful credential control
+                # from the POST brute-force opportunity and made a valid login
+                # look like missing evidence.
+                method = "POST"
+                parameter = str(
+                    arguments.get("username_field") or "username"
+                ).strip()
             if class_name == "file_upload":
                 descriptor = _upload_request_descriptor(arguments)
                 if descriptor:
@@ -8723,6 +8780,129 @@ def _seed_settlement_claim_submissions(state: HostTargetLoopState) -> bool:
             "claim_classes": [
                 str(row.get("claim_class") or "") for row in drafts
             ],
+            "turn_index": state.turn_index,
+        }
+    )
+    return True
+
+
+def _claim_ready_promotion_fingerprint(row: Mapping[str, Any]) -> str:
+    """Stable identity for one already-ready claim/evidence generation."""
+
+    refs = sorted(_string_values(row.get("evidence_refs") or row.get("evidence_ref")))
+    suggested_classes = _string_values(row.get("suggested_claim_classes"))
+    claim_class = canonical_class_name(
+        row.get("claim_class")
+        or row.get("class")
+        or (suggested_classes[0] if suggested_classes else "")
+    )
+    target = _canonical_endpoint(row.get("target"))
+    method = str(row.get("method") or "GET").strip().upper()
+    parameter = str(row.get("parameter") or row.get("param") or "").strip().casefold()
+    if not refs or not claim_class or not target:
+        return ""
+    return hashlib.sha256(
+        json.dumps(
+            [claim_class, target.casefold(), method, parameter, refs],
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _seed_ready_claim_submissions(state: HostTargetLoopState) -> bool:
+    """Promote genuinely claim-ready evidence without model transcription.
+
+    This is intentionally a platform handoff to the Judge, not a second proof
+    engine. It only consumes exact opportunities/obligations whose typed proof
+    plan already has no missing evidence, uses the existing conservative safe
+    draft projector, and records a fingerprint so a refuted generation cannot
+    be resubmitted every turn.
+    """
+
+    if (
+        state.claim_submissions
+        or bool(state.budget.get("settlement_mode"))
+        or bool(state.budget.get("claim_repair_active"))
+    ):
+        return False
+    obligation_ids, opportunity_ids = claim_ready_ids(state)
+    if not obligation_ids and not opportunity_ids:
+        return False
+    promoted = set(
+        _string_values(state.budget.get("auto_claim_promotion_fingerprints"))
+    )
+    candidates: list[tuple[str, str, str]] = []
+    for obligation_id in obligation_ids:
+        row = state.obligations.get(obligation_id)
+        if not isinstance(row, Mapping):
+            continue
+        fingerprint = _claim_ready_promotion_fingerprint(row)
+        if fingerprint and fingerprint not in promoted:
+            candidates.append(("obligation", obligation_id, fingerprint))
+    opportunity_by_id = {
+        str(row.get("opportunity_id") or ""): row
+        for row in open_evidence_opportunities(state, limit=None)
+        if str(row.get("opportunity_id") or "")
+    }
+    for opportunity_id in opportunity_ids:
+        row = opportunity_by_id.get(opportunity_id)
+        if not isinstance(row, Mapping):
+            continue
+        fingerprint = _claim_ready_promotion_fingerprint(row)
+        if fingerprint and fingerprint not in promoted:
+            candidates.append(("opportunity", opportunity_id, fingerprint))
+    if not candidates:
+        return False
+    # Keep the proof frontier moving without turning one evidence generation
+    # into an unbounded Judge batch. The normal claim limits still apply.
+    selected = candidates[:_MAX_CLAIMS_PER_TURN]
+    selected_obligations = [
+        item for kind, item, _fingerprint in selected if kind == "obligation"
+    ]
+    selected_opportunities = [
+        item for kind, item, _fingerprint in selected if kind == "opportunity"
+    ]
+    drafts = _settlement_safe_claim_drafts(
+        state,
+        selected_obligations,
+        selected_opportunities,
+        limit=_MAX_CLAIMS_PER_TURN,
+    )
+    if not drafts:
+        return False
+    selected_fingerprints = {fingerprint for _kind, _item, fingerprint in selected}
+    state.budget["auto_claim_promotion_fingerprints"] = sorted(
+        {*promoted, *selected_fingerprints}
+    )[-128:]
+    state.budget["auto_claim_promotion_count"] = (
+        _non_negative_int(state.budget.get("auto_claim_promotion_count")) + 1
+    )
+    state.claim_submissions = drafts
+    state.loop_condition = VERIFY_CLAIMS
+    state.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "claim_ready_auto_promotion",
+                    "claim_count": len(drafts),
+                    "instruction": (
+                        "These are exact typed evidence opportunities whose proof "
+                        "plans are already complete. The independent Judge will "
+                        "accept or refute them; continue proof work on all other "
+                        "frontiers after verification."
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
+    state.memory.append(
+        {
+            "kind": "claim_ready_auto_promotion",
+            "count": len(drafts),
             "turn_index": state.turn_index,
         }
     )

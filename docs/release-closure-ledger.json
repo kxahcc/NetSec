@@ -1194,9 +1194,9 @@
       "evidence_runs": ["r180"],
       "fix_commit": "f37076286",
       "fail_first_tests": [
-        "tests/unit/test_host_target_context.py::test_provider_history_projection_honours_the_transcript_ceiling",
+        "tests/unit/test_host_target_context.py::test_provider_history_projection_compacts_before_the_transcript_ceiling",
         "tests/unit/test_host_target_context.py::test_provider_history_projection_still_compacts_a_small_transcript_ceiling",
-        "tests/unit/test_host_target_context.py::test_r180_transcript_uses_the_configured_full_workset_without_projection"
+        "tests/unit/test_host_target_context.py::test_r180_keeps_the_durable_workset_but_bounds_the_provider_projection"
       ],
       "replay_evidence": [
         "docs/r180-final-state.json.gz",

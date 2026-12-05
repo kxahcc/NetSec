@@ -754,17 +754,37 @@ class LocalModelConfigStore:
     def secret_environment(self, owner: str | None = None) -> dict[str, str]:
         _config_path, secret_path = self.paths_for(owner)
         if self.secret_store is not None and not owner:
-            env = {
+            encrypted = {
                 name: self.secret_store.get_secret(name)
                 for name in self.secret_store.list_names()
             }
-            if env:
-                return env
+            legacy = (
+                _parse_dotenv(secret_path.read_text(encoding="utf-8"))
+                if secret_path.exists()
+                else {}
+            )
+            if encrypted:
+                # The encrypted store is normally updated together with the
+                # plaintext mirror. An operator migration or a failed partial
+                # write can still leave the two generations out of sync. The
+                # worker-facing dotenv is the newer generation when its file
+                # timestamp is greater; otherwise the encrypted store wins.
+                # This prevents both H17 (stale worker key) and the inverse
+                # failure where a newer dotenv is shadowed by an old vault.
+                encrypted_path = getattr(self.secret_store, "data_path", None)
+                try:
+                    dotenv_is_newer = bool(
+                        legacy
+                        and secret_path.stat().st_mtime_ns
+                        > encrypted_path.stat().st_mtime_ns
+                    )
+                except (AttributeError, OSError):
+                    dotenv_is_newer = False
+                return {**encrypted, **legacy} if dotenv_is_newer else encrypted
             # Migration fallback: an existing plaintext dotenv from before the
             # encrypted store is imported once so upgraded deployments keep
             # their model key without manual re-entry (G66).
-            if secret_path.exists():
-                legacy = _parse_dotenv(secret_path.read_text(encoding="utf-8"))
+            if legacy:
                 for key, value in legacy.items():
                     self.secret_store.set_secret(key, value)
                 return legacy

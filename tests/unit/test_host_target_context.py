@@ -2554,7 +2554,7 @@ def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() 
     assert report["transcript_chars_after"] < report["transcript_chars_before"]
 
 
-def test_provider_history_projection_honours_the_transcript_ceiling() -> None:
+def test_provider_history_projection_compacts_before_the_transcript_ceiling() -> None:
     transcript = [
         {
             "role": "user" if index % 2 else "assistant",
@@ -2571,11 +2571,12 @@ def test_provider_history_projection_honours_the_transcript_ceiling() -> None:
 
     _projected, report = _provider_history_projection(
         transcript,
-        max_chars_before_compaction=1_077_120,
+        max_chars_before_compaction=316_800,
     )
 
-    assert report["history_projection_chunk_count"] == 0
-    assert report["history_projection_compacted_messages"] == 0
+    assert report["history_projection_chunk_count"] > 0
+    assert report["history_projection_compacted_messages"] > 0
+    assert report["history_projection_saved_chars"] > 0
 
     prompt = HostTargetPromptAssembler()(
         _state(
@@ -2583,8 +2584,9 @@ def test_provider_history_projection_honours_the_transcript_ceiling() -> None:
             budget={"transcript_max_tokens": 316_800},
         )
     )
-    assert prompt.segment_metrics["history_projection_chunk_count"] == 0
-    assert prompt.segment_metrics["history_projection_compacted_messages"] == 0
+    assert prompt.segment_metrics["history_projection_chunk_count"] > 0
+    assert prompt.segment_metrics["history_projection_compacted_messages"] > 0
+    assert prompt.segment_metrics["history_projection_saved_chars"] > 0
 
 
 def test_provider_history_projection_still_compacts_a_small_transcript_ceiling() -> None:
@@ -2607,7 +2609,7 @@ def test_provider_history_projection_still_compacts_a_small_transcript_ceiling()
     assert prompt.segment_metrics["history_projection_compacted_messages"] > 0
 
 
-def test_r180_transcript_uses_the_configured_full_workset_without_projection() -> None:
+def test_r180_keeps_the_durable_workset_but_bounds_the_provider_projection() -> None:
     fixture = ROOT / "docs" / "r180-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
         payload = json.load(handle)
@@ -2616,8 +2618,10 @@ def test_r180_transcript_uses_the_configured_full_workset_without_projection() -
     prompt = HostTargetPromptAssembler()(state)
 
     assert state.budget["transcript_max_tokens"] == 316_800
-    assert prompt.segment_metrics["history_projection_chunk_count"] == 0
-    assert prompt.segment_metrics["history_projection_compacted_messages"] == 0
+    assert state.budget["transcript_max_tokens"] == 316_800
+    assert len(state.transcript) > 0
+    assert prompt.segment_metrics["history_projection_chunk_count"] > 0
+    assert prompt.segment_metrics["history_projection_compacted_messages"] > 0
 
 
 def test_host_compaction_can_keep_only_the_recent_quarter() -> None:

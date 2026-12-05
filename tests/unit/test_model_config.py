@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from collections.abc import Iterator
@@ -518,3 +519,34 @@ def test_write_secret_mirrors_to_dotenv_when_encrypted_store_active() -> None:
 
         dotenv = _parse_dotenv((temp_dir / "secrets" / "model-provider.env").read_text(encoding="utf-8"))
         assert dotenv.get("MODEL_API_KEY") == "sk-new-secret-key"
+
+
+def test_secret_environment_uses_newer_dotenv_when_vault_is_stale() -> None:
+    """A manual or legacy dotenv update must not be shadowed by an older vault.
+
+    The inverse generation order must still let the encrypted store win, so a
+    successful API write can never be overwritten by a stale mirror.
+    """
+    from netsec_control_plane.secret_store import SecretStore
+
+    with workspace_temp_dir("model-secret-generation") as temp_dir:
+        secret_store = SecretStore(temp_dir / "encrypted-secrets")
+        secret_path = temp_dir / "secrets" / "model-provider.env"
+        store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=secret_path,
+            secret_store=secret_store,
+            environ={},
+        )
+
+        secret_store.set_secret("MODEL_API_KEY", "sk-old-vault")
+        secret_path.parent.mkdir(parents=True, exist_ok=True)
+        secret_path.write_text("MODEL_API_KEY=sk-new-dotenv\n", encoding="utf-8")
+        os.utime(secret_path, (2_000_000_000, 2_000_000_000))
+        assert store.secret_environment()["MODEL_API_KEY"] == "sk-new-dotenv"
+
+        secret_path.write_text("MODEL_API_KEY=sk-stale-dotenv\n", encoding="utf-8")
+        os.utime(secret_path, (1, 1))
+        secret_store.set_secret("MODEL_API_KEY", "sk-new-vault")
+        assert store.secret_environment()["MODEL_API_KEY"] == "sk-new-vault"

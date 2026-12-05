@@ -92,6 +92,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _candidate_claim_drafts,
     _settlement_safe_claim_drafts,
     _seed_settlement_claim_submissions,
+    _seed_ready_claim_submissions,
+    model_visible_budget_snapshot,
     _reconcile_terminal_hypothesis_status,
     _apply_source_hypothesis_verdict,
     _record_claim_revision_requirement,
@@ -4530,6 +4532,11 @@ def test_login_facts_require_an_established_session() -> None:
     }.issuperset(
         {"authentication_success", "credential_accepted", "authenticated_session"}
     )
+    credential = next(
+        row for row in state.evidence_facts if row["kind"] == "credential_accepted"
+    )
+    assert credential["method"] == "POST"
+    assert credential["target"] == "http://target.test/login"
 
 
 def test_documented_default_login_becomes_a_triage_opportunity_not_a_finding() -> None:
@@ -10242,6 +10249,197 @@ def test_settlement_entry_seeds_claim_ready_evidence_without_model_action() -> N
         verify_claims=lambda *_args, **_kwargs: {"verdicts": []},
     )
     assert runner._route_from_initialize(state) == VERIFY_CLAIMS
+
+
+def test_claim_ready_evidence_is_promoted_before_unrelated_model_work() -> None:
+    target = "http://target.test/xss.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["credentialed_request"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-xss",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        budget={},
+    )
+
+    assert _seed_ready_claim_submissions(state) is True
+    assert state.loop_condition == VERIFY_CLAIMS
+    assert len(state.claim_submissions) == 1
+    claim = state.claim_submissions[0]
+    assert claim["claim_class"] == "xss"
+    assert claim["evidence_refs"] == ["ev-browser"]
+    assert claim["obligation_id"] in state.obligations
+    assert state.budget["auto_claim_promotion_count"] == 1
+    assert state.budget["auto_claim_promotion_fingerprints"]
+
+    state.claim_submissions = []
+    state.loop_condition = ""
+    assert _seed_ready_claim_submissions(state) is False
+
+
+def test_agent_turn_routes_claim_ready_evidence_without_model_text() -> None:
+    target = "http://target.test/xss.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["credentialed_request"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-xss-direct",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        budget={},
+    )
+    model_calls: list[str] = []
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: model_calls.append("called") or {},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+    )
+
+    payload = runner._agent_turn_node(state)
+
+    assert model_calls == []
+    assert payload["loop_condition"] == VERIFY_CLAIMS
+    assert len(payload["claim_submissions"]) == 1
+
+
+def test_claim_ready_auto_promotion_does_not_run_inside_claim_repair() -> None:
+    target = "http://target.test/setup.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-setup"],
+        evidence_index={
+            "ev-setup": {
+                "evidence_id": "ev-setup",
+                "target": target,
+                "auth_modes": ["unauthenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-setup",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["setup-surface-exposure"],
+                "evidence_refs": ["ev-setup"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+                "proof_plans": [
+                    {
+                        "claim_class": "info_disclosure",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-setup"],
+                    }
+                ],
+            }
+        ],
+        budget={"claim_repair_active": True},
+    )
+
+    assert _seed_ready_claim_submissions(state) is False
+    assert state.claim_submissions == []
+
+
+def test_claim_cooldown_is_visible_as_obligation_scoped_not_global() -> None:
+    visible = model_visible_budget_snapshot(
+        {
+            "claim_submission_cooldown_until_turn": 95,
+            "claim_submission_cooldown_obligation_ids": ["obligation:one"],
+            "claim_binding_cooldown_until_turn": 91,
+            "claim_binding_cooldown_obligation_ids": ["obligation:two"],
+        }
+    )
+
+    assert visible["claim_submission_cooldown_obligation_ids"] == ["obligation:one"]
+    assert visible["claim_submission_cooldown_scope"] == (
+        "only claim_submission_cooldown_obligation_ids"
+    )
+    assert visible["claim_binding_cooldown_scope"] == (
+        "only claim_binding_cooldown_obligation_ids"
+    )
+
+
+def test_r189_frozen_state_promotes_ready_evidence_and_bounds_prompt() -> None:
+    fixture = ROOT / "docs" / "r189-frozen-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    prompt = HostTargetPromptAssembler()(state)
+    assert prompt.segment_metrics["history_projection_chunk_count"] > 0
+    assert prompt.segment_metrics["history_projection_compacted_messages"] > 0
+    assert prompt.segment_metrics["prompt_chars"] < 250_000
+
+    assert _seed_ready_claim_submissions(state) is True
+    assert len(state.claim_submissions) == 4
+    assert {
+        (claim["claim_class"], claim["target"])
+        for claim in state.claim_submissions
+    } == {
+        ("xss", "http://127.0.0.1:9100/vulnerabilities/csp"),
+        (
+            "info_disclosure",
+            "http://127.0.0.1:9100/vulnerabilities/upload",
+        ),
+        ("default_credentials", "http://127.0.0.1:9100/login.php"),
+        ("info_disclosure", "http://127.0.0.1:9100/hackable/uploads"),
+    }
+    assert all(
+        claim["evidence_refs"] and claim["report_fields"]
+        for claim in state.claim_submissions
+    )
 
 
 def test_settlement_runner_judges_seeded_claim_before_model_turn() -> None:
