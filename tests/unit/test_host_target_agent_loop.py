@@ -91,6 +91,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _evidence_opportunity_priority,
     _candidate_claim_drafts,
     _settlement_safe_claim_drafts,
+    _seed_settlement_claim_submissions,
     _reconcile_terminal_hypothesis_status,
     _apply_source_hypothesis_verdict,
     _record_claim_revision_requirement,
@@ -10188,6 +10189,52 @@ def test_r187_frozen_state_projects_the_claim_ready_safe_drafts() -> None:
     ]
     assert "http://127.0.0.1:9100/hackable/users" in by_target
     assert "http://127.0.0.1:9100/hackable/uploads" in by_target
+
+
+def test_settlement_entry_seeds_claim_ready_evidence_without_model_action() -> None:
+    target = "http://target.test/setup.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-setup"],
+        evidence_index={
+            "ev-setup": {
+                "evidence_id": "ev-setup",
+                "target": target,
+                "auth_modes": ["authenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-setup",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["setup-surface-exposure", "http_response"],
+                "evidence_refs": ["ev-setup"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+                "proof_plans": [
+                    {
+                        "claim_class": "info_disclosure",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-setup"],
+                    }
+                ],
+            }
+        ],
+        budget={"settlement_mode": True, "max_settlement_turns": 16},
+    )
+
+    assert _seed_settlement_claim_submissions(state) is True
+
+    assert state.loop_condition == VERIFY_CLAIMS
+    assert len(state.claim_submissions) == 1
+    obligation_id = state.claim_submissions[0]["obligation_id"]
+    assert obligation_id.startswith("obligation:hypothesis:")
+    assert obligation_id in state.obligations
+    assert state.budget["settlement_safe_draft_auto_submit_count"] == 1
 
 
 def test_auth_gated_surface_remains_a_retry_candidate_after_login() -> None:

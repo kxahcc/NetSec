@@ -829,6 +829,7 @@ class HostTargetLoopRunner:
                 state=state,
                 reason=state.budget["failure_reason"],
             )
+        _seed_settlement_claim_submissions(state)
         state = _enforce_finished_state_consistency(state)
         terminal = self._terminal_result(state)
         if terminal is not None:
@@ -2777,6 +2778,8 @@ class HostTargetLoopRunner:
         return update.model_dump(mode="json")
 
     def _route_from_initialize(self, state: HostTargetLoopState) -> str:
+        if state.loop_condition == VERIFY_CLAIMS:
+            return VERIFY_CLAIMS
         if _grant_claim_finalization_tail(state):
             return AGENT_TURN
         if self._budget_stop_reason(state):
@@ -8676,6 +8679,50 @@ def _settlement_safe_claim_drafts(
             }
         )
     return drafts
+
+
+def _seed_settlement_claim_submissions(state: HostTargetLoopState) -> bool:
+    """Seed exact claim-ready drafts before a settlement turn can drift.
+
+    Settlement is a deterministic closeout phase when the platform already has
+    claim-ready typed evidence. Waiting for the model to notice that queue made
+    closeout depend on prompt-following and repeatedly exhausted settlement
+    turns on artifact reads. Materialize the obligations and route directly to
+    the Judge; the Judge remains authoritative over every verdict.
+    """
+
+    if not bool(state.budget.get("settlement_mode")) or state.claim_submissions:
+        return False
+    obligation_ids, opportunity_ids = claim_ready_ids(state)
+    drafts = _settlement_safe_claim_drafts(
+        state,
+        obligation_ids,
+        opportunity_ids,
+    )
+    if not drafts:
+        return False
+    state.claim_submissions = drafts
+    state.loop_condition = VERIFY_CLAIMS
+    count = _non_negative_int(
+        state.budget.get("settlement_safe_draft_auto_submit_count")
+    )
+    state.budget["settlement_safe_draft_auto_submit_count"] = count + 1
+    state.budget["settlement_safe_draft_auto_submit_ids"] = [
+        str(row.get("obligation_id") or "") for row in drafts
+    ]
+    state.memory.append(
+        {
+            "kind": "settlement_claims_seeded_at_entry",
+            "obligation_ids": [
+                str(row.get("obligation_id") or "") for row in drafts
+            ],
+            "claim_classes": [
+                str(row.get("claim_class") or "") for row in drafts
+            ],
+            "turn_index": state.turn_index,
+        }
+    )
+    return True
 
 
 def _record_claim_contract_failures(
