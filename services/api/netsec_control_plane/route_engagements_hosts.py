@@ -827,7 +827,11 @@ def register_engagement_host_routes(
         request: HostRunStartRequest,
     ) -> HostRunStartResponse:
         record = active_store.get_host_run(engagement_id, run_id)
-        if record.status.value == "prepared":
+        checkpoint_recovery = bool(record.resume_checkpoint_id)
+        if record.status.value == "prepared" or (
+            checkpoint_recovery
+            and record.status.value in {"running", "paused"}
+        ):
             _require_configured_model_role(
                 active_model_config_store,
                 "host_pentest",

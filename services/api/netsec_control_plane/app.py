@@ -17621,6 +17621,14 @@ def _initialize_prepared_host_graph(
             active_model_config_store=runtime.active_model_config_store,
             active_store=runtime.active_store,
         )
+        # ``_sync_host_runs_with_pool_state`` projects a paused checkpoint run
+        # back to running when the pool is re-enabled. Refresh the local record
+        # before routing; otherwise this function returns the stale paused row
+        # even though the durable state was successfully recovered.
+        record = runtime.active_store.get_host_run(
+            record.engagement_id,
+            record.run_id,
+        )
     if record.status.value == "prepared" and not record.execution_requested:
         if not start_runtime:
             _materialize_host_target_runtime_task(

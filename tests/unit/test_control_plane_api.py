@@ -9902,6 +9902,27 @@ def test_control_plane_api_exposes_host_run_recovery_state() -> None:
         assert resumed_pool.json()["policy"]["enabled"] is True
         assert resumed_pool.json()["policy"]["paused"] is False
 
+        client.put(
+            f"/engagements/{engagement_id}/agent-runtime/worker-pool",
+            json={
+                "actor_id": "operator",
+                "enabled": False,
+                "paused": True,
+                "reason": "simulate interrupted recovery after HostRun became running",
+            },
+        )
+        recovered_again = client.post(
+            f"/engagements/{engagement_id}/host-runs/{run_id}:start",
+            json={"actor_id": "operator"},
+        )
+        assert recovered_again.status_code == 200
+        assert recovered_again.json()["host_run"]["status"] == "running"
+        recovered_pool = client.get(
+            f"/engagements/{engagement_id}/agent-runtime/worker-pool"
+        )
+        assert recovered_pool.json()["policy"]["enabled"] is True
+        assert recovered_pool.json()["policy"]["paused"] is False
+
 
 def test_control_plane_api_updates_model_provider_without_returning_secret() -> None:
     with workspace_temp_dir("api-model-provider") as temp_dir:
