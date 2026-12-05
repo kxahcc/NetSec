@@ -4521,6 +4521,7 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
             "reason": "branch the Host target from its current state",
             "source_task_id": source_task["task_id"],
             "worker_pool_control": "unchanged",
+            "metadata": {"fork_mode": "settlement_only"},
         },
     )
 
@@ -4560,6 +4561,8 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert "claim_submission_cooldown_until_turn" not in forked_state["budget"]
     assert "proof_tail_used" not in forked_state["budget"]
     assert "effective_turn_limit" not in forked_state["budget"]
+    assert forked_state["budget"]["settlement_mode"] is True
+    assert forked_state["budget"]["proof_budget_handoff_reason"] == "settlement_only_fork"
     assert "session_identity" not in forked_state["budget"]
     assert "session_identity_fingerprint" not in forked_state["budget"]
     assert forked_state["transcript"] == []
