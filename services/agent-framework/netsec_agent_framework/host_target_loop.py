@@ -920,7 +920,11 @@ class HostTargetLoopRunner:
         graph.add_conditional_edges(
             INITIALIZE,
             self._route_from_initialize,
-            {AGENT_TURN: AGENT_TURN, "budget_exhausted": "budget_exhausted"},
+            {
+                AGENT_TURN: AGENT_TURN,
+                VERIFY_CLAIMS: VERIFY_CLAIMS,
+                "budget_exhausted": "budget_exhausted",
+            },
         )
         graph.add_conditional_edges(
             AGENT_TURN,

@@ -10236,6 +10236,13 @@ def test_settlement_entry_seeds_claim_ready_evidence_without_model_action() -> N
     assert obligation_id in state.obligations
     assert state.budget["settlement_safe_draft_auto_submit_count"] == 1
 
+    runner = HostTargetLoopRunner(
+        model_turn=lambda *_args, **_kwargs: {},
+        execute_tools=lambda *_args, **_kwargs: [],
+        verify_claims=lambda *_args, **_kwargs: {"verdicts": []},
+    )
+    assert runner._route_from_initialize(state) == VERIFY_CLAIMS
+
 
 def test_auth_gated_surface_remains_a_retry_candidate_after_login() -> None:
     target = "http://target.test/diagnostics"
