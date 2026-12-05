@@ -4474,6 +4474,8 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
             "model_contract_failure_signature": "record_state_no_progress",
             "consecutive_model_contract_failures": 3,
             "claim_repair_active": True,
+            "session_identity": {"host_run_id": source_run_id},
+            "session_identity_fingerprint": "source-run-fingerprint",
         }
     )
     source_state["transcript"] = [
@@ -4550,6 +4552,8 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert "contract_repair_without_tools" not in forked_state["budget"]
     assert "model_contract_failure_signature" not in forked_state["budget"]
     assert "claim_repair_active" not in forked_state["budget"]
+    assert "session_identity" not in forked_state["budget"]
+    assert "session_identity_fingerprint" not in forked_state["budget"]
     assert forked_state["transcript"] == []
     assert [
         metric["kind"] for metric in forked_state["context_metrics"]

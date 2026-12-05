@@ -6613,6 +6613,15 @@ def _fork_host_target_session(
             "settlement_unresolved_obligation_ids",
             "settlement_unreviewed_units",
             "settlement_unvisited_endpoints",
+            # Session identity is bound to the source run id. A fork is a new
+            # Host run identity and must recompute this fingerprint at runner
+            # entry; copying it makes the first worker turn fail closed with
+            # target_session_identity_changed.
+            "session_identity",
+            "session_identity_fingerprint",
+            "preflight_at_start",
+            "runtime_build",
+            "runtime_model",
         }
     }
     budget["max_turns"] = max(
