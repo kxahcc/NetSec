@@ -21241,7 +21241,6 @@ def validate_agent_decision_turn(
             bool(update.budget.get("settlement_mode"))
             and (triage_obligation_ids or triage_opportunity_ids)
             and safe_draft_auto_count < 2
-            and _settlement_has_followup_turn(update)
             and not target_unreachable
         ):
             settlement_safe_drafts = _settlement_safe_claim_drafts(

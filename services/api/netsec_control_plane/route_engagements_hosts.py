@@ -30,6 +30,7 @@ from .app_helpers import (
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     _synchronize_coverage_guidance,
+    claim_ready_ids,
     open_obligation_ids,
     reconcile_host_terminal_outcome,
     settlement_reading,
@@ -592,6 +593,13 @@ def register_engagement_host_routes(
             )
         partial_coverage = coverage_disposition in _PARTIAL_COVERAGE_DISPOSITIONS
         settlement = settlement_reading(state)
+        claim_ready_obligations, claim_ready_opportunities = claim_ready_ids(state)
+        if loop_status == "finished" and (
+            claim_ready_obligations or claim_ready_opportunities
+        ):
+            raise ContractViolation(
+                "Host target loop cannot finish with claim-ready evidence"
+            )
         explicit_deferral_finish = bool(
             loop_status == "finished"
             and coverage_disposition == "finished_with_explicit_deferral"

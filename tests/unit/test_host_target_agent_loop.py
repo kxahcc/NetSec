@@ -10130,11 +10130,11 @@ def test_settlement_finish_submits_exact_safe_claims_before_partial_finish() -> 
         ],
         budget={
             "settlement_mode": True,
-            "proof_budget_handoff_turn": 10,
+            "proof_budget_handoff_turn": 9,
             "max_settlement_turns": 16,
             "max_turns": 10,
         },
-        turn_index=12,
+        turn_index=25,
     )
 
     updated, condition = validate_agent_decision_turn(
