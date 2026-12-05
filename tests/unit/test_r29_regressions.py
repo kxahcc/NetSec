@@ -465,6 +465,68 @@ def test_host_resume_after_proof_handoff_does_not_reopen_proof_budget() -> None:
     assert saved["budget"]["settlement_mode"] is True
 
 
+def test_host_resume_reopens_transient_target_unreachable_budget() -> None:
+    terminal = HostTargetLoopState(
+        engagement_id="eng-r29-transient",
+        host_run_id="host-run-r29-transient",
+        target="http://target.test/",
+        turn_index=3,
+        terminal_status="budget_exhausted",
+        budget={
+            "tool_calls_used": 4,
+            "max_turns": 96,
+            "max_tool_calls": 256,
+            "exhausted_reason": "target_unreachable",
+            "terminal_reason": "target_unreachable",
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 96,
+            "proof_budget_handoff_reason": "target_unreachable",
+            "settlement_mode": True,
+            "settlement_model_calls_used": 1,
+            "settlement_model_call_limit": 1,
+            "target_unreachable": True,
+            "target_unreachable_streak": 3,
+        },
+    )
+    saved: dict = {}
+    store = SimpleNamespace(
+        get_host_target_state=lambda _engagement, _run: terminal.model_dump(mode="json"),
+        save_host_target_state=lambda _engagement, _run, state: saved.update(state),
+    )
+
+    resumed = _reset_host_target_state_for_recovery(
+        engagement_id="eng-r29-transient",
+        record=SimpleNamespace(
+            run_id="host-run-r29-transient",
+            resume_checkpoint_id="checkpoint-transient",
+        ),
+        active_store=store,
+    )
+
+    assert resumed is not None
+    assert saved["terminal_status"] == ""
+    for key in (
+        "exhausted_reason",
+        "terminal_reason",
+        "proof_budget_handoff_done",
+        "proof_budget_handoff_turn",
+        "proof_budget_handoff_reason",
+        "settlement_mode",
+        "settlement_model_calls_used",
+        "settlement_model_call_limit",
+        "target_unreachable",
+        "target_unreachable_streak",
+    ):
+        assert key not in saved["budget"]
+    assert saved["budget"]["max_turns"] >= 35
+    assert saved["budget"]["max_tool_calls"] >= 260
+    assert saved["budget"]["transient_failure_recovery"]["reason"] == "target_unreachable"
+    assert (
+        saved["budget"]["transient_failure_recovery"]["checkpoint_id"]
+        == "checkpoint-transient"
+    )
+
+
 def test_host_resume_resets_stale_contract_repair_generation() -> None:
     terminal = HostTargetLoopState(
         engagement_id="eng-r29-repair",

@@ -9482,6 +9482,47 @@ def _reset_host_target_state_for_recovery(
         str(budget.get(key) or "")
         for key in ("failure_reason", "exhausted_reason", "coverage_disposition")
     ).lower()
+    transient_target_recovery = (
+        previous_terminal_status == "budget_exhausted"
+        and "target_unreachable" in terminal_reason
+    )
+    if transient_target_recovery:
+        # A target can be unreachable because of a tunnel/environment outage
+        # before the proof loop has done meaningful work. Settlement then marks
+        # the proof budget as handed off. Keep that one-way boundary for normal
+        # resumes, but an explicit operator checkpoint recovery of this narrow
+        # environmental terminal reason must clear the stale settlement latch or
+        # the runner returns budget_exhausted before making a model turn.
+        for key in (
+            "proof_budget_handoff_done",
+            "proof_budget_handoff_turn",
+            "proof_budget_handoff_reason",
+            "settlement_mode",
+            "settlement_phase_before",
+            "settlement_model_call_limit",
+            "settlement_model_calls_used",
+            "settlement_token_reserve",
+            "settlement_basis_per_run_token_budget",
+            "settlement_basis_max_turns",
+            "settlement_basis_engagement_uncached_remaining",
+            "settlement_unresolved_obligation_ids",
+            "settlement_unresolved_coverage_gap_count",
+            "settlement_unresolved_coverage_requirements",
+            "settlement_unreviewed_units",
+            "settlement_unvisited_endpoints",
+            "target_unreachable",
+            "target_unreachable_streak",
+            "target_unreachable_last_call_ids",
+            "target_unreachable_last_evidence_refs",
+        ):
+            budget.pop(key, None)
+        budget["transient_failure_recovery"] = {
+            "authority": "operator_checkpoint_resume",
+            "terminal_status": previous_terminal_status,
+            "reason": "target_unreachable",
+            "checkpoint_id": str(record.resume_checkpoint_id).strip(),
+            "recovered_at": datetime.now(timezone.utc).isoformat(),
+        }
     reset_contract_repair = any(
         marker in terminal_reason
         for marker in ("contract_repair", "no_progress", "without_calls")
@@ -9501,6 +9542,7 @@ def _reset_host_target_state_for_recovery(
         "claim_repair_tool_turns_remaining",
         "settlement_forced_finish_reason",
         "coverage_disposition",
+        "terminal_reason",
     )
     for key in repair_runtime_keys:
         budget.pop(key, None)
