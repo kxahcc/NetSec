@@ -1910,7 +1910,13 @@ def replay() -> dict[str, Any]:
         )
         drafts = _settlement_safe_claim_drafts(state, [], [opportunity_id])
         assert len(drafts) == 1
-        assert drafts[0]["obligation_id"] == opportunity_id
+        obligation_id = drafts[0]["obligation_id"]
+        assert obligation_id.startswith("obligation:hypothesis:")
+        assert obligation_id in state.obligations
+        assert state.obligations[obligation_id]["claim_class"] == "xss"
+        assert state.obligations[obligation_id]["evidence_refs"] == [
+            "ev-r187-browser"
+        ]
         assert drafts[0]["claim_class"] == "xss"
         assert drafts[0]["evidence_refs"] == ["ev-r187-browser"]
 
