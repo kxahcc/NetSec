@@ -8598,6 +8598,7 @@ def _settlement_safe_claim_drafts(
 
     drafts: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str, str, tuple[str, ...]]] = set()
+    materialized_obligations: dict[str, str] = {}
 
     def add(draft: Mapping[str, Any], subject_id: str) -> None:
         refs = tuple(sorted(_string_values(draft.get("evidence_refs"))))
@@ -8646,8 +8647,34 @@ def _settlement_safe_claim_drafts(
         if not isinstance(opportunity, Mapping):
             continue
         for draft in _candidate_claim_drafts(opportunity):
-            add(draft, opportunity_id)
+            # Opportunity ids are prompt-facing evidence handles, not Judge
+            # obligations.  The verify node correctly requires every verdict to
+            # bind to a real obligation.  Materialize that obligation from the
+            # exact conservative draft before handing it to the Judge; emitting
+            # the raw ``evidence-opportunity-*`` id made settlement-safe claims
+            # fail with claim_judge_unknown_obligation.
+            draft_for_binding = {
+                **dict(draft),
+                "obligation_id": f"opportunity:{opportunity_id}",
+                "source_opportunity_id": opportunity_id,
+            }
+            obligation_id = _ensure_claim_obligation(
+                state,
+                draft_for_binding,
+                requested_obligation_id="",
+            )
+            if obligation_id:
+                materialized_obligations[opportunity_id] = obligation_id
+                add(draft_for_binding, obligation_id)
             break
+    if materialized_obligations:
+        state.memory.append(
+            {
+                "kind": "settlement_safe_draft_obligations_materialized",
+                "opportunity_obligations": dict(materialized_obligations),
+                "turn_index": state.turn_index,
+            }
+        )
     return drafts
 
 

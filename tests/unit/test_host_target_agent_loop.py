@@ -10145,12 +10145,22 @@ def test_settlement_finish_submits_exact_safe_claims_before_partial_finish() -> 
     assert condition == "submit_claims"
     assert updated.loop_condition == VERIFY_CLAIMS
     assert len(updated.claim_submissions) == 1
-    assert updated.claim_submissions[0]["obligation_id"] == opportunity_id
+    submitted_obligation_id = updated.claim_submissions[0]["obligation_id"]
+    assert submitted_obligation_id.startswith("obligation:hypothesis:")
+    assert submitted_obligation_id in updated.obligations
+    assert updated.obligations[submitted_obligation_id]["claim_class"] == "xss"
     assert updated.claim_submissions[0]["claim_class"] == "xss"
     assert updated.claim_submissions[0]["evidence_refs"] == ["ev-browser"]
     assert updated.budget["settlement_safe_draft_auto_submit_count"] == 1
     assert any(
         row.get("kind") == "settlement_safe_drafts_submitted"
+        for row in updated.memory
+        if isinstance(row, dict)
+    )
+    assert any(
+        row.get("kind") == "settlement_safe_draft_obligations_materialized"
+        and row.get("opportunity_obligations", {}).get(opportunity_id)
+        == submitted_obligation_id
         for row in updated.memory
         if isinstance(row, dict)
     )
@@ -10166,6 +10176,11 @@ def test_r187_frozen_state_projects_the_claim_ready_safe_drafts() -> None:
 
     by_target = {str(row.get("target") or ""): row for row in drafts}
     assert len(drafts) == 6
+    assert all(
+        str(row.get("obligation_id") or "").startswith("obligation:")
+        and str(row.get("obligation_id") or "") in state.obligations
+        for row in drafts
+    )
     reflected_xss = by_target["http://127.0.0.1:9100/vulnerabilities/xss_r"]
     assert reflected_xss["claim_class"] == "xss"
     assert reflected_xss["evidence_refs"] == [
