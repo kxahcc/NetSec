@@ -5379,6 +5379,42 @@ def test_directory_listing_opportunity_preserves_anonymous_request_provenance() 
     assert directory["evidence_ref_auth_modes"]["ev-uploads"] == ["anonymous"]
 
 
+def test_upload_parent_listing_uses_the_directory_resource_not_the_upload_action() -> None:
+    parent = "http://target.test/hackable/uploads/"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "upload_parent_directory_observation",
+                "target": parent,
+                "evidence_refs": ["ev-parent"],
+            }
+        ],
+        evidence_index={"ev-parent": {"agent_read": True}},
+    )
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "summary": "<title>Index of /hackable/uploads</title>",
+        "request_arguments": {
+            "url": "http://target.test/vulnerabilities/upload",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-parent"],
+    }
+
+    _record_evidence_opportunities(state, (result,))
+
+    directory = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if "directory-listing" in row.get("fact_kinds", ())
+    )
+    assert directory["target"] == _canonical_endpoint(parent)
+    assert directory["method"] == "GET"
+    assert directory["parameter"] == ""
+
+
 def test_resource_level_opportunities_do_not_crowd_sibling_evidence() -> None:
     root = "http://target.test/"
     state = _state(
@@ -10350,6 +10386,59 @@ def test_agent_turn_routes_claim_ready_evidence_without_model_text() -> None:
     assert model_calls == []
     assert payload["loop_condition"] == VERIFY_CLAIMS
     assert len(payload["claim_submissions"]) == 1
+
+
+def test_ready_claim_checkpoint_does_not_hide_aged_breadth_frontier() -> None:
+    target = "http://target.test/xss.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["credentialed_request"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-xss",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/another-surface", "method": "GET"}
+        ],
+        visited_endpoints=[],
+        turn_index=6,
+        budget={},
+    )
+
+    _prepare_turn_guidance(state)
+
+    kinds = []
+    for message in state.transcript:
+        try:
+            kinds.append(json.loads(str(message.get("content") or "{}")).get("kind"))
+        except (TypeError, ValueError):
+            continue
+    assert "ready_claim_batch_checkpoint" in kinds
+    assert "coverage_lane_checkpoint" in kinds
 
 
 def test_claim_ready_auto_promotion_does_not_run_inside_claim_repair() -> None:

@@ -7852,6 +7852,28 @@ def _record_evidence_opportunities(
             parameter = _request_input_parameter(request_surface)
             if not parameter:
                 parameter = _request_input_parameter({"url": str(fact.get("target") or "")})
+            if fact_kind == "directory-listing":
+                # A transactional workflow can return a parent-directory
+                # autoindex while its outer request still points at the upload
+                # endpoint. The typed parent fact is the authoritative subject;
+                # without this correction the opportunity is keyed to the
+                # upload action, not the listing resource.
+                parent_fact = next(
+                    (
+                        row
+                        for row in reversed(facts)
+                        if str(row.get("kind") or "")
+                        == "upload_parent_directory_observation"
+                    ),
+                    None,
+                )
+                parent_target = _canonical_endpoint(
+                    (parent_fact or {}).get("target")
+                )
+                if parent_target:
+                    target = parent_target
+                    method = "GET"
+                    parameter = ""
             if (
                 str(result.get("tool_id") or "") == "web_login_form"
                 and fact_kind
@@ -14386,6 +14408,13 @@ def _prepare_turn_guidance(state: HostTargetLoopState) -> None:
                 )
             )
             state.budget["ready_claim_batch_signature"] = signature
+        # A ready claim must not suppress the breadth lane indefinitely. The
+        # current turn may focus on the exact claim batch, but the aged surface
+        # frontier still needs a compact checkpoint so the model cannot spend
+        # the entire proof tail converting one repeatedly repaired mechanism.
+        # The coverage checkpoint owns no target action; it only keeps aged
+        # endpoint/input/mechanism debt visible.
+        _append_coverage_lane_checkpoint(state)
         return
     state.budget.pop("proof_priority_active", None)
     state.budget.pop("proof_priority_ready_obligation_ids", None)
