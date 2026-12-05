@@ -1,0 +1,382 @@
+{
+  "schema_version": "netsec.release_regression_gate/1",
+  "generated_at": "2026-12-05T13:19:02.695493+00:00",
+  "commit": "292f5c519b53bffa22bc09f91f95087da34b1db9",
+  "dirty": false,
+  "baseline": "docs\\release-regression-baseline.json",
+  "suites": {
+    "unit": {
+      "target": "tests/unit",
+      "command": [
+        "C:\\Users\\kxahc\\anaconda3\\python.exe",
+        "-m",
+        "pytest",
+        "tests/unit",
+        "-q",
+        "--tb=short"
+      ],
+      "returncode": 0,
+      "passed": true,
+      "passed_count": 4713,
+      "last_started_tests": [],
+      "stdout_tail": "......................................................................[report-writer] model config unavailable: AssertionError: the test suite must not call a model provider (F8); patch a fake provider or mark the test with @pytest.mark.allow_model_provider\n.. [  4%]\n........................................................................ [  6%]\n........................................................................ [  7%]\n........................................................................ [  9%]\n........................................................................ [ 10%]\n........................................................................ [ 12%]\n........................................................................ [ 13%]\n........................................................................ [ 15%]\n........................................................................ [ 16%]\n........................................................................ [ 18%]\n........................................................................ [ 19%]\n........................................................................ [ 21%]\n........................................................................ [ 22%]\n........................................................................ [ 24%]\n........................................................................ [ 25%]\n........................................................................ [ 27%]\n........................................................................ [ 29%]\n........................................................................ [ 30%]\n.............s.......................................................... [ 32%]\n........................................................................ [ 33%]\n........................................................................ [ 35%]\n........................................................................ [ 36%]\n........................................................................ [ 38%]\n........................................................................ [ 39%]\n........................................................................ [ 41%]\n........................................................................ [ 42%]\n........................................................................ [ 44%]\n........................................................................ [ 45%]\n........................................................................ [ 47%]\n........................................................................ [ 48%]\n........................................................................ [ 50%]\n........................................................................ [ 51%]\n........................................................................ [ 53%]\n........................................................................ [ 54%]\n........................................................................ [ 56%]\n........................................................................ [ 58%]\n........................................................................ [ 59%]\n........................................................................ [ 61%]\n........................................................................ [ 62%]\n........................................................................ [ 64%]\n........................................................................ [ 65%]\n........................................................................ [ 67%]\n........................................................................ [ 68%]\n........................................................................ [ 70%]\n........................................................................ [ 71%]\n........................................................................ [ 73%]\n........................................................................ [ 74%]\n........................................................................ [ 76%]\n........................................................................ [ 77%]\n........................................................................ [ 79%]\n........................................................................ [ 80%]\n........................................................................ [ 82%]\n........................................................................ [ 83%]\n........................................................................ [ 85%]\n........................................................................ [ 87%]\n........................................................................ [ 88%]\n........................................................................ [ 90%]\n........................................................................ [ 91%]\n........................................................................ [ 93%]\n........................................................................ [ 94%]\n....................s..............................ss................... [ 96%]\n........................................................................ [ 97%]\n........................................................................ [ 99%]\n.....................................                                    [100%]\n============================== warnings summary ===============================\nservices\\api\\netsec_control_plane\\test_identities.py:51\n  C:\\Users\\kxahc\\Desktop\\netsec\\services\\api\\netsec_control_plane\\test_identities.py:51: PytestCollectionWarning: cannot collect test class 'TestIdentityCreateRequest' because it has a __init__ constructor (from: tests/unit/test_test_identities.py)\n    class TestIdentityCreateRequest(BaseModel):\n\nservices\\api\\netsec_control_plane\\test_identities.py:108\n  C:\\Users\\kxahc\\Desktop\\netsec\\services\\api\\netsec_control_plane\\test_identities.py:108: PytestCollectionWarning: cannot collect test class 'TestIdentityStore' because it has a __init__ constructor (from: tests/unit/test_test_identities.py)\n    class TestIdentityStore:\n\nservices\\api\\netsec_control_plane\\test_identities.py:64\n  C:\\Users\\kxahc\\Desktop\\netsec\\services\\api\\netsec_control_plane\\test_identities.py:64: PytestCollectionWarning: cannot collect test class 'TestIdentityUpdateRequest' because it has a __init__ constructor (from: tests/unit/test_test_identities.py)\n    class TestIdentityUpdateRequest(BaseModel):\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n4713 passed, 4 skipped, 3 warnings in 1266.01s (0:21:06)",
+      "stderr_tail": ""
+    },
+    "guard": {
+      "target": "tests/guard",
+      "command": [
+        "C:\\Users\\kxahc\\anaconda3\\python.exe",
+        "-m",
+        "pytest",
+        "tests/guard",
+        "-q",
+        "--tb=short"
+      ],
+      "returncode": 0,
+      "passed": true,
+      "passed_count": 170,
+      "last_started_tests": [],
+      "stdout_tail": "........................................................................ [ 42%]\n........................................................................ [ 84%]\n..........................                                               [100%]\n170 passed in 184.42s (0:03:04)",
+      "stderr_tail": ""
+    }
+  },
+  "deterministic": {
+    "command": [
+      "C:\\Users\\kxahc\\anaconda3\\python.exe",
+      "scripts/deterministic_contract_replay.py"
+    ],
+    "returncode": 0,
+    "report": {
+      "schema_version": "netsec.deterministic_contract_replay/1",
+      "source_run": "r164",
+      "passed": true,
+      "scenario_count": 48,
+      "scenarios": [
+        {
+          "name": "scalar_query_parameters",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "proof_tail_scaling",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "transient_post_contract",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "observation_freshness_compaction",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "truncated_decision_recovery",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "leading_decision_object_recovery",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "terminal_state_persistence_guard",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "terminal_obligation_dedup_immutability",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "terminal_claim_revision_immutability",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "recovered_failed_host_run_terminalization",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "persisted_naive_lease_heartbeat",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "single_terminal_decision_checkpoint",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r184_settlement_expiry_truthful_partial",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "coverage_disposition_history",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "context_chunk_projection",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "append_only_context_until_ceiling",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "artifact_uri_separator_normalization",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "artifact_alias_ambiguity_requires_one_existing_file",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "rotating_token_restoration_identity",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "refuted_overclaim_preserves_narrow_opportunity",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "critical_mandatory_proof_deadline",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "judge_append_only_conversation",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "upload_parent_directory_fact",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "report_stage1_projection_is_maintenance",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "cross_turn_duplicate_filter",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "claim_finalization_deadline",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "claim_finalization_tail_is_boundary_scoped",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "claim_projection_transport_reconciliation",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "provider_response_boundary_is_one_shot",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "double_nested_dynamic_tool_wrapper",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "repeated_claim_failure_uses_exact_safe_draft",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "setup_identity_ignores_poc_login_bootstrap",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "directory_claim_does_not_consume_sibling_resource",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "observation_controls_are_not_tool_arguments",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "upload_artifact_readback_materializes_the_proof_lane",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "tested_404_opportunity_is_terminal",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r178_context_projection_stays_bounded",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "mutating_duplicate_is_suppressed",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "explicit_deferral_terminal_contract",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "acceptance_floor_single_source",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r186_csp_observation_has_executable_post_contract",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r186_directory_index_derives_parent_surface",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r187_brute_force_authentication_has_canonical_identity",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r187_repeated_claim_failure_applies_exact_safe_draft",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r187_settlement_projects_claim_ready_safe_drafts",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r187_cross_site_transaction_materializes_csrf_claim",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r187_auth_gated_surface_survives_login_for_retry",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r187_network_tool_batch_keeps_head_tail_within_budget",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        }
+      ],
+      "commit": "292f5c519b53bffa22bc09f91f95087da34b1db9",
+      "dirty": false
+    },
+    "stdout_tail": "      \"status\": \"passed\",\n      \"error_type\": \"\",\n      \"error\": \"\"\n    },\n    {\n      \"name\": \"r187_auth_gated_surface_survives_login_for_retry\",\n      \"status\": \"passed\",\n      \"error_type\": \"\",\n      \"error\": \"\"\n    },\n    {\n      \"name\": \"r187_network_tool_batch_keeps_head_tail_within_budget\",\n      \"status\": \"passed\",\n      \"error_type\": \"\",\n      \"error\": \"\"\n    }\n  ],\n  \"commit\": \"292f5c519b53bffa22bc09f91f95087da34b1db9\",\n  \"dirty\": false\n}",
+    "stderr_tail": ""
+  },
+  "frontend": {
+    "typecheck": {
+      "name": "typecheck",
+      "command": [
+        "C:\\Users\\kxahc\\AppData\\Roaming\\npm\\npm.CMD",
+        "--prefix",
+        "apps/web",
+        "run",
+        "typecheck"
+      ],
+      "returncode": 0,
+      "passed": true,
+      "stdout_tail": "\n> typecheck\n> tsc -p tsconfig.json --noEmit\n",
+      "stderr_tail": ""
+    },
+    "build": {
+      "name": "build",
+      "command": [
+        "C:\\Users\\kxahc\\AppData\\Roaming\\npm\\npm.CMD",
+        "--prefix",
+        "apps/web",
+        "run",
+        "build"
+      ],
+      "returncode": 0,
+      "passed": true,
+      "stdout_tail": "dist/assets/AgentCockpitPage-DcepFDv3.js          59.49 kB │ gzip:  16.39 kB\ndist/assets/agent-execution-details-DQQXGh-s.js   67.29 kB │ gzip:  18.42 kB\ndist/assets/antd-icons-Ce8wCULz.js                76.03 kB │ gzip:  17.68 kB\ndist/assets/AssetsPage-B2DhvW1F.js                96.78 kB │ gzip:  25.53 kB\ndist/assets/markdown-CneKXlTS.js                 135.22 kB │ gzip:  39.70 kB\ndist/assets/SettingsPage-3BkiEf3p.js             183.34 kB │ gzip:  40.32 kB\ndist/assets/react-DaCTDC27.js                    189.64 kB │ gzip:  59.65 kB\ndist/assets/index-CIIBqpcZ.js                    271.16 kB │ gzip:  74.66 kB\ndist/assets/vendor-gQuEcSAH.js                   482.88 kB │ gzip: 154.10 kB\ndist/assets/antd-w3Q4jzJX.js                     611.83 kB │ gzip: 193.82 kB\ndist/assets/antd-x-conversation-B0RgPwr_.js      643.60 kB │ gzip: 203.13 kB\ndist/assets/antd-x-code-BsTBw709.js              647.66 kB │ gzip: 232.53 kB\ndist/assets/ui-Mr_fkKpj.js                       767.65 kB │ gzip: 227.44 kB\n\n✓ built in 3.66s\n\n> check:bundle-budget\n> node scripts/check-bundle-budget.mjs\n\nbundle budget check passed: 32 JS chunks; largest ui-Mr_fkKpj.js 767.7 kB",
+      "stderr_tail": ""
+    }
+  },
+  "failures": [],
+  "passed": true
+}
