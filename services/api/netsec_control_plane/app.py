@@ -237,6 +237,10 @@ from .host_target_session import (
     host_target_event_payload,
     latest_host_target_state,
 )
+from .host_target_state_contract import (
+    RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES,
+    host_target_state_revision,
+)
 from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
 from .localization import (
     ResponseLanguage,
@@ -9473,7 +9477,7 @@ def _reset_host_target_state_for_recovery(
     except ValueError:
         return None
     budget = dict(state.budget) if isinstance(state.budget, dict) else {}
-    previous_terminal_status = state.terminal_status
+    previous_terminal_status = str(state.terminal_status or "").strip().lower()
     terminal_reason = " ".join(
         str(budget.get(key) or "")
         for key in ("failure_reason", "exhausted_reason", "coverage_disposition")
@@ -9538,6 +9542,14 @@ def _reset_host_target_state_for_recovery(
         )
     budget["resume_count"] = int(budget.get("resume_count") or 0) + 1
     budget["last_resumed_at"] = datetime.now(timezone.utc).isoformat()
+    if previous_terminal_status in RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES:
+        budget["terminal_recovery"] = {
+            "authority": "operator_checkpoint_resume",
+            "from_terminal_status": previous_terminal_status,
+            "from_revision": host_target_state_revision(stored),
+            "checkpoint_id": str(record.resume_checkpoint_id).strip(),
+            "recovered_at": budget["last_resumed_at"],
+        }
     resumed = state.model_copy(
         update={
             "terminal_status": "",

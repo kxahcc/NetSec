@@ -418,6 +418,13 @@ def test_host_resume_clears_only_terminal_target_state_latches() -> None:
     assert saved["budget"]["max_tool_calls"] == 257
     assert saved["budget"]["resume_count"] == 1
     assert "failure_reason" not in saved["budget"]
+    assert saved["budget"]["terminal_recovery"] == {
+        "authority": "operator_checkpoint_resume",
+        "from_terminal_status": "failed",
+        "from_revision": 31,
+        "checkpoint_id": "checkpoint-1",
+        "recovered_at": saved["budget"]["last_resumed_at"],
+    }
 
 
 def test_host_resume_after_proof_handoff_does_not_reopen_proof_budget() -> None:

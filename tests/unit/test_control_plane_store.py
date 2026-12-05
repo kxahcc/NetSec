@@ -345,6 +345,21 @@ def test_store_rejects_stale_terminal_and_identity_corrupting_state_writes() -> 
             {**reconciled, "terminal_status": "finished"},
         )
 
+    recovered = {
+        **reconciled,
+        "terminal_status": "",
+        "budget": {
+            **reconciled["budget"],
+            "terminal_recovery": {
+                "authority": "operator_checkpoint_resume",
+                "from_terminal_status": "budget_exhausted",
+                "from_revision": 4,
+                "checkpoint_id": "checkpoint-r188",
+            },
+        },
+    }
+    store.save_host_target_state(engagement_id, host_run.run_id, recovered)
+
 
 def test_store_model_usage_ledger_records_and_survives_delete() -> None:
     store, engagement_id, _asset_id = populated_store()

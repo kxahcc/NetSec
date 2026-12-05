@@ -25,6 +25,14 @@ _TERMINAL_RECONCILIATION_STATUSES = frozenset(
         "cancelled",
     }
 )
+RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES = frozenset(
+    {
+        "budget_exhausted",
+        "contract_repair_exhausted",
+        "failed",
+    }
+)
+_HOST_TARGET_RECOVERY_AUTHORITY = "operator_checkpoint_resume"
 _IDENTITY_FIELDS = (
     "engagement_id",
     "host_run_id",
@@ -79,6 +87,48 @@ def _is_worker_terminal_reconciliation(
     )
 
 
+def _is_explicit_checkpoint_recovery(
+    old: Mapping[str, Any],
+    new: Mapping[str, Any],
+    *,
+    old_terminal: str,
+    new_terminal: str,
+    old_revision: int,
+    new_revision: int,
+) -> bool:
+    """Allow one operator-authorized checkpoint to reopen a recoverable Host state.
+
+    A resumed Host run is still the same execution identity and must continue at
+    the same target revision. The reopen is accepted only when the reset state
+    carries the exact old terminal identity and the checkpoint selected by the
+    resume API. Finished, cancelled, revision-advancing and unmarked writes
+    remain immutable.
+    """
+
+    if old_terminal not in RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES:
+        return False
+    if new_terminal or new_revision != old_revision:
+        return False
+    budget = new.get("budget")
+    if not isinstance(budget, Mapping):
+        return False
+    recovery = budget.get("terminal_recovery")
+    if not isinstance(recovery, Mapping):
+        return False
+    try:
+        recovered_revision = int(recovery.get("from_revision"))
+    except (TypeError, ValueError):
+        return False
+    return (
+        str(recovery.get("authority") or "").strip()
+        == _HOST_TARGET_RECOVERY_AUTHORITY
+        and str(recovery.get("from_terminal_status") or "").strip().lower()
+        == old_terminal
+        and recovered_revision == old_revision
+        and bool(str(recovery.get("checkpoint_id") or "").strip())
+    )
+
+
 def validate_host_target_state_transition(
     existing: Mapping[str, Any] | None,
     incoming: Mapping[str, Any],
@@ -123,7 +173,19 @@ def validate_host_target_state_transition(
             old_revision=old_revision,
             new_revision=new_revision,
         )
-        if not same_terminal_checkpoint and not worker_reconciliation:
+        checkpoint_recovery = _is_explicit_checkpoint_recovery(
+            old,
+            new,
+            old_terminal=old_terminal,
+            new_terminal=new_terminal,
+            old_revision=old_revision,
+            new_revision=new_revision,
+        )
+        if (
+            not same_terminal_checkpoint
+            and not worker_reconciliation
+            and not checkpoint_recovery
+        ):
             raise ContractViolation(
                 "terminal host target state is immutable: "
                 f"{old_terminal}@{old_revision} -> "
@@ -170,6 +232,7 @@ def validate_host_target_state_transition(
 
 
 __all__ = [
+    "RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES",
     "TERMINAL_HOST_TARGET_STATUSES",
     "host_target_state_revision",
     "validate_host_target_state_transition",
