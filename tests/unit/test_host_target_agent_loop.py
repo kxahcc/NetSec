@@ -10244,6 +10244,108 @@ def test_settlement_entry_seeds_claim_ready_evidence_without_model_action() -> N
     assert runner._route_from_initialize(state) == VERIFY_CLAIMS
 
 
+def test_settlement_runner_judges_seeded_claim_before_model_turn() -> None:
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
+
+    target = "http://target.test/setup.php"
+    model_calls: list[dict[str, Any]] = []
+    observed_claims: list[dict[str, Any]] = []
+
+    def verify_claims(claims, _state):
+        rows = [dict(claim) for claim in claims]
+        observed_claims.extend(rows)
+        return {
+            "verdicts": [
+                {
+                    "obligation_id": row["obligation_id"],
+                    "status": "accepted",
+                    "reason": "Seeded evidence satisfies the proof plan.",
+                    "claim_kind": "finding",
+                    "claim_class": row["claim_class"],
+                    "target": row["target"],
+                    "method": row["method"],
+                    "parameter": row["parameter"],
+                    "evidence_refs": row["evidence_refs"],
+                    "report_fields": row["report_fields"],
+                }
+                for row in rows
+            ]
+        }
+
+    def model_turn(_state):
+        decision = {
+            "decision": "finish",
+            "reason": "Seeded claim was judged.",
+            "phase_label": "close",
+        }
+        model_calls.append(decision)
+        return decision
+
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-setup"],
+        evidence_index={
+            "ev-setup": {
+                "evidence_id": "ev-setup",
+                "target": target,
+                "auth_modes": ["authenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "setup-surface-exposure",
+                "target": target,
+                "evidence_refs": ["ev-setup"],
+                "auth_modes": ["authenticated"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-setup-runner",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["setup-surface-exposure", "http_response"],
+                "evidence_refs": ["ev-setup"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+                "proof_plans": [
+                    {
+                        "claim_class": "info_disclosure",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-setup"],
+                    }
+                ],
+            }
+        ],
+        budget={
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 0,
+            "max_turns": 16,
+            "max_settlement_turns": 16,
+        },
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=verify_claims,
+        max_turns=16,
+        max_settlement_turns=16,
+    )
+
+    result = runner.run(state)
+    ledger = build_canonical_domain_ledger(result.state)
+
+    assert observed_claims
+    assert observed_claims[0]["obligation_id"].startswith("obligation:hypothesis:")
+    assert model_calls == []
+    assert len(ledger.findings) == 1
+    assert ledger.summary()["accepted_verdict_count"] == 1
+
+
 def test_auth_gated_surface_remains_a_retry_candidate_after_login() -> None:
     target = "http://target.test/diagnostics"
     state = _state(

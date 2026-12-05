@@ -679,6 +679,72 @@ def _host_target_turn_budget(value: Any, *, fallback: Any) -> int:
     return max(_HOST_TARGET_PROOF_TURN_FLOOR, declared)
 
 
+def _apply_host_target_turn_budget(
+    state: HostTargetLoopState,
+    *,
+    fallback: Any,
+) -> None:
+    """Apply the one authoritative turn-limit policy for a Host claim."""
+
+    if bool(state.budget.get("settlement_mode")):
+        declared = _non_negative_int(state.budget.get("max_turns") or fallback)
+        state.budget["max_turns"] = max(1, declared)
+        proof_turn = _non_negative_int(
+            state.budget.get("proof_budget_handoff_turn")
+            if "proof_budget_handoff_turn" in state.budget
+            else state.budget.get("max_turns")
+        )
+        settlement_turns = _non_negative_int(
+            state.budget.get("max_settlement_turns")
+        )
+        state.budget["effective_turn_limit"] = max(
+            int(state.turn_index) + 1,
+            proof_turn + settlement_turns,
+        )
+        return
+    state.budget["max_turns"] = _host_target_turn_budget(
+        state.budget.get("max_turns"),
+        fallback=fallback,
+    )
+    state.budget["effective_turn_limit"] = max(
+        int(state.budget.get("max_turns") or 0),
+        _non_negative_int(state.budget.get("proof_tail_end_turn")),
+    )
+
+
+def _validate_host_target_execution_identity(
+    state: HostTargetLoopState,
+    *,
+    task: Mapping[str, Any],
+) -> None:
+    """Reject a task/state pairing that would execute another Host run."""
+
+    task_run_id = str(task.get("host_run_id") or "").strip()
+    metadata_run_id = str(
+        (task.get("metadata") or {}).get("host_run_id")
+        if isinstance(task.get("metadata"), Mapping)
+        else ""
+    ).strip()
+    if metadata_run_id and task_run_id and metadata_run_id != task_run_id:
+        raise ValueError(
+            "task_host_run_identity_mismatch:"
+            f"task={task_run_id or '<empty>'}:metadata={metadata_run_id}"
+        )
+    if not task_run_id:
+        raise ValueError("task_host_run_identity_missing")
+    if state.host_run_id != task_run_id:
+        raise ValueError(
+            "target_state_host_run_identity_mismatch:"
+            f"task={task_run_id}:state={state.host_run_id or '<empty>'}"
+        )
+    task_engagement_id = str(task.get("engagement_id") or "").strip()
+    if task_engagement_id and state.engagement_id != task_engagement_id:
+        raise ValueError(
+            "target_state_engagement_identity_mismatch:"
+            f"task={task_engagement_id}:state={state.engagement_id or '<empty>'}"
+        )
+
+
 def _seed_host_target_context(
     state: HostTargetLoopState,
     envelope: Mapping[str, Any],
@@ -852,6 +918,7 @@ def run_host_target_session(
     state = HostTargetLoopState.model_validate(
         state_payload.get("state") if isinstance(state_payload, Mapping) else {}
     )
+    _validate_host_target_execution_identity(state, task=task)
     state.budget["runtime_build"] = build_runtime_metadata()
     model_metadata_keys = (
         "provider",
@@ -917,14 +984,7 @@ def run_host_target_session(
                 }
             },
         }
-    state.budget["max_turns"] = _host_target_turn_budget(
-        state.budget.get("max_turns"),
-        fallback=max_turns,
-    )
-    state.budget["effective_turn_limit"] = max(
-        int(state.budget.get("max_turns") or 0),
-        int(state.budget.get("proof_tail_end_turn") or 0),
-    )
+    _apply_host_target_turn_budget(state, fallback=max_turns)
     # Context-window capacity is a model/provider property. A stale 32K value
     # persisted by an older checkpoint must not keep overriding a now-valid 1M
     # context profile and force compaction every few turns. Preserve an explicit
