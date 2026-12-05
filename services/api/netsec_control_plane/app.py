@@ -6664,8 +6664,9 @@ def _fork_host_target_session(
         # fresh turn window rediscovering the target. Freeze proof tools and
         # expose the same bounded closeout phase used by the normal settle tail.
         budget["settlement_mode"] = True
+        budget["max_turns"] = 16
         budget["proof_budget_handoff_done"] = True
-        budget["proof_budget_handoff_turn"] = budget["max_turns"]
+        budget["proof_budget_handoff_turn"] = 0
         budget["proof_budget_handoff_reason"] = "settlement_only_fork"
         budget["max_settlement_turns"] = max(
             int(budget.get("max_settlement_turns") or 0),

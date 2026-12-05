@@ -4562,6 +4562,8 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert "proof_tail_used" not in forked_state["budget"]
     assert "effective_turn_limit" not in forked_state["budget"]
     assert forked_state["budget"]["settlement_mode"] is True
+    assert forked_state["budget"]["max_turns"] == 16
+    assert forked_state["budget"]["proof_budget_handoff_turn"] == 0
     assert forked_state["budget"]["proof_budget_handoff_reason"] == "settlement_only_fork"
     assert "session_identity" not in forked_state["budget"]
     assert "session_identity_fingerprint" not in forked_state["budget"]
