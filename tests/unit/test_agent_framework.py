@@ -4543,6 +4543,7 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert forked_run_id != source_run_id
     assert forked_task["status"] == "ready"
     assert forked_task["metadata"]["branch_mode"] == "fork"
+    assert forked_task["metadata"]["host_run_id"] == forked_run_id
     assert forked_task["metadata"]["source_host_run_id"] == source_run_id
     assert "host_target_loop_status" not in forked_task["metadata"]
     assert "failure_category" not in forked_task["metadata"]

@@ -6571,6 +6571,8 @@ def _fork_host_target_session(
                 "agent_loop": "host_target_session_v1",
                 "target_phase": "observe",
                 "requires_explicit_host_runtime_start": False,
+                "host_run_id": new_run_id,
+                "handoff_id": handoff.handoff_id,
                 "source_host_run_id": source_run.run_id,
                 "source_task_id": source.task_id,
                 "branch_id": branch_id,
