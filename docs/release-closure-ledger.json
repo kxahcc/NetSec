@@ -1676,6 +1676,87 @@
       "status": "closed_by_replay",
       "owner": "agent-platform",
       "notes": "Network result batches now share a bounded head-tail summary budget; executed-call arguments keep a minimal historical preview; repeated checkpoints carry counts and representative IDs. The full transcript and 316.8K-token watermark remain unchanged. Future live metrics are still required to certify the efficiency target."
+    },
+    {
+      "id": "r189-secret-generation-authority",
+      "title": "Model secret resolution must select the newer encrypted or dotenv generation",
+      "category": "runtime_configuration",
+      "invariant": "A live worker and the control plane must present the newest persisted provider secret generation; an older encrypted vault must not shadow a newer worker dotenv, and a stale dotenv must not overwrite a newer vault.",
+      "root_mechanism": "The encrypted store was returned whenever it contained any names, regardless of whether the plaintext worker mirror had been updated more recently. R189 therefore failed at the first resumed model call with a rejected DeepSeek key while the current dotenv key passed a direct live probe.",
+      "evidence_runs": ["r189"],
+      "fix_commit": "8d9ea99af",
+      "fail_first_tests": [
+        "tests/unit/test_model_config.py::test_secret_environment_uses_newer_dotenv_when_vault_is_stale",
+        "tests/unit/test_model_config.py::test_write_secret_mirrors_to_dotenv_when_encrypted_store_active"
+      ],
+      "replay_evidence": [
+        "services/api/netsec_control_plane/model_config.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "The control plane now compares vault and dotenv generation timestamps. Successful API writes still mirror both stores, while a newer operator-imported dotenv is no longer silently ignored."
+    },
+    {
+      "id": "r189-automatic-claim-ready-promotion",
+      "title": "Claim-ready evidence must reach the Judge without model transcription",
+      "category": "evidence",
+      "invariant": "When a typed proof plan is complete, an exact conservative evidence draft must be routed to the independent Judge before the model spends another turn on unrelated exploration or claim prose.",
+      "root_mechanism": "R189 accumulated four claim-ready opportunities (CSP, upload directory, default credential and uploads autoindex) while the model repeated repair turns and never transcribed them into a claim batch. Evidence conversion therefore depended on prompt memory rather than the platform contract.",
+      "evidence_runs": ["r189"],
+      "fix_commit": "8d9ea99af",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_claim_ready_evidence_is_promoted_before_unrelated_model_work",
+        "tests/unit/test_host_target_agent_loop.py::test_agent_turn_routes_claim_ready_evidence_without_model_text",
+        "tests/unit/test_host_target_agent_loop.py::test_r189_frozen_state_promotes_ready_evidence_and_bounds_prompt"
+      ],
+      "replay_evidence": [
+        "docs/r189-frozen-state.json.gz",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The platform materializes one evidence-bound draft per claim-ready identity and routes it to VERIFY_CLAIMS without a model call. Fingerprints prevent a refuted evidence generation from being resubmitted every turn; Judge authority and claim limits remain unchanged."
+    },
+    {
+      "id": "r189-claim-cooldown-scope",
+      "title": "Claim cooldown state must be visibly scoped to exact obligations",
+      "category": "agent_control",
+      "invariant": "A cooldown for one claim identity must not be reasoned about as a global claim freeze; the model must see the exact obligation ids and scope.",
+      "root_mechanism": "R189 exposed claim_submission_cooldown_until_turn without its obligation ids, so the model repeatedly reported that claims were frozen until turn 95 and spent otherwise usable turns on unrelated proof work.",
+      "evidence_runs": ["r189"],
+      "fix_commit": "8d9ea99af",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_claim_cooldown_is_visible_as_obligation_scoped_not_global"
+      ],
+      "replay_evidence": [
+        "docs/r189-frozen-state.json.gz"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The model-visible budget now includes the exact cooldown obligation ids and an explicit scope field. Runtime enforcement already partitioned unrelated claims; this closes the prompt/control mismatch."
+    },
+    {
+      "id": "r189-provider-history-cost",
+      "title": "Provider history compaction must trigger before the transcript safety ceiling",
+      "category": "context",
+      "invariant": "The durable transcript and 316.8K-token watermark remain intact, while the provider projection is compacted early enough that a normal proof run does not carry hundreds of thousands of historical characters into every call.",
+      "root_mechanism": "R189 reached 486,389 prompt characters (about 121K tokens) with zero projection chunks and zero compacted messages because the historical trigger was 85% of the safety ceiling.",
+      "evidence_runs": ["r189"],
+      "fix_commit": "8d9ea99af",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_context.py::test_provider_history_projection_compacts_before_the_transcript_ceiling",
+        "tests/unit/test_host_target_context.py::test_r180_keeps_the_durable_workset_but_bounds_the_provider_projection"
+      ],
+      "replay_evidence": [
+        "docs/r189-frozen-state.json.gz"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-context",
+      "notes": "R189 frozen state now yields a 165,884-character provider prompt with 9 history chunks and 325,536 characters saved, while the durable transcript remains available. The watermark is unchanged."
     }
   ]
 }
