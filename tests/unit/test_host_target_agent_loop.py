@@ -11005,8 +11005,8 @@ def test_r189_frozen_state_promotes_ready_evidence_and_bounds_prompt() -> None:
 
 
 def test_r192_frozen_state_projects_a_smaller_cache_safe_prompt() -> None:
-    fixture = ROOT / "artifacts" / "r192-final-state.json"
-    with fixture.open(encoding="utf-8") as handle:
+    fixture = ROOT / "docs" / "r192-frozen-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])
 
