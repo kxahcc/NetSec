@@ -1924,7 +1924,7 @@
       "invariant": "When an exact target/class/evidence opportunity has reached a terminal refuted or exhausted revision with no live alternate hypothesis, truthful partial settlement must preserve it as evidence-triage debt rather than re-exposing it as permanently claim-ready work.",
       "root_mechanism": "R192 reached a finished truthful-partial Host state, but target-loop completion returned 400 because two refuted opportunities were still counted as claim-ready; the graph completed while the Host run and supervisor stayed active.",
       "evidence_runs": ["r192"],
-      "fix_commit": "pending",
+      "fix_commit": "ae0316c3ce9d529f028bf5d02539c4b882741087",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_refuted_exact_evidence_remains_triage_debt_not_claim_ready"
       ],
