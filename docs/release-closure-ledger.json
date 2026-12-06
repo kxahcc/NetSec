@@ -2312,6 +2312,23 @@
       "status": "closed_by_replay",
       "owner": "platform-runtime",
       "notes": "The local and Kali audit stores retain the newest 200 files. Older snapshots remain represented by git/release history and no longer participate in every request."
+    },
+    {
+      "id": "r193-host-lifecycle-catalog-sync",
+      "title": "Host lifecycle mutations invalidate every task-facing catalog immediately",
+      "category": "task-status-synchronization",
+      "invariant": "A durable Host run start, cancel, resume preparation or terminal completion invalidates the Mission, conversation, engagement and daemon-engagement catalog caches after the state commit. Preparation alone remains planned; an executing run reads running; a cancelled run cannot continue to read completed or not started from a stale catalog.",
+      "root_mechanism": "The project badge and task center read cached Mission, conversation and engagement catalogs while the Cockpit reads Host run state and runtime tasks directly. Host lifecycle routes committed their durable state without invalidating those catalog caches, so the Web could show not started while work was executing, or keep an older terminal label until the cache TTL expired.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5a9122949",
+      "fail_first_tests": [
+        "tests/unit/test_missions_lightweight_route.py::test_host_cancellation_invalidates_all_task_catalogs"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "stability",
+      "status": "closed_by_replay",
+      "owner": "platform-runtime",
+      "notes": "The regression primes all task-facing caches, cancels a prepared Host run, and requires Mission, conversation and engagement projections to expose cancelled immediately. The Kali config-snapshot directory was reduced from 3,042 files to the newest 200 without touching the R193 engagement, checkpoint or evidence."
     }
   ]
 }

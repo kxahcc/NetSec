@@ -3143,4 +3143,27 @@ active tasks / leases 均为 0。上传探针已删除，`/hackable/uploads/` �
 
 随后 full unit `4724 passed, 4 skipped`、deterministic replay `54/54`、holdout `98 passed`、
 frontend typecheck/build 全部通过。post-run release gate 仍明确 FAIL，`release_accepted=false`：
+当前分支不能 stage-lock，也不能把这次 lifecycle 的成功误写成能力验收成功。
+
+### R193 Web 任务状态同步与历史运行清理（2026-12-06）
+
+R193 复核时发现，Web 的项目徽标和任务目录使用 Mission/conversation/engagement 缓存，而
+Cockpit 直接读取 Host run 与 runtime task。Host 的启动、取消、resume preparation 和终态完成
+已经提交持久状态，却没有同步失效这些目录缓存，因此在最多一个 TTL 窗口内可能出现“实际执行
+中但项目显示未开始”，或 Host run 已取消但项目仍显示旧终态。这不是展示层文案问题，而是同一
+Host 生命周期事实在不同读模型中的发布时间不一致。
+
+本轮修复：
+
+- Host run start、cancel、prepare-resume 和 target-loop terminal completion 在同一状态提交后
+  统一失效 Mission、conversation、engagement 与 daemon-engagement 目录缓存；
+- 仅准备或排队仍投影为 `planned`，真实执行投影为 `running`，取消投影为 `cancelled`，不通过
+  扩展 Host-run counter 来猜测项目级 cancelled；
+- 新增 fail-first 路由回归：先预热全部目录缓存，再取消 prepared Host run，要求随后读取的
+  Mission、conversation 和 engagement 投影都立即反映新状态；
+- R193 的 Web 历史项目清理后只保留 `eng_r193_final_clean_20261206`；Kali config snapshots 从
+  3,042 个收敛到最新 200 个，占用从 63MB 降到 4.5MB，R193 engagement、LangGraph checkpoint
+  和 evidence 未删除。
+R193 的这项修复只恢复生命周期读模型的一致性，不改变本轮能力验收状态：
+
 当前分支不能 stage-lock，也不能把这次 lifecycle 成功误写成能力验收成功。
