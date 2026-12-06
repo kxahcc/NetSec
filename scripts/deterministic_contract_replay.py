@@ -2202,6 +2202,47 @@ def replay() -> dict[str, Any]:
         )
     )
 
+    def r192_refuted_exact_evidence_does_not_deadlock_partial_finish() -> None:
+        target = "http" + "://target.test/setup.php"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-finish",
+            host_run_id="run-r192-finish",
+            target=target,
+            obligations={
+                "obligation:refuted": {
+                    "status": "refuted",
+                    "claim_class": "info_disclosure",
+                    "claim_kind": "finding",
+                    "target": target,
+                    "method": "GET",
+                    "evidence_refs": ["ev-r192-setup"],
+                }
+            },
+            evidence_facts=[{
+                "kind": "setup-surface-exposure",
+                "target": target,
+                "evidence_refs": ["ev-r192-setup"],
+            }],
+            evidence_opportunities=[{
+                "opportunity_id": "evidence-opportunity-r192-refuted",
+                "target": target,
+                "method": "GET",
+                "fact_kinds": ["setup-surface-exposure", "http_response"],
+                "evidence_refs": ["ev-r192-setup"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-r192-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+            }],
+        )
+        assert claim_ready_ids(state) == ([], [])
+
+    scenarios.append(
+        _scenario(
+            "r192_refuted_exact_evidence_does_not_deadlock_partial_finish",
+            r192_refuted_exact_evidence_does_not_deadlock_partial_finish,
+        )
+    )
+
     return {
         "schema_version": "netsec.deterministic_contract_replay/1",
         "source_run": "r164",

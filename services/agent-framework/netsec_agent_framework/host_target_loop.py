@@ -18129,6 +18129,74 @@ def settlement_ready_for_finish(state: HostTargetLoopState) -> bool:
     return bool(reading["complete"] or reading["safe_to_finish"])
 
 
+def _terminal_claim_covers_opportunity(
+    state: HostTargetLoopState,
+    opportunity: Mapping[str, Any],
+) -> bool:
+    """Whether an exact opportunity already reached a terminal Judge decision.
+
+    Refuted and exhausted revisions intentionally keep their evidence visible as
+    ``evidence_triage`` debt. They must not also remain claim-ready forever, or a
+    truthful partial finish can never complete after the settlement freeze.
+    """
+
+    target = _canonical_endpoint(opportunity.get("target"))
+    references = _evidence_reference_aliases(opportunity.get("evidence_refs"))
+    suggested = {
+        canonical_class_name(value)
+        for value in _string_values(opportunity.get("suggested_claim_classes"))
+        if canonical_class_name(value)
+    }
+    if not target or not references:
+        return False
+    method = str(opportunity.get("method") or "GET").strip().upper()
+    parameter = str(opportunity.get("parameter") or "").strip().casefold()
+    obligations = state.obligations
+    rows = (
+        *state.hypotheses,
+        *(obligations.values() if isinstance(obligations, Mapping) else ()),
+    )
+    terminal_statuses = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    matching: list[Mapping[str, Any]] = []
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        if _canonical_endpoint(raw.get("target")) != target:
+            continue
+        claim_class = canonical_class_name(
+            raw.get("claim_class") or raw.get("class")
+        )
+        if suggested and claim_class not in suggested:
+            continue
+        row_method = str(raw.get("method") or "").strip().upper()
+        if row_method and row_method != method:
+            continue
+        row_parameter = str(raw.get("parameter") or raw.get("param") or "").strip().casefold()
+        if parameter and row_parameter and row_parameter != parameter:
+            continue
+        matching.append(raw)
+    if not matching:
+        return False
+    if any(
+        str(raw.get("status") or "").strip().lower() not in terminal_statuses
+        for raw in matching
+    ):
+        return False
+    terminal_references = set().union(
+        *(
+            _evidence_reference_aliases(raw.get("evidence_refs") or raw.get("basis"))
+            for raw in matching
+        )
+    )
+    if not references.intersection(terminal_references):
+        return False
+    if not _string_values(opportunity.get("candidate_claim_drafts")):
+        # No conservative draft exists. The terminal Judge decision is the last
+        # model-owned attempt, and the evidence remains visible as triage debt.
+        return True
+    return references.issubset(terminal_references)
+
+
 def claim_ready_ids(
     state: HostTargetLoopState,
 ) -> tuple[list[str], list[str]]:
@@ -18161,6 +18229,7 @@ def claim_ready_ids(
         # missing evidence kinds. Unready opportunities stay visible as proof
         # and coverage work instead of becoming unsupported claim obligations.
         and bool(row.get("claim_ready"))
+        and not _terminal_claim_covers_opportunity(state, row)
     ]
     return obligation_ids, list(dict.fromkeys(opportunity_ids))
 

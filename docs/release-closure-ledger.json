@@ -1916,6 +1916,26 @@
       "status": "closed_by_replay",
       "owner": "coverage-runtime",
       "notes": "The target response, not the namespace name, still determines whether sibling directories are exposed; this only preserves evidence-bound discovery."
+    },
+    {
+      "id": "r192-refuted-claim-ready-settlement-deadlock",
+      "title": "A refuted exact opportunity remains triage debt instead of blocking finish forever",
+      "category": "settlement",
+      "invariant": "When an exact target/class/evidence opportunity has reached a terminal refuted or exhausted revision with no live alternate hypothesis, truthful partial settlement must preserve it as evidence-triage debt rather than re-exposing it as permanently claim-ready work.",
+      "root_mechanism": "R192 reached a finished truthful-partial Host state, but target-loop completion returned 400 because two refuted opportunities were still counted as claim-ready; the graph completed while the Host run and supervisor stayed active.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_refuted_exact_evidence_remains_triage_debt_not_claim_ready"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-lifecycle",
+      "notes": "The opportunity remains canonical evidence_triage debt with its evidence refs. A live alternate hypothesis keeps the opportunity claim-ready; acceptance still requires a Judge verdict."
     }
   ]
 }

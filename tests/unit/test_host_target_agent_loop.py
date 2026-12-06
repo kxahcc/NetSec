@@ -29,6 +29,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     unresolved_coverage_requirements,
     open_evidence_opportunities,
     claim_ready_ids,
+    _terminal_claim_covers_opportunity,
     uncovered_candidate_inputs,
     unreviewed_applicability_units,
     unreviewed_visited_endpoints,
@@ -18083,6 +18084,51 @@ def test_claim_ready_evidence_opportunity_also_blocks_finish() -> None:
     assert reading["claim_ready_opportunity_ids"] == [
         "evidence-opportunity-auto"
     ]
+
+
+def test_refuted_exact_evidence_remains_triage_debt_not_claim_ready() -> None:
+    target = "http://" + "target.test/setup.php"
+    state = _state(
+        obligations={
+            "obligation:refuted": {
+                "status": "refuted",
+                "claim_class": "info_disclosure",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "GET",
+                "evidence_refs": ["ev-setup"],
+            }
+        },
+        evidence_facts=[{
+            "kind": "setup-surface-exposure",
+            "target": target,
+            "evidence_refs": ["ev-setup"],
+        }],
+    )
+    state.evidence_opportunities.append({
+        "opportunity_id": "evidence-opportunity-refuted",
+        "target": target,
+        "method": "GET",
+        "fact_kinds": ["setup-surface-exposure", "http_response"],
+        "evidence_refs": ["ev-setup"],
+        "claim_ready": True,
+        "claim_ready_evidence_refs": ["ev-setup"],
+        "suggested_claim_classes": ["info_disclosure"],
+    })
+    state.completion_policy = state.completion_policy.model_copy(
+        update={"allow_partial_completion": True}
+    )
+    reading = settlement_reading(state)
+    assert _terminal_claim_covers_opportunity(
+        state,
+        state.evidence_opportunities[0],
+    )
+    assert reading["claim_ready_count"] == 0
+    assert reading["claim_ready_opportunity_ids"] == []
+    assert any(
+        row.get("kind") == "evidence_triage"
+        for row in reading["blocking_debts"]
+    )
 
 
 def test_claim_ready_work_suspends_competing_breadth_guidance() -> None:
