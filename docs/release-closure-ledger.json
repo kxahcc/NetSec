@@ -2222,6 +2222,24 @@
       "status": "closed_by_replay",
       "owner": "host-lifecycle",
       "notes": "The reopen clears the frozen settlement/proof-handoff routing state and grants a bounded continuation, but preserves evidence, obligations, usage and the original terminal identity. A coverage_complete finished run receives no recovery marker and cannot be reopened."
+    },
+    {
+      "id": "r193-prepared-supervisor-status",
+      "title": "A prepared Host run is not projected as an executing Supervisor task",
+      "category": "web-task-projection",
+      "invariant": "Prepared or queued Host runs remain not started in both the derived Supervisor root and the product mission. Only a running Host run may project an executing state.",
+      "root_mechanism": "The derived Supervisor root treated every non-terminal Host run as running. During checkpoint preparation the task center therefore showed execution while the Host mission correctly remained planned.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "8b3c5b87c",
+      "fail_first_tests": [
+        "tests/unit/test_agent_runtime_supervisor_projection.py::test_supervisor_root_not_started_while_host_run_is_only_prepared",
+        "tests/unit/test_agent_runtime_supervisor_projection.py::test_supervisor_root_running_while_host_runs_active"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "web-projection",
+      "notes": "The change aligns task-center and project status; it does not delay or alter Host execution."
     }
   ]
 }
