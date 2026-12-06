@@ -4100,6 +4100,33 @@ def test_host_start_gate_activates_one_persistent_target_session(
             "terminal_guard_finished_partial": True,
         }
     )
+    recorded_ready_id = "obligation:test-recorded-unsubmitted-ready"
+    loop_state["obligations"][recorded_ready_id] = {
+        "id": recorded_ready_id,
+        "claim_kind": "finding",
+        "claim": "An exact evidence-backed claim remained at the hard turn boundary.",
+        "claim_class": "info_disclosure",
+        "effect_kind": "data_access",
+        "target": "http://example.test/ready",
+        "method": "GET",
+        "parameter": "",
+        "status": "ready_for_claim",
+        "evidence_refs": ["ev-ready"],
+        "report_fields": {},
+    }
+    rejected_unrecorded_ready = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
+        json={
+            "status": "finished",
+            "reason": "unrecorded claim-ready work must fail closed",
+            "state": loop_state,
+        },
+    )
+    assert rejected_unrecorded_ready.status_code == 400
+    assert "unrecorded claim-ready evidence" in rejected_unrecorded_ready.text
+    loop_state["budget"][
+        "settlement_unsubmitted_claim_ready_obligation_ids"
+    ] = [recorded_ready_id]
     completed = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
         json={

@@ -615,12 +615,6 @@ def register_engagement_host_routes(
         partial_coverage = coverage_disposition in _PARTIAL_COVERAGE_DISPOSITIONS
         settlement = settlement_reading(state)
         claim_ready_obligations, claim_ready_opportunities = claim_ready_ids(state)
-        if loop_status == "finished" and (
-            claim_ready_obligations or claim_ready_opportunities
-        ):
-            raise ContractViolation(
-                "Host target loop cannot finish with claim-ready evidence"
-            )
         explicit_deferral_finish = bool(
             loop_status == "finished"
             and coverage_disposition == "finished_with_explicit_deferral"
@@ -638,6 +632,45 @@ def register_engagement_host_routes(
                 )
             )
         )
+        recorded_unsubmitted_obligations = set(
+            str(item)
+            for item in state.budget.get(
+                "settlement_unsubmitted_claim_ready_obligation_ids",
+                (),
+            )
+            if str(item)
+        )
+        recorded_unsubmitted_opportunities = set(
+            str(item)
+            for item in state.budget.get(
+                "settlement_unsubmitted_claim_ready_opportunity_ids",
+                (),
+            )
+            if str(item)
+        )
+        unexpected_claim_ready_ids = [
+            *(
+                obligation_id
+                for obligation_id in claim_ready_obligations
+                if obligation_id not in recorded_unsubmitted_obligations
+            ),
+            *(
+                opportunity_id
+                for opportunity_id in claim_ready_opportunities
+                if opportunity_id not in recorded_unsubmitted_opportunities
+            ),
+        ]
+        if (
+            loop_status == "finished"
+            and unexpected_claim_ready_ids
+            and not (
+                truthful_partial_finish
+                and bool(state.budget.get("terminal_guard_finished_partial"))
+            )
+        ):
+            raise ContractViolation(
+                "Host target loop cannot finish with unrecorded claim-ready evidence"
+            )
         if loop_status == "finished" and partial_coverage and not truthful_partial_finish:
             raise ContractViolation(
                 "Host target loop cannot finish with a partial coverage disposition; "
