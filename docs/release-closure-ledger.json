@@ -2204,6 +2204,24 @@
       "status": "closed_by_replay",
       "owner": "report-runtime",
       "notes": "Automatic finalization is disabled for failed, cancelled and budget-stopped Host outcomes. Incomplete settlement remains an explicit partial draft."
+    },
+    {
+      "id": "r193-partial-finished-checkpoint-resume",
+      "title": "Only a truthful partial finish can be explicitly resumed through checkpoint recovery",
+      "category": "host-lifecycle",
+      "invariant": "A normal completed finished state remains immutable. An operator checkpoint resume may reopen a finished state only when the persisted budget identifies it as a truthful partial finish, records the original revision and checkpoint, and retains the prior partial debt count.",
+      "root_mechanism": "R193 naturally ended as finished while settlement remained incomplete. The recovery helper cleared the terminal field but the persistence contract classified every finished state as completed, so the explicit checkpoint resume could not even make its first resumed model turn.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5a485f169",
+      "fail_first_tests": [
+        "tests/unit/test_control_plane_store.py::test_only_explicit_partial_finished_recovery_can_reopen_finished_state",
+        "tests/unit/test_r29_regressions.py::test_host_resume_reopens_only_a_truthful_partial_finished_state"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-lifecycle",
+      "notes": "The reopen clears the frozen settlement/proof-handoff routing state and grants a bounded continuation, but preserves evidence, obligations, usage and the original terminal identity. A coverage_complete finished run receives no recovery marker and cannot be reopened."
     }
   ]
 }
