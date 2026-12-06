@@ -8377,15 +8377,24 @@ def open_evidence_opportunities(
     canonical_ids = {
         str(row.get("opportunity_id") or "") for row in canonical_rows
     }
+    record_missing_ids = _judge_record_missing_obligation_ids(state)
     for raw in state.evidence_opportunities:
         if not isinstance(raw, Mapping):
             continue
         opportunity_id = str(raw.get("opportunity_id") or "")
         if not opportunity_id or opportunity_id in canonical_ids:
             continue
-        pending = dict(raw)
-        if not _terminal_claim_covers_opportunity(state, pending):
-            canonical_rows.append(pending)
+        needs_record_repair_retry = any(
+            isinstance(row, Mapping)
+            and str(row.get("id") or "").strip() in record_missing_ids
+            and str(row.get("source_opportunity_id") or "").strip()
+            == opportunity_id
+            and bool(row.get("safe_draft_revision"))
+            and int(row.get("safe_draft_generation") or 1) < 2
+            for row in state.obligations.values()
+        )
+        if needs_record_repair_retry:
+            canonical_rows.append(dict(raw))
     for raw in canonical_rows:
         row = dict(raw)
         fact_kinds = set(_string_values(row.get("fact_kinds")))
