@@ -3066,6 +3066,60 @@ def test_exploration_frontier_marks_unproven_client_and_credential_lanes() -> No
     )
 
 
+def test_stale_needs_evidence_hypothesis_does_not_hide_a_live_upload_lane() -> None:
+    target = "http://target.test/upload"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "upload",
+                "name": "file",
+            }
+        ],
+        hypotheses=[
+            {
+                "id": "hyp-stale-upload",
+                "claim": "The upload control may accept a stored artifact.",
+                "claim_class": "file_upload",
+                "target": target,
+                "method": "POST",
+                "parameter": "file",
+                "status": "needs_evidence",
+            }
+        ],
+        applicability_records=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "upload",
+                "name": "file",
+                "classes": ["file_upload"],
+                "basis": ["observed_upload"],
+                "reason": "An upload control was observed.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    frontier = exploration_frontier(state)
+
+    upload_rows = [
+        row
+        for row in frontier["recommended_surfaces"]
+        if row.get("endpoint") == target
+        and row.get("mechanism_class") == "file_upload"
+    ]
+    assert upload_rows
+    assert upload_rows[0]["currently_proving"] is False
+    assert any(
+        row.get("endpoint") == target
+        and row.get("mechanism_class") == "file_upload"
+        for row in frontier["mandatory_closure_surfaces"]
+    )
+
+
 def test_high_priority_derived_namespace_stays_in_the_proof_frontier() -> None:
     endpoint = "http://" + "target.test/namespace"
     state = _state(

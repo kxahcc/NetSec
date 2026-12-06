@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-05T02:00:00+08:00",
+  "updated_at": "2026-12-06T18:00:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -2097,6 +2097,113 @@
       "status": "closed_by_replay",
       "owner": "coverage-runtime",
       "notes": "The frontier contains mechanics, not oracle answers. The model still chooses and proves each mechanism; the 20-finding floor remains empirical_pending until a live trace certifies it."
+    },
+    {
+      "id": "r193-auth-retry-evidence-reconciliation",
+      "title": "A followed login redirect is not content, and saved redirect evidence survives resume",
+      "category": "coverage",
+      "invariant": "A protected endpoint is covered only by the requested resource's content response. Anonymous 3xx evidence remains retryable after a reusable authenticated session exists, including when resuming a checkpoint created before retry candidates were persisted.",
+      "root_mechanism": "The tool used the final 200 login page after a followed 302 as proof of CSP content. The old checkpoint then had no post-auth retry record, so CSP disappeared from the resumed frontier.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_followed_redirect_chain_is_not_a_content_visit",
+        "tests/unit/test_host_target_agent_loop.py::test_saved_auth_gated_surfaces_promote_when_resuming_with_a_session"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "Only anonymous 3xx redirect evidence is reconstructed. A 403 body such as Missing Referer is not treated as an authentication boundary."
+    },
+    {
+      "id": "r193-input-case-identity",
+      "title": "Input aliases collapse before inventory, debt and frontier projection",
+      "category": "coverage",
+      "invariant": "Input identity is case-insensitive for semantic inventory while the evidence-bound spelling remains canonical for display and tool contracts.",
+      "root_mechanism": "R193 carried txtName/txtname and mtxMessage/mtxmessage as separate inventory identities, inflating review debt and prompt state even though the ledger's semantic key was case-insensitive.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_coverage_sync_collapses_case_aliases_before_frontier_projection",
+        "tests/unit/test_host_target_agent_loop.py::test_form_input_aliases_keep_the_evidence_bound_field_case"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "Evidence-rich declarations win when aliases merge, preserving the target's exact field spelling."
+    },
+    {
+      "id": "r193-stale-hypothesis-frontier",
+      "title": "A needs_evidence hypothesis cannot hide a live mandatory proof lane",
+      "category": "capability-routing",
+      "invariant": "Only actively testing hypotheses mark an endpoint currently_proving. Terminal and needs_evidence rows remain in the ledger but do not suppress upload, CSRF, browser or credential lanes.",
+      "root_mechanism": "R193 treated stale needs_evidence hypotheses as active proof, so live state-change and client-execution surfaces were filtered from the mandatory frontier.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_stale_needs_evidence_hypothesis_does_not_hide_a_live_upload_lane"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "needs_evidence remains claim repair debt; it is not evidence that the proof lane is currently executing."
+    },
+    {
+      "id": "r193-critical-priority-proof-admission",
+      "title": "Critical proof deadlines allow the current top-ranked upload or CSRF lane",
+      "category": "proof-planner",
+      "invariant": "The critical proof deadline rejects unrelated breadth without blocking an action that matches one of the current highest-ranked mandatory proof surfaces.",
+      "root_mechanism": "R193 reached the critical deadline with upload and CSRF still required, but a valid upload action was rejected as unrelated because only the first mandatory row was admitted.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only",
+        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_allows_ranked_upload_proof_surface"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-planner",
+      "notes": "The admission ceiling is four ranked proof rows. Unrelated target actions remain blocked at the critical boundary."
+    },
+    {
+      "id": "r193-refuted-overclaim-safe-claim-recovery",
+      "title": "A refuted overclaim does not consume the narrower conservative evidence proposition",
+      "category": "capability-conversion",
+      "invariant": "A Judge refutation is terminal for the exact proposition. When supported_core is non-empty, the same evidence opportunity may produce one distinct conservative claim with the complete control/payload evidence atom group for independent Judge review.",
+      "root_mechanism": "R193's blind SQLi Judge refuted the claim because it falsely attributed success to an unauthenticated sqlmap run. The engine then treated the entire surface as consumed even though the Judge explicitly established the boolean differential and the conservative opportunity remained claim-ready with only one of eight evidence refs.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_refuted_overclaim_keeps_conservative_evidence_draft_judgeable",
+        "tests/unit/test_host_target_agent_loop.py::test_refuted_exact_evidence_remains_triage_debt_not_claim_ready",
+        "tests/unit/test_host_target_agent_loop.py::test_r187_frozen_state_projects_the_claim_ready_safe_drafts"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "evidence-reducer",
+      "notes": "The conservative draft is still submitted to the independent Judge and is marked terminal after that one review. Plain refutations without supported_core remain ordinary evidence-triage debt."
+    },
+    {
+      "id": "r193-report-writer-terminal-lifecycle",
+      "title": "Complete report-writer output follows the normal final lifecycle; partial output stays draft",
+      "category": "report-lifecycle",
+      "invariant": "A non-partial report produced after a normal successful Host terminal may traverse draft to in_review to final through the shared lifecycle transition. Partial or failed-run reports remain drafts and report completion events carry the lifecycle and partial state.",
+      "root_mechanism": "The R193 Report Writer completed while its report stayed draft even when complete, while partial settlement state was visible only indirectly through a later currentness projection.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_report_narrative_is_the_models.py::test_report_writer_finalizes_only_non_partial_reports"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "lifecycle",
+      "status": "closed_by_replay",
+      "owner": "report-runtime",
+      "notes": "Automatic finalization is disabled for failed, cancelled and budget-stopped Host outcomes. Incomplete settlement remains an explicit partial draft."
     }
   ]
 }
