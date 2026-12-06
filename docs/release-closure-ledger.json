@@ -1944,7 +1944,7 @@
       "invariant": "An orphan-writer reconciliation running in the background may only reconcile tasks that predate the process-start cutoff; a direct writer launched after startup remains running until it completes or fails in-thread.",
       "root_mechanism": "R192's Host report task was launched during a slow startup reconciliation and was immediately marked report_writer_process_interrupted even though the report worker remained healthy.",
       "evidence_runs": ["r192"],
-      "fix_commit": "pending",
+      "fix_commit": "6dbbd8771c60cce59f6b041131209eb289f5eadb",
       "fail_first_tests": [
         "tests/unit/test_report_writer_constraints.py::test_startup_reconciliation_does_not_kill_a_writer_launched_after_startup"
       ],
