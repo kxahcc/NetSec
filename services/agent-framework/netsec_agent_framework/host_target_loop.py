@@ -343,6 +343,7 @@ _TARGET_UNREACHABLE_SETTLEMENT_THRESHOLD = 2
 # same no-progress repair repeated until the session failed.
 _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
+_SAFE_CLAIM_DRAFT_POLICY_VERSION = "2026-12-06.sqli-conservative-v2"
 _PROOF_TAIL_TURNS = 6
 _MAX_PROOF_TAIL_TURNS = 12
 _MAX_PROOF_TAIL_SEGMENTS = 1
@@ -8756,8 +8757,8 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
             "sqli": (
                 "SQL injection with target-bound database truth readback",
                 "CWE-89",
-                "high",
-                "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N (8.1)",
+                "medium",
+                "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N (4.3)",
             ),
             "path_traversal": (
                 "Resource selector crosses the intended file boundary",
@@ -9106,6 +9107,27 @@ def _settlement_safe_claim_drafts(
         draft_method = str(draft.get("method") or "GET").strip().upper()
         draft_parameter = str(draft.get("parameter") or "").strip().casefold()
         source_obligation_id = ""
+        contradicted_refs: set[str] = set()
+        for verdict in state.judge_feedback:
+            if not isinstance(verdict, Mapping):
+                continue
+            if _canonical_endpoint(verdict.get("target")) != draft_target:
+                continue
+            if canonical_class_name(verdict.get("claim_class")) != draft_class:
+                continue
+            if str(verdict.get("method") or draft_method).strip().upper() != draft_method:
+                continue
+            if (
+                str(verdict.get("parameter") or draft_parameter).strip().casefold()
+                != draft_parameter
+            ):
+                continue
+            counterexample = verdict.get("counterexample")
+            if isinstance(counterexample, Mapping):
+                contradicted_refs.update(
+                    _string_values(counterexample.get("evidence_refs"))
+                )
+        merged_refs.difference_update(contradicted_refs)
         for obligation_id, row in state.obligations.items():
             if not isinstance(row, Mapping):
                 continue
@@ -9124,15 +9146,30 @@ def _settlement_safe_claim_drafts(
             if refs:
                 merged_refs.update(refs)
                 source_obligation_id = source_obligation_id or str(obligation_id)
+        merged_refs.difference_update(contradicted_refs)
         draft_for_binding = {
             **dict(draft),
             "evidence_refs": sorted(merged_refs),
             "obligation_id": f"opportunity:{opportunity_id}",
             "source_opportunity_id": opportunity_id,
         }
-        fingerprint = _claim_ready_promotion_fingerprint(draft_for_binding)
-        if not fingerprint:
+        base_fingerprint = _claim_ready_promotion_fingerprint(draft_for_binding)
+        if not base_fingerprint:
             return ""
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                {
+                    "base": base_fingerprint,
+                    "claim": str(draft.get("claim") or "").strip(),
+                    "report_fields": _normalize_report_fields(
+                        draft.get("report_fields")
+                    ),
+                    "policy_version": _SAFE_CLAIM_DRAFT_POLICY_VERSION,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
         obligation_id = f"obligation:evidence-draft:{fingerprint[:20]}"
         existing = state.obligations.get(obligation_id)
         if isinstance(existing, Mapping):
@@ -9158,6 +9195,7 @@ def _settlement_safe_claim_drafts(
             "source_opportunity_id": opportunity_id,
             "source_obligation_id": source_obligation_id,
             "safe_draft_fingerprint": fingerprint,
+            "safe_draft_policy_version": _SAFE_CLAIM_DRAFT_POLICY_VERSION,
             "safe_draft_revision": True,
             "reason": (
                 "Conservative evidence-backed draft retained after a broader "
@@ -19113,6 +19151,8 @@ def _terminal_claim_covers_opportunity(
         and any(
             str(raw.get("source_opportunity_id") or "").strip()
             == opportunity_id
+            and str(raw.get("safe_draft_policy_version") or "").strip()
+            == _SAFE_CLAIM_DRAFT_POLICY_VERSION
             for raw in matching
         )
     )

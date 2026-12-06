@@ -5748,6 +5748,8 @@ def test_sqli_candidate_draft_is_conservative_about_database_readback() -> None:
     assert drafts[0]["claim_class"] == "sqli"
     assert "SQL injection" in drafts[0]["report_fields"]["title"]
     assert "users table" not in drafts[0]["claim"].casefold()
+    assert drafts[0]["report_fields"]["risk_level"] == "medium"
+    assert "C:L/I:N/A:N" in drafts[0]["report_fields"]["cvss"]
 
 
 def test_directory_listing_opportunity_preserves_anonymous_request_provenance() -> None:
@@ -18758,6 +18760,17 @@ def test_refuted_overclaim_keeps_conservative_evidence_draft_judgeable() -> None
             }
         },
         evidence_refs=["ev-control", "ev-true", "ev-false", "ev-sqlmap"],
+        judge_feedback=[
+            {
+                "obligation_id": "obligation:sqli-broad",
+                "status": "refuted",
+                "claim_class": "sqli",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "counterexample": {"evidence_refs": ["ev-sqlmap"]},
+            }
+        ],
         evidence_facts=[
             {
                 "kind": "sql_injection_signal",
@@ -18807,12 +18820,16 @@ def test_refuted_overclaim_keeps_conservative_evidence_draft_judgeable() -> None
     draft = drafts[0]
     safe_obligation = state.obligations[draft["obligation_id"]]
     assert safe_obligation["status"] == "ready_for_claim"
+    assert safe_obligation["safe_draft_policy_version"] == (
+        "2026-12-06.sqli-conservative-v2"
+    )
     assert safe_obligation["source_opportunity_id"] == (
         "evidence-opportunity-sqli-blind"
     )
     assert {"ev-control", "ev-true", "ev-false"}.issubset(
         safe_obligation["evidence_refs"]
     )
+    assert "ev-sqlmap" not in safe_obligation["evidence_refs"]
     assert "sqlmap" not in draft["claim"].casefold()
 
     safe_obligation["status"] = "refuted"

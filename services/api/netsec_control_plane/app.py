@@ -9642,15 +9642,28 @@ def _reset_host_target_state_for_recovery(
             "target_unreachable_streak",
             "target_unreachable_last_call_ids",
             "target_unreachable_last_evidence_refs",
+            "auto_claim_promotion_fingerprints",
+            "auto_claim_promotion_count",
+            "semantic_duplicate_submit_signature",
+            "semantic_duplicate_submit_semantic_signature",
+            "semantic_duplicate_submit_count",
+            "semantic_duplicate_breaker_tripped",
+            "semantic_duplicate_breaker_turn",
+            "terminal_claim_resubmission_count",
+            "claim_submission_cooldown_until_turn",
+            "claim_submission_cooldown_obligation_ids",
+            "claim_lane_cooldown_until_turn",
+            "claim_lane_deferred_reason",
         ):
             budget.pop(key, None)
-        budget["transient_failure_recovery"] = {
-            "authority": "operator_checkpoint_resume",
-            "terminal_status": previous_terminal_status,
-            "reason": "target_unreachable",
-            "checkpoint_id": str(record.resume_checkpoint_id).strip(),
-            "recovered_at": datetime.now(timezone.utc).isoformat(),
-        }
+        if transient_target_recovery:
+            budget["transient_failure_recovery"] = {
+                "authority": "operator_checkpoint_resume",
+                "terminal_status": previous_terminal_status,
+                "reason": "target_unreachable",
+                "checkpoint_id": str(record.resume_checkpoint_id).strip(),
+                "recovered_at": datetime.now(timezone.utc).isoformat(),
+            }
     if finished_partial_recovery:
         budget["finished_partial_recovery"] = {
             "authority": "operator_checkpoint_resume",
@@ -9708,8 +9721,8 @@ def _reset_host_target_state_for_recovery(
     # grant another proof window.  Before that boundary, a bounded continuation
     # window is useful for interrupted target work.
     if not bool(budget.get("proof_budget_handoff_done")):
-        turn_window = 32
-        tool_window = 256
+        turn_window = 64 if finished_partial_recovery else 32
+        tool_window = 384 if finished_partial_recovery else 256
         budget["max_turns"] = max(
             int(budget.get("max_turns") or turn_window),
             int(state.turn_index) + turn_window,
@@ -9717,6 +9730,48 @@ def _reset_host_target_state_for_recovery(
         budget["max_tool_calls"] = max(
             int(budget.get("max_tool_calls") or tool_window),
             int(budget.get("tool_calls_used") or 0) + tool_window,
+        )
+    if finished_partial_recovery:
+        priority_surfaces = [
+            {
+                "endpoint": str(row.get("endpoint") or ""),
+                "mechanism_class": str(row.get("mechanism_class") or ""),
+                "method": str(row.get("method") or ""),
+                "parameter": str(row.get("parameter") or ""),
+                "priority_rank": int(row.get("priority_rank") or 0),
+                "action_contract": dict(row.get("action_contract") or {}),
+            }
+            for row in (
+                *(
+                    budget.get("mandatory_proof_required_details") or ()
+                ),
+                *(
+                    budget.get("closure_priority_required_details") or ()
+                ),
+            )
+            if isinstance(row, Mapping) and row.get("endpoint")
+        ][:8]
+        transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "truthful_partial_recovery_resume",
+                        "instruction": (
+                            "Target tools are reopened for a bounded acceptance continuation. "
+                            "Execute the highest-ranked required proof surfaces before creating "
+                            "more hypotheses or disposition-only records. Use the supplied exact "
+                            "action contracts and preserve rollback/readback requirements."
+                        ),
+                        "prior_blocking_debt_count": finished_partial_blocking_debt_count,
+                        "priority_surfaces": priority_surfaces,
+                        "continuation_turns": turn_window,
+                        "continuation_tool_calls": tool_window,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
         )
     budget["resume_count"] = int(budget.get("resume_count") or 0) + 1
     budget["last_resumed_at"] = datetime.now(timezone.utc).isoformat()

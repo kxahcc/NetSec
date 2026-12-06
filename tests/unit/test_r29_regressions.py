@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -477,8 +478,12 @@ def test_host_resume_reopens_only_a_truthful_partial_finished_state() -> None:
     assert "settlement_mode" not in saved["budget"]
     assert "proof_budget_handoff_done" not in saved["budget"]
     assert "completion_mode" not in saved["budget"]
-    assert saved["budget"]["max_turns"] >= 147
-    assert saved["budget"]["max_tool_calls"] >= 449
+    assert saved["budget"]["max_turns"] >= 179
+    assert saved["budget"]["max_tool_calls"] >= 577
+    assert "transient_failure_recovery" not in saved["budget"]
+    assert json.loads(saved["transcript"][-1]["content"])["kind"] == (
+        "truthful_partial_recovery_resume"
+    )
 
     completed = terminal.model_copy(
         update={
