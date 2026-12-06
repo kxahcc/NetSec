@@ -3088,3 +3088,31 @@ R187 的冻结 trace 已完成第二轮离线修复，代码提交为 `a2b650135
 `48/48`、R124/R145 counterfactual `20/20`、`16/16`。R187 post-fix replay 的 invariants 与
 behavior 均 PASS。当前仍为 **NO-GO for another live run**：safe drafts 尚未经过 Judge，CSP 与
 authenticated phpinfo 的 empirical evidence 仍未收口，context/cache/turn 成本也未达到 ratchet。
+
+### R191 后证据质量、发现身份与命名空间发现收口（2026-12-06）
+
+R191 使用 exact build `a3df5426b` 自然结束，Host `succeeded / finished`，Report Writer 完成且
+终态无活动任务或租约；但 live 结果仍不能作为阶段锁定：13 个 canonical findings、core `6/6`、
+extended `4/8`、cache `79.87%`、121 turns、149 Host calls，scorecard `0.69 / FAIL`。
+
+对 accepted verdict 重新审计后确认两个质量问题，而不是能力提升：
+
+- `/README.md` 的静态文档正文被标成 SQLi；其报告同时声明 CWE-200、无输入参数、无
+  control/payload differential。该结果不能计作真实 finding。
+- 同一 `/vulnerabilities/upload` 资源因不同 multipart 字段别名产生两个 accepted finding。
+
+本轮离线收口：
+
+- 文档/源码文本后缀不再从正文推断 SQL/文件读取机制；SQLi 自动草案必须有请求输入 subject。
+- canonical reducer 在发布 finding 前校验 claim class 与报告 CWE；不一致时 fail closed，
+  生成不可被显式 defer 的 `finding_contract` debt。
+- upload finding 使用 resource-level 身份；同一资源的字段/重试别名合并到一个 finding，同时
+  保留全部原始 accepted verdict id，不再静默吞掉 provenance。
+- 上传证明除直接父目录外还推导 enclosing namespace；父 namespace 响应中发现的 child
+  directory 才进入 frontier，不猜测兄弟目录名，也不把发现当成暴露结论。
+- stored-XSS 表单名校正、CSRF cross-site transaction、CSP fill/click/payload-bound expect
+  合同均进入 deterministic replay。
+
+当前反算 R191 为 11 个真实唯一 finding。R191 的 runtime ratchet 仍失败：cache、turns、
+model calls、per-finding cost 和缺失 runtime metrics 都没有被离线修复追认。下一次 live run
+仍必须在 clean exact build、full regression、holdout 和 pre-run release gate 全部通过后才可启动。

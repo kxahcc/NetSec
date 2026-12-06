@@ -252,6 +252,7 @@ class DomainEvidence(DomainLedgerModel):
 
 class EvidenceVerdict(DomainLedgerModel):
     verdict_id: str
+    alias_verdict_ids: tuple[str, ...] = Field(default_factory=tuple)
     hypothesis_id: str = ""
     claim_id: str = ""
     claim_kind: str = ""
@@ -441,7 +442,11 @@ class CanonicalDomainLedger(DomainLedgerModel):
             )
         ]
         accepted_finding_verdict_ids = {
-            verdict.verdict_id for verdict in accepted_finding_verdicts
+            verdict_id
+            for verdict in accepted_finding_verdicts
+            for verdict_id in (
+                verdict.alias_verdict_ids or (verdict.verdict_id,)
+            )
         }
         finding_verdict_ids = {
             verdict_id
@@ -1165,6 +1170,7 @@ _RESOURCE_LEVEL_FINDING_CLASSES = frozenset(
         "security_misconfiguration",
         "default_credentials",
         "weak_session",
+        "file_upload",
     }
 )
 _PROOF_RELATION_CLASSES = frozenset(
@@ -1462,6 +1468,28 @@ def is_resource_level_claim_class(value: Any) -> bool:
     """Whether a claim class is about the target resource, not one input."""
 
     return canonical_class_name(value) in _RESOURCE_LEVEL_FINDING_CLASSES
+
+
+def _claim_class_report_cwe_mismatch(
+    claim_class: Any,
+    report_fields: Mapping[str, Any],
+) -> str:
+    """Return a fail-closed class mismatch when the report names another CWE."""
+
+    normalized = canonical_class_name(claim_class)
+    match = re.search(
+        r"\bCWE[-_ ]?(\d+)\b",
+        str(report_fields.get("cwe") or ""),
+        flags=re.IGNORECASE,
+    )
+    if not normalized or not match:
+        return ""
+    cwe_class = canonical_class_name(f"cwe_{match.group(1)}")
+    if not cwe_class or cwe_class == f"cwe_{match.group(1)}":
+        return ""
+    if claim_classes_are_related(normalized, cwe_class):
+        return ""
+    return f"claim_class_report_cwe_mismatch:{normalized}:{cwe_class}"
 
 
 def _verdict_semantic_identity(
@@ -2379,6 +2407,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         tuple[str, str, str, str, str, str],
         EvidenceVerdict,
     ] = {}
+    semantic_verdict_aliases: dict[tuple[str, str, str, str, str, str], list[str]] = {}
     for verdict in bound_verdicts.values():
         semantic_identity = _verdict_semantic_identity(verdict)
         if not semantic_identity[0] and semantic_identity[5] == "custom":
@@ -2393,6 +2422,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 f"workflow:{verdict.verdict_id}",
                 "",
             )
+        semantic_verdict_aliases.setdefault(semantic_identity, []).append(
+            verdict.verdict_id
+        )
         prior = semantic_verdicts.get(semantic_identity)
         if prior is None:
             semantic_verdicts[semantic_identity] = verdict
@@ -2438,15 +2470,23 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 },
             }
         )
+    verdict_alias_ids = {
+        _stable_id("verdict", "semantic", *identity): tuple(
+            dict.fromkeys(semantic_verdict_aliases.get(identity, ()))
+        )
+        for identity in semantic_verdicts
+    }
     canonical_verdicts = {
         _stable_id("verdict", "semantic", *identity): verdict.model_copy(
             update={
                 "verdict_id": _stable_id("verdict", "semantic", *identity),
+                "alias_verdict_ids": verdict_alias_ids.get(
+                    _stable_id("verdict", "semantic", *identity), ()
+                ),
             }
         )
         for identity, verdict in semantic_verdicts.items()
     }
-
     # Judge status is the terminal security decision. Historical and current
     # Judge responses use ``missing`` for two different things: blocking gaps
     # and limitations/not-proven extensions that must be removed from report
@@ -2510,6 +2550,23 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             **report_fields_by_hypothesis.get(verdict.hypothesis_id, {}),
             **verdict.report_fields,
         }
+        class_mismatch = _claim_class_report_cwe_mismatch(
+            verdict.claim_class,
+            report_fields,
+        )
+        if class_mismatch:
+            finding_contract_debts.append(
+                CoverageDebt(
+                    debt_id=_stable_id("debt", class_mismatch, verdict.verdict_id),
+                    kind="finding_contract",
+                    target=verdict.target,
+                    hypothesis_id=verdict.hypothesis_id,
+                    mechanism_class=verdict.claim_class,
+                    reason=class_mismatch,
+                    metadata={"evidence_refs": list(verdict.evidence_refs)},
+                )
+            )
+            continue
         finding_target, finding_method = _resource_finding_subject(
             verdict,
             report_fields,
@@ -2543,9 +2600,14 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             {
                 "finding_identity": finding_identity,
                 "verdict": verdict,
+                "merged_verdict_ids": verdict_alias_ids.get(verdict.verdict_id, ()),
                 "target": finding_target,
                 "method": finding_method,
-                "parameter": finding_parameter,
+                "parameter": (
+                    str(verdict.parameter or "")
+                    if verdict.claim_class == "file_upload"
+                    else finding_parameter
+                ),
                 "report_fields": report_fields,
             }
         )
@@ -2579,13 +2641,15 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             candidate = group[0]
             verdict = candidate["verdict"]
             report_fields = candidate["report_fields"]
-            merged_verdict_ids = tuple(
-                dict.fromkeys(
-                    str(item["verdict"].verdict_id)
-                    for item in group
-                    if str(item["verdict"].verdict_id)
+            merged_verdict_ids: list[str] = []
+            for item in group:
+                aliases = item.get("merged_verdict_ids") or ()
+                merged_verdict_ids.extend(
+                    str(value) for value in aliases if str(value)
                 )
-            )
+                if not aliases:
+                    merged_verdict_ids.append(str(item["verdict"].verdict_id))
+            merged_verdict_ids = list(dict.fromkeys(merged_verdict_ids))
             findings.append(
                 Finding(
                     finding_id=_stable_id("finding", *candidate["finding_identity"]),

@@ -123,6 +123,7 @@ from netsec_control_plane.host_target_worker import (  # noqa: E402
     _provider_response_diagnostics,
 )
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
+    _canonicalize_form_body_field_names,
     _normalize_query_parameter_map,
     _state_change_snapshot_identity,
 )
@@ -1757,7 +1758,9 @@ def replay() -> dict[str, Any]:
         assert plan["browser_action_template"]["required_action_kinds"] == [
             "fill",
             "click",
+            "expect",
         ]
+        assert "same quoted marker" in plan["browser_action_template"]["instruction"]
         assert "browser_execution_at_sink" in {
             row["step"] for row in plan["required_sequence"]
         }
@@ -2063,6 +2066,139 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r187_network_tool_batch_keeps_head_tail_within_budget",
             r187_network_tool_batch_keeps_head_tail_within_budget,
+        )
+    )
+
+    def r191_static_markdown_prose_is_not_mechanism_evidence() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-r191-static-doc",
+            host_run_id="run-r191-static-doc",
+            target="http" + "://target.test/README.md",
+            obligations={},
+        )
+        result = {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": "HTTP/1.1 200 OK\nContent-Type: text/markdown\n\n" + "Maria" + "DB issue\n",
+            "request_arguments": {"url": state.target, "method": "GET"},
+            "evidence_refs": ["ev-r191-static-doc"],
+        }
+        _record_typed_evidence_facts(state, (result,))
+        assert not any(row.get("kind") == "sql_error_signal" for row in state.evidence_facts)
+
+    scenarios.append(
+        _scenario(
+            "r191_static_markdown_prose_is_not_mechanism_evidence",
+            r191_static_markdown_prose_is_not_mechanism_evidence,
+        )
+    )
+
+    def r191_static_exposure_cannot_be_projected_as_sqli() -> None:
+        target = "http" + "://target.test/README.md"
+        state = HostTargetLoopState(
+            engagement_id="eng-r191-cwe",
+            host_run_id="run-r191-cwe",
+            target=target,
+            obligations={
+                "obligation:r191-cwe": {
+                    "claim_class": "sqli",
+                    "claim_kind": "finding",
+                    "target": target,
+                    "status": "accepted",
+                    "evidence_refs": ["ev-r191-cwe"],
+                    "report_fields": {"title": "Static document", "cwe": "CWE-200"},
+                }
+            },
+        )
+        ledger = build_canonical_domain_ledger(state)
+        assert not ledger.findings
+        assert any(row.kind == "finding_contract" for row in ledger.coverage_debt)
+
+    scenarios.append(
+        _scenario(
+            "r191_static_exposure_cannot_be_projected_as_sqli",
+            r191_static_exposure_cannot_be_projected_as_sqli,
+        )
+    )
+
+    def r191_upload_field_aliases_share_one_resource_finding() -> None:
+        target = "http" + "://target.test/upload"
+        state = HostTargetLoopState(
+            engagement_id="eng-r191-upload-dedup",
+            host_run_id="run-r191-upload-dedup",
+            target=target,
+            obligations={},
+        )
+        for parameter in ("uploaded", "Upload"):
+            state.obligations["obligation:" + parameter] = {
+                "claim_class": "file_upload",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "POST",
+                "parameter": parameter,
+                "status": "accepted",
+                "evidence_refs": ["ev-" + parameter],
+                "report_fields": {"title": "Upload", "cwe": "CWE-434"},
+            }
+        ledger = build_canonical_domain_ledger(state)
+        rows = [row for row in ledger.findings if row.claim_class == "file_upload"]
+        assert len(rows) == 1
+        assert len(rows[0].merged_verdict_ids) == 2
+
+    scenarios.append(
+        _scenario(
+            "r191_upload_field_aliases_share_one_resource_finding",
+            r191_upload_field_aliases_share_one_resource_finding,
+        )
+    )
+
+    def r191_upload_readback_exposes_parent_namespace_for_discovery() -> None:
+        base = "http" + "://target.test/apps"
+        surfaces = _derived_probe_surfaces_from_evidence(
+            {
+                "tool_id": "http_state_change_workflow",
+                "status": "completed",
+                "evidence_refs": ["ev-namespace"],
+                "typed_evidence_facts": [{
+                    "kind": "upload_readback",
+                    "target": base + "/files/probe.php",
+                    "summary": "uploaded marker was read back",
+                    "evidence_refs": ["ev-namespace"],
+                }],
+            }
+        )
+        namespace = next(
+            row for row in surfaces if row["source_kind"] == "upload_parent_namespace"
+        )
+        assert namespace["endpoint"] == base + "/"
+
+    scenarios.append(
+        _scenario(
+            "r191_upload_readback_exposes_parent_namespace_for_discovery",
+            r191_upload_readback_exposes_parent_namespace_for_discovery,
+        )
+    )
+
+    def r191_stored_xss_form_names_align_to_the_observed_html_contract() -> None:
+        body, renamed = _canonicalize_form_body_field_names(
+            "txtname=ALICE&mtxmessage=PAYLOAD",
+            [{
+                "fields": [
+                    {"name": "txtName", "type": "text"},
+                    {"name": "mtxMessage", "type": "textarea"},
+                    {"name": "btnSign", "type": "submit", "value": "Sign Guestbook"},
+                ]
+            }],
+        )
+        assert "txtName=ALICE" in body
+        assert "mtxMessage=PAYLOAD" in body
+        assert "btnSign=Sign+Guestbook" in body
+        assert set(renamed) == {"txtName", "mtxMessage", "btnSign"}
+
+    scenarios.append(
+        _scenario(
+            "r191_stored_xss_form_names_align_to_the_observed_html_contract",
+            r191_stored_xss_form_names_align_to_the_observed_html_contract,
         )
     )
 

@@ -902,7 +902,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_settlement_cannot_combine_deferral_with_new_target_facts",
         "tests/unit/test_host_target_agent_loop.py::test_deferred_coverage_survives_canonical_report_projection",
         "tests/unit/test_host_target_agent_loop.py::test_finish_after_explicit_deferral_does_not_reopen_settlement",
-        "tests/unit/test_host_target_agent_loop.py::test_r177_frozen_trace_terminalizes_seventeen_exact_deferrals",
+        "tests/unit/test_host_target_agent_loop.py::test_r177_finding_contract_debt_blocks_exact_deferral_finish",
         "tests/unit/test_host_target_worker.py::test_native_control_schemas_expose_explicit_coverage_deferral"
       ],
       "replay_evidence": [
@@ -914,7 +914,7 @@
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "host-agent",
-      "notes": "The exact R177 17-debt snapshot now projects 21 findings and 23 verdicts unchanged, retains all 17 debts, records 17 deferred coverage dispositions, and terminates finished_with_explicit_deferral with zero blocking debt. Fabricated IDs, mismatched targets/classes, unknown or cross-target evidence, coverage_complete policy, and post-freeze target facts fail closed."
+      "notes": "R177's historical 17-debt snapshot now reprojects with one additional non-deferable finding-contract debt after class/CWE consistency was tightened: the stale 21st finding cannot be published and explicit finish is blocked until it is corrected. Generic explicit-deferral tests still prove that eligible, evidence-bound residual debts terminalize without being marked complete; fabricated IDs, mismatched targets/classes, unknown or cross-target evidence, coverage_complete policy, and post-freeze target facts fail closed."
     },
     {
       "id": "r177-append-only-settlement-cache",
@@ -1828,12 +1828,13 @@
         "tests/unit/test_phase_g_tool_depth.py::test_state_change_form_fields_align_to_observed_html_names"
       ],
       "replay_evidence": [
-        "services/api/netsec_control_plane/runner_tool_mixins.py"
+        "services/api/netsec_control_plane/runner_tool_mixins.py",
+        "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "tool-runtime",
-      "notes": "Field name case and observed submit-control presence are normalized from the baseline document; values, assertions and the Judge decision remain model/Judge-owned."
+      "notes": "Field name case and observed submit-control presence are normalized from the baseline document; replay r191_stored_xss_form_names_align_to_the_observed_html_contract enforces the exact names. Values, assertions and the Judge decision remain model/Judge-owned."
     },
     {
       "id": "r191-csp-browser-action-contract",
@@ -1848,12 +1849,73 @@
         "tests/unit/test_host_target_agent_loop.py::test_claim_ready_projection_cannot_ignore_a_post_only_xss_lane"
       ],
       "replay_evidence": [
-        "services/agent-framework/netsec_agent_framework/proof_plan.py"
+        "services/agent-framework/netsec_agent_framework/proof_plan.py",
+        "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "proof-planner",
-      "notes": "The browser action template now explicitly requires an expect action; the platform still does not choose the payload or vulnerability class."
+      "notes": "The browser action template now explicitly requires fill, click and a payload-bound expect action; deterministic replay r186_csp_observation_has_executable_post_contract enforces the stronger contract. The platform still does not choose the payload or vulnerability class."
+    },
+    {
+      "id": "r191-static-document-false-positive",
+      "title": "Static documentation prose cannot become SQL injection evidence",
+      "category": "evidence",
+      "invariant": "A static document is evidence about its own content; database prose in documentation cannot create a data-access mechanism without a request input and control/payload differential.",
+      "root_mechanism": "R191 converted static README prose into sql_error_signal, then a claim revision preserved the sqli class while its report CWE described information disclosure.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_markdown_document_prose_is_not_mechanism_evidence",
+        "tests/unit/test_host_target_agent_loop.py::test_sqli_draft_requires_a_request_input_subject",
+        "tests/unit/test_canonical_domain_ledger.py::test_accepted_claim_with_a_different_cwe_cannot_create_a_finding"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "evidence-reducer",
+      "notes": "Static document suffixes are excluded from mechanism inference, auto-drafts require an SQLi input subject, and the canonical reducer requires claim-class/CWE compatibility before publishing a finding."
+    },
+    {
+      "id": "r191-upload-resource-identity",
+      "title": "Upload field aliases share one proved resource identity",
+      "category": "finding-identity",
+      "invariant": "The same state-changing upload resource cannot become multiple findings merely because the model named different multipart field aliases.",
+      "root_mechanism": "R191 produced two accepted file-upload verdicts for the same POST endpoint and stored resource, inflating the finding count and weakening semantic deduplication.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_upload_fields_on_one_resource_are_one_finding_identity"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "canonical-ledger",
+      "notes": "File-upload identity is resource-level; all accepted verdict aliases are retained on the single finding and summary accounting uses the original accepted aliases."
+    },
+    {
+      "id": "r191-upload-parent-namespace-discovery",
+      "title": "Upload-derived discovery includes the parent namespace",
+      "category": "coverage",
+      "invariant": "A target-confirmed uploaded artifact served below nested directories must make both its immediate directory and the enclosing namespace discoverable without guessing sibling names.",
+      "root_mechanism": "R191 derived the upload storage directory but never probed its enclosing namespace, so sibling directory evidence never entered the frontier.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_upload_readback_derives_the_parent_namespace_surface"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "The target response, not the namespace name, still determines whether sibling directories are exposed; this only preserves evidence-bound discovery."
     }
   ]
 }

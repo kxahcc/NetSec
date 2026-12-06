@@ -525,6 +525,11 @@ _STATIC_SOURCE_PATH_SUFFIXES = (
     ".swp",
     ".tmp",
     ".inc",
+    ".md",
+    ".markdown",
+    ".rst",
+    ".txt",
+    ".adoc",
 )
 _LOCAL_FILESYSTEM_PREFIXES = (
     "/usr/",
@@ -8328,6 +8333,8 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
         refs = _string_values(plan.get("claim_ready_evidence_refs"))
         if not claim_class or not refs:
             continue
+        if claim_class == "sqli" and not parameter:
+            continue
         surface = f"{method} {target}" + (f" parameter {parameter}" if parameter else "")
         if "directory-listing" in fact_kinds:
             claim = (
@@ -15975,6 +15982,27 @@ def _derived_probe_surfaces_from_evidence(
             ),
             "priority": "high",
         }
+        namespace_path = parent_path.rstrip("/").rsplit("/", 1)[0] + "/"
+        if namespace_path not in {"", "/", parent_path}:
+            namespace_endpoint = urlunsplit(
+                (parsed.scheme, parsed.netloc, namespace_path, "", "")
+            )
+            derived.setdefault(
+                namespace_endpoint,
+                {
+                    "endpoint": namespace_endpoint,
+                    "method": "GET",
+                    "source_ref": refs[0] if refs else "",
+                    "tool_id": str(result.get("tool_id") or "").strip(),
+                    "source_kind": "upload_parent_namespace",
+                    "derivation_reason": (
+                        "A target-confirmed uploaded artifact was served below this "
+                        "namespace; probe the namespace so sibling entries referenced "
+                        "by its response can be discovered without guessing names."
+                    ),
+                    "priority": "medium",
+                },
+            )
     if not derived and _upload_request_descriptor(arguments):
         post_change = arguments.get("post_change_readback")
         post_change = post_change if isinstance(post_change, Mapping) else {}

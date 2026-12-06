@@ -1083,6 +1083,54 @@ def test_distinct_parameters_on_one_surface_remain_distinct_truths() -> None:
     assert {row.parameter for row in sqli_findings} == {"id", "sort"}
 
 
+def test_accepted_claim_with_a_different_cwe_cannot_create_a_finding() -> None:
+    state = _state()
+    state.hypotheses = []
+    state.input_points = []
+    state.obligations = {}
+    target = "http://" + "target.test/README.md"
+    state.obligations["obligation:static-doc"] = {
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": target,
+        "status": "accepted",
+        "evidence_refs": ["ev-proof"],
+        "report_fields": {"title": "Static documentation", "cwe": "CWE-200"},
+    }
+    ledger = build_canonical_domain_ledger(state)
+    assert not [row for row in ledger.findings if row.claim_class == "sqli"]
+    reason = next(row.reason for row in ledger.coverage_debt if row.kind == "finding_contract")
+    assert "claim_class_report_cwe_mismatch:sqli:info_disclosure" in reason
+
+
+def test_upload_fields_on_one_resource_are_one_finding_identity() -> None:
+    target = "http://" + "target.test/upload"
+    state = HostTargetLoopState(
+        engagement_id="eng-upload-dedup",
+        host_run_id="run-upload-dedup",
+        target=target,
+        obligations={},
+    )
+    fields = {"title": "Unrestricted upload", "cwe": "CWE-434"}
+    for parameter in ("uploaded", "Upload"):
+        obligation_id = "obligation:upload:" + parameter
+        state.obligations[obligation_id] = {
+            "claim_class": "file_upload",
+            "claim_kind": "finding",
+            "target": target,
+            "method": "POST",
+            "parameter": parameter,
+            "status": "accepted",
+            "evidence_refs": ["ev-" + parameter],
+            "report_fields": fields,
+        }
+    ledger = build_canonical_domain_ledger(state)
+    rows = [row for row in ledger.findings if row.claim_class == "file_upload"]
+    assert len(rows) == 1
+    assert rows[0].parameter == "uploaded"
+    assert len(rows[0].merged_verdict_ids) == 2
+
+
 def test_implicit_and_parameterised_findings_coalesce_to_one_truth() -> None:
     state = _state()
     state.obligations["obligation:hypothesis:sqli-implicit"] = {
@@ -1291,7 +1339,7 @@ def test_r180_config_backup_aliases_collapse_under_the_live_trace() -> None:
         for finding in ledger.findings
         if finding.target == "http://127.0.0.1:9100/config/config.inc.php.bak"
     )
-    assert len(backup.merged_verdict_ids) == 2
+    assert len(backup.merged_verdict_ids) == 3
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
 
 

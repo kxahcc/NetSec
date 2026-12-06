@@ -3707,6 +3707,28 @@ def test_closure_window_keeps_recording_misses_without_an_override_loop() -> Non
     assert state.budget["closure_priority_override_count"] == 1
 
 
+def test_upload_readback_derives_the_parent_namespace_surface() -> None:
+    state = _state(obligations={})
+    base = "http://" + "target.test/apps"
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "completed",
+        "evidence_refs": ["ev-namespace"],
+        "typed_evidence_facts": [{
+            "kind": "upload_readback",
+            "target": base + "/files/probe.php",
+            "summary": "uploaded marker was read back",
+            "evidence_refs": ["ev-namespace"],
+        }],
+    }
+    _merge_observed_surface(state, result)
+    namespace = next(
+        row for row in state.discovered_endpoints if row["endpoint"] == base
+    )
+    assert namespace["source_kind"] == "upload_parent_namespace"
+    assert namespace["source_ref"] == "ev-namespace"
+
+
 def test_upload_readback_derives_the_parent_directory_probe_surface() -> None:
     state = _state(obligations={})
     result = {
@@ -4179,6 +4201,22 @@ def test_static_source_files_do_not_become_sql_or_readback_evidence() -> None:
     assert not any(
         row.get("kind") in {"sql_error_signal", "file_readback"}
         for row in state.evidence_facts
+    )
+
+
+def test_markdown_document_prose_is_not_mechanism_evidence() -> None:
+    state = _state(obligations={})
+    url = "http://" + "target.test/README.md"
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": "HTTP/1.1 200 OK\nContent-Type: text/markdown\n\n" + "Maria" + "DB issues\n",
+        "request_arguments": {"url": url, "method": "GET"},
+        "evidence_refs": ["ev-static-markdown"],
+    }
+    _record_typed_evidence_facts(state, (result,))
+    assert not any(
+        row.get("kind") == "sql_error_signal" for row in state.evidence_facts
     )
 
 
@@ -5297,6 +5335,21 @@ def test_ready_brute_force_draft_binds_to_the_tested_endpoint_without_auto_submi
     assert draft["evidence_refs"] == ["ev-brute-auto"]
     assert state.claim_submissions == []
     assert state.obligations == {}
+
+
+def test_sqli_draft_requires_a_request_input_subject() -> None:
+    row = {
+        "target": "http://" + "target.test/README.md",
+        "method": "GET",
+        "parameter": "",
+        "fact_kinds": ["sql_error_signal"],
+        "proof_plans": [{
+            "claim_ready": True,
+            "claim_class": "sqli",
+            "claim_ready_evidence_refs": ["ev-static-doc"],
+        }],
+    }
+    assert _candidate_claim_drafts(row) == []
 
 
 def test_sqli_candidate_draft_is_conservative_about_database_readback() -> None:
@@ -19817,16 +19870,14 @@ def test_r177_shaped_seventeen_deferrals_terminalize_without_budget_exhaustion()
     assert terminal.budget["completion_explicit_deferral_debt_count"] == 17
 
 
-def test_r177_frozen_trace_terminalizes_seventeen_exact_deferrals() -> None:
-    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
-
+def test_r177_finding_contract_debt_blocks_exact_deferral_finish() -> None:
     fixture = ROOT / "docs" / "r177-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])
     state.deferred_coverage_records = []
     before = settlement_reading(state)
-    assert before["blocking_debt_count"] == 17
+    assert before["blocking_debt_count"] == 18
 
     def evidence_for(target: str) -> list[str]:
         canonical = _canonical_endpoint(target)
@@ -19868,42 +19919,18 @@ def test_r177_frozen_trace_terminalizes_seventeen_exact_deferrals() -> None:
             }
         )
 
-    updated, condition = validate_agent_decision_turn(
-        state,
-        {
-            "decision": "finish",
-            "phase_label": "close",
-            "reason": "Explicitly defer the exact R177 residual debt snapshot.",
-            "deferred_coverage_records": records,
-        },
-    )
-    reading = settlement_reading(updated)
-
-    assert condition == "finish"
-    assert reading["complete"] is False
-    assert reading["safe_to_finish"] is True
-    assert reading["blocking_debt_count"] == 0
-    assert reading["explicit_deferral_debt_count"] == 17
-    runner = HostTargetLoopRunner(
-        model_turn=lambda _state: {},
-        execute_tools=lambda _calls, _state: (),
-        verify_claims=lambda _claims, _state: (),
-        max_turns=1,
-    )
-    terminal = HostTargetLoopState.model_validate(runner._finish_node(updated))
-    ledger = build_canonical_domain_ledger(terminal)
-    assert terminal.terminal_status == "finished"
-    assert terminal.budget["completion_mode"] == "finished_with_explicit_deferral"
-    assert terminal.budget["coverage_disposition"] == "finished_with_explicit_deferral"
-    assert terminal.budget["completion_blocking_debt_count"] == 0
-    assert terminal.budget["completion_explicit_deferral_debt_count"] == 17
-    assert len(ledger.findings) == 21
-    assert len(ledger.verdicts) == 23
-    assert len(ledger.coverage_debt) == 17
-    assert (
-        sum(
-            row.kind == "explicit_deferral" and row.status == "deferred"
-            for row in ledger.coverage_dispositions
+    try:
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "finish",
+                "phase_label": "close",
+                "reason": "Explicitly defer the exact R177 residual debt snapshot.",
+                "deferred_coverage_records": records,
+            },
         )
-        == 17
-    )
+    except ValueError as exc:
+        assert "finding_contract" in str(exc)
+        assert "not_deferable" in str(exc)
+        return
+    raise AssertionError("finding-contract debt must not be explicitly deferred")
