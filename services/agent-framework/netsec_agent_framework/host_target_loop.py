@@ -9087,6 +9087,86 @@ def _settlement_safe_claim_drafts(
             }
         )
 
+    def materialize_standalone_draft(
+        draft: Mapping[str, Any],
+        opportunity_id: str,
+    ) -> str:
+        """Materialize a conservative draft after a broader claim was refuted.
+
+        A refuted overclaim is terminal for that exact proposition, not for the
+        narrower evidence-backed proposition represented by the opportunity.
+        The normal semantic resolver intentionally folds same-surface claims into
+        the existing obligation, so use a distinct revision identity here. The
+        independent Judge remains the authority over the new draft.
+        """
+
+        merged_refs = set(_string_values(draft.get("evidence_refs")))
+        draft_class = canonical_class_name(draft.get("claim_class"))
+        draft_target = _canonical_endpoint(draft.get("target"))
+        draft_method = str(draft.get("method") or "GET").strip().upper()
+        draft_parameter = str(draft.get("parameter") or "").strip().casefold()
+        source_obligation_id = ""
+        for obligation_id, row in state.obligations.items():
+            if not isinstance(row, Mapping):
+                continue
+            if _canonical_endpoint(row.get("target")) != draft_target:
+                continue
+            if canonical_class_name(row.get("claim_class")) != draft_class:
+                continue
+            if str(row.get("method") or "GET").strip().upper() != draft_method:
+                continue
+            if (
+                str(row.get("parameter") or "").strip().casefold()
+                != draft_parameter
+            ):
+                continue
+            refs = _string_values(row.get("evidence_refs"))
+            if refs:
+                merged_refs.update(refs)
+                source_obligation_id = source_obligation_id or str(obligation_id)
+        draft_for_binding = {
+            **dict(draft),
+            "evidence_refs": sorted(merged_refs),
+            "obligation_id": f"opportunity:{opportunity_id}",
+            "source_opportunity_id": opportunity_id,
+        }
+        fingerprint = _claim_ready_promotion_fingerprint(draft_for_binding)
+        if not fingerprint:
+            return ""
+        obligation_id = f"obligation:evidence-draft:{fingerprint[:20]}"
+        existing = state.obligations.get(obligation_id)
+        if isinstance(existing, Mapping):
+            status = str(existing.get("status") or "").strip().lower()
+            return (
+                obligation_id
+                if status not in _JUDGE_ONLY_OBLIGATION_STATUSES
+                or bool(existing.get("retry_open"))
+                else ""
+            )
+        state.obligations[obligation_id] = {
+            "id": obligation_id,
+            "claim_kind": "finding",
+            "claim": str(draft.get("claim") or "").strip(),
+            "claim_class": draft_class,
+            "effect_kind": effect_kind_for_claim(draft),
+            "target": draft_target,
+            "method": draft_method,
+            "parameter": str(draft.get("parameter") or "").strip(),
+            "status": "ready_for_claim",
+            "evidence_refs": sorted(merged_refs),
+            "report_fields": _normalize_report_fields(draft.get("report_fields")),
+            "source_opportunity_id": opportunity_id,
+            "source_obligation_id": source_obligation_id,
+            "safe_draft_fingerprint": fingerprint,
+            "safe_draft_revision": True,
+            "reason": (
+                "Conservative evidence-backed draft retained after a broader "
+                "same-surface claim was refuted; Judge authority still applies."
+            ),
+        }
+        draft_for_binding["evidence_refs"] = sorted(merged_refs)
+        return obligation_id
+
     for obligation_id in dict.fromkeys(str(item) for item in obligation_ids if item):
         add(_claim_repair_safe_draft(state, obligation_id), obligation_id)
     opportunity_rows = {
@@ -9115,6 +9195,25 @@ def _settlement_safe_claim_drafts(
                 draft_for_binding,
                 requested_obligation_id="",
             )
+            resolved = state.obligations.get(obligation_id)
+            if (
+                not obligation_id
+                or (
+                    isinstance(resolved, Mapping)
+                    and str(resolved.get("status") or "").strip().lower()
+                    in _JUDGE_ONLY_OBLIGATION_STATUSES
+                    and not bool(resolved.get("retry_open"))
+                )
+            ):
+                obligation_id = materialize_standalone_draft(
+                    draft_for_binding,
+                    opportunity_id,
+                )
+                materialized = state.obligations.get(obligation_id)
+                if isinstance(materialized, Mapping):
+                    draft_for_binding["evidence_refs"] = _string_values(
+                        materialized.get("evidence_refs")
+                    )
             if obligation_id:
                 materialized_obligations[opportunity_id] = obligation_id
                 add(draft_for_binding, obligation_id)
@@ -14400,7 +14499,7 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         for row in state.hypotheses
         if isinstance(row, Mapping)
         and str(row.get("status") or "").strip().lower()
-        not in _TERMINAL_OBLIGATION_STATUSES
+        in {"testing", "validated", "ready_for_claim", "verifying"}
     }
     debt_rows = []
     for (_endpoint, _mechanism), row in by_surface.items():
@@ -14725,12 +14824,13 @@ def _append_exploration_switch_checkpoint(state: HostTargetLoopState) -> None:
 
 _MANDATORY_PROOF_MECHANISM_ORDER = {
     "state_change": 0,
-    "csrf": 1,
-    "brute_force": 2,
-    "auth": 3,
-    "xss": 4,
-    "sqli": 5,
-    "path_traversal": 6,
+    "file_upload": 1,
+    "csrf": 2,
+    "brute_force": 3,
+    "auth": 4,
+    "xss": 5,
+    "sqli": 6,
+    "path_traversal": 7,
 }
 
 
@@ -15960,6 +16060,28 @@ def _mandatory_proof_deadline_blocks_turn(
         # Unknown mechanisms remain model-owned even in the critical window.
         # A target action is admissible when it consumes a falsifiable
         # hypothesis authored or narrowed by the model in this same turn.
+        return False
+    priority_ceiling = _non_negative_int(
+        state.budget.get("mandatory_proof_priority_ceiling")
+    ) or 4
+    priority_rows = [
+        row
+        for row in (
+            *(
+                state.budget.get("mandatory_proof_required_details") or ()
+            ),
+            *(
+                state.budget.get("closure_priority_required_details") or ()
+            ),
+        )
+        if isinstance(row, Mapping)
+        and _non_negative_int(row.get("priority_rank"))
+        and _non_negative_int(row.get("priority_rank")) <= priority_ceiling
+    ]
+    priority_surfaces = {
+        _canonical_endpoint(row.get("endpoint")) for row in priority_rows
+    } - {""}
+    if current.intersection(priority_surfaces):
         return False
     return bool(current and not current.intersection(required))
 
@@ -17217,7 +17339,10 @@ def _result_contains_observed_content(result: Mapping[str, Any]) -> bool:
             flags=re.IGNORECASE,
         )
     ]
-    return not summary_statuses or summary_statuses[-1] // 100 == 2
+    # A followed redirect can serialize as ``302 ... 200 login page``. The
+    # first status is the requested resource's response; the trailing 200 is
+    # the redirect destination and does not prove the protected page content.
+    return not summary_statuses or summary_statuses[0] // 100 == 2
 
 
 def _result_http_status(result: Mapping[str, Any]) -> int:
@@ -17772,24 +17897,39 @@ def _synchronize_target_graph(state: HostTargetLoopState) -> None:
 def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
     """Derive live coverage readings from typed applicability and verdict state."""
 
+    # Checkpoints created before semantic input identity existed may contain
+    # both ``txtName`` and ``txtname``. Canonicalize the inventory before any
+    # ledger/frontier projection so resume does not inherit duplicate debt.
+    _merge_input_points(state, ())
     guidance = dict(state.coverage_gaps)
     # The inventory has three producers: Stage-1 coverage guidance, Host tool
     # bytes, and optional structured model discovery.  Merge all three before
     # deriving the finish gate so a newly discovered authenticated form cannot
     # disappear between checkpoints.
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    for row in state.input_points:
-        if not isinstance(row, Mapping):
-            continue
+
+    def add_inventory_row(row: Mapping[str, Any], *, prefer_existing: bool) -> None:
         normalized = _normalize_input_point(row)
-        if normalized is not None:
-            inventory[_input_unit_key(normalized)] = normalized
+        if normalized is None:
+            return
+        key = _input_semantic_key(normalized)
+        existing = inventory.get(key)
+        if existing is None:
+            inventory[key] = normalized
+            return
+        if prefer_existing:
+            return
+        if _input_point_evidence_rank(normalized) > _input_point_evidence_rank(
+            existing
+        ):
+            inventory[key] = normalized
+
+    for row in state.input_points:
+        if isinstance(row, Mapping):
+            add_inventory_row(row, prefer_existing=False)
     for raw in guidance.get("unreviewed_units") or ():
-        if not isinstance(raw, Mapping):
-            continue
-        normalized = _normalize_input_point(raw)
-        if normalized is not None:
-            inventory.setdefault(_input_unit_key(normalized), normalized)
+        if isinstance(raw, Mapping):
+            add_inventory_row(raw, prefer_existing=True)
     requirements = guidance.get("coverage_requirements")
     if not isinstance(requirements, list):
         requirements = guidance.get("work_orders") or []
@@ -17797,9 +17937,7 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         if not isinstance(raw, Mapping):
             continue
         unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
-        normalized = _normalize_input_point(unit)
-        if normalized is not None:
-            inventory.setdefault(_input_unit_key(normalized), normalized)
+        add_inventory_row(unit, prefer_existing=True)
 
     state.input_points = _bounded_inventory_rows(
         state,
@@ -17896,9 +18034,93 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
     unvisited_live = unvisited_surface_endpoints(state, limit=None)
     guidance["unvisited_endpoints"] = unvisited_live[:64]
     guidance["unvisited_endpoint_count"] = len(unvisited_live)
+    target_state = dict(state.target_state)
+    evidence_retry_candidates = {
+        (
+            _canonical_endpoint(row.get("endpoint")),
+            str(row.get("method") or "GET").strip().upper(),
+        ): dict(row)
+        for row in target_state.get("post_auth_retry_surfaces") or ()
+        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+    }
+    for fact in state.evidence_facts:
+        if not isinstance(fact, Mapping):
+            continue
+        if str(fact.get("kind") or "") != "http_response":
+            continue
+        if bool(fact.get("session_attached")) or bool(fact.get("cookie_present")):
+            continue
+        fact_target = _canonical_endpoint(fact.get("target"))
+        status_match = re.search(
+            r"\bHTTP(?:/\S+)?\s+(\d{3})\b",
+            str(fact.get("summary") or ""),
+        )
+        status = int(status_match.group(1)) if status_match else 0
+        if not fact_target or status not in {301, 302, 307, 308}:
+            continue
+        method = str(fact.get("method") or "GET").strip().upper() or "GET"
+        evidence_retry_candidates[(fact_target, method)] = {
+            "endpoint": fact_target,
+            "method": method,
+            "observed_status": status,
+            "evidence_refs": _string_values(fact.get("evidence_refs"))[:8],
+            "reason": (
+                "An anonymous redirect response from a saved checkpoint did not "
+                "prove protected content; retry after authentication is available."
+            ),
+        }
+    if evidence_retry_candidates:
+        target_state["post_auth_retry_surfaces"] = list(
+            evidence_retry_candidates.values()
+        )[-32:]
+    pending_retry_candidates = [
+        dict(row)
+        for row in target_state.get("post_auth_retry_surfaces") or ()
+        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+    ]
+    auth_context = target_state.get("auth_context")
+    auth_context = auth_context if isinstance(auth_context, Mapping) else {}
+    has_authenticated_session = bool(
+        _non_negative_int(auth_context.get("authenticated_session_count"))
+        or _non_negative_int(auth_context.get("usable_session_count"))
+        or any(
+            isinstance(row, Mapping)
+            and bool(row.get("authenticated"))
+            and bool(row.get("usable", True))
+            for row in auth_context.get("sessions") or ()
+        )
+    )
+    if pending_retry_candidates and has_authenticated_session:
+        merged_retry_candidates = {
+            (
+                _canonical_endpoint(row.get("endpoint")),
+                str(row.get("method") or "GET").strip().upper(),
+            ): dict(row)
+            for row in (
+                *(target_state.get("authenticated_retry_candidates") or ()),
+                *pending_retry_candidates,
+            )
+            if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+        }
+        target_state["authenticated_retry_candidates"] = list(
+            merged_retry_candidates.values()
+        )[-32:]
+        target_state.pop("post_auth_retry_surfaces", None)
+        state.target_state = target_state
+        state.memory.append(
+            {
+                "kind": "authenticated_retry_candidates_promoted_on_reconcile",
+                "count": len(merged_retry_candidates),
+                "endpoints": [
+                    str(row.get("endpoint") or "")
+                    for row in list(merged_retry_candidates.values())[:16]
+                ],
+                "turn_index": state.turn_index,
+            }
+        )
     authenticated_retry_candidates = [
         dict(row)
-        for row in state.target_state.get("authenticated_retry_candidates") or ()
+        for row in target_state.get("authenticated_retry_candidates") or ()
         if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
     ]
     guidance["authenticated_retry_candidates"] = authenticated_retry_candidates[:32]
@@ -18843,11 +19065,57 @@ def _terminal_claim_covers_opportunity(
     )
     if not references.intersection(terminal_references):
         return False
-    if not _string_values(opportunity.get("candidate_claim_drafts")):
+    feedback_by_obligation = {
+        str(row.get("obligation_id") or "").strip(): row
+        for row in state.judge_feedback
+        if isinstance(row, Mapping)
+        and str(row.get("obligation_id") or "").strip()
+    }
+    if not references.issubset(terminal_references):
+        # Stronger/new evidence on the same surface is a distinct Judge
+        # generation, even when an older verdict is terminal.
+        return False
+    salvageable_supported_core = any(
+        bool(
+            str(
+                raw.get("judge_supported_core")
+                or (
+                    feedback_by_obligation.get(str(raw.get("id") or ""), {}).get(
+                        "supported_core"
+                    )
+                )
+                or ""
+            ).strip()
+        )
+        for raw in matching
+    )
+    if not salvageable_supported_core:
+        # A plain exact refutation is terminal. Reopening the same conservative
+        # evidence would create an unbounded Judge loop.
+        return True
+    candidate_drafts = [
+        row
+        for row in opportunity.get("candidate_claim_drafts") or ()
+        if isinstance(row, Mapping)
+    ]
+    if not candidate_drafts:
         # No conservative draft exists. The terminal Judge decision is the last
         # model-owned attempt, and the evidence remains visible as triage debt.
         return True
-    return references.issubset(terminal_references)
+    if any(
+        str(raw.get("status") or "").strip().lower() == "accepted"
+        for raw in matching
+    ):
+        return True
+    opportunity_id = str(opportunity.get("opportunity_id") or "").strip()
+    return bool(
+        opportunity_id
+        and any(
+            str(raw.get("source_opportunity_id") or "").strip()
+            == opportunity_id
+            for raw in matching
+        )
+    )
 
 
 def claim_ready_ids(

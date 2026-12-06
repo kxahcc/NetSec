@@ -134,6 +134,89 @@ def test_direct_report_writer_task_closes_through_the_visibility_helper() -> Non
     assert '"next_action": "report_writer_completed"' in source
 
 
+def test_report_writer_finalizes_only_non_partial_reports(monkeypatch) -> None:
+    current = SimpleNamespace(
+        report_id="report.complete",
+        lifecycle_status="draft",
+        markdown="# complete",
+        is_partial=False,
+        partial_reason="",
+    )
+    transitions: list[str] = []
+
+    monkeypatch.setattr(
+        app_module,
+        "_report_snapshot_by_id",
+        lambda _report_id, *, active_store: current,
+    )
+
+    def _transition(_report_id, *, status, actor_id, note, active_settings, active_store):
+        nonlocal current
+        transitions.append(status)
+        current = SimpleNamespace(
+            report_id="report.complete",
+            lifecycle_status=status,
+            markdown="# complete",
+            is_partial=False,
+            partial_reason="",
+        )
+        return current
+
+    monkeypatch.setattr(app_module, "_transition_persisted_report", _transition)
+
+    finalized = app_module._finalize_report_writer_draft_if_complete(
+        current,
+        actor_id="system",
+        allow_finalize=True,
+        active_settings=object(),
+        active_store=object(),
+    )
+
+    assert transitions == ["in_review", "final"]
+    assert finalized.lifecycle_status == "final"
+
+    partial = SimpleNamespace(
+        report_id="report.partial",
+        lifecycle_status="draft",
+        markdown="# partial",
+        is_partial=True,
+        partial_reason="Host settlement remains incomplete",
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_report_snapshot_by_id",
+        lambda *_args, **_kwargs: pytest.fail("partial drafts must not be transitioned"),
+    )
+    unchanged = app_module._finalize_report_writer_draft_if_complete(
+        partial,
+        actor_id="system",
+        allow_finalize=True,
+        active_settings=object(),
+        active_store=object(),
+    )
+
+    assert unchanged is partial
+    assert partial.lifecycle_status == "draft"
+
+    terminal_failure = SimpleNamespace(
+        report_id="report.failed-run",
+        lifecycle_status="draft",
+        markdown="# failure narrative",
+        is_partial=False,
+        partial_reason="",
+    )
+    untouched = app_module._finalize_report_writer_draft_if_complete(
+        terminal_failure,
+        actor_id="system",
+        allow_finalize=False,
+        active_settings=object(),
+        active_store=object(),
+    )
+
+    assert untouched is terminal_failure
+    assert terminal_failure.lifecycle_status == "draft"
+
+
 @pytest.mark.allow_model_provider
 def test_the_writer_is_asked_again_before_the_platform_gives_up(tmp_path, monkeypatch) -> None:
     """A failed writer call must be retried -- with the same facts -- not replaced by prose."""

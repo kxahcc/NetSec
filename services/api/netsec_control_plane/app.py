@@ -5783,6 +5783,55 @@ def _transition_persisted_report(
     _write_report_markdown(transitioned, active_settings=active_settings)
     return transitioned
 
+
+def _finalize_report_writer_draft_if_complete(
+    report: EngagementReportResponse | None,
+    *,
+    actor_id: str,
+    allow_finalize: bool,
+    active_settings,
+    active_store,
+) -> EngagementReportResponse | None:
+    """Finalize a complete writer output through the normal lifecycle.
+
+    Partial reports remain drafts so an incomplete Host settlement can never be
+    presented as a final deliverable. A complete, model/deterministically
+    authored report still traverses draft -> in_review -> final through the same
+    transition function used by the operator path.
+    """
+
+    if (
+        report is None
+        or not allow_finalize
+        or bool(getattr(report, "is_partial", False))
+        or not str(getattr(report, "markdown", "") or "").strip()
+    ):
+        return report
+    current = _report_snapshot_by_id(
+        report.report_id,
+        active_store=active_store,
+    )
+    if current.lifecycle_status == "draft":
+        current = _transition_persisted_report(
+            current.report_id,
+            status="in_review",
+            actor_id=actor_id,
+            note="Report Writer completed with a non-partial settlement snapshot.",
+            active_settings=active_settings,
+            active_store=active_store,
+        )
+    if current.lifecycle_status == "in_review":
+        current = _transition_persisted_report(
+            current.report_id,
+            status="final",
+            actor_id=actor_id,
+            note="Automatically finalized from the complete report-writer snapshot.",
+            active_settings=active_settings,
+            active_store=active_store,
+        )
+    return current
+
+
 def _create_persisted_report_draft(
     live_report: EngagementReportResponse,
     *,
@@ -13342,6 +13391,20 @@ def _run_report_writer(
             f"[report-writer] no model-authored audit report for {engagement_id}; nothing persisted",
             flush=True,
         )
+    results_draft = _finalize_report_writer_draft_if_complete(
+        results_draft,
+        actor_id=actor_id,
+        allow_finalize=normal_terminal,
+        active_settings=runtime.active_settings,
+        active_store=runtime.active_store,
+    )
+    audit_draft = _finalize_report_writer_draft_if_complete(
+        audit_draft,
+        actor_id=actor_id,
+        allow_finalize=normal_terminal,
+        active_settings=runtime.active_settings,
+        active_store=runtime.active_store,
+    )
     # Archive the daemon's deterministic en-US template families now that
     # mature LLM drafts exist in the UI-language families.  The template
     # families would otherwise keep an open draft visible next to the
@@ -13445,6 +13508,20 @@ def _run_report_writer(
                     f"[report-writer] no model-authored mission audit report for {mission_id}; nothing persisted",
                     flush=True,
                 )
+            mission_results_draft = _finalize_report_writer_draft_if_complete(
+                mission_results_draft,
+                actor_id=actor_id,
+                allow_finalize=normal_terminal,
+                active_settings=runtime.active_settings,
+                active_store=runtime.active_store,
+            )
+            mission_audit_draft = _finalize_report_writer_draft_if_complete(
+                mission_audit_draft,
+                actor_id=actor_id,
+                allow_finalize=normal_terminal,
+                active_settings=runtime.active_settings,
+                active_store=runtime.active_store,
+            )
             if mission_results_draft is not None:
                 _supersede_legacy_template_revisions(
                     engagement_id=engagement_id,
@@ -13508,6 +13585,21 @@ def _run_report_writer(
         "language": response_language,
         "content_watermark": content_watermark
         or _report_draft_watermark(engagement_id, runtime=runtime),
+        "results_lifecycle_status": (
+            str(getattr(results_draft, "lifecycle_status", "") or "")
+            if results_draft is not None
+            else ""
+        ),
+        "results_is_partial": (
+            bool(getattr(results_draft, "is_partial", False))
+            if results_draft is not None
+            else True
+        ),
+        "results_partial_reason": (
+            str(getattr(results_draft, "partial_reason", "") or "")
+            if results_draft is not None
+            else "report_writer_results_body_missing"
+        ),
     }
     if not has_results_report:
         emit_control_plane_event(runtime.active_store,

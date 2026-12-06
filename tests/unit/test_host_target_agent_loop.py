@@ -8887,6 +8887,35 @@ def test_form_input_aliases_keep_the_evidence_bound_field_case() -> None:
     assert completed["name"] == "txtName"
 
 
+def test_coverage_sync_collapses_case_aliases_before_frontier_projection() -> None:
+    endpoint = "http://target.test/search"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "location": "query",
+                "name": "query",
+                "source_ref": "ev-form",
+                "tool_id": "curl_http_probe",
+            },
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "location": "query",
+                "name": "Query",
+            },
+        ],
+    )
+
+    _synchronize_coverage_guidance(state)
+
+    assert [row["name"] for row in state.input_points] == ["query"]
+    assert state.coverage_gaps["input_point_count"] == 1
+    assert state.coverage_gaps["unreviewed_unit_count"] == 1
+
+
 def test_unreachable_target_forces_settlement_without_a_third_probe() -> None:
     model_turns = {"count": 0}
     executed_calls = {"count": 0}
@@ -11197,6 +11226,48 @@ def test_auth_gated_surface_remains_a_retry_candidate_after_login() -> None:
     assert "authenticated_retry_candidates" not in state.target_state
 
 
+def test_saved_auth_gated_surfaces_promote_when_resuming_with_a_session() -> None:
+    target = "http://target.test/protected"
+    state = _state(
+        obligations={},
+        target_state={
+            "auth_context": {
+                "authenticated_session_count": 1,
+                "usable_session_count": 1,
+                "sessions": [
+                    {
+                        "session_id": "session-resume",
+                        "authenticated": True,
+                        "usable": True,
+                    }
+                ],
+            },
+        },
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "target": target,
+                "method": "GET",
+                "summary": f"HTTP 302 from {target}",
+                "evidence_refs": ["ev-redirect"],
+                "session_attached": False,
+                "cookie_present": False,
+            }
+        ],
+        discovered_endpoints=[{"endpoint": target, "method": "GET"}],
+    )
+
+    _synchronize_coverage_guidance(state)
+
+    assert "post_auth_retry_surfaces" not in state.target_state
+    assert state.target_state["authenticated_retry_candidates"][0]["endpoint"] == target
+    assert state.coverage_gaps["authenticated_retry_candidates"][0]["endpoint"] == target
+    assert any(
+        row.get("kind") == "authenticated_retry_candidates_promoted_on_reconcile"
+        for row in state.memory
+    )
+
+
 def test_typed_state_snapshot_is_recorded_once_for_prefix_reuse() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
@@ -12334,6 +12405,27 @@ def test_redirect_to_login_is_not_a_content_visit() -> None:
     result.pop("payload")
     _merge_observed_surface(state, result)
     assert state.visited_endpoints == ["http://target.test/vulnerabilities/xss_r"]
+
+
+def test_followed_redirect_chain_is_not_a_content_visit() -> None:
+    target = "http://target.test/protected"
+    state = _state(obligations={}, target_state={})
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 302 Found\nLocation: /login.php\n\n"
+            "HTTP/1.1 200 OK\nContent-Type: text/html\n\n"
+            "<html>login form</html>"
+        ),
+        "request_arguments": {"url": target, "method": "GET"},
+        "evidence_refs": ["ev-followed-login-redirect"],
+    }
+
+    _merge_observed_surface(state, result)
+
+    assert state.visited_endpoints == []
+    assert state.target_state["post_auth_retry_surfaces"][0]["endpoint"] == target
 
 
 def test_observed_post_records_method_aware_endpoint_visit() -> None:
@@ -18583,6 +18675,101 @@ def test_refuted_exact_evidence_remains_triage_debt_not_claim_ready() -> None:
     )
 
 
+def test_refuted_overclaim_keeps_conservative_evidence_draft_judgeable() -> None:
+    target = "http://target.test/sqli_blind"
+    state = _state(
+        obligations={
+            "obligation:sqli-broad": {
+                "id": "obligation:sqli-broad",
+                "status": "refuted",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "claim": (
+                    "Boolean injection is present and an unauthenticated sqlmap "
+                    "run independently confirmed it."
+                ),
+                "judge_supported_core": (
+                    "Control and payload requests differ only by the boolean "
+                    "predicate and establish a database truth oracle."
+                ),
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": [
+                    "ev-control",
+                    "ev-true",
+                    "ev-false",
+                    "ev-sqlmap",
+                ],
+            }
+        },
+        evidence_refs=["ev-control", "ev-true", "ev-false", "ev-sqlmap"],
+        evidence_facts=[
+            {
+                "kind": "sql_injection_signal",
+                "target": target,
+                "evidence_refs": ["ev-control", "ev-true", "ev-false"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-sqli-blind",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "fact_kinds": ["sql_injection_signal", "http_response"],
+                "evidence_refs": ["ev-true"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-true"],
+                "suggested_claim_classes": ["sqli"],
+                "proof_plans": [
+                    {
+                        "claim_class": "sqli",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-true"],
+                    }
+                ],
+            }
+        ],
+    )
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row.get("opportunity_id") == "evidence-opportunity-sqli-blind"
+    )
+
+    assert _terminal_claim_covers_opportunity(state, opportunity) is False
+    obligation_ids, opportunity_ids = claim_ready_ids(state)
+    assert obligation_ids == []
+    assert opportunity_ids == ["evidence-opportunity-sqli-blind"]
+
+    drafts = _settlement_safe_claim_drafts(
+        state,
+        obligation_ids,
+        opportunity_ids,
+    )
+
+    assert len(drafts) == 1
+    draft = drafts[0]
+    safe_obligation = state.obligations[draft["obligation_id"]]
+    assert safe_obligation["status"] == "ready_for_claim"
+    assert safe_obligation["source_opportunity_id"] == (
+        "evidence-opportunity-sqli-blind"
+    )
+    assert {"ev-control", "ev-true", "ev-false"}.issubset(
+        safe_obligation["evidence_refs"]
+    )
+    assert "sqlmap" not in draft["claim"].casefold()
+
+    safe_obligation["status"] = "refuted"
+    refreshed = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row.get("opportunity_id") == "evidence-opportunity-sqli-blind"
+    )
+    assert _terminal_claim_covers_opportunity(state, refreshed) is True
+
+
 def test_claim_ready_work_suspends_competing_breadth_guidance() -> None:
     state = _state(
         obligations={
@@ -18898,6 +19085,40 @@ def test_critical_proof_deadline_blocks_unrelated_target_action_only() -> None:
     ]
 
     assert runner._route_from_agent_turn(state) == TOOL_ACTIONS
+
+
+def test_critical_proof_deadline_allows_ranked_upload_proof_surface() -> None:
+    required = "http://target.test/account/password"
+    upload = "http://target.test/files/upload"
+    state = _state(
+        turn_index=90,
+        budget={
+            "max_turns": 96,
+            "mandatory_proof_deadline_phase": "critical",
+            "mandatory_proof_required_surfaces": [required],
+            "mandatory_proof_required_details": [
+                {"endpoint": required, "priority_rank": 5}
+            ],
+            "closure_priority_required_details": [
+                {"endpoint": upload, "priority_rank": 2}
+            ],
+            "mandatory_proof_priority_ceiling": 4,
+        },
+        pending_tool_calls=[
+            {
+                "call_id": "call-upload",
+                "tool_id": "http_state_change_workflow",
+                "arguments": {
+                    "change": {"url": upload, "method": "POST"},
+                    "readback": {"url": upload},
+                    "rollback": {"url": upload},
+                },
+            }
+        ],
+    )
+    state.loop_condition = "execute_tools"
+
+    assert not _mandatory_proof_deadline_blocks_turn(state)
 
 
 def test_critical_proof_deadline_allows_same_turn_unknown_hypothesis() -> None:
