@@ -9590,7 +9590,18 @@ def _reset_host_target_state_for_recovery(
         previous_terminal_status == "budget_exhausted"
         and "target_unreachable" in terminal_reason
     )
-    if transient_target_recovery:
+    finished_partial_recovery = (
+        previous_terminal_status == "finished"
+        and (
+            str(budget.get("completion_mode") or "").strip().lower()
+            == "truthful_partial_finish"
+            or bool(budget.get("terminal_guard_finished_partial"))
+        )
+    )
+    finished_partial_blocking_debt_count = int(
+        budget.get("completion_blocking_debt_count") or 0
+    )
+    if transient_target_recovery or finished_partial_recovery:
         # A target can be unreachable because of a tunnel/environment outage
         # before the proof loop has done meaningful work. Settlement then marks
         # the proof budget as handed off. Keep that one-way boundary for normal
@@ -9609,6 +9620,19 @@ def _reset_host_target_state_for_recovery(
             "settlement_basis_per_run_token_budget",
             "settlement_basis_max_turns",
             "settlement_basis_engagement_uncached_remaining",
+            "max_settlement_turns",
+            "settlement_model_partial_finish",
+            "settlement_auto_finish_reason",
+            "terminal_guard_finished_partial",
+            "terminal_guard_completion_safe",
+            "terminal_guard_partial_budget_exhausted",
+            "completion_mode",
+            "completion_blocking_debt_count",
+            "completion_deferred_debt_count",
+            "completion_explicit_deferral_debt_count",
+            "completion_explicit_deferrals",
+            "coverage_disposition",
+            "effective_turn_limit",
             "settlement_unresolved_obligation_ids",
             "settlement_unresolved_coverage_gap_count",
             "settlement_unresolved_coverage_requirements",
@@ -9624,6 +9648,14 @@ def _reset_host_target_state_for_recovery(
             "authority": "operator_checkpoint_resume",
             "terminal_status": previous_terminal_status,
             "reason": "target_unreachable",
+            "checkpoint_id": str(record.resume_checkpoint_id).strip(),
+            "recovered_at": datetime.now(timezone.utc).isoformat(),
+        }
+    if finished_partial_recovery:
+        budget["finished_partial_recovery"] = {
+            "authority": "operator_checkpoint_resume",
+            "terminal_status": previous_terminal_status,
+            "blocking_debt_count": finished_partial_blocking_debt_count,
             "checkpoint_id": str(record.resume_checkpoint_id).strip(),
             "recovered_at": datetime.now(timezone.utc).isoformat(),
         }
@@ -9688,13 +9720,20 @@ def _reset_host_target_state_for_recovery(
         )
     budget["resume_count"] = int(budget.get("resume_count") or 0) + 1
     budget["last_resumed_at"] = datetime.now(timezone.utc).isoformat()
-    if previous_terminal_status in RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES:
+    if previous_terminal_status in RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES and (
+        previous_terminal_status != "finished" or finished_partial_recovery
+    ):
         budget["terminal_recovery"] = {
             "authority": "operator_checkpoint_resume",
             "from_terminal_status": previous_terminal_status,
             "from_revision": host_target_state_revision(stored),
             "checkpoint_id": str(record.resume_checkpoint_id).strip(),
             "recovered_at": budget["last_resumed_at"],
+            **(
+                {"finished_partial": True}
+                if previous_terminal_status == "finished"
+                else {}
+            ),
         }
     resumed = state.model_copy(
         update={

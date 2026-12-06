@@ -27,6 +27,7 @@ _TERMINAL_RECONCILIATION_STATUSES = frozenset(
 )
 RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES = frozenset(
     {
+        "finished",
         "budget_exhausted",
         "contract_repair_exhausted",
         "failed",
@@ -115,6 +116,19 @@ def _is_explicit_checkpoint_recovery(
     recovery = budget.get("terminal_recovery")
     if not isinstance(recovery, Mapping):
         return False
+    if old_terminal == "finished" and not bool(recovery.get("finished_partial")):
+        # A normal completed run remains immutable. Only a worker-audited
+        # truthful partial finish can be explicitly resumed by the operator.
+        return False
+    if old_terminal == "finished":
+        old_budget = old.get("budget")
+        old_budget = old_budget if isinstance(old_budget, Mapping) else {}
+        if not (
+            str(old_budget.get("completion_mode") or "").strip().lower()
+            == "truthful_partial_finish"
+            or bool(old_budget.get("terminal_guard_finished_partial"))
+        ):
+            return False
     try:
         recovered_revision = int(recovery.get("from_revision"))
     except (TypeError, ValueError):
@@ -124,6 +138,7 @@ def _is_explicit_checkpoint_recovery(
         == _HOST_TARGET_RECOVERY_AUTHORITY
         and str(recovery.get("from_terminal_status") or "").strip().lower()
         == old_terminal
+        and isinstance(recovery.get("finished_partial"), bool | type(None))
         and recovered_revision == old_revision
         and bool(str(recovery.get("checkpoint_id") or "").strip())
     )

@@ -427,6 +427,93 @@ def test_host_resume_clears_only_terminal_target_state_latches() -> None:
     }
 
 
+def test_host_resume_reopens_only_a_truthful_partial_finished_state() -> None:
+    terminal = HostTargetLoopState(
+        engagement_id="eng-r193-partial",
+        host_run_id="host-run-r193-partial",
+        target="http://target.test/",
+        turn_index=115,
+        terminal_status="finished",
+        evidence_refs=["ev-keep"],
+        budget={
+            "tool_calls_used": 193,
+            "max_turns": 96,
+            "max_tool_calls": 256,
+            "effective_turn_limit": 128,
+            "completion_mode": "truthful_partial_finish",
+            "completion_blocking_debt_count": 20,
+            "terminal_guard_finished_partial": True,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 112,
+            "proof_budget_handoff_reason": "proof_turn_budget_exhausted",
+            "max_settlement_turns": 16,
+        },
+    )
+    saved: dict = {}
+    store = SimpleNamespace(
+        get_host_target_state=lambda _engagement, _run: terminal.model_dump(
+            mode="json"
+        ),
+        save_host_target_state=lambda _engagement, _run, state: saved.update(state),
+    )
+
+    resumed = _reset_host_target_state_for_recovery(
+        engagement_id="eng-r193-partial",
+        record=SimpleNamespace(
+            run_id="host-run-r193-partial",
+            resume_checkpoint_id="checkpoint-r193",
+        ),
+        active_store=store,
+    )
+
+    assert resumed is not None
+    assert saved["terminal_status"] == ""
+    assert saved["evidence_refs"] == ["ev-keep"]
+    assert saved["budget"]["tool_calls_used"] == 193
+    assert saved["budget"]["terminal_recovery"]["from_terminal_status"] == "finished"
+    assert saved["budget"]["terminal_recovery"]["finished_partial"] is True
+    assert saved["budget"]["finished_partial_recovery"]["blocking_debt_count"] == 20
+    assert "settlement_mode" not in saved["budget"]
+    assert "proof_budget_handoff_done" not in saved["budget"]
+    assert "completion_mode" not in saved["budget"]
+    assert saved["budget"]["max_turns"] >= 147
+    assert saved["budget"]["max_tool_calls"] >= 449
+
+    completed = terminal.model_copy(
+        update={
+            "budget": {
+                "tool_calls_used": 193,
+                "max_turns": 96,
+                "max_tool_calls": 256,
+                "completion_mode": "coverage_complete",
+            }
+        }
+    )
+    completed_saved: dict = {}
+    completed_store = SimpleNamespace(
+        get_host_target_state=lambda _engagement, _run: completed.model_dump(
+            mode="json"
+        ),
+        save_host_target_state=lambda _engagement, _run, state: completed_saved.update(
+            state
+        ),
+    )
+
+    completed_resumed = _reset_host_target_state_for_recovery(
+        engagement_id="eng-r193-partial",
+        record=SimpleNamespace(
+            run_id="host-run-r193-partial",
+            resume_checkpoint_id="checkpoint-r193",
+        ),
+        active_store=completed_store,
+    )
+
+    assert completed_resumed is not None
+    assert "terminal_recovery" not in completed_saved["budget"]
+    assert "finished_partial_recovery" not in completed_saved["budget"]
+
+
 def test_host_resume_after_proof_handoff_does_not_reopen_proof_budget() -> None:
     terminal = HostTargetLoopState(
         engagement_id="eng-r29-proof",
