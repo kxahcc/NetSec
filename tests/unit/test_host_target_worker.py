@@ -1397,6 +1397,24 @@ def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
     assert host_target_worker._target_session_tool_limit(512, 8) == 512
 
 
+def test_envelope_budget_cannot_shrink_an_explicit_resume_tool_allowance() -> None:
+    merged = host_target_worker._merge_host_target_envelope_budget(
+        {
+            "max_tool_calls": 608,
+            "context_budget_tokens": 900_000,
+        },
+        {
+            "max_tool_calls": 256,
+            "context_budget_tokens": 450_000,
+            "runtime_only": "ignored",
+        },
+    )
+
+    assert merged["max_tool_calls"] == 608
+    assert merged["context_budget_tokens"] == 450_000
+    assert "runtime_only" not in merged
+
+
 def test_host_usage_cost_is_recorded_as_a_live_session_reading() -> None:
     usage = host_target_worker._usage_with_estimated_cost(
         {

@@ -679,6 +679,33 @@ def _host_target_turn_budget(value: Any, *, fallback: Any) -> int:
     return max(_HOST_TARGET_PROOF_TURN_FLOOR, declared)
 
 
+def _merge_host_target_envelope_budget(
+    state_budget: Mapping[str, Any],
+    envelope_budget: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge one claim envelope without shrinking an explicit resume allowance."""
+
+    merged = dict(state_budget)
+    for key, value in (envelope_budget or {}).items():
+        key = str(key)
+        if key not in {
+            "max_tool_calls",
+            "context_budget_tokens",
+            "output_budget_tokens",
+            "per_run_token_budget",
+            "engagement_uncached_remaining",
+        }:
+            continue
+        if key == "max_tool_calls":
+            merged[key] = max(
+                _non_negative_int(merged.get(key)),
+                _non_negative_int(value),
+            )
+        else:
+            merged[key] = value
+    return merged
+
+
 def _apply_host_target_turn_budget(
     state: HostTargetLoopState,
     *,
@@ -970,21 +997,10 @@ def run_host_target_session(
     )
     previous_budget = dict(state.budget)
     if envelope_budget:
-        state.budget = {
-            **state.budget,
-            **{
-                str(key): value
-                for key, value in envelope_budget.items()
-                if str(key)
-                in {
-                    "max_tool_calls",
-                    "context_budget_tokens",
-                    "output_budget_tokens",
-                    "per_run_token_budget",
-                    "engagement_uncached_remaining",
-                }
-            },
-        }
+        state.budget = _merge_host_target_envelope_budget(
+            state.budget,
+            envelope_budget,
+        )
     _apply_host_target_turn_budget(state, fallback=max_turns)
     # Context-window capacity is a model/provider property. A stale 32K value
     # persisted by an older checkpoint must not keep overriding a now-valid 1M
