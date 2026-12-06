@@ -3164,6 +3164,9 @@ Host 生命周期事实在不同读模型中的发布时间不一致。
 - R193 的 Web 历史项目清理后只保留 `eng_r193_final_clean_20261206`；Kali config snapshots 从
   3,042 个收敛到最新 200 个，占用从 63MB 降到 4.5MB，R193 engagement、LangGraph checkpoint
   和 evidence 未删除。
+- runtime-config 审计测试原先要求列表长度增长；在 200 条窗口已满时，新快照正确淘汰一条旧
+  快照，该断言会误报失败。门已改为要求出现新的 head snapshot id 且窗口不超过 200 条，保持
+  审计能力与有界读取两个不变量。
 R193 的这项修复只恢复生命周期读模型的一致性，不改变本轮能力验收状态：
 
 当前分支不能 stage-lock，也不能把这次 lifecycle 成功误写成能力验收成功。

@@ -2329,6 +2329,24 @@
       "status": "closed_by_replay",
       "owner": "platform-runtime",
       "notes": "The regression primes all task-facing caches, cancels a prepared Host run, and requires Mission, conversation and engagement projections to expose cancelled immediately. The Kali config-snapshot directory was reduced from 3,042 files to the newest 200 without touching the R193 engagement, checkpoint or evidence."
+    },
+    {
+      "id": "r193-config-audit-bounded-write-assertion",
+      "title": "A config mutation is proven by a new head snapshot, not by unbounded list growth",
+      "category": "runtime-operations",
+      "invariant": "After a runtime-config mutation, the bounded newest-first audit window must contain a snapshot identity that was absent before the mutation, and that new identity must be the current head. It must never require the total row count to grow after reaching the configured 200-row ceiling.",
+      "root_mechanism": "The runtime-config audit test asserted len(after) > len(before). That assertion was only accidentally true while history was below the 200-row bound; once the bounded API served a full window, a correctly written new snapshot evicted one old row and the test failed despite the mutation being audited.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "fa0535cf1",
+      "fail_first_tests": [
+        "tests/unit/test_phase_i_governance.py::test_g71_config_snapshot_written_on_runtime_config_update",
+        "tests/unit/test_config_audit.py::test_config_snapshot_list_reads_only_the_newest_bounded_window"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "stability",
+      "status": "closed_by_replay",
+      "owner": "platform-runtime",
+      "notes": "Affected baseline: 200-row config-audit bound. The guard now checks a new snapshot id at the head and len<=200. Live acceptance criterion is unchanged: runtime configuration mutations must be auditable while the governance page remains bounded."
     }
   ]
 }
