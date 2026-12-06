@@ -13999,7 +13999,11 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
-def _reconcile_interrupted_report_writer_tasks(*, runtime: Any) -> None:
+def _reconcile_interrupted_report_writer_tasks(
+    *,
+    runtime: Any,
+    created_before: datetime | None = None,
+) -> None:
     """Close direct writer tasks whose in-process thread died on restart."""
 
     for engagement in runtime.active_store.list_engagements():
@@ -14022,6 +14026,18 @@ def _reconcile_interrupted_report_writer_tasks(*, runtime: Any) -> None:
             continue
         for task in snapshot.tasks:
             metadata = task.metadata if isinstance(task.metadata, dict) else {}
+            if created_before is not None:
+                try:
+                    task_created_at = datetime.fromisoformat(
+                        str(getattr(task, "created_at", "") or "").replace("Z", "+00:00")
+                    )
+                except (TypeError, ValueError):
+                    task_created_at = None
+                if task_created_at is not None and task_created_at >= created_before:
+                    # The startup reconcile thread can take minutes on large
+                    # runtimes. A writer launched after startup belongs to this
+                    # process and must not be mistaken for a restart orphan.
+                    continue
             if (
                 str(task.worker_kind or "") != "report_writer"
                 or str(task.status or "") != "running"
@@ -19527,10 +19543,12 @@ def create_app(
             # accepting requests.  Without this scheduling window the first live
             # request can win the single-flight build and still pay the cold cost.
             time.sleep(0.1)
+        report_writer_reconcile_cutoff = datetime.now(timezone.utc)
         threading.Thread(
             target=partial(
                 _reconcile_interrupted_report_writer_tasks,
                 runtime=runtime,
+                created_before=report_writer_reconcile_cutoff,
             ),
             name="report-writer-startup-reconcile",
             daemon=True,

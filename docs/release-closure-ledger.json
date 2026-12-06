@@ -1936,6 +1936,25 @@
       "status": "closed_by_replay",
       "owner": "host-lifecycle",
       "notes": "The opportunity remains canonical evidence_triage debt with its evidence refs. A live alternate hypothesis keeps the opportunity claim-ready; acceptance still requires a Judge verdict."
+    },
+    {
+      "id": "r192-report-writer-startup-race",
+      "title": "Startup reconciliation must not kill report writers launched by the current process",
+      "category": "report-lifecycle",
+      "invariant": "An orphan-writer reconciliation running in the background may only reconcile tasks that predate the process-start cutoff; a direct writer launched after startup remains running until it completes or fails in-thread.",
+      "root_mechanism": "R192's Host report task was launched during a slow startup reconciliation and was immediately marked report_writer_process_interrupted even though the report worker remained healthy.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_report_writer_constraints.py::test_startup_reconciliation_does_not_kill_a_writer_launched_after_startup"
+      ],
+      "replay_evidence": [
+        "services/api/netsec_control_plane/app.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "report-runtime",
+      "notes": "The cutoff is captured in-process before reconciliation starts. Genuine orphaned direct writers from a previous process still transition to retryable deferred state."
     }
   ]
 }

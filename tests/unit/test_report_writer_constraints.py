@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import sys
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -749,6 +750,44 @@ def test_startup_reconciliation_marks_dead_direct_writer_task_deferred(
     assert emitted[0]["payload"]["task_id"] == task.task_id
     assert emitted[0]["payload"]["update"]["status"] == "deferred"
     assert emitted[0]["payload"]["update"]["metadata"]["retryable"] is True
+
+
+def test_startup_reconciliation_does_not_kill_a_writer_launched_after_startup() -> None:
+    cutoff = datetime.now(timezone.utc)
+    task = SimpleNamespace(
+        task_id="task.report.writer.live",
+        worker_kind="report_writer",
+        status="running",
+        created_at=(cutoff + timedelta(seconds=1)).isoformat(),
+        metadata={"report_writer_direct_launch": True},
+    )
+    engagement = SimpleNamespace(engagement_id="eng-live-report")
+    emitted: list[dict] = []
+    runtime = SimpleNamespace(
+        active_store=SimpleNamespace(list_engagements=lambda: (engagement,)),
+        active_model_config_store=object(),
+        report_writer_single_flight_guard=__import__("threading").RLock(),
+    )
+    import netsec_control_plane.app as app_module
+
+    original_runtime = app_module.current_engagement_agent_runtime
+    original_emit = app_module.emit_control_plane_event
+    app_module.current_engagement_agent_runtime = (
+        lambda *_args, **_kwargs: SimpleNamespace(tasks=(task,))
+    )
+    app_module.emit_control_plane_event = (
+        lambda _store, _engagement_id, **kwargs: emitted.append(kwargs)
+    )
+    try:
+        app_module._reconcile_interrupted_report_writer_tasks(
+            runtime=runtime,
+            created_before=cutoff,
+        )
+    finally:
+        app_module.current_engagement_agent_runtime = original_runtime
+        app_module.emit_control_plane_event = original_emit
+
+    assert emitted == []
 
 
 def test_writer_streams_long_reports_and_records_usage() -> None:
