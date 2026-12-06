@@ -522,7 +522,16 @@ def test_g71_config_snapshot_written_on_runtime_config_update(tmp_path) -> None:
     )
     assert response.status_code == 200
     after = client.get("/config/audit").json()["snapshots"]
-    assert len(after) > len(before)
+    # /config/audit is a newest-first bounded window (200 rows). Once the
+    # history is full, writing one snapshot evicts one old row, so total length
+    # is not evidence that the mutation was audited. Require a new snapshot
+    # identity at the head while preserving the bounded read contract.
+    before_ids = {snapshot["snapshot_id"] for snapshot in before}
+    after_ids = {snapshot["snapshot_id"] for snapshot in after}
+    new_snapshot_ids = after_ids - before_ids
+    assert new_snapshot_ids
+    assert after[0]["snapshot_id"] in new_snapshot_ids
+    assert len(after) <= 200
 
 
 def test_g31_stale_skill_reference_warning() -> None:
