@@ -1864,7 +1864,7 @@
       "invariant": "A static document is evidence about its own content; database prose in documentation cannot create a data-access mechanism without a request input and control/payload differential.",
       "root_mechanism": "R191 converted static README prose into sql_error_signal, then a claim revision preserved the sqli class while its report CWE described information disclosure.",
       "evidence_runs": ["r191"],
-      "fix_commit": "pending",
+      "fix_commit": "f4b3f7a0e749983fd5a1babb840f56fd4e61095d",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_markdown_document_prose_is_not_mechanism_evidence",
         "tests/unit/test_host_target_agent_loop.py::test_sqli_draft_requires_a_request_input_subject",
@@ -1885,7 +1885,7 @@
       "invariant": "The same state-changing upload resource cannot become multiple findings merely because the model named different multipart field aliases.",
       "root_mechanism": "R191 produced two accepted file-upload verdicts for the same POST endpoint and stored resource, inflating the finding count and weakening semantic deduplication.",
       "evidence_runs": ["r191"],
-      "fix_commit": "pending",
+      "fix_commit": "f4b3f7a0e749983fd5a1babb840f56fd4e61095d",
       "fail_first_tests": [
         "tests/unit/test_canonical_domain_ledger.py::test_upload_fields_on_one_resource_are_one_finding_identity"
       ],
@@ -1904,7 +1904,7 @@
       "invariant": "A target-confirmed uploaded artifact served below nested directories must make both its immediate directory and the enclosing namespace discoverable without guessing sibling names.",
       "root_mechanism": "R191 derived the upload storage directory but never probed its enclosing namespace, so sibling directory evidence never entered the frontier.",
       "evidence_runs": ["r191"],
-      "fix_commit": "pending",
+      "fix_commit": "f4b3f7a0e749983fd5a1babb840f56fd4e61095d",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_upload_readback_derives_the_parent_namespace_surface"
       ],
