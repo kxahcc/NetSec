@@ -2259,6 +2259,24 @@
       "status": "closed_by_replay",
       "owner": "evidence-reducer",
       "notes": "The new draft policy remains Judge-gated and cannot repeat under the same policy version. Recovery preserves all terminal verdicts and evidence; it only reopens the partial proof boundary under explicit operator checkpoint resume."
+    },
+    {
+      "id": "r193-resume-tool-budget-envelope-merge",
+      "title": "A node-scoped worker envelope cannot shrink the explicit Host resume tool allowance",
+      "category": "host-lifecycle",
+      "invariant": "When an explicit checkpoint recovery raises the persistent Host target session tool allowance, the claim envelope may raise it further but may not overwrite it with a smaller node-scoped cap.",
+      "root_mechanism": "R193 recovery persisted max_tool_calls=608, then run_host_target_session merged the 256-call worker envelope over it. The resumed proof loop therefore stopped at the old 256-tool checkpoint despite a nominal 64-turn continuation.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "a7bb435f2",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_worker.py::test_envelope_budget_cannot_shrink_an_explicit_resume_tool_allowance",
+        "tests/unit/test_host_target_worker.py::test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-runtime",
+      "notes": "Context and token envelope values retain their normal override semantics; only max_tool_calls is merged monotonically for the persistent Host target session."
     }
   ]
 }
