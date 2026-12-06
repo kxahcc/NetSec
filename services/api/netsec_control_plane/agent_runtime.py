@@ -2478,6 +2478,12 @@ def _derive_supervisor_root_status(host_runs: tuple[Any, ...]) -> str:
     if not host_runs:
         return "running"
     status = _latest_host_run_status(host_runs)
+    if status in {"prepared", "queued"}:
+        # Preparation materializes the visible mission/task board but is not an
+        # execution request. Projecting the derived supervisor as running made
+        # the task center say "executing" while the project correctly remained
+        # not started.
+        return "planned"
     terminal_statuses = {"succeeded", "completed", "budget_exhausted", "failed", "cancelled"}
     if status not in terminal_statuses:
         return "running"
