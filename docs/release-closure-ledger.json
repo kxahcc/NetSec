@@ -1963,7 +1963,7 @@
       "invariant": "Merging the same discovered endpoint must preserve non-empty source, priority and derivation metadata already established by an evidence-bound derived surface.",
       "root_mechanism": "R192 derived the upload namespace as a high-value sibling-discovery surface, then a later blank observation erased its source_kind and priority, starving the users-directory lane.",
       "evidence_runs": ["r192"],
-      "fix_commit": "22e386e1b1e6379eee79b8b6e0ac1b149b18adf4",
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_blank_endpoint_observation_does_not_erase_derivation_priority"
       ],
@@ -1980,7 +1980,7 @@
       "invariant": "A credential-bearing request whose response explicitly establishes an authenticated area must create credential-accepted and validity-oracle evidence, while bounded repetition remains required before a brute-force claim.",
       "root_mechanism": "R192 obtained a valid credential response through the observed login query but recorded only http_response, so the brute-force lane never became an actionable proof obligation.",
       "evidence_runs": ["r192"],
-      "fix_commit": "22e386e1b1e6379eee79b8b6e0ac1b149b18adf4",
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_credential_success_page_creates_brute_force_control_evidence"
       ],
@@ -1997,7 +1997,7 @@
       "invariant": "A query-borne client sink must carry an explicit payload-bound expect action; observed encoded reserved syntax triggers immediate reflection, and two distinct no-effect browser attempts without that signal force a strategy or surface switch.",
       "root_mechanism": "R192 repeatedly navigated the same DOM parameter with changed markers while browser normalization left syntax encoded and every expect assertion remained false.",
       "evidence_runs": ["r192"],
-      "fix_commit": "22e386e1b1e6379eee79b8b6e0ac1b149b18adf4",
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_get_dom_xss_plan_requires_payload_bound_browser_assertion",
         "tests/unit/test_host_target_agent_loop.py::test_repeated_browser_payload_misses_switch_away_from_the_same_sink",
@@ -2016,7 +2016,7 @@
       "invariant": "Frontier identity is endpoint plus canonical mechanism for proof work; auth, brute force, XSS and state-change rows on one endpoint must not overwrite one another.",
       "root_mechanism": "The breadth frontier grouped only by endpoint, so the last observed mechanism replaced earlier proof lanes. R192 exposed this as auth/brute competition and stale state-change work crowding higher-value mechanisms.",
       "evidence_runs": ["r192"],
-      "fix_commit": "22e386e1b1e6379eee79b8b6e0ac1b149b18adf4",
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_exploration_frontier_marks_unproven_client_and_credential_lanes"
       ],
@@ -2033,7 +2033,7 @@
       "invariant": "Mandatory CSRF, state-change, brute-force, browser-execution and derived-namespace surfaces must carry their observed transport, fields, policy constraints and bounded action contract before the model selects tools.",
       "root_mechanism": "R192 surfaced mechanism debt but required the model to reconstruct tool schemas and proof semantics from generic prose, causing incorrect GET/post, credential repetition and browser payload shapes.",
       "evidence_runs": ["r192"],
-      "fix_commit": "22e386e1b1e6379eee79b8b6e0ac1b149b18adf4",
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_mandatory_proof_contracts_carry_mechanism_specific_actions",
         "tests/unit/test_host_target_agent_loop.py::test_csp_policy_observation_is_routed_to_the_observed_post_proof_lane"
@@ -2051,7 +2051,7 @@
       "invariant": "An upload workflow derives the exact served child URL from its filename and readback path; a later canonical 404 at that child can close cleanup debt even when the original workflow failed before reporting a verified change.",
       "root_mechanism": "R192 recorded only /hackable/uploads and /vulnerabilities/upload for a failed upload transaction. Later 404 readbacks of rupq9probe.php could not match, leaving a nonexistent artifact as the first mandatory state-change debt and crowding CSRF/brute proof.",
       "evidence_runs": ["r192"],
-      "fix_commit": "22e386e1b1e6379eee79b8b6e0ac1b149b18adf4",
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_later_exact_artifact_absence_closes_failed_upload_cleanup_debt",
         "tests/unit/test_host_target_agent_loop.py::test_resume_reconciliation_derives_legacy_upload_artifact_endpoint"
@@ -2069,7 +2069,7 @@
       "invariant": "Every workboard is persisted before its assistant/tool continuation so the prior request remains a byte prefix; durable transcript watermark remains 316.8K tokens while provider projection stays bounded by stable summaries and a short raw tail.",
       "root_mechanism": "R192 persisted only the first workboard, then omitted every later mutable tail from history. The next provider request diverged before its latest assistant/tool outputs, losing cache credit, while raw history grew to 573K characters before projection.",
       "evidence_runs": ["r192"],
-      "fix_commit": "22e386e1b1e6379eee79b8b6e0ac1b149b18adf4",
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_host_turns_keep_durable_history_and_context_tails_append_only",
         "tests/unit/test_host_target_agent_loop.py::test_r192_frozen_state_projects_a_smaller_cache_safe_prompt"
@@ -2087,7 +2087,7 @@
       "invariant": "CSRF, brute force, CSP/DOM browser execution, blind/error SQL data access and evidence-bound user namespaces remain independently visible mandatory lanes until target evidence or a Judge verdict resolves them.",
       "root_mechanism": "The frontier limited and ranked only a subset of mechanisms. SQL injection was not marked high-value, derived namespaces could sort behind generic work, and endpoint-only grouping hid companion credential lanes.",
       "evidence_runs": ["r192"],
-      "fix_commit": "22e386e1b1e6379eee79b8b6e0ac1b149b18adf4",
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_mandatory_frontier_keeps_every_high_watermark_gap_lane",
         "tests/unit/test_host_target_agent_loop.py::test_exploration_frontier_marks_unproven_client_and_credential_lanes"
