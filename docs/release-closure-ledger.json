@@ -2294,6 +2294,24 @@
       "status": "closed_by_replay",
       "owner": "evidence-runtime",
       "notes": "The retry is Judge-gated and bounded to generation two. The raw opportunity remains visible only while the generation-one record_missing terminal awaits its one repair, then canonical projection resumes. Normal evidence-contract failures never receive this infrastructure retry."
+    },
+    {
+      "id": "r193-config-audit-history-bound",
+      "title": "Config audit reads are bounded and operator history cannot exhaust the runtime",
+      "category": "runtime-operations",
+      "invariant": "The config audit API returns a bounded newest-first snapshot window and never deserializes unbounded historical metadata during one request.",
+      "root_mechanism": "Runtime config snapshots accumulated to 79,550 files. The unfiltered /config/audit projection read every JSON file, causing the full regression suite to exceed its 2400-second timeout and making the governance page operationally unusable.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "c5ffe4ffb",
+      "fail_first_tests": [
+        "tests/unit/test_config_audit.py::test_config_snapshot_list_reads_only_the_newest_bounded_window",
+        "tests/unit/test_phase_i_governance.py::test_phase_i_api_smoke"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "stability",
+      "status": "closed_by_replay",
+      "owner": "platform-runtime",
+      "notes": "The local and Kali audit stores retain the newest 200 files. Older snapshots remain represented by git/release history and no longer participate in every request."
     }
   ]
 }
