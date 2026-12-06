@@ -18841,6 +18841,96 @@ def test_refuted_overclaim_keeps_conservative_evidence_draft_judgeable() -> None
     assert _terminal_claim_covers_opportunity(state, refreshed) is True
 
 
+def test_record_missing_safe_draft_gets_one_readable_retry() -> None:
+    target = "http://target.test/sqli_blind"
+    state = _state(
+        obligations={
+            "obligation:sqli-broad": {
+                "id": "obligation:sqli-broad",
+                "status": "refuted",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "claim": "Boolean oracle overclaimed an extraction step.",
+                "judge_supported_core": "The control and payload form a boolean oracle.",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": ["ev-control", "ev-true", "ev-false"],
+            }
+        },
+        evidence_refs=["ev-control", "ev-true", "ev-false"],
+        evidence_facts=[
+            {
+                "kind": "sql_injection_signal",
+                "target": target,
+                "evidence_refs": ["ev-control", "ev-true", "ev-false"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-record-missing",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "fact_kinds": ["sql_injection_signal", "http_response"],
+                "evidence_refs": ["ev-true"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-true"],
+                "suggested_claim_classes": ["sqli"],
+                "proof_plans": [
+                    {
+                        "claim_class": "sqli",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-true"],
+                    }
+                ],
+            }
+        ],
+    )
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row.get("opportunity_id") == "evidence-opportunity-record-missing"
+    )
+
+    first = _settlement_safe_claim_drafts(
+        state,
+        [],
+        ["evidence-opportunity-record-missing"],
+    )[0]
+    first_id = first["obligation_id"]
+    state.obligations[first_id]["status"] = "not_attempted"
+    state.judge_feedback.append(
+        {
+            "obligation_id": first_id,
+            "status": "needs_evidence",
+            "missing": ["record_missing"],
+            "supported_core": "The control and payload form a boolean oracle.",
+        }
+    )
+
+    assert _terminal_claim_covers_opportunity(state, opportunity) is False
+    retry = _settlement_safe_claim_drafts(
+        state,
+        [],
+        ["evidence-opportunity-record-missing"],
+    )[0]
+    retry_id = retry["obligation_id"]
+    assert retry_id != first_id
+    assert state.obligations[retry_id]["safe_draft_generation"] == 2
+
+    state.obligations[retry_id]["status"] = "not_attempted"
+    state.judge_feedback.append(
+        {
+            "obligation_id": retry_id,
+            "status": "needs_evidence",
+            "missing": ["record_missing"],
+            "supported_core": "The control and payload form a boolean oracle.",
+        }
+    )
+    assert _terminal_claim_covers_opportunity(state, opportunity) is True
+
+
 def test_claim_ready_work_suspends_competing_breadth_guidance() -> None:
     state = _state(
         obligations={

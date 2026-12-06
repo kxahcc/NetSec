@@ -8373,7 +8373,20 @@ def open_evidence_opportunities(
     from .domain_ledger import canonical_evidence_opportunities
 
     rows = []
-    for raw in canonical_evidence_opportunities(state):
+    canonical_rows = [dict(row) for row in canonical_evidence_opportunities(state)]
+    canonical_ids = {
+        str(row.get("opportunity_id") or "") for row in canonical_rows
+    }
+    for raw in state.evidence_opportunities:
+        if not isinstance(raw, Mapping):
+            continue
+        opportunity_id = str(raw.get("opportunity_id") or "")
+        if not opportunity_id or opportunity_id in canonical_ids:
+            continue
+        pending = dict(raw)
+        if not _terminal_claim_covers_opportunity(state, pending):
+            canonical_rows.append(pending)
+    for raw in canonical_rows:
         row = dict(raw)
         fact_kinds = set(_string_values(row.get("fact_kinds")))
         references = set(_string_values(row.get("evidence_refs")))
@@ -8986,6 +8999,24 @@ def _claim_safe_draft_matches_claim(
     return True
 
 
+def _judge_record_missing_obligation_ids(
+    state: HostTargetLoopState,
+) -> set[str]:
+    """Obligations downgraded because their stored evidence could not be read."""
+
+    return {
+        str(verdict.get("obligation_id") or "").strip()
+        for verdict in state.judge_feedback
+        if isinstance(verdict, Mapping)
+        and str(verdict.get("status") or verdict.get("verdict") or "").strip().lower()
+        == "needs_evidence"
+        and any(
+            "record_missing" in str(item)
+            for item in _string_values(verdict.get("missing"))
+        )
+    }
+
+
 def _apply_repeated_claim_safe_draft(
     state: HostTargetLoopState,
     claim: dict[str, Any],
@@ -9108,6 +9139,7 @@ def _settlement_safe_claim_drafts(
         draft_parameter = str(draft.get("parameter") or "").strip().casefold()
         source_obligation_id = ""
         contradicted_refs: set[str] = set()
+        record_missing_obligation_ids = _judge_record_missing_obligation_ids(state)
         for verdict in state.judge_feedback:
             if not isinstance(verdict, Mapping):
                 continue
@@ -9171,7 +9203,21 @@ def _settlement_safe_claim_drafts(
             ).encode("utf-8")
         ).hexdigest()
         obligation_id = f"obligation:evidence-draft:{fingerprint[:20]}"
+        safe_draft_generation = 1
         existing = state.obligations.get(obligation_id)
+        if (
+            isinstance(existing, Mapping)
+            and str(existing.get("status") or "").strip().lower()
+            in _JUDGE_ONLY_OBLIGATION_STATUSES
+            and obligation_id in record_missing_obligation_ids
+        ):
+            retry_fingerprint = hashlib.sha256(
+                f"{fingerprint}:record_missing_retry".encode("utf-8")
+            ).hexdigest()
+            obligation_id = f"obligation:evidence-draft:{retry_fingerprint[:20]}"
+            fingerprint = retry_fingerprint
+            safe_draft_generation = 2
+            existing = state.obligations.get(obligation_id)
         if isinstance(existing, Mapping):
             status = str(existing.get("status") or "").strip().lower()
             return (
@@ -9196,6 +9242,7 @@ def _settlement_safe_claim_drafts(
             "source_obligation_id": source_obligation_id,
             "safe_draft_fingerprint": fingerprint,
             "safe_draft_policy_version": _SAFE_CLAIM_DRAFT_POLICY_VERSION,
+            "safe_draft_generation": safe_draft_generation,
             "safe_draft_revision": True,
             "reason": (
                 "Conservative evidence-backed draft retained after a broader "
@@ -9228,10 +9275,21 @@ def _settlement_safe_claim_drafts(
                 "obligation_id": f"opportunity:{opportunity_id}",
                 "source_opportunity_id": opportunity_id,
             }
-            obligation_id = _ensure_claim_obligation(
-                state,
-                draft_for_binding,
-                requested_obligation_id="",
+            prior_safe_draft = any(
+                isinstance(row, Mapping)
+                and str(row.get("source_opportunity_id") or "").strip()
+                == opportunity_id
+                and bool(row.get("safe_draft_revision"))
+                for row in state.obligations.values()
+            )
+            obligation_id = (
+                materialize_standalone_draft(draft_for_binding, opportunity_id)
+                if prior_safe_draft
+                else _ensure_claim_obligation(
+                    state,
+                    draft_for_binding,
+                    requested_obligation_id="",
+                )
             )
             resolved = state.obligations.get(obligation_id)
             if (
@@ -19146,15 +19204,20 @@ def _terminal_claim_covers_opportunity(
     ):
         return True
     opportunity_id = str(opportunity.get("opportunity_id") or "").strip()
-    return bool(
-        opportunity_id
-        and any(
-            str(raw.get("source_opportunity_id") or "").strip()
-            == opportunity_id
-            and str(raw.get("safe_draft_policy_version") or "").strip()
-            == _SAFE_CLAIM_DRAFT_POLICY_VERSION
-            for raw in matching
-        )
+    if not opportunity_id:
+        return False
+    record_missing_ids = _judge_record_missing_obligation_ids(state)
+    source_rows = [
+        raw
+        for raw in matching
+        if str(raw.get("source_opportunity_id") or "").strip() == opportunity_id
+        and str(raw.get("safe_draft_policy_version") or "").strip()
+        == _SAFE_CLAIM_DRAFT_POLICY_VERSION
+    ]
+    return any(
+        int(raw.get("safe_draft_generation") or 1) >= 2
+        or str(raw.get("id") or "").strip() not in record_missing_ids
+        for raw in source_rows
     )
 
 
