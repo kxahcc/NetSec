@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import parse_qsl
 
 from agent.core.executor import (  # noqa: E402
     ToolExecutor,
@@ -35,6 +36,8 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
 )
 from netsec_control_plane.context_planner import _tool_preflight  # noqa: E402
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
+    _canonicalize_form_body_field_names,
+    _extract_html_forms,
     _intruder_throttle_or_lockout,
     _normalize_assert_status,
     _normalize_intruder_payloads,
@@ -54,6 +57,29 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_state_change_form_fields_align_to_observed_html_names() -> None:
+    forms = _extract_html_forms(
+        """
+        <form method="POST" action="/guestbook">
+          <input type="text" name="txtName" />
+          <textarea name="mtxMessage"></textarea>
+          <button type="submit" name="btnSign" value="Sign Guestbook">Sign</button>
+        </form>
+        """
+    )
+
+    aligned, names = _canonicalize_form_body_field_names(
+        "txtname=alice&mtxmessage=%3Cscript%3Ealert(1)%3C%2Fscript%3E",
+        forms,
+    )
+
+    fields = dict(parse_qsl(str(aligned), keep_blank_values=True))
+    assert fields["txtName"] == "alice"
+    assert "mtxMessage" in fields
+    assert "btnSign" in fields
+    assert names == ["btnSign", "mtxMessage", "txtName"]
 
 
 def test_intruder_payload_string_encodings_are_repaired_without_losing_bytes() -> None:

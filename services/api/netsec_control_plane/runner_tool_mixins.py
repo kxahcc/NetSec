@@ -322,6 +322,73 @@ def _extract_html_forms(body: Any) -> list[dict[str, Any]]:
     return forms
 
 
+def _canonicalize_form_body_field_names(
+    body: Any,
+    forms: list[dict[str, Any]],
+) -> tuple[Any, list[str]]:
+    """Align model-written form keys with the actual HTML form contract.
+
+    HTTP form field names are case-sensitive. Models frequently normalize
+    camelCase controls (``txtName``/``mtxMessage``) to lowercase when composing
+    a state workflow. The baseline response already contains the authoritative
+    names, so align only the spelling and no values are invented.
+    """
+
+    canonical: dict[str, str] = {}
+    submit_fields: list[dict[str, Any]] = []
+    for form in forms:
+        for field in form.get("fields") or ():
+            if not isinstance(field, Mapping):
+                continue
+            name = str(field.get("name") or "").strip()
+            if not name:
+                continue
+            canonical[name.casefold()] = name
+            if str(field.get("type") or "").casefold() in {
+                "submit",
+                "button",
+                "image",
+            }:
+                submit_fields.append(dict(field))
+    if not canonical:
+        return body, []
+
+    renamed: list[str] = []
+    if isinstance(body, Mapping):
+        aligned: dict[str, Any] = {}
+        for key, value in body.items():
+            actual = canonical.get(str(key).casefold())
+            if actual and actual != str(key):
+                renamed.append(actual)
+            aligned[actual or str(key)] = value
+        return aligned, sorted(set(renamed))
+    if not isinstance(body, str) or not body.strip():
+        return body, []
+
+    pairs = parse_qsl(body, keep_blank_values=True)
+    aligned_pairs: list[tuple[str, str]] = []
+    present: set[str] = set()
+    for key, value in pairs:
+        actual = canonical.get(key.casefold(), key)
+        if actual != key:
+            renamed.append(actual)
+        aligned_pairs.append((actual, value))
+        present.add(actual.casefold())
+    # A submit control is part of the observed form transport. Supplying its
+    # observed name/value is a spelling correction, not a semantic assertion;
+    # the normal change/readback contract still decides whether it worked.
+    for field in submit_fields:
+        name = str(field.get("name") or "").strip()
+        if not name or name.casefold() in present:
+            continue
+        aligned_pairs.append((name, str(field.get("value") or "")))
+        present.add(name.casefold())
+        renamed.append(name)
+    if not renamed:
+        return body, []
+    return urlencode(aligned_pairs, doseq=True), sorted(set(renamed))
+
+
 def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
     """One line about a capability: what it is for, what it costs to use, where the schema is.
 
@@ -2583,6 +2650,7 @@ class _WebTrafficToolMixin:
             }
             auto_baseline_generated = bool(baseline.get("url"))
         auto_form_token_injected = ""
+        auto_form_fields_aligned: list[str] = []
 
         def _uses_direct_transport(request: Mapping[str, Any]) -> bool:
             return bool(
@@ -2960,6 +3028,17 @@ class _WebTrafficToolMixin:
             )
 
         if change and baseline_snapshot:
+            aligned_body, auto_form_fields_aligned = (
+                _canonicalize_form_body_field_names(
+                    change.get("body"),
+                    _extract_html_forms(
+                        (baseline_snapshot or {}).get("body")
+                    ),
+                )
+            )
+            if auto_form_fields_aligned:
+                change["body"] = aligned_body
+                arguments["change"] = change
             change_body_type = str(
                 change.get("body_type") or "none"
             ).strip().lower()
@@ -3345,6 +3424,7 @@ class _WebTrafficToolMixin:
             "credential_mutation": credential_mutation,
             "auto_baseline_generated": auto_baseline_generated,
             "auto_form_token_injected": auto_form_token_injected,
+            "auto_form_fields_aligned": auto_form_fields_aligned,
             "baseline": baseline_snapshot,
             "change": change_snapshot,
             "post_change_readback": post_change_snapshot,

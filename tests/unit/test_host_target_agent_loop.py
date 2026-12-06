@@ -6031,7 +6031,11 @@ def test_csp_policy_observation_is_routed_to_the_observed_post_proof_lane() -> N
     assert plan["claim_ready"] is False
     assert plan["missing_evidence"] == ["browser_execution"]
     assert plan["browser_action_template"]["parameter_selector"] == '[name="include"]'
-    assert plan["browser_action_template"]["required_action_kinds"] == ["fill", "click"]
+    assert plan["browser_action_template"]["required_action_kinds"] == [
+        "fill",
+        "click",
+        "expect",
+    ]
     assert "browser_execution_at_sink" in {
         row["step"] for row in plan["required_sequence"]
     }

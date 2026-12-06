@@ -430,11 +430,12 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
             "form button:has-text('Include'), form button:has-text('Submit'), "
             "form button"
         ),
-        "required_action_kinds": ["fill", "click"],
+        "required_action_kinds": ["fill", "click", "expect"],
         "instruction": (
             "Submit the observed form in Chromium with the model-chosen "
-            "marker payload, then assert target-triggered execution. A "
-            "GET navigation containing the parameter does not exercise a POST sink."
+                "marker payload, then submit an explicit expect action whose script "
+                "names the same quoted marker and proves target-triggered execution. "
+                "A GET navigation containing the parameter does not exercise a POST sink."
         ),
     }
 
