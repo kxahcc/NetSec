@@ -2355,7 +2355,7 @@
       "invariant": "At a forced truthful partial close, every remaining claim-ready obligation or opportunity must already appear in the terminal guard's exact unsubmitted-ID lists. Such recorded residual work remains explicit debt and may not be promoted or hidden. Any unrecorded claim-ready item still fails completion.",
       "root_mechanism": "The terminal guard recorded the exact residual blind-SQLi opportunity in settlement_unsubmitted_claim_ready_opportunity_ids, but the completion endpoint rejected all claim-ready evidence unconditionally. R193 therefore reached terminal_status=finished at turn 214 with a completed worker task while target-loop:complete returned 400, leaving the run row and supervisor hanging.",
       "evidence_runs": ["r193"],
-      "fix_commit": "66e83c75b",
+      "fix_commit": "1f3124388",
       "fail_first_tests": [
         "tests/unit/test_agent_framework.py::test_host_target_budget_completion_reconciles_finished_state"
       ],
@@ -2363,7 +2363,7 @@
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "host-runtime",
-      "notes": "The route still rejects an unrecorded ready obligation before accepting the same state after the exact ID is recorded by the terminal guard. This preserves truthful partial reporting and closes the worker/control-plane completion disagreement without manually fabricating a verdict."
+      "notes": "The route freezes the IDs recorded before reconciliation, checks original as well as reconciled readiness, and rejects an unrecorded ready obligation before accepting the same state after the exact ID is recorded by the terminal guard. Reconciliation cannot authorize its own newly discovered work. This preserves truthful partial reporting and closes the worker/control-plane completion disagreement without manually fabricating a verdict."
     }
   ]
 }

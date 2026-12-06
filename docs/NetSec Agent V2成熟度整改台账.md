@@ -3170,7 +3170,9 @@ Host 生命周期事实在不同读模型中的发布时间不一致。
 - turn 214 的 forced truthful partial 已由 terminal guard 精确记录未提交的 claim-ready
   opportunity，但 `target-loop:complete` 仍无条件拒绝所有 claim-ready evidence，导致 worker
   task 已完成而 Host run 卡在 running。完成合同现只接受同时在 terminal guard 精确记录清单中
-  的残余项；未记录项仍返回 400。残余项保持为显式 partial debt，不自动升级或被隐藏。
+  的残余项；未记录项仍返回 400。检查使用 reconciliation 之前的 recorded 集合和原始 claim-ready
+  集合，因此 reconciliation 新发现的 ready work 不能为同一请求自行背书。残余项保持为显式
+  partial debt，不自动升级或被隐藏。
 R193 的这项修复只恢复生命周期读模型的一致性，不改变本轮能力验收状态：
 
 当前分支不能 stage-lock，也不能把这次 lifecycle 成功误写成能力验收成功。
