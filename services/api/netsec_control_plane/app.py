@@ -22475,7 +22475,11 @@ def create_app(
         active_settings=active_settings,
         active_skill_registry=active_skill_registry,
         active_store=active_store,
+        conversations_view_cache=conversations_view_cache,
+        daemon_engagements_view_cache=daemon_engagements_view_cache,
+        engagements_view_cache=engagements_view_cache,
         execution_core_registry=execution_core_registry,
+        missions_view_cache=missions_view_cache,
         store=store,
     )
 

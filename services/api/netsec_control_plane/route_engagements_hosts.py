@@ -157,9 +157,30 @@ def register_engagement_host_routes(
     active_settings: Any,
     active_skill_registry: Any,
     active_store: Any,
+    conversations_view_cache: Any,
+    daemon_engagements_view_cache: Any,
+    engagements_view_cache: Any,
     execution_core_registry: Any,
+    missions_view_cache: Any,
     store: Any,
 ) -> None:
+    def _invalidate_task_catalogs() -> None:
+        """Publish Host lifecycle changes without waiting for catalog TTLs.
+
+        The project badge reads the lightweight Mission catalog while the
+        Cockpit and task center also read conversation and engagement metadata.
+        If a start, cancel, resume or terminal completion leaves those views
+        cached, the surfaces disagree until their TTLs expire: an executing run
+        can still read "not started", and a cancelled Host mission can still
+        read "completed".  All three cache keys are projections of the same
+        durable Host-run fact, so they are invalidated as one unit.
+        """
+
+        missions_view_cache.invalidate()
+        conversations_view_cache.invalidate()
+        engagements_view_cache.invalidate()
+        daemon_engagements_view_cache.invalidate()
+
     @app.get(
         "/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
     )
@@ -708,6 +729,7 @@ def register_engagement_host_routes(
             },
             outcome=outcome,
         )
+        _invalidate_task_catalogs()
         reconciled_payload = host_target_event_payload(
             state,
             node_id="finish",
@@ -851,6 +873,7 @@ def register_engagement_host_routes(
                 reason="activate_host_mission_graph",
                 start_runtime=True,
             )
+            _invalidate_task_catalogs()
         return HostRunStartResponse(engagement_id=engagement_id, host_run=record)
     @app.post("/engagements/{engagement_id}/host-runs/{run_id}:cancel", response_model=HostRunCancelResponse)
     def cancel_host_run(
@@ -865,6 +888,7 @@ def register_engagement_host_routes(
             reason=request.reason,
             terminate_process=request.terminate_process,
         )
+        _invalidate_task_catalogs()
         execution_core_registry.cancel(
             run_id,
             reason=request.reason or "operator cancelled Host run",
@@ -888,6 +912,7 @@ def register_engagement_host_routes(
             checkpoint=request.checkpoint,
             actor=request.actor_id,
         )
+        _invalidate_task_catalogs()
         record = _initialize_prepared_host_graph(
             record,
             actor_id=request.actor_id,
