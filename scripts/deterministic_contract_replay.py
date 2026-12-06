@@ -62,6 +62,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _execution_observation_control,
     _append_mandatory_proof_checkpoint,
     _claim_finalization_deadline_blocks_tools,
+    _mandatory_proof_rows,
     _grant_claim_finalization_tail,
     _mandatory_proof_deadline_blocks_turn,
     _proof_tail_turn_allowance,
@@ -69,7 +70,10 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_evidence_opportunities,
     _record_mandatory_proof_deadline_rejection,
     _record_typed_evidence_facts,
+    _record_durable_mutation_outcome,
     _merge_observed_surface,
+    _merge_discovered_endpoints,
+    _record_browser_no_effect_attempts,
     _merge_successful_login_coverage,
     _synchronize_coverage_guidance,
     _derived_probe_surfaces_from_evidence,
@@ -78,7 +82,9 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _settlement_safe_claim_drafts,
     _record_claim_contract_failures,
     claim_ready_ids,
+    exploration_frontier,
     open_evidence_opportunities,
+    reconcile_durable_mutation_cleanup,
     settlement_reading,
     validate_agent_decision_turn,
 )
@@ -1742,6 +1748,15 @@ def replay() -> dict[str, Any]:
         }
         _record_typed_evidence_facts(state, (result,))
         _record_evidence_opportunities(state, (result,))
+        fact = next(
+            row
+            for row in state.evidence_facts
+            if row["kind"] == "csp_policy_observation"
+        )
+        assert fact["details"]["allowed_script_sources"] == [
+            "self",
+            "https://helper.test",
+        ]
         opportunity = next(
             row
             for row in open_evidence_opportunities(state, limit=None)
@@ -1763,6 +1778,11 @@ def replay() -> dict[str, Any]:
         assert "same quoted marker" in plan["browser_action_template"]["instruction"]
         assert "browser_execution_at_sink" in {
             row["step"] for row in plan["required_sequence"]
+        }
+        mandatory = _mandatory_proof_rows(exploration_frontier(state))
+        csp = next(row for row in mandatory if row["endpoint"] == target)
+        assert csp["action_contract"]["policy_constraints"] == {
+            "allowed_script_sources": ["self", "https://helper.test"],
         }
 
     scenarios.append(
@@ -2240,6 +2260,459 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r192_refuted_exact_evidence_does_not_deadlock_partial_finish",
             r192_refuted_exact_evidence_does_not_deadlock_partial_finish,
+        )
+    )
+
+    def r192_namespace_priority_survives_later_blank_observation() -> None:
+        target = "http" + "://target.test/apps"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-namespace",
+            host_run_id="run-r192-namespace",
+            target=target,
+            discovered_endpoints=[{"endpoint": target, "method": "GET"}],
+        )
+        _merge_discovered_endpoints(
+            state,
+            [{
+                "endpoint": target,
+                "method": "GET",
+                "source_ref": "ev-namespace",
+                "source_kind": "upload_parent_namespace",
+                "derivation_reason": "sibling discovery",
+                "priority": "high",
+            }],
+            target=target,
+        )
+        _merge_discovered_endpoints(
+            state,
+            [{"endpoint": target, "method": "GET"}],
+            target=target,
+        )
+        row = state.discovered_endpoints[0]
+        assert row["source_kind"] == "upload_parent_namespace"
+        assert row["priority"] == "high"
+
+    scenarios.append(
+        _scenario(
+            "r192_namespace_priority_survives_later_blank_observation",
+            r192_namespace_priority_survives_later_blank_observation,
+        )
+    )
+
+    def r192_credential_success_page_creates_brute_control() -> None:
+        target = "http" + "://target.test/session"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-credential",
+            host_run_id="run-r192-credential",
+            target=target,
+            obligations={},
+        )
+        result = {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": "HTTP/1.1 200 OK\n<p>Welcome to the password protected area alice</p>",
+            "request_arguments": {
+                "url": target + "?username=alice&password=correct",
+                "method": "GET",
+            },
+            "evidence_refs": ["ev-r192-credential"],
+        }
+        _record_typed_evidence_facts(state, (result,))
+        kinds = {row["kind"] for row in state.evidence_facts}
+        assert {"credential_accepted", "credential_validity_oracle"} <= kinds
+
+    scenarios.append(
+        _scenario(
+            "r192_credential_success_page_creates_brute_control",
+            r192_credential_success_page_creates_brute_control,
+        )
+    )
+
+    def r192_dom_query_xss_has_an_expect_contract() -> None:
+        target = "http" + "://target.test/xss_d"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-dom",
+            host_run_id="run-r192-dom",
+            target=target,
+            input_points=[{
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "default",
+            }],
+            evidence_opportunities=[{
+                "opportunity_id": "dom-opportunity",
+                "target": target,
+                "method": "GET",
+                "fact_kinds": ["dom_source_sink", "http_response"],
+                "evidence_refs": ["ev-r192-dom"],
+                "suggested_claim_classes": ["xss"],
+            }],
+            obligations={},
+        )
+        plan = next(
+            row
+            for row in open_evidence_opportunities(state, limit=None)
+            if row["opportunity_id"] == "dom-opportunity"
+        )["proof_plans"][0]
+        assert plan["claim_transport"]["parameter"] == "default"
+        assert plan["browser_action_template"]["required_action_kinds"] == ["expect"]
+
+    scenarios.append(
+        _scenario(
+            "r192_dom_query_xss_has_an_expect_contract",
+            r192_dom_query_xss_has_an_expect_contract,
+        )
+    )
+
+    def r192_repeated_browser_misses_force_strategy_switch() -> None:
+        target = "http" + "://target.test/xss_d"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-browser-reflexion",
+            host_run_id="run-r192-browser-reflexion",
+            target=target,
+            obligations={},
+        )
+        for marker in ("A", "B"):
+            _record_browser_no_effect_attempts(state, ({
+                "tool_id": "browser_verify",
+                "status": "success",
+                "request_arguments": {"url": target + "?default=" + marker},
+                "payload": {
+                    "execution_observed": False,
+                    "evaluations": [{
+                        "kind": "expect",
+                        "script": f"document.title === '{marker}'",
+                        "satisfied": False,
+                    }],
+                },
+            },))
+        assert any(
+            json.loads(row["content"]).get("kind")
+            == "browser_execution_reflexion_required"
+            for row in state.transcript
+        )
+
+    scenarios.append(
+        _scenario(
+            "r192_repeated_browser_misses_force_strategy_switch",
+            r192_repeated_browser_misses_force_strategy_switch,
+        )
+    )
+
+    def r192_encoded_reserved_syntax_triggers_immediate_reflexion() -> None:
+        target = "http" + "://target.test/xss_d"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-browser-encoding",
+            host_run_id="run-r192-browser-encoding",
+            target=target,
+            obligations={},
+        )
+        _record_browser_no_effect_attempts(
+            state,
+            ({
+                "tool_id": "browser_verify",
+                "status": "success",
+                "request_arguments": {"url": target + "?default=ENCODED"},
+                "payload": {
+                    "execution_observed": False,
+                    "final_url": target + "?default=%3C%2Foption%3E%3Csvg%20onload%3D...",
+                    "text_sample": "<%2Foption><svg onload%3D...>",
+                    "evaluations": [{
+                        "kind": "expect",
+                        "script": "document.title === 'ENCODED'",
+                        "satisfied": False,
+                    }],
+                },
+            },),
+        )
+        reminder = next(
+            json.loads(row["content"])
+            for row in state.transcript
+            if json.loads(row["content"]).get("kind")
+            == "browser_execution_reflexion_required"
+        )
+        assert reminder["attempt_count"] == 1
+        assert reminder["encoded_reserved_syntax_detected"] is True
+        assert "decodeURI" in reminder["instruction"]
+
+    scenarios.append(
+        _scenario(
+            "r192_encoded_reserved_syntax_triggers_immediate_reflexion",
+            r192_encoded_reserved_syntax_triggers_immediate_reflexion,
+        )
+    )
+
+    def r192_frontier_keeps_auth_and_brute_mechanisms_separate() -> None:
+        target = "http" + "://target.test/session"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-frontier-mechanisms",
+            host_run_id="run-r192-frontier-mechanisms",
+            target=target,
+            input_points=[
+                {
+                    "endpoint": target,
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "username",
+                },
+                {
+                    "endpoint": target,
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "password",
+                },
+            ],
+            obligations={},
+        )
+        frontier = exploration_frontier(state)
+        by_class = {
+            row["mechanism_class"]: row
+            for row in frontier["high_value_proof_surfaces"]
+        }
+        assert {"auth", "brute_force"} <= set(by_class)
+        assert by_class["brute_force"]["method"] == "POST"
+        assert by_class["brute_force"]["parameter"] == "password"
+        assert {
+            unit["name"] for unit in by_class["brute_force"]["units"]
+        } == {"username", "password"}
+
+    scenarios.append(
+        _scenario(
+            "r192_frontier_keeps_auth_and_brute_mechanisms_separate",
+            r192_frontier_keeps_auth_and_brute_mechanisms_separate,
+        )
+    )
+
+    def r192_mandatory_frontier_keeps_all_high_watermark_gaps() -> None:
+        base = "http" + "://target.test"
+        namespace = base + "/namespace"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-high-watermark-lanes",
+            host_run_id="run-r192-high-watermark-lanes",
+            target=base + "/",
+            input_points=[
+                {
+                    "endpoint": base + "/account/password",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "password_new",
+                },
+                {
+                    "endpoint": base + "/account/password",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "password_conf",
+                },
+                {
+                    "endpoint": base + "/credential",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "username",
+                },
+                {
+                    "endpoint": base + "/credential",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "password",
+                },
+                {
+                    "endpoint": base + "/csp",
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "include",
+                },
+                {
+                    "endpoint": base + "/comments",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "comment",
+                },
+                {
+                    "endpoint": base + "/records",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                },
+            ],
+            discovered_endpoints=[
+                {
+                    "endpoint": namespace,
+                    "method": "GET",
+                    "source_ref": "ev-parent-index",
+                    "source_kind": "upload_parent_namespace",
+                    "priority": "high",
+                }
+            ],
+            obligations={},
+        )
+        rows = _mandatory_proof_rows(exploration_frontier(state))
+        assert {"csrf", "brute_force", "xss", "sqli"} <= {
+            row["mechanism_class"] for row in rows
+        }
+        assert namespace in {row["endpoint"] for row in rows}
+
+    scenarios.append(
+        _scenario(
+            "r192_mandatory_frontier_keeps_all_high_watermark_gaps",
+            r192_mandatory_frontier_keeps_all_high_watermark_gaps,
+        )
+    )
+
+    def r192_mandatory_proof_actions_are_mechanism_specific() -> None:
+        rows = _mandatory_proof_rows(
+            {
+                "high_value_proof_surfaces": [
+                    {
+                        "endpoint": "http" + "://target.test/credential",
+                        "mechanism_class": "brute_force",
+                        "method": "POST",
+                        "parameter": "password",
+                    },
+                    {
+                        "endpoint": "http" + "://target.test/csp",
+                        "mechanism_class": "xss",
+                        "method": "POST",
+                        "parameter": "include",
+                    },
+                    {
+                        "endpoint": "http" + "://target.test/namespace",
+                        "priority": "high",
+                        "source_kind": "upload_parent_namespace",
+                    },
+                    {
+                        "endpoint": "http" + "://target.test/records",
+                        "mechanism_class": "sqli",
+                        "method": "GET",
+                        "parameter": "id",
+                    },
+                ]
+            }
+        )
+        by_endpoint = {row["endpoint"]: row for row in rows}
+        assert by_endpoint[
+            "http://target.test/credential"
+        ]["action_contract"]["tool_id"] == "http_intruder"
+        csp_contract = by_endpoint["http://target.test/csp"]["action_contract"]
+        assert csp_contract["tool_id"] == "browser_verify"
+        assert "decodeURI" in csp_contract["encoding_rule"]
+        assert by_endpoint[
+            "http://target.test/namespace"
+        ]["action_contract"]["tool_id"] == "curl_http_probe"
+        assert by_endpoint[
+            "http://target.test/records"
+        ]["action_contract"]["tool_id"] == "http_replay_workflow"
+        assert by_endpoint[
+            "http://target.test/namespace"
+        ]["priority_rank"] < by_endpoint[
+            "http://target.test/csp"
+        ]["priority_rank"]
+
+    scenarios.append(
+        _scenario(
+            "r192_mandatory_proof_actions_are_mechanism_specific",
+            r192_mandatory_proof_actions_are_mechanism_specific,
+        )
+    )
+
+    def r192_exact_upload_absence_closes_failed_cleanup() -> None:
+        target = "http" + "://target.test/files/probe.php"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-upload-absence",
+            host_run_id="run-r192-upload-absence",
+            target="http" + "://target.test/",
+            obligations={},
+        )
+        _record_durable_mutation_outcome(
+            state,
+            {
+                "tool_id": "http_state_change_workflow",
+                "status": "failed",
+                "request_arguments": {
+                    "baseline": {
+                        "url": "http://target.test/files/",
+                        "method": "GET",
+                        "assert_not_contains": "probe.php",
+                    },
+                    "change": {
+                        "url": "http://target.test/upload",
+                        "method": "POST",
+                        "multipart_file": {
+                            "name": "uploaded",
+                            "filename": "probe.php",
+                            "content": "marker",
+                        },
+                    },
+                    "post_change_readback": {
+                        "url": "http://target.test/files/",
+                        "method": "GET",
+                        "assert_contains": "probe.php",
+                    },
+                    "readback": {
+                        "url": "http://target.test/files/",
+                        "method": "GET",
+                        "assert_not_contains": "probe.php",
+                    },
+                },
+                "payload": {
+                    "baseline": {"status_code": 200},
+                    "baseline_verified": True,
+                    "change_verified": False,
+                    "rollback_verified": False,
+                    "restored_to_baseline": False,
+                },
+            },
+        )
+        assert target in state.durable_mutations[0]["endpoints"]
+        state.evidence_facts = [
+            {
+                "kind": "http_response",
+                "summary": "HTTP 404 from " + target,
+                "target": target,
+                "turn_index": 99,
+            }
+        ]
+        assert reconcile_durable_mutation_cleanup(state) == 1
+        assert state.durable_mutations[0]["cleanup_status"] == "verified"
+
+    scenarios.append(
+        _scenario(
+            "r192_exact_upload_absence_closes_failed_cleanup",
+            r192_exact_upload_absence_closes_failed_cleanup,
+        )
+    )
+
+    def r192_context_snapshots_are_append_only_cache_anchors() -> None:
+        target = "http" + "://target.test/"
+        state = HostTargetLoopState(
+            engagement_id="eng-r192-cache-anchors",
+            host_run_id="run-r192-cache-anchors",
+            target=target,
+            transcript=[
+                {
+                    "role": "user",
+                    "context_replay_safe": True,
+                    "context_turn_index": turn,
+                    "content": json.dumps(
+                        {
+                            "kind": "current_target_state",
+                            "turn_index": turn,
+                            "workboard_revision": turn,
+                        }
+                    ),
+                }
+                for turn in range(8)
+            ],
+        )
+        prompt = HostTargetPromptAssembler()(state)
+        assert prompt.segment_metrics["replay_context_message_count"] == 8
+        assert prompt.segment_metrics["replay_contexts_omitted"] == 0
+        assert prompt.segment_metrics["history_projection_chunk_count"] == 0
+
+    scenarios.append(
+        _scenario(
+            "r192_context_snapshots_are_append_only_cache_anchors",
+            r192_context_snapshots_are_append_only_cache_anchors,
         )
     )
 

@@ -80,6 +80,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_typed_evidence_facts,
     _record_tool_repair_facts,
     _append_action_reflexion_checkpoint,
+    _record_browser_no_effect_attempts,
     _compact_durable_tool_result,
     _execution_observation_control,
     _state_change_is_relevant_to_read,
@@ -957,6 +958,41 @@ def test_claim_ready_projection_cannot_ignore_a_post_only_xss_lane() -> None:
     )
 
 
+def test_get_dom_xss_plan_requires_payload_bound_browser_assertion() -> None:
+    target = "http://" + "target.test/xss_d"
+    state = _state(
+        obligations={},
+        input_points=[{
+            "endpoint": target,
+            "method": "GET",
+            "location": "query",
+            "name": "default",
+        }],
+        evidence_opportunities=[{
+            "opportunity_id": "dom-get-observation",
+            "target": target,
+            "method": "GET",
+            "parameter": "",
+            "fact_kinds": ["dom_source_sink", "http_response"],
+            "evidence_refs": ["ev-dom"],
+            "suggested_claim_classes": ["xss"],
+        }],
+    )
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row["opportunity_id"] == "dom-get-observation"
+    )
+    plan = opportunity["proof_plans"][0]
+    assert plan["claim_transport"] == {
+        "target": target,
+        "method": "GET",
+        "parameter": "default",
+    }
+    assert plan["browser_action_template"]["required_action_kinds"] == ["expect"]
+    assert "encoding" in plan["browser_action_template"]["instruction"]
+
+
 def test_stored_xss_accepts_post_write_plus_get_browser_execution() -> None:
     target = "http://target.test/xss_s"
     state = _state(
@@ -1344,6 +1380,36 @@ def test_differential_preflight_requires_both_atomic_evidence_refs() -> None:
 
     assert half_pair.startswith("sqli_requires_")
     assert full_pair == ""
+
+
+def test_credential_success_page_creates_brute_force_control_evidence() -> None:
+    state = _state(obligations={})
+    target = "http://" + "target.test/session"
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 200 OK\n\n<h2>Login</h2>"
+            "<p>Welcome to the password protected area alice</p>"
+        ),
+        "request_arguments": {
+            "url": target + "?username=alice&password=correct",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-credential-success"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    kinds = {row["kind"] for row in state.evidence_facts}
+    assert {"credential_accepted", "credential_validity_oracle"} <= kinds
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if "brute_force" in (row.get("suggested_claim_classes") or ())
+    )
+    assert opportunity["claim_ready"] is False
 
 
 def test_brute_force_requires_a_discrete_absence_or_validity_oracle() -> None:
@@ -2673,6 +2739,33 @@ def test_placeholder_endpoint_is_not_reintroduced_by_host_state_updates() -> Non
     ]
 
 
+def test_blank_endpoint_observation_does_not_erase_derivation_priority() -> None:
+    endpoint = "http://" + "target.test/" + "hack" + "able"
+    state = _state(
+        obligations={},
+        discovered_endpoints=[{"endpoint": endpoint, "method": "GET"}],
+    )
+    rich = {
+        "endpoint": endpoint,
+        "method": "GET",
+        "source_ref": "ev-namespace",
+        "source_kind": "upload_parent_namespace",
+        "derivation_reason": "The upload namespace may expose sibling entries.",
+        "priority": "high",
+    }
+    _merge_discovered_endpoints(state, [rich], target=state.target)
+    _merge_discovered_endpoints(
+        state,
+        [{"endpoint": endpoint, "method": "GET"}],
+        target=state.target,
+    )
+    row = next(item for item in state.discovered_endpoints if item["endpoint"] == endpoint)
+    assert row["source_ref"] == "ev-namespace"
+    assert row["source_kind"] == "upload_parent_namespace"
+    assert row["priority"] == "high"
+    assert "sibling" in row["derivation_reason"]
+
+
 def test_state_change_stage_urls_count_as_surface_focus() -> None:
     surfaces = _surface_focus_from_turn(
         {
@@ -2953,15 +3046,123 @@ def test_exploration_frontier_marks_unproven_client_and_credential_lanes() -> No
     )
 
     frontier = exploration_frontier(state)
-    classes = {
-        row["mechanism_class"]
+    by_class = {
+        row["mechanism_class"]: row
         for row in frontier["high_value_proof_surfaces"]
     }
+    classes = set(by_class)
 
     assert {"xss", "brute_force"} <= classes
+    assert by_class["xss"]["method"] == "POST"
+    assert by_class["xss"]["parameter"] == "comment"
+    assert by_class["xss"]["units"] == [
+        {"method": "POST", "location": "body_form", "name": "comment"}
+    ]
+    assert by_class["brute_force"]["method"] == "POST"
+    assert by_class["brute_force"]["parameter"] == "password"
     runner._enter_settlement_after_proof_budget(state)
     assert state.budget["proof_tail_reason"] == (
         "high_value_proof_lane_before_settlement"
+    )
+
+
+def test_high_priority_derived_namespace_stays_in_the_proof_frontier() -> None:
+    endpoint = "http://" + "target.test/namespace"
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "source_ref": "ev-parent-index",
+                "source_kind": "upload_parent_namespace",
+                "priority": "high",
+            }
+        ],
+    )
+
+    frontier = exploration_frontier(state)
+    row = next(
+        item
+        for item in frontier["high_value_proof_surfaces"]
+        if item["endpoint"] == endpoint
+    )
+
+    assert row["source_kind"] == "upload_parent_namespace"
+    assert row["priority"] == "high"
+    assert "unvisited_endpoint" in row["reasons"]
+
+
+def test_mandatory_frontier_keeps_every_high_watermark_gap_lane() -> None:
+    base = "http://target.test"
+    namespace = base + "/namespace"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": base + "/account/password",
+                "method": "GET",
+                "location": "query",
+                "name": "password_new",
+            },
+            {
+                "endpoint": base + "/account/password",
+                "method": "GET",
+                "location": "query",
+                "name": "password_conf",
+            },
+            {
+                "endpoint": base + "/credential",
+                "method": "GET",
+                "location": "query",
+                "name": "username",
+            },
+            {
+                "endpoint": base + "/credential",
+                "method": "GET",
+                "location": "query",
+                "name": "password",
+            },
+            {
+                "endpoint": base + "/csp",
+                "method": "POST",
+                "location": "body_form",
+                "name": "include",
+            },
+            {
+                "endpoint": base + "/comments",
+                "method": "GET",
+                "location": "query",
+                "name": "comment",
+            },
+            {
+                "endpoint": base + "/records",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            },
+        ],
+        discovered_endpoints=[
+            {
+                "endpoint": namespace,
+                "method": "GET",
+                "source_ref": "ev-parent-index",
+                "source_kind": "upload_parent_namespace",
+                "priority": "high",
+            }
+        ],
+    )
+
+    rows = _mandatory_proof_rows(exploration_frontier(state))
+    mechanisms = {row["mechanism_class"] for row in rows}
+    endpoints = {row["endpoint"] for row in rows}
+
+    assert {"csrf", "brute_force", "xss", "sqli"} <= mechanisms
+    assert namespace in endpoints
+    assert any(
+        row["action_contract"]["tool_id"] == "http_replay_workflow"
+        for row in rows
+        if row["mechanism_class"] == "sqli"
     )
 
 
@@ -3344,6 +3545,123 @@ def test_resume_reconciliation_closes_legacy_no_change_mutation_debt() -> None:
         "change_not_applied_baseline_verified_reconciled"
     )
     assert settlement_reading(state)["unresolved_durable_mutations"] == []
+
+
+def test_later_exact_artifact_absence_closes_failed_upload_cleanup_debt() -> None:
+    state = _state(obligations={})
+    artifact = "http://target.test/files/probe.php"
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "failed",
+            "request_arguments": {
+                "baseline": {
+                    "url": "http://target.test/files/",
+                    "method": "GET",
+                    "assert_not_contains": "probe.php",
+                },
+                "change": {
+                    "url": "http://target.test/upload",
+                    "method": "POST",
+                    "multipart_file": {
+                        "name": "uploaded",
+                        "filename": "probe.php",
+                        "content": "marker",
+                    },
+                },
+                "post_change_readback": {
+                    "url": "http://target.test/files/",
+                    "method": "GET",
+                    "assert_contains": "probe.php",
+                },
+                "readback": {
+                    "url": "http://target.test/files/",
+                    "method": "GET",
+                    "assert_not_contains": "probe.php",
+                },
+            },
+            "payload": {
+                "baseline": {"status_code": 200},
+                "baseline_verified": True,
+                "change_verified": False,
+                "rollback_verified": False,
+                "restored_to_baseline": False,
+            },
+        },
+    )
+    assert artifact in state.durable_mutations[0]["endpoints"]
+    state.evidence_facts = [
+        {
+            "kind": "http_response",
+            "summary": "HTTP 404 from " + artifact,
+            "target": artifact,
+            "turn_index": 99,
+        }
+    ]
+
+    reconciled = reconcile_durable_mutation_cleanup(state)
+
+    assert reconciled == 1
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
+    assert state.durable_mutations[0]["cleanup_basis"] == (
+        "post_mutation_target_absence_readback"
+    )
+
+
+def test_resume_reconciliation_derives_legacy_upload_artifact_endpoint() -> None:
+    artifact = "http://target.test/files/probe.php"
+    state = _state(
+        obligations={},
+        durable_mutations=[
+            {
+                "mutation_id": "legacy-upload",
+                "cleanup_status": "unresolved",
+                "baseline_verified": True,
+                "change_verified": False,
+                "restored_to_baseline": False,
+                "rollback_verified": False,
+                "endpoints": [
+                    "http://target.test/upload",
+                    "http://target.test/files",
+                ],
+                "request_arguments": {
+                    "baseline": {
+                        "url": "http://target.test/files/",
+                        "method": "GET",
+                    },
+                    "change": {
+                        "url": "http://target.test/upload",
+                        "method": "POST",
+                        "multipart_file": {
+                            "name": "uploaded",
+                            "filename": "probe.php",
+                            "content": "marker",
+                        },
+                    },
+                    "post_change_readback": {
+                        "url": "http://target.test/files/",
+                        "method": "GET",
+                        "assert_contains": "probe.php",
+                    },
+                },
+            }
+        ],
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "summary": "HTTP 404 from " + artifact + "?gone=1",
+                "target": artifact + "?gone=1",
+                "turn_index": 99,
+            }
+        ],
+    )
+
+    reconciled = reconcile_durable_mutation_cleanup(state)
+
+    assert reconciled == 1
+    assert artifact in state.durable_mutations[0]["endpoints"]
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
 
 
 def test_resume_reconciliation_closes_legacy_verified_rollback_debt() -> None:
@@ -6069,6 +6387,15 @@ def test_csp_policy_observation_is_routed_to_the_observed_post_proof_lane() -> N
     _record_typed_evidence_facts(state, (result,))
     _record_evidence_opportunities(state, (result,))
 
+    fact = next(
+        row
+        for row in state.evidence_facts
+        if row["kind"] == "csp_policy_observation"
+    )
+    assert fact["details"]["allowed_script_sources"] == [
+        "self",
+        "https://helper.test",
+    ]
     opportunity = next(
         row
         for row in open_evidence_opportunities(state, limit=None)
@@ -6092,6 +6419,25 @@ def test_csp_policy_observation_is_routed_to_the_observed_post_proof_lane() -> N
     ]
     assert "browser_execution_at_sink" in {
         row["step"] for row in plan["required_sequence"]
+    }
+    frontier = exploration_frontier(state)
+    csp_surface = next(
+        row
+        for row in frontier["high_value_proof_surfaces"]
+        if row["endpoint"] == target and row["mechanism_class"] == "xss"
+    )
+    assert csp_surface["policy_constraints"]["allowed_script_sources"] == [
+        "self",
+        "https://helper.test",
+    ]
+    mandatory = _mandatory_proof_rows(frontier)
+    mandatory_csp = next(
+        row
+        for row in mandatory
+        if row["endpoint"] == target and row["mechanism_class"] == "xss"
+    )
+    assert mandatory_csp["action_contract"]["policy_constraints"] == {
+        "allowed_script_sources": ["self", "https://helper.test"],
     }
 
 
@@ -8205,6 +8551,75 @@ def test_state_change_failure_shape_ignores_marker_but_detects_structural_repair
     assert _tool_failure_action_key(
         "http_state_change_workflow", status_repair
     ) != base_key
+
+
+def test_repeated_browser_payload_misses_switch_away_from_the_same_sink() -> None:
+    target = "http://" + "target.test/xss_d"
+    state = _state(obligations={})
+
+    def result(marker: str) -> dict:
+        return {
+            "tool_id": "browser_verify",
+            "status": "success",
+            "request_arguments": {"url": target + "?default=" + marker},
+            "payload": {
+                "execution_observed": False,
+                "final_url": target + "?default=%3C%2Foption%3E%3Csvg%20onload%3D...",
+                "text_sample": "<%2Foption><svg onload%3D...>",
+                "evaluations": [{
+                    "kind": "expect",
+                    "script": f"document.title === '{marker}'",
+                    "satisfied": False,
+                }],
+                "execution_assertions": [],
+            },
+        }
+
+    _record_browser_no_effect_attempts(state, (result("MARK1"),))
+    _record_browser_no_effect_attempts(state, (result("MARK2"),))
+
+    reminder = next(
+        json.loads(row["content"])
+        for row in state.transcript
+        if json.loads(row["content"]).get("kind") == "browser_execution_reflexion_required"
+    )
+    assert reminder["attempt_count"] == 1
+    assert reminder["encoded_reserved_syntax_detected"] is True
+    assert "only the marker" in reminder["instruction"]
+    assert "decodeURI" in reminder["instruction"]
+    assert "mandatory proof surface" in reminder["instruction"]
+
+
+def test_encoded_reserved_syntax_triggers_browser_reflexion_after_one_attempt() -> None:
+    target = "http://" + "target.test/xss_d"
+    state = _state(obligations={})
+    result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "request_arguments": {"url": target + "?default=ENCODED"},
+        "payload": {
+            "execution_observed": False,
+            "final_url": target + "?default=%3C%2Foption%3E%3Csvg%20onload%3D...",
+            "text_sample": "<%2Foption><svg onload%3D...>",
+            "evaluations": [{
+                "kind": "expect",
+                "script": "document.title === 'ENCODED'",
+                "satisfied": False,
+            }],
+        },
+    }
+
+    _record_browser_no_effect_attempts(state, (result,))
+
+    reminder = next(
+        json.loads(row["content"])
+        for row in state.transcript
+        if json.loads(row["content"]).get("kind")
+        == "browser_execution_reflexion_required"
+    )
+    assert reminder["attempt_count"] == 1
+    assert reminder["encoded_reserved_syntax_detected"] is True
+    assert "decodeURI" in reminder["instruction"]
 
 
 def test_action_reflexion_is_tail_only_and_clears_after_a_successful_repair() -> None:
@@ -10589,6 +11004,41 @@ def test_r189_frozen_state_promotes_ready_evidence_and_bounds_prompt() -> None:
     )
 
 
+def test_r192_frozen_state_projects_a_smaller_cache_safe_prompt() -> None:
+    fixture = ROOT / "artifacts" / "r192-final-state.json"
+    with fixture.open(encoding="utf-8") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    prompt = HostTargetPromptAssembler()(state)
+    metrics = prompt.segment_metrics
+
+    assert state.budget["transcript_max_tokens"] == 316_800
+    assert metrics["history_projection_chunk_count"] > 0
+    assert metrics["history_projection_compacted_messages"] > 0
+    assert metrics["history_projection_full_tail_messages"] <= 8
+    assert metrics["prompt_chars"] < 155_000
+
+    assert reconcile_durable_mutation_cleanup(state) == 1
+    assert state.durable_mutations
+    assert all(
+        row["cleanup_status"] == "verified"
+        for row in state.durable_mutations
+    )
+    rows = _mandatory_proof_rows(exploration_frontier(state))
+    mechanisms = {row["mechanism_class"] for row in rows}
+    endpoints = {row["endpoint"] for row in rows}
+    assert {"csrf", "brute_force", "xss", "sqli"} <= mechanisms
+    assert {
+        "http://127.0.0.1:9100/vulnerabilities/csp",
+        "http://127.0.0.1:9100/vulnerabilities/xss_d",
+        "http://127.0.0.1:9100/vulnerabilities/sqli_blind",
+    } <= endpoints
+    assert not any(
+        row["mechanism_class"] == "state_change" for row in rows
+    )
+
+
 def test_settlement_runner_judges_seeded_claim_before_model_turn() -> None:
     from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
@@ -10831,13 +11281,13 @@ def test_repeated_turns_keep_one_replay_safe_context_anchor() -> None:
     replayable = [
         row for row in state.transcript if row.get("context_replay_safe")
     ]
-    assert len(replayable) == 1
+    assert len(replayable) == 8
     assert len({
         (row.get("context_turn_index"), row.get("content"))
         for row in replayable
-    }) == 1
+    }) == 8
     final_prompt = assembler(state)
-    assert final_prompt.segment_metrics["replay_context_message_count"] == 1
+    assert final_prompt.segment_metrics["replay_context_message_count"] == 8
     assert final_prompt.segment_metrics["replay_contexts_omitted"] == 0
 
 
@@ -10866,15 +11316,15 @@ def test_host_turns_keep_durable_history_and_context_tails_append_only() -> None
         calls += 1
         prompt = assembler(state)
         prompts.append(prompt.messages)
-        if calls == 1:
+        if calls < 3:
             return {
                 "decision": "execute_tools",
                 "phase_label": "validate",
                 "tool_calls": [
                     {
-                        "call_id": "call-cache-probe",
+                        "call_id": f"call-cache-probe-{calls}",
                         "tool_id": "curl_http_probe",
-                        "arguments": {"url": "http://target.test/item?id=1"},
+                        "arguments": {"url": f"http://target.test/item?id={calls}"},
                     }
                 ],
                 "_host_target_context_message": prompt.context_message,
@@ -10887,13 +11337,14 @@ def test_host_turns_keep_durable_history_and_context_tails_append_only() -> None
 
     runner = HostTargetLoopRunner(
         model_turn=model_turn,
-        execute_tools=lambda _calls, _state: (
+        execute_tools=lambda calls, _state: tuple(
             {
-                "call_id": "call-cache-probe",
+                "call_id": call["call_id"],
                 "tool_id": "curl_http_probe",
                 "status": "success",
                 "summary": "HTTP/1.1 200 OK",
-            },
+            }
+            for call in calls
         ),
         verify_claims=lambda _claims, _state: (),
         max_turns=4,
@@ -10902,10 +11353,11 @@ def test_host_turns_keep_durable_history_and_context_tails_append_only() -> None
     result = runner.run(_state(obligations={}, input_points=[], discovered_endpoints=[]))
 
     assert result.status == "finished", result.reason
-    assert len(prompts) == 2
+    assert len(prompts) == 3
     # The complete prior provider request is now a byte-stable prefix. The next
     # prompt appends the new decision/tool context after it.
     assert prompts[1][: len(prompts[0])] == prompts[0]
+    assert prompts[2][: len(prompts[1])] == prompts[1]
     assert any(
         row.get("context_replay_safe")
         for row in result.state.transcript
@@ -18252,6 +18704,93 @@ def test_mandatory_proof_rows_merge_reason_variants_for_one_mechanism() -> None:
         "state_transaction_proof_required",
         "unreviewed_input",
     ]
+
+
+def test_mandatory_csrf_proof_requires_cross_site_ambient_session_semantics() -> None:
+    target = "http://target.test/account/password"
+    rows = _mandatory_proof_rows(
+        {
+            "mandatory_closure_surfaces": [
+                {
+                    "endpoint": target,
+                    "mechanism_class": "csrf",
+                    "reasons": ["state_transaction_proof_required"],
+                    "method": "POST",
+                },
+            ]
+        }
+    )
+
+    contract = rows[0]["action_contract"]
+    assert contract["tool_id"] == "http_state_change_workflow"
+    assert contract["cross_site_origin"] is True
+    assert contract["session_cookie_required"] is True
+    assert contract["anti_csrf_token_allowed"] is False
+    assert contract["forbid_auto_token_injection"] is True
+    assert "cross_site_http_origin" in contract["preflight"]
+    assert "ambient_session_cookie_semantics" in contract["preflight"]
+    assert "rollback_uses_the_same_state_oracle" in contract["preflight"]
+
+
+def test_mandatory_proof_contracts_carry_mechanism_specific_actions() -> None:
+    brute_target = "http://target.test/credential"
+    csp_target = "http://target.test/csp"
+    sql_target = "http://target.test/records"
+    namespace_target = "http://target.test/namespace"
+    rows = _mandatory_proof_rows(
+        {
+            "high_value_proof_surfaces": [
+                {
+                    "endpoint": brute_target,
+                    "mechanism_class": "brute_force",
+                    "method": "POST",
+                    "parameter": "password",
+                    "units": [
+                        {"method": "POST", "location": "body_form", "name": "username"},
+                        {"method": "POST", "location": "body_form", "name": "password"},
+                    ],
+                },
+                {
+                    "endpoint": csp_target,
+                    "mechanism_class": "xss",
+                    "method": "POST",
+                    "parameter": "include",
+                },
+                {
+                    "endpoint": namespace_target,
+                    "priority": "high",
+                    "source_kind": "upload_parent_namespace",
+                },
+                {
+                    "endpoint": sql_target,
+                    "mechanism_class": "sqli",
+                    "method": "GET",
+                    "parameter": "id",
+                },
+            ]
+        }
+    )
+    by_endpoint = {row["endpoint"]: row for row in rows}
+
+    brute = by_endpoint[brute_target]["action_contract"]
+    assert brute["tool_id"] == "http_intruder"
+    assert "known_valid_payload" in brute["required_arguments"]
+    assert "bounded_repetition" in brute["preflight"]
+
+    csp = by_endpoint[csp_target]["action_contract"]
+    assert csp["tool_id"] == "browser_verify"
+    assert csp["parameter_selector"] == '[name="include"]'
+    assert csp["required_action_kinds"] == ["fill", "click", "expect"]
+    assert "decodeURI" in csp["encoding_rule"]
+
+    namespace = by_endpoint[namespace_target]["action_contract"]
+    assert namespace["tool_id"] == "curl_http_probe"
+    sql = by_endpoint[sql_target]["action_contract"]
+    assert sql["tool_id"] == "http_replay_workflow"
+    assert "database_truth_or_error_bound_to_the_target" in sql["preflight"]
+    assert by_endpoint[namespace_target]["priority_rank"] < by_endpoint[
+        csp_target
+    ]["priority_rank"]
 
 
 def test_mandatory_proof_checkpoint_does_not_rewrite_for_turn_count_only() -> None:

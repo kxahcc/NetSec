@@ -377,6 +377,88 @@ _STATE_CHANGE_PROOF_ACTION_CONTRACT = {
         "is never a state-change proof."
     ),
 }
+_CSRF_STATE_CHANGE_PROOF_ACTION_CONTRACT = {
+    **_STATE_CHANGE_PROOF_ACTION_CONTRACT,
+    "preflight": [
+        *_STATE_CHANGE_PROOF_ACTION_CONTRACT["preflight"],
+        "cross_site_http_origin",
+        "ambient_session_cookie_semantics",
+        "no_anti_csrf_token",
+        "rollback_uses_the_same_state_oracle",
+    ],
+    "cross_site_origin": True,
+    "session_cookie_required": True,
+    "anti_csrf_token_allowed": False,
+    "forbid_auto_token_injection": True,
+}
+_BROWSER_EXECUTION_PROOF_ACTION_CONTRACT = {
+    "tool_id": "browser_verify",
+    "required_action_kinds": ["expect"],
+    "form_required_action_kinds": ["fill", "click", "expect"],
+    "preflight": [
+        "use_the_observed_get_or_post_transport",
+        "bind_the_assertion_to_the_exact_payload_marker_or_allowed_script_url",
+        "prefer_an_observed_allowed_script_source_when_csp_is_present",
+        "treat_cookie_reads_reflection_and_network_200_as_non_execution",
+    ],
+    "encoding_rule": (
+        "Only encode data characters. Keep parser/attribute separators such as "
+        "'/', '=', and HTML tag delimiters usable; decodeURI preserves encoded "
+        "reserved separators in many DOM sinks. Inspect final_url/text_sample "
+        "when a payload-bound assertion is false."
+    ),
+}
+_BOUNDED_CREDENTIAL_PROOF_ACTION_CONTRACT = {
+    "tool_id": "http_intruder",
+    "required_arguments": [
+        "url",
+        "insertion_point",
+        "payloads",
+        "known_valid_payload",
+    ],
+    "payload_policy": (
+        "Use the exact observed credential endpoint. Include at least four "
+        "distinct invalid candidates and one already-known accepted control in "
+        "one bounded sequence; preserve a stable username/credential context."
+    ),
+    "preflight": [
+        "target_bound_credential_endpoint",
+        "known_valid_control",
+        "bounded_repetition",
+        "distinguishable_success_and_failure",
+        "throttle_or_lockout_observation",
+    ],
+    "rule": (
+        "A successful login on another endpoint is only a credential control. "
+        "The brute-force claim remains bound to the endpoint that received the "
+        "bounded repetition."
+    ),
+}
+_HTTP_SURFACE_PROBE_ACTION_CONTRACT = {
+    "tool_id": "curl_http_probe",
+    "preflight": [
+        "authorized_target_endpoint",
+        "preserve_the_derived_directory_or_namespace_path",
+        "the_target_response_not_the_URL_name_decides_exposure",
+    ],
+    "rule": "Probe the exact derived surface and retain the response as evidence.",
+}
+_SQL_DATA_ACCESS_PROOF_ACTION_CONTRACT = {
+    "tool_id": "http_replay_workflow",
+    "alternative_tools": ["sqlmap_safe_probe", "http_intruder"],
+    "required_phases": ["control", "minimal_payload", "target_bound_readback"],
+    "preflight": [
+        "same_target_and_parameter_set",
+        "control_vs_payload_difference",
+        "database_truth_or_error_bound_to_the_target",
+        "no_static_document_or_generic_length_difference",
+    ],
+    "rule": (
+        "A reflected input or response-length delta alone is not SQL injection. "
+        "Preserve a database-backed truth/error readback or a semantically "
+        "interpreted bounded differential."
+    ),
+}
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
 )
@@ -751,19 +833,12 @@ def _is_transient_target_context_message(message: Any) -> bool:
 def _collapse_replay_context_history(
     transcript: Iterable[Any],
 ) -> list[Any]:
-    """Keep one append-only provider cache anchor and the latest state tail."""
+    """Drop legacy transient tails while preserving append-only cache anchors."""
 
     rows: list[Any] = []
-    replay_anchor_kept = False
     for message in transcript:
         if _is_transient_target_context_message(message):
             continue
-        if isinstance(message, Mapping) and bool(
-            message.get("context_replay_safe")
-        ):
-            if replay_anchor_kept:
-                continue
-            replay_anchor_kept = True
         rows.append(message)
     return rows
 
@@ -1262,6 +1337,7 @@ class HostTargetLoopRunner:
         )
         update.transcript.extend(_tool_transcript_messages(transcript_results))
         _append_action_reflexion_checkpoint(update, results)
+        _record_browser_no_effect_attempts(update, results)
         _record_artifact_read_efficiency(
             update,
             results,
@@ -3954,6 +4030,105 @@ def _append_action_reflexion_checkpoint(
     )
 
 
+def _record_browser_no_effect_attempts(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+) -> None:
+    """Stop a sink from consuming turns when only the marker changes."""
+
+    attempts = {
+        str(target): dict(row)
+        for target, row in (state.budget.get("browser_no_effect_attempts") or {}).items()
+        if str(target).strip() and isinstance(row, Mapping)
+    }
+    for result in results:
+        if str(result.get("tool_id") or "") != "browser_verify":
+            continue
+        payload = _result_payload_mapping(result)
+        arguments = _tool_request_arguments(result, payload)
+        target = _canonical_endpoint(
+            arguments.get("url") or arguments.get("target") or payload.get("url")
+        )
+        if not target:
+            continue
+        if bool(payload.get("execution_observed")):
+            attempts.pop(target, None)
+            continue
+        evaluations = [
+            row
+            for row in payload.get("evaluations") or ()
+            if isinstance(row, Mapping) and row.get("kind") == "expect"
+        ]
+        if not evaluations or payload.get("error"):
+            continue
+        signature = hashlib.sha256(
+            json.dumps(evaluations, ensure_ascii=False, sort_keys=True, default=str).encode(
+                "utf-8"
+            )
+        ).hexdigest()[:16]
+        row = dict(attempts.get(target) or {})
+        signatures = list(dict.fromkeys((*_string_values(row.get("signatures")), signature)))[-8:]
+        count = len(signatures)
+        attempts[target] = {
+            "attempt_count": count,
+            "signatures": signatures,
+            "turn_index": state.turn_index,
+        }
+        sample = " ".join(
+            (
+                str(payload.get("final_url") or ""),
+                str(payload.get("text_sample") or ""),
+            )
+        )
+        encoded_syntax_detected = bool(
+            re.search(r"%(?:2f|3d|23|3f)", sample, re.IGNORECASE)
+        )
+        encoding_reminder_due = bool(
+            encoded_syntax_detected and not row.get("encoding_reminder_emitted")
+        )
+        repeated_miss_due = bool(
+            count >= 2
+            and count % 2 == 0
+            and not row.get("encoding_reminder_emitted")
+        )
+        if not encoding_reminder_due and not repeated_miss_due:
+            continue
+        if encoding_reminder_due:
+            attempts[target] = {
+                **attempts[target],
+                "encoding_reminder_emitted": True,
+            }
+        state.transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "browser_execution_reflexion_required",
+                        "target": target,
+                        "attempt_count": count,
+                        "encoded_reserved_syntax_detected": (
+                            encoded_syntax_detected
+                        ),
+                        "instruction": (
+                            "Two distinct browser payload attempts on this sink did not "
+                            "satisfy an execution assertion. Do not keep changing only the "
+                            "marker. Inspect final_url/text_sample for URL encoding or parser "
+                            "context, change the proof method, or switch to another mandatory "
+                            "proof surface. Keep parser and attribute separators such as "
+                            "'/', '=', and tag delimiters literal when the sink uses "
+                            "decodeURI (it preserves encoded reserved separators). Cookie "
+                            "reads and plain reflection are not execution."
+                        ),
+                        "cache_policy": "append_only_volatile_tail",
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        )
+    state.budget["browser_no_effect_attempts"] = dict(list(attempts.items())[-16:])
+
+
 def _successful_result_may_change_target_state(result: Mapping[str, Any]) -> bool:
     """Whether a successful prior action makes a later reread meaningful.
 
@@ -5374,6 +5549,34 @@ def _upload_readback_names_artifact(
     return path.rsplit("/", 1)[-1].casefold() == filename.casefold()
 
 
+def _upload_artifact_probe_endpoint(arguments: Mapping[str, Any]) -> str:
+    """Derive the exact uploaded child URL from a workflow's observed readback."""
+
+    descriptor = _upload_request_descriptor(arguments)
+    if descriptor is None:
+        return ""
+    filename = descriptor[3].strip()
+    if not filename:
+        return ""
+    for key in ("post_change_readback", "readback", "rollback"):
+        request = arguments.get(key)
+        if not isinstance(request, Mapping):
+            continue
+        raw_url = str(request.get("url") or request.get("target") or "").strip()
+        parsed = urlparse(raw_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            continue
+        if _upload_readback_names_artifact(request, descriptor):
+            return _canonical_endpoint(raw_url)
+        path = parsed.path or "/"
+        if not path.endswith("/"):
+            path = path.rsplit("/", 1)[0] + "/"
+        return _canonical_endpoint(
+            urlunsplit((parsed.scheme, parsed.netloc, path + filename, "", ""))
+        )
+    return ""
+
+
 def _workflow_cleanup_verified(payload: Mapping[str, Any]) -> bool:
     """Whether a transaction carries semantic rollback/readback proof."""
 
@@ -5461,6 +5664,79 @@ def _request_input_parameter(arguments: Mapping[str, Any]) -> str:
     if isinstance(change, Mapping):
         return _request_input_parameter(change)
     return ""
+
+
+_CREDENTIAL_USER_FIELDS = frozenset({"username", "user", "login", "email", "account"})
+_CREDENTIAL_SECRET_FIELDS = frozenset({"password", "pass", "pwd", "passwd", "passcode"})
+_LOGIN_SUCCESS_MARKER = re.compile(
+    r"welcome to the password protected area|successfully logged in|"
+    r"login successful|authentication succeeded|welcome back",
+    re.IGNORECASE,
+)
+
+
+def _credential_success_field(
+    arguments: Mapping[str, Any],
+    text: str,
+) -> str:
+    """Recognize an explicit target success response for credential-bearing input."""
+
+    if not _LOGIN_SUCCESS_MARKER.search(text):
+        return ""
+    candidates: list[Mapping[str, Any]] = []
+    url = str(arguments.get("url") or arguments.get("target") or "").strip()
+    query = parse_qs(urlparse(url).query, keep_blank_values=True)
+    if query:
+        candidates.append({str(key): values[0] if values else "" for key, values in query.items()})
+    body = arguments.get("body")
+    if isinstance(body, str) and "=" in body:
+        parsed = parse_qs(body, keep_blank_values=True)
+        candidates.append({str(key): values[0] if values else "" for key, values in parsed.items()})
+    elif isinstance(body, Mapping):
+        candidates.append(body)
+    fields = arguments.get("fields")
+    if isinstance(fields, Mapping):
+        candidates.append(fields)
+    for values in candidates:
+        names = {str(key).casefold(): str(key) for key in values}
+        username_field = next(
+            (names[key] for key in _CREDENTIAL_USER_FIELDS if key in names),
+            "",
+        )
+        secret_field = next(
+            (names[key] for key in _CREDENTIAL_SECRET_FIELDS if key in names),
+            "",
+        )
+        if username_field and secret_field and str(values.get(secret_field) or "").strip():
+            return username_field
+    return ""
+
+
+def _csp_script_sources(text: str) -> list[str]:
+    """Extract the observed script-src allowlist without choosing a bypass."""
+
+    for match in re.finditer(
+        r"(?im)^\s*content-security-policy\s*:\s*([^\r\n]+)",
+        str(text or ""),
+    ):
+        policy = match.group(1)
+        script_match = re.search(
+            r"(?:^|;)\s*script-src\s+([^;]+)",
+            policy,
+            re.IGNORECASE,
+        )
+        if not script_match:
+            continue
+        sources = list(
+            dict.fromkeys(
+                token.strip().strip("\"'")
+                for token in script_match.group(1).split()
+                if token.strip()
+            )
+        )
+        if sources:
+            return sources[:16]
+    return []
 
 
 def _sensitive_surface_exposure(
@@ -6892,9 +7168,31 @@ def _record_typed_evidence_facts(
         kinds: list[tuple[str, str]] = []
         fact_targets: dict[str, str] = {}
         fact_methods: dict[str, str] = {}
+        fact_details: dict[str, dict[str, Any]] = {}
         http_match = re.search(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
         if http_match:
             kinds.append(("http_response", f"HTTP {http_match.group(1)} from {target}"))
+        credential_field = (
+            _credential_success_field(arguments, classification_text)
+            if http_match and 200 <= int(http_match.group(1)) < 300
+            else ""
+        )
+        if credential_field:
+            kinds.append(
+                (
+                    "credential_accepted",
+                    f"The target accepted credentials supplied in {credential_field}",
+                )
+            )
+            kinds.append(
+                (
+                    "credential_validity_oracle",
+                    "Successful and unsuccessful credential attempts produce distinguishable responses",
+                )
+            )
+            for kind in ("credential_accepted", "credential_validity_oracle"):
+                fact_targets[kind] = _canonical_endpoint(target) or target
+                fact_methods[kind] = request_method or "GET"
         if dynamic_source_target and re.search(
             r"You have an error in your SQL syntax|SQL syntax|MariaDB|mysql_fetch",
             classification_text,
@@ -6930,6 +7228,11 @@ def _record_typed_evidence_facts(
                     "The target response exposed a Content-Security-Policy script boundary",
                 )
             )
+            allowed_sources = _csp_script_sources(classification_text)
+            if allowed_sources:
+                fact_details["csp_policy_observation"] = {
+                    "allowed_script_sources": allowed_sources,
+                }
         if re.search(r"^Set-Cookie:|set-cookie:", classification_text, re.I | re.M):
             kinds.append(("cookie_set", "Target issued or changed a cookie"))
         if (
@@ -7333,6 +7636,11 @@ def _record_typed_evidence_facts(
                         else {}
                     ),
                     "turn_index": _non_negative_int(result.get("turn_index")),
+                    **(
+                        {"details": fact_details[kind]}
+                        if kind in fact_details
+                        else {}
+                    ),
                     **auth_provenance,
                     **{
                         key: str(value).strip()[:240]
@@ -8165,15 +8473,16 @@ def _reconcile_opportunity_claim_readiness(
                 for input_point in state.input_points
                 if isinstance(input_point, Mapping)
                 and _canonical_endpoint(input_point.get("endpoint")) == target
-                and str(input_point.get("method") or "GET").strip().upper()
-                in {"POST", "PUT", "PATCH", "DELETE"}
                 and str(input_point.get("name") or "").strip()
             ]
             if matching_inputs:
                 selected = min(
                     matching_inputs,
                     key=lambda item: (
-                        str(item.get("method") or "GET").strip().upper(),
+                        0
+                        if str(item.get("method") or "GET").strip().upper()
+                        in {"POST", "PUT", "PATCH", "DELETE"}
+                        else 1,
                         str(item.get("name") or "").strip().casefold(),
                     ),
                 )
@@ -8209,6 +8518,37 @@ def _reconcile_opportunity_claim_readiness(
                     {
                         "step": "cleanup_if_persisted",
                         "evidence": "remove a durable marker and prove its absence",
+                    },
+                ]
+        elif method == "GET" and parameter:
+            plan["browser_action_template"] = {
+                "required_action_kinds": ["expect"],
+                "instruction": (
+                    "Navigate once with the model-chosen value in the observed GET "
+                    "parameter, then submit an explicit expect action whose script "
+                    "checks the same quoted marker. Inspect final_url and text_sample "
+                    "for URL encoding. A reflected marker, dialogs from the page shell, "
+                    "or cookie readability without this assertion is not execution proof."
+                ),
+            }
+            plan["payload_encoding_constraints"] = [
+                "Preserve the marker that the expect assertion evaluates.",
+                "If browser normalization encodes syntax that the sink does not decode, "
+                "change the payload representation and navigate again.",
+            ]
+            if not plan.get("required_sequence"):
+                plan["required_sequence"] = [
+                    {
+                        "step": "control_observation",
+                        "evidence": "navigate the same parameter with a benign control",
+                    },
+                    {
+                        "step": "payload_navigation",
+                        "evidence": "navigate with the model-chosen marker payload",
+                    },
+                    {
+                        "step": "browser_execution_at_sink",
+                        "evidence": "a payload-bound expect assertion is satisfied",
                     },
                 ]
         if not bool(plan.get("claim_ready")):
@@ -13472,17 +13812,33 @@ def _merge_discovered_endpoints(
             continue
         if endpoint not in merged:
             added += 1
+        existing = merged.get(endpoint, {})
         merged[endpoint] = {
-            **merged.get(endpoint, {}),
+            **existing,
             "endpoint": endpoint,
             "method": str(raw.get("method") or "GET").strip().upper(),
-            "source_ref": _bounded_text(raw.get("source_ref") or "", limit=300),
-            "tool_id": _bounded_text(raw.get("tool_id") or "", limit=120),
-            "source_kind": _bounded_text(raw.get("source_kind") or "", limit=120),
-            "derivation_reason": _bounded_text(
-                raw.get("derivation_reason") or "", limit=480
+            "source_ref": _bounded_text(
+                raw.get("source_ref") or existing.get("source_ref") or "",
+                limit=300,
             ),
-            "priority": _bounded_text(raw.get("priority") or "", limit=40),
+            "tool_id": _bounded_text(
+                raw.get("tool_id") or existing.get("tool_id") or "",
+                limit=120,
+            ),
+            "source_kind": _bounded_text(
+                raw.get("source_kind") or existing.get("source_kind") or "",
+                limit=120,
+            ),
+            "derivation_reason": _bounded_text(
+                raw.get("derivation_reason")
+                or existing.get("derivation_reason")
+                or "",
+                limit=480,
+            ),
+            "priority": _bounded_text(
+                raw.get("priority") or existing.get("priority") or "",
+                limit=40,
+            ),
         }
     state.discovered_endpoints = _bounded_inventory_rows(
         state,
@@ -13849,16 +14205,54 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         if isinstance(row, Mapping)
         and str(row.get("cleanup_status") or "").lower() != "verified"
     ]
-    by_surface: dict[str, dict[str, Any]] = {}
+    by_surface: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _surface_entry(
+        endpoint: str,
+        mechanism_class: str = "",
+    ) -> dict[str, Any]:
+        normalized_mechanism = (
+            canonical_class_name(mechanism_class)
+            or str(mechanism_class or "").strip().lower()
+        )
+        return by_surface.setdefault(
+            (endpoint, normalized_mechanism),
+            {"endpoint": endpoint, "reasons": []},
+        )
+
+    def _observed_csp_sources(endpoint: str) -> list[str]:
+        sources: list[str] = []
+        for fact in state.evidence_facts:
+            if not isinstance(fact, Mapping) or str(
+                fact.get("kind") or ""
+            ) != "csp_policy_observation":
+                continue
+            if _canonical_endpoint(fact.get("target")) != endpoint:
+                continue
+            details = fact.get("details")
+            if isinstance(details, Mapping):
+                sources.extend(
+                    _string_values(details.get("allowed_script_sources"))
+                )
+        return list(dict.fromkeys(sources))[:16]
     for row in unvisited:
         endpoint = _canonical_endpoint(row.get("endpoint") if isinstance(row, Mapping) else row)
         if endpoint:
-            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry = _surface_entry(endpoint)
             entry["reasons"].append("unvisited_endpoint")
+            entry["method"] = str(row.get("method") or "GET").upper()
+            entry["source_kind"] = str(row.get("source_kind") or "")
+            entry["priority"] = str(row.get("priority") or "")
+            entry["frontier_priority"] = _non_negative_int(
+                row.get("frontier_priority")
+            )
+            entry["frontier_reasons"] = list(
+                _string_values(row.get("frontier_reasons"))
+            )[:8]
     for row in unreviewed:
         endpoint = _canonical_endpoint(row.get("endpoint") if isinstance(row, Mapping) else "")
         if endpoint:
-            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry = _surface_entry(endpoint)
             entry["reasons"].append("unreviewed_input")
     for row in unresolved:
         unit = row.get("unit") if isinstance(row, Mapping) else {}
@@ -13866,8 +14260,28 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
             unit.get("endpoint") if isinstance(unit, Mapping) else ""
         )
         if endpoint:
-            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry = _surface_entry(
+                endpoint,
+                str(row.get("class") or ""),
+            )
             entry["reasons"].append("unresolved_model_requirement")
+            unit_method = str(
+                unit.get("method") if isinstance(unit, Mapping) else ""
+            ).strip().upper()
+            unit_name = str(
+                unit.get("name") if isinstance(unit, Mapping) else ""
+            ).strip()
+            unit_location = str(
+                unit.get("location") if isinstance(unit, Mapping) else ""
+            ).strip()
+            unit_row = {
+                "method": unit_method or "GET",
+                "location": unit_location,
+                "name": unit_name,
+            }
+            entry.setdefault("units", [])
+            if unit_row not in entry["units"]:
+                entry["units"].append(unit_row)
             contract = proof_lane_contract(
                 str(row.get("class") or ""),
                 effect_kind=str(row.get("effect_kind") or ""),
@@ -13875,11 +14289,24 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
             if bool(contract.get("verified_change_readback_rollback_required")):
                 entry["requires_state_transaction"] = True
                 entry["reasons"].append("state_transaction_proof_required")
-            entry["mechanism_class"] = canonical_class_name(
-                row.get("class")
-            )
+            mechanism_class = canonical_class_name(row.get("class"))
+            entry["mechanism_class"] = mechanism_class
             entry["effect_kind"] = str(row.get("effect_kind") or "")
-            entry["method"] = str(row.get("method") or "GET").upper()
+            entry["method"] = unit_method or str(row.get("method") or "GET").upper()
+            if mechanism_class == "xss":
+                csp_sources = _observed_csp_sources(endpoint)
+                if csp_sources:
+                    entry["policy_constraints"] = {
+                        "allowed_script_sources": csp_sources,
+                    }
+            if unit_name and (
+                not entry.get("parameter")
+                or (
+                    mechanism_class == "brute_force"
+                    and unit_name.casefold() in _CREDENTIAL_SECRET_FIELDS
+                )
+            ):
+                entry["parameter"] = unit_name
             entry["evidence_shape"] = str(contract.get("evidence_shape") or "")
             entry["candidate_tools"] = list(
                 _string_values(contract.get("candidate_tools"))
@@ -13890,23 +14317,29 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
     for row in uncovered:
         endpoint = _canonical_endpoint(row.get("target") if isinstance(row, Mapping) else "")
         if endpoint:
-            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry = _surface_entry(
+                endpoint,
+                str(row.get("class") or ""),
+            )
             entry["reasons"].append("unproven_candidate_input")
     for row in unresolved_reviews:
         endpoint = _canonical_endpoint(row.get("endpoint"))
         if endpoint:
-            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry = _surface_entry(endpoint)
             entry["reasons"].append("blocked_surface_review")
     for obligation_id, obligation in state.obligations.items():
         if obligation_id not in open_ids or not isinstance(obligation, Mapping):
             continue
         endpoint = _canonical_endpoint(obligation.get("target"))
         if endpoint:
-            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry = _surface_entry(
+                endpoint,
+                str(obligation.get("claim_class") or ""),
+            )
             entry["reasons"].append("open_obligation")
     for row in unresolved_mutations:
         for endpoint in _durable_mutation_endpoints(row.get("endpoints") or ()):
-            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry = _surface_entry(endpoint, "state_change")
             entry["reasons"].append("unresolved_durable_mutation")
             entry["requires_state_transaction"] = True
             entry.setdefault("mechanism_class", "state_change")
@@ -13919,6 +14352,44 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
                 "candidate_tools",
                 ["http_state_change_workflow", "curl_http_probe"],
             )
+    credential_units_by_endpoint: dict[str, list[dict[str, Any]]] = {}
+    for raw_unit in state.input_points:
+        if not isinstance(raw_unit, Mapping):
+            continue
+        endpoint = _canonical_endpoint(raw_unit.get("endpoint"))
+        name = str(raw_unit.get("name") or "").strip()
+        if (
+            not endpoint
+            or name.casefold() not in (
+                _CREDENTIAL_USER_FIELDS | _CREDENTIAL_SECRET_FIELDS
+            )
+        ):
+            continue
+        unit = {
+            "method": str(raw_unit.get("method") or "GET").strip().upper(),
+            "location": str(raw_unit.get("location") or "").strip(),
+            "name": name,
+        }
+        rows = credential_units_by_endpoint.setdefault(endpoint, [])
+        if unit not in rows:
+            rows.append(unit)
+    for (endpoint, mechanism_class), entry in by_surface.items():
+        if mechanism_class not in {"auth", "brute_force", "default_credentials"}:
+            continue
+        peer_units = credential_units_by_endpoint.get(endpoint) or []
+        if peer_units:
+            entry["units"] = list(peer_units)
+            secret = next(
+                (
+                    str(unit.get("name") or "")
+                    for unit in peer_units
+                    if str(unit.get("name") or "").casefold()
+                    in _CREDENTIAL_SECRET_FIELDS
+                ),
+                "",
+            )
+            if secret:
+                entry["parameter"] = secret
     saturated = {
         endpoint: count
         for endpoint, count in state.surface_focus_streaks.items()
@@ -13932,19 +14403,26 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         not in _TERMINAL_OBLIGATION_STATUSES
     }
     debt_rows = []
-    for endpoint, row in by_surface.items():
+    for (_endpoint, _mechanism), row in by_surface.items():
         debt_rows.append(
             {
-                "endpoint": endpoint,
+                "endpoint": _endpoint,
                 "reasons": list(dict.fromkeys(row["reasons"])),
-                "currently_proving": endpoint in open_hypothesis_surfaces,
-                "focus_saturated": endpoint in saturated,
+                "currently_proving": _endpoint in open_hypothesis_surfaces,
+                "focus_saturated": _endpoint in saturated,
                 **{
                     key: row[key]
                     for key in (
                         "mechanism_class",
                         "effect_kind",
                         "method",
+                        "parameter",
+                        "units",
+                        "source_kind",
+                        "priority",
+                        "frontier_priority",
+                        "frontier_reasons",
+                        "policy_constraints",
                         "evidence_shape",
                         "candidate_tools",
                         "methodology_skill_refs",
@@ -14008,6 +14486,13 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
                     "mechanism_class",
                     "effect_kind",
                     "method",
+                    "parameter",
+                    "units",
+                    "source_kind",
+                    "priority",
+                    "frontier_priority",
+                    "frontier_reasons",
+                    "policy_constraints",
                     "evidence_shape",
                     "candidate_tools",
                     "methodology_skill_refs",
@@ -14025,6 +14510,13 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
     def _high_value_proof_debt(row: Mapping[str, Any]) -> bool:
         mechanism_class = str(row.get("mechanism_class") or "").strip().lower()
         if mechanism_class in {"xss", "brute_force", "auth"}:
+            return True
+        if (
+            str(row.get("priority") or "").strip().lower() == "high"
+            or _non_negative_int(row.get("frontier_priority")) >= 90
+        ):
+            # Evidence-bound namespace and parent-directory derivations remain
+            # visible proof surfaces until the target itself answers.
             return True
         priority, reasons = surface_frontier_priority(
             str(row.get("endpoint") or ""),
@@ -14051,6 +14543,13 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
                     "mechanism_class",
                     "effect_kind",
                     "method",
+                    "parameter",
+                    "units",
+                    "source_kind",
+                    "priority",
+                    "frontier_priority",
+                    "frontier_reasons",
+                    "policy_constraints",
                     "evidence_shape",
                     "candidate_tools",
                     "methodology_skill_refs",
@@ -14067,6 +14566,42 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         if _high_value_proof_debt(row)
         and not row["currently_proving"]
     ][:12]
+    capability_proof_surfaces = [
+        {
+            "endpoint": row["endpoint"],
+            "reasons": row["reasons"],
+            **{
+                key: row[key]
+                for key in (
+                    "mechanism_class",
+                    "effect_kind",
+                    "method",
+                    "parameter",
+                    "units",
+                    "source_kind",
+                    "priority",
+                    "frontier_priority",
+                    "frontier_reasons",
+                    "policy_constraints",
+                    "evidence_shape",
+                    "candidate_tools",
+                    "methodology_skill_refs",
+                )
+                if row.get(key)
+            },
+            **(
+                {"preferred_auth_modes": ["anonymous", "none"]}
+                if _configuration_or_diagnostic_surface(row)
+                else {}
+            ),
+        }
+        for row in debt_rows
+        if (
+            _high_value_proof_debt(row)
+            or str(row.get("mechanism_class") or "").strip().lower() == "sqli"
+        )
+        and not row["currently_proving"]
+    ][:16]
     debt_count = (
         len(unreviewed)
         + len(unvisited)
@@ -14128,6 +14663,14 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
             if high_value_proof_surfaces
             else {}
         ),
+        **(
+            {
+                "capability_proof_surfaces": capability_proof_surfaces,
+                "capability_proof_count": len(capability_proof_surfaces),
+            }
+            if capability_proof_surfaces
+            else {}
+        ),
         "policy": (
             "When switch_recommended is true, do not spend another non-repair turn "
             "on a saturated surface. Select from recommended_surfaces or persist a "
@@ -14180,6 +14723,32 @@ def _append_exploration_switch_checkpoint(state: HostTargetLoopState) -> None:
     )
 
 
+_MANDATORY_PROOF_MECHANISM_ORDER = {
+    "state_change": 0,
+    "csrf": 1,
+    "brute_force": 2,
+    "auth": 3,
+    "xss": 4,
+    "sqli": 5,
+    "path_traversal": 6,
+}
+
+
+def _mandatory_proof_rank(row: Mapping[str, Any]) -> tuple[int, str, str]:
+    mechanism = canonical_class_name(row.get("mechanism_class"))
+    if (
+        not mechanism
+        and str(row.get("source_kind") or "").strip()
+        in {"upload_parent_namespace", "directory_index_parent"}
+    ):
+        return (2, _canonical_endpoint(row.get("endpoint")), mechanism)
+    return (
+        _MANDATORY_PROOF_MECHANISM_ORDER.get(mechanism, 6),
+        _canonical_endpoint(row.get("endpoint")),
+        mechanism,
+    )
+
+
 def _mandatory_proof_rows(frontier: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Return the compact proof queue that outranks generic breadth debt."""
 
@@ -14187,7 +14756,11 @@ def _mandatory_proof_rows(frontier: Mapping[str, Any]) -> list[dict[str, Any]]:
     positions: dict[tuple[str, str], int] = {}
     for row in (
         *(frontier.get("mandatory_closure_surfaces") or ()),
-        *(frontier.get("high_value_proof_surfaces") or ()),
+        *(
+            frontier.get("capability_proof_surfaces")
+            or frontier.get("high_value_proof_surfaces")
+            or ()
+        ),
     ):
         if not isinstance(row, Mapping):
             continue
@@ -14210,6 +14783,11 @@ def _mandatory_proof_rows(frontier: Mapping[str, Any]) -> list[dict[str, Any]]:
             )[:6]
             for key in (
                 "method",
+                "parameter",
+                "units",
+                "source_kind",
+                "priority",
+                "policy_constraints",
                 "effect_kind",
                 "evidence_shape",
                 "candidate_tools",
@@ -14231,6 +14809,11 @@ def _mandatory_proof_rows(frontier: Mapping[str, Any]) -> list[dict[str, Any]]:
         }
         for key in (
             "method",
+            "parameter",
+            "units",
+            "source_kind",
+            "priority",
+            "policy_constraints",
             "effect_kind",
             "evidence_shape",
             "candidate_tools",
@@ -14239,15 +14822,69 @@ def _mandatory_proof_rows(frontier: Mapping[str, Any]) -> list[dict[str, Any]]:
             value = row.get(key)
             if value not in (None, "", [], {}):
                 compact[key] = value
-        if mechanism == "csrf" or "http_state_change_workflow" in (
+        if mechanism == "state_change":
+            compact["action_contract"] = dict(
+                _STATE_CHANGE_PROOF_ACTION_CONTRACT
+            )
+        elif mechanism == "csrf":
+            compact["action_contract"] = dict(
+                _CSRF_STATE_CHANGE_PROOF_ACTION_CONTRACT
+            )
+        elif mechanism == "brute_force":
+            compact["action_contract"] = dict(
+                _BOUNDED_CREDENTIAL_PROOF_ACTION_CONTRACT
+            )
+        elif mechanism == "sqli":
+            compact["action_contract"] = dict(
+                _SQL_DATA_ACCESS_PROOF_ACTION_CONTRACT
+            )
+        elif mechanism == "xss":
+            action_contract = dict(_BROWSER_EXECUTION_PROOF_ACTION_CONTRACT)
+            policy_constraints = compact.get("policy_constraints")
+            if isinstance(policy_constraints, Mapping):
+                action_contract["policy_constraints"] = dict(
+                    policy_constraints
+                )
+            method = str(compact.get("method") or "GET").strip().upper()
+            parameter = str(compact.get("parameter") or "").strip()
+            if method in {"POST", "PUT", "PATCH"} and parameter:
+                template = browser_action_template(parameter)
+                action_contract.update(
+                    {
+                        "method": method,
+                        "parameter": parameter,
+                        "parameter_selector": template["parameter_selector"],
+                        "submit_selector": template["submit_selector"],
+                        "required_action_kinds": template[
+                            "required_action_kinds"
+                        ],
+                    }
+                )
+            elif method == "GET" and parameter:
+                action_contract.update(
+                    {
+                        "method": method,
+                        "parameter": parameter,
+                        "required_action_kinds": ["expect"],
+                    }
+                )
+            compact["action_contract"] = action_contract
+        elif "http_state_change_workflow" in (
             _string_values(compact.get("candidate_tools"))
         ):
             compact["action_contract"] = dict(
                 _STATE_CHANGE_PROOF_ACTION_CONTRACT
             )
+        elif str(compact.get("priority") or "").strip().lower() == "high":
+            compact["action_contract"] = dict(
+                _HTTP_SURFACE_PROBE_ACTION_CONTRACT
+            )
         positions[identity] = len(rows)
         rows.append(compact)
-    return rows[:8]
+    ordered = sorted(rows, key=_mandatory_proof_rank)[:12]
+    for index, row in enumerate(ordered, start=1):
+        row["priority_rank"] = index
+    return ordered
 
 
 def _mandatory_proof_deadline_phase(
@@ -14344,6 +14981,8 @@ def _append_mandatory_proof_checkpoint(
                 },
                 "instruction": (
                     "Observed mechanism proof outranks generic breadth and evidence triage. "
+                    "Work surfaces in priority_rank order; if one is blocked, record "
+                    "the exact blocker and advance to the next ranked surface. "
                     "Use the exact tool_contract in proof_frontier. Durable writes and stored "
                     "client execution must use http_state_change_workflow with change, "
                     "post_change_readback, effect_probe when needed, rollback and restoration "
@@ -15699,6 +16338,9 @@ def _record_durable_mutation_outcome(
     # hyperlinks; treating every URL in a response as target state creates
     # cleanup debt on hosts that were never touched.
     endpoints = _durable_mutation_endpoints(arguments)
+    artifact_endpoint = _upload_artifact_probe_endpoint(arguments)
+    if artifact_endpoint:
+        endpoints = list(dict.fromkeys((*endpoints, artifact_endpoint)))
     workflow_request_fields = (
         "baseline",
         "change",
@@ -15788,7 +16430,7 @@ def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
             continue
         if not str(raw_fact.get("summary") or "").strip().upper().startswith("HTTP 404"):
             continue
-        target = str(raw_fact.get("target") or "").strip().rstrip("/")
+        target = _canonical_endpoint(raw_fact.get("target"))
         if target:
             missing_after_mutation[target] = max(
                 missing_after_mutation.get(target, 0),
@@ -15799,6 +16441,18 @@ def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
         if not isinstance(raw, Mapping):
             continue
         row = dict(raw)
+        request_arguments = row.get("request_arguments")
+        if isinstance(request_arguments, Mapping):
+            artifact_endpoint = _upload_artifact_probe_endpoint(request_arguments)
+            if artifact_endpoint:
+                row["endpoints"] = list(
+                    dict.fromkeys(
+                        (
+                            *_string_values(row.get("endpoints")),
+                            artifact_endpoint,
+                        )
+                    )
+                )
         if str(row.get("cleanup_status") or "").lower() == "verified":
             rows.append(row)
             continue
@@ -15809,8 +16463,7 @@ def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
             and row.get("baseline_verified")
         )
         later_absence_proven = bool(
-            row.get("change_verified")
-            and row.get("baseline_verified")
+            row.get("baseline_verified")
             and any(
                 missing_after_mutation.get(
                     str(endpoint or "").strip().rstrip("/"),
@@ -16000,7 +16653,7 @@ def _derived_probe_surfaces_from_evidence(
                         "namespace; probe the namespace so sibling entries referenced "
                         "by its response can be discovered without guessing names."
                     ),
-                    "priority": "medium",
+                    "priority": "high",
                 },
             )
     if not derived and _upload_request_descriptor(arguments):
@@ -17985,18 +18638,18 @@ def unvisited_surface_endpoints(
             source_kind=str(row.get("source_kind") or ""),
             priority_hint=str(row.get("priority") or ""),
         )
-        unvisited.append(
-            (
-                priority,
-                {
-                    "endpoint": endpoint,
-                    "method": method,
-                    "source_ref": source_ref,
-                    "frontier_priority": priority,
-                    "frontier_reasons": list(priority_reasons),
-                },
-            )
-        )
+        surface_row = {
+            "endpoint": endpoint,
+            "method": method,
+            "source_ref": source_ref,
+            "frontier_priority": priority,
+            "frontier_reasons": list(priority_reasons),
+        }
+        if str(row.get("source_kind") or "").strip():
+            surface_row["source_kind"] = str(row["source_kind"])
+        if str(row.get("priority") or "").strip():
+            surface_row["priority"] = str(row["priority"])
+        unvisited.append((priority, surface_row))
     ordered = [row for _, row in sorted(unvisited, key=lambda item: (-item[0], item[1]["endpoint"], item[1]["method"]))]
     return ordered if limit is None else ordered[: max(0, limit)]
 
@@ -18944,7 +19597,10 @@ def validate_agent_decision_turn(
             "context_turn_index": context_turn,
         }
         if not any(
-            isinstance(row, Mapping) and bool(row.get("context_replay_safe"))
+            isinstance(row, Mapping)
+            and bool(row.get("context_replay_safe"))
+            and str(row.get("content") or "") == str(context_record.get("content") or "")
+            and _non_negative_int(row.get("context_turn_index")) == context_turn
             for row in update.transcript
         ):
             # The provider context is part of the conversation that produced the

@@ -1955,6 +1955,148 @@
       "status": "closed_by_replay",
       "owner": "report-runtime",
       "notes": "The cutoff is captured in-process before reconciliation starts. Genuine orphaned direct writers from a previous process still transition to retryable deferred state."
+    },
+    {
+      "id": "r192-upload-namespace-metadata",
+      "title": "A later blank endpoint observation cannot erase richer discovery provenance",
+      "category": "coverage",
+      "invariant": "Merging the same discovered endpoint must preserve non-empty source, priority and derivation metadata already established by an evidence-bound derived surface.",
+      "root_mechanism": "R192 derived the upload namespace as a high-value sibling-discovery surface, then a later blank observation erased its source_kind and priority, starving the users-directory lane.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_blank_endpoint_observation_does_not_erase_derivation_priority"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "The target response still decides whether a directory index is exposed; this only preserves the model-facing discovery priority and evidence provenance."
+    },
+    {
+      "id": "r192-credential-control-promotion",
+      "title": "A target success page promotes a credential-derived brute-force proof lane",
+      "category": "capability-conversion",
+      "invariant": "A credential-bearing request whose response explicitly establishes an authenticated area must create credential-accepted and validity-oracle evidence, while bounded repetition remains required before a brute-force claim.",
+      "root_mechanism": "R192 obtained a valid credential response through the observed login query but recorded only http_response, so the brute-force lane never became an actionable proof obligation.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_credential_success_page_creates_brute_force_control_evidence"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "evidence-reducer",
+      "notes": "Explicit success language plus username/password fields is required. The plan remains not claim-ready until bounded invalid attempts and a validity/rate-limit oracle are recorded."
+    },
+    {
+      "id": "r192-dom-browser-execution-reflexion",
+      "title": "GET DOM sinks expose an encoding-aware expect contract and repeated misses force strategy change",
+      "category": "model-guidance",
+      "invariant": "A query-borne client sink must carry an explicit payload-bound expect action; observed encoded reserved syntax triggers immediate reflection, and two distinct no-effect browser attempts without that signal force a strategy or surface switch.",
+      "root_mechanism": "R192 repeatedly navigated the same DOM parameter with changed markers while browser normalization left syntax encoded and every expect assertion remained false.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_get_dom_xss_plan_requires_payload_bound_browser_assertion",
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_browser_payload_misses_switch_away_from_the_same_sink",
+        "tests/unit/test_host_target_agent_loop.py::test_encoded_reserved_syntax_triggers_browser_reflexion_after_one_attempt"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-planner",
+      "notes": "The platform supplies proof mechanics and bounded reflexion; payload choice and the final vulnerability judgment remain model/Judge-owned. Observed %2F/%3D text is treated as parser evidence rather than a reason to change only the marker."
+    },
+    {
+      "id": "r192-frontier-mechanism-identity",
+      "title": "Different mechanisms on one endpoint retain separate proof obligations",
+      "category": "coverage",
+      "invariant": "Frontier identity is endpoint plus canonical mechanism for proof work; auth, brute force, XSS and state-change rows on one endpoint must not overwrite one another.",
+      "root_mechanism": "The breadth frontier grouped only by endpoint, so the last observed mechanism replaced earlier proof lanes. R192 exposed this as auth/brute competition and stale state-change work crowding higher-value mechanisms.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_exploration_frontier_marks_unproven_client_and_credential_lanes"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "Endpoint review remains its own blank-mechanism lane. Credential-shaped units are merged only within the same endpoint for auth/brute action contracts."
+    },
+    {
+      "id": "r192-mechanism-action-contracts",
+      "title": "Mandatory proof surfaces expose exact mechanism-specific action contracts",
+      "category": "proof-planner",
+      "invariant": "Mandatory CSRF, state-change, brute-force, browser-execution and derived-namespace surfaces must carry their observed transport, fields, policy constraints and bounded action contract before the model selects tools.",
+      "root_mechanism": "R192 surfaced mechanism debt but required the model to reconstruct tool schemas and proof semantics from generic prose, causing incorrect GET/post, credential repetition and browser payload shapes.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_mandatory_proof_contracts_carry_mechanism_specific_actions",
+        "tests/unit/test_host_target_agent_loop.py::test_csp_policy_observation_is_routed_to_the_observed_post_proof_lane"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-planner",
+      "notes": "The platform supplies mechanics and observed constraints only; the model still owns hypothesis, payload, tool selection and claim scope."
+    },
+    {
+      "id": "r192-upload-artifact-cleanup-identity",
+      "title": "Failed upload cleanup binds to the exact artifact, not only its directory",
+      "category": "mutation-lifecycle",
+      "invariant": "An upload workflow derives the exact served child URL from its filename and readback path; a later canonical 404 at that child can close cleanup debt even when the original workflow failed before reporting a verified change.",
+      "root_mechanism": "R192 recorded only /hackable/uploads and /vulnerabilities/upload for a failed upload transaction. Later 404 readbacks of rupq9probe.php could not match, leaving a nonexistent artifact as the first mandatory state-change debt and crowding CSRF/brute proof.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_later_exact_artifact_absence_closes_failed_upload_cleanup_debt",
+        "tests/unit/test_host_target_agent_loop.py::test_resume_reconciliation_derives_legacy_upload_artifact_endpoint"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "mutation-runtime",
+      "notes": "Matching uses the canonical target without payload query parameters. A rollback response alone still cannot close debt."
+    },
+    {
+      "id": "r192-context-cache-projection",
+      "title": "Provider history is append-only and projected at a bounded prompt-cost target",
+      "category": "context-runtime",
+      "invariant": "Every workboard is persisted before its assistant/tool continuation so the prior request remains a byte prefix; durable transcript watermark remains 316.8K tokens while provider projection stays bounded by stable summaries and a short raw tail.",
+      "root_mechanism": "R192 persisted only the first workboard, then omitted every later mutable tail from history. The next provider request diverged before its latest assistant/tool outputs, losing cache credit, while raw history grew to 573K characters before projection.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_host_turns_keep_durable_history_and_context_tails_append_only",
+        "tests/unit/test_host_target_agent_loop.py::test_r192_frozen_state_projects_a_smaller_cache_safe_prompt"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "context-runtime",
+      "notes": "The raw transcript and its 316.8K-token floor are unchanged. Only the provider projection compacts stable chunks; the live typed workboard remains authoritative."
+    },
+    {
+      "id": "r192-high-watermark-lane-routing",
+      "title": "Every historical high-watermark capability gap remains in the bounded proof frontier",
+      "category": "capability-routing",
+      "invariant": "CSRF, brute force, CSP/DOM browser execution, blind/error SQL data access and evidence-bound user namespaces remain independently visible mandatory lanes until target evidence or a Judge verdict resolves them.",
+      "root_mechanism": "The frontier limited and ranked only a subset of mechanisms. SQL injection was not marked high-value, derived namespaces could sort behind generic work, and endpoint-only grouping hid companion credential lanes.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "pending",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_mandatory_frontier_keeps_every_high_watermark_gap_lane",
+        "tests/unit/test_host_target_agent_loop.py::test_exploration_frontier_marks_unproven_client_and_credential_lanes"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "The frontier contains mechanics, not oracle answers. The model still chooses and proves each mechanism; the 20-finding floor remains empirical_pending until a live trace certifies it."
     }
   ]
 }

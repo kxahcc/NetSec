@@ -316,7 +316,10 @@ def browser_action_template(parameter: str) -> dict[str, Any]:
             "Submit the observed form in Chromium with the model-chosen "
             "marker payload, then submit an explicit expect action whose script "
             "names the same quoted marker and proves target-triggered execution. "
-            "A GET navigation containing the parameter does not exercise a POST sink."
+            "A GET navigation containing the parameter does not exercise a POST "
+            "sink. Preserve parser and attribute separators when the sink decodes "
+            "URL text; decodeURI preserves percent-encoded reserved separators, so "
+            "encoding guidance must be checked against the target's actual parser."
         ),
     }
 

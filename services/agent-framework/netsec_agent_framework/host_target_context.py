@@ -145,11 +145,13 @@ _JUDGE_TERMINAL_OBLIGATION_STATUSES = OBLIGATION_TERMINAL_STATUSES
 _OPEN_OBLIGATION_WINDOW = 4
 _RECENT_TERMINAL_OBLIGATIONS = 2
 _MAX_OPEN_OBLIGATION_IDS = 32
-# One early workboard is enough to anchor historical intent. The current typed
-# workboard is appended on every turn, so replaying a second superseded snapshot
-# only duplicates mutable state and increases the uncached prompt tail.
-_MAX_REPLAY_CONTEXT_MESSAGES = 1
-_HISTORY_FULL_TAIL_MESSAGES = 24
+# Persist every workboard at its original conversation position. The following
+# assistant/tool turn then extends the exact provider prefix instead of
+# invalidating cache after the previous mutable tail. Historical projection
+# later replaces stable chunks with compact summaries; the current workboard
+# remains the authoritative live tail.
+_MAX_REPLAY_CONTEXT_MESSAGES = 256
+_HISTORY_FULL_TAIL_MESSAGES = 8
 _HISTORY_CHUNK_MESSAGES = 32
 _HISTORY_TOOL_SUMMARY_CHARS = 180
 _HISTORY_DECISION_REASON_CHARS = 200
@@ -157,10 +159,10 @@ _HISTORY_GUIDANCE_CHARS = 320
 # The provider transcript ceiling is a hard safety limit, not the prompt-cost
 # target. R189 reached 486K prompt characters (~121K tokens) with no
 # projection compaction because the old trigger was 85% of a 316.8K-token
-# ceiling. Compact the historical provider projection at one quarter of the
-# durable ceiling instead; the persisted transcript and its watermark remain
-# unchanged, so artifact recovery and the full workset stay available.
-_MIN_HISTORY_COMPACTION_TRIGGER_CHARS = 190_000
+# ceiling. Compact the provider projection at a bounded prompt-cost target;
+# the persisted transcript and its durable watermark remain unchanged, so
+# artifact recovery and the full workset stay available.
+_HOST_PROVIDER_PROJECTION_TARGET_CHARS = 112_000
 _HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO = 0.25
 
 
@@ -260,16 +262,19 @@ class HostTargetPromptAssembler:
             or 0
         )
         history_compaction_trigger_chars = (
-            max(
-                1,
-                int(
-                    transcript_ceiling_tokens
-                    * 4
-                    * _HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO
+            min(
+                _HOST_PROVIDER_PROJECTION_TARGET_CHARS,
+                max(
+                    1,
+                    int(
+                        transcript_ceiling_tokens
+                        * 4
+                        * _HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO
+                    ),
                 ),
             )
             if transcript_ceiling_tokens > 0
-            else _MIN_HISTORY_COMPACTION_TRIGGER_CHARS
+            else _HOST_PROVIDER_PROJECTION_TARGET_CHARS
         )
         projected_transcript, history_projection_metrics = (
             _provider_history_projection(
@@ -654,12 +659,12 @@ def _provider_history_projection(
             "kind": "historical_transcript_chunk",
             "start_message_index": chunk_start,
             "message_count": len(chunk),
-            "decisions": decisions[-4:],
-            "tools": tools[-6:],
-            "guidance": guidance[-3:],
-            "omitted_decisions": max(0, len(decisions) - 4),
-            "omitted_tools": max(0, len(tools) - 6),
-            "omitted_guidance": max(0, len(guidance) - 3),
+            "decisions": decisions[-3:],
+            "tools": tools[-3:],
+            "guidance": guidance[-2:],
+            "omitted_decisions": max(0, len(decisions) - 3),
+            "omitted_tools": max(0, len(tools) - 3),
+            "omitted_guidance": max(0, len(guidance) - 2),
         }
         projected.append(
             {
