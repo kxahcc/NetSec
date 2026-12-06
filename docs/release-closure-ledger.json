@@ -2277,6 +2277,23 @@
       "status": "closed_by_replay",
       "owner": "host-runtime",
       "notes": "Context and token envelope values retain their normal override semantics; only max_tool_calls is merged monotonically for the persistent Host target session."
+    },
+    {
+      "id": "r193-record-missing-safe-draft-retry",
+      "title": "A Judge record_missing verdict permits exactly one safe-draft retry after storage repair",
+      "category": "evidence-integrity",
+      "invariant": "A safe claim downgraded only because its evidence records were unreadable remains retryable once under the same report policy. A second record_missing result is terminal, preventing loops. Evidence refs retain the full atomic group on the retry.",
+      "root_mechanism": "The R193 package reused the persistent runtime but not the prior package's artifacts directory. Every cited blind-SQLi file resolved as record_missing, so Judge confirmed the mechanism yet the terminal needs_evidence row caused the conservative opportunity to disappear permanently.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "850282dc9",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_record_missing_safe_draft_gets_one_readable_retry"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "evidence-runtime",
+      "notes": "The retry is Judge-gated and bounded to generation two. Normal evidence-contract failures still use the ordinary revision path and never receive this infrastructure retry."
     }
   ]
 }
