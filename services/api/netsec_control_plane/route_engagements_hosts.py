@@ -569,6 +569,29 @@ def register_engagement_host_routes(
         loop_status = str(payload.get("status") or "").strip()
         state = HostTargetLoopState.model_validate(payload.get("state") or {})
         original_terminal_status = state.terminal_status
+        # Freeze the IDs recorded by the previous terminal-guard pass. The
+        # reconciliation below is allowed to record newly discovered residual
+        # work for future readers, but that same request must not use those new
+        # IDs to authorize its own completion.
+        recorded_unsubmitted_obligations = set(
+            str(item)
+            for item in state.budget.get(
+                "settlement_unsubmitted_claim_ready_obligation_ids",
+                (),
+            )
+            if str(item)
+        )
+        recorded_unsubmitted_opportunities = set(
+            str(item)
+            for item in state.budget.get(
+                "settlement_unsubmitted_claim_ready_opportunity_ids",
+                (),
+            )
+            if str(item)
+        )
+        original_claim_ready_obligations, original_claim_ready_opportunities = (
+            claim_ready_ids(state)
+        )
         if state.engagement_id != engagement_id or state.host_run_id != run_id:
             raise ContractViolation(
                 "Host target loop completion identity does not match its Host run"
@@ -632,42 +655,29 @@ def register_engagement_host_routes(
                 )
             )
         )
-        recorded_unsubmitted_obligations = set(
-            str(item)
-            for item in state.budget.get(
-                "settlement_unsubmitted_claim_ready_obligation_ids",
-                (),
-            )
-            if str(item)
-        )
-        recorded_unsubmitted_opportunities = set(
-            str(item)
-            for item in state.budget.get(
-                "settlement_unsubmitted_claim_ready_opportunity_ids",
-                (),
-            )
-            if str(item)
-        )
         unexpected_claim_ready_ids = [
             *(
                 obligation_id
-                for obligation_id in claim_ready_obligations
+                for obligation_id in dict.fromkeys(
+                    (
+                        *original_claim_ready_obligations,
+                        *claim_ready_obligations,
+                    )
+                )
                 if obligation_id not in recorded_unsubmitted_obligations
             ),
             *(
                 opportunity_id
-                for opportunity_id in claim_ready_opportunities
+                for opportunity_id in dict.fromkeys(
+                    (
+                        *original_claim_ready_opportunities,
+                        *claim_ready_opportunities,
+                    )
+                )
                 if opportunity_id not in recorded_unsubmitted_opportunities
             ),
         ]
-        if (
-            loop_status == "finished"
-            and unexpected_claim_ready_ids
-            and not (
-                truthful_partial_finish
-                and bool(state.budget.get("terminal_guard_finished_partial"))
-            )
-        ):
+        if loop_status == "finished" and unexpected_claim_ready_ids:
             raise ContractViolation(
                 "Host target loop cannot finish with unrecorded claim-ready evidence"
             )

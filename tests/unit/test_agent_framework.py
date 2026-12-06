@@ -34,6 +34,10 @@ from netsec_agent_framework import (  # noqa: E402
     route_operator_intake,
 )
 from netsec_agent_framework import AgentGraphRunRequest, run_netsec_v2_graph  # noqa: E402
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopState,
+    claim_ready_ids,
+)
 from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     AgentFrameworkDependencyError,
     build_netsec_dry_run_node_handlers,
@@ -4114,6 +4118,16 @@ def test_host_start_gate_activates_one_persistent_target_session(
         "evidence_refs": ["ev-ready"],
         "report_fields": {},
     }
+    ready_obligations, _ready_opportunities = claim_ready_ids(
+        HostTargetLoopState.model_validate(loop_state)
+    )
+    assert recorded_ready_id in ready_obligations
+    assert recorded_ready_id not in set(
+        loop_state["budget"].get(
+            "settlement_unsubmitted_claim_ready_obligation_ids",
+            (),
+        )
+    )
     rejected_unrecorded_ready = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
         json={
@@ -4122,7 +4136,7 @@ def test_host_start_gate_activates_one_persistent_target_session(
             "state": loop_state,
         },
     )
-    assert rejected_unrecorded_ready.status_code == 400
+    assert rejected_unrecorded_ready.status_code == 400, rejected_unrecorded_ready.text
     assert "unrecorded claim-ready evidence" in rejected_unrecorded_ready.text
     loop_state["budget"][
         "settlement_unsubmitted_claim_ready_obligation_ids"
