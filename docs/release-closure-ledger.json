@@ -1815,6 +1815,45 @@
       "status": "closed_by_replay",
       "owner": "agent-platform",
       "notes": "The typed upload-parent fact is now authoritative for directory-listing opportunity identity. The Judge still decides whether and how the listing is reported."
+    },
+    {
+      "id": "r191-state-change-form-name-contract",
+      "title": "State-change form bodies follow the target's observed case-sensitive field names",
+      "category": "tool_contract",
+      "invariant": "A POST form workflow must align model-written field names to the exact names in the latest target baseline before executing the change; it may not require the model to rediscover camelCase/name spelling by another failed write.",
+      "root_mechanism": "R191 stored-XSS attempts sent lower-case txtname/mtxmessage while the target form used txtName/mtxMessage and submit names; the workflow failed change verification even though the form was observed.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "38a0ecf65",
+      "fail_first_tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_form_fields_align_to_observed_html_names"
+      ],
+      "replay_evidence": [
+        "services/api/netsec_control_plane/runner_tool_mixins.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "tool-runtime",
+      "notes": "Field name case and observed submit-control presence are normalized from the baseline document; values, assertions and the Judge decision remain model/Judge-owned."
+    },
+    {
+      "id": "r191-csp-browser-action-contract",
+      "title": "POST client sinks require a fill, click and payload-bound execution assertion",
+      "category": "evidence",
+      "invariant": "A POST/reflected or CSP form sink is not claim-ready from reflection or a GET navigation; Chromium actions must include fill, click and an expect assertion naming the same marker.",
+      "root_mechanism": "R191 CSP attempts used a script-bearing reflection but did not reliably complete a form submit plus a payload-bound execution assertion, leaving the client_execution lane unproven.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "38a0ecf65",
+      "fail_first_tests": [
+        "tests/unit/test_proof_plan.py::test_transaction_and_resource_selectors_have_explicit_sequences",
+        "tests/unit/test_host_target_agent_loop.py::test_claim_ready_projection_cannot_ignore_a_post_only_xss_lane"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/proof_plan.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-planner",
+      "notes": "The browser action template now explicitly requires an expect action; the platform still does not choose the payload or vulnerability class."
     }
   ]
 }
