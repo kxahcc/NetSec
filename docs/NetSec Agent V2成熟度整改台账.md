@@ -3116,3 +3116,31 @@ extended `4/8`、cache `79.87%`、121 turns、149 Host calls，scorecard `0.69 /
 当前反算 R191 为 11 个真实唯一 finding。R191 的 runtime ratchet 仍失败：cache、turns、
 model calls、per-finding cost 和缺失 runtime metrics 都没有被离线修复追认。下一次 live run
 仍必须在 clean exact build、full regression、holdout 和 pre-run release gate 全部通过后才可启动。
+
+### R192 live acceptance 结果与生命周期收口（2026-12-06）
+
+R192 以 `0ad2c2950` 启动，完成过程中发现并修复两个阻断生命周期的问题，最终恢复服务为
+`804487e7f`：
+
+- refuted exact opportunity 仍被反复算作 claim-ready，使 graph 已 `finished` 但
+  `target-loop:complete` 返回 400，Host run 和 supervisor 长时间悬挂；
+- 后台 startup reconciliation 在慢启动后误把本进程刚启动的 Report Writer 标成
+  `process_interrupted`。
+
+两个问题均已由 fail-first unit + deterministic replay 关闭。修复后从原 checkpoint 完成当前
+run，而不是重头再测：Host run `succeeded`、Host state `finished`、报告 `final`，终态
+active tasks / leases 均为 0。上传探针已删除，`/hackable/uploads/` 二次回读为空。
+
+客观 live 结果：
+
+- 14 个唯一 confirmed findings，0 重复，evidence-bound ratio `1.0`；
+- core recall `6/6`；extended recall `4/8`；
+- 已恢复 reflected/stored XSS、SQLi、command injection、path traversal、file upload、
+  weak session、upload directory、phpinfo 和 setup exposure；
+- 仍缺 CSRF password change、CSP bypass、user directory listing 和 canonical brute-force；
+- cache `80.35%`、prompt median `55,598`、110 turns、126 Host calls、217 tool calls；
+- scorecard `0.65 / FAIL`，能力 floor、coverage、runtime ratchet 和 report currentness 仍失败。
+
+随后 full unit `4724 passed, 4 skipped`、deterministic replay `54/54`、holdout `98 passed`、
+frontend typecheck/build 全部通过。post-run release gate 仍明确 FAIL，`release_accepted=false`：
+当前分支不能 stage-lock，也不能把这次 lifecycle 成功误写成能力验收成功。
