@@ -8762,7 +8762,7 @@ def _report_writer_full_markdown(
     # Large reports are always composed from bounded calls.  The former
     # one-shot path reliably ended exactly at the 16K completion cap and then
     # retried the same impossible request three times.
-    if complexity > 4 or len(user) > 20000:
+    if confirmed_total > 1 or complexity > 4 or len(user) > 20000:
         try:
             markdown = _sanitize_report_internal_identifiers(_batched_markdown())
             _validate(markdown)

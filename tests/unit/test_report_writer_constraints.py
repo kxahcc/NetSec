@@ -647,14 +647,16 @@ def test_english_batched_report_keeps_execution_integrity_heading() -> None:
         }
     ]
 
+    provider = _BatchedSchemaProvider()
     markdown = _report_writer_full_markdown(
-        _BatchedSchemaProvider(),
+        provider,
         dossier,
         "results",
         "en-US",
     )
 
     assert "## Execution Integrity & Target Impact" in markdown
+    assert len(provider.calls) > 1
 
 
 def test_report_required_headings_are_the_rendered_canonical_headings() -> None:
