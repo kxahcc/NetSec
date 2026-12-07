@@ -3192,9 +3192,12 @@ R194 没有启动新的 live run。审计确认并关闭了三类跨场景的平
   target mutation 的 cleanup/restoration 仍保持强制。
 - Report Writer 的 English execution-integrity 生成标题与校验标题改为同一 canonical
   heading map，required sections 不再通过另一份硬编码列表和 `insert` 维护。
+- coverage debt 合并后仍保留唯一 alias 解析；compact coverage rows 和 settlement
+  readiness 始终暴露 exact `debt_id`。已由 exact-unit/frontier 独立投影的 input 和
+  endpoint-visit debt 不再重复占用 volatile context。
 
 新增 fail-first 回归覆盖 206/403 观察、policy block 与 invalid argument 区分、proof sink
-直写、proof-only settlement、单一报告章节来源以及泛化运行时债守卫。相关 Host loop、
+直写、proof-only settlement、pre-merge debt alias、settlement exact debt ids、单一报告章节来源以及泛化运行时债守卫。相关 Host loop、
 adapter/tool gateway、tool envelope、report writer、v2 contract 与 guard suites 通过。
 
 仍未关闭的边界债：

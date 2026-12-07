@@ -3393,6 +3393,8 @@ def test_declared_proof_channel_delivery_is_not_target_mutation_debt() -> None:
         },
     )
     assert state.durable_mutations == []
+    assert settlement_reading(state)["unresolved_durable_mutations"] == []
+    assert settlement_reading(state)["counts"]["mutation"] == 0
 
 
 def test_durable_mutation_preserves_redacted_workflow_recovery_requests() -> None:
@@ -20659,6 +20661,62 @@ def test_explicit_coverage_deferral_finishes_without_hiding_debt() -> None:
     assert reading["explicit_deferral_debt_count"] == 1
     assert reading["explicit_deferrals"][0]["debt_id"] == debt["debt_id"]
     assert reading["explicit_deferrals"][0]["disposition"] == "explicit_deferral"
+
+
+def test_deferral_accepts_a_unique_pre_merge_debt_id_alias() -> None:
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
+
+    target = "http://target.test/merged"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-1", "ev-2"],
+        evidence_index={
+            "ev-1": {"evidence_ref": "ev-1", "target": target},
+            "ev-2": {"evidence_ref": "ev-2", "target": target},
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": f"opp-{index}",
+                "target": target,
+                "method": "POST",
+                "parameter": "message",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": [f"ev-{index}"],
+                "suggested_claim_classes": ["xss"],
+            }
+            for index in (1, 2)
+        ],
+    )
+    debt = next(
+        row
+        for row in build_canonical_domain_ledger(state).coverage_debt
+        if row.kind == "evidence_triage"
+    )
+    alias = next(
+        row
+        for row in debt.metadata["merged_debt_ids"]
+        if row != debt.debt_id
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "close",
+            "deferred_coverage_records": [
+                _deferral_payload(
+                    {
+                        "debt_id": alias,
+                        "kind": debt.kind,
+                        "target": debt.target,
+                    },
+                    evidence_refs=["ev-1"],
+                )
+            ],
+        },
+    )
+
+    assert updated.deferred_coverage_records[0]["debt_id"] == debt.debt_id
 
 
 def test_finish_after_explicit_deferral_does_not_reopen_settlement() -> None:

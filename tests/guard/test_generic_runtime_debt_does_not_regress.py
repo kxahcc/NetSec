@@ -146,7 +146,14 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
     )
     assert "def tool_result_observed(" in host_loop
     assert "_declared_proof_channel_endpoints(state)" in host_loop
+    assert "def _coverage_debt_identity_aliases(" in host_loop
     assert "_declared_proof_channel_endpoints(state)" in adapters
+    assert '"debt_id": field("debt_id")' in _source(
+        "services/agent-framework/netsec_agent_framework/host_target_context.py"
+    )
+    assert '"blocking_debt_ids"' in _source(
+        "services/agent-framework/netsec_agent_framework/host_target_context.py"
+    )
     assert "def _report_writer_required_headings(" in app
     assert "required.insert(" not in app
 

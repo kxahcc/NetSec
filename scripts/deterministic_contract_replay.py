@@ -2716,6 +2716,112 @@ def replay() -> dict[str, Any]:
         )
     )
 
+    def r194_proof_sink_delivery_creates_no_cleanup_debt() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-r194-proof-sink",
+            host_run_id="run-r194-proof-sink",
+            target="http://target.test/",
+            obligations={},
+            objective_scope={"proof_channels": ["http://proof.test/upload"]},
+        )
+        _record_durable_mutation_outcome(
+            state,
+            {
+                "tool_id": "http_state_change_workflow",
+                "status": "success",
+                "request_arguments": {
+                    phase: {
+                        "url": "http://proof.test/upload",
+                        "method": "POST",
+                    }
+                    for phase in (
+                        "change",
+                        "post_change_readback",
+                        "rollback",
+                        "readback",
+                    )
+                },
+                "payload": {
+                    "change_executed": True,
+                    "change_verified": True,
+                },
+            },
+        )
+        reading = settlement_reading(state)
+        assert state.durable_mutations == []
+        assert reading["unresolved_durable_mutations"] == []
+        assert reading["counts"]["mutation"] == 0
+
+    scenarios.append(
+        _scenario(
+            "r194_proof_sink_delivery_creates_no_cleanup_debt",
+            r194_proof_sink_delivery_creates_no_cleanup_debt,
+        )
+    )
+
+    def r194_debt_id_alias_resolves_only_to_current_merged_debt() -> None:
+        target = "http://target.test/merged"
+        state = HostTargetLoopState(
+            engagement_id="eng-r194-debt-alias",
+            host_run_id="run-r194-debt-alias",
+            target="http://target.test/",
+            obligations={},
+            evidence_refs=["ev-1", "ev-2"],
+            evidence_index={
+                "ev-1": {"evidence_ref": "ev-1", "target": target},
+                "ev-2": {"evidence_ref": "ev-2", "target": target},
+            },
+            evidence_opportunities=[
+                {
+                    "opportunity_id": f"opp-{index}",
+                    "target": target,
+                    "method": "POST",
+                    "parameter": "message",
+                    "fact_kinds": ["browser_execution"],
+                    "evidence_refs": [f"ev-{index}"],
+                    "suggested_claim_classes": ["xss"],
+                }
+                for index in (1, 2)
+            ],
+        )
+        debt = next(
+            row
+            for row in build_canonical_domain_ledger(state).coverage_debt
+            if row.kind == "evidence_triage"
+        )
+        alias = next(
+            row
+            for row in debt.metadata["merged_debt_ids"]
+            if row != debt.debt_id
+        )
+        updated, _condition = validate_agent_decision_turn(
+            state,
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "deferred_coverage_records": [
+                    {
+                        "debt_id": alias,
+                        "kind": debt.kind,
+                        "target": debt.target,
+                        "basis": ["ev-1"],
+                        "evidence_refs": ["ev-1"],
+                        "reason": "Record the exact unresolved merged debt.",
+                        "unresolved_effect": "No client-side execution is claimed.",
+                        "risk_rationale": "Residual risk remains explicit in the report.",
+                    }
+                ],
+            },
+        )
+        assert updated.deferred_coverage_records[0]["debt_id"] == debt.debt_id
+
+    scenarios.append(
+        _scenario(
+            "r194_debt_id_alias_resolves_only_to_current_merged_debt",
+            r194_debt_id_alias_resolves_only_to_current_merged_debt,
+        )
+    )
+
     return {
         "schema_version": "netsec.deterministic_contract_replay/1",
         "source_run": "r164",

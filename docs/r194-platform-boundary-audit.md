@@ -63,6 +63,26 @@ Closure:
 - Regression tests assert the exact English heading and the absence of the old
   conjunction variant.
 
+### 4. Coverage debt identity could drift or disappear from the workboard
+
+The canonical ledger collapses duplicate work and records the prior identities
+in `merged_debt_ids`. The deferral contract accepted only the new canonical id,
+so a model acting on a legitimate pre-merge id received
+`deferred_coverage_debt_identity_mismatch`. Separately, the compact coverage
+window omitted `debt_id`, and settlement readiness exposed only the first four
+blocking target labels without their identities.
+
+Closure:
+
+- A unique `merged_debt_ids` alias resolves to the current canonical debt; an
+  ambiguous alias still fails closed.
+- Every compact `coverage_debt` row carries its exact canonical `debt_id`.
+- Input and endpoint-visit debt already represented by exact-unit/frontier
+  projections are not duplicated in the volatile coverage window.
+- Settlement readiness exposes exact blocking ids plus up to 32 compact
+  `debt_id`/kind/target rows, while keeping the prompt tail under its normal
+  cache/shape budget.
+
 ## Remaining risks
 
 - `durable_mutation_signal` still uses conservative path/field heuristics for
@@ -84,6 +104,7 @@ Fail-first coverage added for:
 - observed 206/403 responses versus policy blocks and invalid arguments;
 - direct delivery to a declared proof sink;
 - proof-only delivery not creating durable mutation debt;
+- pre-merge debt-id alias resolution and exact settlement-readiness ids;
 - one canonical report-heading contract;
 - a source guard preventing reintroduction of duplicated required-heading
   insertion or loss of typed observation fields.

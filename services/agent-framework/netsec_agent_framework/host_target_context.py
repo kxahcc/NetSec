@@ -1441,6 +1441,7 @@ def _coverage_debt_context_row(row: Any) -> dict[str, Any]:
     metadata = field("metadata", {})
     metadata = metadata if isinstance(metadata, Mapping) else {}
     compact: dict[str, Any] = {
+        "debt_id": field("debt_id"),
         "kind": field("kind"),
         "target": field("target"),
     }
@@ -1460,8 +1461,23 @@ def _coverage_debt_context_row(row: Any) -> dict[str, Any]:
     evidence_refs = _string_values(metadata.get("evidence_refs"))[:6]
     if evidence_refs:
         compact["evidence_refs"] = evidence_refs
-    compact["reason"] = field("reason")
+    # Keep the exact debt identity intact while bounding prose that can be
+    # reloaded from the ledger when the model chooses to act on the debt.
+    compact["reason"] = _bounded_text_value(field("reason"), 180)
     return compact
+
+
+def _coverage_debt_has_dedicated_projection(row: Any) -> bool:
+    """Whether another compact workboard list already carries this debt's action."""
+
+    kind = str(getattr(row, "kind", "") or "").strip().lower()
+    metadata = getattr(row, "metadata", {})
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    return kind == "endpoint_visit" or (
+        kind == "surface_review"
+        and str(metadata.get("basis") or "").strip().lower()
+        == "unreviewed_input"
+    )
 
 
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
@@ -1752,11 +1768,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "blocking_debt_kinds": dict(sorted(blocking_debt_counts.items())),
         "blocking_targets": [
             {
+                "debt_id": str(row.get("debt_id") or ""),
                 "kind": str(row.get("kind") or ""),
                 "target": str(row.get("target") or "")[:220],
             }
-            for row in (settlement.get("blocking_debts") or ())[:4]
+            for row in (settlement.get("blocking_debts") or ())[:32]
             if isinstance(row, Mapping)
+        ],
+        "blocking_debt_ids": [
+            str(row.get("debt_id") or "")
+            for row in (settlement.get("blocking_debts") or ())[:64]
+            if isinstance(row, Mapping) and str(row.get("debt_id") or "")
         ],
         "policy": (
             "When safe_to_finish is true in the final proof window, finish "
@@ -2041,7 +2063,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "coverage_debt": [
             _coverage_debt_context_row(debt)
             for debt in _rank_coverage_debt(
-                domain_ledger.coverage_debt,
+                (
+                    debt
+                    for debt in domain_ledger.coverage_debt
+                    if not _coverage_debt_has_dedicated_projection(debt)
+                ),
                 limit=limits["coverage"],
             )
         ],
@@ -2525,6 +2551,7 @@ def _bounded_turn_context(
                 {
                     key: value
                     for key, value in {
+                        "debt_id": _bounded_text_value(row.get("debt_id"), 160),
                         "kind": _bounded_text_value(row.get("kind"), 48),
                         "target": _bounded_text_value(row.get("target"), 120),
                         "class": _bounded_text_value(row.get("class"), 80),

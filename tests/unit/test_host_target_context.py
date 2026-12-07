@@ -28,6 +28,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     bounded_typed_evidence_facts,
     compact_host_target_transcript,
     priority_typed_evidence_facts,
+    settlement_reading,
     validate_agent_decision_turn,
 )
 from netsec_agent_framework.domain_ledger import (  # noqa: E402
@@ -456,6 +457,33 @@ def test_final_window_treats_successful_visit_as_completed_discovery() -> None:
     assert context["finish_readiness"]["blocking_debt_count"] == 0
     assert context["finish_readiness"]["deferred_debt_count"] == 0
     assert "finish" in context["finish_readiness"]["policy"]
+
+
+def test_settlement_readiness_exposes_exact_blocking_debt_ids() -> None:
+    state = _state(
+        turn_index=20,
+        obligations={},
+        input_points=[
+            {
+                "endpoint": "http://target.test/search",
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+            }
+        ],
+        budget={"max_turns": 20, "settlement_mode": True},
+    )
+    context = _current_turn_context(state)
+    expected = {
+        str(row.get("debt_id") or "")
+        for row in settlement_reading(state)["blocking_debts"]
+    }
+
+    assert context["finish_readiness"]["blocking_debt_count"] == len(expected)
+    assert {
+        str(row.get("debt_id") or "")
+        for row in context["finish_readiness"]["blocking_targets"]
+    } == expected
 
 
 def test_settlement_keeps_provider_prefix_byte_stable() -> None:
@@ -1138,8 +1166,20 @@ def test_coverage_window_keeps_proof_frontier_ahead_of_surface_bookkeeping() -> 
     kinds = [row["kind"] for row in coverage_debt]
 
     assert kinds[:3] == ["proof", "evidence_triage", "mechanism"]
+    assert all(str(row.get("debt_id") or "").strip() for row in coverage_debt)
     assert any(row.get("class") == "xss" for row in coverage_debt)
-    assert kinds.index("mechanism") < kinds.index("surface_review")
+    # Unreviewed input debt has its own exact-unit projection below; repeating
+    # the same rows in coverage_debt only inflated the volatile prompt tail.
+    assert "surface_review" not in kinds
+    assert _current_turn_context(state)["unreviewed_input_units"]
+    settlement_ids = {
+        str(row.get("debt_id") or "")
+        for key in ("blocking_debts", "deferrable_debts")
+        for row in settlement_reading(state).get(key) or ()
+    }
+    assert {
+        str(row["debt_id"]) for row in coverage_debt
+    }.issubset(settlement_ids)
     actionable = next(
         row for row in coverage_debt if row.get("evidence_refs") == ["ev-xss"]
     )

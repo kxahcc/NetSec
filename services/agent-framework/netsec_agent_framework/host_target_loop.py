@@ -18555,6 +18555,23 @@ def _debt_method(debt: Any) -> str:
     return str(metadata.get("method") or "GET").strip().upper()
 
 
+def _coverage_debt_identity_aliases(debt: Any) -> frozenset[str]:
+    """Canonical debt id plus prior ids retained by deterministic merging."""
+
+    metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
+    return frozenset(
+        value
+        for value in (
+            str(getattr(debt, "debt_id", "") or "").strip(),
+            *(
+                str(item).strip()
+                for item in metadata.get("merged_debt_ids") or ()
+            ),
+        )
+        if value
+    )
+
+
 def _valid_explicit_deferral_for_debt(
     state: HostTargetLoopState,
     debt: Any,
@@ -18569,12 +18586,13 @@ def _valid_explicit_deferral_for_debt(
     debt_id = str(getattr(debt, "debt_id", "") or "").strip()
     if not debt_id:
         return None
+    debt_ids = _coverage_debt_identity_aliases(debt)
     record = next(
         (
             row
             for row in state.deferred_coverage_records
             if isinstance(row, Mapping)
-            and str(row.get("debt_id") or "").strip() == debt_id
+            and str(row.get("debt_id") or "").strip() in debt_ids
         ),
         None,
     )
@@ -18627,6 +18645,10 @@ def _normalize_explicit_deferrals(
         str(debt.debt_id): debt
         for debt in build_canonical_domain_ledger(state.model_copy(deep=True)).coverage_debt
     }
+    alias_targets: dict[str, set[str]] = {}
+    for canonical_id, debt in debts.items():
+        for alias in _coverage_debt_identity_aliases(debt):
+            alias_targets.setdefault(alias, set()).add(canonical_id)
     known_evidence = _known_evidence_aliases_for_state(state)
     existing = {
         str(row.get("debt_id") or ""): dict(row)
@@ -18639,9 +18661,21 @@ def _normalize_explicit_deferrals(
     for index, raw in enumerate(rows):
         if not isinstance(raw, Mapping):
             raise ValueError(f"deferred_coverage_record_must_be_object:{index}")
-        debt_id = str(raw.get("debt_id") or raw.get("coverage_debt_id") or "").strip()
-        if not debt_id:
+        requested_debt_id = str(
+            raw.get("debt_id") or raw.get("coverage_debt_id") or ""
+        ).strip()
+        if not requested_debt_id:
             raise ValueError(f"deferred_coverage_record_requires_debt_id:{index}")
+        matches = alias_targets.get(requested_debt_id) or set()
+        if len(matches) > 1:
+            raise ValueError(
+                f"ambiguous_deferred_coverage_debt_alias:{requested_debt_id}"
+            )
+        debt_id = next(iter(matches), "")
+        if not debt_id:
+            raise ValueError(
+                f"deferred_coverage_debt_identity_mismatch:{requested_debt_id}"
+            )
         if debt_id in seen:
             raise ValueError(f"duplicate_deferred_coverage_debt_id:{debt_id}")
         seen.add(debt_id)
