@@ -78,6 +78,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
+    tool_result_observed,
     _record_tool_repair_facts,
     _append_action_reflexion_checkpoint,
     _record_browser_no_effect_attempts,
@@ -279,6 +280,8 @@ def test_typed_http_facts_preserve_anonymous_and_session_auth_provenance() -> No
         "cookie_present": False,
         "session_attached": False,
         "auth_basis": "no_cookie_authorization_or_session",
+        "request_header_names": ["accept"],
+        "auth_provenance_source": "platform_request_arguments",
     }
 
     authenticated = {
@@ -302,6 +305,8 @@ def test_typed_http_facts_preserve_anonymous_and_session_auth_provenance() -> No
         "cookie_present": False,
         "session_attached": False,
         "auth_basis": "explicit_anonymous_request",
+        "request_header_names": ["accept"],
+        "auth_provenance_source": "platform_request_arguments",
     }
 
     contradictory = {
@@ -3370,6 +3375,26 @@ def test_durable_mutation_binds_request_targets_not_html_links() -> None:
     ]
 
 
+def test_declared_proof_channel_delivery_is_not_target_mutation_debt() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={"proof_channels": ["http://proof.test/upload"]},
+    )
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "request_arguments": {
+                phase: {"url": "http://proof.test/upload", "method": "POST"}
+                for phase in ("change", "post_change_readback", "rollback", "readback")
+            },
+            "payload": {"change_executed": True, "change_verified": True},
+        },
+    )
+    assert state.durable_mutations == []
+
+
 def test_durable_mutation_preserves_redacted_workflow_recovery_requests() -> None:
     state = _state(obligations={})
     _record_durable_mutation_outcome(
@@ -4911,6 +4936,54 @@ def test_intruder_status_noise_does_not_become_a_proof_differential() -> None:
     assert "http_differential" not in {
         row["kind"] for row in state.evidence_facts
     }
+
+
+def test_partial_content_http_2xx_is_a_completed_observation() -> None:
+    state = _state(obligations={})
+    _record_typed_evidence_facts(
+        state,
+        ({
+            "tool_id": "curl_http_probe",
+            "status": "failed",
+            "summary": "HTTP/1.1 206 Partial Content\n\nsecret-value",
+            "request_arguments": {
+                "url": "http://target.test/file=/app/secret",
+                "method": "GET",
+            },
+            "payload": {},
+            "evidence_refs": ["ev-partial-content"],
+        },),
+    )
+    fact = next(
+        row for row in state.evidence_facts
+        if row["kind"] == "http_response"
+    )
+    assert fact["target"] == "http://target.test/file=/app/secret"
+    assert fact["request_header_names"] == []
+
+
+def test_http_error_response_is_an_observation_but_policy_block_is_not() -> None:
+    assert tool_result_observed(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "failed",
+            "summary": "HTTP/1.1 403 Forbidden\n\naccess denied",
+        }
+    )
+    assert not tool_result_observed(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "blocked",
+            "summary": "tool_policy_blocked",
+        }
+    )
+    assert not tool_result_observed(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "invalid_arguments",
+            "summary": "HTTP/1.1 200 OK",
+        }
+    )
 
 
 def test_login_facts_require_an_established_session() -> None:

@@ -55,6 +55,49 @@ _DURABLE_PROOF_FAMILIES = {
 }
 
 
+def _http_status_code(output: ToolOutput) -> int | None:
+    text = "\n".join(
+        (
+            str(output.summary or ""),
+            str(output.stdout or "")[:20000],
+            str(output.stderr or "")[:4000],
+        )
+    )
+    matches = re.findall(r"HTTP/\d(?:\.\d)?\s+(\d{3})", text)
+    if not matches:
+        return None
+    try:
+        status = int(matches[0])
+    except ValueError:
+        return None
+    return status if 100 <= status <= 599 else None
+
+
+def tool_observation_status(output: ToolOutput, *, http_status_code: int | None) -> str:
+    """Separate execution completion from whether an observation was captured."""
+
+    status = str(output.status or "").strip().lower()
+    if status == "blocked":
+        return "blocked"
+    if status in {
+        "cancelled",
+        "canceled",
+        "invalid_arguments",
+        "missing_binary",
+        "not_implemented",
+        "waiting_agent",
+        "waiting_user",
+    }:
+        return "not_executed"
+    if http_status_code is not None:
+        return "captured"
+    if status in {"success", "completed", "partial", "ok", "dry_run"}:
+        return "captured"
+    if status in {"failed", "error", "timeout", "timed_out"}:
+        return "not_captured"
+    return "unknown"
+
+
 def build_tool_result_envelope(
     output: ToolOutput,
     observation: ToolObservation,
@@ -126,6 +169,8 @@ def build_tool_result_envelope(
         evidence_by_id.setdefault(observation_evidence_ref.evidence_id, observation_evidence_ref)
     evidence_refs = tuple(evidence_by_id.values())[:12]
     namespace_prefix = f"{namespace}:" if namespace else ""
+    http_status_code = _http_status_code(output)
+    execution_status = str(output.status or "unknown")
     return ToolResultEnvelope(
         envelope_id=f"toolenv_{namespace_prefix}{output_hash[:20]}",
         information_source=("knowledge" if output.tool_id.startswith("knowledge_") else "observation"),
@@ -137,7 +182,13 @@ def build_tool_result_envelope(
         tool_family=tool_family,
         command=tuple(str(item) for item in output.command[:16]),
         request_arguments=_compact_value(output.request_arguments, limit=1200),
-        status=str(output.status or "unknown"),
+        status=execution_status,
+        execution_status=execution_status,
+        observation_status=tool_observation_status(
+            output,
+            http_status_code=http_status_code,
+        ),
+        http_status_code=http_status_code,
         returncode=output.returncode,
         summary=_compact_text(packet.get("summary") or observation.summary or output.summary, limit=1500),
         result_preview=_result_preview(output),
@@ -207,6 +258,9 @@ def compact_tool_result_envelope(value: ToolResultEnvelope | dict[str, Any] | No
         "tool_id": envelope.get("tool_id"),
         "tool_family": envelope.get("tool_family"),
         "status": envelope.get("status"),
+        "execution_status": envelope.get("execution_status") or envelope.get("status"),
+        "observation_status": envelope.get("observation_status") or "unknown",
+        "http_status_code": envelope.get("http_status_code"),
         "returncode": envelope.get("returncode"),
         "summary": _compact_text(envelope.get("summary") or "", limit=520),
         "result_preview": _compact_text(envelope.get("result_preview") or "", limit=600),

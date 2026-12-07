@@ -538,6 +538,61 @@ _REQUIRED_FINDING_REPORT_FIELDS = (
     "remediation",
 )
 _TOOL_READ_COMPLETED_STATUSES = frozenset({"success", "completed", "ok"})
+_TOOL_NON_OBSERVATION_STATUSES = frozenset(
+    {
+        "blocked",
+        "cancelled",
+        "canceled",
+        "invalid_arguments",
+        "missing_binary",
+        "not_implemented",
+        "waiting_agent",
+        "waiting_user",
+    }
+)
+_HTTP_RESPONSE_STATUS_RE = re.compile(r"HTTP/\d(?:\.\d)?\s+(\d{3})")
+
+
+def tool_result_observed(result: Mapping[str, Any]) -> bool:
+    """Whether a tool produced a target/context observation.
+
+    Execution status and observation availability are different facts. A
+    non-zero process exit can still carry a complete HTTP response, and a 4xx
+    or 5xx response is an observation even though it is not a successful
+    action. Contract rejections and transport failures without a response are
+    not observations. Keeping this distinction in one helper prevents each
+    coverage/evidence consumer from inventing its own status allow-list.
+    """
+
+    status = str(result.get("status") or "").strip().lower()
+    if status in _TOOL_READ_COMPLETED_STATUSES | {
+        "partial",
+        "reused_prior_result",
+    }:
+        return True
+    if status in _TOOL_NON_OBSERVATION_STATUSES:
+        return False
+    summary = tool_result_summary(result, limit=4_000)
+    if _HTTP_RESPONSE_STATUS_RE.search(summary):
+        return True
+    payload = _result_payload_mapping(result)
+    for key in (
+        "http_status",
+        "http_status_code",
+        "status_code",
+        "response_status",
+    ):
+        try:
+            code = int(payload.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if 100 <= code <= 599:
+            return True
+    return bool(
+        isinstance(payload.get("response"), Mapping)
+        or str(payload.get("response_preview") or "").strip()
+        or str(payload.get("body") or "").strip()
+    )
 _ARTIFACT_RESOURCE_PREFIX = "netsec://artifacts/"
 _EVIDENCE_RESOURCE_PREFIX = "netsec://evidence/"
 _MODEL_OUTPUT_TOOL_LIMITS = {
@@ -1252,8 +1307,7 @@ class HostTargetLoopRunner:
             1
             for row in results
             if str(row.get("tool_id") or "") == "resource_read"
-            and str(row.get("status") or "").strip().lower()
-            in _TOOL_READ_COMPLETED_STATUSES
+            and tool_result_observed(row)
         )
         if resource_reads:
             update.budget["resource_reads_used"] = (
@@ -1409,7 +1463,6 @@ class HostTargetLoopRunner:
             )
         )
         for result in results:
-            result_status = str(result.get("status") or "").strip().lower()
             direct_evidence_refs = set(
                 _string_values(
                     result.get("evidence_refs")
@@ -1425,7 +1478,7 @@ class HostTargetLoopRunner:
                 if evidence_id:
                     evidence_record = dict(record)
                     if (
-                        result_status in _TOOL_READ_COMPLETED_STATUSES
+                        tool_result_observed(result)
                         and evidence_id in direct_evidence_refs
                     ):
                         # A successful tool call returned this observation to
@@ -1450,15 +1503,15 @@ class HostTargetLoopRunner:
                     ).strip().replace("\\", "/").lstrip("/")
                     if (
                         (
-                            result_status in _TOOL_READ_COMPLETED_STATUSES
+                            tool_result_observed(result)
                             and evidence_id in explicit_refs
                         )
                         or (
-                            result_status in _TOOL_READ_COMPLETED_STATUSES
+                            tool_result_observed(result)
                             and artifact_uri in normalized_uris
                         )
                         or (
-                            result_status in _TOOL_READ_COMPLETED_STATUSES
+                            tool_result_observed(result)
                             and evidence_id == evidence_uri_id
                         )
                     ):
@@ -4549,9 +4602,7 @@ def _record_read_receipts(
         arguments = result.get("request_arguments")
         if not _read_receipt_eligible(tool_id, arguments):
             continue
-        if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES | {
-            "reused_prior_result"
-        }:
+        if not tool_result_observed(result):
             continue
         key = host_tool_reuse_key(tool_id, arguments)
         artifact_refs = result.get("artifact_refs")
@@ -4618,7 +4669,7 @@ def _record_artifact_read_efficiency(
     for result in results:
         if str(result.get("tool_id") or "") != "resource_read":
             continue
-        if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+        if not tool_result_observed(result):
             continue
         arguments = result.get("request_arguments")
         uri = (
@@ -4756,8 +4807,7 @@ def _record_target_reachability_outcomes(
     successful = [
         result
         for result in attempted
-        if str(result.get("status") or "").strip().lower()
-        in _TOOL_READ_COMPLETED_STATUSES
+        if tool_result_observed(result)
     ]
     unreachable = [
         result for result in attempted if _result_transport_failure(result)
@@ -6983,6 +7033,8 @@ def _record_typed_evidence_facts(
         tool_id = str(result.get("tool_id") or "").strip()
         arguments = _tool_request_arguments(result, payload)
         auth_provenance = _request_auth_provenance(result)
+        summary = tool_result_summary(result, limit=3_000)
+        http_response = re.search(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
         request_method = str(arguments.get("method") or "").strip().upper()
         if not request_method and tool_id == "http_state_change_workflow":
             change_arguments = arguments.get("change")
@@ -7063,12 +7115,11 @@ def _record_typed_evidence_facts(
             )
             and (upload_request is None or upload_readback_exact)
         )
-        if status not in _TOOL_READ_COMPLETED_STATUSES and not transaction_proof:
+        if not transaction_proof and not tool_result_observed(result):
             continue
         target = str(arguments.get("url") or arguments.get("target") or "").strip()
         if not target and str(result.get("tool_id") or "") == "resource_read":
             target = _artifact_source_target(state, arguments.get("uri"))
-        summary = tool_result_summary(result, limit=3_000)
         classification_text = "\n".join(
             (summary, json.dumps(payload, ensure_ascii=False, default=str))
         )[:20_000]
@@ -7170,7 +7221,7 @@ def _record_typed_evidence_facts(
         fact_targets: dict[str, str] = {}
         fact_methods: dict[str, str] = {}
         fact_details: dict[str, dict[str, Any]] = {}
-        http_match = re.search(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
+        http_match = http_response
         if http_match:
             kinds.append(("http_response", f"HTTP {http_match.group(1)} from {target}"))
         credential_field = (
@@ -7726,7 +7777,7 @@ def _paired_http_differential_facts(
         tool_id = str(result.get("tool_id") or "")
         if tool_id not in {"curl_http_probe", "http_replay"}:
             continue
-        if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+        if not tool_result_observed(result):
             continue
         arguments = (
             result.get("request_arguments")
@@ -11692,7 +11743,7 @@ def _merge_source_shortlist(
 ) -> None:
     """Persist methodology candidates independently from transient tool output."""
 
-    if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+    if not tool_result_observed(result):
         return
     tool_id = str(result.get("tool_id") or "").strip()
     if tool_id not in {"skill_search", "skill_suggest", "skill_chain"}:
@@ -12004,6 +12055,8 @@ def _request_auth_provenance(result: Mapping[str, Any]) -> dict[str, Any]:
         "cookie_present": cookie_present,
         "session_attached": bool(session_id),
         "auth_basis": basis,
+        "request_header_names": sorted(header_names),
+        "auth_provenance_source": "platform_request_arguments",
     }
 
 
@@ -12013,7 +12066,7 @@ def _merge_tool_shortlist(
 ) -> None:
     """Keep discovered capabilities durable after their result leaves context."""
 
-    if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+    if not tool_result_observed(result):
         return
     tool_id = str(result.get("tool_id") or "").strip()
     source_kind = _SOURCE_TOOL_KINDS.get(tool_id) or (
@@ -16454,6 +16507,27 @@ def _durable_mutation_endpoints(value: Any) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _declared_proof_channel_endpoints(state: HostTargetLoopState) -> frozenset[str]:
+    """Return normalized operator-declared proof sinks.
+
+    A proof channel is an output sink used to deliver an achieved objective; it
+    is not target state. Treating a delivery to that sink as a durable target
+    mutation creates rollback/restoration debt for endpoints that are often
+    intentionally write-only.
+    """
+
+    objective_scope = (
+        state.objective_scope
+        if isinstance(state.objective_scope, Mapping)
+        else {}
+    )
+    return frozenset(
+        endpoint
+        for value in objective_scope.get("proof_channels") or ()
+        if (endpoint := _canonical_endpoint(value))
+    )
+
+
 def _redact_durable_mutation_arguments(value: Any) -> Any:
     """Keep recovery-relevant requests while removing credentials."""
 
@@ -16568,6 +16642,19 @@ def _record_durable_mutation_outcome(
     artifact_endpoint = _upload_artifact_probe_endpoint(arguments)
     if artifact_endpoint:
         endpoints = list(dict.fromkeys((*endpoints, artifact_endpoint)))
+    proof_channels = _declared_proof_channel_endpoints(state)
+    if endpoints and proof_channels and all(
+        endpoint in proof_channels for endpoint in endpoints
+    ):
+        state.memory.append(
+            {
+                "kind": "declared_proof_channel_delivery",
+                "turn_index": state.turn_index,
+                "tool_id": tool_id,
+                "endpoints": endpoints,
+            }
+        )
+        return
     workflow_request_fields = (
         "baseline",
         "change",
@@ -17244,7 +17331,7 @@ def _merge_exercised_input_coverage(
 
     if not _is_target_observation_result(result):
         return
-    if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+    if not tool_result_observed(result):
         return
     payload = _result_payload_mapping(result)
     arguments = _tool_request_arguments(result, payload)
@@ -17334,7 +17421,7 @@ def _merge_successful_transaction_coverage(
 
     if str(result.get("tool_id") or "") != "http_state_change_workflow":
         return
-    if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+    if not tool_result_observed(result):
         return
     payload = result.get("payload") if isinstance(result.get("payload"), Mapping) else {}
     arguments = _tool_request_arguments(result, payload)

@@ -7468,6 +7468,82 @@ class _ReportWriterOutputExhausted(RuntimeError):
 
 
 REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 12288
+_REPORT_WRITER_RESULTS_HEADINGS = {
+    "zh-CN": {
+        "执行摘要": "执行摘要",
+        "范围与授权": "范围与授权",
+        "测试方法与限制": "测试方法与限制",
+        "判定反馈": "判定反馈",
+        "执行完整性与目标影响": "执行完整性与目标影响",
+        "攻击面观测": "攻击面观测",
+        "漏洞发现": "漏洞发现",
+        "修复建议汇总": "修复建议汇总",
+    },
+    "en-US": {
+        "执行摘要": "Executive Summary",
+        "范围与授权": "Scope & Authorization",
+        "测试方法与限制": "Testing Approach & Limitations",
+        "判定反馈": "Judgement Feedback",
+        "执行完整性与目标影响": "Execution Integrity & Target Impact",
+        "Execution Integrity & Target Impact": "Execution Integrity & Target Impact",
+        "攻击面观测": "Attack-Surface Observations",
+        "漏洞发现": "Vulnerability Findings",
+        "修复建议汇总": "Remediation Summary",
+    },
+}
+_REPORT_WRITER_AUDIT_HEADINGS = {
+    "zh-CN": {
+        "过程概述": "过程概述",
+        "执行时间线": "执行时间线",
+        "模型与成本": "模型与成本",
+        "工具调用统计": "工具调用统计",
+        "证据与产物": "证据与产物",
+        "Host 运行记录": "Host 运行记录",
+        "Agent 动作与审计事件": "Agent 动作与审计事件",
+    },
+    "en-US": {
+        "过程概述": "Process Overview",
+        "执行时间线": "Execution Timeline",
+        "模型与成本": "Model & Cost",
+        "工具调用统计": "Tool Usage Statistics",
+        "证据与产物": "Evidence & Artifacts",
+        "Host 运行记录": "Host Run Records",
+        "Agent 动作与审计事件": "Agent Actions & Audit Events",
+    },
+}
+
+
+def _report_writer_required_headings(
+    kind: str,
+    response_language: str,
+    *,
+    include_execution_integrity: bool,
+) -> list[str]:
+    language = "zh-CN" if response_language == "zh-CN" else "en-US"
+    headings = (
+        _REPORT_WRITER_RESULTS_HEADINGS[language]
+        if kind == "results"
+        else _REPORT_WRITER_AUDIT_HEADINGS[language]
+    )
+    keys = (
+        (
+            "执行摘要",
+            "范围与授权",
+            "测试方法与限制",
+            "判定反馈",
+            *(
+                ("执行完整性与目标影响",)
+                if include_execution_integrity
+                else ()
+            ),
+            "攻击面观测",
+            "漏洞发现",
+            "修复建议汇总",
+        )
+        if kind == "results"
+        else tuple(headings)
+    )
+    return [f"## {headings[key]}" for key in keys]
 REPORT_WRITER_CONFIRMED_FINDING_BATCH = 2
 REPORT_WRITER_CANDIDATE_FINDING_BATCH = 4
 
@@ -7651,12 +7727,11 @@ def _report_writer_full_markdown(
             )
         )
         user = "完整事实上下文（请据此生成完整测试结果报告，不要遗漏任何发现）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
-        required = [
-            "## 执行摘要", "## 范围与授权", "## 测试方法与限制",
-            "## 判定反馈", "## 攻击面观测", "## 漏洞发现", "## 修复建议汇总",
-        ]
-        if has_execution_integrity:
-            required.insert(4, "## 执行完整性与目标影响")
+        required = _report_writer_required_headings(
+            kind,
+            response_language,
+            include_execution_integrity=has_execution_integrity,
+        )
         if not zh:
             findings_heading = "## Vulnerability Findings"
             observations_heading = "## Attack-Surface Observations"
@@ -7719,13 +7794,6 @@ def _report_writer_full_markdown(
                 )
             )
             user = "Complete factual context (generate the full test report from it, do not omit any finding):\n" + _json_dumps_readable(_readable_results_dossier(dossier))
-            required = [
-                "## Executive Summary", "## Scope & Authorization", "## Testing Approach & Limitations",
-                "## Judgement Feedback", "## Attack-Surface Observations",
-                "## Vulnerability Findings", "## Remediation Summary",
-            ]
-            if has_execution_integrity:
-                required.insert(4, "## Execution Integrity and Target Impact")
     else:
         findings_heading = ""
         observations_heading = ""
@@ -7747,10 +7815,11 @@ def _report_writer_full_markdown(
             "- 禁止出现内部标识符：task_id、eng_、host_stage、reportdoc_、mission_、conversation_id、rpt_、artifact 绝对路径等。"
         )
         user = "完整过程事实（请据此生成完整过程审计报告）：\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
-        required = [
-            "## 过程概述", "## 执行时间线", "## 模型与成本", "## 工具调用统计",
-            "## 证据与产物", "## Host 运行记录", "## Agent 动作与审计事件",
-        ]
+        required = _report_writer_required_headings(
+            kind,
+            response_language,
+            include_execution_integrity=False,
+        )
         if not zh:
             system = (
                 "You are a security assessment platform audit report writer. Based on the process facts, "
@@ -7764,10 +7833,6 @@ def _report_writer_full_markdown(
                 "Never expose internal identifiers: task_id, eng_, host_stage, reportdoc_, mission_, conversation_id, rpt_, artifact absolute paths, etc."
             )
             user = "Complete process facts (generate the full process audit report from it):\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
-            required = [
-                "## Process Overview", "## Execution Timeline", "## Model & Cost", "## Tool Usage Statistics",
-                "## Evidence & Artifacts", "## Host Run Records", "## Agent Actions & Audit Events",
-            ]
 
     forbidden = (
         "finding_id", "task_id", "host_stage", "eng_", "reportdoc_", "mission_",
@@ -8593,25 +8658,9 @@ def _report_writer_full_markdown(
                 for name, instructions, facts in sections
             ]
             bodies = _narrative_bodies(list(sections))
-            results_heading_map = (
-                {
-                    "执行摘要": "Executive Summary",
-                    "范围与授权": "Scope & Authorization",
-                    "测试方法与限制": "Testing Approach & Limitations",
-                    "判定反馈": "Judgement Feedback",
-                    "Execution Integrity & Target Impact": "Execution Integrity & Target Impact",
-                    "修复建议汇总": "Remediation Summary",
-                }
-                if not zh
-                else {
-                    "执行摘要": "执行摘要",
-                    "范围与授权": "范围与授权",
-                    "测试方法与限制": "测试方法与限制",
-                    "判定反馈": "判定反馈",
-                    "执行完整性与目标影响": "执行完整性与目标影响",
-                    "修复建议汇总": "修复建议汇总",
-                }
-            )
+            results_heading_map = _REPORT_WRITER_RESULTS_HEADINGS[
+                "zh-CN" if zh else "en-US"
+            ]
             observation_lines = [
                 "| "
                 + " | ".join(
@@ -8697,27 +8746,9 @@ def _report_writer_full_markdown(
         ]
         project = str(dossier.get("project_name") or audit_facts.get("项目名") or "安全评估项目").strip()
         title_suffix = "过程审计报告" if zh else "Process Audit Report"
-        audit_heading_map = (
-            {
-                "过程概述": "Process Overview",
-                "执行时间线": "Execution Timeline",
-                "模型与成本": "Model & Cost",
-                "工具调用统计": "Tool Usage Statistics",
-                "证据与产物": "Evidence & Artifacts",
-                "Host 运行记录": "Host Run Records",
-                "Agent 动作与审计事件": "Agent Actions & Audit Events",
-            }
-            if not zh
-            else {
-                "过程概述": "过程概述",
-                "执行时间线": "执行时间线",
-                "模型与成本": "模型与成本",
-                "工具调用统计": "工具调用统计",
-                "证据与产物": "证据与产物",
-                "Host 运行记录": "Host 运行记录",
-                "Agent 动作与审计事件": "Agent 动作与审计事件",
-            }
-        )
+        audit_heading_map = _REPORT_WRITER_AUDIT_HEADINGS[
+            "zh-CN" if zh else "en-US"
+        ]
         pieces = [f"# {project} {title_suffix}", ""]
         audit_bodies = _narrative_bodies(list(audit_sections))
         for heading, _instructions, _facts in audit_sections:

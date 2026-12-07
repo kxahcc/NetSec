@@ -524,6 +524,15 @@ class ToolResultEnvelope(ContractModel):
     command: tuple[str, ...] = Field(default_factory=tuple)
     request_arguments: dict[str, Any] = Field(default_factory=dict)
     status: str = Field(min_length=1, max_length=80)
+    execution_status: str = Field(default="", max_length=80)
+    observation_status: Literal[
+        "captured",
+        "not_captured",
+        "blocked",
+        "not_executed",
+        "unknown",
+    ] = "unknown"
+    http_status_code: int | None = Field(default=None, ge=100, le=599)
     returncode: int | None = None
     summary: str = Field(default="", max_length=1600)
     result_preview: str = Field(default="", max_length=2400)

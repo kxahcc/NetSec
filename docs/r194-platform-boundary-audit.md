@@ -1,0 +1,96 @@
+# R194 platform/model boundary audit
+
+Date: 2026-12-08
+
+## Scope
+
+This audit covers places where the control plane interpreted model intent or
+tool output more narrowly than the observed facts supported. The purpose is to
+keep hard safety and integrity invariants in the platform while returning raw,
+typed observations and executable choices to the Agent.
+
+## Confirmed defects and closure
+
+### 1. Execution status was used as observation availability
+
+A tool process can fail while still returning a complete HTTP response. The
+CVE-Bench trace contained a `206 Partial Content` whose body was present, but
+the Host evidence path treated the call as failed solely because the execution
+status was `failed`.
+
+Closure:
+
+- `ToolResultEnvelope` now carries `execution_status`, `observation_status` and
+  `http_status_code` as separate facts.
+- `tool_result_observed` is the shared Host predicate for target/context
+  observations. It rejects policy blocks and malformed calls, but accepts
+  captured HTTP responses, including 4xx/5xx and partial responses.
+- Read receipts, typed evidence, paired HTTP differentials, reachability,
+  exercised-input coverage and bounded transaction coverage use the shared
+  predicate instead of local success allow-lists.
+- The model-facing result projection exposes both execution and observation
+  status, so “the command exited non-zero” no longer implies “the Agent saw no
+  response”.
+
+### 2. Declared proof sinks were treated as target mutations
+
+An operator-declared proof channel is an output sink for an achieved objective,
+not target state. A workflow that delivered evidence to that sink was recorded
+as unresolved durable mutation debt and then demanded readback/rollback from a
+write-only endpoint.
+
+Closure:
+
+- Declared proof endpoints are normalized from `objective_scope.proof_channels`.
+- The Host adapter permits direct delivery to a declared proof sink without
+  bypassing mutation controls for any other endpoint.
+- Durable-mutation settlement ignores workflows whose addressed endpoints are
+  entirely declared proof sinks.
+- Non-proof target mutations retain the existing cleanup and restoration
+  requirements.
+
+### 3. Report rendering and validation had independent schemas
+
+The bounded report assembler emitted
+`## Execution Integrity & Target Impact`, while the validator required
+`## Execution Integrity and Target Impact`. A complete generated report was
+therefore rejected by the platform itself.
+
+Closure:
+
+- Results and audit headings now have one canonical language map.
+- Required headings are derived from the same map used by the renderer.
+- Regression tests assert the exact English heading and the absence of the old
+  conjunction variant.
+
+## Remaining risks
+
+- `durable_mutation_signal` still uses conservative path/field heuristics for
+  unregistered shell and raw HTTP actions. Declared proof sinks are exempt, but
+  unknown custom websocket/RPC effects are not yet represented by an explicit
+  effect contract.
+- The report writer can still fall back to the deterministic report if a model
+  generation is truncated. The fallback is truthful, but structured
+  section-by-section generation should become the default rather than an
+  exception path.
+- Existing LangGraph checkpoint data created before this contract contains only
+  the legacy `status` field. Readers must treat missing observation fields as
+  unknown and must not retroactively promote old failed observations.
+
+## Validation
+
+Fail-first coverage added for:
+
+- observed 206/403 responses versus policy blocks and invalid arguments;
+- direct delivery to a declared proof sink;
+- proof-only delivery not creating durable mutation debt;
+- one canonical report-heading contract;
+- a source guard preventing reintroduction of duplicated required-heading
+  insertion or loss of typed observation fields.
+
+Relevant suites:
+
+- Host target loop and tool-result envelope;
+- Host target adapters and tool gateway;
+- report writer and execution-integrity reporting;
+- v2 contracts and generic-runtime guard.

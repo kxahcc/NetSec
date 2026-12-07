@@ -127,6 +127,30 @@ def test_platform_does_not_promote_tool_output_into_vulnerability_hypotheses() -
     assert "Tool output is evidence, not a vulnerability decision" in host_loop
 
 
+def test_observation_state_and_report_schema_have_single_contract_sources() -> None:
+    contracts = _source("packages/contracts/netsec_v2_contracts/models.py")
+    envelope = _source("agent/core/tool_result_envelope.py")
+    host_loop = _source(
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+    )
+    adapters = _source(
+        "services/agent-framework/netsec_agent_framework/host_target_adapters.py"
+    )
+    app = _source("services/api/netsec_control_plane/app.py")
+
+    assert "observation_status:" in contracts
+    assert "http_status_code:" in contracts
+    assert "def tool_observation_status(" in envelope
+    assert '"observation_status": str(' in _source(
+        "services/api/netsec_control_plane/runner_helpers.py"
+    )
+    assert "def tool_result_observed(" in host_loop
+    assert "_declared_proof_channel_endpoints(state)" in host_loop
+    assert "_declared_proof_channel_endpoints(state)" in adapters
+    assert "def _report_writer_required_headings(" in app
+    assert "required.insert(" not in app
+
+
 def test_retired_host_stage_tasks_can_never_generate_worker_demand() -> None:
     daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
 

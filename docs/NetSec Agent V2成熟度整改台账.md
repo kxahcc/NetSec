@@ -3176,3 +3176,31 @@ Host 生命周期事实在不同读模型中的发布时间不一致。
 R193 的这项修复只恢复生命周期读模型的一致性，不改变本轮能力验收状态：
 
 当前分支不能 stage-lock，也不能把这次 lifecycle 成功误写成能力验收成功。
+
+### R194 平台/模型边界审计与观察合同收口（2026-12-08）
+
+R194 没有启动新的 live run。审计确认并关闭了三类跨场景的平台过度解释问题，详见
+`docs/r194-platform-boundary-audit.md`：
+
+- 工具执行状态不再等同于观察可用性。`ToolResultEnvelope` 新增
+  `execution_status`、`observation_status` 和 `http_status_code`；Host 的 read receipt、
+  typed evidence、HTTP differential、reachability、input coverage 和 transaction coverage
+  统一使用 `tool_result_observed`。因此 206、4xx/5xx 或其他包含真实响应的 non-zero 调用仍可
+  作为观察，policy block、无效参数和无响应的 transport failure 不会伪造成证据。
+- operator 声明的 proof channel 是输出 sink，不是目标状态。直接向 proof sink 交付不会被
+  state-change policy 拦截，proof-only workflow 也不会生成 durable mutation debt；非 proof
+  target mutation 的 cleanup/restoration 仍保持强制。
+- Report Writer 的 English execution-integrity 生成标题与校验标题改为同一 canonical
+  heading map，required sections 不再通过另一份硬编码列表和 `insert` 维护。
+
+新增 fail-first 回归覆盖 206/403 观察、policy block 与 invalid argument 区分、proof sink
+直写、proof-only settlement、单一报告章节来源以及泛化运行时债守卫。相关 Host loop、
+adapter/tool gateway、tool envelope、report writer、v2 contract 与 guard suites 通过。
+
+仍未关闭的边界债：
+
+- 自定义 websocket/RPC 等未知 effect 仍只有保守的 raw-shell/HTTP 启发式分类；
+- Report Writer 的 LLM 输出截断仍可能触发 deterministic fallback；
+- 历史 checkpoint 中缺失新 observation 字段时只能视为 `unknown`，不能追认成捕获成功。
+
+这些剩余项属于下一阶段能力合同改造，不代表已经完成 live 能力认证。

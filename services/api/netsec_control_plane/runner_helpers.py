@@ -6054,6 +6054,13 @@ def _model_facing_tool_result(
     projected: dict[str, Any] = {
         "tool_id": tool_id,
         "status": status,
+        "execution_status": str(
+            getattr(envelope, "execution_status", "") or status
+        ),
+        "observation_status": str(
+            getattr(envelope, "observation_status", "") or "unknown"
+        ),
+        "http_status_code": getattr(envelope, "http_status_code", None),
         # Bound the per-turn new content tightly: every new token is a cache miss, and long
         # summaries dominated the misses.
         "summary": _bounded_summary_text(raw_summary),

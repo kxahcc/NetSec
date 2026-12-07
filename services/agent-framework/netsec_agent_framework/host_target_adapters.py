@@ -22,6 +22,8 @@ from .execution_core import LangGraphExecutionCore
 from .sdk_tool_execution import execute_call_batch_with_tool_node
 from .host_target_loop import (
     _MAX_TOOL_CALLS_PER_TURN,
+    _canonical_endpoint,
+    _declared_proof_channel_endpoints,
     HostTargetLoopState,
     host_read_receipt_for,
     host_tool_reuse_key,
@@ -176,7 +178,7 @@ class HostToolGatewayAdapter:
                     if self.prepare_call is not None
                     else call
                 )
-                normalized = self._validate_call(prepared)
+                normalized = self._validate_call(prepared, state=state)
                 if self.argument_validator is not None:
                     self.argument_validator(
                         str(normalized["tool_id"]),
@@ -466,7 +468,11 @@ class HostToolGatewayAdapter:
         return None
 
     @staticmethod
-    def _validate_call(call: Mapping[str, Any]) -> dict[str, Any]:
+    def _validate_call(
+        call: Mapping[str, Any],
+        *,
+        state: HostTargetLoopState | None = None,
+    ) -> dict[str, Any]:
         tool_id = str(call.get("tool_id") or call.get("name") or "").strip()
         arguments = call.get("arguments")
         if not tool_id:
@@ -524,7 +530,21 @@ class HostToolGatewayAdapter:
         elif argument_reason:
             normalized_arguments["reason"] = argument_reason
         mutation_signal = durable_mutation_signal(tool_id, normalized_arguments)
-        if mutation_signal:
+        request_endpoint = _canonical_endpoint(
+            normalized_arguments.get("url")
+            or normalized_arguments.get("target")
+            or normalized_arguments.get("endpoint")
+            or normalized_arguments.get("uri")
+        )
+        if (
+            mutation_signal
+            and request_endpoint
+            not in (
+                _declared_proof_channel_endpoints(state)
+                if state is not None
+                else frozenset()
+            )
+        ):
             raise HostTargetPolicyBlocked(
                 "state_change_requires_rollback_workflow: "
                 f"signal={mutation_signal}. Use http_state_change_workflow with "

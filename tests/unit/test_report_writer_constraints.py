@@ -40,6 +40,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_target_report_readiness,
     _report_section_body,
     _report_writer_full_markdown,
+    _report_writer_required_headings,
     _valid_cvss31_vector,
 )
 from netsec_control_plane import app as app_module  # noqa: E402
@@ -633,6 +634,38 @@ def test_writer_model_usage_reaches_the_engagement_ledger() -> None:
     assert calls[0]["report_kind"] == "results"
     assert calls[0]["usage"]["prompt_tokens"] == 100
     assert calls[0]["duration_ms"] >= 0
+
+
+def test_english_batched_report_keeps_execution_integrity_heading() -> None:
+    dossier = _dossier(confirmed=2, candidates=2, observations=2)
+    dossier["execution_integrity_rows"] = [
+        {
+            "host_terminal_status": "finished",
+            "failure_owner": "none",
+            "terminal_reason": "completed",
+            "security_classification": "not_a_security_finding",
+        }
+    ]
+
+    markdown = _report_writer_full_markdown(
+        _BatchedSchemaProvider(),
+        dossier,
+        "results",
+        "en-US",
+    )
+
+    assert "## Execution Integrity & Target Impact" in markdown
+
+
+def test_report_required_headings_are_the_rendered_canonical_headings() -> None:
+    required = _report_writer_required_headings(
+        "results",
+        "en-US",
+        include_execution_integrity=True,
+    )
+
+    assert "## Execution Integrity & Target Impact" in required
+    assert "## Execution Integrity and Target Impact" not in required
 
 
 def test_reasoning_only_stream_recovers_through_non_stream_completion() -> None:

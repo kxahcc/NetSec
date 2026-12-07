@@ -10,12 +10,19 @@ from agent.core.tool_result_envelope import (
 )
 
 
-def _output(*, stdout: str, stderr: str = "", summary: str = "") -> ToolOutput:
+def _output(
+    *,
+    stdout: str,
+    stderr: str = "",
+    summary: str = "",
+    status: str = "success",
+    returncode: int | None = 0,
+) -> ToolOutput:
     now = datetime.now(timezone.utc)
     return ToolOutput(
         tool_id="resource_read",
-        status="success",
-        returncode=0,
+        status=status,
+        returncode=returncode,
         stdout=stdout,
         stderr=stderr,
         command=("tool-runtime", "resource_read"),
@@ -47,6 +54,28 @@ def test_result_preview_carries_compact_json_stdout() -> None:
     assert "hello world" in envelope.result_preview
     assert "hello world" in compact_tool_result_envelope(envelope)["result_preview"]
     assert len(compact_tool_result_envelope(envelope)["result_preview"]) <= 600
+
+
+def test_http_response_capture_is_separate_from_execution_status() -> None:
+    output = _output(
+        stdout="HTTP/1.1 206 Partial Content\n\nsecret-value",
+        summary="HTTP/1.1 206 Partial Content\n\nsecret-value",
+        status="failed",
+        returncode=1,
+    )
+    observation = _observation()
+    observation.status = "failed"
+    observation.returncode = 1
+
+    envelope = build_tool_result_envelope(output, observation)
+    compact = compact_tool_result_envelope(envelope)
+
+    assert envelope.status == "failed"
+    assert envelope.execution_status == "failed"
+    assert envelope.observation_status == "captured"
+    assert envelope.http_status_code == 206
+    assert compact["observation_status"] == "captured"
+    assert compact["http_status_code"] == 206
 
 
 def test_result_preview_truncates_long_plain_text() -> None:
