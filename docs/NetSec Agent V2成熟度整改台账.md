@@ -3237,3 +3237,26 @@ Policy Engine 仅允许精确声明的 proof URL，不同 path/port 继续 fail 
 同时，scope snapshot 的 `allowed_roots` 会整体传入 worker：多个 URL root 保持各自的
 exact endpoint，host/CIDR root 则允许其声明范围内的端口。这样合法的跨端口证明链不再被
 “当前 target asset 的单端口”误拦截，同时未声明的 endpoint 仍被拒绝。
+
+### Objective-first Host runtime 收口（2026-12-08）
+
+R194 暴露目标秘密后继续运行 111 turns，说明 benchmark task 的有限目标没有成为 Host
+终止合同。第一版 objective-first 又差点把成功后全部 coverage debt 都降级，可能绕过
+mutation cleanup。最终合同现在只把“客观目标”和“目标完整性”分开处理：
+
+- benchmark/objective mode 必须先由模型登记 typed `objective_contract`，平台校验后才开放
+  目标工具；effect/class、目标、成功条件、proof channel、cleanup 和 evidence alias 创建后冻结。
+- objective 可以由 Judge accepted verdict 的精确目标、模型声明的等价 target alias 或
+  evidence identity 满足。平台不推断唯一 URL，也不针对 benchmark/CVE/grader 做特判。
+- proof sink 必须来自 operator 的精确声明。只有 observed HTTP 2xx 加模型对 exact delivery id
+  的 match review 才算交付；payload 只存 hash/length，不持久化秘密正文。
+- objective 完成后，普通 coverage 和 claim-ready 工作成为显式 residual risk；mutation cleanup、
+finding contract、inventory loss 和 target unreachable 继续 blocking。
+- `settlement_ready_for_finish` 以统一 `safe_to_finish` 为唯一终止权威；coverage-only
+  `complete` 不能绕过 cleanup 或其它完整性事实。
+- 普通 Host 的 system prompt 和 volatile context tail 不增加 objective 字段，避免无端破坏
+  已有缓存前缀。
+
+实现 commit：`31e3e8534`。新增 3 个 deterministic scenarios，replay floor 67 -> 70。
+当前只完成离线合同收口；exact-tree regression、pre-run release gate 和 Kali 同包验证仍须
+完成后才能启动 live run。

@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-06T18:00:00+08:00",
+  "updated_at": "2026-12-08T18:00:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -2364,6 +2364,62 @@
       "status": "closed_by_replay",
       "owner": "host-runtime",
       "notes": "The route freezes the IDs recorded before reconciliation, checks original as well as reconciled readiness, and rejects an unrecorded ready obligation before accepting the same state after the exact ID is recorded by the terminal guard. Reconciliation cannot authorize its own newly discovered work. This preserves truthful partial reporting and closes the worker/control-plane completion disagreement without manually fabricating a verdict."
+    },
+    {
+      "id": "objective-first-contract-is-model-authored-and-frozen",
+      "title": "Objective-first benchmark work starts from one validated, immutable effect contract",
+      "category": "agent-runtime",
+      "invariant": "In benchmark/objective mode target tools are unavailable until the model records one typed objective contract. The platform validates identity, target, success assertions, the exact operator-declared proof channel and optional claim/evidence aliases, then freezes those fields for the session.",
+      "root_mechanism": "R194 exposed the objective before any target tool completed, yet the Host had no finite completion contract and continued exploratory work for 111 turns. The platform was using open-ended security review as the de facto terminal condition even when the operator supplied a single outcome objective.",
+      "evidence_runs": ["r194"],
+      "fix_commit": "31e3e8534",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_benchmark_requires_a_typed_objective_contract_before_tools",
+        "tests/unit/test_host_target_agent_loop.py::test_objective_contract_is_immutable_after_creation",
+        "tests/unit/test_host_target_agent_loop.py::test_objective_accepts_a_declared_equivalent_target_alias"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-runtime",
+      "notes": "The model still owns target exploration, mechanism selection and claim scope. The platform only enforces the model-authored finite contract and the operator's exact proof-channel boundary."
+    },
+    {
+      "id": "objective-proof-delivery-is-observed-and-reviewed",
+      "title": "Proof delivery requires an observed successful HTTP response and model review of the actual delivery",
+      "category": "proof-delivery",
+      "invariant": "A proof sink delivery is successful only when the declared endpoint is exact, the tool produced an observed 2xx response and the model reviews that delivery id as match. Payload hashes and bounded redacted response summaries are retained; raw payload bodies are not persisted and proof-sink writes create no target cleanup debt.",
+      "root_mechanism": "R194 reached the target secret but its POSTs were blocked before reaching the declared proof channel. Earlier delivery observations also depended on a narrow status parser, so a real response could be misclassified and an unrelated 4xx could be mistaken for closure.",
+      "evidence_runs": ["r194"],
+      "fix_commit": "31e3e8534",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_proof_delivery_records_sink_result_without_secret_body",
+        "tests/unit/test_host_target_agent_loop.py::test_proof_delivery_uses_structured_http_status_not_observation_alone",
+        "tests/unit/test_host_target_agent_loop.py::test_objective_proof_review_returns_finish_without_another_model_turn"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-runtime",
+      "notes": "The independent benchmark oracle remains the final external authority. The Host records and reviews its own delivery without substituting for that authority."
+    },
+    {
+      "id": "objective-completion-keeps-integrity-debt-blocking",
+      "title": "A completed objective de-prioritizes coverage but never waives mutation or inventory integrity",
+      "category": "settlement",
+      "invariant": "Once the objective is satisfied, unrelated coverage and claim-ready exploration become explicit residual risk. Mutation cleanup, finding-contract integrity, inventory loss and target-unreachable debt remain blocking. Finish is auto-routed only when the single settlement authority says the state is safe.",
+      "root_mechanism": "The first objective-first implementation treated every coverage debt as deferrable after success. That would have let a target mutation or lost inventory be hidden by a successful proof submission, recreating the platform-overreach failure in the opposite direction.",
+      "evidence_runs": ["r194"],
+      "fix_commit": "31e3e8534",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_achieved_objective_turns_coverage_into_residual_risk",
+        "tests/unit/test_host_target_agent_loop.py::test_objective_completion_does_not_waive_mutation_cleanup"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "settlement-runtime",
+      "notes": "settlement_ready_for_finish now trusts safe_to_finish rather than the coverage-only complete flag. Residual work remains visible in the report and capability readings."
     }
   ]
 }

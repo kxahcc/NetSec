@@ -781,3 +781,24 @@ R186 后新增离线门：
 - [ ] CSP browser execution、authenticated phpinfo 和 context/cache/turn ratchet 仍未收口。
 
 当前仍是 **NO-GO for another live full run**。详见 `docs/r187-postfix-closure.md`。
+
+### Objective-first Host 收口（2026-12-08）
+
+- [x] benchmark/objective mode 在目标工具执行前要求模型登记一份 typed
+  `objective_contract`；合同字段创建后不可偷换。
+- [x] 合同可由 Judge verdict 的目标、模型声明的等价 target alias 或 evidence identity
+  满足，不要求平台替模型推断唯一 URL。
+- [x] 当 operator 声明 proof channel 时，合同必须选择其中一个精确 channel，其他 path/port
+  继续 fail closed。
+- [x] proof delivery 只有真实 observed HTTP 2xx 且模型对 exact delivery id 复核为 match
+  才进入 objective completion；payload 只保留 hash/length，不持久化正文。
+- [x] objective 完成后，普通 coverage/claim-ready 工作转为显式 residual risk；mutation
+  cleanup、finding contract、inventory overflow 和 target unreachable 仍为 blocking。
+- [x] `settlement_ready_for_finish` 只信任统一 safety reading，不再把 coverage-only
+  `complete` 当成绕过 mutation cleanup 的第二终止权威。
+- [x] 普通 Host prompt/context tail 不注入 objective 字段，保持既有缓存前缀。
+- [x] 新增 3 个 deterministic replay 场景，场景 floor 从 67 提升到 70。
+- [ ] exact clean commit 的 full unit/guard/regression、holdout、pre-run release gate 和
+  Kali 同包验证仍须完成后才能授权 live run。
+
+详见 `docs/objective-first-runtime-closure-2026-12-08.md`。
