@@ -2964,7 +2964,7 @@ def _actionable_agent_action_candidates(
     return tuple(deduped)
 
 def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> AgentRuntimeSnapshot:
-    from .agent_runtime import AgentRuntimeContextWindow
+    from .agent_runtime import AgentRuntimeContextWindow, _reconcile_terminal_task_leases
 
     """Trim the interactive read model to what the board actually renders.
 
@@ -2994,13 +2994,28 @@ def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> A
             }
         )
 
+    tasks = _reconcile_terminal_task_leases(snapshot.tasks)
+    metrics = {
+        **snapshot.metrics,
+        "active_lease_count": sum(
+            1
+            for task in tasks
+            if task.lease is not None and task.lease.status == "active"
+        ),
+        "expired_lease_count": sum(
+            1
+            for task in tasks
+            if task.lease is not None and task.lease.status == "expired"
+        ),
+    }
     return snapshot.model_copy(
         update={
             "sessions": tuple(
                 session.model_copy(update={"context_window": bound_window(session.context_window)})
                 for session in snapshot.sessions
             ),
-            "tasks": tuple(_bounded_agent_runtime_task_for_web(task) for task in snapshot.tasks),
+            "tasks": tuple(_bounded_agent_runtime_task_for_web(task) for task in tasks),
+            "metrics": metrics,
         }
     )
 

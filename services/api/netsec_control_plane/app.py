@@ -9421,6 +9421,46 @@ def _cancel_superseded_stage1_tasks(
                 },
             },
         )
+        lease = task.lease
+        lease_status = (
+            str(lease.get("status") or "")
+            if isinstance(lease, Mapping)
+            else str(getattr(lease, "status", "") or "")
+        )
+        if lease is not None and lease_status == "active":
+            released_task = task_with_release(
+                task,
+                AgentRuntimeTaskReleaseRequest(
+                    status="cancelled",
+                    actor_id="system:stage2_handoff",
+                    reason="superseded by Stage 2 Host handoff",
+                    metadata={
+                        "superseded_by_stage2": True,
+                        "superseded_without_execution": bool(never_executed),
+                    },
+                ),
+            )
+            emit_control_plane_event(
+                active_store,
+                engagement_id,
+                event_type="agent_runtime.task_released",
+                actor="system:stage2_handoff",
+                run_id=task.host_run_id,
+                mission_id=task.mission_id,
+                conversation_id=task.conversation_id,
+                graph_run_id=task.graph_run_id,
+                payload={
+                    "task_id": task.task_id,
+                    "status": "cancelled",
+                    "lease": (
+                        released_task.lease.model_dump(mode="json")
+                        if released_task.lease is not None
+                        else None
+                    ),
+                    "reason": "superseded by Stage 2 Host handoff",
+                    "metadata": released_task.metadata,
+                },
+            )
         cancelled.append(task.task_id)
     return tuple(cancelled)
 

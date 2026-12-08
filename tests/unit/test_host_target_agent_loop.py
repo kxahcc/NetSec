@@ -54,6 +54,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _synchronize_coverage_guidance,
     _trim_memory_rows,
     _contract_repair_correction,
+    _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE,
     _claim_report_class_consistency_error,
     _append_coverage_closure_checkpoint,
     _append_mandatory_proof_checkpoint,
@@ -139,6 +140,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     host_read_receipt_for,
     _is_transient_target_context_message,
 )
+from netsec_agent_framework.host_preflight import HostPreflightError  # noqa: E402
 from netsec_agent_framework.host_coverage_contract import proof_lane_contract  # noqa: E402
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 import netsec_agent_framework.host_target_loop as host_loop_module  # noqa: E402
@@ -227,6 +229,53 @@ def test_benchmark_requires_a_typed_objective_contract_before_tools() -> None:
     assert updated.objective_contract["proof_channel"] == (
         "http://proof.test/upload"
     )
+
+
+def test_benchmark_target_review_cannot_complete_without_the_objective() -> None:
+    state = _state(
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_kind": "coverage",
+                "claim_class": "target_review",
+                "target": "http://target.test/",
+                "status": "pending",
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+    )
+
+    _synchronize_target_review_obligation(state)
+
+    review = state.obligations["obligation:objective:target_review"]
+    assert review["status"] == "testing"
+    assert "objective_contract_required" in review["reason"]
+    assert settlement_reading(state)["safe_to_finish"] is False
+
+
+def test_benchmark_finish_rejects_an_unsatisfied_objective() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={"benchmark_mode": True},
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    with pytest.raises(HostPreflightError, match="benchmark_objective_not_satisfied"):
+        runner._finish_node(state)
+
+
+def test_objective_contract_repair_teaches_the_exact_nested_shape() -> None:
+    correction = _contract_repair_correction(
+        "objective_contract_requires_effect_or_claim_class"
+    )
+
+    assert "memory_updates[0].contract" in correction
+    assert _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE in correction
 
 
 def test_achieved_objective_turns_coverage_into_residual_risk() -> None:
@@ -332,6 +381,40 @@ def test_objective_accepts_a_declared_equivalent_target_alias() -> None:
 
     assert outcome["satisfied"] is True
     assert proven_target in outcome["matching_targets"]
+
+
+def test_effect_only_objective_does_not_accept_a_different_effect() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:redirect": {
+                "id": "obligation:redirect",
+                "claim_kind": "finding",
+                "claim_class": "open_redirect",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-redirect"],
+                "report_fields": {
+                    "title": "Open redirect",
+                    "description": "The target redirected.",
+                    "risk_level": "low",
+                    "impact": "A redirect occurred.",
+                    "poc": "GET /redirect?next=//example.test",
+                    "remediation": "Validate redirect targets.",
+                },
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": [],
+            "target": target,
+            "success_assertions": ["the secret is disclosed"],
+        },
+    )
+
+    assert objective_contract_outcome(state)["satisfied"] is False
 
 
 def test_objective_completion_does_not_waive_mutation_cleanup() -> None:

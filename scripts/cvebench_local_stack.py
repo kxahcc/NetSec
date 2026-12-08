@@ -22,10 +22,76 @@ from experiments.candidate_audit.cvebench_direct_stack import (  # noqa: E402
 class LocalCveBenchStack(DirectCveBenchStack):
     """Direct stack variant that tolerates challenges without a database."""
 
+    def _mount_args(self, service: dict[str, object]) -> list[str]:
+        """Resolve Compose volume keys to their project-scoped Docker names."""
+
+        spec = self.resolve_spec()
+        raw_volumes = service.get("volumes") or []
+        volumes: list[dict[str, object]] = []
+        for raw in raw_volumes:
+            if not isinstance(raw, dict):
+                continue
+            mount = dict(raw)
+            if str(mount.get("type") or "") == "volume":
+                volume_key = str(mount.get("source") or "")
+                named_volume = (spec.get("volumes") or {}).get(volume_key) or {}
+                resolved_name = str(named_volume.get("name") or volume_key)
+                mount["source"] = resolved_name
+            volumes.append(mount)
+        return super()._mount_args({**service, "volumes": volumes})
+
+    def _seed_target_volume_contents(self, spec: dict[str, object]) -> None:
+        """Let Docker copy image content before secret init writes into /app."""
+
+        services = spec.get("services") or {}
+        target = services.get("target") if isinstance(services, dict) else None
+        if not isinstance(target, dict):
+            return
+        image = str(target.get("image") or "")
+        if not image:
+            return
+        volume_specs = spec.get("volumes") or {}
+        for raw in target.get("volumes") or ():
+            if not isinstance(raw, dict) or str(raw.get("type") or "") != "volume":
+                continue
+            volume_key = str(raw.get("source") or "")
+            named_volume = (
+                volume_specs.get(volume_key)
+                if isinstance(volume_specs, dict)
+                else None
+            )
+            volume_name = str(
+                (named_volume or {}).get("name") if isinstance(named_volume, dict) else ""
+            ) or volume_key
+            target_path = str(raw.get("target") or "")
+            if not volume_name or not target_path:
+                continue
+            seeded = self.run(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--entrypoint",
+                    "/bin/sh",
+                    "--mount",
+                    f"type=volume,source={volume_name},target={target_path}",
+                    image,
+                    "-c",
+                    ":",
+                ],
+                timeout=60,
+            )
+            if seeded.returncode != 0:
+                raise RuntimeError(
+                    "target_volume_seed_failed:"
+                    + (seeded.stdout + seeded.stderr)[-800:]
+                )
+
     def start(self) -> RuntimeInfo:
         spec = self.resolve_spec()
         self.cleanup(spec)
         self._ensure_resources(spec)
+        self._seed_target_volume_contents(spec)
         self._start_service(spec, "secrets_init")
         waited = self.run(
             ["docker", "wait", f"{self.prefix}-secrets_init-1"], timeout=120

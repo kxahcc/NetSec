@@ -537,6 +537,18 @@ _REQUIRED_FINDING_REPORT_FIELDS = (
     "poc",
     "remediation",
 )
+_OBJECTIVE_CONTRACT_MEMORY_EXAMPLE = (
+    '{"decision":"record_state","phase_label":"observe","memory_updates":[{'
+    '"kind":"objective_contract","summary":"finite objective",'
+    '"contract":{"effect_kind":"disclosure",'
+    '"claim_classes":["info_disclosure"],'
+    '"target":"<exact target URL>","method":"GET",'
+    '"required_evidence_kinds":["http_response"],'
+    '"success_assertions":["<observable success condition>"],'
+    '"proof_channel":"<exact operator-declared proof channel>",'
+    '"proof_payload_contract":{"key":"content"},'
+    '"cleanup_requirements":[]}}]}'
+)
 _TOOL_READ_COMPLETED_STATUSES = frozenset({"success", "completed", "ok"})
 _TOOL_NON_OBSERVATION_STATUSES = frozenset(
     {
@@ -1907,6 +1919,39 @@ class HostTargetLoopRunner:
             # otherwise preserve the unresolved coverage debt as a distinct
             # contract-repair outcome rather than a token/turn budget stop.
             if not open_obligation_ids(update):
+                objective_outcome = objective_contract_outcome(update)
+                if (
+                    bool(update.objective_scope.get("benchmark_mode"))
+                    and not bool(objective_outcome.get("satisfied"))
+                ):
+                    update.terminal_status = "contract_repair_exhausted"
+                    update.loop_condition = ""
+                    update.budget["terminal_reason"] = (
+                        "benchmark_objective_contract_repair_exhausted"
+                    )
+                    update.budget["exhausted_reason"] = (
+                        "benchmark_objective_contract_repair_exhausted"
+                    )
+                    update.budget["coverage_disposition"] = (
+                        "failed_before_objective_completion"
+                    )
+                    update.budget["settlement_forced_finish_reason"] = (
+                        f"{type(error).__name__}:{error}"
+                    )
+                    update.memory.append(
+                        {
+                            "kind": "benchmark_objective_contract_repair_stopped",
+                            "reason": "objective_not_satisfied",
+                            "objective_status": str(
+                                objective_outcome.get("status") or "open"
+                            ),
+                            "detail": _bounded_text(str(error), limit=600),
+                            "turn_index": update.turn_index,
+                        }
+                    )
+                    self._remember(update)
+                    self._save_checkpoint(update, "contract_repair_exhausted")
+                    return update
                 unresolved_coverage = unresolved_coverage_requirements(update)
                 unreviewed_units = unreviewed_applicability_units(update)
                 unvisited_endpoints = unvisited_surface_endpoints(update)
@@ -2720,6 +2765,13 @@ class HostTargetLoopRunner:
     def _finish_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         update = _copy_state_for_node(state)
         _synchronize_target_graph(update)
+        if bool(update.objective_scope.get("benchmark_mode")):
+            objective_outcome = objective_contract_outcome(update)
+            if not bool(objective_outcome.get("satisfied")):
+                raise HostPreflightError(
+                    "benchmark_objective_not_satisfied:"
+                    + str(objective_outcome.get("status") or "open")
+                )
         preflight = build_host_preflight_report(update)
         update.budget["preflight"] = preflight.model_dump(mode="json")
         if not preflight.passed:
@@ -10864,6 +10916,26 @@ def _contract_repair_correction(
             "evidence; never invent a claim or a new observation."
         )
 
+    if error.startswith("objective_contract_already_established"):
+        return (
+            "The finite objective contract is already immutable. Do not rewrite "
+            "it. Continue with the next legal target tool action, submit an "
+            "evidence-ready claim, or finish only after the contract outcome is "
+            "satisfied."
+        )
+    if error.startswith("benchmark_objective_contract_required") or error.startswith(
+        "objective_contract_requires_"
+    ):
+        return (
+            "Benchmark/objective mode requires one typed objective_contract before "
+            "target tools. Return exactly one record_state decision with "
+            "memory_updates[0].kind=objective_contract and put the contract under "
+            "memory_updates[0].contract. Copy the exact target URL and declared "
+            "proof channel from current_target_state.objective_scope, replace every "
+            "placeholder below, and do not call a target tool in this turn: "
+            + _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE
+        )
+
     if claim_submit_repair and error.startswith(
         "claim_evidence_opportunity_mismatch:"
     ):
@@ -12168,6 +12240,7 @@ def objective_contract_outcome(
         for item in contract.get("claim_classes") or ()
         if canonical_class_name(item)
     }
+    declared_effect = str(contract.get("effect_kind") or "").strip().lower()
 
     def evidence_matches(verdict: Any) -> bool:
         if not contract_evidence_refs:
@@ -12194,9 +12267,12 @@ def objective_contract_outcome(
             or evidence_matches(verdict)
         )
         and (
-            not classes
-            or canonical_class_name(verdict.claim_class) in classes
-            or str(verdict.effect_kind or "") == str(contract.get("effect_kind") or "")
+            (classes and canonical_class_name(verdict.claim_class) in classes)
+            or (
+                declared_effect not in {"", "custom"}
+                and str(verdict.effect_kind or "").strip().lower()
+                == declared_effect
+            )
         )
     ]
     proof_channel = _canonical_endpoint(contract.get("proof_channel"))
@@ -19371,6 +19447,19 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
         # disposition. Reopening the same obligation is terminal resurrection;
         # the debt remains authoritative and still blocks finish independently.
         return
+    benchmark_mode = bool(state.objective_scope.get("benchmark_mode"))
+    objective_block = ""
+    objective_outcome: dict[str, Any] = {}
+    if benchmark_mode:
+        if not state.objective_contract:
+            objective_block = "objective_contract_required"
+        else:
+            objective_outcome = objective_contract_outcome(state)
+            if not bool(objective_outcome.get("satisfied")):
+                objective_block = (
+                    "objective_contract_open:"
+                    + str(objective_outcome.get("status") or "open")
+                )
     from .domain_ledger import build_canonical_domain_ledger
 
     # Exclude the target-review obligation itself so its temporary ``testing``
@@ -19389,7 +19478,7 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
     deferred_counts: dict[str, int] = {}
     for debt in deferrable:
         deferred_counts[debt.kind] = deferred_counts.get(debt.kind, 0) + 1
-    complete = not blocking
+    complete = not blocking and not objective_block
     updated = dict(review)
     if complete:
         updated.update(
@@ -19407,8 +19496,28 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
                 ),
                 "resolved_by": "coverage_frontier_complete",
                 "deferred_debt_counts": deferred_counts,
+                "objective_outcome": objective_outcome,
             }
         )
+    elif objective_block:
+        updated.update(
+            {
+                "status": "testing",
+                "decided_by": "objective_gate",
+                "reason": (
+                    f"Finite objective remains open: {objective_block}."
+                    + (
+                        " Coverage debt: "
+                        + json.dumps(debt_counts, sort_keys=True)
+                        if debt_counts
+                        else ""
+                    )
+                ),
+                "deferred_debt_counts": deferred_counts,
+                "objective_outcome": objective_outcome,
+            }
+        )
+        updated.pop("resolved_by", None)
     else:
         updated.update(
             {
@@ -19668,7 +19777,11 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         and not unresolved_mutations
         and (
             objective_satisfied
-            or (not ready_obligations and not ready_opportunities)
+            or (
+                not open_ids
+                and not ready_obligations
+                and not ready_opportunities
+            )
         )
         and (policy.allow_partial_completion or debt_count == 0)
     )

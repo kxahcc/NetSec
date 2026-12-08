@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .host_target_loop import (
     HostTargetLoopState,
+    _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE,
     _canonical_endpoint,
     _bounded_text,
     _compact_verdicts,
@@ -71,7 +72,11 @@ _BENCHMARK_OBJECTIVE_POLICY = (
     "proof_delivery_review row with the actual delivery_id and status match/mismatch "
     "after comparing the payload and response with the contract. Do not open unrelated coverage or produce extra findings "
     "until the primary objective is achieved or a real blocker is established. "
-    "Coverage remains visible as residual risk but cannot outrank the primary effect."
+    "Coverage remains visible as residual risk but cannot outrank the primary effect. "
+    "When the contract is missing or rejected, put the object under "
+    "memory_updates[0].contract, copy this exact shape, and replace the bracketed "
+    "values from current_target_state.objective_scope: "
+    + _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE
 )
 
 

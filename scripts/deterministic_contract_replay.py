@@ -83,6 +83,9 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _apply_repeated_claim_safe_draft,
     _settlement_safe_claim_drafts,
     _record_claim_contract_failures,
+    _contract_repair_correction,
+    _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE,
+    _synchronize_target_review_obligation,
     claim_ready_ids,
     exploration_frontier,
     open_evidence_opportunities,
@@ -3057,6 +3060,49 @@ def replay() -> dict[str, Any]:
         _scenario(
             "objective_completion_keeps_cleanup_blocking",
             objective_completion_keeps_cleanup_blocking,
+        )
+    )
+
+    def objective_contract_failure_cannot_complete_target_review() -> None:
+        state = HostTargetLoopState(
+            engagement_id="eng-objective-contract-gate",
+            host_run_id="run-objective-contract-gate",
+            target="http://target.test/",
+            objective_scope={"benchmark_mode": True},
+            obligations={
+                "obligation:objective:target_review": {
+                    "id": "obligation:objective:target_review",
+                    "claim_kind": "coverage",
+                    "claim_class": "target_review",
+                    "target": "http://target.test/",
+                    "status": "pending",
+                }
+            },
+        )
+        _synchronize_target_review_obligation(state)
+        review = state.obligations["obligation:objective:target_review"]
+        assert review["status"] == "testing"
+        assert "objective_contract_required" in review["reason"]
+        assert settlement_reading(state)["safe_to_finish"] is False
+
+    scenarios.append(
+        _scenario(
+            "objective_contract_failure_cannot_complete_target_review",
+            objective_contract_failure_cannot_complete_target_review,
+        )
+    )
+
+    def objective_contract_repair_teaches_exact_nested_shape() -> None:
+        correction = _contract_repair_correction(
+            "objective_contract_requires_effect_or_claim_class"
+        )
+        assert "memory_updates[0].contract" in correction
+        assert _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE in correction
+
+    scenarios.append(
+        _scenario(
+            "objective_contract_repair_teaches_exact_nested_shape",
+            objective_contract_repair_teaches_exact_nested_shape,
         )
     )
 
