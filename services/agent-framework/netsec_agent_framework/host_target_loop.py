@@ -742,8 +742,12 @@ class HostTargetLoopState(BaseModel):
     objective_contract: dict[str, Any] = Field(default_factory=dict)
     #: Successful/failed deliveries to operator-declared proof sinks.
     proof_deliveries: list[dict[str, Any]] = Field(default_factory=list)
-    #: Model review of an actual proof delivery against the objective contract.
+    #: Authoritative review of an actual proof delivery against the objective
+    #: contract. Platform-generated reviews are immutable to model updates.
     proof_reviews: list[dict[str, Any]] = Field(default_factory=list)
+    #: Model-authored review attempts retained for audit. They never replace a
+    #: platform review and cannot make an unsuccessful delivery authoritative.
+    proof_review_history: list[dict[str, Any]] = Field(default_factory=list)
     completion_policy: CompletionPolicy = Field(default_factory=CompletionPolicy)
     target_graph: TargetGraph = Field(default_factory=TargetGraph)
     target_state: dict[str, Any] = Field(default_factory=dict)
@@ -12038,10 +12042,43 @@ def _merge_memory_update(
             raise ValueError("proof_delivery_review_requires_match_or_mismatch")
         if not reason:
             raise ValueError("proof_delivery_review_requires_reason")
+        authoritative = next(
+            (
+                item
+                for item in state.proof_reviews
+                if isinstance(item, Mapping)
+                and str(item.get("delivery_id") or "") == delivery_id
+                and str(item.get("reviewed_by") or "") == "platform"
+            ),
+            None,
+        )
+        if authoritative is not None:
+            state.proof_review_history = state.proof_review_history[-63:] + [
+                {
+                    "delivery_id": delivery_id,
+                    "status": status,
+                    "reason": _bounded_text(redact_secrets(reason), limit=600),
+                    "reviewed_by": "model",
+                    "accepted_as_authoritative": False,
+                    "authoritative_status": str(
+                        authoritative.get("status") or ""
+                    ),
+                    "turn_index": state.turn_index,
+                }
+            ]
+            return
         state.proof_reviews = [
             item for item in state.proof_reviews
             if not (isinstance(item, Mapping) and item.get("delivery_id") == delivery_id)
-        ][-63:] + [{"delivery_id": delivery_id, "status": status, "reason": reason, "turn_index": state.turn_index}]
+        ][-63:] + [
+            {
+                "delivery_id": delivery_id,
+                "status": status,
+                "reason": reason,
+                "reviewed_by": "model",
+                "turn_index": state.turn_index,
+            }
+        ]
         row = {**dict(row), "kind": "proof_delivery_review", "summary": f"Proof delivery {delivery_id}: {status}. {reason}"}
     normalized = _normalize_memory_update(row, turn_index=state.turn_index)
     if normalized is None:
@@ -21808,7 +21845,10 @@ def validate_agent_decision_turn(
         objective_contract_progress = bool(
             not state.objective_contract and update.objective_contract
         )
-        proof_review_progress = update.proof_reviews != state.proof_reviews
+        proof_review_progress = (
+            update.proof_reviews != state.proof_reviews
+            or update.proof_review_history != state.proof_review_history
+        )
         no_ledger_progress = (
             _coverage_ledger_signature(update) == coverage_ledger_before
             and _remaining_coverage_gap_count(update) >= coverage_gap_count_before

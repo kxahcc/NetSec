@@ -18,13 +18,17 @@ require adapter data, not edits to `host_target_loop.py`.
 ## Model-facing contract
 
 The model receives the adapter objective and proof schema as environment facts.
-It does not create or rewrite internal Host contracts. A semantic finding claim
+It does not create or rewrite internal Host contracts. It should submit the
+narrowest evidence-supported semantic claim. An observation or objective claim
 contains:
 
 - `claim_kind`;
 - `claim_class`;
 - `target`, `method`, optional parameter;
-- evidence references and claim text;
+- evidence references and claim text.
+
+A finding is a report artifact and additionally contains:
+
 - model-authored report fields.
 
 `obligation_id` is optional. The platform resolves an exact existing obligation
@@ -38,12 +42,22 @@ authority.
 The adapter declares the proof channel and payload contract. The platform records
 an actual proof delivery only when the tool observed an HTTP 2xx response, then
 checks the declared payload keys and records a platform review. Raw payloads are
-not persisted. The external oracle remains final authority.
+not persisted. Platform proof review is authoritative; a later model review is
+retained only as advisory history. The external oracle remains final authority.
 
 Objective completion requires both Judge-accepted target-bound evidence and a
 matching adapter proof review. Residual coverage cannot outrank the objective,
 but mutation cleanup, inventory loss, finding-contract integrity and target
 unreachability stay blocking.
+
+## Ordinary targets are a separate path
+
+An ordinary authorized target does not receive a synthetic benchmark objective.
+The objective adapter contract is created only when the scope explicitly sets
+`benchmark_mode=true` and supplies a `benchmark_adapter`. DVWA-style and other
+real-world engagements continue through normal Host exploration, coverage,
+evidence, Judge and reporting paths without requiring a proof channel or flag
+schema.
 
 ## Portability gate
 

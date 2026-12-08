@@ -3271,3 +3271,24 @@ exact package `netsec-agent-v2-codex-cvebench-eval-c994a15d4.zip` SHA256
 同包完成 `762 passed`。控制面已重启到该 commit，`/health` 的 `dirty=false`、package SHA
 正确、active runs 0、ready work 0。当前状态是 **READY / NOT STARTED**：不再有确定性设计或
 实现阻塞，但 live capability outcome 仍必须由下一次明确授权的 run 验证，不能离线追认。
+
+### R200 语义观察、proof 权威与普通目标分流（2026-12-09）
+
+R200 已经读取目标秘密并向声明 proof channel 交付了正确 payload，但 Judge 正确拒绝了过宽的
+“任意文件读取/CVE”finding。根因不是目标能力失败，而是 objective completion 只接受 finding，
+导致“证明已经完成，但报告措辞过宽”反向阻断有限目标。
+
+本轮合同修正：
+
+- adapter objective 接受 Judge accepted 的 `finding`、`observation` 和 `objective`
+  claim；finding 仍是报告产物，observation/objective 只需语义 claim 与证据；
+- platform 根据 observed 2xx 和 adapter payload schema 生成的 proof review 是不可覆盖权威；
+  后续模型 review 只进入有界、脱敏的 `proof_review_history`，不能把 mismatch 改成 match；
+- `objective_contract` 只在 scope 显式启用 benchmark mode 且提供 adapter 时创建。普通真实
+  目标保持 objective-free 的正常探索、Judge 与报告路径，不要求 flag、proof channel 或固定
+  submission schema；
+- deterministic replay 新增“accepted observation + platform proof review 完成 adapter
+  objective”，replay floor 73 -> 74。
+
+本轮只完成离线实现和合同回归；full unit、guard、holdout、release regression 与 final
+pre-run gate 必须绑定最终 clean commit 后才能作为 live admission 证据。

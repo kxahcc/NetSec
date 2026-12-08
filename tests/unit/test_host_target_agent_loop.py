@@ -441,6 +441,35 @@ def test_adapter_objective_accepts_a_judge_finding_under_the_declared_target() -
     assert objective_contract_outcome(state)["satisfied"] is True
 
 
+def test_adapter_objective_can_complete_from_a_narrow_accepted_observation() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:observation": {
+                "id": "obligation:observation",
+                "claim_kind": "observation",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "generic.adapter",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "accepted_target_prefixes": ["http://target.test"],
+            "success_assertions": ["a target-bound effect is proven"],
+            "accepted_claim_kinds": ["finding", "observation", "objective"],
+        },
+    )
+
+    assert objective_contract_outcome(state)["satisfied"] is True
+
+
 def test_objective_completion_does_not_waive_mutation_cleanup() -> None:
     target = "http://target.test/file=/app/secret"
     state = _state(
@@ -590,6 +619,50 @@ def test_proof_delivery_records_sink_result_without_secret_body() -> None:
     )
     assert reviewed.proof_reviews[0]["delivery_id"] == delivery["delivery_id"]
     assert reviewed.proof_reviews[0]["status"] == "match"
+    assert reviewed.proof_reviews[0]["reviewed_by"] == "platform"
+    assert reviewed.proof_review_history[-1]["reviewed_by"] == "model"
+    assert (
+        reviewed.proof_review_history[-1]["accepted_as_authoritative"]
+        is False
+    )
+
+
+def test_model_proof_review_cannot_override_platform_authority() -> None:
+    delivery = {
+        "delivery_id": "delivery-owned-by-platform",
+        "status": "delivered",
+        "http_status": 200,
+    }
+    platform_review = {
+        "delivery_id": delivery["delivery_id"],
+        "status": "mismatch",
+        "reason": "Platform schema validation failed.",
+        "reviewed_by": "platform",
+    }
+    state = _state(
+        obligations={},
+        proof_deliveries=[delivery],
+        proof_reviews=[platform_review],
+    )
+    reviewed, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "verify",
+            "memory_updates": [
+                {
+                    "kind": "proof_delivery_review",
+                    "delivery_id": delivery["delivery_id"],
+                    "status": "match",
+                    "reason": "Model advisory.",
+                }
+            ],
+        },
+    )
+    assert reviewed.proof_reviews == [platform_review]
+    advisory = reviewed.proof_review_history[-1]
+    assert advisory["status"] == "match"
+    assert advisory["accepted_as_authoritative"] is False
 
 
 def test_proof_delivery_uses_structured_http_status_not_observation_alone() -> None:

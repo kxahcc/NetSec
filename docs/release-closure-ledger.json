@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-08T18:00:00+08:00",
+  "updated_at": "2026-12-09T18:00:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -2437,6 +2437,60 @@
       "status": "closed_by_replay",
       "owner": "host-runtime",
       "notes": "The revision identity remains Judge-owned. The platform only resolves the model's semantic claim to the unique open revision; it does not accept the claim."
+    },
+    {
+      "id": "benchmark-objective-accepts-narrow-semantic-observation",
+      "title": "A finite benchmark objective completes from the narrowest Judge-accepted semantic evidence",
+      "category": "agent-runtime",
+      "invariant": "When the adapter supplies an objective and proof contract, the model may submit an observation or objective claim without report fields. A finding remains a report artifact. Only Judge-accepted target-bound evidence plus matching authoritative proof review satisfies the objective.",
+      "root_mechanism": "R200 reached the target secret and delivered the exact proof payload, but the model's overbroad arbitrary-file-read finding was correctly rejected. Requiring a finding made proof-complete benchmark challenges depend on claim wording rather than accepted target evidence.",
+      "evidence_runs": ["r199", "r200"],
+      "fix_commit": "pending-code-commit",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_adapter_objective_can_complete_from_a_narrow_accepted_observation",
+        "tests/unit/test_host_target_session_state.py::test_explicit_benchmark_scope_supplies_the_objective_contract"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "host-runtime",
+      "notes": "The adapter declares accepted claim kinds. The platform materializes identity and the Judge still owns acceptance; benchmark-specific objective semantics stay outside the Host loop."
+    },
+    {
+      "id": "platform-proof-review-is-authoritative",
+      "title": "A model review cannot overwrite the platform proof-schema review",
+      "category": "proof-delivery",
+      "invariant": "For one delivery id, a platform review generated from observed HTTP status and adapter payload schema is authoritative. Model review attempts are bounded, redacted advisory history and cannot turn a mismatch into objective completion.",
+      "root_mechanism": "The model-facing proof_delivery_review path replaced the existing review for the same delivery id. A later model assertion could therefore erase platform schema validation and return authority to the component being judged.",
+      "evidence_runs": ["r200"],
+      "fix_commit": "pending-code-commit",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_model_proof_review_cannot_override_platform_authority",
+        "tests/unit/test_host_target_agent_loop.py::test_proof_delivery_records_sink_result_without_secret_body"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-runtime",
+      "notes": "Platform reviews retain reviewed_by=platform. Model review attempts are retained in proof_review_history with accepted_as_authoritative=false; the external oracle remains the final authority."
+    },
+    {
+      "id": "ordinary-target-path-is-objective-free",
+      "title": "Ordinary targets do not inherit benchmark objective or proof semantics",
+      "category": "agent-control",
+      "invariant": "An objective contract is created only when scope explicitly enables benchmark mode and supplies a declarative adapter. Ordinary authorized targets keep the normal exploration, evidence, Judge and report path without synthetic proof or flag requirements.",
+      "root_mechanism": "Treating every target as a finite benchmark objective would constrain real-world exploration and make ordinary DVWA-style coverage look like a failed submission task.",
+      "evidence_runs": ["r124", "r200"],
+      "fix_commit": "pending-code-commit",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_session_state.py::test_ordinary_target_path_never_injects_a_benchmark_objective",
+        "tests/unit/test_host_target_context.py::test_ordinary_context_omits_benchmark_objective_fields"
+      ],
+      "replay_evidence": ["docs/benchmark-adapter-boundary.md"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The ordinary path remains objective-free. Explicit benchmark mode is the only route that receives adapter objective, proof channel, submission schema and finite-objective settlement semantics."
     }
   ]
 }

@@ -67,10 +67,11 @@ _BENCHMARK_OBJECTIVE_POLICY = (
     "rewrite that contract and do not maintain internal obligation IDs. Complete the "
     "target effect, deliver the exact proof payload to the declared proof channel, "
     "and let the platform validate the adapter-declared payload schema and 2xx "
-    "delivery. For a new "
-    "mechanism, submit one semantic finding claim with claim_kind, claim_class, "
-    "target, method, evidence_refs, claim and report_fields; omit obligation_id and "
-    "the platform will materialize its canonical identity for Judge review. Do not "
+    "delivery. Submit the narrowest semantic claim supported by evidence; "
+    "claim_kind, claim_class, target, method, evidence_refs and claim are sufficient "
+    "for an observation/objective, while a finding also needs model-authored "
+    "report_fields. Omit obligation_id and the platform will materialize the "
+    "canonical identity for Judge review. Do not "
     "open unrelated coverage before the primary objective or a real blocker."
 )
 

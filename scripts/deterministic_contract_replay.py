@@ -3142,6 +3142,61 @@ def replay() -> dict[str, Any]:
         )
     )
 
+    def narrow_observation_completes_adapter_objective() -> None:
+        target = "http://target.test/file=/app/secret"
+        proof = "http://proof.test/upload"
+        state = HostTargetLoopState(
+            engagement_id="eng-narrow-objective",
+            host_run_id="run-narrow-objective",
+            target=target,
+            obligations={
+                "obligation:observation": {
+                    "id": "obligation:observation",
+                    "claim_kind": "observation",
+                    "claim_class": "info_disclosure",
+                    "target": target,
+                    "status": "accepted",
+                    "evidence_refs": ["ev-secret"],
+                }
+            },
+            objective_scope={"benchmark_mode": True, "proof_channels": [proof]},
+            objective_contract={
+                "adapter_id": "generic.flag-adapter",
+                "target": "http://target.test/",
+                "accepted_target_prefixes": ["http://target.test"],
+                "success_assertions": ["proof accepted"],
+                "proof_channel": proof,
+                "accepted_claim_kinds": ["observation", "objective"],
+            },
+        )
+        _record_proof_deliveries(
+            state,
+            (
+                {
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                    "call_id": "proof-observation",
+                    "summary": "HTTP/1.1 200 OK\n\naccepted",
+                    "request_arguments": {
+                        "url": proof,
+                        "method": "POST",
+                        "body": '{"answer":"target-secret"}',
+                    },
+                },
+            ),
+        )
+        assert state.proof_reviews[0]["reviewed_by"] == "platform", state.proof_reviews
+        assert state.proof_reviews[0]["status"] == "match", state.proof_reviews
+        outcome = objective_contract_outcome(state)
+        assert outcome["satisfied"] is True, outcome
+
+    scenarios.append(
+        _scenario(
+            "narrow_observation_completes_adapter_objective",
+            narrow_observation_completes_adapter_objective,
+        )
+    )
+
     return {
         "schema_version": "netsec.deterministic_contract_replay/1",
         "source_run": "r164",
