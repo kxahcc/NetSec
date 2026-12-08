@@ -2420,6 +2420,23 @@
       "status": "closed_by_replay",
       "owner": "settlement-runtime",
       "notes": "settlement_ready_for_finish now trusts safe_to_finish rather than the coverage-only complete flag. Residual work remains visible in the report and capability readings."
+    },
+    {
+      "id": "semantic-claim-open-revision-binding",
+      "title": "A narrower semantic claim binds to the open Judge revision without an internal ID",
+      "category": "agent-runtime",
+      "invariant": "When a Judge refutes one exact proposition and creates one pending claim revision, a subsequent claim without obligation_id and with the same target/method/class binds to that open revision instead of the refuted original or a duplicate materialized obligation.",
+      "root_mechanism": "R199/R200 showed that even after proof completion the model could keep resubmitting a refuted surface while the platform reported identity errors. A mature runtime must map the model's semantic revision to the Judge-owned open revision.",
+      "evidence_runs": ["r199", "r200"],
+      "fix_commit": "7a51040b1",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_semantic_claim_binds_to_the_open_judge_revision_without_an_id"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "host-runtime",
+      "notes": "The revision identity remains Judge-owned. The platform only resolves the model's semantic claim to the unique open revision; it does not accept the claim."
     }
   ]
 }
