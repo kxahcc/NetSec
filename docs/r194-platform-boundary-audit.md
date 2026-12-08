@@ -49,6 +49,13 @@ Closure:
 - Non-proof target mutations retain the existing cleanup and restoration
   requirements.
 
+The live trace showed the first closure was incomplete: the Host adapter allowed
+the proof sink, but the nested Tool Runtime still received only the assessed
+target endpoint and blocked `127.0.0.1:19093/upload` as out of scope. The
+operator-declared proof channels now propagate through Host task metadata into
+the Agent execution envelope and worker `Scope`. The policy engine permits an
+exact declared proof URL while still rejecting a different path or port.
+
 ### 3. Report rendering and validation had independent schemas
 
 The bounded report assembler emitted
@@ -124,6 +131,7 @@ Fail-first coverage added for:
 
 - observed 206/403 responses versus policy blocks and invalid arguments;
 - direct delivery to a declared proof sink;
+- proof-channel propagation through the production worker scope and policy;
 - proof-only delivery not creating durable mutation debt;
 - pre-merge debt-id alias resolution and exact settlement-readiness ids;
 - one canonical report-heading contract;

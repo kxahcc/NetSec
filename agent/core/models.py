@@ -20,6 +20,7 @@ class Scope:
     #: Exact ``host:port`` endpoints. Empty means the host-level scope is the
     #: finest boundary the operator declared (for example an IP or root-domain).
     allowed_endpoints: tuple[str, ...] = ()
+    proof_channels: tuple[str, ...] = ()
     allow_subnet_targets: bool = False
     max_hosts_per_run: int = 1
 

@@ -689,6 +689,10 @@ def _runtime_context_refs(
             "engagement_id": task_payload.get("engagement_id") or context_payload.get("engagement_id") or "",
             "target_asset_ids": _strings(task_payload.get("target_asset_ids"), limit=24),
             "host_run_id": task_payload.get("host_run_id") or "",
+            "proof_channels": _strings(
+                task_metadata.get("proof_channels"),
+                limit=8,
+            ),
         },
         "runtime_context": {
             "session_id": runtime_context.get("session_id") or "",

@@ -3229,3 +3229,8 @@ canonical verdict ids 和历史 aliases。
 新增 deterministic replay scenario
 `r194_merged_finding_binds_every_canonical_accepted_verdict`。原始 live run 保持 failed，
 不由离线修复追认；本轮没有启动第二次 live run。
+
+该 trace 同时证明 proof-channel 授权只在 Host adapter 层修复仍不完整：嵌套 Tool Runtime
+只收到 assessed target endpoint，`127.0.0.1:19093/upload` 仍被判为 out of scope。现在
+proof channels 会从 Host task metadata 进入 Agent execution envelope 的 worker scope，
+Policy Engine 仅允许精确声明的 proof URL，不同 path/port 继续 fail closed。

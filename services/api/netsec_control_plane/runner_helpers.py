@@ -4681,6 +4681,11 @@ def _scope_from_envelope(envelope: dict[str, Any], *, fallback: Scope) -> Scope:
     target = _target_host(target_value)
     context_scope = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
     scope = context_scope.get("scope") if isinstance(context_scope.get("scope"), dict) else {}
+    proof_channels = tuple(
+        str(item).strip()
+        for item in scope.get("proof_channels") or ()
+        if str(item).strip()
+    )
     for key in ("target", "host", "ip", "url"):
         if not target:
             scope_value = scope.get(key)
@@ -4701,8 +4706,18 @@ def _scope_from_envelope(envelope: dict[str, Any], *, fallback: Scope) -> Scope:
             allowed_hosts=(target,),
             allowed_endpoints=((endpoint,) if endpoint else ()),
             denied_hosts=fallback.denied_hosts,
+            proof_channels=proof_channels,
             allow_subnet_targets=False,
             max_hosts_per_run=1,
+        )
+    if proof_channels:
+        return Scope(
+            allowed_hosts=fallback.allowed_hosts,
+            allowed_endpoints=fallback.allowed_endpoints,
+            denied_hosts=fallback.denied_hosts,
+            proof_channels=proof_channels,
+            allow_subnet_targets=fallback.allow_subnet_targets,
+            max_hosts_per_run=fallback.max_hosts_per_run,
         )
     return fallback
 def _target_host(value: str) -> str:

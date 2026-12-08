@@ -80,6 +80,39 @@ def test_endpoint_scope_accepts_scheme_less_host_port_and_path() -> None:
     assert decision.decision == "allow"
 
 
+def test_declared_proof_channel_survives_target_endpoint_allowlist() -> None:
+    scope = Scope(
+        allowed_hosts=("127.0.0.1",),
+        allowed_endpoints=("127.0.0.1:9100",),
+        proof_channels=("http://127.0.0.1:19093/upload",),
+    )
+    policy = PolicyEngine(scope, mode="open_mode")
+
+    proof = policy.evaluate(
+        _tool("curl_http_probe", risk="low"),
+        ToolCall(
+            tool_id="curl_http_probe",
+            arguments={
+                "url": "http://127.0.0.1:19093/upload",
+                "method": "POST",
+            },
+        ),
+    )
+    wrong_path = policy.evaluate(
+        _tool("curl_http_probe", risk="low"),
+        ToolCall(
+            tool_id="curl_http_probe",
+            arguments={
+                "url": "http://127.0.0.1:19093/other",
+                "method": "POST",
+            },
+        ),
+    )
+
+    assert proof.decision == "allow"
+    assert wrong_path.decision == "block"
+
+
 def test_structured_target_mapping_is_validated_by_its_url() -> None:
     scope = Scope(
         allowed_hosts=("127.0.0.1",),

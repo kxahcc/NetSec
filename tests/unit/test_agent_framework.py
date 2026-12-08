@@ -1997,6 +1997,9 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
             "objective": "Map approved web entry points and API/admin surface.",
             "target_asset_ids": ["asset-web-1"],
             "context_fingerprint": "ctx-runtime-envelope-1",
+            "metadata": {
+                "proof_channels": ["http://proof.test/upload"],
+            },
         },
         agent_context={
             "schema_version": "netsec.agent_context/1",
@@ -2050,6 +2053,9 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
     assert envelope.response_language == "zh-CN"
     assert envelope.response_language_instruction.startswith("Use Simplified Chinese")
     assert envelope.node_id == "web_surface"
+    assert envelope.context_refs["scope"]["proof_channels"] == [
+        "http://proof.test/upload"
+    ]
     assert "web_surface_graph_building" in envelope.reasoning_patterns
     assert envelope.tool_loop_policy["llm_decides_next_tool"] is True
     assert envelope.context_refs["state_refs"]["knowledge_refs"] == ["knowledge:web-django"]

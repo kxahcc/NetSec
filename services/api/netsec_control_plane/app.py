@@ -15396,6 +15396,9 @@ def _materialize_host_target_runtime_task(
                 "host_graph_id": build_host_target_agent_loop_graph_spec().graph_id,
                 "handoff_id": host_run.handoff.handoff_id,
                 "risk_mode": state.risk_mode,
+                "proof_channels": list(
+                    state.objective_scope.get("proof_channels") or ()
+                ),
                 "requested_depth": state.completion_policy.requested_depth,
                 "completion_policy": state.completion_policy.model_dump(mode="json"),
                 "skill_refs": list(skill_refs),
@@ -15436,6 +15439,9 @@ def _materialize_host_target_runtime_task(
             "host_graph_id": build_host_target_agent_loop_graph_spec().graph_id,
             "handoff_id": host_run.handoff.handoff_id,
             "risk_mode": state.risk_mode,
+            "proof_channels": list(
+                state.objective_scope.get("proof_channels") or ()
+            ),
             "requested_depth": state.completion_policy.requested_depth,
             "completion_policy": state.completion_policy.model_dump(mode="json"),
             "skill_refs": list(skill_refs),
