@@ -2366,23 +2366,23 @@
       "notes": "The route freezes the IDs recorded before reconciliation, checks original as well as reconciled readiness, and rejects an unrecorded ready obligation before accepting the same state after the exact ID is recorded by the terminal guard. Reconciliation cannot authorize its own newly discovered work. This preserves truthful partial reporting and closes the worker/control-plane completion disagreement without manually fabricating a verdict."
     },
     {
-      "id": "objective-first-contract-is-model-authored-and-frozen",
-      "title": "Objective-first benchmark work starts from one validated, immutable effect contract",
+      "id": "benchmark-objective-adapter-is-declarative",
+      "title": "Benchmark objectives and proof schemas come from a declarative adapter, not the model",
       "category": "agent-runtime",
-      "invariant": "In benchmark/objective mode target tools are unavailable until the model records one typed objective contract. The platform validates identity, target, success assertions, the exact operator-declared proof channel and optional claim/evidence aliases, then freezes those fields for the session.",
-      "root_mechanism": "R194 exposed the objective before any target tool completed, yet the Host had no finite completion contract and continued exploratory work for 111 turns. The platform was using open-ended security review as the de facto terminal condition even when the operator supplied a single outcome objective.",
+      "invariant": "A benchmark adapter supplies only objective text, target, proof channel/schema and oracle metadata. The common Host runtime creates the internal contract, accepts model-authored semantic finding claims without requiring internal obligation IDs, and lets the Judge decide the evidence.",
+      "root_mechanism": "The first objective-first implementation made the model author Host DSL fields and exact obligation identities. Different benchmark shapes therefore exposed new contract repair loops even when the target effect and proof were already complete.",
       "evidence_runs": ["r194"],
-      "fix_commit": "31e3e8534",
+      "fix_commit": "3ee203a51",
       "fail_first_tests": [
-        "tests/unit/test_host_target_agent_loop.py::test_benchmark_requires_a_typed_objective_contract_before_tools",
-        "tests/unit/test_host_target_agent_loop.py::test_objective_contract_is_immutable_after_creation",
-        "tests/unit/test_host_target_agent_loop.py::test_objective_accepts_a_declared_equivalent_target_alias"
+        "tests/unit/test_host_target_agent_loop.py::test_benchmark_adapter_contract_allows_semantic_work_without_model_dsl",
+        "tests/unit/test_host_target_agent_loop.py::test_finding_claim_is_rematerialized_instead_of_bound_to_target_review",
+        "tests/unit/test_benchmark_adapter_boundary.py::test_one_scope_contract_represents_multiple_benchmark_families"
       ],
       "replay_evidence": ["scripts/deterministic_contract_replay.py"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "host-runtime",
-      "notes": "The model still owns target exploration, mechanism selection and claim scope. The platform only enforces the model-authored finite contract and the operator's exact proof-channel boundary."
+      "notes": "CVE web, ordinary web, API and CTF flag profiles share the same contract. Benchmark-specific code is confined to the adapter harness; the Host loop contains no benchmark/CVE/oracle identity."
     },
     {
       "id": "objective-proof-delivery-is-observed-and-reviewed",

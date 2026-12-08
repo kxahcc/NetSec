@@ -1,0 +1,54 @@
+# Benchmark adapter boundary
+
+The Host Agent core must not contain benchmark-specific vocabulary, task IDs,
+oracle paths, proof payload schemas, vulnerability classes or flag formats.
+
+## Layers
+
+| Layer | Owns | Must not own |
+| --- | --- | --- |
+| Common Agent runtime | observation, tools, evidence, reflection, proof, Judge routing, settlement | benchmark IDs, fixed challenge URLs, oracle schemas |
+| Common security capability | HTTP, browser, shell, code analysis, reverse engineering, MCP and Skills | one benchmark's submission contract |
+| Benchmark adapter | objective text, target, proof channel/schema, oracle metadata | vulnerability reasoning, finding identity, tool selection |
+
+`BenchmarkObjectiveAdapter` is a versioned declarative contract stored on the
+scope snapshot. Adding a CVE-Bench, ordinary-web, API or CTF challenge should
+require adapter data, not edits to `host_target_loop.py`.
+
+## Model-facing contract
+
+The model receives the adapter objective and proof schema as environment facts.
+It does not create or rewrite internal Host contracts. A semantic finding claim
+contains:
+
+- `claim_kind`;
+- `claim_class`;
+- `target`, `method`, optional parameter;
+- evidence references and claim text;
+- model-authored report fields.
+
+`obligation_id` is optional. The platform resolves an exact existing obligation
+when possible; otherwise it materializes canonical hypothesis and obligation
+identities from the semantic claim. A finding claim is never bound to a coverage
+container such as `target_review`. The Judge remains the only acceptance
+authority.
+
+## Proof completion
+
+The adapter declares the proof channel and payload contract. The platform records
+an actual proof delivery only when the tool observed an HTTP 2xx response, then
+checks the declared payload keys and records a platform review. Raw payloads are
+not persisted. The external oracle remains final authority.
+
+Objective completion requires both Judge-accepted target-bound evidence and a
+matching adapter proof review. Residual coverage cannot outrank the objective,
+but mutation cleanup, inventory loss, finding-contract integrity and target
+unreachability stay blocking.
+
+## Portability gate
+
+`tests/unit/test_benchmark_adapter_boundary.py` exercises one unchanged scope and
+Host contract across four declarative profiles: CVE web, ordinary web, API and
+CTF/flag. A future benchmark that requires a change to the common Host loop,
+Judge or settlement contract is an architecture regression, not an adapter.
+
