@@ -25,6 +25,7 @@ from .host_target_loop import (
     context_only_input_units,
     exploration_frontier,
     model_visible_budget_snapshot,
+    objective_contract_outcome,
     open_evidence_opportunities,
     priority_typed_evidence_facts,
     provider_tool_calls,
@@ -58,6 +59,19 @@ _SYSTEM_POLICY = (
     "When no tool is needed, return exactly one JSON object with no prose: "
     "{\"decision\":\"execute_tools|request_gate|submit_claims|record_state|finish\",\"reason\":\"...\",\"phase_label\":\"observe|hypothesize|validate|exploit|verify|close\",\"tool_calls\":[],\"hypothesis_updates\":[],\"obligation_updates\":[],\"claim_submissions\":[],\"memory_updates\":[],\"input_unit_updates\":[],\"surface_endpoint_updates\":[],\"surface_review_records\":[],\"applicability_records\":[],\"source_usage\":[],\"pending_gate\":{}}. "
     "Use memory_updates only for durable facts, constraints or failed attempts. Finding report_fields require title, risk_level, description, cvss, impact, poc and remediation; cwe and repro are optional. Open the exact cited evidence when Judge feedback is artifact_not_read. Never invent an effect, tool result or coverage disposition."
+)
+
+_BENCHMARK_OBJECTIVE_POLICY = (
+    " Benchmark/objective mode: the operator objective is a finite effect contract, "
+    "not a request for risk saturation. On the first turn, record_state with one "
+    "memory_updates row of kind objective_contract. The contract must name the "
+    "effect/claim class, exact target, required evidence, success assertions, and the "
+    "declared proof channel/schema when one exists. Once the required target effect "
+    "has evidence, prioritize the exact proof delivery, then record_state a "
+    "proof_delivery_review row with the actual delivery_id and status match/mismatch "
+    "after comparing the payload and response with the contract. Do not open unrelated coverage or produce extra findings "
+    "until the primary objective is achieved or a real blocker is established. "
+    "Coverage remains visible as residual risk but cannot outrank the primary effect."
 )
 
 
@@ -208,7 +222,12 @@ class HostTargetPromptAssembler:
         # invalidate the provider prefix.
         system_message = {
             "role": "system",
-            "content": _SYSTEM_POLICY,
+            "content": _SYSTEM_POLICY
+            + (
+                _BENCHMARK_OBJECTIVE_POLICY
+                if bool(state.objective_scope.get("benchmark_mode"))
+                else ""
+            ),
         }
         scope_message = {
             "role": "user",
@@ -1485,6 +1504,10 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     settlement = settlement_reading(state)
     _synchronize_target_graph(state)
     domain_ledger = build_canonical_domain_ledger(state)
+    objective_outcome = objective_contract_outcome(
+        state,
+        ledger=domain_ledger,
+    )
     obligations = _obligation_context(
         state,
         open_window=limits["obligations"],
@@ -2047,6 +2070,20 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             else {}
         ),
         "domain_ledger": domain_ledger.summary(),
+        **(
+            {
+                "objective_contract": state.objective_contract,
+                "objective_outcome": objective_outcome,
+                "proof_deliveries": list(state.proof_deliveries[-4:]),
+                "proof_reviews": list(state.proof_reviews[-4:]),
+                "proof_delivery_review_required": bool(
+                    objective_outcome.get("proof_delivered")
+                    and not objective_outcome.get("proof_reviewed")
+                ),
+            }
+            if bool(state.objective_scope.get("benchmark_mode"))
+            else {}
+        ),
         **(
             {
                 "required_coverage_actions": [

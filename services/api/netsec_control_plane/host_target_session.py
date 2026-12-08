@@ -467,6 +467,9 @@ def build_initial_host_target_state(
         objective_scope={
             "objective": str(handoff.scope_snapshot.objectives or ""),
             "proof_channels": list(handoff.scope_snapshot.proof_channels),
+            "benchmark_mode": bool(
+                getattr(handoff.scope_snapshot, "benchmark_mode", False)
+            ),
             "approved_asset_ids": list(handoff.approved_asset_ids),
             **objective_scope.to_payload(),
             "non_claim_classes": sorted(

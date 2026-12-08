@@ -435,6 +435,32 @@ def test_coverage_context_uses_the_canonical_debt_counts() -> None:
     )
 
 
+def test_benchmark_context_makes_the_objective_contract_primary() -> None:
+    state = _state(
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+    )
+
+    prompt = HostTargetPromptAssembler()(state)
+    context = json.loads(prompt.context_message["content"])
+
+    assert "Benchmark/objective mode" in prompt.messages[0]["content"]
+    assert context["objective_contract"] == {}
+    assert context["objective_outcome"]["status"] == "missing_contract"
+
+
+def test_ordinary_context_omits_benchmark_objective_fields() -> None:
+    prompt = HostTargetPromptAssembler()(_state())
+    context = json.loads(prompt.context_message["content"])
+
+    assert "Benchmark/objective mode" not in prompt.messages[0]["content"]
+    assert "objective_contract" not in context
+    assert "objective_outcome" not in context
+    assert "proof_deliveries" not in context
+
+
 def test_final_window_treats_successful_visit_as_completed_discovery() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     state = _state(

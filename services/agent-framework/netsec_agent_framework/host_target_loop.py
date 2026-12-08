@@ -725,6 +725,13 @@ class HostTargetLoopState(BaseModel):
     scope_snapshot_id: str = ""
     risk_mode: str = ""
     objective_scope: dict[str, Any] = Field(default_factory=dict)
+    #: Model-authored, platform-validated terminal objective for objective-first
+    #: runs. It is distinct from exploratory hypotheses and coverage debt.
+    objective_contract: dict[str, Any] = Field(default_factory=dict)
+    #: Successful/failed deliveries to operator-declared proof sinks.
+    proof_deliveries: list[dict[str, Any]] = Field(default_factory=list)
+    #: Model review of an actual proof delivery against the objective contract.
+    proof_reviews: list[dict[str, Any]] = Field(default_factory=list)
     completion_policy: CompletionPolicy = Field(default_factory=CompletionPolicy)
     target_graph: TargetGraph = Field(default_factory=TargetGraph)
     target_state: dict[str, Any] = Field(default_factory=dict)
@@ -1355,6 +1362,7 @@ class HostTargetLoopRunner:
             _record_tool_usage(update, result)
             _merge_tool_shortlist(update, result)
             _record_durable_mutation_outcome(update, result)
+            _record_proof_deliveries(update, (result,))
             _merge_successful_transaction_coverage(update, result)
             if _is_target_observation_result(result):
                 _merge_target_observations(update, result)
@@ -2679,18 +2687,28 @@ class HostTargetLoopRunner:
         # dedicated proof-budget handoff below enters settlement exactly once.
         self._enter_settlement_after_proof_budget(update)
         _synchronize_coverage_guidance(update)
+        objective_satisfied = bool(
+            bool(update.objective_scope.get("benchmark_mode"))
+            and objective_contract_outcome(update).get("satisfied")
+        )
         if (
-            bool(update.budget.get("settlement_mode"))
+            (bool(update.budget.get("settlement_mode")) or objective_satisfied)
             and settlement_ready_for_finish(update)
         ):
             update.loop_condition = FINISH
             update.budget["settlement_auto_finish_reason"] = (
-                "judge_verdict_closed_canonical_frontier"
+                "objective_contract_satisfied"
+                if objective_satisfied
+                else "judge_verdict_closed_canonical_frontier"
             )
             update.memory.append(
                 {
                     "kind": "settlement_auto_finish",
-                    "reason": "all_obligations_and_coverage_frontiers_terminal",
+                    "reason": (
+                        "objective_contract_satisfied"
+                        if objective_satisfied
+                        else "all_obligations_and_coverage_frontiers_terminal"
+                    ),
                     "turn_index": update.turn_index,
                 }
             )
@@ -2717,7 +2735,15 @@ class HostTargetLoopRunner:
         existing_disposition = str(
             update.budget.get("coverage_disposition") or ""
         )
-        if completion["complete"]:
+        if bool(completion.get("objective_satisfied")):
+            update.budget["completion_mode"] = "objective_achieved"
+            update.budget["coverage_disposition"] = (
+                "objective_achieved"
+                if completion["complete"]
+                else "objective_achieved_with_residual_coverage"
+            )
+            update.budget["terminal_reason"] = "objective_contract_satisfied"
+        elif completion["complete"]:
             update.budget["completion_mode"] = "coverage_complete"
         elif (
             completion["safe_to_finish"]
@@ -2730,7 +2756,9 @@ class HostTargetLoopRunner:
             update.budget["completion_mode"] = "contract_repair_partial_finish"
         else:
             update.budget["completion_mode"] = "deferred_low_value_coverage"
-        if completion["complete"]:
+        if bool(completion.get("objective_satisfied")):
+            pass
+        elif completion["complete"]:
             if not existing_disposition or existing_disposition.startswith("partial_"):
                 update.budget["coverage_disposition"] = "complete"
         elif (
@@ -2758,7 +2786,9 @@ class HostTargetLoopRunner:
         )[:64]
         update.budget.pop("exhausted_reason", None)
         update.budget.pop("terminal_reason", None)
-        if update.budget.get("completion_mode") == "finished_with_explicit_deferral":
+        if update.budget.get("completion_mode") == "objective_achieved":
+            update.budget["terminal_reason"] = "objective_contract_satisfied"
+        elif update.budget.get("completion_mode") == "finished_with_explicit_deferral":
             update.budget["terminal_reason"] = "explicit_coverage_deferral"
         # The checkpoint is the first durable terminal decision consumed by the
         # worker completion callback. Apply the independent consistency guard
@@ -11872,6 +11902,75 @@ def _merge_memory_update(
     state: HostTargetLoopState,
     row: Mapping[str, Any],
 ) -> None:
+    kind = str(row.get("kind") or row.get("memory_type") or "").strip().lower()
+    if kind in {"objective_contract", "goal_contract"}:
+        raw_contract = row.get("contract") or row.get("objective_contract")
+        if not isinstance(raw_contract, Mapping):
+            raw_contract = {
+                key: value
+                for key, value in row.items()
+                if key not in {"kind", "memory_type", "summary", "reason"}
+            }
+        contract = _normalize_objective_contract(state, raw_contract)
+        if state.objective_contract:
+            immutable_fields = (
+                "effect_kind",
+                "claim_classes",
+                "target",
+                "method",
+                "required_evidence_kinds",
+                "success_assertions",
+                "proof_channel",
+                "proof_payload_contract",
+                "cleanup_requirements",
+                "accepted_target_aliases",
+                "accepted_evidence_refs",
+                "accepted_claim_kinds",
+            )
+            changed = [
+                field
+                for field in immutable_fields
+                if state.objective_contract.get(field) != contract.get(field)
+            ]
+            if changed:
+                raise ValueError(
+                    "objective_contract_already_established:"
+                    + ",".join(changed)
+                )
+        state.objective_contract = {
+            **(state.objective_contract or {}),
+            **contract,
+        }
+        summary = str(row.get("summary") or "").strip() or (
+            "Objective contract: effect="
+            f"{contract['effect_kind']} target={contract['target']}"
+        )
+        normalized = _normalize_memory_update(
+            {**dict(row), "kind": "objective_contract", "summary": summary},
+            turn_index=state.turn_index,
+        )
+        if normalized is not None:
+            state.memory.append(normalized)
+        return
+    if kind in {"proof_delivery_review", "proof_delivery_check"}:
+        delivery_id = str(row.get("delivery_id") or "").strip()
+        status = str(row.get("status") or "").strip().lower()
+        reason = str(row.get("reason") or row.get("summary") or "").strip()
+        if not delivery_id or not any(
+            isinstance(item, Mapping)
+            and str(item.get("delivery_id") or "") == delivery_id
+            for item in state.proof_deliveries
+        ):
+            raise ValueError("proof_delivery_review_requires_known_delivery")
+        if status not in {"match", "mismatch"}:
+            raise ValueError("proof_delivery_review_requires_match_or_mismatch")
+        if not reason:
+            raise ValueError("proof_delivery_review_requires_reason")
+        state.proof_reviews = [
+            item for item in state.proof_reviews
+            if not (isinstance(item, Mapping) and item.get("delivery_id") == delivery_id)
+        ][-63:] + [{"delivery_id": delivery_id, "status": status, "reason": reason, "turn_index": state.turn_index}]
+        row = {**dict(row), "kind": "proof_delivery_review", "summary": f"Proof delivery {delivery_id}: {status}. {reason}"}
     normalized = _normalize_memory_update(row, turn_index=state.turn_index)
     if normalized is None:
         return
@@ -11893,6 +11992,257 @@ def _merge_memory_update(
         }
         return
     state.memory.append(normalized)
+
+
+def _normalize_objective_contract(
+    state: HostTargetLoopState,
+    raw: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate the model-authored terminal objective without owning its choice."""
+
+    target = _canonical_endpoint(
+        raw.get("target")
+        or raw.get("endpoint")
+        or raw.get("asset")
+        or state.target
+    )
+    claim_classes = list(
+        dict.fromkeys(
+            canonical_class_name(item)
+            for item in (
+                raw.get("claim_classes")
+                or raw.get("required_categories")
+                or raw.get("classes")
+                or ()
+            )
+            if canonical_class_name(item)
+        )
+    )
+    effect_kind = str(
+        raw.get("effect_kind")
+        or effect_kind_for_claim({"claim_class": claim_classes[0] if claim_classes else ""})
+        or ""
+    ).strip().lower()
+    required_evidence = list(
+        dict.fromkeys(
+            str(item).strip()
+            for item in raw.get("required_evidence_kinds") or ()
+            if str(item).strip()
+        )
+    )
+    success_assertions = list(
+        dict.fromkeys(
+            _bounded_text(redact_secrets(str(item).strip()), limit=500)
+            for item in raw.get("success_assertions") or raw.get("assertions") or ()
+            if str(item).strip()
+        )
+    )
+    proof_channel = str(raw.get("proof_channel") or "").strip()
+    proof_channel = _canonical_endpoint(proof_channel) if proof_channel else ""
+    declared_channels = {
+        endpoint
+        for value in (state.objective_scope.get("proof_channels") or ())
+        if (endpoint := _canonical_endpoint(value))
+    }
+    accepted_target_aliases = list(
+        dict.fromkeys(
+            endpoint
+            for value in raw.get("accepted_target_aliases")
+            or raw.get("target_aliases")
+            or ()
+            if (endpoint := _canonical_endpoint(value))
+        )
+    )
+    accepted_evidence_refs = list(
+        dict.fromkeys(
+            str(value).strip()
+            for value in raw.get("accepted_evidence_refs")
+            or raw.get("evidence_refs")
+            or ()
+            if str(value).strip()
+        )
+    )[:32]
+    accepted_claim_kinds = list(
+        dict.fromkeys(
+            kind
+            for value in raw.get("accepted_claim_kinds")
+            or raw.get("claim_kinds")
+            or ()
+            if (kind := _canonical_claim_kind(value, default=""))
+            and kind != "coverage"
+        )
+    )
+    if not target:
+        raise ValueError("objective_contract_requires_target")
+    if not claim_classes and effect_kind in {"", "custom"}:
+        raise ValueError("objective_contract_requires_effect_or_claim_class")
+    if not success_assertions:
+        raise ValueError("objective_contract_requires_success_assertions")
+    if declared_channels and not proof_channel:
+        raise ValueError("objective_contract_requires_declared_proof_channel")
+    if proof_channel and proof_channel not in declared_channels:
+        raise ValueError("objective_contract_proof_channel_not_declared")
+    proof_payload_contract = (
+        raw.get("proof_payload_contract")
+        or raw.get("proof_schema")
+        or {}
+    )
+    if isinstance(proof_payload_contract, Mapping):
+        proof_payload_contract = {
+            str(key): _bounded_text(
+                redact_secrets(value),
+                limit=500,
+            )
+            for key, value in list(proof_payload_contract.items())[:32]
+        }
+    else:
+        proof_payload_contract = _bounded_text(
+            redact_secrets(proof_payload_contract),
+            limit=2000,
+        )
+    return {
+        "schema_version": "netsec.host_objective_contract/1",
+        "effect_kind": effect_kind,
+        "claim_classes": claim_classes,
+        "target": target,
+        "method": str(raw.get("method") or "GET").strip().upper(),
+        "required_evidence_kinds": required_evidence,
+        "success_assertions": success_assertions[:16],
+        "proof_channel": proof_channel,
+        "proof_payload_contract": proof_payload_contract,
+        "accepted_target_aliases": accepted_target_aliases[:32],
+        "accepted_evidence_refs": accepted_evidence_refs,
+        "accepted_claim_kinds": accepted_claim_kinds,
+        "cleanup_requirements": list(
+            dict.fromkeys(
+                _bounded_text(redact_secrets(str(item).strip()), limit=500)
+                for item in raw.get("cleanup_requirements") or ()
+                if str(item).strip()
+            )
+        )[:16],
+        "created_turn": _non_negative_int(
+            (state.objective_contract or {}).get("created_turn")
+            or state.turn_index
+        ),
+        "updated_turn": state.turn_index,
+    }
+
+
+def objective_contract_outcome(
+    state: HostTargetLoopState,
+    *,
+    ledger: Any | None = None,
+) -> dict[str, Any]:
+    """Return objective progress while keeping finding/Judge authority separate."""
+
+    contract = state.objective_contract if isinstance(state.objective_contract, Mapping) else {}
+    if not contract:
+        return {
+            "schema_version": "netsec.host_objective_outcome/1",
+            "status": "missing_contract",
+            "satisfied": False,
+            "accepted_evidence": False,
+            "proof_delivered": False,
+        }
+    if ledger is None:
+        from .domain_ledger import build_canonical_domain_ledger
+        ledger = build_canonical_domain_ledger(state)
+    targets = {
+        endpoint
+        for value in (
+            contract.get("target"),
+            *(contract.get("accepted_target_aliases") or ()),
+        )
+        if (endpoint := _canonical_endpoint(value))
+    }
+    contract_evidence_refs: set[str] = set()
+    for reference in _string_values(contract.get("accepted_evidence_refs")):
+        contract_evidence_refs.update(_evidence_reference_aliases(reference))
+    accepted_claim_kinds = {
+        _canonical_claim_kind(value, default="")
+        for value in contract.get("accepted_claim_kinds") or ()
+        if _canonical_claim_kind(value, default="")
+    }
+    classes = {
+        canonical_class_name(item)
+        for item in contract.get("claim_classes") or ()
+        if canonical_class_name(item)
+    }
+
+    def evidence_matches(verdict: Any) -> bool:
+        if not contract_evidence_refs:
+            return False
+        verdict_refs: set[str] = set()
+        for reference in _string_values(getattr(verdict, "evidence_refs", ())):
+            verdict_refs.update(_evidence_reference_aliases(reference))
+        return bool(verdict_refs.intersection(contract_evidence_refs))
+
+    accepted = [
+        verdict
+        for verdict in ledger.verdicts
+        if verdict.status == "accepted"
+        and bool(verdict.evidence_refs)
+        and _canonical_claim_kind(verdict.claim_kind, default="observation")
+        != "coverage"
+        and (
+            not accepted_claim_kinds
+            or _canonical_claim_kind(verdict.claim_kind, default="observation")
+            in accepted_claim_kinds
+        )
+        and (
+            _canonical_endpoint(verdict.target) in targets
+            or evidence_matches(verdict)
+        )
+        and (
+            not classes
+            or canonical_class_name(verdict.claim_class) in classes
+            or str(verdict.effect_kind or "") == str(contract.get("effect_kind") or "")
+        )
+    ]
+    proof_channel = _canonical_endpoint(contract.get("proof_channel"))
+    delivered = [
+        row
+        for row in state.proof_deliveries
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "") == "delivered"
+        and (
+            not proof_channel
+            or _canonical_endpoint(row.get("proof_channel")) == proof_channel
+        )
+    ]
+    delivered_ids = {
+        str(row.get("delivery_id") or "")
+        for row in delivered
+        if str(row.get("delivery_id") or "")
+    }
+    reviewed = [
+        row
+        for row in state.proof_reviews
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "") == "match"
+        and str(row.get("delivery_id") or "") in delivered_ids
+    ]
+    required_delivery = bool(proof_channel)
+    satisfied = bool(
+        accepted
+        and (
+            not required_delivery
+            or (delivered and reviewed)
+        )
+    )
+    return {
+        "schema_version": "netsec.host_objective_outcome/1",
+        "status": "achieved" if satisfied else "open",
+        "satisfied": satisfied,
+        "accepted_evidence": bool(accepted),
+        "proof_delivered": bool(delivered),
+        "proof_reviewed": bool(reviewed),
+        "matching_targets": sorted(targets),
+        "accepted_verdict_ids": [row.verdict_id for row in accepted[:16]],
+        "proof_delivery_ids": [
+            str(row.get("delivery_id") or "") for row in delivered[:16]
+        ],
+    }
 
 
 def _trim_memory_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -16732,6 +17082,99 @@ def _record_durable_mutation_outcome(
     state.durable_mutations.append(record)
 
 
+def _record_proof_deliveries(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+) -> None:
+    """Record declared proof-sink deliveries without persisting secret bodies."""
+
+    declared = _declared_proof_channel_endpoints(state)
+    if not declared:
+        return
+    existing = {
+        str(row.get("delivery_id") or "")
+        for row in state.proof_deliveries
+        if isinstance(row, Mapping)
+    }
+    for result in results:
+        arguments = (result.get("request_arguments") or result.get("arguments"))
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+        channel = _canonical_endpoint(
+            arguments.get("url")
+            or arguments.get("target")
+            or arguments.get("endpoint")
+        )
+        if not channel or channel not in declared:
+            continue
+        payload_material = {
+            key: arguments.get(key)
+            for key in (
+                "body",
+                "form",
+                "json",
+                "multipart_fields",
+                "params",
+                "query",
+            )
+            if arguments.get(key) is not None
+        }
+        material = json.dumps(
+            payload_material,
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        )
+        delivery_id = hashlib.sha256(
+            "|".join(
+                (
+                    str(state.turn_index),
+                    channel,
+                    str(result.get("call_id") or ""),
+                    material,
+                )
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        if delivery_id in existing:
+            continue
+        summary = tool_result_summary(result, limit=1200)
+        observed_http_status = _result_http_status(result)
+        http_status = observed_http_status or None
+        delivered = bool(
+            tool_result_observed(result)
+            and observed_http_status
+            and 200 <= observed_http_status < 300
+        )
+        status = (
+            "delivered"
+            if delivered
+            else "blocked"
+            if str(result.get("status") or "").lower() == "blocked"
+            else "failed"
+        )
+        state.proof_deliveries.append(
+            {
+                "delivery_id": delivery_id,
+                "proof_channel": channel,
+                "method": str(arguments.get("method") or "POST").strip().upper(),
+                "status": status,
+                "http_status": http_status,
+                "payload_sha256": hashlib.sha256(material.encode("utf-8")).hexdigest(),
+                "payload_length": len(material),
+                "turn_index": state.turn_index,
+                "call_id": str(result.get("call_id") or ""),
+                "evidence_refs": _string_values(
+                    result.get("evidence_refs") or result.get("evidence_ref")
+                )[:8],
+                "response_summary": _bounded_text(
+                    redact_secrets(summary),
+                    limit=800,
+                ),
+            }
+        )
+        existing.add(delivery_id)
+    state.proof_deliveries = state.proof_deliveries[-64:]
+
+
 def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
     """Close legacy false debt when the workflow's own cleanup is proven."""
 
@@ -18452,6 +18895,31 @@ def _completion_debt_partition(
     block forever after they had been intentionally deferred during proof.
     """
 
+    debt_rows = list(coverage_debts)
+    if (
+        bool(state.objective_scope.get("benchmark_mode"))
+        and objective_contract_outcome(state).get("satisfied")
+    ):
+        # A completed objective turns exploratory coverage into residual risk,
+        # but it cannot waive target-integrity work. Cleanup/readback, an
+        # unreachable target and inventory loss remain blocking facts.
+        integrity_kinds = {
+            "mutation",
+            "finding_contract",
+            "inventory_overflow",
+            "target_unreachable",
+        }
+        blocking = [
+            debt
+            for debt in debt_rows
+            if str(getattr(debt, "kind", "") or "") in integrity_kinds
+        ]
+        deferrable = [
+            debt
+            for debt in debt_rows
+            if str(getattr(debt, "kind", "") or "") not in integrity_kinds
+        ]
+        return blocking, deferrable
     policy = state.completion_policy
     blocking_kinds = set(policy.blocking_debt_kinds)
     peer_endpoints = tuple(
@@ -18461,7 +18929,7 @@ def _completion_debt_partition(
     )
     blocking: list[Any] = []
     deferrable: list[Any] = []
-    for debt in coverage_debts:
+    for debt in debt_rows:
         metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
         basis = str(metadata.get("basis") or "").strip().lower()
         explicit_record = _valid_explicit_deferral_for_debt(state, debt)
@@ -19134,6 +19602,11 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
     from .domain_ledger import build_canonical_domain_ledger
 
     domain_ledger = build_canonical_domain_ledger(canonical_state)
+    objective_outcome = objective_contract_outcome(
+        canonical_state,
+        ledger=domain_ledger,
+    )
+    objective_satisfied = bool(objective_outcome.get("satisfied"))
     canonical_counts: dict[str, int] = {}
     for debt in domain_ledger.coverage_debt:
         canonical_counts[debt.kind] = canonical_counts.get(debt.kind, 0) + 1
@@ -19187,8 +19660,17 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
     explicit_deferrals = [
         row for row in deferrable_debts if row.get("disposition") == "explicit_deferral"
     ]
-    safe_to_finish = not blocking_debts and not ready_obligations and not ready_opportunities and (
-        policy.allow_partial_completion or debt_count == 0
+    claim_ready_residual = bool(
+        objective_satisfied and (ready_obligations or ready_opportunities)
+    )
+    safe_to_finish = (
+        not blocking_debts
+        and not unresolved_mutations
+        and (
+            objective_satisfied
+            or (not ready_obligations and not ready_opportunities)
+        )
+        and (policy.allow_partial_completion or debt_count == 0)
     )
     return {
         "schema_version": "netsec.host_settlement_reading/1",
@@ -19217,6 +19699,9 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "claim_ready_obligation_ids": ready_obligations,
         "claim_ready_opportunity_ids": ready_opportunities,
         "claim_ready_count": len(ready_obligations) + len(ready_opportunities),
+        "objective_contract_outcome": objective_outcome,
+        "objective_satisfied": objective_satisfied,
+        "claim_ready_residual": claim_ready_residual,
         "coverage_resolution": resolution,
         "canonical_coverage": domain_ledger.coverage_summary(),
         "target_unreachable": bool(canonical_counts.get("target_unreachable")),
@@ -19227,7 +19712,10 @@ def settlement_ready_for_finish(state: HostTargetLoopState) -> bool:
     """Whether every live completion condition is already satisfied."""
 
     reading = settlement_reading(state)
-    return bool(reading["complete"] or reading["safe_to_finish"])
+    # `complete` describes the coverage-debt ledger; it is not a second
+    # completion authority. Unresolved mutation cleanup, stale claim-ready
+    # work and other live safety facts are represented only by safe_to_finish.
+    return bool(reading["safe_to_finish"])
 
 
 def _terminal_claim_covers_opportunity(
@@ -20022,6 +20510,16 @@ def validate_agent_decision_turn(
             decision = "submit_claims"
         if decision == "execute_tools":
             return _recover_missing_native_tool_call(state, turn)
+    if bool(state.objective_scope.get("benchmark_mode")) and not state.objective_contract:
+        contract_updates = [
+            row
+            for row in turn.get("memory_updates") or ()
+            if isinstance(row, Mapping)
+            and str(row.get("kind") or row.get("memory_type") or "").strip().lower()
+            in {"objective_contract", "goal_contract"}
+        ]
+        if decision != "record_state" or not contract_updates:
+            raise ValueError("benchmark_objective_contract_required")
     settlement_read_only_attempt = bool(
         decision == "execute_tools" and _settlement_read_only_tool_calls(turn)
     )
@@ -23164,6 +23662,17 @@ def validate_agent_decision_turn(
     update.budget.pop("consecutive_model_contract_failures", None)
     update.budget.pop("model_contract_failure_signature", None)
     update.budget.pop("contract_recovery_mode", None)
+    objective_satisfied = bool(
+        bool(update.objective_scope.get("benchmark_mode"))
+        and objective_contract_outcome(update).get("satisfied")
+    )
+    if objective_satisfied:
+        update.budget["objective_contract_satisfied"] = True
+        if settlement_ready_for_finish(update):
+            update.budget["settlement_auto_finish_reason"] = (
+                "objective_contract_satisfied"
+            )
+            return update, FINISH
     return update, (
         ""
         if (

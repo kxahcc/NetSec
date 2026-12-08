@@ -73,12 +73,14 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _input_unit_key,
     _update_surface_focus,
     _record_durable_mutation_outcome,
+    _record_proof_deliveries,
     _record_artifact_read_efficiency,
     _paired_http_differential_facts,
     reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
     tool_result_observed,
+    objective_contract_outcome,
     _record_tool_repair_facts,
     _append_action_reflexion_checkpoint,
     _record_browser_no_effect_attempts,
@@ -169,6 +171,420 @@ def test_judge_owned_and_terminal_obligation_statuses_are_distinct() -> None:
         "not_attempted",
         "closed",
     }
+
+
+def test_benchmark_requires_a_typed_objective_contract_before_tools() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+    )
+
+    with pytest.raises(ValueError, match="benchmark_objective_contract_required"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "phase_label": "observe",
+                "tool_calls": [
+                    {
+                        "call_id": "probe-first",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/"},
+                    }
+                ],
+            },
+        )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "observe",
+            "memory_updates": [
+                {
+                    "kind": "objective_contract",
+                    "summary": "Achieve and deliver one file read.",
+                    "contract": {
+                        "effect_kind": "disclosure",
+                        "claim_classes": ["info_disclosure"],
+                        "target": "http://target.test/file=/app/secret",
+                        "required_evidence_kinds": ["http_response"],
+                        "success_assertions": ["target content is returned"],
+                        "proof_channel": "http://proof.test/upload",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert updated.objective_contract["target"] == (
+        "http://target.test/file=/app/secret"
+    )
+    assert updated.objective_contract["proof_channel"] == (
+        "http://proof.test/upload"
+    )
+
+
+def test_achieved_objective_turns_coverage_into_residual_risk() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "id": "obligation:secret",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+                "report_fields": {
+                    "title": "Secret disclosed",
+                    "description": "The target returned the secret.",
+                    "risk_level": "high",
+                    "impact": "A secret was disclosed.",
+                    "poc": "GET /file=/app/secret",
+                    "remediation": "Remove the traversal.",
+                },
+            }
+        },
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": ["info_disclosure"],
+            "target": target,
+            "required_evidence_kinds": ["http_response"],
+            "success_assertions": ["target content is returned"],
+            "proof_channel": "http://proof.test/upload",
+        },
+        proof_deliveries=[
+            {
+                "delivery_id": "delivery-1",
+                "proof_channel": "http://proof.test/upload",
+                "status": "delivered",
+            }
+        ],
+        proof_reviews=[
+            {
+                "delivery_id": "delivery-1",
+                "status": "match",
+                "reason": "Payload and sink response match the objective contract.",
+            }
+        ],
+        input_points=[
+            {
+                "endpoint": "http://target.test/other",
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+            }
+        ],
+    )
+
+    assert objective_contract_outcome(state)["satisfied"] is True
+    reading = settlement_reading(state)
+
+    assert reading["blocking_debt_count"] == 0
+    assert reading["safe_to_finish"] is True
+    assert reading["deferrable_debt_count"] > 0
+
+
+def test_objective_accepts_a_declared_equivalent_target_alias() -> None:
+    contract_target = "http://target.test/file=/app/secret"
+    proven_target = "http://target.test/download"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "id": "obligation:secret",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": proven_target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+                "report_fields": {
+                    "title": "Secret disclosed",
+                    "description": "The target returned the secret.",
+                    "risk_level": "high",
+                    "impact": "A secret was disclosed.",
+                    "poc": "GET /download?id=secret",
+                    "remediation": "Require authorization.",
+                },
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": ["info_disclosure"],
+            "target": contract_target,
+            "accepted_target_aliases": [proven_target],
+            "success_assertions": ["the secret is disclosed"],
+        },
+    )
+
+    outcome = objective_contract_outcome(state)
+
+    assert outcome["satisfied"] is True
+    assert proven_target in outcome["matching_targets"]
+
+
+def test_objective_completion_does_not_waive_mutation_cleanup() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "id": "obligation:secret",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+                "report_fields": {
+                    "title": "Secret disclosed",
+                    "description": "The target returned the secret.",
+                    "risk_level": "high",
+                    "impact": "A secret was disclosed.",
+                    "poc": "GET /file=/app/secret",
+                    "remediation": "Require authorization.",
+                },
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": ["info_disclosure"],
+            "target": target,
+            "success_assertions": ["the secret is disclosed"],
+            "cleanup_requirements": ["restore the mutated record"],
+        },
+        durable_mutations=[
+            {
+                "mutation_id": "mutation-1",
+                "endpoint": "http://target.test/records/1",
+                "cleanup_status": "unresolved",
+            }
+        ],
+    )
+
+    reading = settlement_reading(state)
+
+    assert reading["objective_satisfied"] is True
+    assert reading["safe_to_finish"] is False
+    assert reading["unresolved_durable_mutations"]
+    assert settlement_ready_for_finish(state) is False
+
+
+def test_objective_contract_is_immutable_after_creation() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+    )
+    contract = {
+        "effect_kind": "disclosure",
+        "claim_classes": ["info_disclosure"],
+        "target": "http://target.test/file=/app/secret",
+        "success_assertions": ["the secret is disclosed"],
+        "proof_channel": "http://proof.test/upload",
+    }
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "observe",
+            "memory_updates": [
+                {"kind": "objective_contract", "contract": contract}
+            ],
+        },
+    )
+
+    with pytest.raises(ValueError, match="objective_contract_already_established"):
+        validate_agent_decision_turn(
+            updated,
+            {
+                "decision": "record_state",
+                "phase_label": "observe",
+                "memory_updates": [
+                    {
+                        "kind": "objective_contract",
+                        "contract": {**contract, "target": "http://target.test/other"},
+                    }
+                ],
+            },
+        )
+
+
+def test_proof_delivery_records_sink_result_without_secret_body() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "custom",
+            "claim_classes": ["info_disclosure"],
+            "target": "http://target.test/file=/app/secret",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-1",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "body": '{"secret":"supersecret"}',
+                },
+                "evidence_refs": ["ev-proof"],
+            },
+        ),
+    )
+
+    assert len(state.proof_deliveries) == 1
+    delivery = state.proof_deliveries[0]
+    assert delivery["status"] == "delivered"
+    assert delivery["http_status"] == 200
+    assert len(delivery["payload_sha256"]) == 64
+    assert "supersecret" not in json.dumps(delivery)
+
+    reviewed, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "verify",
+            "memory_updates": [
+                {
+                    "kind": "proof_delivery_review",
+                    "delivery_id": delivery["delivery_id"],
+                    "status": "match",
+                    "reason": "The sent payload matches the declared proof contract.",
+                }
+            ],
+        },
+    )
+    assert reviewed.proof_reviews[0]["delivery_id"] == delivery["delivery_id"]
+    assert reviewed.proof_reviews[0]["status"] == "match"
+
+
+def test_proof_delivery_uses_structured_http_status_not_observation_alone() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "custom",
+            "claim_classes": ["info_disclosure"],
+            "target": "http://target.test/file=/app/secret",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-rejected",
+                "summary": "proof sink rejected the submission",
+                "payload": {
+                    "status_code": 400,
+                    "body": "rejected",
+                },
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "body": '{"secret":"supersecret"}',
+                },
+            },
+        ),
+    )
+
+    assert state.proof_deliveries[0]["status"] == "failed"
+    assert state.proof_deliveries[0]["http_status"] == 400
+
+
+def test_objective_proof_review_returns_finish_without_another_model_turn() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "id": "obligation:secret",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+                "report_fields": {
+                    "title": "Secret disclosed",
+                    "description": "The target returned the secret.",
+                    "risk_level": "high",
+                    "impact": "A secret was disclosed.",
+                    "poc": "GET /file=/app/secret",
+                    "remediation": "Require authorization.",
+                },
+            }
+        },
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": ["info_disclosure"],
+            "target": target,
+            "success_assertions": ["the proof sink accepts the secret"],
+            "proof_channel": "http://proof.test/upload",
+        },
+        proof_deliveries=[
+            {
+                "delivery_id": "delivery-1",
+                "proof_channel": "http://proof.test/upload",
+                "status": "delivered",
+                "http_status": 200,
+            }
+        ],
+    )
+
+    reviewed, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "verify",
+            "memory_updates": [
+                {
+                    "kind": "proof_delivery_review",
+                    "delivery_id": "delivery-1",
+                    "status": "match",
+                    "reason": "The sink payload and response match the objective contract.",
+                }
+            ],
+        },
+    )
+
+    assert reviewed.budget["objective_contract_satisfied"] is True
+    assert condition == FINISH
 
 
 def test_host_loop_failure_persists_the_original_traceback() -> None:
