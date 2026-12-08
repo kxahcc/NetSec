@@ -13632,6 +13632,23 @@ def _ensure_claim_obligation(
         if isinstance(row, Mapping)
         and _hypothesis_semantic_identity(row) == semantic
     ]
+    open_revision_matches = [
+        obligation_id
+        for obligation_id in matches
+        if obligation_id.startswith("obligation:claim-revision:")
+        and str(state.obligations[obligation_id].get("status") or "").strip().lower()
+        not in _TERMINAL_OBLIGATION_STATUSES
+    ]
+    if len(open_revision_matches) == 1:
+        return open_revision_matches[0]
+    open_matches = [
+        obligation_id
+        for obligation_id in matches
+        if str(state.obligations[obligation_id].get("status") or "").strip().lower()
+        not in _TERMINAL_OBLIGATION_STATUSES
+    ]
+    if not requested_obligation_id and len(open_matches) == 1:
+        return open_matches[0]
     if len(matches) == 1:
         return matches[0]
 

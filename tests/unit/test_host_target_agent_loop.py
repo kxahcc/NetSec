@@ -15811,6 +15811,46 @@ def test_refined_hypothesis_gets_a_new_obligation_after_original_was_refuted() -
     assert revisions[0]["status"] == "pending"
 
 
+def test_semantic_claim_binds_to_the_open_judge_revision_without_an_id() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:hypothesis:original": {
+                "id": "obligation:hypothesis:original",
+                "claim_class": "path_traversal",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "GET",
+                "status": "refuted",
+            },
+            "obligation:claim-revision:original": {
+                "id": "obligation:claim-revision:original",
+                "claim_class": "path_traversal",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "GET",
+                "status": "pending",
+                "reason": "Model must author a narrower exact claim.",
+            },
+        }
+    )
+    claim = {
+        "claim_kind": "finding",
+        "claim_class": "path_traversal",
+        "target": target,
+        "method": "GET",
+        "claim": "The route serves the absolute /app/secret path.",
+    }
+
+    resolved = _ensure_claim_obligation(
+        state,
+        claim,
+        requested_obligation_id="",
+    )
+
+    assert resolved == "obligation:claim-revision:original"
+
+
 def test_model_can_reopen_needs_evidence_but_accepted_resubmission_is_absorbed() -> None:
     retry_state, _condition = validate_agent_decision_turn(
         _state(

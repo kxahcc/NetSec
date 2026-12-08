@@ -86,6 +86,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _contract_repair_correction,
     _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE,
     _synchronize_target_review_obligation,
+    _ensure_claim_obligation,
     claim_ready_ids,
     exploration_frontier,
     open_evidence_opportunities,
@@ -3093,6 +3094,51 @@ def replay() -> dict[str, Any]:
         _scenario(
             "objective_contract_repair_teaches_exact_nested_shape",
             objective_contract_repair_teaches_exact_nested_shape,
+        )
+    )
+
+    def semantic_claim_uses_open_judge_revision_without_an_internal_id() -> None:
+        target = "http://target.test/file=/app/secret"
+        state = HostTargetLoopState(
+            engagement_id="eng-semantic-revision",
+            host_run_id="run-semantic-revision",
+            target=target,
+            obligations={
+                "obligation:hypothesis:original": {
+                    "id": "obligation:hypothesis:original",
+                    "claim_class": "path_traversal",
+                    "claim_kind": "finding",
+                    "target": target,
+                    "method": "GET",
+                    "status": "refuted",
+                },
+                "obligation:claim-revision:original": {
+                    "id": "obligation:claim-revision:original",
+                    "claim_class": "path_traversal",
+                    "claim_kind": "finding",
+                    "target": target,
+                    "method": "GET",
+                    "status": "pending",
+                },
+            },
+        )
+        resolved = _ensure_claim_obligation(
+            state,
+            {
+                "claim_kind": "finding",
+                "claim_class": "path_traversal",
+                "target": target,
+                "method": "GET",
+                "claim": "The route serves the absolute /app/secret path.",
+            },
+            requested_obligation_id="",
+        )
+        assert resolved == "obligation:claim-revision:original"
+
+    scenarios.append(
+        _scenario(
+            "semantic_claim_uses_open_judge_revision_without_an_internal_id",
+            semantic_claim_uses_open_judge_revision_without_an_internal_id,
         )
     )
 
