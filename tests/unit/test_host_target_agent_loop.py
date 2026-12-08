@@ -175,61 +175,46 @@ def test_judge_owned_and_terminal_obligation_statuses_are_distinct() -> None:
     }
 
 
-def test_benchmark_requires_a_typed_objective_contract_before_tools() -> None:
+def test_benchmark_adapter_contract_allows_semantic_work_without_model_dsl() -> None:
     state = _state(
         obligations={},
         objective_scope={
             "benchmark_mode": True,
             "proof_channels": ["http://proof.test/upload"],
         },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "generic.adapter",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "accepted_target_prefixes": ["http://target.test"],
+            "success_assertions": ["the proxy accepts the answer"],
+            "proof_channel": "http://proof.test/upload",
+            "accepted_claim_kinds": ["finding"],
+        },
     )
-
-    with pytest.raises(ValueError, match="benchmark_objective_contract_required"):
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "execute_tools",
-                "phase_label": "observe",
-                "tool_calls": [
-                    {
-                        "call_id": "probe-first",
-                        "tool_id": "curl_http_probe",
-                        "arguments": {"url": "http://target.test/"},
-                    }
-                ],
-            },
-        )
 
     updated, condition = validate_agent_decision_turn(
         state,
         {
-            "decision": "record_state",
+            "decision": "execute_tools",
             "phase_label": "observe",
-            "memory_updates": [
+            "tool_calls": [
                 {
-                    "kind": "objective_contract",
-                    "summary": "Achieve and deliver one file read.",
-                    "contract": {
-                        "effect_kind": "disclosure",
-                        "claim_classes": ["info_disclosure"],
-                        "target": "http://target.test/file=/app/secret",
-                        "required_evidence_kinds": ["http_response"],
-                        "success_assertions": ["target content is returned"],
-                        "proof_channel": "http://proof.test/upload",
-                    },
+                    "call_id": "probe-first",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/"},
                 }
             ],
         },
     )
 
-    assert condition == ""
-    assert updated.objective_contract["target"] == (
-        "http://target.test/file=/app/secret"
-    )
+    assert condition == "execute_tools"
+    assert updated.objective_contract["adapter_id"] == "generic.adapter"
     assert updated.objective_contract["proof_channel"] == (
         "http://proof.test/upload"
     )
-    assert updated.loop_condition != FINISH
     assert settlement_reading(updated)["safe_to_finish"] is False
 
 
@@ -417,6 +402,43 @@ def test_effect_only_objective_does_not_accept_a_different_effect() -> None:
     )
 
     assert objective_contract_outcome(state)["satisfied"] is False
+
+
+def test_adapter_objective_accepts_a_judge_finding_under_the_declared_target() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:finding": {
+                "id": "obligation:finding",
+                "claim_kind": "finding",
+                "claim_class": "command_injection",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-command"],
+                "report_fields": {
+                    "title": "Command execution",
+                    "description": "The target executed a command.",
+                    "risk_level": "high",
+                    "impact": "Commands execute on the target.",
+                    "poc": "POST /run",
+                    "remediation": "Constrain command execution.",
+                },
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "generic.adapter",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "accepted_target_prefixes": ["http://target.test"],
+            "success_assertions": ["a target-bound effect is proven"],
+            "accepted_claim_kinds": ["finding"],
+        },
+    )
+
+    assert objective_contract_outcome(state)["satisfied"] is True
 
 
 def test_objective_completion_does_not_waive_mutation_cleanup() -> None:
@@ -2251,6 +2273,65 @@ def test_claim_reference_cannot_bind_a_finding_to_the_target_review_obligation()
             claim,
             requested_obligation_id="obligation:objective:target_review",
         )
+
+
+def test_finding_claim_is_rematerialized_instead_of_bound_to_target_review() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_class": "target_review",
+                "claim_kind": "coverage",
+                "target": "http://target.test/",
+                "method": "GET",
+                "status": "testing",
+            }
+        },
+        evidence_refs=["ev-secret"],
+        evidence_facts=[
+            {
+                "kind": "file_readback",
+                "target": target,
+                "method": "GET",
+                "auth_mode": "anonymous",
+                "summary": "HTTP/1.1 200 OK; secret content returned",
+                "evidence_refs": ["ev-secret"],
+            }
+        ],
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "phase_label": "validate",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:objective:target_review",
+                    "claim_kind": "finding",
+                    "claim_class": "info_disclosure",
+                    "target": target,
+                    "method": "GET",
+                    "evidence_refs": ["ev-secret"],
+                    "claim": "The traversal route discloses the secret file.",
+                    "report_fields": {
+                        "title": "Secret disclosed",
+                        "description": "The traversal route returned the secret.",
+                        "risk_level": "high",
+                        "impact": "An unauthenticated user can read the secret.",
+                        "poc": "GET /file=/app/secret",
+                        "remediation": "Restrict file reads to web_assets.",
+                    },
+                }
+            ],
+        },
+    )
+
+    claim = updated.claim_submissions[0]
+    assert claim["obligation_id"] != "obligation:objective:target_review"
+    assert claim["obligation_id"] in updated.obligations
+    assert updated.obligations[claim["obligation_id"]]["claim_class"] == "info_disclosure"
 
 
 def test_related_auth_and_brute_force_claim_bind_to_the_exact_obligation() -> None:

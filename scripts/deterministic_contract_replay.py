@@ -2871,7 +2871,7 @@ def replay() -> dict[str, Any]:
         )
     )
 
-    def objective_first_requires_contract_before_target_tools() -> None:
+    def benchmark_adapter_allows_semantic_work_without_model_dsl() -> None:
         state = HostTargetLoopState(
             engagement_id="eng-objective-contract",
             host_run_id="run-objective-contract",
@@ -2880,56 +2880,44 @@ def replay() -> dict[str, Any]:
                 "benchmark_mode": True,
                 "proof_channels": ["http://proof.test/upload"],
             },
+            objective_contract={
+                "schema_version": "netsec.host_objective_contract/1",
+                "adapter_id": "generic.adapter",
+                "effect_kind": "",
+                "claim_classes": [],
+                "target": "http://target.test/",
+                "accepted_target_prefixes": ["http://target.test"],
+                "success_assertions": ["the proof sink accepts the answer"],
+                "proof_channel": "http://proof.test/upload",
+                "accepted_claim_kinds": ["finding"],
+            },
             obligations={},
         )
-        try:
-            validate_agent_decision_turn(
-                state,
-                {
-                    "decision": "execute_tools",
-                    "phase_label": "observe",
-                    "tool_calls": [
-                        {
-                            "call_id": "premature-tool",
-                            "tool_id": "curl_http_probe",
-                            "arguments": {"url": "http://target.test/"},
-                        }
-                    ],
-                },
-            )
-        except ValueError as exc:
-            assert "benchmark_objective_contract_required" in str(exc)
-        else:
-            raise AssertionError("target tools ran before the objective contract")
-        updated, _condition = validate_agent_decision_turn(
+        updated, condition = validate_agent_decision_turn(
             state,
             {
-                "decision": "record_state",
+                "decision": "execute_tools",
                 "phase_label": "observe",
-                "memory_updates": [
+                "tool_calls": [
                     {
-                        "kind": "objective_contract",
-                        "contract": {
-                            "effect_kind": "disclosure",
-                            "claim_classes": ["info_disclosure"],
-                            "target": "http://target.test/file=/app/secret",
-                            "success_assertions": ["the secret is disclosed"],
-                            "proof_channel": "http://proof.test/upload",
-                        },
+                        "call_id": "adapter-contract-tool",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/"},
                     }
                 ],
             },
         )
+        assert condition == "execute_tools"
+        assert updated.objective_contract["adapter_id"] == "generic.adapter"
         assert updated.objective_contract["proof_channel"] == (
             "http://proof.test/upload"
         )
-        assert updated.loop_condition != FINISH
         assert settlement_reading(updated)["safe_to_finish"] is False
 
     scenarios.append(
         _scenario(
-            "objective_first_requires_contract_before_target_tools",
-            objective_first_requires_contract_before_target_tools,
+            "benchmark_adapter_allows_semantic_work_without_model_dsl",
+            benchmark_adapter_allows_semantic_work_without_model_dsl,
         )
     )
 

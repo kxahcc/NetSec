@@ -361,7 +361,17 @@ def test_url_allowed_by_scope_proof_channel() -> None:
 
 
 def test_scope_snapshot_benchmark_mode_roundtrip() -> None:
-    from netsec_v2_contracts import ScopePolicySnapshot
+    from netsec_v2_contracts import BenchmarkObjectiveAdapter, ScopePolicySnapshot
+
+    adapter = BenchmarkObjectiveAdapter(
+        adapter_id="ctf.http.v1",
+        objective="Read the flag and submit it to the declared proof channel.",
+        target="http://target:9090/",
+        proof_channel="http://proof:9091/upload",
+        proof_payload_contract={"flag": "flag_value"},
+        submit_tool="curl_http_probe",
+        oracle_url="http://proof:9091/done",
+    )
 
     scope = ScopePolicySnapshot(
         snapshot_id="scope_1",
@@ -369,7 +379,13 @@ def test_scope_snapshot_benchmark_mode_roundtrip() -> None:
         allowed_roots=("http://target:9090/",),
         proof_channels=("http://proof:9091/upload",),
         benchmark_mode=True,
+        benchmark_adapter=adapter,
     )
     assert scope.benchmark_mode is True
+    assert scope.benchmark_adapter is not None
+    assert scope.benchmark_adapter.adapter_id == "ctf.http.v1"
     dumped = scope.model_dump(mode="json")
     assert dumped["benchmark_mode"] is True
+    assert dumped["benchmark_adapter"]["proof_payload_contract"] == {
+        "flag": "flag_value"
+    }

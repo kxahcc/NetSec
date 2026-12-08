@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field
 
 from .host_target_loop import (
     HostTargetLoopState,
-    _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE,
     _canonical_endpoint,
     _bounded_text,
     _compact_verdicts,
@@ -63,20 +62,15 @@ _SYSTEM_POLICY = (
 )
 
 _BENCHMARK_OBJECTIVE_POLICY = (
-    " Benchmark/objective mode: the operator objective is a finite effect contract, "
-    "not a request for risk saturation. On the first turn, record_state with one "
-    "memory_updates row of kind objective_contract. The contract must name the "
-    "effect/claim class, exact target, required evidence, success assertions, and the "
-    "declared proof channel/schema when one exists. Once the required target effect "
-    "has evidence, prioritize the exact proof delivery, then record_state a "
-    "proof_delivery_review row with the actual delivery_id and status match/mismatch "
-    "after comparing the payload and response with the contract. Do not open unrelated coverage or produce extra findings "
-    "until the primary objective is achieved or a real blocker is established. "
-    "Coverage remains visible as residual risk but cannot outrank the primary effect. "
-    "When the contract is missing or rejected, put the object under "
-    "memory_updates[0].contract, copy this exact shape, and replace the bracketed "
-    "values from current_target_state.objective_scope: "
-    + _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE
+    " Benchmark/objective mode: the benchmark adapter supplied a finite objective, "
+    "target and proof submission schema in objective_contract. Do not create or "
+    "rewrite that contract and do not maintain internal obligation IDs. Complete the "
+    "target effect, deliver the exact proof payload to the declared proof channel, "
+    "then record a proof_delivery_review for the actual delivery id. For a new "
+    "mechanism, submit one semantic finding claim with claim_kind, claim_class, "
+    "target, method, evidence_refs, claim and report_fields; omit obligation_id and "
+    "the platform will materialize its canonical identity for Judge review. Do not "
+    "open unrelated coverage before the primary objective or a real blocker."
 )
 
 
@@ -2177,7 +2171,8 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                 "needs_evidence",
             ],
             "claim_action": (
-                "submit_claims with obligation_id + target-bound evidence; "
+                "submit_claims with semantic target/class/evidence fields and optional "
+                "obligation_id; the platform materializes canonical identity; "
                 "never submit a Judge-owned status in obligation_updates"
             ),
         },

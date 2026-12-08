@@ -7,7 +7,12 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from netsec_v2_contracts import LayeredQuotas, RiskMode, ScopePolicySnapshot
+from netsec_v2_contracts import (
+    BenchmarkObjectiveAdapter,
+    LayeredQuotas,
+    RiskMode,
+    ScopePolicySnapshot,
+)
 from netsec_web_intel_agent import normalize_asset_value
 from netsec_v2_contracts import AssetType
 from .localization import ResponseLanguage
@@ -27,6 +32,7 @@ class EngagementCreateRequest(BaseModel):
     quotas: LayeredQuotas = Field(default_factory=LayeredQuotas)
     proof_channels: tuple[str, ...] = Field(default_factory=tuple)
     benchmark_mode: bool = False
+    benchmark_adapter: BenchmarkObjectiveAdapter | None = None
     allowed_methods: tuple[str, ...] = Field(default_factory=lambda: ("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"))
     destructive_max_score: int = Field(default=4, ge=0, le=4)
     allow_authenticated: bool = True
@@ -237,6 +243,7 @@ def create_scope_policy_snapshot(request: EngagementCreateRequest) -> ScopePolic
         quotas=request.quotas,
         proof_channels=tuple(sorted(set(item.strip() for item in request.proof_channels if item.strip()))),
         benchmark_mode=request.benchmark_mode,
+        benchmark_adapter=request.benchmark_adapter,
         roe_notes=request.roe_notes.strip(),
         objectives=request.objectives.strip(),
         lab_profile_ref=_resolve_lab_profile_ref(request),

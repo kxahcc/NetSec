@@ -447,7 +447,8 @@ def test_benchmark_context_makes_the_objective_contract_primary() -> None:
     context = json.loads(prompt.context_message["content"])
 
     assert "Benchmark/objective mode" in prompt.messages[0]["content"]
-    assert "memory_updates[0].contract" in prompt.messages[0]["content"]
+    assert "benchmark adapter supplied" in prompt.messages[0]["content"]
+    assert "omit obligation_id" in prompt.messages[0]["content"]
     assert context["objective_contract"] == {}
     assert context["objective_outcome"]["status"] == "missing_contract"
 

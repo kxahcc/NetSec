@@ -292,6 +292,23 @@ class SourceReference(ContractModel):
     note: str = ""
 
 
+class BenchmarkObjectiveAdapter(ContractModel):
+    """Declarative benchmark boundary; it never contains security reasoning."""
+
+    schema_version: Literal["netsec.benchmark_objective_adapter/1"] = (
+        "netsec.benchmark_objective_adapter/1"
+    )
+    adapter_id: str = Field(min_length=1, max_length=120)
+    objective: str = Field(min_length=1, max_length=4000)
+    target: str = Field(min_length=1, max_length=1000)
+    proof_channel: str = Field(default="", max_length=1000)
+    proof_payload_contract: dict[str, Any] = Field(default_factory=dict)
+    success_assertions: tuple[str, ...] = Field(default_factory=tuple)
+    cleanup_requirements: tuple[str, ...] = Field(default_factory=tuple)
+    submit_tool: str = Field(default="", max_length=120)
+    oracle_url: str = Field(default="", max_length=1000)
+
+
 class ScopePolicySnapshot(ContractModel):
     schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
     snapshot_id: str = Field(min_length=1)
@@ -313,6 +330,10 @@ class ScopePolicySnapshot(ContractModel):
     # workers, concentrating tokens on the main agent. Ordinary engagements
     # leave this false; NETSEC_BENCHMARK_MODE env is the process-wide default.
     benchmark_mode: bool = False
+    #: Optional declarative adapter boundary. The adapter supplies only the
+    #: environment/objective/submission metadata; Host reasoning, evidence and
+    #: Judge identity remain in the common Agent runtime.
+    benchmark_adapter: BenchmarkObjectiveAdapter | None = None
     # Operator free-text task instruction carried permanently in the pinned
     # task_instruction context section (Strix-style instruction file):
     # RoE notes, benchmark objectives/submission hints, and an optional

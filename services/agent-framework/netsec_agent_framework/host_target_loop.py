@@ -12227,6 +12227,11 @@ def objective_contract_outcome(
         )
         if (endpoint := _canonical_endpoint(value))
     }
+    target_prefixes = tuple(
+        prefix
+        for value in contract.get("accepted_target_prefixes") or ()
+        if (prefix := str(value).strip().rstrip("/"))
+    )
     contract_evidence_refs: set[str] = set()
     for reference in _string_values(contract.get("accepted_evidence_refs")):
         contract_evidence_refs.update(_evidence_reference_aliases(reference))
@@ -12264,6 +12269,11 @@ def objective_contract_outcome(
         )
         and (
             _canonical_endpoint(verdict.target) in targets
+            or any(
+                _canonical_endpoint(verdict.target).startswith(prefix + "/")
+                or _canonical_endpoint(verdict.target) == prefix
+                for prefix in target_prefixes
+            )
             or evidence_matches(verdict)
         )
         and (
@@ -12272,6 +12282,11 @@ def objective_contract_outcome(
                 declared_effect not in {"", "custom"}
                 and str(verdict.effect_kind or "").strip().lower()
                 == declared_effect
+            )
+            or (
+                bool(contract.get("adapter_id"))
+                and not classes
+                and not declared_effect
             )
         )
     ]
@@ -12314,6 +12329,7 @@ def objective_contract_outcome(
         "proof_delivered": bool(delivered),
         "proof_reviewed": bool(reviewed),
         "matching_targets": sorted(targets),
+        "matching_target_prefixes": list(target_prefixes),
         "accepted_verdict_ids": [row.verdict_id for row in accepted[:16]],
         "proof_delivery_ids": [
             str(row.get("delivery_id") or "") for row in delivered[:16]
@@ -20625,16 +20641,6 @@ def validate_agent_decision_turn(
             decision = "submit_claims"
         if decision == "execute_tools":
             return _recover_missing_native_tool_call(state, turn)
-    if bool(state.objective_scope.get("benchmark_mode")) and not state.objective_contract:
-        contract_updates = [
-            row
-            for row in turn.get("memory_updates") or ()
-            if isinstance(row, Mapping)
-            and str(row.get("kind") or row.get("memory_type") or "").strip().lower()
-            in {"objective_contract", "goal_contract"}
-        ]
-        if decision != "record_state" or not contract_updates:
-            raise ValueError("benchmark_objective_contract_required")
     settlement_read_only_attempt = bool(
         decision == "execute_tools" and _settlement_read_only_tool_calls(turn)
     )
@@ -22403,6 +22409,7 @@ def validate_agent_decision_turn(
             )
         ]
         for claim in claims:
+            auto_materialized_obligation_id = ""
             requested_obligation_id = str(
                 claim.get("obligation_id")
                 or claim.get("obligation_ref")
@@ -22437,8 +22444,55 @@ def validate_agent_decision_turn(
                 and len(ready_claim_obligations) == 1
             ):
                 requested_obligation_id = ready_claim_obligations[0]
+            requested_row = (
+                update.obligations.get(requested_obligation_id)
+                if requested_obligation_id
+                else None
+            )
+            if (
+                isinstance(requested_row, Mapping)
+                and _canonical_claim_kind(
+                    requested_row.get("claim_kind") or requested_row.get("kind"),
+                    default="",
+                )
+                == "coverage"
+                and _canonical_claim_kind(
+                    claim.get("claim_kind") or claim.get("kind")
+                )
+                == "finding"
+            ):
+                # A coverage container is not a vulnerability identity. The
+                # model has already authored the concrete target/class/evidence;
+                # materialize that claim as its own hypothesis obligation rather
+                # than forcing another free-form ID repair. Judge still decides.
+                source_coverage_obligation_id = requested_obligation_id
+                requested_obligation_id = ""
+                claim.pop("obligation_id", None)
+                claim.pop("obligation_ref", None)
+                requested_was_explicit = False
+                exact_requested_obligation = False
+                auto_materialized_obligation_id = _ensure_claim_obligation(
+                    update,
+                    claim,
+                    requested_obligation_id="",
+                )
+                update.memory.append(
+                    {
+                        "kind": "claim_rematerialized_from_coverage_container",
+                        "coverage_obligation_id": source_coverage_obligation_id,
+                        "claim_class": canonical_class_name(
+                            claim.get("claim_class")
+                            or claim.get("class")
+                            or claim.get("category")
+                        ),
+                        "target": _canonical_endpoint(
+                            claim.get("target") or claim.get("url")
+                        ),
+                        "turn_index": update.turn_index,
+                    }
+                )
             try:
-                obligation_id = _ensure_claim_obligation(
+                obligation_id = auto_materialized_obligation_id or _ensure_claim_obligation(
                     update,
                     claim,
                     requested_obligation_id=requested_obligation_id,
