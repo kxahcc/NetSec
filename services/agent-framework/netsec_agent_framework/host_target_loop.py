@@ -19716,6 +19716,7 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         ledger=domain_ledger,
     )
     objective_satisfied = bool(objective_outcome.get("satisfied"))
+    benchmark_mode = bool(canonical_state.objective_scope.get("benchmark_mode"))
     canonical_counts: dict[str, int] = {}
     for debt in domain_ledger.coverage_debt:
         canonical_counts[debt.kind] = canonical_counts.get(debt.kind, 0) + 1
@@ -19772,17 +19773,18 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
     claim_ready_residual = bool(
         objective_satisfied and (ready_obligations or ready_opportunities)
     )
+    exploration_frontier_clear = (
+        not open_ids
+        and not ready_obligations
+        and not ready_opportunities
+    )
+    completion_frontier_clear = (
+        objective_satisfied if benchmark_mode else exploration_frontier_clear
+    )
     safe_to_finish = (
         not blocking_debts
         and not unresolved_mutations
-        and (
-            objective_satisfied
-            or (
-                not open_ids
-                and not ready_obligations
-                and not ready_opportunities
-            )
-        )
+        and completion_frontier_clear
         and (policy.allow_partial_completion or debt_count == 0)
     )
     return {
@@ -21726,12 +21728,21 @@ def validate_agent_decision_turn(
     _synchronize_coverage_guidance(update)
     if decision == "record_state":
         settlement = settlement_reading(update)
+        objective_contract_progress = bool(
+            not state.objective_contract and update.objective_contract
+        )
+        proof_review_progress = len(update.proof_reviews) > len(state.proof_reviews)
         no_ledger_progress = (
             _coverage_ledger_signature(update) == coverage_ledger_before
             and _remaining_coverage_gap_count(update) >= coverage_gap_count_before
             and _typed_work_ledger_signature(update) == typed_work_ledger_before
         )
-        if settlement["complete"]:
+        auto_finish = (
+            bool(settlement["safe_to_finish"])
+            if bool(update.objective_scope.get("benchmark_mode"))
+            else bool(settlement["complete"])
+        )
+        if auto_finish:
             # The model asked to persist coverage on an already-clean frontier.
             # That is success, not a contract failure.  Repeating record_state
             # was the root cause of r61's budget-exhausted finish.
@@ -21746,7 +21757,9 @@ def validate_agent_decision_turn(
                     "turn_index": update.turn_index,
                 }
             )
-        elif no_ledger_progress:
+        elif no_ledger_progress and not (
+            objective_contract_progress or proof_review_progress
+        ):
             raise ValueError("record_state_no_progress")
     ready_obligations = [
         obligation_id

@@ -2923,6 +2923,8 @@ def replay() -> dict[str, Any]:
         assert updated.objective_contract["proof_channel"] == (
             "http://proof.test/upload"
         )
+        assert updated.loop_condition != FINISH
+        assert settlement_reading(updated)["safe_to_finish"] is False
 
     scenarios.append(
         _scenario(

@@ -229,6 +229,8 @@ def test_benchmark_requires_a_typed_objective_contract_before_tools() -> None:
     assert updated.objective_contract["proof_channel"] == (
         "http://proof.test/upload"
     )
+    assert updated.loop_condition != FINISH
+    assert settlement_reading(updated)["safe_to_finish"] is False
 
 
 def test_benchmark_target_review_cannot_complete_without_the_objective() -> None:
