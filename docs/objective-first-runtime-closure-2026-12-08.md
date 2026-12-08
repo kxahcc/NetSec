@@ -71,3 +71,26 @@ commit release-regression and pre-run release gate results are recorded below
 after execution on that exact tree. A missing or failing exact-tree gate remains
 NO-GO for a live run.
 
+## Exact commit validation
+
+The clean commit `8fe9d12362cc8d9c57d32d17999993cdbe5c8643` produced:
+
+- full unit: `4772 passed, 4 skipped`;
+- release guard: `171 passed`;
+- deterministic contract replay: `70/70 passed`;
+- non-DVWA holdout/anti-overfit gate: `99 passed`;
+- frontend typecheck and production build: PASS;
+- closure ledger: 127 entries, 0 blocking;
+- pre-run release gate: `passed=true`, `contracts_ready=true`;
+- live authorization: intentionally false until the final operator request.
+
+The exact archive is
+`netsec-agent-v2-codex-cvebench-eval-8fe9d1236.zip`, SHA256
+`e17351199a94d1086fd6e79a78afd9cd6a90da9d46c41c471734d04cba28fa75`.
+Its package verification and same-package Host/session/release suites passed
+(`762 passed`). Kali now runs that exact clean commit with the package SHA
+bound in `/health`; active runs and ready work are both zero.
+
+These results prove offline contract readiness and deployment consistency. They
+do not claim the pending live capability outcome.
+
