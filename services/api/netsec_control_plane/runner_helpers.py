@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import hashlib
+from ipaddress import ip_network
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import datetime, timezone
 from dataclasses import dataclass
@@ -4686,6 +4687,11 @@ def _scope_from_envelope(envelope: dict[str, Any], *, fallback: Scope) -> Scope:
         for item in scope.get("proof_channels") or ()
         if str(item).strip()
     )
+    allowed_roots = tuple(
+        str(item).strip()
+        for item in scope.get("allowed_roots") or ()
+        if str(item).strip()
+    )
     for key in ("target", "host", "ip", "url"):
         if not target:
             scope_value = scope.get(key)
@@ -4700,15 +4706,46 @@ def _scope_from_envelope(envelope: dict[str, Any], *, fallback: Scope) -> Scope:
                 )
             target_value = str(scope_value or "")
             target = _target_host(target_value)
-    if target:
-        endpoint = _target_endpoint(target_value)
+    if target or allowed_roots:
+        allowed_hosts: list[str] = []
+        allowed_endpoints: list[str] = []
+        host_level_root = False
+        for root in (*allowed_roots, target_value):
+            if not str(root).strip():
+                continue
+            root_host = _target_host(str(root))
+            if not root_host:
+                continue
+            is_network = False
+            if "/" in str(root):
+                try:
+                    ip_network(str(root), strict=False)
+                    is_network = True
+                except ValueError:
+                    is_network = False
+            if root_host not in allowed_hosts:
+                allowed_hosts.append(root_host)
+            if is_network or _target_endpoint(str(root)) == "":
+                host_level_root = True
+            else:
+                root_endpoint = _target_endpoint(str(root))
+                if root_endpoint and root_endpoint not in allowed_endpoints:
+                    allowed_endpoints.append(root_endpoint)
+        if not allowed_hosts:
+            return fallback
         return Scope(
-            allowed_hosts=(target,),
-            allowed_endpoints=((endpoint,) if endpoint else ()),
+            allowed_hosts=tuple(allowed_hosts),
+            allowed_endpoints=(
+                ()
+                if host_level_root
+                else tuple(allowed_endpoints)
+            ),
             denied_hosts=fallback.denied_hosts,
             proof_channels=proof_channels,
-            allow_subnet_targets=False,
-            max_hosts_per_run=1,
+            allow_subnet_targets=any(
+                "/" in root for root in allowed_roots
+            ),
+            max_hosts_per_run=max(1, len(allowed_hosts)),
         )
     if proof_channels:
         return Scope(

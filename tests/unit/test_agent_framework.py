@@ -50,6 +50,7 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_control_plane import agent_worker_runner as agent_worker_runner_module  # noqa: E402
+from agent.core.models import Scope  # noqa: E402
 from netsec_control_plane.app_helpers import _approved_host_gate_ids_from_action_request  # noqa: E402
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
     _auto_resolve_candidate_assets,
@@ -63,6 +64,7 @@ from netsec_v2_contracts import AssetType  # noqa: E402
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPToolSchemaImportRequest  # noqa: E402
 from netsec_control_plane.mcp_tool_call import MCPExternalToolTransportResult  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult, HostRunScheduler  # noqa: E402
+from netsec_control_plane.runner_helpers import _scope_from_envelope  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.stage2_readiness import stage2_ready_assets  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
@@ -2069,6 +2071,30 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
     ]
     assert any(output.key == "web_surface" for output in envelope.expected_outputs)
     assert envelope.budget["max_tool_calls"] == 5
+
+
+def test_worker_scope_preserves_multiple_endpoints_and_proof_channels() -> None:
+    scope = _scope_from_envelope(
+        {
+            "target": {"url": "http://127.0.0.1:9100/"},
+            "context_refs": {
+                "scope": {
+                    "allowed_roots": [
+                        "http://127.0.0.1:9100/",
+                        "http://127.0.0.1:9200/",
+                    ],
+                    "proof_channels": ["http://127.0.0.1:9300/upload"],
+                }
+            },
+        },
+        fallback=Scope(allowed_hosts=("127.0.0.1",)),
+    )
+
+    assert set(scope.allowed_endpoints) == {
+        "127.0.0.1:9100",
+        "127.0.0.1:9200",
+    }
+    assert scope.proof_channels == ("http://127.0.0.1:9300/upload",)
 
 
 def test_runtime_task_execution_envelope_carries_input_evidence_as_deferred_resources() -> None:

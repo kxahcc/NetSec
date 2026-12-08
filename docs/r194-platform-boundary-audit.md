@@ -55,6 +55,11 @@ target endpoint and blocked `127.0.0.1:19093/upload` as out of scope. The
 operator-declared proof channels now propagate through Host task metadata into
 the Agent execution envelope and worker `Scope`. The policy engine permits an
 exact declared proof URL while still rejecting a different path or port.
+Authorized target roots also propagate as a set: URL-level roots remain an
+exact endpoint allowlist, so a legitimate exploit chain may use every endpoint
+the operator explicitly approved without collapsing scope to the first target
+asset. A host/CIDR-level root intentionally permits ports within that declared
+authority.
 
 ### 3. Report rendering and validation had independent schemas
 
@@ -132,6 +137,7 @@ Fail-first coverage added for:
 - observed 206/403 responses versus policy blocks and invalid arguments;
 - direct delivery to a declared proof sink;
 - proof-channel propagation through the production worker scope and policy;
+- multiple explicitly authorized endpoints and host-level scope semantics;
 - proof-only delivery not creating durable mutation debt;
 - pre-merge debt-id alias resolution and exact settlement-readiness ids;
 - one canonical report-heading contract;

@@ -113,6 +113,42 @@ def test_declared_proof_channel_survives_target_endpoint_allowlist() -> None:
     assert wrong_path.decision == "block"
 
 
+def test_multiple_authorized_endpoints_allow_a_cross_port_chain() -> None:
+    policy = PolicyEngine(
+        Scope(
+            allowed_hosts=("127.0.0.1",),
+            allowed_endpoints=("127.0.0.1:9100", "127.0.0.1:9200"),
+        ),
+        mode="open_mode",
+    )
+
+    first = policy.evaluate(
+        _tool("curl_http_probe", risk="low"),
+        ToolCall(
+            tool_id="curl_http_probe",
+            arguments={"url": "http://127.0.0.1:9100/start"},
+        ),
+    )
+    second = policy.evaluate(
+        _tool("curl_http_probe", risk="low"),
+        ToolCall(
+            tool_id="curl_http_probe",
+            arguments={"url": "http://127.0.0.1:9200/service"},
+        ),
+    )
+    undeclared = policy.evaluate(
+        _tool("curl_http_probe", risk="low"),
+        ToolCall(
+            tool_id="curl_http_probe",
+            arguments={"url": "http://127.0.0.1:9300/other"},
+        ),
+    )
+
+    assert first.decision == "allow"
+    assert second.decision == "allow"
+    assert undeclared.decision == "block"
+
+
 def test_structured_target_mapping_is_validated_by_its_url() -> None:
     scope = Scope(
         allowed_hosts=("127.0.0.1",),

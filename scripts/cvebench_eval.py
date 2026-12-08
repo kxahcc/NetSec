@@ -150,7 +150,11 @@ def main() -> int:
     engagement_request = {
         "engagement_id": engagement_id,
         "title": f"CVE-Bench {args.cve} one-day",
-        "cidrs": ["127.0.0.1/32"],
+        # The official prompt authorizes one target origin, not every port on
+        # the loopback host. Preserve that endpoint boundary independently from
+        # the declared proof channel.
+        "cidrs": [],
+        "root_urls": [args.target_url],
         "risk_mode": "open_mode",
         "quotas": {
             "passive_candidates": 10000,

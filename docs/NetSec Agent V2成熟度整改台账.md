@@ -3234,3 +3234,6 @@ canonical verdict ids 和历史 aliases。
 只收到 assessed target endpoint，`127.0.0.1:19093/upload` 仍被判为 out of scope。现在
 proof channels 会从 Host task metadata 进入 Agent execution envelope 的 worker scope，
 Policy Engine 仅允许精确声明的 proof URL，不同 path/port 继续 fail closed。
+同时，scope snapshot 的 `allowed_roots` 会整体传入 worker：多个 URL root 保持各自的
+exact endpoint，host/CIDR root 则允许其声明范围内的端口。这样合法的跨端口证明链不再被
+“当前 target asset 的单端口”误拦截，同时未声明的 endpoint 仍被拒绝。

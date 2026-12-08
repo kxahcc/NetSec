@@ -693,6 +693,10 @@ def _runtime_context_refs(
                 task_metadata.get("proof_channels"),
                 limit=8,
             ),
+            "allowed_roots": _strings(
+                task_metadata.get("allowed_roots"),
+                limit=24,
+            ),
         },
         "runtime_context": {
             "session_id": runtime_context.get("session_id") or "",

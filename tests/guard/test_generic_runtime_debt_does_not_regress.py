@@ -148,6 +148,15 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
     assert "_declared_proof_channel_endpoints(state)" in host_loop
     assert "def _coverage_debt_identity_aliases(" in host_loop
     assert "_declared_proof_channel_endpoints(state)" in adapters
+    assert '"proof_channels": _strings(' in _source(
+        "services/agent-framework/netsec_agent_framework/agent_execution.py"
+    )
+    assert "proof_channels=proof_channels" in _source(
+        "services/api/netsec_control_plane/runner_helpers.py"
+    )
+    assert "def _is_declared_proof_channel_target(" in _source(
+        "agent/core/policy.py"
+    )
     assert '"debt_id": field("debt_id")' in _source(
         "services/agent-framework/netsec_agent_framework/host_target_context.py"
     )

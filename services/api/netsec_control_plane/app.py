@@ -15399,6 +15399,7 @@ def _materialize_host_target_runtime_task(
                 "proof_channels": list(
                     state.objective_scope.get("proof_channels") or ()
                 ),
+                "allowed_roots": list(host_run.handoff.scope_snapshot.allowed_roots),
                 "requested_depth": state.completion_policy.requested_depth,
                 "completion_policy": state.completion_policy.model_dump(mode="json"),
                 "skill_refs": list(skill_refs),
@@ -15442,6 +15443,7 @@ def _materialize_host_target_runtime_task(
             "proof_channels": list(
                 state.objective_scope.get("proof_channels") or ()
             ),
+            "allowed_roots": list(host_run.handoff.scope_snapshot.allowed_roots),
             "requested_depth": state.completion_policy.requested_depth,
             "completion_policy": state.completion_policy.model_dump(mode="json"),
             "skill_refs": list(skill_refs),
