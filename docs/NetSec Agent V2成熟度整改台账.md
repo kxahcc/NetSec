@@ -3261,13 +3261,13 @@ finding contract、inventory loss 和 target unreachable 继续 blocking。
 当前只完成离线合同收口；exact-tree regression、pre-run release gate 和 Kali 同包验证仍须
 完成后才能启动 live run。
 
-随后在 docs/evidence commit `8fe9d1236` 的 clean tree 完成全部离线门：全量 unit
+随后在 final evidence commit `c994a15d4` 的 clean tree 完成全部离线门：全量 unit
 `4772 passed, 4 skipped`、guard `171 passed`、deterministic replay `70/70`、holdout
 `99 passed`、frontend typecheck/build 通过；closure ledger 127 项、blocking 0；pre-run
 release gate `passed=true / contracts_ready=true`，且明确没有设置 live authorization。
 
-exact package `netsec-agent-v2-codex-cvebench-eval-8fe9d1236.zip` SHA256
-`e17351199a94d1086fd6e79a78afd9cd6a90da9d46c41c471734d04cba28fa75` 已严格校验并在 Kali
+exact package `netsec-agent-v2-codex-cvebench-eval-c994a15d4.zip` SHA256
+`91991a3f1976414dd4e2480dcfca78fe52eb42290436e7f614737608729fed0c` 已严格校验并在 Kali
 同包完成 `762 passed`。控制面已重启到该 commit，`/health` 的 `dirty=false`、package SHA
 正确、active runs 0、ready work 0。当前状态是 **READY / NOT STARTED**：不再有确定性设计或
 实现阻塞，但 live capability outcome 仍必须由下一次明确授权的 run 验证，不能离线追认。

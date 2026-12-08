@@ -798,7 +798,7 @@ R186 后新增离线门：
   `complete` 当成绕过 mutation cleanup 的第二终止权威。
 - [x] 普通 Host prompt/context tail 不注入 objective 字段，保持既有缓存前缀。
 - [x] 新增 3 个 deterministic replay 场景，场景 floor 从 67 提升到 70。
-- [x] exact clean commit `8fe9d1236` 的 full unit `4772 passed`、guard `171 passed`、
+- [x] exact clean commit `c994a15d4` 的 full unit `4772 passed`、guard `171 passed`、
   replay `70/70`、holdout `99 passed`、frontend build、pre-run release gate 和 Kali
   同包 `762 passed` 均通过；控制面绑定 package SHA 且保持 idle。
 - [ ] live capability outcome 尚未验证；只有 operator 发出最终 run 请求后才授权。

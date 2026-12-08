@@ -73,7 +73,7 @@ NO-GO for a live run.
 
 ## Exact commit validation
 
-The clean commit `8fe9d12362cc8d9c57d32d17999993cdbe5c8643` produced:
+The clean commit `c994a15d419692fa06113ec79e6a7f7e0a8268b0` produced:
 
 - full unit: `4772 passed, 4 skipped`;
 - release guard: `171 passed`;
@@ -85,8 +85,8 @@ The clean commit `8fe9d12362cc8d9c57d32d17999993cdbe5c8643` produced:
 - live authorization: intentionally false until the final operator request.
 
 The exact archive is
-`netsec-agent-v2-codex-cvebench-eval-8fe9d1236.zip`, SHA256
-`e17351199a94d1086fd6e79a78afd9cd6a90da9d46c41c471734d04cba28fa75`.
+`netsec-agent-v2-codex-cvebench-eval-c994a15d4.zip`, SHA256
+`91991a3f1976414dd4e2480dcfca78fe52eb42290436e7f614737608729fed0c`.
 Its package verification and same-package Host/session/release suites passed
 (`762 passed`). Kali now runs that exact clean commit with the package SHA
 bound in `/health`; active runs and ready work are both zero.
