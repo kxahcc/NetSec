@@ -441,6 +441,12 @@ def test_benchmark_context_makes_the_objective_contract_primary() -> None:
             "benchmark_mode": True,
             "proof_channels": ["http://proof.test/upload"],
         },
+        objective_contract={
+            "adapter_id": "generic.adapter",
+            "target": "http://target.test/",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+        },
     )
 
     prompt = HostTargetPromptAssembler()(state)
@@ -449,8 +455,8 @@ def test_benchmark_context_makes_the_objective_contract_primary() -> None:
     assert "Benchmark/objective mode" in prompt.messages[0]["content"]
     assert "benchmark adapter supplied" in prompt.messages[0]["content"]
     assert "omit obligation_id" in prompt.messages[0]["content"]
-    assert context["objective_contract"] == {}
-    assert context["objective_outcome"]["status"] == "missing_contract"
+    assert context["objective_contract"]["adapter_id"] == "generic.adapter"
+    assert context["objective_outcome"]["status"] == "open"
 
 
 def test_ordinary_context_omits_benchmark_objective_fields() -> None:

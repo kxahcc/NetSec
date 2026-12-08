@@ -570,6 +570,8 @@ def test_proof_delivery_records_sink_result_without_secret_body() -> None:
     assert delivery["http_status"] == 200
     assert len(delivery["payload_sha256"]) == 64
     assert "supersecret" not in json.dumps(delivery)
+    assert state.proof_reviews[0]["status"] == "match"
+    assert state.proof_reviews[0]["reviewed_by"] == "platform"
 
     reviewed, _condition = validate_agent_decision_turn(
         state,
@@ -629,6 +631,45 @@ def test_proof_delivery_uses_structured_http_status_not_observation_alone() -> N
 
     assert state.proof_deliveries[0]["status"] == "failed"
     assert state.proof_deliveries[0]["http_status"] == 400
+
+
+def test_platform_proof_review_checks_the_adapter_payload_schema() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "generic.adapter",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+            "proof_payload_contract": {"answer": "answer_value"},
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-wrong-schema",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "body": '{"wrong":"value"}',
+                },
+            },
+        ),
+    )
+
+    assert state.proof_reviews[0]["status"] == "mismatch"
+    assert state.proof_reviews[0]["reviewed_by"] == "platform"
 
 
 def test_objective_proof_review_returns_finish_without_another_model_turn() -> None:

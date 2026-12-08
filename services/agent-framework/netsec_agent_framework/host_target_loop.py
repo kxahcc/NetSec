@@ -17243,8 +17243,7 @@ def _record_proof_deliveries(
             if str(result.get("status") or "").lower() == "blocked"
             else "failed"
         )
-        state.proof_deliveries.append(
-            {
+        delivery = {
                 "delivery_id": delivery_id,
                 "proof_channel": channel,
                 "method": str(arguments.get("method") or "POST").strip().upper(),
@@ -17262,7 +17261,62 @@ def _record_proof_deliveries(
                     limit=800,
                 ),
             }
+        state.proof_deliveries.append(delivery)
+        payload_contract = (
+            state.objective_contract.get("proof_payload_contract")
+            if isinstance(state.objective_contract, Mapping)
+            and isinstance(state.objective_contract.get("proof_payload_contract"), Mapping)
+            else {}
         )
+        payload_value: Any = {}
+        raw_body = arguments.get("body")
+        if isinstance(raw_body, str):
+            try:
+                payload_value = json.loads(raw_body)
+            except (TypeError, ValueError):
+                payload_value = raw_body
+        elif raw_body is not None:
+            payload_value = raw_body
+        elif isinstance(arguments.get("form"), Mapping):
+            payload_value = arguments.get("form")
+        elif isinstance(arguments.get("multipart_fields"), Mapping):
+            payload_value = arguments.get("multipart_fields")
+        expected_keys = {
+            str(key) for key in payload_contract if str(key).strip()
+        }
+        payload_matches = bool(
+            delivered
+            and (
+                not expected_keys
+                or (
+                    isinstance(payload_value, Mapping)
+                    and expected_keys.issubset(
+                        {str(key) for key in payload_value}
+                    )
+                )
+            )
+        )
+        if delivered:
+            state.proof_reviews = [
+                item
+                for item in state.proof_reviews
+                if not (
+                    isinstance(item, Mapping)
+                    and item.get("delivery_id") == delivery_id
+                )
+            ][-63:] + [
+                {
+                    "delivery_id": delivery_id,
+                    "status": "match" if payload_matches else "mismatch",
+                    "reason": (
+                        "adapter-declared proof schema matched the 2xx delivery"
+                        if payload_matches
+                        else "delivery did not match the adapter-declared proof schema"
+                    ),
+                    "reviewed_by": "platform",
+                    "turn_index": state.turn_index,
+                }
+            ]
         existing.add(delivery_id)
     state.proof_deliveries = state.proof_deliveries[-64:]
 
@@ -21737,7 +21791,7 @@ def validate_agent_decision_turn(
         objective_contract_progress = bool(
             not state.objective_contract and update.objective_contract
         )
-        proof_review_progress = len(update.proof_reviews) > len(state.proof_reviews)
+        proof_review_progress = update.proof_reviews != state.proof_reviews
         no_ledger_progress = (
             _coverage_ledger_signature(update) == coverage_ledger_before
             and _remaining_coverage_gap_count(update) >= coverage_gap_count_before

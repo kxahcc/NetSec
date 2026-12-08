@@ -66,7 +66,8 @@ _BENCHMARK_OBJECTIVE_POLICY = (
     "target and proof submission schema in objective_contract. Do not create or "
     "rewrite that contract and do not maintain internal obligation IDs. Complete the "
     "target effect, deliver the exact proof payload to the declared proof channel, "
-    "then record a proof_delivery_review for the actual delivery id. For a new "
+    "and let the platform validate the adapter-declared payload schema and 2xx "
+    "delivery. For a new "
     "mechanism, submit one semantic finding claim with claim_kind, claim_class, "
     "target, method, evidence_refs, claim and report_fields; omit obligation_id and "
     "the platform will materialize its canonical identity for Judge review. Do not "
@@ -225,6 +226,7 @@ class HostTargetPromptAssembler:
             + (
                 _BENCHMARK_OBJECTIVE_POLICY
                 if bool(state.objective_scope.get("benchmark_mode"))
+                and bool(state.objective_contract)
                 else ""
             ),
         }
