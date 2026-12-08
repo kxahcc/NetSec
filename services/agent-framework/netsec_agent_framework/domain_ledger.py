@@ -2644,11 +2644,16 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             merged_verdict_ids: list[str] = []
             for item in group:
                 aliases = item.get("merged_verdict_ids") or ()
+                # The canonical verdict is the Judge authority and must remain
+                # bound even when historical aliases exist. Emitting only the
+                # aliases made finish preflight report an accepted verdict as
+                # having no finding, while the aliases themselves were linked.
+                item_verdict_id = str(item["verdict"].verdict_id)
+                if item_verdict_id != str(verdict.verdict_id):
+                    merged_verdict_ids.append(item_verdict_id)
                 merged_verdict_ids.extend(
                     str(value) for value in aliases if str(value)
                 )
-                if not aliases:
-                    merged_verdict_ids.append(str(item["verdict"].verdict_id))
             merged_verdict_ids = list(dict.fromkeys(merged_verdict_ids))
             findings.append(
                 Finding(

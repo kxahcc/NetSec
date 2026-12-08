@@ -1129,6 +1129,14 @@ def test_upload_fields_on_one_resource_are_one_finding_identity() -> None:
     assert len(rows) == 1
     assert rows[0].parameter == "uploaded"
     assert len(rows[0].merged_verdict_ids) == 2
+    accepted_verdict_ids = {
+        row.verdict_id
+        for row in ledger.verdicts
+        if row.status == "accepted" and row.claim_class == "file_upload"
+    }
+    assert accepted_verdict_ids.issubset(
+        {rows[0].verdict_id, *rows[0].merged_verdict_ids}
+    )
 
 
 def test_implicit_and_parameterised_findings_coalesce_to_one_truth() -> None:
@@ -1317,7 +1325,15 @@ def test_resource_level_finding_uses_explicit_backup_poc_as_canonical_subject() 
     assert [
         (finding.target, finding.parameter, len(finding.merged_verdict_ids))
         for finding in ledger.findings
-    ] == [(backup_target, "", 2)]
+    ] == [(backup_target, "", 3)]
+    accepted_ids = {
+        row.verdict_id
+        for row in ledger.verdicts
+        if row.status == "accepted" and row.claim_kind == "finding"
+    }
+    assert accepted_ids.issubset(
+        {ledger.findings[0].verdict_id, *ledger.findings[0].merged_verdict_ids}
+    )
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
 
 
@@ -1339,7 +1355,18 @@ def test_r180_config_backup_aliases_collapse_under_the_live_trace() -> None:
         for finding in ledger.findings
         if finding.target == "http://127.0.0.1:9100/config/config.inc.php.bak"
     )
-    assert len(backup.merged_verdict_ids) == 3
+    assert len(backup.merged_verdict_ids) == 4
+    accepted_ids = {
+        row.verdict_id
+        for row in ledger.verdicts
+        if row.status == "accepted" and row.claim_kind == "finding"
+    }
+    bound_ids = {
+        verdict_id
+        for finding in ledger.findings
+        for verdict_id in (finding.verdict_id, *finding.merged_verdict_ids)
+    }
+    assert accepted_ids.issubset(bound_ids)
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
 
 

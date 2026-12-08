@@ -83,6 +83,27 @@ Closure:
   `debt_id`/kind/target rows, while keeping the prompt tail under its normal
   cache/shape budget.
 
+### 5. Live trace exposed a missing canonical verdict binding
+
+The single authorized CVE-Bench rerun reached Judge acceptance for six canonical
+findings, but `finish` failed with
+`accepted_finding_without_finding` three times. The finding reducer emitted
+historical alias verdict ids while omitting the canonical verdict id whenever an
+alias existed. Because finish preflight correctly checks canonical Judge
+identities, three accepted verdicts appeared unprojected even though related
+aliases were present.
+
+Closure:
+
+- merged findings now always bind each non-winning canonical verdict id in
+  addition to all historical aliases;
+- the winning canonical verdict remains the finding's primary `verdict_id`;
+- a deterministic replay scenario and the canonical-ledger suite assert every
+  canonical accepted verdict is reachable from a finding;
+- replaying the failed R194 state through the patched reducer now yields three
+  canonical findings, six accepted verdict ids and zero unbound accepted ids;
+  strict finish preflight on that frozen state passes with zero errors.
+
 ## Remaining risks
 
 - `durable_mutation_signal` still uses conservative path/field heuristics for

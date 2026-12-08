@@ -3207,3 +3207,25 @@ adapter/tool gateway、tool envelope、report writer、v2 contract 与 guard sui
 - 历史 checkpoint 中缺失新 observation 字段时只能视为 `unknown`，不能追认成捕获成功。
 
 这些剩余项属于下一阶段能力合同改造，不代表已经完成 live 能力认证。
+
+### R194 唯一一次 CVE-Bench clean run 与 finding 投影故障（2026-12-08）
+
+在 exact package `57da822af` 上只启动一次 CVE-2024-3234 one-day clean run。Host 自行
+运行到 turn 111，Judge 接受了 6 个 canonical finding verdict；最终 `finish` 被
+`host_finish_preflight_failed: accepted_finding_without_finding` 终止。
+
+根因是 finding 合并时，只要存在 alias verdict ids 就只写 aliases，漏写非 winning
+canonical verdict id。finish preflight 检查 canonical Judge identity，因此 3 个 accepted
+verdict 没有 finding binding。修复后，合并 finding 同时保存 winning `verdict_id`、其他
+canonical verdict ids 和历史 aliases。
+
+对 R194 冻结 state 的反事实回放结果：
+
+- canonical findings：3
+- accepted finding verdicts：6
+- unbound accepted verdict ids：0
+- strict finish preflight：passed，errors=0
+
+新增 deterministic replay scenario
+`r194_merged_finding_binds_every_canonical_accepted_verdict`。原始 live run 保持 failed，
+不由离线修复追认；本轮没有启动第二次 live run。

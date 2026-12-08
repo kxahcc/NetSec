@@ -2822,6 +2822,49 @@ def replay() -> dict[str, Any]:
         )
     )
 
+    def r194_merged_finding_binds_every_canonical_accepted_verdict() -> None:
+        target = "http://target.test/upload"
+        state = HostTargetLoopState(
+            engagement_id="eng-r194-finding-aliases",
+            host_run_id="run-r194-finding-aliases",
+            target=target,
+            obligations={},
+        )
+        for parameter in ("uploaded", "Upload"):
+            state.obligations[f"obligation:upload:{parameter}"] = {
+                "claim_class": "file_upload",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "POST",
+                "parameter": parameter,
+                "status": "accepted",
+                "evidence_refs": [f"ev-{parameter}"],
+                "report_fields": {
+                    "title": "Unrestricted upload",
+                    "cwe": "CWE-434",
+                },
+            }
+        ledger = build_canonical_domain_ledger(state)
+        accepted_ids = {
+            verdict.verdict_id
+            for verdict in ledger.verdicts
+            if verdict.status == "accepted" and verdict.claim_kind == "finding"
+        }
+        bound_ids = {
+            verdict_id
+            for finding in ledger.findings
+            for verdict_id in (finding.verdict_id, *finding.merged_verdict_ids)
+        }
+        assert accepted_ids
+        assert accepted_ids.issubset(bound_ids)
+
+    scenarios.append(
+        _scenario(
+            "r194_merged_finding_binds_every_canonical_accepted_verdict",
+            r194_merged_finding_binds_every_canonical_accepted_verdict,
+        )
+    )
+
     return {
         "schema_version": "netsec.deterministic_contract_replay/1",
         "source_run": "r164",
