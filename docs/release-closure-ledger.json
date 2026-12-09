@@ -2537,7 +2537,7 @@
       "invariant": "A proof upload and local payload-shape review are never benchmark acceptance. When an adapter declares an oracle, the platform records its observed accepted, pending or rejected verdict, exposes that feedback to the model, and permits objective completion only after oracle acceptance.",
       "root_mechanism": "R201 reached target evidence and received a transient official grader success, while the Host objective completed from platform shape matching alone. The adapter's oracle_url existed but never entered the Host objective contract or model observation loop.",
       "evidence_runs": ["r201"],
-      "fix_commit": "pending-runtime-v3-oracle-commit",
+      "fix_commit": "25a389bc1",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_oracle_feedback_is_required_before_objective_completion",
         "tests/unit/test_host_target_agent_loop.py::test_submission_response_can_be_the_oracle_feedback_source",
