@@ -8,6 +8,7 @@ from netsec_runtime_v3_contracts import (
     ModelVisibleContext,
     Observation,
     TaskSpec,
+    VerificationResult,
 )
 
 
@@ -33,4 +34,13 @@ class CheckpointPort(Protocol):
     def load(self, run_id: str) -> Mapping[str, Any] | None: ...
 
     def save(self, run_id: str, payload: Mapping[str, Any]) -> None: ...
+
+
+class VerifierPort(Protocol):
+    def verify(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+    ) -> VerificationResult: ...
 

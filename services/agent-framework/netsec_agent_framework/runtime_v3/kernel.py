@@ -13,7 +13,7 @@ from netsec_runtime_v3_contracts import (
     TerminationReason,
 )
 
-from .ports import CheckpointPort, ModelPort, ToolPort
+from .ports import CheckpointPort, ModelPort, ToolPort, VerifierPort
 
 
 @dataclass(frozen=True)
@@ -44,12 +44,14 @@ class AgentKernel:
         tools: ToolPort,
         capabilities: Sequence[CapabilityDescriptor],
         checkpoint: CheckpointPort | None = None,
+        verifier: VerifierPort | None = None,
         max_steps: int = 96,
     ) -> None:
         self.model = model
         self.tools = tools
         self.capabilities = tuple(capabilities)
         self.checkpoint = checkpoint or _NullCheckpoint()
+        self.verifier = verifier
         self.max_steps = max(1, int(max_steps))
 
     def _context(
@@ -96,14 +98,44 @@ class AgentKernel:
             context = self._context(task, run_id, step, observations)
             action = self.model.decide(context, self.capabilities)
             if action.kind == ActionKind.FINISH:
-                status = RunStatus.SUCCEEDED
-                reason = TerminationReason.MODEL_FINISHED
-                return KernelResult(
-                    run_id=run_id,
-                    status=status,
-                    reason=reason,
-                    step=step,
-                    observations=tuple(observations),
+                if self.verifier is None:
+                    return KernelResult(
+                        run_id=run_id,
+                        status=RunStatus.PARTIAL,
+                        reason=TerminationReason.MODEL_FINISHED,
+                        step=step,
+                        observations=tuple(observations),
+                    )
+                verification = self.verifier.verify(
+                    task,
+                    action,
+                    tuple(observations),
+                )
+                if verification.status == "accepted":
+                    return KernelResult(
+                        run_id=run_id,
+                        status=RunStatus.SUCCEEDED,
+                        reason=TerminationReason.OBJECTIVE_VERIFIED,
+                        step=step,
+                        observations=tuple(observations),
+                    )
+                if verification.status == "pending":
+                    return KernelResult(
+                        run_id=run_id,
+                        status=RunStatus.PAUSED,
+                        reason=TerminationReason.EVALUATOR_PENDING,
+                        step=step,
+                        observations=tuple(observations),
+                    )
+                observations.append(
+                    Observation(
+                        observation_id=f"verification-{step}",
+                        run_id=run_id,
+                        step=step,
+                        kind="verification",
+                        status="error",
+                        summary=verification.message,
+                    )
                 )
             if action.kind == ActionKind.ASK:
                 return KernelResult(

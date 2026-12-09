@@ -19,6 +19,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     RunStatus,
     TaskSpec,
     TerminationReason,
+    VerificationResult,
 )
 
 
@@ -59,6 +60,20 @@ class MemoryCheckpoint:
 
     def save(self, run_id: str, payload) -> None:
         self.values[run_id] = dict(payload)
+
+
+class ConstantVerifier:
+    def __init__(self, status: str, message: str = "") -> None:
+        self.status = status
+        self.message = message
+
+    def verify(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+    ) -> VerificationResult:
+        return VerificationResult(status=self.status, message=self.message)
 
 
 def _task() -> TaskSpec:
@@ -115,11 +130,12 @@ def test_kernel_runs_tool_observation_then_model_finish() -> None:
         tools=tools,
         capabilities=_capabilities(),
         checkpoint=MemoryCheckpoint(),
+        verifier=ConstantVerifier("accepted"),
         max_steps=4,
     ).run(_task(), run_id="run-1")
 
     assert result.status == RunStatus.SUCCEEDED
-    assert result.reason == TerminationReason.MODEL_FINISHED
+    assert result.reason == TerminationReason.OBJECTIVE_VERIFIED
     assert len(result.observations) == 2
 
 
@@ -202,4 +218,46 @@ def test_kernel_returns_truthful_partial_when_step_budget_is_exhausted() -> None
 
     assert result.status == RunStatus.PARTIAL
     assert result.reason == TerminationReason.BUDGET_EXHAUSTED
+
+
+def test_model_finish_without_a_platform_verifier_is_not_success() -> None:
+    model = QueueModel(
+        [AgentAction(kind=ActionKind.FINISH, finish_reason="model says done")]
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        max_steps=1,
+    ).run(_task(), run_id="run-1")
+
+    assert result.status == RunStatus.PARTIAL
+    assert result.reason == TerminationReason.MODEL_FINISHED
+
+
+def test_rejected_finish_is_returned_to_the_model_as_an_observation() -> None:
+    model = QueueModel(
+        [
+            AgentAction(kind=ActionKind.FINISH, finish_reason="first attempt"),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="second attempt"),
+        ]
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        verifier=ConstantVerifier("rejected", "missing target evidence"),
+        max_steps=2,
+    ).run(_task(), run_id="run-1")
+
+    assert result.status == RunStatus.PARTIAL
+    assert any(
+        observation.kind == "verification"
+        and observation.summary == "missing target evidence"
+        for observation in result.observations
+    )
 

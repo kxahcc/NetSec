@@ -42,6 +42,11 @@ Internal obligation IDs, debt IDs, settlement flags, repair shapes and report
 field requirements are never part of this protocol. Tool errors and evaluator
 feedback are returned as ordinary observations.
 
+A model `finish` action is only a completion proposal. It may become successful
+only through the platform Verifier, objective evaluator or another declared
+authoritative completion service. Without such a verifier the run must end as a
+truthful partial, never as model-self-reported success.
+
 ## Internal event model
 
 The durable source of truth is an append-only run event stream. At minimum:

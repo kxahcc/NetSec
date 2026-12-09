@@ -132,6 +132,12 @@ class EvaluatorFeedback(V3Model):
     raw_artifact: ArtifactRef | None = None
 
 
+class VerificationResult(V3Model):
+    status: Literal["accepted", "rejected", "pending"]
+    message: str = Field(default="", max_length=4000)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+
+
 class AgentAction(V3Model):
     kind: ActionKind
     reason: str = Field(default="", max_length=4000)

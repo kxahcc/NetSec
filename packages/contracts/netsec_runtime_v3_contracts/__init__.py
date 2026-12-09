@@ -13,6 +13,7 @@ from .models import (
     RunStatus,
     TaskSpec,
     TerminationReason,
+    VerificationResult,
 )
 
 __all__ = [
@@ -28,5 +29,6 @@ __all__ = [
     "RunStatus",
     "TaskSpec",
     "TerminationReason",
+    "VerificationResult",
 ]
 
