@@ -32,6 +32,7 @@ def test_runtime_v3_plan_is_the_authoritative_document() -> None:
     assert "Development Governance 与防漂移执行机制" in text
     assert "Definition of Ready" in text
     assert "Definition of Done" in text
+    assert "测试调度效率" in text
 
 
 def test_runtime_v3_core_does_not_import_the_legacy_host_loop() -> None:

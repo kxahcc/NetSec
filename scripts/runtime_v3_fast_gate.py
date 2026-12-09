@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Run impact-scoped Runtime V3 checks without making full regression the edit loop."""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON_ROOTS = ("agent/", "services/", "packages/", "scripts/")
+
+RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        (
+            "packages/contracts/netsec_runtime_v3_contracts/",
+            "services/agent-framework/netsec_agent_framework/runtime_v3/",
+            "configs/runtime-v3.defaults.yaml",
+        ),
+        (
+            "tests/unit/test_runtime_v3_contracts.py",
+            "tests/unit/test_runtime_v3_kernel.py",
+            "tests/unit/test_runtime_v3_plan_contract.py",
+            "tests/unit/test_runtime_v3_requirement_ledger.py",
+        ),
+    ),
+    (
+        ("docs/runtime-v3-contracts/", "最终改进方案.md"),
+        (
+            "tests/unit/test_runtime_v3_plan_contract.py",
+            "tests/unit/test_runtime_v3_requirement_ledger.py",
+            "tests/unit/test_docs_layout.py",
+        ),
+    ),
+    (
+        ("docs/", "README.md", "AGENTS.md"),
+        ("tests/unit/test_docs_layout.py",),
+    ),
+    (
+        ("scripts/release_gate.py", "scripts/release_regression_gate.py"),
+        (
+            "tests/unit/test_release_gate.py",
+            "tests/unit/test_release_regression_gate.py",
+        ),
+    ),
+    (
+        ("scripts/runtime_v3_fast_gate.py",),
+        ("tests/unit/test_runtime_v3_fast_gate.py",),
+    ),
+    (
+        (
+            "services/agent-framework/netsec_agent_framework/host_target_loop.py",
+            "services/agent-framework/netsec_agent_framework/host_target_context.py",
+            "services/agent-framework/netsec_agent_framework/domain_ledger.py",
+            "services/agent-framework/netsec_agent_framework/host_preflight.py",
+            "services/api/netsec_control_plane/host_target_session.py",
+        ),
+        (
+            "tests/unit/test_host_target_agent_loop.py",
+            "tests/unit/test_host_target_context.py",
+            "tests/unit/test_canonical_domain_ledger.py",
+            "tests/unit/test_host_preflight.py",
+            "tests/unit/test_host_target_session_state.py",
+        ),
+    ),
+    (("deploy/", "deploy/scripts/"), ("tests/unit/test_deploy_assets.py",)),
+)
+
+
+def select_tests(changed: list[str]) -> list[str]:
+    selected: set[str] = set()
+    unknown_code: list[str] = []
+    for raw in changed:
+        path = raw.replace("\\", "/")
+        matched = False
+        for prefixes, tests in RULES:
+            if path.startswith(prefixes):
+                selected.update(tests)
+                matched = True
+        if path.startswith("tests/") and path.endswith(".py"):
+            selected.add(path)
+            matched = True
+        if path.startswith(PYTHON_ROOTS) and path.endswith(".py") and not matched:
+            unknown_code.append(path)
+    if unknown_code:
+        raise ValueError(
+            "unmapped Python changes require --tests or --full: "
+            + ", ".join(sorted(unknown_code))
+        )
+    return sorted(selected)
+
+
+def _changed_files() -> list[str]:
+    diff = subprocess.check_output(
+        ["git", "diff", "--name-only", "HEAD"], cwd=ROOT, text=True
+    )
+    untracked = subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard"], cwd=ROOT, text=True
+    )
+    return sorted(
+        {
+            line.strip()
+            for line in (*diff.splitlines(), *untracked.splitlines())
+            if line.strip()
+        }
+    )
+
+
+def _run(command: list[str]) -> int:
+    print("+ " + " ".join(command), flush=True)
+    return subprocess.run(command, cwd=ROOT, check=False).returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tests", nargs="*", default=[])
+    parser.add_argument("--full", action="store_true")
+    args = parser.parse_args(argv)
+
+    if args.full:
+        return _run(
+            [sys.executable, "scripts/release_regression_gate.py"]
+        )
+
+    changed = _changed_files()
+    try:
+        tests = select_tests(changed)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if args.tests:
+        tests = sorted(set(tests + list(args.tests)))
+    if not tests:
+        tests = [
+            "tests/unit/test_runtime_v3_plan_contract.py",
+            "tests/unit/test_docs_layout.py",
+        ]
+
+    python_files = sorted(
+        path
+        for path in changed
+        if path.endswith(".py") and (ROOT / path).is_file()
+    )
+    if python_files:
+        returncode = _run([sys.executable, "-m", "ruff", "check", *python_files])
+        if returncode:
+            return returncode
+    return _run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            *tests,
+            "-q",
+            "--basetemp=.pytest-tmp/runtime-v3-fast-gate",
+        ]
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

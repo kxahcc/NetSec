@@ -15,6 +15,7 @@ executable companion specifications:
 - [08-testing-and-release-gates.md](08-testing-and-release-gates.md)
 - [09-migration-and-cutover.md](09-migration-and-cutover.md)
 - [10-delivery-governance.md](10-delivery-governance.md)
+- [11-test-strategy-and-ci-efficiency.md](11-test-strategy-and-ci-efficiency.md)
 - [requirement-ledger.json](requirement-ledger.json)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first
