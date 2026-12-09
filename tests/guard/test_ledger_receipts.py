@@ -25,7 +25,7 @@ def test_every_ledger_status_claim_carries_its_receipt() -> None:
 
 
 def test_the_guard_flags_a_claim_without_a_receipt(tmp_path: Path) -> None:
-    docs = tmp_path / "docs" / "v2"
+    docs = tmp_path / "docs" / "history" / "legacy" / "v2"
     docs.mkdir(parents=True)
     (docs / "台账-test.md").write_text(
         "\n".join(
@@ -55,7 +55,7 @@ _GOOD_ROW = "| F{n} | ✅ 已修（`abcdef0`） | a | b | c | d | e |"
 
 
 def _write_ledger(tmp_path: Path, body: list[str]) -> None:
-    docs = tmp_path / "docs" / "v2"
+    docs = tmp_path / "docs" / "history" / "legacy" / "v2"
     docs.mkdir(parents=True, exist_ok=True)
     (docs / "台账-test.md").write_text(
         "\n".join([_HEADER, _RULE, *body]), encoding="utf-8"
@@ -104,7 +104,7 @@ def test_the_guard_flags_a_row_with_the_wrong_cell_count(tmp_path: Path) -> None
 def test_the_guard_flags_a_round_written_out_of_order(tmp_path: Path) -> None:
     """The work log is append-only; 2026-09-17 found round 45 written after 47."""
     _write_ledger(tmp_path, [_GOOD_ROW.format(n=1)])
-    log = tmp_path / "docs" / "v2" / "日志"
+    log = tmp_path / "docs" / "history" / "legacy" / "v2" / "日志"
     log.mkdir(parents=True, exist_ok=True)
     (log / "阶段日志-test.md").write_text(
         "\n".join(

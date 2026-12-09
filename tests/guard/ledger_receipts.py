@@ -68,7 +68,7 @@ _LOG_ROUND = re.compile(r"^## .*·\s*第\s*(\d+)\s*轮")
 
 
 def _ledger_files(repo_root: Path) -> list[Path]:
-    return sorted((repo_root / "docs" / "v2").glob("台账*.md"))
+    return sorted((repo_root / "docs" / "history" / "legacy" / "v2").glob("台账*.md"))
 
 
 def _cells(line: str) -> list[str]:
@@ -155,7 +155,7 @@ def _structure_violations(path: Path, lines: list[str]) -> list[str]:
 def _log_order_violations(repo_root: Path) -> list[str]:
     """The work log is append-only, so its round numbers must ascend."""
     violations: list[str] = []
-    for path in sorted((repo_root / "docs" / "v2" / "日志").glob("阶段日志*.md")):
+    for path in sorted((repo_root / "docs" / "history" / "legacy" / "v2" / "日志").glob("阶段日志*.md")):
         previous = 0
         for number, line in enumerate(
             path.read_text(encoding="utf-8").splitlines(), start=1

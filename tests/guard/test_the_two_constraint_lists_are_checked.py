@@ -22,8 +22,8 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TOOL = REPO_ROOT / "docs" / "v2" / "tools" / "constraint_check.py"
-REVIEW = REPO_ROOT / "docs" / "v2" / "评审" / "评审-12-全栈复核-从基础层到编排的现状判定与目标形态.md"
+TOOL = REPO_ROOT / "docs" / "history" / "legacy" / "v2" / "tools" / "constraint_check.py"
+REVIEW = REPO_ROOT / "docs" / "history" / "legacy" / "v2" / "评审" / "评审-12-全栈复核-从基础层到编排的现状判定与目标形态.md"
 
 
 def test_the_check_covers_both_lists() -> None:

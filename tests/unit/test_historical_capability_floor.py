@@ -14,7 +14,7 @@ from capability_counterfactual_replay import replay as replay_capability_floor  
 
 def _oracle(run: int) -> dict:
     return json.loads(
-        (ROOT / "docs" / f"r{run}-dvwa-oracle.json").read_text(encoding="utf-8")
+        (ROOT / "docs" / "history" / "runs" / f"r{run}-dvwa-oracle.json").read_text(encoding="utf-8")
     )
 
 

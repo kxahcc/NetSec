@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-LEDGER = REPO_ROOT / "docs" / "v2" / "台账-20260915-问题总账.md"
+LEDGER = REPO_ROOT / "docs" / "history" / "legacy" / "v2" / "台账-20260915-问题总账.md"
 
 _PLACEHOLDERS = {"", "-", "—", "–", "无", "none", "n/a", "（无）", "(none)"}
 
