@@ -13,7 +13,10 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
+    CapabilityProviderKind,
     EffectClass,
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
     ModelVisibleContext,
     TaskSpec,
     CapabilityDescriptor,
@@ -26,6 +29,8 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
     )
 
     assert config["runtime"]["database"]["backend"] == "sqlite"
+    assert config["runtime"]["environment"]["kind"] == "local_vm"
+    assert config["runtime"]["environment"]["allow_provider_fallback"] is True
     assert config["runtime"]["knowledge"]["enabled"] is False
     assert config["runtime"]["knowledge"]["auto_search"] is False
     assert config["runtime"]["knowledge"]["embedding"]["enabled"] is False
@@ -49,10 +54,22 @@ def test_task_and_capability_contract_are_declarative() -> None:
         description="Issue an authorized HTTP request.",
         input_schema={"url": {"type": "string"}},
         effect_class=EffectClass.READ_ONLY,
+        provider_chain=(
+            CapabilityProviderKind.NATIVE_PROCESS,
+            CapabilityProviderKind.PLATFORM_API,
+            CapabilityProviderKind.PYTHON_RUNTIME,
+        ),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="platform-sandbox-1",
+        kind=ExecutionEnvironmentKind.PLATFORM_SANDBOX,
+        supports_shell=True,
+        supports_persistent_workspace=True,
     )
 
     assert task.task_type == "ctf"
-    assert capability.provider == "native"
+    assert capability.provider_chain[0] == CapabilityProviderKind.NATIVE_PROCESS
+    assert environment.kind == ExecutionEnvironmentKind.PLATFORM_SANDBOX
     assert capability.effect_class == EffectClass.READ_ONLY
 
 

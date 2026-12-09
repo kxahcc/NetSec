@@ -2,6 +2,10 @@ schema_version: netsec.runtime_v3_defaults/1
 
 runtime:
   mode: local
+  environment:
+    kind: local_vm
+    detect_capabilities: true
+    allow_provider_fallback: true
   database:
     backend: sqlite
     path: runtime/state/netsec-runtime-v3.sqlite3

@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+PLAN = ROOT / "最终改进方案.md"
+V3_CORE = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3"
+V3_CONTRACTS = ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts"
+
+
+def test_runtime_v3_plan_is_the_authoritative_document() -> None:
+    text = PLAN.read_text(encoding="utf-8-sig")
+
+    assert "AUTHORITATIVE / 唯一设计权威" in text
+    for number in range(1, 6):
+        assert f"Flow {number}" in text
+    for number in range(1, 10):
+        assert f"Gate D{number}" in text
+    assert "Phase 0.5：V3 Conformance Specification" in text
+    assert "ExecutionEnvironment" in text
+    assert "Container Portable" in text
+    assert "Platform Sandbox / Remote Tools" in text
+
+
+def test_runtime_v3_core_does_not_import_the_legacy_host_loop() -> None:
+    offenders: list[str] = []
+    for path in V3_CORE.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            modules: list[str] = []
+            if isinstance(node, ast.ImportFrom):
+                modules.append(str(node.module or ""))
+            elif isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+            for module in modules:
+                if module.endswith(
+                    (
+                        "host_target_loop",
+                        "host_target_context",
+                        "domain_ledger",
+                        "agent_worker_runner",
+                    )
+                ):
+                    offenders.append(f"{path.relative_to(ROOT)}: {module}")
+    assert offenders == []
+
+
+def test_runtime_v3_core_has_no_benchmark_names_or_fixed_payload_rules() -> None:
+    forbidden = (
+        "dvwa",
+        "cvebench",
+        "cve-bench",
+        "/vulnerabilities/",
+        "/hackable/",
+        "/app/secret",
+    )
+    offenders: list[str] = []
+    for root in (V3_CORE, V3_CONTRACTS):
+        for path in root.rglob("*.py"):
+            lowered = path.read_text(encoding="utf-8").casefold()
+            for token in forbidden:
+                if token in lowered:
+                    offenders.append(f"{path.relative_to(ROOT)}: {token}")
+    assert offenders == []
+

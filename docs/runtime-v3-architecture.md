@@ -84,6 +84,18 @@ unless a deployment genuinely lacks the capability. Package, temporary and
 artifacts retention are bounded so repeated tool bootstraps cannot exhaust the
 host disk.
 
+## Execution environments
+
+The agent core never assumes that capability execution happens on the development
+Kali VM. A capability declares an ordered provider chain, for example native
+process, platform API, remote MCP and Python runtime. Environment detection selects
+the first available provider and unavailable capabilities become observations.
+
+Supported deployment shapes are local full, portable container, platform
+sandbox/remote tools, self-hosted API and an optional minimal VM. The complete
+development Kali image is never the submission artifact. Container and sandbox
+profiles use SQLite, filesystem artifacts and only their declared capability packs.
+
 ## Migration strategy
 
 1. Keep V2 execution frozen for new work.

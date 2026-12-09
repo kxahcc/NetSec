@@ -29,6 +29,24 @@ class EffectClass(StrEnum):
     EXTERNAL_SIDE_EFFECT = "external_side_effect"
 
 
+class ExecutionEnvironmentKind(StrEnum):
+    LOCAL_VM = "local_vm"
+    CONTAINER = "container"
+    PLATFORM_SANDBOX = "platform_sandbox"
+    REMOTE_MCP = "remote_mcp"
+    HYBRID = "hybrid"
+
+
+class CapabilityProviderKind(StrEnum):
+    NATIVE_PROCESS = "native_process"
+    CONTAINER_PROCESS = "container_process"
+    PLATFORM_API = "platform_api"
+    REMOTE_MCP = "remote_mcp"
+    PYTHON_RUNTIME = "python_runtime"
+    QUICKJS_RUNTIME = "quickjs_runtime"
+    INTERNAL_SERVICE = "internal_service"
+
+
 class RunStatus(StrEnum):
     PLANNED = "planned"
     RUNNING = "running"
@@ -72,6 +90,20 @@ class EvidenceRef(V3Model):
     observed_at: datetime = Field(default_factory=utc_now)
 
 
+class ExecutionEnvironmentSpec(V3Model):
+    environment_id: str = Field(min_length=1, max_length=160)
+    kind: ExecutionEnvironmentKind = ExecutionEnvironmentKind.LOCAL_VM
+    workspace: str = ""
+    network_policy: str = ""
+    filesystem_policy: str = ""
+    supports_shell: bool = False
+    supports_browser: bool = False
+    supports_binary_execution: bool = False
+    supports_long_running_process: bool = False
+    supports_persistent_workspace: bool = False
+    limits: dict[str, Any] = Field(default_factory=dict)
+
+
 class CapabilityDescriptor(V3Model):
     capability_id: str = Field(min_length=1, max_length=160)
     domains: tuple[str, ...] = Field(default_factory=tuple)
@@ -81,7 +113,9 @@ class CapabilityDescriptor(V3Model):
     effect_class: EffectClass = EffectClass.READ_ONLY
     requires_scope: bool = True
     supports_cleanup: bool = False
-    provider: Literal["native", "mcp", "skill", "knowledge", "internal"] = "native"
+    provider_chain: tuple[CapabilityProviderKind, ...] = Field(
+        default_factory=lambda: (CapabilityProviderKind.NATIVE_PROCESS,)
+    )
     risk: Literal["low", "medium", "high", "critical"] = "low"
     timeout_seconds: int = Field(default=120, ge=1, le=86400)
     cost_class: Literal["free", "local", "metered"] = "local"
@@ -106,6 +140,7 @@ class TaskSpec(V3Model):
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     adapter_id: str = ""
+    environment_id: str = ""
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
