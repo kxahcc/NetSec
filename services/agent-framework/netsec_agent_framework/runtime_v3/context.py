@@ -8,6 +8,7 @@ from typing import Sequence
 
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
+    ContextWorkboard,
     EvaluatorFeedback,
     ModelVisibleContext,
     Observation,
@@ -70,6 +71,7 @@ class RuntimeV3ContextBuilder:
         observations: Sequence[Observation],
         capabilities: Sequence[CapabilityDescriptor],
         latest_evaluator_feedback: EvaluatorFeedback | None = None,
+        pending_mutation_ids: Sequence[str] = (),
     ) -> ModelVisibleContext:
         recent = tuple(observations[-self.recent_observation_limit :])
         evidence_pointers: list[dict[str, str]] = []
@@ -89,6 +91,19 @@ class RuntimeV3ContextBuilder:
                     break
             if len(evidence_pointers) >= self.evidence_pointer_limit:
                 break
+        latest_error = next(
+            (
+                _redact(item.summary[: self.summary_chars])
+                for item in reversed(recent)
+                if item.status in {"error", "blocked", "unknown"}
+            ),
+            "",
+        )
+        capability_guidance = (
+            ("No capability provider is available for the active task.",)
+            if not capabilities
+            else ()
+        )
         return ModelVisibleContext(
             run_id=run_id,
             step=step,
@@ -116,9 +131,23 @@ class RuntimeV3ContextBuilder:
             ),
             active_capabilities=tuple(item.capability_id for item in capabilities),
             latest_evaluator_feedback=latest_evaluator_feedback,
-            guidance=(
-                ("No capability provider is available for the active task.",)
-                if not capabilities
-                else ()
+            workboard=ContextWorkboard(
+                open_observation_count=len(recent),
+                latest_error=latest_error,
+                observation_ids=tuple(item.observation_id for item in recent),
+                evidence_ids=tuple(
+                    dict.fromkeys(
+                        str(item["evidence_id"]) for item in evidence_pointers
+                    )
+                ),
+                cleanup_pending=tuple(pending_mutation_ids),
+                capability_guidance=capability_guidance,
+                pending_feedback=(
+                    (_redact(latest_evaluator_feedback.message),)
+                    if latest_evaluator_feedback
+                    and latest_evaluator_feedback.status == "pending"
+                    else ()
+                ),
             ),
+            guidance=capability_guidance,
         )

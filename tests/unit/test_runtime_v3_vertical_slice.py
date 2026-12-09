@@ -30,6 +30,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     RunEventType,
     RunStatus,
     TaskSpec,
+    ToolInvocation,
     VerificationResult,
 )
 
@@ -150,6 +151,7 @@ def test_fake_provider_end_to_end_vertical_slice(tmp_path: Path) -> None:
     assert view.artifacts[0].artifact_id == artifact.artifact_id
     assert view.evidence[0].artifact_id == artifact.artifact_id
     assert view.report.status == "final"
+    assert len(result.steps) == 2
     event_types = [event.event_type for event in store.events("run-slice")]
     for required in (
         RunEventType.RUN_CREATED,
@@ -166,3 +168,19 @@ def test_fake_provider_end_to_end_vertical_slice(tmp_path: Path) -> None:
         RunEventType.RUN_FINISHED,
     ):
         assert required in event_types
+    tool_started = next(
+        event
+        for event in store.events("run-slice")
+        if event.event_type == RunEventType.TOOL_STARTED
+    )
+    tool_completed = next(
+        event
+        for event in store.events("run-slice")
+        if event.event_type == RunEventType.TOOL_COMPLETED
+    )
+    assert ToolInvocation.model_validate(
+        tool_started.payload["invocation"]
+    ).status == "running"
+    assert ToolInvocation.model_validate(
+        tool_completed.payload["invocation"]
+    ).status == "completed"

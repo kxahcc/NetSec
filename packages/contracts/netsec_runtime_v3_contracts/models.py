@@ -91,6 +91,7 @@ class RunEventType(StrEnum):
     RUN_CREATED = "run.created"
     RUN_STARTED = "run.started"
     MODEL_DECISION = "model.decision"
+    STEP_COMPLETED = "step.completed"
     ACTION_ACCEPTED = "action.accepted"
     ACTION_REJECTED = "action.rejected"
     TOOL_STARTED = "tool.started"
@@ -401,6 +402,54 @@ class ActionRecord(V3Model):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class AgentStep(V3Model):
+    run_id: str
+    step: int = Field(ge=0)
+    action_id: str = ""
+    status: Literal[
+        "accepted",
+        "rejected",
+        "provider_error",
+        "protocol_error",
+        "paused",
+        "terminal",
+    ]
+    observation_ids: tuple[str, ...] = Field(default_factory=tuple)
+    error_code: ActionErrorCode | None = None
+    summary: str = ""
+    completed_at: datetime = Field(default_factory=utc_now)
+
+
+class ToolInvocation(V3Model):
+    invocation_id: str
+    run_id: str
+    step: int = Field(ge=0)
+    action_id: str
+    capability_id: str
+    provider_id: str = ""
+    status: Literal[
+        "planned",
+        "running",
+        "completed",
+        "failed",
+        "unknown",
+    ] = "planned"
+    started_at: datetime = Field(default_factory=utc_now)
+    completed_at: datetime | None = None
+    error_code: ActionErrorCode | None = None
+    summary: str = ""
+
+
+class ContextWorkboard(V3Model):
+    open_observation_count: int = Field(default=0, ge=0)
+    latest_error: str = ""
+    observation_ids: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
+    cleanup_pending: tuple[str, ...] = Field(default_factory=tuple)
+    capability_guidance: tuple[str, ...] = Field(default_factory=tuple)
+    pending_feedback: tuple[str, ...] = Field(default_factory=tuple)
+
+
 class ModelVisibleContext(V3Model):
     run_id: str
     step: int = Field(ge=0)
@@ -412,6 +461,7 @@ class ModelVisibleContext(V3Model):
     available_capability_groups: tuple[str, ...] = Field(default_factory=tuple)
     active_capabilities: tuple[str, ...] = Field(default_factory=tuple)
     latest_evaluator_feedback: EvaluatorFeedback | None = None
+    workboard: ContextWorkboard = Field(default_factory=ContextWorkboard)
     guidance: tuple[str, ...] = Field(default_factory=tuple)
 
     @model_validator(mode="after")

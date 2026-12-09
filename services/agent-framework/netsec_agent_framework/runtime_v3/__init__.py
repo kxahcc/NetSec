@@ -12,8 +12,11 @@ from .event_store import (
 from .capabilities import CapabilityRegistry, CapabilityToolAdapter
 from .context import RuntimeV3ContextBuilder
 from .kernel import AgentKernel
+from .outcomes import outcome_contract_for_task
+from .provider import ModelProviderAdapter
 from .reporting import RuntimeReportBuilder
 from .viewmodel import RuntimeV3ViewModelProjector
+from .termination import RuntimeTerminationEvaluator
 from .ports import (
     CheckpointPort,
     EvaluatorPort,
@@ -38,12 +41,15 @@ __all__ = [
     "LeaseConflict",
     "RunIdentityConflict",
     "ModelPort",
+    "ModelProviderAdapter",
     "ToolPort",
     "VerifierPort",
     "RuntimeV3SQLiteStore",
     "RuntimeV3ContextBuilder",
     "RuntimeV3ViewModelProjector",
     "RuntimeReportBuilder",
+    "RuntimeTerminationEvaluator",
     "TerminalStateConflict",
+    "outcome_contract_for_task",
 ]
 

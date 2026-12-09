@@ -3,25 +3,26 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
     ActionErrorCode,
     ActionKind,
+    AgentStep,
     AgentAction,
     CapabilityDescriptor,
     EffectClass,
     EvaluatorFeedback,
     ModelVisibleContext,
     Observation,
-    OutcomeContract,
-    OutcomeKind,
     RunCheckpoint,
     RunEvent,
     RunEventType,
     RunStatus,
     TaskSpec,
     TerminationReason,
+    ToolInvocation,
 )
 
 from .ports import (
@@ -33,7 +34,18 @@ from .ports import (
     VerifierPort,
 )
 from .context import RuntimeV3ContextBuilder
+from .errors import (
+    ModelProtocolError,
+    PolicyBlockedError,
+    ProviderUnavailableError,
+    RecoveryConflict,
+    ScopeDeniedError,
+    ToolTimeoutError,
+)
+from .outcomes import outcome_contract_for_task
+from .provider import decode_model_action
 from .reporting import RuntimeReportBuilder
+from .termination import RuntimeTerminationEvaluator
 
 
 @dataclass(frozen=True)
@@ -44,6 +56,7 @@ class KernelResult:
     step: int
     observations: tuple[Observation, ...]
     answer: str = ""
+    steps: tuple[AgentStep, ...] = ()
 
 
 class _NullCheckpoint:
@@ -52,32 +65,6 @@ class _NullCheckpoint:
 
     def save(self, run_id: str, payload) -> None:  # noqa: ANN001
         return None
-
-
-_OUTCOME_BY_TASK_TYPE = {
-    "ctf": OutcomeKind.CTF,
-    "benchmark": OutcomeKind.BENCHMARK,
-    "web": OutcomeKind.WEB,
-    "api": OutcomeKind.API,
-    "whitebox": OutcomeKind.WHITEBOX,
-    "cryptography": OutcomeKind.CRYPTO,
-    "reverse": OutcomeKind.REVERSE,
-    "forensics": OutcomeKind.FORENSICS,
-    "host": OutcomeKind.HOST,
-    "general": OutcomeKind.OPEN_ENDED,
-}
-
-
-def outcome_contract_for_task(task: TaskSpec) -> OutcomeContract:
-    if task.outcome_contract is not None:
-        return task.outcome_contract
-    kind = _OUTCOME_BY_TASK_TYPE[task.task_type]
-    return OutcomeContract(
-        outcome_id=f"inferred:{task.task_id}",
-        kind=kind,
-        evaluator_required=kind in {OutcomeKind.CTF, OutcomeKind.BENCHMARK},
-        cleanup_required=kind in {OutcomeKind.HOST, OutcomeKind.WEB, OutcomeKind.API},
-    )
 
 
 def _canonical_json(value: object) -> str:
@@ -121,6 +108,9 @@ class AgentKernel:
         model_identity: str = "",
         provider_identity: str = "",
         report_builder: RuntimeReportBuilder | None = None,
+        provider_retry_limit: int = 1,
+        max_protocol_failures: int = 2,
+        termination_evaluator: RuntimeTerminationEvaluator | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -135,6 +125,13 @@ class AgentKernel:
         self.model_identity = model_identity
         self.provider_identity = provider_identity
         self.report_builder = report_builder or RuntimeReportBuilder()
+        self.provider_retry_limit = max(0, int(provider_retry_limit))
+        self.max_protocol_failures = max(1, int(max_protocol_failures))
+        self.termination_evaluator = (
+            termination_evaluator or RuntimeTerminationEvaluator()
+        )
+        self._tasks: dict[str, TaskSpec] = {}
+        self._steps_by_run: dict[str, list[AgentStep]] = {}
 
     def _capabilities_for_task(self, task: TaskSpec) -> tuple[CapabilityDescriptor, ...]:
         if task.capability_ids:
@@ -160,6 +157,7 @@ class AgentKernel:
         observations: Sequence[Observation],
         capabilities: Sequence[CapabilityDescriptor],
         latest_evaluator: EvaluatorFeedback | None,
+        pending_mutation_ids: Sequence[str] = (),
     ) -> ModelVisibleContext:
         return self.context_builder.build(
             run_id=run_id,
@@ -168,6 +166,7 @@ class AgentKernel:
             observations=observations,
             capabilities=capabilities,
             latest_evaluator_feedback=latest_evaluator,
+            pending_mutation_ids=pending_mutation_ids,
         )
 
     def _append_event(
@@ -406,6 +405,7 @@ class AgentKernel:
         observations: Sequence[Observation],
         answer: str = "",
         latest_evaluator: EvaluatorFeedback | None = None,
+        event_type: RunEventType = RunEventType.RUN_FINISHED,
     ) -> KernelResult:
         outcome = outcome_contract_for_task(task)
         if (
@@ -449,14 +449,14 @@ class AgentKernel:
         )
         self._append_event(
             run_id,
-            RunEventType.RUN_FINISHED,
+            event_type,
             {
                 "status": status.value,
                 "reason": reason.value,
                 "answer": answer,
                 "answer_present": bool(answer),
                 "report_id": report.report_id,
-                "summary": f"run finished: {status.value}/{reason.value}",
+                "summary": f"run closed: {status.value}/{reason.value}",
             },
             actor="platform",
             idempotency_key=f"terminal:{run_id}:{step}:{reason.value}",
@@ -478,6 +478,7 @@ class AgentKernel:
             step=step,
             observations=tuple(observations),
             answer=answer,
+            steps=tuple(self._steps_by_run.get(run_id, ())),
         )
 
     def _pause(
@@ -526,6 +527,7 @@ class AgentKernel:
             reason=reason,
             step=step,
             observations=tuple(observations),
+            steps=tuple(self._steps_by_run.get(run_id, ())),
         )
 
     def _recover_pending_action(
@@ -629,8 +631,209 @@ class AgentKernel:
         )
         return observation, None, False
 
+    def _record_step(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        status: str,
+        action_id: str = "",
+        observation_ids: Sequence[str] = (),
+        error_code: ActionErrorCode | None = None,
+        summary: str = "",
+    ) -> AgentStep:
+        item = AgentStep(
+            run_id=run_id,
+            step=step,
+            action_id=action_id,
+            status=status,
+            observation_ids=tuple(observation_ids),
+            error_code=error_code,
+            summary=summary,
+        )
+        self._steps_by_run.setdefault(run_id, []).append(item)
+        ordinal = len(self._steps_by_run[run_id])
+        self._append_event(
+            run_id,
+            RunEventType.STEP_COMPLETED,
+            {
+                "agent_step": item.model_dump(mode="json"),
+                "action_id": action_id,
+                "summary": summary,
+            },
+            actor="platform",
+            idempotency_key=f"step:{run_id}:{step}:{ordinal}",
+        )
+        return item
+
+    @staticmethod
+    def _restore_steps(
+        events: Sequence[RunEvent],
+    ) -> list[AgentStep]:
+        restored: list[AgentStep] = []
+        for event in events:
+            if event.event_type != RunEventType.STEP_COMPLETED:
+                continue
+            raw = event.payload.get("agent_step")
+            if isinstance(raw, Mapping):
+                restored.append(AgentStep.model_validate(raw))
+        return restored
+
+    def _tool_error_observation(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        capability_id: str,
+        error: Exception,
+    ) -> Observation:
+        if isinstance(error, (ToolTimeoutError, TimeoutError)):
+            code = ActionErrorCode.TIMEOUT
+            status = "error"
+            retryable = True
+            side_effect_possible = True
+        elif isinstance(error, PolicyBlockedError):
+            code = ActionErrorCode.POLICY_BLOCKED
+            status = "blocked"
+            retryable = False
+            side_effect_possible = False
+        elif isinstance(error, ScopeDeniedError):
+            code = ActionErrorCode.SCOPE_DENIED
+            status = "blocked"
+            retryable = False
+            side_effect_possible = False
+        elif isinstance(error, (ConnectionError, OSError)):
+            code = ActionErrorCode.TRANSPORT_ERROR
+            status = "error"
+            retryable = True
+            side_effect_possible = False
+        else:
+            code = ActionErrorCode.TOOL_CRASHED
+            status = "error"
+            retryable = False
+            side_effect_possible = True
+        return Observation(
+            observation_id=(
+                f"obs-{run_id}-{step}-tool-error-{code.value.replace('_', '-')}"
+            ),
+            run_id=run_id,
+            step=step,
+            kind="tool_error",
+            status=status,
+            error_code=code,
+            retryable=retryable,
+            side_effect_possible=side_effect_possible,
+            source_capability=capability_id,
+            trust_level="capability",
+            summary=f"{type(error).__name__}: {error}",
+        )
+
+    def cancel(
+        self,
+        run_id: str,
+        *,
+        reason: str = "operator_request",
+    ) -> KernelResult:
+        observations: list[Observation] = []
+        pending_action: Mapping[str, Any] | None = None
+        step = 0
+        if self.event_store is not None:
+            events = self.event_store.events(run_id)
+            for event in events:
+                if event.event_type == RunEventType.OBSERVATION_RECORDED:
+                    raw = event.payload.get("observation")
+                    if isinstance(raw, Mapping):
+                        observations.append(Observation.model_validate(raw))
+                elif event.event_type in {
+                    RunEventType.RUN_FINISHED,
+                    RunEventType.RUN_CANCELLED,
+                }:
+                    status = RunStatus(str(event.payload.get("status") or "cancelled"))
+                    terminal_reason = TerminationReason(
+                        str(event.payload.get("reason") or "cancelled")
+                    )
+                    return KernelResult(
+                        run_id=run_id,
+                        status=status,
+                        reason=terminal_reason,
+                        step=max((item.step for item in observations), default=0),
+                        observations=tuple(observations),
+                        answer=str(event.payload.get("answer") or ""),
+                        steps=tuple(self._restore_steps(events)),
+                    )
+            task = self.event_store.task(run_id)
+            checkpoint = self.event_store.load_checkpoint(run_id)
+            if checkpoint:
+                pending_action = checkpoint.pending_action
+                if isinstance(checkpoint.state.get("next_step"), int):
+                    step = int(checkpoint.state["next_step"])
+        else:
+            task = self._tasks.get(run_id)
+            if task is None:
+                raise ValueError(f"unknown in-memory run: {run_id}")
+            previous = self.checkpoint.load(run_id) or {}
+            step = int(previous.get("step") or 0)
+            raw_pending = previous.get("pending_action")
+            if isinstance(raw_pending, Mapping):
+                pending_action = raw_pending
+            if isinstance(previous.get("terminal"), Mapping):
+                terminal = previous["terminal"]
+                return KernelResult(
+                    run_id=run_id,
+                    status=RunStatus(str(terminal.get("status") or "cancelled")),
+                    reason=TerminationReason(
+                        str(terminal.get("reason") or "cancelled")
+                    ),
+                    step=max(step - 1, 0),
+                    observations=(),
+                )
+        if pending_action:
+            self._recover_pending_action(
+                task=task,
+                run_id=run_id,
+                pending_action=pending_action,
+                observations=observations,
+                capabilities=self._capabilities_for_task(task),
+            )
+            step = max(step, int(pending_action.get("step") or 0) + 1)
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-cancelled",
+            run_id=run_id,
+            step=step,
+            kind="operator_control",
+            status="unknown",
+            source_capability="platform",
+            trust_level="operator",
+            summary=f"run cancelled by operator: {reason}",
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+        )
+        self._record_step(
+            run_id=run_id,
+            step=step,
+            status="terminal",
+            observation_ids=(observation.observation_id,),
+            summary="run cancelled by operator",
+        )
+        return self._terminal(
+            task=task,
+            run_id=run_id,
+            status=RunStatus.CANCELLED,
+            reason=TerminationReason.CANCELLED,
+            step=step,
+            observations=observations,
+            event_type=RunEventType.RUN_CANCELLED,
+        )
+
     def run(self, task: TaskSpec, *, run_id: str) -> KernelResult:  # noqa: PLR0912
         capabilities = self._capabilities_for_task(task)
+        self._tasks[run_id] = task
         observations: list[Observation] = []
         latest_evaluator: EvaluatorFeedback | None = None
         pending_action: Mapping[str, Any] | None = None
@@ -639,6 +842,7 @@ class AgentKernel:
         if self.event_store is not None:
             self.event_store.create_run(run_id, task)
             existing = self.event_store.events(run_id)
+            self._steps_by_run[run_id] = self._restore_steps(existing)
             for event in existing:
                 if event.event_type == RunEventType.OBSERVATION_RECORDED:
                     raw = event.payload.get("observation")
@@ -675,9 +879,42 @@ class AgentKernel:
                         step=max((item.step for item in observations), default=0),
                         observations=tuple(observations),
                         answer=str(event.payload.get("answer") or ""),
+                        steps=tuple(self._steps_by_run.get(run_id, ())),
                     )
             checkpoint = self.event_store.load_checkpoint(run_id)
             if checkpoint:
+                available_observations = {
+                    item.observation_id for item in observations
+                }
+                missing_observations = set(
+                    checkpoint.observation_pointers
+                ) - available_observations
+                available_evidence = {
+                    evidence.evidence_id
+                    for item in observations
+                    for evidence in item.evidence_refs
+                }
+                missing_evidence = set(
+                    checkpoint.evidence_pointers
+                ) - available_evidence
+                available_artifacts = {
+                    artifact.artifact_id
+                    for item in observations
+                    for artifact in item.artifact_refs
+                }
+                missing_artifacts = set(
+                    checkpoint.artifact_pointers
+                ) - available_artifacts
+                if missing_observations or missing_evidence or missing_artifacts:
+                    missing = sorted(
+                        missing_observations
+                        | missing_evidence
+                        | missing_artifacts
+                    )
+                    raise RecoveryConflict(
+                        "checkpoint references missing recovery objects: "
+                        + ",".join(missing)
+                    )
                 if isinstance(checkpoint.state.get("next_step"), int):
                     start_step = int(checkpoint.state["next_step"])
                 latest_evaluator = (
@@ -749,6 +986,8 @@ class AgentKernel:
                     latest_evaluator=latest_evaluator,
                 )
 
+        consecutive_protocol_failures = 0
+        consecutive_provider_failures = 0
         for step in range(start_step, self.max_steps):
             context = self._context(
                 task,
@@ -757,21 +996,91 @@ class AgentKernel:
                 observations,
                 capabilities,
                 latest_evaluator,
+                tuple(self._mutation_state(observations).get("pending", {})),
             )
-            try:
-                action = self.model.decide(context, capabilities)
-            except Exception as exc:  # noqa: BLE001
-                observation = Observation(
-                    observation_id=f"obs-{run_id}-{step}-provider",
-                    run_id=run_id,
-                    step=step,
-                    kind="provider_error",
-                    status="error",
-                    error_code=ActionErrorCode.PROVIDER_ERROR,
-                    source_capability="model",
-                    trust_level="model",
-                    summary=f"{type(exc).__name__}: {exc}",
-                )
+            action: AgentAction | None = None
+            for attempt in range(self.provider_retry_limit + 1):
+                try:
+                    raw_action = self.model.decide(context, capabilities)
+                except (ModelProtocolError,) as exc:
+                    consecutive_protocol_failures += 1
+                    observation = Observation(
+                        observation_id=(
+                            f"obs-{run_id}-{step}-protocol-"
+                            f"{consecutive_protocol_failures}"
+                        ),
+                        run_id=run_id,
+                        step=step,
+                        kind="model_protocol_error",
+                        status="error",
+                        error_code=ActionErrorCode.INVALID_ARGUMENT,
+                        retryable=True,
+                        budget_consumed=False,
+                        source_capability="model",
+                        trust_level="model",
+                        summary=str(exc),
+                    )
+                except (ProviderUnavailableError, ConnectionError, OSError) as exc:
+                    consecutive_provider_failures += 1
+                    observation = Observation(
+                        observation_id=(
+                            f"obs-{run_id}-{step}-provider-"
+                            f"{consecutive_provider_failures}-{attempt}"
+                        ),
+                        run_id=run_id,
+                        step=step,
+                        kind="provider_error",
+                        status="error",
+                        error_code=ActionErrorCode.PROVIDER_ERROR,
+                        retryable=True,
+                        budget_consumed=False,
+                        source_capability="model",
+                        trust_level="model",
+                        summary=f"{type(exc).__name__}: {exc}",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    consecutive_provider_failures += 1
+                    observation = Observation(
+                        observation_id=(
+                            f"obs-{run_id}-{step}-provider-"
+                            f"{consecutive_provider_failures}-unexpected"
+                        ),
+                        run_id=run_id,
+                        step=step,
+                        kind="provider_error",
+                        status="error",
+                        error_code=ActionErrorCode.PROVIDER_ERROR,
+                        retryable=False,
+                        budget_consumed=False,
+                        source_capability="model",
+                        trust_level="model",
+                        summary=f"{type(exc).__name__}: {exc}",
+                    )
+                else:
+                    try:
+                        action = decode_model_action(raw_action)
+                    except ModelProtocolError as exc:
+                        consecutive_protocol_failures += 1
+                        observation = Observation(
+                            observation_id=(
+                                f"obs-{run_id}-{step}-protocol-"
+                                f"{consecutive_protocol_failures}"
+                            ),
+                            run_id=run_id,
+                            step=step,
+                            kind="model_protocol_error",
+                            status="error",
+                            error_code=ActionErrorCode.INVALID_ARGUMENT,
+                            retryable=True,
+                            budget_consumed=False,
+                            source_capability="model",
+                            trust_level="model",
+                            summary=str(exc),
+                        )
+                    else:
+                        consecutive_provider_failures = 0
+                        consecutive_protocol_failures = 0
+                        break
                 observations.append(observation)
                 self._record_observation(
                     run_id,
@@ -780,14 +1089,41 @@ class AgentKernel:
                     next_step=step + 1,
                     observations=observations,
                 )
-                return self._terminal(
-                    task=task,
+                self._record_step(
                     run_id=run_id,
-                    status=RunStatus.FAILED,
-                    reason=TerminationReason.PROVIDER_FAILED,
                     step=step,
-                    observations=observations,
+                    status=(
+                        "protocol_error"
+                        if observation.error_code == ActionErrorCode.INVALID_ARGUMENT
+                        else "provider_error"
+                    ),
+                    observation_ids=(observation.observation_id,),
+                    error_code=observation.error_code,
+                    summary=observation.summary,
                 )
+                failures = (
+                    consecutive_protocol_failures
+                    if observation.error_code == ActionErrorCode.INVALID_ARGUMENT
+                    else consecutive_provider_failures
+                )
+                if failures >= self.max_protocol_failures:
+                    return self._terminal(
+                        task=task,
+                        run_id=run_id,
+                        status=RunStatus.FAILED,
+                        reason=TerminationReason.PROVIDER_FAILED,
+                        step=step,
+                        observations=observations,
+                    )
+                if (
+                    observation.error_code == ActionErrorCode.PROVIDER_ERROR
+                    and observation.retryable
+                    and attempt < self.provider_retry_limit
+                ):
+                    continue
+                break
+            if action is None:
+                continue
 
             action_id = _action_id(run_id, step, action)
             self._append_event(
@@ -804,6 +1140,15 @@ class AgentKernel:
             rejected = action.kind == ActionKind.TOOL and action.tool_id not in available_ids
             pending = None
             if action.kind == ActionKind.TOOL:
+                invocation = ToolInvocation(
+                    invocation_id=f"tool-{action_id}",
+                    run_id=run_id,
+                    step=step,
+                    action_id=action_id,
+                    capability_id=action.tool_id,
+                    provider_id=self.provider_identity,
+                    status="planned",
+                )
                 pending = {
                     "kind": "tool",
                     "step": step,
@@ -811,6 +1156,7 @@ class AgentKernel:
                     "call_id": f"tool-{action_id}",
                     "capability_id": action.tool_id,
                     "action": action.model_dump(mode="json"),
+                    "invocation": invocation.model_dump(mode="json"),
                 }
             elif action.kind == ActionKind.SUBMIT_SOLUTION:
                 pending = {
@@ -845,10 +1191,31 @@ class AgentKernel:
                     else None
                 ),
             )
+            self._record_step(
+                run_id=run_id,
+                step=step,
+                status="rejected" if rejected else "accepted",
+                action_id=action_id,
+                error_code=(
+                    ActionErrorCode.CAPABILITY_UNAVAILABLE if rejected else None
+                ),
+                summary=(
+                    "capability is not enabled for this task"
+                    if rejected
+                    else f"accepted {action.kind.value} action"
+                ),
+            )
 
             if action.kind == ActionKind.FINISH:
-                outcome = outcome_contract_for_task(task)
-                if outcome.evaluator_required:
+                pending_mutation_ids = tuple(
+                    self._mutation_state(observations).get("pending", {})
+                )
+                finish_decision = self.termination_evaluator.evaluate_finish(
+                    task,
+                    has_verifier=self.verifier is not None,
+                    pending_mutation_ids=pending_mutation_ids,
+                )
+                if finish_decision.requires_evaluator:
                     observation = Observation(
                         observation_id=f"obs-{run_id}-{step}-evaluator-required",
                         run_id=run_id,
@@ -857,10 +1224,7 @@ class AgentKernel:
                         status="blocked",
                         source_capability="evaluator",
                         trust_level="platform",
-                        summary=(
-                            "This outcome succeeds only after an official evaluator "
-                            "accepts a submitted solution."
-                        ),
+                        summary=finish_decision.feedback,
                     )
                     observations.append(observation)
                     self._record_observation(
@@ -872,10 +1236,7 @@ class AgentKernel:
                         latest_evaluator=latest_evaluator,
                     )
                     continue
-                if (
-                    outcome.cleanup_required
-                    and self._mutation_state(observations).get("pending")
-                ):
+                if finish_decision.requires_cleanup:
                     observation = Observation(
                         observation_id=f"obs-{run_id}-{step}-cleanup-required",
                         run_id=run_id,
@@ -885,10 +1246,7 @@ class AgentKernel:
                         cleanup_required=False,
                         source_capability="platform",
                         trust_level="platform",
-                        summary=(
-                            "Side effects remain unverified. Inspect and restore "
-                            "the target before finishing."
-                        ),
+                        summary=finish_decision.feedback,
                     )
                     observations.append(observation)
                     self._record_observation(
@@ -900,12 +1258,13 @@ class AgentKernel:
                         latest_evaluator=latest_evaluator,
                     )
                     continue
-                if self.verifier is None:
+                if finish_decision.status is not None:
+                    assert finish_decision.reason is not None
                     return self._terminal(
                         task=task,
                         run_id=run_id,
-                        status=RunStatus.PARTIAL,
-                        reason=TerminationReason.MODEL_FINISHED,
+                        status=finish_decision.status,
+                        reason=finish_decision.reason,
                         step=step,
                         observations=observations,
                         latest_evaluator=latest_evaluator,
@@ -936,22 +1295,28 @@ class AgentKernel:
                         latest_evaluator=latest_evaluator,
                     )
                     continue
-                if verification.status == "accepted":
+                terminal_decision = self.termination_evaluator.classify_verification(
+                    verification.status,
+                    verification.message,
+                )
+                if terminal_decision.status is not None:
+                    assert terminal_decision.reason is not None
                     return self._terminal(
                         task=task,
                         run_id=run_id,
-                        status=RunStatus.SUCCEEDED,
-                        reason=TerminationReason.OBJECTIVE_VERIFIED,
+                        status=terminal_decision.status,
+                        reason=terminal_decision.reason,
                         step=step,
                         observations=observations,
                         latest_evaluator=latest_evaluator,
                     )
-                if verification.status == "pending":
+                if terminal_decision.pause:
+                    assert terminal_decision.reason is not None
                     return self._pause(
                         task=task,
                         run_id=run_id,
                         step=step,
-                        reason=TerminationReason.VERIFICATION_PENDING,
+                        reason=terminal_decision.reason,
                         observations=observations,
                         latest_evaluator=latest_evaluator,
                     )
@@ -963,7 +1328,7 @@ class AgentKernel:
                     status="error",
                     source_capability="verifier",
                     trust_level="platform",
-                    summary=verification.message,
+                    summary=terminal_decision.feedback,
                     payload={"evidence_refs": list(verification.evidence_refs)},
                 )
                 observations.append(observation)
@@ -1048,23 +1413,29 @@ class AgentKernel:
                     observations=observations,
                     latest_evaluator=latest_evaluator,
                 )
-                if latest_evaluator.status == "accepted":
+                evaluator_decision = self.termination_evaluator.classify_evaluator(
+                    latest_evaluator.status,
+                    latest_evaluator.message,
+                )
+                if evaluator_decision.status is not None:
+                    assert evaluator_decision.reason is not None
                     return self._terminal(
                         task=task,
                         run_id=run_id,
-                        status=RunStatus.SUCCEEDED,
-                        reason=TerminationReason.EVALUATOR_ACCEPTED,
+                        status=evaluator_decision.status,
+                        reason=evaluator_decision.reason,
                         step=step,
                         observations=observations,
                         answer=action.solution,
                         latest_evaluator=latest_evaluator,
                     )
-                if latest_evaluator.status == "pending":
+                if evaluator_decision.pause:
+                    assert evaluator_decision.reason is not None
                     return self._pause(
                         task=task,
                         run_id=run_id,
                         step=step,
-                        reason=TerminationReason.EVALUATOR_PENDING,
+                        reason=evaluator_decision.reason,
                         observations=observations,
                         latest_evaluator=latest_evaluator,
                     )
@@ -1117,6 +1488,9 @@ class AgentKernel:
                     )
                     continue
                 assert pending is not None
+                started_invocation = ToolInvocation.model_validate(
+                    pending["invocation"]
+                ).model_copy(update={"status": "running"})
                 self._append_event(
                     run_id,
                     RunEventType.TOOL_STARTED,
@@ -1125,6 +1499,7 @@ class AgentKernel:
                         "call_id": pending["call_id"],
                         "capability_id": action.tool_id,
                         "provider": self.provider_identity,
+                        "invocation": started_invocation.model_dump(mode="json"),
                         "summary": "tool invocation started",
                     },
                     actor="capability",
@@ -1141,18 +1516,25 @@ class AgentKernel:
                     observation = self.tools.execute(run_id, step, action, task)
                     tool_event = RunEventType.TOOL_COMPLETED
                 except Exception as exc:  # noqa: BLE001
-                    observation = Observation(
-                        observation_id=f"obs-{run_id}-{step}-tool-error",
+                    observation = self._tool_error_observation(
                         run_id=run_id,
                         step=step,
-                        kind="tool_error",
-                        status="error",
-                        error_code=ActionErrorCode.TOOL_CRASHED,
-                        source_capability=action.tool_id,
-                        trust_level="capability",
-                        summary=f"{type(exc).__name__}: {exc}",
+                        capability_id=action.tool_id,
+                        error=exc,
                     )
                     tool_event = RunEventType.TOOL_FAILED
+                finished_invocation = started_invocation.model_copy(
+                    update={
+                        "status": (
+                            "completed"
+                            if tool_event == RunEventType.TOOL_COMPLETED
+                            else "failed"
+                        ),
+                        "completed_at": datetime.now(timezone.utc),
+                        "error_code": observation.error_code,
+                        "summary": observation.summary,
+                    }
+                )
                 self._append_event(
                     run_id,
                     tool_event,
@@ -1161,6 +1543,7 @@ class AgentKernel:
                         "call_id": pending["call_id"],
                         "capability_id": action.tool_id,
                         "observation_id": observation.observation_id,
+                        "invocation": finished_invocation.model_dump(mode="json"),
                         "summary": observation.summary,
                     },
                     actor="capability",

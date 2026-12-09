@@ -25,7 +25,7 @@ class ModelPort(Protocol):
         self,
         context: ModelVisibleContext,
         capabilities: tuple[CapabilityDescriptor, ...],
-    ) -> AgentAction: ...
+    ) -> AgentAction | Mapping[str, Any]: ...
 
 
 class ToolPort(Protocol):

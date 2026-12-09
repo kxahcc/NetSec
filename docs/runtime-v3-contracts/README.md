@@ -16,6 +16,7 @@ executable companion specifications:
 - [09-migration-and-cutover.md](09-migration-and-cutover.md)
 - [10-delivery-governance.md](10-delivery-governance.md)
 - [11-test-strategy-and-ci-efficiency.md](11-test-strategy-and-ci-efficiency.md)
+- [12-phase-1-agent-kernel.md](12-phase-1-agent-kernel.md)
 - [requirement-ledger.json](requirement-ledger.json)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first

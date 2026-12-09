@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAN = ROOT / "最终改进方案.md"
 V3_CORE = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3"
 V3_CONTRACTS = ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts"
+PHASE1_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "12-phase-1-agent-kernel.md"
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -75,4 +76,17 @@ def test_runtime_v3_core_has_no_benchmark_names_or_fixed_payload_rules() -> None
                 if token in lowered:
                     offenders.append(f"{path.relative_to(ROOT)}: {token}")
     assert offenders == []
+
+
+def test_phase1_contract_is_linked_to_the_authoritative_plan() -> None:
+    text = PHASE1_CONTRACT.read_text(encoding="utf-8")
+    index = (ROOT / "docs" / "runtime-v3-contracts" / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Authority: root `最终改进方案.md`, Phase 1" in text
+    assert "AgentKernel" in text
+    assert "TerminationEvaluator" in text
+    assert "Exact clean-commit release regression" in text
+    assert "12-phase-1-agent-kernel.md" in index
 

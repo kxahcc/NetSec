@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
   "updated_at": "2026-12-10T00:00:00+08:00",
-  "phase": "0.5",
+  "phase": "1",
   "phase_status": "passed",
   "phase_blockers": [],
   "requirements": [
@@ -147,6 +147,94 @@
       "evidence": ["docs/runtime-v3-contracts/08-testing-and-release-gates.md"],
       "blocking": true,
       "notes": "Same kernel succeeds across web/API/whitebox/crypto/reverse/forensics/general/CTF/benchmark fixtures, plus missing-provider degradation."
+    },
+    {
+      "requirement_id": "V3-P1-KERNEL-LOOP",
+      "phase": "1",
+      "owner": "runtime-architecture",
+      "status": "verified",
+      "design_section": "Phase 1; 12.1; 12.3",
+      "tests": ["tests/unit/test_runtime_v3_react.py", "tests/unit/test_runtime_v3_phase1_contracts.py"],
+      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md"],
+      "blocking": true,
+      "notes": "Bounded ReAct, durable AgentStep events and final KernelResult steps pass."
+    },
+    {
+      "requirement_id": "V3-P1-TOOL-INVOCATION",
+      "phase": "1",
+      "owner": "runtime-architecture",
+      "status": "verified",
+      "design_section": "Phase 1; 12.4; 02-action-observation-errors.md",
+      "tests": ["tests/unit/test_runtime_v3_react.py", "tests/unit/test_runtime_v3_phase1_contracts.py"],
+      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/runtime-v3-contracts/02-action-observation-errors.md"],
+      "blocking": true,
+      "notes": "ToolInvocation start/finish identity and timeout/policy/scope/transport/crash taxonomy pass."
+    },
+    {
+      "requirement_id": "V3-P1-TERMINATION",
+      "phase": "1",
+      "owner": "verification",
+      "status": "verified",
+      "design_section": "Phase 1; 12.7-12.8",
+      "tests": ["tests/unit/test_runtime_v3_phase1_termination.py"],
+      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/runtime-v3-contracts/05-outcome-verification-evaluator.md"],
+      "blocking": true,
+      "notes": "Kernel finish and evaluator/verifier transitions consume RuntimeTerminationEvaluator."
+    },
+    {
+      "requirement_id": "V3-P1-CONTEXT-WORKBOARD",
+      "phase": "1",
+      "owner": "context-runtime",
+      "status": "verified",
+      "design_section": "Phase 1; 12.9",
+      "tests": ["tests/unit/test_runtime_v3_phase1_contracts.py", "tests/unit/test_runtime_v3_lifecycle.py"],
+      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/runtime-v3-contracts/06-context-memory-and-trust.md"],
+      "blocking": true,
+      "notes": "Compact workboard carries errors, pointers, cleanup pending and feedback without control DSL."
+    },
+    {
+      "requirement_id": "V3-P1-RECOVERY",
+      "phase": "1",
+      "owner": "runtime-architecture",
+      "status": "verified",
+      "design_section": "Phase 1; 12.4",
+      "tests": ["tests/unit/test_runtime_v3_recovery.py"],
+      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md"],
+      "blocking": true,
+      "notes": "Transient provider errors retry; malformed actions receive bounded corrective observation and stop safely."
+    },
+    {
+      "requirement_id": "V3-P1-LIFECYCLE",
+      "phase": "1",
+      "owner": "runtime-architecture",
+      "status": "verified",
+      "design_section": "Phase 1; 12.1-12.2",
+      "tests": ["tests/unit/test_runtime_v3_lifecycle.py", "tests/unit/test_runtime_v3_fault_recovery.py"],
+      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/runtime-v3-contracts/03-events-checkpoint-recovery.md"],
+      "blocking": true,
+      "notes": "Cancel is idempotent terminal; pause/resume restores observations/evidence; corrupt pointers fail closed."
+    },
+    {
+      "requirement_id": "V3-P1-PROVIDER-ADAPTER",
+      "phase": "1",
+      "owner": "runtime-architecture",
+      "status": "verified",
+      "design_section": "Phase 1; 12.10",
+      "tests": ["tests/unit/test_runtime_v3_recovery.py", "tests/unit/test_runtime_v3_phase1_contracts.py"],
+      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md"],
+      "blocking": true,
+      "notes": "Provider-neutral adapter validates actions and retries transient unavailability within a fixed limit."
+    },
+    {
+      "requirement_id": "V3-P1-GATES",
+      "phase": "1",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 1; 12.16",
+      "tests": ["tests/unit/test_runtime_v3_react.py", "tests/unit/test_runtime_v3_recovery.py", "tests/unit/test_runtime_v3_lifecycle.py", "tests/unit/test_runtime_v3_phase1_termination.py"],
+      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Phase 1 impact gate passes; clean-commit release regression is the final phase boundary check."
     }
   ]
 }
