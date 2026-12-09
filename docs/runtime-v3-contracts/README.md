@@ -4,16 +4,16 @@ The authoritative design is the root `最终改进方案.md`, especially Chapter
 (Phase 0.5 mandatory design specification). This directory will contain the
 executable companion specifications:
 
-- ownership and single-writer rules;
-- five-flow lifecycle;
-- action, observation and error taxonomy;
-- RunEvent and checkpoint schema;
-- outcome contract;
-- verifier/Judge/evaluator boundary;
-- context and memory policy;
-- frontend RunViewModel;
-- capability and adapter manifests;
-- environment/provider contracts.
+- [00-authority-and-glossary.md](00-authority-and-glossary.md)
+- [01-ownership-and-lifecycle.md](01-ownership-and-lifecycle.md)
+- [02-action-observation-errors.md](02-action-observation-errors.md)
+- [03-events-checkpoint-recovery.md](03-events-checkpoint-recovery.md)
+- [04-capability-and-environment.md](04-capability-and-environment.md)
+- [05-outcome-verification-evaluator.md](05-outcome-verification-evaluator.md)
+- [06-context-memory-and-trust.md](06-context-memory-and-trust.md)
+- [07-frontend-run-viewmodel.md](07-frontend-run-viewmodel.md)
+- [08-testing-and-release-gates.md](08-testing-and-release-gates.md)
+- [09-migration-and-cutover.md](09-migration-and-cutover.md)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first
 tests, fault injection and a fake-provider vertical slice.
