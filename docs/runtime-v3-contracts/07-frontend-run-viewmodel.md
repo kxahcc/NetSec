@@ -17,6 +17,26 @@ ReportView
 The UI must not import obligation/debt/settlement/repair types or infer success
 from model text.
 
+## Compatibility matrix
+
+| Legacy API field | V3 projection | Compatibility rule |
+| --- | --- | --- |
+| task/run status | `RunSummary.status` | server enum only; no client inference |
+| task title/objective | `RunSummary.objective` | redacted immutable task snapshot |
+| action history | `RunViewModel.timeline` and `actions` | append-only event cursor |
+| tool invocation | `CapabilityCallView` | provider-neutral; provider is display metadata |
+| observation list | `RunViewModel.observations` | trust and status are explicit |
+| findings/evidence | `RunViewModel.evidence` | display dedup never removes evidence identity |
+| artifact link | `RunViewModel.artifacts` | controlled download URI and hash |
+| approval state | `RunViewModel.approvals` | bound to action hash and scope hash |
+| benchmark verdict | `RunViewModel.evaluator_feedback` | official verdict only |
+| report | `RunViewModel.report` | pending/final is explicit |
+| reconnect cursor | `RunSummary.revision` | equal to the latest durable sequence |
+
+V2 compatibility responses are projections over V2 read models. They never
+become a second write authority and cannot manufacture successful V3 terminal
+state.
+
 Controls:
 
 - pause/resume/cancel are idempotent;

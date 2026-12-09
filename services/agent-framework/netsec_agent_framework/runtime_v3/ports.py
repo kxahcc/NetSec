@@ -5,9 +5,17 @@ from typing import Any, Mapping, Protocol
 from netsec_runtime_v3_contracts import (
     AgentAction,
     CapabilityDescriptor,
+    Claim,
+    EvaluatorFeedback,
     ModelVisibleContext,
     Observation,
+    RunCheckpoint,
+    RunEvent,
+    RunEventType,
+    RunLease,
+    RunStatus,
     TaskSpec,
+    Verdict,
     VerificationResult,
 )
 
@@ -43,4 +51,73 @@ class VerifierPort(Protocol):
         action: AgentAction,
         observations: tuple[Observation, ...],
     ) -> VerificationResult: ...
+
+
+class EvaluatorPort(Protocol):
+    def submit(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+    ) -> EvaluatorFeedback: ...
+
+
+class JudgePort(Protocol):
+    def judge(
+        self,
+        claim: Claim,
+        evidence: tuple[dict[str, Any], ...],
+    ) -> Verdict: ...
+
+
+class EventStorePort(Protocol):
+    def create_run(self, run_id: str, task: TaskSpec) -> None: ...
+
+    def append_event(
+        self,
+        run_id: str,
+        event_type: RunEventType,
+        payload: Mapping[str, Any],
+        *,
+        actor: str = "platform",
+        correlation_id: str = "",
+        idempotency_key: str = "",
+        action_id: str = "",
+        observation_id: str = "",
+        evidence_id: str = "",
+        checkpoint: RunCheckpoint | None = None,
+        lease: RunLease | None = None,
+    ) -> RunEvent: ...
+
+    def events(self, run_id: str, *, after: int = 0) -> tuple[RunEvent, ...]: ...
+
+    def load_checkpoint(self, run_id: str) -> RunCheckpoint | None: ...
+
+    def save_checkpoint(
+        self,
+        checkpoint: RunCheckpoint,
+        *,
+        expected_sequence: int | None = None,
+    ) -> None: ...
+
+    def set_run_status(
+        self,
+        run_id: str,
+        status: RunStatus,
+        terminal_reason: str = "",
+    ) -> None: ...
+
+    def run_row(self, run_id: str) -> Mapping[str, Any]: ...
+
+    def task(self, run_id: str) -> TaskSpec: ...
+
+    def acquire_lease(
+        self,
+        run_id: str,
+        owner_id: str,
+        *,
+        ttl_seconds: int = 300,
+    ) -> RunLease: ...
+
+    def release_lease(self, lease: RunLease) -> None: ...
 

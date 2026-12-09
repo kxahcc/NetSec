@@ -18,8 +18,10 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     ModelVisibleContext,
+    Claim,
     TaskSpec,
     CapabilityDescriptor,
+    Verdict,
 )
 
 
@@ -97,4 +99,32 @@ def test_model_context_rejects_internal_control_keys_but_not_prose() -> None:
             objective="Find the issue.",
             latest_observations=({"obligation_id": "internal-1"},),
         )
+
+
+def test_judge_verdict_requires_evidence_and_canonical_identity() -> None:
+    claim = Claim(
+        claim_id="claim-1",
+        run_id="run-1",
+        step=1,
+        summary="The response exposes the authorized artifact.",
+    )
+
+    with pytest.raises(ValueError, match="requires evidence"):
+        Verdict(
+            verdict_id="verdict-1",
+            claim_id=claim.claim_id,
+            canonical_finding_id="",
+            status="accepted",
+            verifier_id="judge-1",
+        )
+
+    verdict = Verdict(
+        verdict_id="verdict-1",
+        claim_id=claim.claim_id,
+        canonical_finding_id="finding-1",
+        status="accepted",
+        evidence_refs=("evidence-1",),
+        verifier_id="judge-1",
+    )
+    assert verdict.claim_id == claim.claim_id
 

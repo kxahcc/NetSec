@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from typing import Sequence
+
+from netsec_runtime_v3_contracts import (
+    CapabilityDescriptor,
+    EvaluatorFeedback,
+    ModelVisibleContext,
+    Observation,
+    TaskSpec,
+)
+
+
+_SECRET_PATTERN = re.compile(
+    r"(?i)\b(api[_-]?key|authorization|cookie|password|secret|token)\b"
+    r"(\s*[:=]\s*)([^\s,;]+)"
+)
+_SCHEME_SECRET_PATTERN = re.compile(
+    r"(?i)\b(api[_-]?key|authorization|cookie|password|secret|token)\b"
+    r"(\s*[:=]\s*)(?:bearer|basic)\s+\S+"
+)
+
+
+def _canonical_sha256(value: dict[str, str]) -> str:
+    encoded = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _redact(text: str) -> str:
+    scheme_redacted = _SCHEME_SECRET_PATTERN.sub(
+        lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]",
+        text,
+    )
+    return _SECRET_PATTERN.sub(
+        lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]",
+        scheme_redacted,
+    )
+
+
+@dataclass(frozen=True)
+class RuntimeV3ContextBuilder:
+    recent_observation_limit: int = 12
+    evidence_pointer_limit: int = 24
+    summary_chars: int = 800
+
+    def stable_prefix(self, task: TaskSpec) -> dict[str, str]:
+        prefix = {
+            "objective": task.objective,
+            "task_type": task.task_type,
+            "target": task.target,
+            "adapter_id": task.adapter_id,
+        }
+        return {key: _redact(value) for key, value in prefix.items()}
+
+    def build(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        task: TaskSpec,
+        observations: Sequence[Observation],
+        capabilities: Sequence[CapabilityDescriptor],
+        latest_evaluator_feedback: EvaluatorFeedback | None = None,
+    ) -> ModelVisibleContext:
+        recent = tuple(observations[-self.recent_observation_limit :])
+        evidence_pointers: list[dict[str, str]] = []
+        for observation in recent:
+            for evidence in observation.evidence_refs:
+                evidence_pointers.append(
+                    {
+                        "evidence_id": evidence.evidence_id,
+                        "kind": evidence.kind,
+                        "summary": _redact(evidence.summary[: self.summary_chars]),
+                        "target": evidence.target,
+                        "observation_id": evidence.observation_id,
+                        "trust_level": "target",
+                    }
+                )
+                if len(evidence_pointers) >= self.evidence_pointer_limit:
+                    break
+            if len(evidence_pointers) >= self.evidence_pointer_limit:
+                break
+        return ModelVisibleContext(
+            run_id=run_id,
+            step=step,
+            objective=task.objective,
+            task_type=task.task_type,
+            stable_prefix_sha256=_canonical_sha256(self.stable_prefix(task)),
+            latest_observations=tuple(
+                {
+                    "kind": item.kind,
+                    "status": item.status,
+                    "error_code": item.error_code.value if item.error_code else "",
+                    "summary": _redact(item.summary[: self.summary_chars]),
+                    "target": item.target,
+                    "trust_level": (
+                        "target"
+                        if item.trust_level == "capability"
+                        else item.trust_level
+                    ),
+                }
+                for item in recent
+            ),
+            evidence_pointers=tuple(evidence_pointers),
+            available_capability_groups=tuple(
+                sorted({domain for item in capabilities for domain in item.domains})
+            ),
+            active_capabilities=tuple(item.capability_id for item in capabilities),
+            latest_evaluator_feedback=latest_evaluator_feedback,
+            guidance=(
+                ("No capability provider is available for the active task.",)
+                if not capabilities
+                else ()
+            ),
+        )

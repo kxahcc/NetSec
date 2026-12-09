@@ -1,0 +1,633 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Mapping
+
+from netsec_runtime_v3_contracts import (
+    RunCheckpoint,
+    RunEvent,
+    RunEventType,
+    RunLease,
+    RunStatus,
+    TaskSpec,
+)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class EventStoreError(RuntimeError):
+    pass
+
+
+class IdempotencyConflict(EventStoreError):
+    pass
+
+
+class CheckpointConflict(EventStoreError):
+    pass
+
+
+class RunIdentityConflict(EventStoreError):
+    pass
+
+
+class TerminalStateConflict(EventStoreError):
+    pass
+
+
+class LeaseConflict(EventStoreError):
+    pass
+
+
+def _canonical_json(value: object) -> str:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _event_fingerprint(row: Mapping[str, object]) -> str:
+    return _sha256(
+        _canonical_json(
+            {
+                "event_id": row["event_id"],
+                "run_id": row["run_id"],
+                "sequence": row["sequence"],
+                "event_type": row["event_type"],
+                "occurred_at": row["occurred_at"],
+                "actor": row["actor"],
+                "correlation_id": row["correlation_id"],
+                "idempotency_key": row["idempotency_key"],
+                "action_id": row["action_id"],
+                "observation_id": row["observation_id"],
+                "evidence_id": row["evidence_id"],
+                "payload_sha256": row["payload_sha256"],
+                "prev_event_sha256": row["prev_event_sha256"],
+            }
+        )
+    )
+
+
+class RuntimeV3SQLiteStore:
+    """Durable Runtime V3 event and checkpoint store."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            self.path,
+            timeout=30,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA foreign_keys=ON")
+        return connection
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    def _initialize(self) -> None:
+        with self._lock, self._connection() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS runtime_v3_runs (
+                    run_id TEXT PRIMARY KEY,
+                    task_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    terminal_reason TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS runtime_v3_events (
+                    run_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    event_id TEXT NOT NULL UNIQUE,
+                    event_type TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    correlation_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL DEFAULT '',
+                    action_id TEXT NOT NULL DEFAULT '',
+                    observation_id TEXT NOT NULL DEFAULT '',
+                    evidence_id TEXT NOT NULL DEFAULT '',
+                    payload_json TEXT NOT NULL,
+                    payload_sha256 TEXT NOT NULL,
+                    prev_event_sha256 TEXT NOT NULL,
+                    PRIMARY KEY (run_id, sequence),
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS
+                    ix_runtime_v3_event_idempotency
+                ON runtime_v3_events(run_id, idempotency_key)
+                WHERE idempotency_key <> '';
+                CREATE TABLE IF NOT EXISTS runtime_v3_checkpoints (
+                    run_id TEXT PRIMARY KEY,
+                    event_sequence INTEGER NOT NULL,
+                    checkpoint_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
+                CREATE TABLE IF NOT EXISTS runtime_v3_run_leases (
+                    run_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    FOREIGN KEY (run_id) REFERENCES runtime_v3_runs(run_id)
+                );
+                """
+            )
+            columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(runtime_v3_events)"
+                ).fetchall()
+            }
+            for name in ("action_id", "observation_id", "evidence_id"):
+                if name not in columns:
+                    connection.execute(
+                        f"ALTER TABLE runtime_v3_events "
+                        f"ADD COLUMN {name} TEXT NOT NULL DEFAULT ''"
+                    )
+
+    @staticmethod
+    def _event_from_row(row: sqlite3.Row) -> RunEvent:
+        return RunEvent(
+            event_id=row["event_id"],
+            run_id=row["run_id"],
+            sequence=int(row["sequence"]),
+            event_type=RunEventType(row["event_type"]),
+            occurred_at=row["occurred_at"],
+            actor=row["actor"],
+            correlation_id=row["correlation_id"],
+            idempotency_key=row["idempotency_key"],
+            action_id=row["action_id"],
+            observation_id=row["observation_id"],
+            evidence_id=row["evidence_id"],
+            payload=json.loads(row["payload_json"]),
+            payload_sha256=row["payload_sha256"],
+            prev_event_sha256=row["prev_event_sha256"],
+        )
+
+    def create_run(self, run_id: str, task: TaskSpec) -> None:
+        now = _utc_now().isoformat()
+        task_json = _canonical_json(task.model_dump(mode="json"))
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = connection.execute(
+                    "SELECT task_json FROM runtime_v3_runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if existing is not None and existing["task_json"] != task_json:
+                    raise RunIdentityConflict(
+                        f"run {run_id} is already bound to a different TaskSpec"
+                    )
+                if existing is None:
+                    connection.execute(
+                        """
+                        INSERT INTO runtime_v3_runs
+                            (run_id, task_json, status, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (run_id, task_json, RunStatus.PLANNED, now, now),
+                    )
+                event_count = int(
+                    connection.execute(
+                        "SELECT COUNT(*) AS count FROM runtime_v3_events WHERE run_id = ?",
+                        (run_id,),
+                    ).fetchone()["count"]
+                )
+                if event_count == 0:
+                    payload = {"task": task.model_dump(mode="json")}
+                    payload_json = _canonical_json(payload)
+                    payload_sha256 = _sha256(payload_json)
+                    event_id = _sha256(
+                        f"{run_id}|1|{RunEventType.RUN_CREATED.value}|{payload_sha256}"
+                    )[:32]
+                    connection.execute(
+                        """
+                        INSERT INTO runtime_v3_events
+                            (run_id, sequence, event_id, event_type, occurred_at,
+                             actor, correlation_id, idempotency_key, action_id,
+                             observation_id, evidence_id, payload_json,
+                             payload_sha256, prev_event_sha256)
+                        VALUES (?, 1, ?, ?, ?, 'platform', ?, 'run-created',
+                                '', '', '', ?, ?, '')
+                        """,
+                        (
+                            run_id,
+                            event_id,
+                            RunEventType.RUN_CREATED.value,
+                            now,
+                            run_id,
+                            payload_json,
+                            payload_sha256,
+                        ),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def _existing_idempotent_event(
+        self,
+        connection: sqlite3.Connection,
+        run_id: str,
+        idempotency_key: str,
+        payload_sha256: str,
+    ) -> RunEvent | None:
+        if not idempotency_key:
+            return None
+        row = connection.execute(
+            """
+            SELECT * FROM runtime_v3_events
+            WHERE run_id = ? AND idempotency_key = ?
+            """,
+            (run_id, idempotency_key),
+        ).fetchone()
+        if row is None:
+            return None
+        if row["payload_sha256"] != payload_sha256:
+            raise IdempotencyConflict(
+                f"idempotency key reused with different payload: {idempotency_key}"
+            )
+        return self._event_from_row(row)
+
+    def append_event(
+        self,
+        run_id: str,
+        event_type: RunEventType,
+        payload: Mapping[str, object],
+        *,
+        actor: str = "platform",
+        correlation_id: str = "",
+        idempotency_key: str = "",
+        action_id: str = "",
+        observation_id: str = "",
+        evidence_id: str = "",
+        checkpoint: RunCheckpoint | None = None,
+        lease: RunLease | None = None,
+    ) -> RunEvent:
+        payload_json = _canonical_json(dict(payload))
+        payload_sha256 = _sha256(payload_json)
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                if lease is not None:
+                    current_lease = connection.execute(
+                        "SELECT * FROM runtime_v3_run_leases WHERE run_id = ?",
+                        (run_id,),
+                    ).fetchone()
+                    now = _utc_now()
+                    if (
+                        current_lease is None
+                        or current_lease["owner_id"] != lease.owner_id
+                        or int(current_lease["revision"]) != lease.revision
+                        or datetime.fromisoformat(current_lease["expires_at"]) <= now
+                    ):
+                        raise LeaseConflict("event append requires current run lease")
+                existing = self._existing_idempotent_event(
+                    connection,
+                    run_id,
+                    idempotency_key,
+                    payload_sha256,
+                )
+                if existing is not None:
+                    connection.commit()
+                    return existing
+                terminal = connection.execute(
+                    """
+                    SELECT event_type FROM runtime_v3_events
+                    WHERE run_id = ? AND event_type IN (?, ?)
+                    ORDER BY sequence DESC LIMIT 1
+                    """,
+                    (
+                        run_id,
+                        RunEventType.RUN_FINISHED.value,
+                        RunEventType.RUN_CANCELLED.value,
+                    ),
+                ).fetchone()
+                if terminal is not None:
+                    raise TerminalStateConflict(
+                        f"run {run_id} is already terminal: {terminal['event_type']}"
+                    )
+                last = connection.execute(
+                    """
+                    SELECT *
+                    FROM runtime_v3_events
+                    WHERE run_id = ?
+                    ORDER BY sequence DESC LIMIT 1
+                    """,
+                    (run_id,),
+                ).fetchone()
+                if last is None:
+                    task_row = connection.execute(
+                        "SELECT 1 FROM runtime_v3_runs WHERE run_id = ?",
+                        (run_id,),
+                    ).fetchone()
+                    if task_row is None:
+                        raise EventStoreError(f"unknown run: {run_id}")
+                sequence = int(last["sequence"]) + 1 if last is not None else 1
+                prev_event_sha256 = _event_fingerprint(last) if last is not None else ""
+                occurred_at = _utc_now().isoformat()
+                event_id = _sha256(
+                    f"{run_id}|{sequence}|{event_type.value}|{payload_sha256}"
+                )[:32]
+                connection.execute(
+                    """
+                    INSERT INTO runtime_v3_events
+                        (run_id, sequence, event_id, event_type, occurred_at,
+                         actor, correlation_id, idempotency_key, action_id,
+                         observation_id, evidence_id, payload_json,
+                         payload_sha256, prev_event_sha256)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        run_id,
+                        sequence,
+                        event_id,
+                        event_type.value,
+                        occurred_at,
+                        actor,
+                        correlation_id,
+                        idempotency_key,
+                        action_id,
+                        observation_id,
+                        evidence_id,
+                        payload_json,
+                        payload_sha256,
+                        prev_event_sha256,
+                    ),
+                )
+                if checkpoint is not None:
+                    saved = checkpoint.model_copy(
+                        update={"run_id": run_id, "event_sequence": sequence}
+                    )
+                    self._write_checkpoint(connection, saved)
+                connection.execute(
+                    "UPDATE runtime_v3_runs SET updated_at = ? WHERE run_id = ?",
+                    (occurred_at, run_id),
+                )
+                if event_type in {
+                    RunEventType.RUN_FINISHED,
+                    RunEventType.RUN_CANCELLED,
+                }:
+                    status = str(
+                        payload.get("status")
+                        or (
+                            RunStatus.CANCELLED.value
+                            if event_type == RunEventType.RUN_CANCELLED
+                            else RunStatus.FAILED.value
+                        )
+                    )
+                    reason = str(payload.get("reason") or "")
+                    connection.execute(
+                        """
+                        UPDATE runtime_v3_runs
+                        SET status = ?, terminal_reason = ?, updated_at = ?
+                        WHERE run_id = ?
+                        """,
+                        (status, reason, occurred_at, run_id),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return RunEvent(
+            event_id=event_id,
+            run_id=run_id,
+            sequence=sequence,
+            event_type=event_type,
+            occurred_at=occurred_at,
+            actor=actor,
+            correlation_id=correlation_id,
+            idempotency_key=idempotency_key,
+            action_id=action_id,
+            observation_id=observation_id,
+            evidence_id=evidence_id,
+            payload=dict(payload),
+            payload_sha256=payload_sha256,
+            prev_event_sha256=prev_event_sha256,
+        )
+
+    def acquire_lease(
+        self,
+        run_id: str,
+        owner_id: str,
+        *,
+        ttl_seconds: int = 300,
+    ) -> RunLease:
+        if not owner_id.strip():
+            raise ValueError("owner_id is required")
+        now = _utc_now()
+        expires_at = now + timedelta(seconds=max(1, ttl_seconds))
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                if connection.execute(
+                    "SELECT 1 FROM runtime_v3_runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone() is None:
+                    raise EventStoreError(f"unknown run: {run_id}")
+                current = connection.execute(
+                    "SELECT * FROM runtime_v3_run_leases WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if (
+                    current is not None
+                    and current["owner_id"] != owner_id
+                    and datetime.fromisoformat(current["expires_at"]) > now
+                ):
+                    raise LeaseConflict("run is leased by another worker")
+                revision = (
+                    int(current["revision"]) + 1
+                    if current is not None and current["owner_id"] == owner_id
+                    else 1
+                )
+                connection.execute(
+                    """
+                    INSERT INTO runtime_v3_run_leases
+                        (run_id, owner_id, revision, expires_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(run_id) DO UPDATE SET
+                        owner_id = excluded.owner_id,
+                        revision = excluded.revision,
+                        expires_at = excluded.expires_at
+                    """,
+                    (run_id, owner_id, revision, expires_at.isoformat()),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return RunLease(
+            run_id=run_id,
+            owner_id=owner_id,
+            revision=revision,
+            expires_at=expires_at,
+        )
+
+    def release_lease(self, lease: RunLease) -> None:
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    """
+                    DELETE FROM runtime_v3_run_leases
+                    WHERE run_id = ? AND owner_id = ? AND revision = ?
+                    """,
+                    (lease.run_id, lease.owner_id, lease.revision),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def events(self, run_id: str, *, after: int = 0) -> tuple[RunEvent, ...]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM runtime_v3_events
+                WHERE run_id = ? AND sequence > ?
+                ORDER BY sequence
+                """,
+                (run_id, after),
+            ).fetchall()
+        return tuple(self._event_from_row(row) for row in rows)
+
+    def latest_sequence(self, run_id: str) -> int:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT COALESCE(MAX(sequence), 0) AS sequence "
+                "FROM runtime_v3_events WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        return int(row["sequence"])
+
+    def _write_checkpoint(
+        self,
+        connection: sqlite3.Connection,
+        checkpoint: RunCheckpoint,
+    ) -> None:
+        encoded = _canonical_json(checkpoint.model_dump(mode="json"))
+        connection.execute(
+            """
+            INSERT INTO runtime_v3_checkpoints
+                (run_id, event_sequence, checkpoint_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(run_id) DO UPDATE SET
+                event_sequence = excluded.event_sequence,
+                checkpoint_json = excluded.checkpoint_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                checkpoint.run_id,
+                checkpoint.event_sequence,
+                encoded,
+                checkpoint.updated_at.isoformat(),
+            ),
+        )
+
+    def save_checkpoint(
+        self,
+        checkpoint: RunCheckpoint,
+        *,
+        expected_sequence: int | None = None,
+    ) -> None:
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                latest = int(
+                    connection.execute(
+                        "SELECT COALESCE(MAX(sequence), 0) AS sequence "
+                        "FROM runtime_v3_events WHERE run_id = ?",
+                        (checkpoint.run_id,),
+                    ).fetchone()["sequence"]
+                )
+                if checkpoint.event_sequence > latest:
+                    raise CheckpointConflict(
+                        "checkpoint cannot reference an uncommitted event sequence"
+                    )
+                current = connection.execute(
+                    "SELECT event_sequence FROM runtime_v3_checkpoints WHERE run_id = ?",
+                    (checkpoint.run_id,),
+                ).fetchone()
+                if (
+                    expected_sequence is not None
+                    and int(current["event_sequence"] if current else 0)
+                    != expected_sequence
+                ):
+                    raise CheckpointConflict("checkpoint compare-and-swap failed")
+                if current and checkpoint.event_sequence < int(current["event_sequence"]):
+                    raise CheckpointConflict("checkpoint cannot move backwards")
+                self._write_checkpoint(connection, checkpoint)
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def load_checkpoint(self, run_id: str) -> RunCheckpoint | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT checkpoint_json FROM runtime_v3_checkpoints WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        return RunCheckpoint.model_validate_json(row["checkpoint_json"]) if row else None
+
+    def set_run_status(
+        self,
+        run_id: str,
+        status: RunStatus,
+        terminal_reason: str = "",
+    ) -> None:
+        with self._lock, self._connection() as connection:
+            connection.execute(
+                """
+                UPDATE runtime_v3_runs
+                SET status = ?, terminal_reason = ?, updated_at = ?
+                WHERE run_id = ?
+                """,
+                (status.value, terminal_reason, _utc_now().isoformat(), run_id),
+            )
+
+    def run_row(self, run_id: str) -> dict[str, object]:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM runtime_v3_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        if row is None:
+            raise EventStoreError(f"unknown run: {run_id}")
+        return dict(row)
+
+    def task(self, run_id: str) -> TaskSpec:
+        row = self.run_row(run_id)
+        return TaskSpec.model_validate_json(str(row["task_json"]))
+
+    def close(self) -> None:
+        return None

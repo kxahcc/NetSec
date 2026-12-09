@@ -14,6 +14,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
+    EvaluatorFeedback,
     ModelVisibleContext,
     Observation,
     RunStatus,
@@ -76,11 +77,25 @@ class ConstantVerifier:
         return VerificationResult(status=self.status, message=self.message)
 
 
-def _task() -> TaskSpec:
+class ConstantEvaluator:
+    def __init__(self, status: str, message: str = "") -> None:
+        self.status = status
+        self.message = message
+
+    def submit(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+    ) -> EvaluatorFeedback:
+        return EvaluatorFeedback(status=self.status, message=self.message)
+
+
+def _task(task_type: str = "ctf") -> TaskSpec:
     return TaskSpec(
         task_id="task-1",
         objective="Recover the flag.",
-        task_type="ctf",
+        task_type=task_type,
     )
 
 
@@ -132,7 +147,7 @@ def test_kernel_runs_tool_observation_then_model_finish() -> None:
         checkpoint=MemoryCheckpoint(),
         verifier=ConstantVerifier("accepted"),
         max_steps=4,
-    ).run(_task(), run_id="run-1")
+    ).run(_task("general"), run_id="run-1")
 
     assert result.status == RunStatus.SUCCEEDED
     assert result.reason == TerminationReason.OBJECTIVE_VERIFIED
@@ -140,19 +155,6 @@ def test_kernel_runs_tool_observation_then_model_finish() -> None:
 
 
 def test_kernel_stops_only_on_explicit_evaluator_acceptance() -> None:
-    tools = RecordingTools(
-        [
-            Observation(
-                observation_id="eval-1",
-                run_id="run-1",
-                step=0,
-                kind="evaluator",
-                status="ok",
-                summary="correct",
-                payload={"accepted": True},
-            )
-        ]
-    )
     model = QueueModel(
         [
             AgentAction(
@@ -164,15 +166,41 @@ def test_kernel_stops_only_on_explicit_evaluator_acceptance() -> None:
 
     result = AgentKernel(
         model=model,
-        tools=tools,
+        tools=RecordingTools([]),
         capabilities=_capabilities(),
         checkpoint=MemoryCheckpoint(),
+        evaluator=ConstantEvaluator("accepted", "correct"),
         max_steps=2,
-    ).run(_task(), run_id="run-1")
+    ).run(_task("ctf"), run_id="run-1")
 
     assert result.status == RunStatus.SUCCEEDED
     assert result.reason == TerminationReason.EVALUATOR_ACCEPTED
     assert result.answer == "flag{test}"
+    assert result.observations[-1].kind == "evaluator"
+    assert result.observations[-1].trust_level == "operator"
+
+
+def test_record_observation_does_not_call_the_tool_runtime() -> None:
+    tools = RecordingTools([])
+    model = QueueModel(
+        [
+            AgentAction(kind=ActionKind.OBSERVATION, observation="observed fact"),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+        ]
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=tools,
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        verifier=ConstantVerifier("accepted"),
+        max_steps=2,
+    ).run(_task("general"), run_id="run-1")
+
+    assert tools.actions == []
+    assert result.observations[0].kind == "model_observation"
+    assert result.observations[0].trust_level == "model"
 
 
 def test_kernel_pauses_for_user_and_exposes_no_internal_ids() -> None:
@@ -231,7 +259,7 @@ def test_model_finish_without_a_platform_verifier_is_not_success() -> None:
         capabilities=_capabilities(),
         checkpoint=MemoryCheckpoint(),
         max_steps=1,
-    ).run(_task(), run_id="run-1")
+    ).run(_task("general"), run_id="run-1")
 
     assert result.status == RunStatus.PARTIAL
     assert result.reason == TerminationReason.MODEL_FINISHED
@@ -252,7 +280,7 @@ def test_rejected_finish_is_returned_to_the_model_as_an_observation() -> None:
         checkpoint=MemoryCheckpoint(),
         verifier=ConstantVerifier("rejected", "missing target evidence"),
         max_steps=2,
-    ).run(_task(), run_id="run-1")
+    ).run(_task("general"), run_id="run-1")
 
     assert result.status == RunStatus.PARTIAL
     assert any(

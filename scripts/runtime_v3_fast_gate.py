@@ -20,10 +20,18 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "configs/runtime-v3.defaults.yaml",
         ),
         (
+            "tests/unit/test_runtime_v3_capabilities.py",
+            "tests/unit/test_runtime_v3_context.py",
             "tests/unit/test_runtime_v3_contracts.py",
+            "tests/unit/test_runtime_v3_event_store.py",
+            "tests/unit/test_runtime_v3_fault_recovery.py",
             "tests/unit/test_runtime_v3_kernel.py",
+            "tests/unit/test_runtime_v3_migration.py",
             "tests/unit/test_runtime_v3_plan_contract.py",
+            "tests/unit/test_runtime_v3_portability.py",
             "tests/unit/test_runtime_v3_requirement_ledger.py",
+            "tests/unit/test_runtime_v3_vertical_slice.py",
+            "tests/unit/test_runtime_v3_viewmodel.py",
         ),
     ),
     (

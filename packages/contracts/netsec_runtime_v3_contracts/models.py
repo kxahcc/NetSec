@@ -69,6 +69,50 @@ class TerminationReason(StrEnum):
     AWAITING_USER = "awaiting_user"
     EVALUATOR_PENDING = "evaluator_pending"
     EVALUATOR_REJECTED = "evaluator_rejected"
+    VERIFICATION_PENDING = "verification_pending"
+    CLEANUP_UNVERIFIED = "cleanup_unverified"
+
+
+class ActionErrorCode(StrEnum):
+    INVALID_ARGUMENT = "invalid_argument"
+    CAPABILITY_UNAVAILABLE = "capability_unavailable"
+    POLICY_BLOCKED = "policy_blocked"
+    SCOPE_DENIED = "scope_denied"
+    TIMEOUT = "timeout"
+    TRANSPORT_ERROR = "transport_error"
+    TOOL_CRASHED = "tool_crashed"
+    PROVIDER_ERROR = "provider_error"
+    EVALUATOR_PENDING = "evaluator_pending"
+    EVALUATOR_REJECTED = "evaluator_rejected"
+    CANCELLED = "cancelled"
+
+
+class RunEventType(StrEnum):
+    RUN_CREATED = "run.created"
+    RUN_STARTED = "run.started"
+    MODEL_DECISION = "model.decision"
+    ACTION_ACCEPTED = "action.accepted"
+    ACTION_REJECTED = "action.rejected"
+    TOOL_STARTED = "tool.started"
+    TOOL_COMPLETED = "tool.completed"
+    TOOL_FAILED = "tool.failed"
+    OBSERVATION_RECORDED = "observation.recorded"
+    ARTIFACT_CREATED = "artifact.created"
+    EVIDENCE_BOUND = "evidence.bound"
+    MUTATION_STARTED = "mutation.started"
+    MUTATION_READBACK = "mutation.readback"
+    MUTATION_CLEANED = "mutation.cleaned"
+    CLAIM_SUBMITTED = "claim.submitted"
+    VERDICT_RECORDED = "verdict.recorded"
+    EVALUATOR_FEEDBACK = "evaluator.feedback"
+    APPROVAL_REQUESTED = "approval.requested"
+    APPROVAL_DECIDED = "approval.decided"
+    REPORT_STARTED = "report.started"
+    REPORT_COMPLETED = "report.completed"
+    RUN_PAUSED = "run.paused"
+    RUN_RESUMED = "run.resumed"
+    RUN_CANCELLED = "run.cancelled"
+    RUN_FINISHED = "run.finished"
 
 
 class ArtifactRef(V3Model):
@@ -88,6 +132,45 @@ class EvidenceRef(V3Model):
     kind: str = ""
     summary: str = ""
     observed_at: datetime = Field(default_factory=utc_now)
+
+
+class EvidenceRecord(V3Model):
+    evidence_id: str
+    observation_id: str
+    target: str = ""
+    kind: str = ""
+    summary: str = ""
+    artifact: ArtifactRef | None = None
+    target_provenance: tuple[str, ...] = Field(default_factory=tuple)
+    claim_refs: tuple[str, ...] = Field(default_factory=tuple)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class Claim(V3Model):
+    claim_id: str
+    run_id: str
+    step: int = Field(ge=0)
+    summary: str = Field(min_length=1, max_length=4000)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class Verdict(V3Model):
+    verdict_id: str
+    claim_id: str
+    canonical_finding_id: str
+    status: Literal["accepted", "rejected", "inconclusive", "pending"]
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    reason: str = ""
+    verifier_id: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> Verdict:
+        if self.status == "accepted" and not self.evidence_refs:
+            raise ValueError("accepted verdict requires evidence")
+        if self.status == "accepted" and not self.canonical_finding_id:
+            raise ValueError("accepted verdict requires a canonical finding identity")
+        return self
 
 
 class ExecutionEnvironmentSpec(V3Model):
@@ -141,6 +224,7 @@ class TaskSpec(V3Model):
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     adapter_id: str = ""
     environment_id: str = ""
+    outcome_contract: OutcomeContract | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -150,6 +234,16 @@ class Observation(V3Model):
     step: int = Field(ge=0)
     kind: str = Field(min_length=1, max_length=120)
     status: Literal["ok", "error", "blocked", "pending", "unknown"] = "ok"
+    error_code: ActionErrorCode | None = None
+    retryable: bool = False
+    budget_consumed: bool = True
+    provider_fallback_allowed: bool = False
+    side_effect_possible: bool = False
+    cleanup_required: bool = False
+    source_capability: str = ""
+    trust_level: Literal[
+        "system", "operator", "platform", "capability", "model", "target"
+    ] = "capability"
     summary: str = Field(default="", max_length=4000)
     target: str = ""
     artifact_refs: tuple[ArtifactRef, ...] = Field(default_factory=tuple)
@@ -171,6 +265,101 @@ class VerificationResult(V3Model):
     status: Literal["accepted", "rejected", "pending"]
     message: str = Field(default="", max_length=4000)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class OutcomeKind(StrEnum):
+    OBJECTIVE = "objective"
+    CTF = "ctf"
+    BENCHMARK = "benchmark"
+    WEB = "web"
+    API = "api"
+    WHITEBOX = "whitebox"
+    CRYPTO = "crypto"
+    REVERSE = "reverse"
+    FORENSICS = "forensics"
+    HOST = "host"
+    OPEN_ENDED = "open_ended"
+
+
+class OutcomeContract(V3Model):
+    outcome_id: str
+    kind: OutcomeKind
+    success_conditions: tuple[str, ...] = Field(default_factory=tuple)
+    required_evidence_kinds: tuple[str, ...] = Field(default_factory=tuple)
+    evaluator_required: bool = False
+    cleanup_required: bool = False
+    partial_allowed: bool = True
+
+    @model_validator(mode="after")
+    def validate_authority(self) -> OutcomeContract:
+        if self.evaluator_required and self.kind not in {
+            OutcomeKind.CTF,
+            OutcomeKind.BENCHMARK,
+        }:
+            raise ValueError("evaluator authority is reserved for CTF/benchmark outcomes")
+        if self.cleanup_required and self.kind not in {
+            OutcomeKind.HOST,
+            OutcomeKind.WEB,
+            OutcomeKind.API,
+        }:
+            raise ValueError("cleanup requirement must use an effect-bearing outcome")
+        return self
+
+
+class RunEvent(V3Model):
+    event_id: str
+    run_id: str
+    sequence: int = Field(ge=1)
+    event_type: RunEventType
+    schema_version: Literal["netsec.runtime_v3_event/1"] = (
+        "netsec.runtime_v3_event/1"
+    )
+    occurred_at: datetime = Field(default_factory=utc_now)
+    actor: str = "platform"
+    correlation_id: str = ""
+    idempotency_key: str = ""
+    action_id: str = ""
+    observation_id: str = ""
+    evidence_id: str = ""
+    payload: dict[str, Any] = Field(default_factory=dict)
+    payload_sha256: str = ""
+    prev_event_sha256: str = ""
+
+
+class RunCheckpoint(V3Model):
+    schema_version: Literal["netsec.runtime_v3_checkpoint/1"] = (
+        "netsec.runtime_v3_checkpoint/1"
+    )
+    run_id: str
+    event_sequence: int = Field(ge=0)
+    context_generation: int = Field(default=0, ge=0)
+    observation_pointers: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_pointers: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_pointers: tuple[str, ...] = Field(default_factory=tuple)
+    pending_action: dict[str, Any] | None = None
+    latest_evaluator_feedback: EvaluatorFeedback | None = None
+    mutation_state: dict[str, Any] = Field(default_factory=dict)
+    terminal_candidates: tuple[str, ...] = Field(default_factory=tuple)
+    build_identity: str = ""
+    model_identity: str = ""
+    provider_identity: str = ""
+    state: dict[str, Any] = Field(default_factory=dict)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class RunLease(V3Model):
+    run_id: str
+    owner_id: str
+    revision: int = Field(ge=1)
+    expires_at: datetime
+
+
+class CapabilityResolution(V3Model):
+    capability_id: str
+    environment_id: str
+    available: bool
+    selected_provider: CapabilityProviderKind | None = None
+    unavailable_reason: str = ""
 
 
 class AgentAction(V3Model):
@@ -199,11 +388,25 @@ class AgentAction(V3Model):
         return self
 
 
+class ActionRecord(V3Model):
+    action_id: str
+    run_id: str
+    step: int = Field(ge=0)
+    action: AgentAction
+    action_sha256: str = ""
+    status: Literal["proposed", "accepted", "rejected", "completed", "failed"] = (
+        "proposed"
+    )
+    reason: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class ModelVisibleContext(V3Model):
     run_id: str
     step: int = Field(ge=0)
     objective: str
     task_type: str = "general"
+    stable_prefix_sha256: str = ""
     latest_observations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     evidence_pointers: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     available_capability_groups: tuple[str, ...] = Field(default_factory=tuple)
@@ -236,5 +439,160 @@ class ModelVisibleContext(V3Model):
             raise ValueError(
                 "model context contains internal control fields: " + ",".join(present)
             )
+        return self
+
+
+class RunTimelineEvent(V3Model):
+    sequence: int = Field(ge=1)
+    event_type: RunEventType
+    occurred_at: datetime
+    actor: str = ""
+    summary: str = ""
+    observation_id: str = ""
+    action_id: str = ""
+    evidence_id: str = ""
+
+
+class RunSummary(V3Model):
+    run_id: str
+    task_id: str
+    objective: str = ""
+    task_type: str = "general"
+    status: RunStatus = RunStatus.PLANNED
+    terminal_reason: TerminationReason | None = None
+    turn_count: int = 0
+    observation_count: int = 0
+    evidence_count: int = 0
+    latest_evaluator_feedback: EvaluatorFeedback | None = None
+    report_status: Literal["not_started", "pending", "final", "failed"] = (
+        "not_started"
+    )
+    revision: int = Field(default=0, ge=0)
+
+
+class CapabilityCallView(V3Model):
+    call_id: str
+    capability_id: str
+    provider: str = ""
+    status: str = ""
+    started_sequence: int = Field(ge=1)
+    finished_sequence: int | None = None
+
+
+class ObservationView(V3Model):
+    observation_id: str
+    sequence: int = Field(ge=1)
+    kind: str
+    status: str
+    summary: str = ""
+    target: str = ""
+    trust_level: str = "target"
+    occurred_at: datetime = Field(default_factory=utc_now)
+
+
+class ActionView(V3Model):
+    action_id: str
+    sequence: int = Field(ge=1)
+    kind: str
+    status: Literal["accepted", "rejected"] = "accepted"
+    summary: str = ""
+    occurred_at: datetime = Field(default_factory=utc_now)
+
+
+class EvidenceView(V3Model):
+    evidence_id: str
+    observation_id: str = ""
+    kind: str = ""
+    summary: str = ""
+    target: str = ""
+    artifact_id: str = ""
+    observed_at: datetime = Field(default_factory=utc_now)
+
+
+class ArtifactView(V3Model):
+    artifact_id: str
+    media_type: str = ""
+    size: int = 0
+    sha256: str = ""
+    summary: str = ""
+    download_uri: str = ""
+
+
+class ApprovalView(V3Model):
+    approval_id: str
+    action_id: str
+    action_sha256: str = ""
+    scope_hash: str = ""
+    status: Literal[
+        "not_required", "pending", "approved", "rejected", "expired"
+    ] = "not_required"
+    expires_at: datetime | None = None
+
+
+class EvaluatorFeedbackView(V3Model):
+    status: Literal["accepted", "rejected", "pending", "unknown", "unreachable"]
+    message: str = ""
+    submission_id: str = ""
+    score: float | None = None
+    sequence: int = Field(ge=1)
+
+
+class MutationRecord(V3Model):
+    mutation_id: str
+    capability_id: str
+    target: str = ""
+    state: Literal[
+        "planned",
+        "applied",
+        "cleanup_pending",
+        "cleanup_verified",
+        "failed",
+    ] = "planned"
+    baseline_observation_id: str = ""
+    mutation_observation_id: str = ""
+    rollback_observation_id: str = ""
+    readback_observation_id: str = ""
+    summary: str = ""
+
+
+class ReportView(V3Model):
+    report_id: str
+    status: Literal["not_started", "pending", "final", "failed"] = "not_started"
+    markdown: str = ""
+    provenance_ids: tuple[str, ...] = Field(default_factory=tuple)
+    generated_at: datetime | None = None
+
+
+class RunViewModel(V3Model):
+    summary: RunSummary
+    timeline: tuple[RunTimelineEvent, ...] = Field(default_factory=tuple)
+    actions: tuple[ActionView, ...] = Field(default_factory=tuple)
+    capability_calls: tuple[CapabilityCallView, ...] = Field(default_factory=tuple)
+    observations: tuple[ObservationView, ...] = Field(default_factory=tuple)
+    evidence: tuple[EvidenceView, ...] = Field(default_factory=tuple)
+    artifacts: tuple[ArtifactView, ...] = Field(default_factory=tuple)
+    approvals: tuple[ApprovalView, ...] = Field(default_factory=tuple)
+    evaluator_feedback: tuple[EvaluatorFeedbackView, ...] = Field(
+        default_factory=tuple
+    )
+    report: ReportView
+
+
+class RuntimeVersion(StrEnum):
+    V2 = "v2"
+    V3 = "v3"
+
+
+class RuntimeSelection(V3Model):
+    version: RuntimeVersion
+    allow_v2_new_run: bool = False
+    allow_v3_new_run: bool = True
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> RuntimeSelection:
+        if self.version == RuntimeVersion.V2 and not self.allow_v2_new_run:
+            raise ValueError("V2 is frozen for new execution")
+        if self.version == RuntimeVersion.V3 and not self.allow_v3_new_run:
+            raise ValueError("V3 execution is disabled")
         return self
 

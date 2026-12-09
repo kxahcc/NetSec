@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    CheckpointConflict,
+    IdempotencyConflict,
+    LeaseConflict,
+    RunIdentityConflict,
+    RuntimeV3SQLiteStore,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    RunCheckpoint,
+    RunEventType,
+    RunStatus,
+    TaskSpec,
+)
+
+
+def _store(tmp_path: Path) -> RuntimeV3SQLiteStore:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(
+            task_id="task-1",
+            objective="Recover the flag.",
+            task_type="ctf",
+        ),
+    )
+    return store
+
+
+def test_events_are_ordered_hashed_and_idempotent(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first = store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"target": "http://target.test"},
+        idempotency_key="start",
+    )
+    duplicate = store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"target": "http://target.test"},
+        idempotency_key="start",
+    )
+    second = store.append_event(
+        "run-1",
+        RunEventType.MODEL_DECISION,
+        {"kind": "tool"},
+        idempotency_key="model-1",
+    )
+
+    assert first == duplicate
+    assert first.sequence == 2
+    assert second.sequence == 3
+    assert second.prev_event_sha256
+    assert len(second.payload_sha256) == 64
+    assert [row.sequence for row in store.events("run-1")] == [1, 2, 3]
+    assert [row.sequence for row in store.events("run-1", after=2)] == [3]
+
+
+def test_idempotency_key_cannot_change_payload(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"value": 1},
+        idempotency_key="same",
+    )
+
+    with pytest.raises(IdempotencyConflict):
+        store.append_event(
+            "run-1",
+            RunEventType.RUN_STARTED,
+            {"value": 2},
+            idempotency_key="same",
+        )
+
+
+def test_checkpoint_is_written_with_event_transaction(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    checkpoint = RunCheckpoint(run_id="run-1", event_sequence=0, state={"step": 0})
+    event = store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"ok": True},
+        checkpoint=checkpoint,
+        idempotency_key="start-with-checkpoint",
+    )
+    loaded = store.load_checkpoint("run-1")
+
+    assert loaded is not None
+    assert loaded.event_sequence == event.sequence
+
+
+def test_checkpoint_cas_and_backwards_move_fail(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first = store.append_event("run-1", RunEventType.RUN_STARTED, {})
+    store.save_checkpoint(
+        RunCheckpoint(run_id="run-1", event_sequence=first.sequence),
+        expected_sequence=0,
+    )
+    with pytest.raises(CheckpointConflict):
+        store.save_checkpoint(
+            RunCheckpoint(run_id="run-1", event_sequence=first.sequence),
+            expected_sequence=0,
+        )
+
+    second = store.append_event("run-1", RunEventType.MODEL_DECISION, {})
+    store.save_checkpoint(
+        RunCheckpoint(run_id="run-1", event_sequence=second.sequence),
+        expected_sequence=first.sequence,
+    )
+    with pytest.raises(CheckpointConflict):
+        store.save_checkpoint(
+            RunCheckpoint(run_id="run-1", event_sequence=first.sequence)
+        )
+
+
+def test_store_persists_across_reopen_and_updates_status(tmp_path: Path) -> None:
+    db = tmp_path / "runtime-v3.sqlite3"
+    store = _store(tmp_path)
+    store.append_event("run-1", RunEventType.RUN_STARTED, {})
+    store.set_run_status(
+        "run-1",
+        RunStatus.PARTIAL,
+        "budget_exhausted",
+    )
+    store.close()
+
+    reopened = RuntimeV3SQLiteStore(db)
+    row = reopened.run_row("run-1")
+    assert row["status"] == "partial"
+    assert row["terminal_reason"] == "budget_exhausted"
+    assert len(reopened.events("run-1")) == 2
+
+
+def test_concurrent_duplicate_append_creates_one_event(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+
+    def append() -> str:
+        return store.append_event(
+            "run-1",
+            RunEventType.RUN_STARTED,
+            {"same": True},
+            idempotency_key="parallel-start",
+        ).event_id
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        ids = list(pool.map(lambda _index: append(), range(16)))
+
+    assert len(set(ids)) == 1
+    assert len(store.events("run-1")) == 2
+
+
+def test_run_created_is_an_atomic_task_identity_event(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    event = store.events("run-1")[0]
+
+    assert event.event_type == RunEventType.RUN_CREATED
+    assert event.payload["task"]["task_id"] == "task-1"
+    with pytest.raises(RunIdentityConflict):
+        store.create_run(
+            "run-1",
+            TaskSpec(
+                task_id="task-2",
+                objective="A different task.",
+                task_type="general",
+            ),
+        )
+
+
+def test_cancel_is_terminal_and_updates_run_status(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_CANCELLED,
+        {"summary": "operator cancelled"},
+        idempotency_key="cancel",
+    )
+
+    row = store.run_row("run-1")
+    assert row["status"] == RunStatus.CANCELLED
+
+
+def test_lease_enforces_one_active_writer(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    lease = store.acquire_lease("run-1", "worker-a")
+
+    with pytest.raises(LeaseConflict):
+        store.acquire_lease("run-1", "worker-b")
+    with pytest.raises(LeaseConflict):
+        store.append_event(
+            "run-1",
+            RunEventType.RUN_STARTED,
+            {"owner": "worker-b"},
+            idempotency_key="wrong-owner",
+            lease=lease.model_copy(update={"owner_id": "worker-b"}),
+        )
+
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"owner": "worker-a"},
+        idempotency_key="right-owner",
+        lease=lease,
+    )
+    store.release_lease(lease)
+    replacement = store.acquire_lease("run-1", "worker-b")
+    assert replacement.owner_id == "worker-b"
