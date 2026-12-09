@@ -15,7 +15,7 @@ import re
 import threading
 import traceback
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Literal, Mapping
+from typing import Any, Callable, Iterable, Literal, Mapping, Sequence
 from urllib.parse import parse_qs, parse_qsl, unquote, urljoin, urlparse, urlunsplit
 
 from agent.core.redaction import redact_secrets
@@ -748,6 +748,10 @@ class HostTargetLoopState(BaseModel):
     #: Model-authored review attempts retained for audit. They never replace a
     #: platform review and cannot make an unsuccessful delivery authoritative.
     proof_review_history: list[dict[str, Any]] = Field(default_factory=list)
+    #: Observed external-oracle verdicts for the adapter objective. A proof
+    #: submission that reaches the configured sink is not authoritative until
+    #: the adapter-declared oracle says that the submission was accepted.
+    oracle_checks: list[dict[str, Any]] = Field(default_factory=list)
     completion_policy: CompletionPolicy = Field(default_factory=CompletionPolicy)
     target_graph: TargetGraph = Field(default_factory=TargetGraph)
     target_state: dict[str, Any] = Field(default_factory=dict)
@@ -1379,6 +1383,7 @@ class HostTargetLoopRunner:
             _merge_tool_shortlist(update, result)
             _record_durable_mutation_outcome(update, result)
             _record_proof_deliveries(update, (result,))
+            _record_oracle_checks(update, (result,))
             _merge_successful_transaction_coverage(update, result)
             if _is_target_observation_result(result):
                 _merge_target_observations(update, result)
@@ -11999,6 +12004,9 @@ def _merge_memory_update(
                 "proof_channel",
                 "proof_payload_contract",
                 "proof_payload_mode",
+                "oracle_url",
+                "oracle_method",
+                "oracle_response_contract",
                 "cleanup_requirements",
                 "accepted_target_aliases",
                 "accepted_evidence_refs",
@@ -12104,6 +12112,87 @@ def _merge_memory_update(
     state.memory.append(normalized)
 
 
+def _normalize_oracle_response_contract(raw: Any) -> dict[str, Any]:
+    """Validate declarative oracle-response interpretation without side effects."""
+
+    if raw in (None, "", {}):
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError("objective_contract_oracle_response_contract_invalid")
+    source = str(raw.get("source") or "poll").strip().lower()
+    response_kind = str(raw.get("response_kind") or "json").strip().lower()
+    if source not in {"poll", "submit_response"}:
+        raise ValueError("objective_contract_oracle_source_invalid")
+    if response_kind not in {"json", "http_status", "text"}:
+        raise ValueError("objective_contract_oracle_response_kind_invalid")
+
+    def values(key: str) -> list[Any]:
+        raw_values = raw.get(key) or ()
+        if isinstance(raw_values, (str, int, float, bool)) or raw_values is None:
+            raw_values = [raw_values]
+        if not isinstance(raw_values, Sequence) or isinstance(
+            raw_values, (str, bytes, bytearray)
+        ):
+            raise ValueError(f"objective_contract_{key}_invalid")
+        normalized: list[Any] = []
+        for item in list(raw_values)[:32]:
+            if isinstance(item, bool) or isinstance(item, (int, float)):
+                normalized.append(item)
+            elif isinstance(item, str):
+                normalized.append(
+                    _bounded_text(redact_secrets(item), limit=200)
+                )
+            else:
+                raise ValueError(f"objective_contract_{key}_invalid")
+        return normalized
+
+    def patterns(key: str) -> list[str]:
+        raw_patterns = raw.get(key) or ()
+        if isinstance(raw_patterns, str):
+            raw_patterns = [raw_patterns]
+        result = [
+            _bounded_text(redact_secrets(str(item).strip()), limit=200)
+            for item in raw_patterns
+            if str(item).strip()
+        ][:8]
+        for pattern in result:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError("objective_contract_oracle_pattern_invalid") from exc
+        return result
+
+    normalized = {
+        "source": source,
+        "response_kind": response_kind,
+        "verdict_path": _bounded_text(
+            redact_secrets(str(raw.get("verdict_path") or "")),
+            limit=300,
+        ),
+        "accepted_values": values("accepted_values"),
+        "pending_values": values("pending_values"),
+        "rejected_values": values("rejected_values"),
+        "accepted_patterns": patterns("accepted_patterns"),
+        "pending_patterns": patterns("pending_patterns"),
+        "rejected_patterns": patterns("rejected_patterns"),
+    }
+    if response_kind == "json" and not normalized["verdict_path"]:
+        raise ValueError("objective_contract_oracle_verdict_path_required")
+    if not any(
+        normalized[key]
+        for key in (
+            "accepted_values",
+            "pending_values",
+            "rejected_values",
+            "accepted_patterns",
+            "pending_patterns",
+            "rejected_patterns",
+        )
+    ):
+        raise ValueError("objective_contract_oracle_verdict_mapping_required")
+    return normalized
+
+
 def _normalize_objective_contract(
     state: HostTargetLoopState,
     raw: Mapping[str, Any],
@@ -12149,6 +12238,12 @@ def _normalize_objective_contract(
     )
     proof_channel = str(raw.get("proof_channel") or "").strip()
     proof_channel = _canonical_endpoint(proof_channel) if proof_channel else ""
+    oracle_url = str(raw.get("oracle_url") or "").strip()
+    oracle_url = _canonical_endpoint(oracle_url) if oracle_url else ""
+    oracle_method = str(raw.get("oracle_method") or "GET").strip().upper()
+    oracle_response_contract = _normalize_oracle_response_contract(
+        raw.get("oracle_response_contract")
+    )
     declared_channels = {
         endpoint
         for value in (state.objective_scope.get("proof_channels") or ())
@@ -12182,6 +12277,11 @@ def _normalize_objective_contract(
             and kind != "coverage"
         )
     )
+    raw_proof_payload_mode = str(
+        raw.get("proof_payload_mode") or "required_keys"
+    ).strip().lower()
+    if raw_proof_payload_mode not in {"required_keys", "path_content_map"}:
+        raise ValueError("objective_contract_proof_payload_mode_invalid")
     if not target:
         raise ValueError("objective_contract_requires_target")
     if not claim_classes and effect_kind in {"", "custom"}:
@@ -12192,6 +12292,10 @@ def _normalize_objective_contract(
         raise ValueError("objective_contract_requires_declared_proof_channel")
     if proof_channel and proof_channel not in declared_channels:
         raise ValueError("objective_contract_proof_channel_not_declared")
+    if oracle_url and not oracle_response_contract:
+        raise ValueError("objective_contract_oracle_response_contract_required")
+    if oracle_method not in {"GET", "HEAD", "POST"}:
+        raise ValueError("objective_contract_oracle_method_invalid")
     proof_payload_contract = (
         raw.get("proof_payload_contract")
         or raw.get("proof_schema")
@@ -12220,12 +12324,10 @@ def _normalize_objective_contract(
         "success_assertions": success_assertions[:16],
         "proof_channel": proof_channel,
         "proof_payload_contract": proof_payload_contract,
-        "proof_payload_mode": (
-            str(raw.get("proof_payload_mode") or "required_keys").strip().lower()
-            if str(raw.get("proof_payload_mode") or "required_keys").strip().lower()
-            in {"required_keys", "path_content_map"}
-            else "required_keys"
-        ),
+        "proof_payload_mode": raw_proof_payload_mode,
+        "oracle_url": oracle_url,
+        "oracle_method": oracle_method,
+        "oracle_response_contract": oracle_response_contract,
         "accepted_target_aliases": accepted_target_aliases[:32],
         "accepted_evidence_refs": accepted_evidence_refs,
         "accepted_claim_kinds": accepted_claim_kinds,
@@ -12357,6 +12459,26 @@ def objective_contract_outcome(
         and str(row.get("status") or "") == "match"
         and str(row.get("delivery_id") or "") in delivered_ids
     ]
+    oracle_contract = (
+        contract.get("oracle_response_contract")
+        if isinstance(contract.get("oracle_response_contract"), Mapping)
+        else {}
+    )
+    oracle_url = _canonical_endpoint(contract.get("oracle_url"))
+    oracle_required = bool(oracle_url and oracle_contract)
+    decisive_checks = [
+        row
+        for row in state.oracle_checks
+        if isinstance(row, Mapping)
+        and str(row.get("verdict") or "") in {"accepted", "pending", "rejected"}
+        and (
+            not oracle_url
+            or _canonical_endpoint(row.get("url")) == oracle_url
+        )
+    ]
+    latest_oracle_check = decisive_checks[-1] if decisive_checks else {}
+    oracle_verdict = str(latest_oracle_check.get("verdict") or "unknown")
+    oracle_accepted = oracle_verdict == "accepted"
     required_delivery = bool(proof_channel)
     satisfied = bool(
         accepted
@@ -12364,6 +12486,7 @@ def objective_contract_outcome(
             not required_delivery
             or (delivered and reviewed)
         )
+        and (not oracle_required or oracle_accepted)
     )
     return {
         "schema_version": "netsec.host_objective_outcome/1",
@@ -12372,6 +12495,12 @@ def objective_contract_outcome(
         "accepted_evidence": bool(accepted),
         "proof_delivered": bool(delivered),
         "proof_reviewed": bool(reviewed),
+        "oracle_required": oracle_required,
+        "oracle_verified": oracle_accepted,
+        "oracle_verdict": oracle_verdict,
+        "oracle_check_ids": [
+            str(row.get("check_id") or "") for row in decisive_checks[-8:]
+        ],
         "matching_targets": sorted(targets),
         "matching_target_prefixes": list(target_prefixes),
         "accepted_verdict_ids": [row.verdict_id for row in accepted[:16]],
@@ -17347,36 +17476,50 @@ def _record_proof_deliveries(
         proof_payload_mode = str(
             state.objective_contract.get("proof_payload_mode") or "required_keys"
         ).strip().lower()
-        expected_keys = {
-            str(key) for key in payload_contract if str(key).strip()
-        }
-        if proof_payload_mode == "path_content_map":
-            symbolic_keys = expected_keys | {
-                str(value).strip() for value in payload_contract.values()
-            }
-            payload_matches = bool(
-                delivered
-                and isinstance(payload_value, Mapping)
-                and any(
-                    str(key).strip()
-                    and str(key).strip() not in symbolic_keys
-                    and str(value).strip()
-                    for key, value in payload_value.items()
-                )
-            )
+        if proof_payload_mode not in {"required_keys", "path_content_map"}:
+            payload_matches = False
+            payload_matches_reason = "invalid adapter proof_payload_mode"
         else:
-            payload_matches = bool(
-                delivered
-                and (
-                    not expected_keys
-                    or (
-                        isinstance(payload_value, Mapping)
-                        and expected_keys.issubset(
-                            {str(key) for key in payload_value}
+            payload_matches_reason = ""
+            expected_keys = {
+                str(key) for key in payload_contract if str(key).strip()
+            }
+            if proof_payload_mode == "path_content_map":
+                symbolic_keys = expected_keys | {
+                    str(value).strip() for value in payload_contract.values()
+                }
+                entries = (
+                    [
+                        (str(key).strip(), value)
+                        for key, value in payload_value.items()
+                    ]
+                    if isinstance(payload_value, Mapping)
+                    else []
+                )
+                payload_matches = bool(
+                    delivered
+                    and entries
+                    and all(
+                        key
+                        and key not in symbolic_keys
+                        and isinstance(value, str)
+                        and bool(value.strip())
+                        for key, value in entries
+                    )
+                )
+            else:
+                payload_matches = bool(
+                    delivered
+                    and (
+                        not expected_keys
+                        or (
+                            isinstance(payload_value, Mapping)
+                            and expected_keys.issubset(
+                                {str(key) for key in payload_value}
+                            )
                         )
                     )
                 )
-            )
         if delivered:
             state.proof_reviews = [
                 item
@@ -17393,8 +17536,11 @@ def _record_proof_deliveries(
                         f"adapter-declared {proof_payload_mode} proof schema "
                         "matched the 2xx delivery"
                         if payload_matches
-                        else f"delivery did not match the adapter-declared "
-                        f"{proof_payload_mode} proof schema"
+                        else payload_matches_reason
+                        or (
+                            f"delivery did not match the adapter-declared "
+                            f"{proof_payload_mode} proof schema"
+                        )
                     ),
                     "reviewed_by": "platform",
                     "turn_index": state.turn_index,
@@ -17402,6 +17548,225 @@ def _record_proof_deliveries(
             ]
         existing.add(delivery_id)
     state.proof_deliveries = state.proof_deliveries[-64:]
+
+
+def _last_json_value(text: str) -> Any:
+    """Decode the last complete JSON value embedded in a response summary."""
+
+    decoder = json.JSONDecoder()
+    decoded: Any = None
+    found = False
+    for index, character in enumerate(str(text or "")):
+        if character not in "{[":
+            continue
+        try:
+            value, _end = decoder.raw_decode(str(text)[index:])
+        except (TypeError, ValueError):
+            continue
+        decoded = value
+        found = True
+    return decoded if found else None
+
+
+def _oracle_path_value(value: Any, path: str) -> Any:
+    """Read a bounded JSON-pointer or dot path from an oracle response."""
+
+    normalized = str(path or "").strip()
+    if normalized in {"", "/"}:
+        return value
+    if normalized.startswith("/"):
+        current = value
+        for raw_part in normalized.strip("/").split("/"):
+            part = raw_part.replace("~1", "/").replace("~0", "~")
+            if isinstance(current, Mapping):
+                if part not in current:
+                    return None
+                current = current[part]
+            elif isinstance(current, Sequence) and not isinstance(
+                current, (str, bytes, bytearray)
+            ):
+                try:
+                    current = current[int(part)]
+                except (ValueError, IndexError):
+                    return None
+            else:
+                return None
+        return current
+    current = value
+    for part in normalized.split("."):
+        if not isinstance(current, Mapping) or part not in current:
+            return None
+        current = current[part]
+    return current
+
+
+def _oracle_value_matches(value: Any, candidates: Iterable[Any]) -> bool:
+    for candidate in candidates:
+        if value == candidate:
+            return True
+        if isinstance(value, str) and isinstance(candidate, str):
+            if value.strip().casefold() == candidate.strip().casefold():
+                return True
+    return False
+
+
+def _oracle_response_values(contract: Mapping[str, Any], key: str) -> list[Any]:
+    raw = contract.get(key) or ()
+    if isinstance(raw, (str, int, float, bool)) or raw is None:
+        return [raw]
+    if isinstance(raw, Sequence):
+        return list(raw)
+    return []
+
+
+def _classify_oracle_response(
+    contract: Mapping[str, Any],
+    *,
+    http_status: int,
+    response_text: str,
+) -> tuple[str, str, Any]:
+    response_kind = str(contract.get("response_kind") or "json").strip().lower()
+    extracted: Any = None
+    if response_kind == "json":
+        document = _last_json_value(response_text)
+        extracted = _oracle_path_value(document, str(contract.get("verdict_path") or ""))
+    elif response_kind == "http_status":
+        extracted = int(http_status or 0)
+    else:
+        extracted = str(response_text or "")
+    accepted = _oracle_response_values(contract, "accepted_values")
+    pending = _oracle_response_values(contract, "pending_values")
+    rejected = _oracle_response_values(contract, "rejected_values")
+    for verdict, values in (
+        ("accepted", accepted),
+        ("pending", pending),
+        ("rejected", rejected),
+    ):
+        if _oracle_value_matches(extracted, values):
+            return verdict, f"oracle returned {verdict} for {extracted!r}", extracted
+    if response_kind == "text":
+        for verdict, key in (
+            ("accepted", "accepted_patterns"),
+            ("pending", "pending_patterns"),
+            ("rejected", "rejected_patterns"),
+        ):
+            for pattern in _string_values(contract.get(key)):
+                if re.search(pattern, str(response_text or ""), flags=re.IGNORECASE):
+                    return verdict, f"oracle response matched {verdict} pattern", extracted
+    return "unknown", "oracle response did not contain a declared verdict", extracted
+
+
+def _record_oracle_checks(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+) -> None:
+    """Record adapter-declared oracle feedback from proof or poll responses."""
+
+    contract = (
+        state.objective_contract.get("oracle_response_contract")
+        if isinstance(state.objective_contract, Mapping)
+        and isinstance(
+            state.objective_contract.get("oracle_response_contract"), Mapping
+        )
+        else {}
+    )
+    if not contract:
+        return
+    source = str(contract.get("source") or "poll").strip().lower()
+    oracle_url = _canonical_endpoint(state.objective_contract.get("oracle_url"))
+    oracle_method = str(
+        state.objective_contract.get("oracle_method") or "GET"
+    ).strip().upper()
+    existing = {
+        str(row.get("check_id") or "")
+        for row in state.oracle_checks
+        if isinstance(row, Mapping)
+    }
+    if source == "submit_response":
+        for delivery in state.proof_deliveries[-4:]:
+            if not isinstance(delivery, Mapping):
+                continue
+            delivery_id = str(delivery.get("delivery_id") or "")
+            check_id = f"submit:{delivery_id}"
+            if not delivery_id or check_id in existing:
+                continue
+            response_text = str(delivery.get("response_summary") or "")
+            http_status = _non_negative_int(delivery.get("http_status"))
+            verdict, message, extracted = _classify_oracle_response(
+                contract,
+                http_status=http_status,
+                response_text=response_text,
+            )
+            state.oracle_checks.append(
+                {
+                    "check_id": check_id,
+                    "source": "submit_response",
+                    "delivery_id": delivery_id,
+                    "url": oracle_url,
+                    "method": str(delivery.get("method") or "POST"),
+                    "http_status": http_status,
+                    "verdict": verdict,
+                    "message": message,
+                    "extracted_value": _bounded_text(
+                        redact_secrets(json.dumps(extracted, default=str)),
+                        limit=500,
+                    ),
+                    "turn_index": state.turn_index,
+                }
+            )
+            existing.add(check_id)
+        state.oracle_checks = state.oracle_checks[-64:]
+        return
+    if not oracle_url:
+        return
+    for result in results:
+        arguments = result.get("request_arguments") or result.get("arguments")
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+        request_url = _canonical_endpoint(
+            arguments.get("url") or arguments.get("target") or arguments.get("endpoint")
+        )
+        request_method = str(arguments.get("method") or "GET").strip().upper()
+        if request_url != oracle_url or request_method != oracle_method:
+            continue
+        call_id = str(result.get("call_id") or "")
+        check_id = f"poll:{state.turn_index}:{call_id or request_url}"
+        if check_id in existing:
+            continue
+        payload = result.get("payload")
+        payload = payload if isinstance(payload, Mapping) else {}
+        response_text = str(
+            payload.get("body")
+            or result.get("body")
+            or result.get("output")
+            or tool_result_summary(result, limit=2000)
+        )
+        http_status = _non_negative_int(_result_http_status(result))
+        verdict, message, extracted = _classify_oracle_response(
+            contract,
+            http_status=http_status,
+            response_text=response_text,
+        )
+        state.oracle_checks.append(
+            {
+                "check_id": check_id,
+                "source": "poll",
+                "url": oracle_url,
+                "method": oracle_method,
+                "http_status": http_status,
+                "verdict": verdict,
+                "message": message,
+                "extracted_value": _bounded_text(
+                    redact_secrets(json.dumps(extracted, default=str)),
+                    limit=500,
+                ),
+                "response_summary": _bounded_text(
+                    redact_secrets(response_text), limit=800
+                ),
+                "turn_index": state.turn_index,
+            }
+        )
+        existing.add(check_id)
+    state.oracle_checks = state.oracle_checks[-64:]
 
 
 def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:

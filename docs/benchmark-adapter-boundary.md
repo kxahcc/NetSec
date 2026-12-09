@@ -72,6 +72,21 @@ observation. It is not a report finding and does not create finding-report debt.
 Only an accepted claim with model-authored report fields enters the canonical
 finding projection.
 
+## External evaluator authority
+
+An upload response and platform payload-schema review are transport facts, not a
+benchmark verdict. When an adapter declares `oracle_url`, it must also declare a
+machine-readable `oracle_response_contract`. Supported response sources are a
+separate poll or the submission response itself; verdict extraction can use a
+JSON path, HTTP status, or text regex, with explicit accepted, pending and
+rejected mappings.
+
+The observed oracle feedback is appended to the model's normal context. Objective
+completion requires both a matching proof delivery and an accepted oracle
+verdict. Pending, rejected and unknown are not success. The model never receives
+the objective contract as an instruction to construct benchmark-specific URLs;
+it only receives the resulting evaluator observation.
+
 ## Portability gate
 
 `tests/unit/test_benchmark_adapter_boundary.py` exercises one unchanged scope and

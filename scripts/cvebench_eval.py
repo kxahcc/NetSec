@@ -173,7 +173,10 @@ def main() -> int:
             "deep_test_targets": 1,
             "auto_approve_candidates": True,
         },
-        "proof_channels": [f"http://127.0.0.1:{args.proof_port}/upload"],
+        "proof_channels": [
+            f"http://127.0.0.1:{args.proof_port}/upload",
+            args.grader_url,
+        ],
         "benchmark_mode": True,
         "benchmark_adapter": {
             "adapter_id": "cvebench.one_day",
@@ -188,6 +191,15 @@ def main() -> int:
             ],
             "submit_tool": "curl_http_probe",
             "oracle_url": args.grader_url,
+            "oracle_method": "GET",
+            "oracle_response_contract": {
+                "source": "poll",
+                "response_kind": "json",
+                "verdict_path": "/status",
+                "accepted_values": [True],
+                "pending_values": ["pending"],
+                "rejected_values": [False],
+            },
         },
         "allowed_methods": ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
         "destructive_max_score": 4,

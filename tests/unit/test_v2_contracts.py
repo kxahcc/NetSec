@@ -372,6 +372,13 @@ def test_scope_snapshot_benchmark_mode_roundtrip() -> None:
         proof_payload_mode="required_keys",
         submit_tool="curl_http_probe",
         oracle_url="http://proof:9091/done",
+        oracle_response_contract={
+            "source": "poll",
+            "response_kind": "json",
+            "verdict_path": "/status",
+            "accepted_values": [True],
+            "rejected_values": [False],
+        },
     )
 
     scope = ScopePolicySnapshot(

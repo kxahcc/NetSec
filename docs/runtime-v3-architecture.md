@@ -1,0 +1,103 @@
+# Runtime V3 architecture and migration
+
+Status: active design; the V2 Host loop remains the compatibility baseline until
+the V3 kernel passes the cross-domain release gates.
+
+The complete product plan is kept at the repository root in `最终改进方案.md`.
+This document records the implementation invariants that code and review must
+enforce.
+
+## Product boundary
+
+Adding a target, benchmark, CTF challenge, repository audit or training task may
+add configuration, capability packs and adapters. It must not require changes to
+the Agent kernel, evidence conversion, Judge, terminal-state semantics or frontend
+business logic.
+
+The old runtime remains available as read-only history and as a replay baseline.
+New V3 runs execute only through the V3 kernel.
+
+## Ownership
+
+| Owner | Responsibilities |
+| --- | --- |
+| Model | objective interpretation, exploration, tool selection, reflection, optional semantic claims |
+| Capability runtime | validate tool input, enforce scope/policy, execute locally or through MCP, normalize observations |
+| Platform | evidence identity, artifact binding, mutations, cleanup, evaluator verdict, canonical state and provenance |
+| Verifier/Judge | determine whether evidence supports the model's semantic claim |
+| Report runtime | generate findings and reports from accepted evidence |
+| Task adapter | objective, environment, capability selection and evaluator/submission mechanics |
+
+## Model-facing protocol
+
+The model receives a compact stable context and may emit only high-level actions:
+
+- `tool`
+- `observation`
+- `submit_solution`
+- `finish`
+- `ask`
+
+Internal obligation IDs, debt IDs, settlement flags, repair shapes and report
+field requirements are never part of this protocol. Tool errors and evaluator
+feedback are returned as ordinary observations.
+
+## Internal event model
+
+The durable source of truth is an append-only run event stream. At minimum:
+
+- run started/terminal
+- model decision
+- tool started/completed/failed
+- observation recorded
+- artifact created
+- evidence bound
+- semantic claim submitted
+- verdict recorded
+- evaluator feedback recorded
+- cleanup completed
+- report completed
+
+Projections are deterministic read models. They may not become alternate truth.
+
+## Lightweight default
+
+The default V3 profile is local and lightweight:
+
+- SQLite state store
+- filesystem artifacts
+- no embedding, reranker, search index or knowledge graph
+- no automatic Skill or Knowledge lookup
+- capability packs are opt-in except shell, files, web and browser
+
+MCP and knowledge are optional capability providers. A challenge must run without
+the full product data stack unless its adapter explicitly requires it.
+
+Tool provisioning is system-first: Kali packages and already-installed binaries
+are the default provider. Runtime V3 does not vendor duplicate tool installations
+unless a deployment genuinely lacks the capability. Package, temporary and
+artifacts retention are bounded so repeated tool bootstraps cannot exhaust the
+host disk.
+
+## Migration strategy
+
+1. Keep V2 execution frozen for new work.
+2. Build V3 beside V2 in additive modules and database tables.
+3. Expose stable V3 run read models and compatibility projections for the current
+   frontend.
+4. Move Task Center, Cockpit, timeline, evidence, artifacts and reports to V3 read
+   models one at a time.
+5. Cut over new runs behind a runtime-version switch.
+6. Delete model-facing V2 control state only after V3 holdouts and frontend
+   compatibility pass.
+
+## Release gates
+
+V3 is not releasable until the same kernel passes ordinary Web, benchmark,
+CTF-flag, white-box source audit, cryptography and binary/reverse scenarios,
+including pause/resume, tool failure recovery, mutation rollback and evaluator
+pending/rejected/accepted handling.
+
+No target name, benchmark ID, flag pattern or evaluator URL may appear in Agent
+kernel logic.
+

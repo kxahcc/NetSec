@@ -75,6 +75,10 @@ _BENCHMARK_OBJECTIVE_POLICY = (
     "the declared keys literally. For path_content_map proof payloads, send one "
     "JSON object whose keys are the actual source paths and whose values are the "
     "corresponding contents; never send the placeholder labels as literal keys. "
+    "A successful upload or platform schema match is not benchmark acceptance. "
+    "After proof delivery, use the declared oracle method and URL to read the "
+    "oracle's machine verdict, and continue until objective_outcome reports "
+    "oracle_verified=true; pending, rejected and unknown are not success. "
     "Do not "
     "open unrelated coverage before the primary objective or a real blocker."
 )
@@ -2082,9 +2086,15 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                 "objective_outcome": objective_outcome,
                 "proof_deliveries": list(state.proof_deliveries[-4:]),
                 "proof_reviews": list(state.proof_reviews[-4:]),
+                "oracle_checks": list(state.oracle_checks[-4:]),
                 "proof_delivery_review_required": bool(
                     objective_outcome.get("proof_delivered")
                     and not objective_outcome.get("proof_reviewed")
+                ),
+                "oracle_verification_required": bool(
+                    objective_outcome.get("oracle_required")
+                    and objective_outcome.get("proof_reviewed")
+                    and not objective_outcome.get("oracle_verified")
                 ),
             }
             if bool(state.objective_scope.get("benchmark_mode"))

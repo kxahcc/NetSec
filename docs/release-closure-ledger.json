@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-09T21:00:00+08:00",
+  "updated_at": "2026-12-09T23:30:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -2529,6 +2529,26 @@
       "status": "closed_by_replay",
       "owner": "settlement-runtime",
       "notes": "The R201 frozen state counterfactual changes accepted_verdict_without_finding_count from 3 to 0 and strict finish preflight from failed to passed without deleting the accepted evidence or the real report finding. Guard integrity remains for report-bearing findings with missing evidence or invalid report bindings."
+    },
+    {
+      "id": "benchmark-oracle-feedback-is-objective-authority",
+      "title": "External evaluator feedback participates in the model loop and final objective verdict",
+      "category": "benchmark-runtime",
+      "invariant": "A proof upload and local payload-shape review are never benchmark acceptance. When an adapter declares an oracle, the platform records its observed accepted, pending or rejected verdict, exposes that feedback to the model, and permits objective completion only after oracle acceptance.",
+      "root_mechanism": "R201 reached target evidence and received a transient official grader success, while the Host objective completed from platform shape matching alone. The adapter's oracle_url existed but never entered the Host objective contract or model observation loop.",
+      "evidence_runs": ["r201"],
+      "fix_commit": "pending-runtime-v3-oracle-commit",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_oracle_feedback_is_required_before_objective_completion",
+        "tests/unit/test_host_target_agent_loop.py::test_submission_response_can_be_the_oracle_feedback_source",
+        "tests/unit/test_host_target_context.py::test_benchmark_context_surfaces_external_oracle_feedback",
+        "tests/unit/test_benchmark_adapter_boundary.py::test_oracle_url_requires_a_declarative_verdict_contract"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py", "docs/r201-failure-closure.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "benchmark-runtime",
+      "notes": "JSON-path, HTTP-status and text-regex mappings are declarative adapter data. The Host core contains no benchmark identifier. The evaluator feedback is projected as the same observation class used by ordinary tool results."
     }
   ]
 }

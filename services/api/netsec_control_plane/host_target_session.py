@@ -489,6 +489,13 @@ def build_initial_host_target_state(
             "proof_payload_mode": str(
                 adapter_payload.get("proof_payload_mode") or "required_keys"
             ),
+            "oracle_url": str(adapter_payload.get("oracle_url") or "").strip(),
+            "oracle_method": str(
+                adapter_payload.get("oracle_method") or "GET"
+            ).strip().upper(),
+            "oracle_response_contract": dict(
+                adapter_payload.get("oracle_response_contract") or {}
+            ),
             "accepted_claim_kinds": ["finding", "observation", "objective"],
             "cleanup_requirements": list(
                 adapter_payload.get("cleanup_requirements") or ()

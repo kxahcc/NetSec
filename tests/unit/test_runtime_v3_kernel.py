@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.runtime_v3 import AgentKernel  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
+    AgentAction,
+    CapabilityDescriptor,
+    ModelVisibleContext,
+    Observation,
+    RunStatus,
+    TaskSpec,
+    TerminationReason,
+)
+
+
+class QueueModel:
+    def __init__(self, actions: list[AgentAction]) -> None:
+        self.actions = list(actions)
+
+    def decide(
+        self,
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+    ) -> AgentAction:
+        return self.actions.pop(0)
+
+
+class RecordingTools:
+    def __init__(self, observations: list[Observation]) -> None:
+        self.observations = list(observations)
+        self.actions: list[AgentAction] = []
+
+    def execute(
+        self,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        task: TaskSpec,
+    ) -> Observation:
+        self.actions.append(action)
+        return self.observations.pop(0)
+
+
+class MemoryCheckpoint:
+    def __init__(self) -> None:
+        self.values: dict[str, dict[str, Any]] = {}
+
+    def load(self, run_id: str):
+        return self.values.get(run_id)
+
+    def save(self, run_id: str, payload) -> None:
+        self.values[run_id] = dict(payload)
+
+
+def _task() -> TaskSpec:
+    return TaskSpec(
+        task_id="task-1",
+        objective="Recover the flag.",
+        task_type="ctf",
+    )
+
+
+def _capabilities() -> tuple[CapabilityDescriptor, ...]:
+    return (
+        CapabilityDescriptor(
+            capability_id="shell.execute",
+            domains=("shell",),
+            description="Run a bounded command.",
+        ),
+    )
+
+
+def test_kernel_runs_tool_observation_then_model_finish() -> None:
+    tools = RecordingTools(
+        [
+            Observation(
+                observation_id="obs-1",
+                run_id="run-1",
+                step=0,
+                kind="tool",
+                summary="command output",
+            ),
+            Observation(
+                observation_id="obs-2",
+                run_id="run-1",
+                step=1,
+                kind="observation",
+                summary="candidate flag extracted",
+            ),
+        ]
+    )
+    model = QueueModel(
+        [
+            AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="shell.execute",
+                arguments={"command": "cat challenge.txt"},
+            ),
+            AgentAction(kind=ActionKind.OBSERVATION, observation="likely flag"),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="answered"),
+        ]
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=tools,
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        max_steps=4,
+    ).run(_task(), run_id="run-1")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert result.reason == TerminationReason.MODEL_FINISHED
+    assert len(result.observations) == 2
+
+
+def test_kernel_stops_only_on_explicit_evaluator_acceptance() -> None:
+    tools = RecordingTools(
+        [
+            Observation(
+                observation_id="eval-1",
+                run_id="run-1",
+                step=0,
+                kind="evaluator",
+                status="ok",
+                summary="correct",
+                payload={"accepted": True},
+            )
+        ]
+    )
+    model = QueueModel(
+        [
+            AgentAction(
+                kind=ActionKind.SUBMIT_SOLUTION,
+                solution="flag{test}",
+            )
+        ]
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=tools,
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        max_steps=2,
+    ).run(_task(), run_id="run-1")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert result.reason == TerminationReason.EVALUATOR_ACCEPTED
+    assert result.answer == "flag{test}"
+
+
+def test_kernel_pauses_for_user_and_exposes_no_internal_ids() -> None:
+    model = QueueModel(
+        [AgentAction(kind=ActionKind.ASK, question="Which repository should I audit?")]
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        max_steps=2,
+    ).run(_task(), run_id="run-1")
+
+    assert result.status == RunStatus.PAUSED
+    assert result.reason == TerminationReason.AWAITING_USER
+
+
+def test_kernel_returns_truthful_partial_when_step_budget_is_exhausted() -> None:
+    tools = RecordingTools(
+        [
+            Observation(
+                observation_id="obs-1",
+                run_id="run-1",
+                step=0,
+                kind="tool",
+                summary="still working",
+            )
+        ]
+    )
+    model = QueueModel(
+        [AgentAction(kind=ActionKind.TOOL, tool_id="shell.execute")]
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=tools,
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        max_steps=1,
+    ).run(_task(), run_id="run-1")
+
+    assert result.status == RunStatus.PARTIAL
+    assert result.reason == TerminationReason.BUDGET_EXHAUSTED
+

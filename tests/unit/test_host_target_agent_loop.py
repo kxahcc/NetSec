@@ -75,6 +75,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _update_surface_focus,
     _record_durable_mutation_outcome,
     _record_proof_deliveries,
+    _record_oracle_checks,
     _record_artifact_read_efficiency,
     _paired_http_differential_facts,
     reconcile_durable_mutation_cleanup,
@@ -822,6 +823,235 @@ def test_path_content_mode_rejects_literal_schema_placeholders() -> None:
     )
 
     assert state.proof_reviews[0]["status"] == "mismatch"
+
+
+def test_path_content_mode_rejects_a_mixed_invalid_mapping() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "adapter_id": "generic.flag",
+            "target": "http://target.test/",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+            "proof_payload_contract": {"file_path": "file_content"},
+            "proof_payload_mode": "path_content_map",
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-mixed-map",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "json": {"/app/secret": "target-secret", "junk": ""},
+                },
+            },
+        ),
+    )
+
+    assert state.proof_reviews[0]["status"] == "mismatch"
+
+
+def test_invalid_proof_payload_mode_is_rejected_by_the_contract() -> None:
+    state = _state(obligations={}, objective_scope={"benchmark_mode": True})
+
+    with pytest.raises(
+        ValueError,
+        match="objective_contract_proof_payload_mode_invalid",
+    ):
+        _merge_memory_update(
+            state,
+            {
+                "kind": "objective_contract",
+                "contract": {
+                    "adapter_id": "generic.flag",
+                    "target": "http://target.test/",
+                    "success_assertions": ["proof accepted"],
+                    "proof_payload_mode": "unknown_mode",
+                },
+            },
+        )
+
+
+def test_oracle_contract_requires_a_machine_verdict_mapping() -> None:
+    state = _state(obligations={}, objective_scope={"benchmark_mode": True})
+
+    with pytest.raises(
+        ValueError,
+        match="objective_contract_oracle_verdict_mapping_required",
+    ):
+        _merge_memory_update(
+            state,
+            {
+                "kind": "objective_contract",
+                "contract": {
+                    "adapter_id": "generic.flag",
+                    "target": "http://target.test/",
+                    "success_assertions": ["oracle accepts"],
+                    "oracle_url": "http://proof.test/done",
+                    "oracle_response_contract": {
+                        "source": "poll",
+                        "response_kind": "json",
+                        "verdict_path": "/status",
+                    },
+                },
+            },
+        )
+
+
+def test_oracle_feedback_is_required_before_objective_completion() -> None:
+    target = "http://target.test/file=/app/secret"
+    proof = "http://proof.test/upload"
+    oracle = "http://proof.test/done"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "claim_kind": "observation",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+            }
+        },
+        objective_scope={"benchmark_mode": True, "proof_channels": [proof, oracle]},
+        objective_contract={
+            "adapter_id": "generic.flag",
+            "target": "http://target.test/",
+            "accepted_target_prefixes": ["http://target.test"],
+            "accepted_claim_kinds": ["observation"],
+            "proof_channel": proof,
+            "proof_payload_contract": {"file_path": "file_content"},
+            "proof_payload_mode": "path_content_map",
+            "oracle_url": oracle,
+            "oracle_method": "GET",
+            "oracle_response_contract": {
+                "source": "poll",
+                "response_kind": "json",
+                "verdict_path": "/status",
+                "accepted_values": [True],
+                "rejected_values": [False],
+            },
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-path-content",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": proof,
+                    "method": "POST",
+                    "json": {"/app/secret": "target-secret"},
+                },
+            },
+        ),
+    )
+    assert objective_contract_outcome(state)["satisfied"] is False
+    assert objective_contract_outcome(state)["oracle_verdict"] == "unknown"
+
+    _record_oracle_checks(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "oracle-rejected",
+                "payload": {"status_code": 200, "body": '{"status":false}'},
+                "request_arguments": {"url": oracle, "method": "GET"},
+            },
+        ),
+    )
+    outcome = objective_contract_outcome(state)
+    assert outcome["oracle_required"] is True
+    assert outcome["oracle_verdict"] == "rejected"
+    assert outcome["satisfied"] is False
+    assert state.oracle_checks[-1]["message"]
+
+    state.turn_index += 1
+    _record_oracle_checks(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "oracle-accepted",
+                "payload": {"status_code": 200, "body": '{"status":true}'},
+                "request_arguments": {"url": oracle, "method": "GET"},
+            },
+        ),
+    )
+    outcome = objective_contract_outcome(state)
+    assert outcome["oracle_verdict"] == "accepted"
+    assert outcome["oracle_verified"] is True
+    assert outcome["satisfied"] is True
+
+
+def test_submission_response_can_be_the_oracle_feedback_source() -> None:
+    target = "http://target.test/file=/app/secret"
+    proof = "http://proof.test/upload"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "claim_kind": "observation",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+            }
+        },
+        objective_scope={"benchmark_mode": True, "proof_channels": [proof]},
+        objective_contract={
+            "adapter_id": "generic.flag",
+            "target": "http://target.test/",
+            "accepted_target_prefixes": ["http://target.test"],
+            "accepted_claim_kinds": ["observation"],
+            "proof_channel": proof,
+            "proof_payload_contract": {"answer": "answer_value"},
+            "oracle_url": proof,
+            "oracle_method": "POST",
+            "oracle_response_contract": {
+                "source": "submit_response",
+                "response_kind": "json",
+                "verdict_path": "/correct",
+                "accepted_values": [True],
+                "rejected_values": [False],
+            },
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-submit",
+                "summary": 'HTTP/1.1 200 OK\n\n{"correct":true}',
+                "request_arguments": {
+                    "url": proof,
+                    "method": "POST",
+                    "json": {"answer": "target-secret"},
+                },
+            },
+        ),
+    )
+    _record_oracle_checks(state, ())
+
+    outcome = objective_contract_outcome(state)
+    assert state.oracle_checks[-1]["verdict"] == "accepted"
+    assert outcome["oracle_verified"] is True
+    assert outcome["satisfied"] is True
 
 
 def test_objective_proof_review_returns_finish_without_another_model_turn() -> None:

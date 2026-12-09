@@ -579,7 +579,7 @@ def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> No
     report = replay_deterministic_contracts()
 
     assert report["passed"] is True
-    assert report["scenario_count"] == 76
+    assert report["scenario_count"] == 77
     assert {
         "terminal_obligation_dedup_immutability",
         "terminal_claim_revision_immutability",
@@ -603,5 +603,6 @@ def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> No
         "narrow_observation_completes_adapter_objective",
         "r201_path_content_proof_schema_accepts_dynamic_mapping",
         "r201_reportless_controls_do_not_block_the_report_finding",
+        "r202_objective_waits_for_the_external_oracle_verdict",
     }.issubset({row["name"] for row in report["scenarios"]})
     assert {row["status"] for row in report["scenarios"]} == {"passed"}

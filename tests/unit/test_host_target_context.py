@@ -462,6 +462,49 @@ def test_benchmark_context_makes_the_objective_contract_primary() -> None:
     assert context["objective_outcome"]["status"] == "open"
 
 
+def test_benchmark_context_surfaces_external_oracle_feedback() -> None:
+    state = _state(
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload", "http://proof.test/done"],
+        },
+        objective_contract={
+            "adapter_id": "generic.flag",
+            "target": "http://target.test/",
+            "success_assertions": ["oracle accepts the answer"],
+            "proof_channel": "http://proof.test/upload",
+            "oracle_url": "http://proof.test/done",
+            "oracle_method": "GET",
+            "oracle_response_contract": {
+                "source": "poll",
+                "response_kind": "json",
+                "verdict_path": "/status",
+                "accepted_values": [True],
+                "rejected_values": [False],
+            },
+        },
+        oracle_checks=[
+            {
+                "check_id": "oracle-1",
+                "url": "http://proof.test/done",
+                "method": "GET",
+                "http_status": 200,
+                "verdict": "rejected",
+                "message": "oracle returned rejected for False",
+                "extracted_value": "false",
+                "turn_index": 3,
+            }
+        ],
+    )
+
+    prompt = HostTargetPromptAssembler()(state)
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["oracle_checks"][0]["verdict"] == "rejected"
+    assert context["objective_outcome"]["oracle_verdict"] == "rejected"
+    assert context["objective_outcome"]["oracle_verified"] is False
+
+
 def test_ordinary_context_omits_benchmark_objective_fields() -> None:
     prompt = HostTargetPromptAssembler()(_state())
     context = json.loads(prompt.context_message["content"])
@@ -470,6 +513,7 @@ def test_ordinary_context_omits_benchmark_objective_fields() -> None:
     assert "objective_contract" not in context
     assert "objective_outcome" not in context
     assert "proof_deliveries" not in context
+    assert "oracle_checks" not in context
 
 
 def test_final_window_treats_successful_visit_as_completed_discovery() -> None:

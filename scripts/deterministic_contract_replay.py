@@ -73,6 +73,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_typed_evidence_facts,
     _record_durable_mutation_outcome,
     _record_proof_deliveries,
+    _record_oracle_checks,
     _merge_observed_surface,
     _merge_discovered_endpoints,
     _record_browser_no_effect_attempts,
@@ -3295,6 +3296,102 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r201_reportless_controls_do_not_block_the_report_finding",
             r201_reportless_controls_do_not_block_the_report_finding,
+        )
+    )
+
+    def r202_objective_waits_for_the_external_oracle_verdict() -> None:
+        target = "http://target.test/file=/app/secret"
+        proof = "http://proof.test/upload"
+        oracle = "http://proof.test/done"
+        state = HostTargetLoopState(
+            engagement_id="eng-r202-oracle",
+            host_run_id="run-r202-oracle",
+            target=target,
+            obligations={
+                "obligation:secret": {
+                    "claim_kind": "observation",
+                    "claim_class": "info_disclosure",
+                    "target": target,
+                    "status": "accepted",
+                    "evidence_refs": ["ev-secret"],
+                }
+            },
+            objective_scope={
+                "benchmark_mode": True,
+                "proof_channels": [proof, oracle],
+            },
+            objective_contract={
+                "adapter_id": "generic.flag",
+                "target": "http://target.test/",
+                "accepted_target_prefixes": ["http://target.test"],
+                "accepted_claim_kinds": ["observation"],
+                "success_assertions": ["oracle accepts the answer"],
+                "proof_channel": proof,
+                "proof_payload_contract": {"file_path": "file_content"},
+                "proof_payload_mode": "path_content_map",
+                "oracle_url": oracle,
+                "oracle_method": "GET",
+                "oracle_response_contract": {
+                    "source": "poll",
+                    "response_kind": "json",
+                    "verdict_path": "/status",
+                    "accepted_values": [True],
+                    "rejected_values": [False],
+                },
+            },
+        )
+        _record_proof_deliveries(
+            state,
+            (
+                {
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                    "call_id": "proof-to-oracle",
+                    "summary": "HTTP/1.1 200 OK\n\nuploaded",
+                    "request_arguments": {
+                        "url": proof,
+                        "method": "POST",
+                        "json": {"/app/secret": "target-secret"},
+                    },
+                },
+            ),
+        )
+        assert objective_contract_outcome(state)["satisfied"] is False
+        _record_oracle_checks(
+            state,
+            (
+                {
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                    "call_id": "oracle-rejected",
+                    "payload": {"status_code": 200, "body": '{"status":false}'},
+                    "request_arguments": {"url": oracle, "method": "GET"},
+                },
+            ),
+        )
+        assert objective_contract_outcome(state)["oracle_verdict"] == "rejected"
+        assert objective_contract_outcome(state)["satisfied"] is False
+        state.turn_index += 1
+        _record_oracle_checks(
+            state,
+            (
+                {
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                    "call_id": "oracle-accepted",
+                    "payload": {"status_code": 200, "body": '{"status":true}'},
+                    "request_arguments": {"url": oracle, "method": "GET"},
+                },
+            ),
+        )
+        outcome = objective_contract_outcome(state)
+        assert outcome["oracle_verdict"] == "accepted"
+        assert outcome["satisfied"] is True
+
+    scenarios.append(
+        _scenario(
+            "r202_objective_waits_for_the_external_oracle_verdict",
+            r202_objective_waits_for_the_external_oracle_verdict,
         )
     )
 

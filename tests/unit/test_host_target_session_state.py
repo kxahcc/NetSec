@@ -129,6 +129,15 @@ def test_explicit_benchmark_scope_supplies_the_objective_contract() -> None:
         "proof_payload_contract": {"flag": "flag_value"},
         "success_assertions": ("proof sink accepts the flag",),
         "cleanup_requirements": (),
+        "oracle_url": "http://proof.test/check",
+        "oracle_method": "GET",
+        "oracle_response_contract": {
+            "source": "poll",
+            "response_kind": "json",
+            "verdict_path": "/accepted",
+            "accepted_values": [True],
+            "rejected_values": [False],
+        },
     }
     host_run.handoff.scope_snapshot.proof_channels = (
         "http://proof.test/upload",
@@ -139,6 +148,10 @@ def test_explicit_benchmark_scope_supplies_the_objective_contract() -> None:
     assert state.objective_contract["adapter_id"] == "generic.flag"
     assert state.objective_contract["proof_channel"] == "http://proof.test/upload"
     assert state.objective_contract["proof_payload_mode"] == "required_keys"
+    assert state.objective_contract["oracle_url"] == "http://proof.test/check"
+    assert state.objective_contract["oracle_response_contract"][
+        "verdict_path"
+    ] == "/accepted"
     assert state.objective_contract["accepted_claim_kinds"] == [
         "finding",
         "observation",

@@ -3328,3 +3328,23 @@ R201 原始 live run 保持 failed，不改写为成功。对冻结 state 的反
 - strict finish preflight：`failed -> passed`
 
 本轮修复仍需全量离线门与 exact package 验证；验证完成前不启动下一次 live run。
+
+### R202 evaluator feedback 成为目标反馈（2026-12-09）
+
+R201 还暴露了一个更高层的边界错误：proof sink 的 2xx 和平台 payload-shape review
+都不等于 benchmark accepted，而 adapter 中已有的 `oracle_url` 没有进入 Host objective
+合同。结果是外部 grader 已经反馈过成功或失败，模型和终态判定却没有获得这份正式反馈。
+
+本轮把 evaluator feedback 纳入统一运行闭环：
+
+- adapter 可声明独立 poll 或 submission-response 两种 oracle source；
+- verdict 支持 JSON path、HTTP status、text regex，并显式映射
+  accepted / pending / rejected；
+- Host 记录每次 oracle check，并把精简反馈投影到模型 context；
+- objective completion 同时要求 proof review match 和 oracle accepted；
+- pending、rejected、unknown、不可达都不是成功；
+- oracle endpoint 与 proof endpoint 一起进入授权 scope；
+- R201 的 path-content proof 与 evaluator feedback 分别加入 deterministic replay。
+
+这项修复仍属于 V2 Host 的兼容收口，不代表新的 Runtime V3 已经完成。Runtime V3 会继续把
+oracle、submission schema、内部 evidence identity 和报告生命周期从模型公开合同中移出。

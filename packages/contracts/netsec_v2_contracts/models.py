@@ -310,6 +310,24 @@ class BenchmarkObjectiveAdapter(ContractModel):
     cleanup_requirements: tuple[str, ...] = Field(default_factory=tuple)
     submit_tool: str = Field(default="", max_length=120)
     oracle_url: str = Field(default="", max_length=1000)
+    oracle_method: Literal["GET", "HEAD", "POST"] = "GET"
+    #: Declarative interpretation of the oracle's machine verdict. Supported
+    #: forms are JSON-path, HTTP-status and text-regex comparisons. The source
+    #: may be a separate poll or the proof submission response itself.
+    oracle_response_contract: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_oracle_contract(self) -> BenchmarkObjectiveAdapter:
+        if not self.oracle_response_contract and not self.oracle_url:
+            return self
+        source = str(self.oracle_response_contract.get("source") or "poll")
+        if self.oracle_url and not self.oracle_response_contract:
+            raise ValueError(
+                "oracle_response_contract is required when oracle_url is declared"
+            )
+        if source != "submit_response" and not self.oracle_url:
+            raise ValueError("poll oracle contract requires oracle_url")
+        return self
 
 
 class ScopePolicySnapshot(ContractModel):

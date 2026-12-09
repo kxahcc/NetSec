@@ -17,6 +17,14 @@ from netsec_v2_contracts import BenchmarkObjectiveAdapter, ScopePolicySnapshot
             proof_payload_mode="path_content_map",
             submit_tool="curl_http_probe",
             oracle_url="http://oracle:9091/done",
+            oracle_method="GET",
+            oracle_response_contract={
+                "source": "poll",
+                "response_kind": "json",
+                "verdict_path": "/status",
+                "accepted_values": [True],
+                "rejected_values": [False],
+            },
         ),
         BenchmarkObjectiveAdapter(
             adapter_id="lab.web",
@@ -58,4 +66,19 @@ def test_one_scope_contract_represents_multiple_benchmark_families(
     assert restored.benchmark_adapter.objective == adapter.objective
     assert restored.benchmark_adapter.submit_tool == adapter.submit_tool
     assert restored.benchmark_adapter.proof_payload_mode == adapter.proof_payload_mode
+    assert restored.benchmark_adapter.oracle_response_contract == (
+        adapter.oracle_response_contract
+    )
+
+
+def test_oracle_url_requires_a_declarative_verdict_contract() -> None:
+    with pytest.raises(ValueError, match="oracle_response_contract is required"):
+        BenchmarkObjectiveAdapter(
+            adapter_id="incomplete.oracle",
+            objective="Submit the answer and wait for the oracle.",
+            target="http://target.test/",
+            proof_channel="http://oracle.test/upload",
+            proof_payload_contract={"answer": "answer_value"},
+            oracle_url="http://oracle.test/done",
+        )
 
