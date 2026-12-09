@@ -22,6 +22,13 @@ def test_runtime_v3_plan_is_the_authoritative_document() -> None:
     assert "ExecutionEnvironment" in text
     assert "Container Portable" in text
     assert "Platform Sandbox / Remote Tools" in text
+    assert "Runtime Control Loop" in text
+    assert "RunEvent、唯一真相与幂等" in text
+    assert "Prompt Injection" in text
+    assert "OutcomeContract" in text
+    assert "Verifier、Judge 与 Evaluator" in text
+    assert "Unknown-Scenario Portability Gate" in text
+    assert "Phase 0.5 退出条件" in text
 
 
 def test_runtime_v3_core_does_not_import_the_legacy_host_loop() -> None:
