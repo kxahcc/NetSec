@@ -36,7 +36,7 @@ try {
             } |
             Sort-Object Name |
             ForEach-Object {
-                $_.FullName.Substring($repoRoot.Length + 1).Replace('', '/')
+                $_.FullName.Substring($repoRoot.Length + 1) -replace '\\', '/'
             }
     )
 
