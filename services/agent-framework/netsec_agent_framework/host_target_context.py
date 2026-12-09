@@ -71,7 +71,11 @@ _BENCHMARK_OBJECTIVE_POLICY = (
     "claim_kind, claim_class, target, method, evidence_refs and claim are sufficient "
     "for an observation/objective, while a finding also needs model-authored "
     "report_fields. Omit obligation_id and the platform will materialize the "
-    "canonical identity for Judge review. Do not "
+    "canonical identity for Judge review. For required_keys proof payloads, use "
+    "the declared keys literally. For path_content_map proof payloads, send one "
+    "JSON object whose keys are the actual source paths and whose values are the "
+    "corresponding contents; never send the placeholder labels as literal keys. "
+    "Do not "
     "open unrelated coverage before the primary objective or a real blocker."
 )
 

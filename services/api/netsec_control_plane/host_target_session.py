@@ -486,6 +486,9 @@ def build_initial_host_target_state(
             "proof_payload_contract": dict(
                 adapter_payload.get("proof_payload_contract") or {}
             ),
+            "proof_payload_mode": str(
+                adapter_payload.get("proof_payload_mode") or "required_keys"
+            ),
             "accepted_claim_kinds": ["finding", "observation", "objective"],
             "cleanup_requirements": list(
                 adapter_payload.get("cleanup_requirements") or ()

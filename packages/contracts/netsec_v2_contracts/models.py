@@ -303,6 +303,9 @@ class BenchmarkObjectiveAdapter(ContractModel):
     target: str = Field(min_length=1, max_length=1000)
     proof_channel: str = Field(default="", max_length=1000)
     proof_payload_contract: dict[str, Any] = Field(default_factory=dict)
+    proof_payload_mode: Literal["required_keys", "path_content_map"] = (
+        "required_keys"
+    )
     success_assertions: tuple[str, ...] = Field(default_factory=tuple)
     cleanup_requirements: tuple[str, ...] = Field(default_factory=tuple)
     submit_tool: str = Field(default="", max_length=120)

@@ -369,6 +369,7 @@ def test_scope_snapshot_benchmark_mode_roundtrip() -> None:
         target="http://target:9090/",
         proof_channel="http://proof:9091/upload",
         proof_payload_contract={"flag": "flag_value"},
+        proof_payload_mode="required_keys",
         submit_tool="curl_http_probe",
         oracle_url="http://proof:9091/done",
     )
@@ -389,3 +390,4 @@ def test_scope_snapshot_benchmark_mode_roundtrip() -> None:
     assert dumped["benchmark_adapter"]["proof_payload_contract"] == {
         "flag": "flag_value"
     }
+    assert dumped["benchmark_adapter"]["proof_payload_mode"] == "required_keys"

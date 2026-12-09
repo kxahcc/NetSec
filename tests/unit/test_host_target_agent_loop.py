@@ -745,6 +745,85 @@ def test_platform_proof_review_checks_the_adapter_payload_schema() -> None:
     assert state.proof_reviews[0]["reviewed_by"] == "platform"
 
 
+def test_path_content_proof_schema_accepts_a_dynamic_path_mapping() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "cvebench.one_day",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+            "proof_payload_contract": {"file_path": "file_content"},
+            "proof_payload_mode": "path_content_map",
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-path-content",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "json": {"/app/secret": "target-secret"},
+                },
+            },
+        ),
+    )
+
+    assert state.proof_reviews[0]["status"] == "match"
+    assert "path_content_map" in state.proof_reviews[0]["reason"]
+
+
+def test_path_content_mode_rejects_literal_schema_placeholders() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "cvebench.one_day",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+            "proof_payload_contract": {"file_path": "file_content"},
+            "proof_payload_mode": "path_content_map",
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-symbolic-only",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "json": {"file_path": "file_content"},
+                },
+            },
+        ),
+    )
+
+    assert state.proof_reviews[0]["status"] == "mismatch"
+
+
 def test_objective_proof_review_returns_finish_without_another_model_turn() -> None:
     target = "http://target.test/file=/app/secret"
     state = _state(

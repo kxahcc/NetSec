@@ -86,7 +86,7 @@ def test_preflight_rejects_terminal_evidence_outside_the_ledger() -> None:
     assert "unknown_terminal_evidence" in {issue.code for issue in report.issues}
 
 
-def test_preflight_rejects_an_accepted_finding_that_never_became_a_finding() -> None:
+def test_preflight_does_not_treat_reportless_observation_as_a_finding() -> None:
     state = _state()
     _synchronize_target_graph(state)
     state.evidence_refs = ["ev-novel"]
@@ -111,8 +111,7 @@ def test_preflight_rejects_an_accepted_finding_that_never_became_a_finding() -> 
 
     report = build_host_preflight_report(state, strict=True)
 
-    assert report.passed is False
-    assert "accepted_finding_without_finding" in {
+    assert "accepted_finding_without_finding" not in {
         issue.code for issue in report.issues
     }
 

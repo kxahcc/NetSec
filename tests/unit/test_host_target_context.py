@@ -455,6 +455,9 @@ def test_benchmark_context_makes_the_objective_contract_primary() -> None:
     assert "Benchmark/objective mode" in prompt.messages[0]["content"]
     assert "benchmark adapter supplied" in prompt.messages[0]["content"]
     assert "omit obligation_id" in prompt.messages[0]["content"].lower()
+    assert "never send the placeholder labels as literal keys" in (
+        prompt.messages[0]["content"]
+    )
     assert context["objective_contract"]["adapter_id"] == "generic.adapter"
     assert context["objective_outcome"]["status"] == "open"
 

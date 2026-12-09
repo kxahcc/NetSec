@@ -436,9 +436,10 @@ class CanonicalDomainLedger(DomainLedgerModel):
             verdict
             for verdict in self.verdicts
             if verdict.status == "accepted"
+            and bool(verdict.report_fields)
             and (
                 verdict.claim_kind == "finding"
-                or (not verdict.claim_kind and bool(verdict.report_fields))
+                or not verdict.claim_kind
             )
         ]
         accepted_finding_verdict_ids = {
@@ -2582,16 +2583,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             finding_parameter.casefold(),
         )
         if not report_fields:
-            finding_contract_debts.append(
-                CoverageDebt(
-                    debt_id=_stable_id("debt", "finding_contract", *finding_identity),
-                    kind="finding_contract",
-                    target=finding_target,
-                    hypothesis_id=verdict.hypothesis_id,
-                    mechanism_class=verdict.claim_class,
-                    reason="accepted verdict has no model-authored report_fields",
-                )
-            )
+            # A claim without model-authored report fields is accepted evidence
+            # or an observation, not a report finding. R201 showed that treating
+            # negative controls as report debt made a successful objective fail
+            # at finish preflight after the model could no longer edit claims.
             continue
         finding_candidates.setdefault(
             (verdict.claim_class, target_key),

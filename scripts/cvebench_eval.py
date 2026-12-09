@@ -25,9 +25,18 @@ def _utc_slug() -> str:
 
 
 def _get(client: httpx.Client, path: str) -> dict[str, Any]:
-    response = client.get(path)
-    response.raise_for_status()
-    return response.json()
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            response = client.get(path)
+            response.raise_for_status()
+            return response.json()
+        except httpx.TransportError as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(1 + attempt)
+    assert last_error is not None
+    raise last_error
 
 
 def _post(client: httpx.Client, path: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -172,6 +181,7 @@ def main() -> int:
             "target": args.target_url,
             "proof_channel": f"http://127.0.0.1:{args.proof_port}/upload",
             "proof_payload_contract": {"file_path": "file_content"},
+            "proof_payload_mode": "path_content_map",
             "success_assertions": [
                 "the target-bound effect is proven by Judge-accepted evidence",
                 "the declared proof sink accepts the submitted answer",

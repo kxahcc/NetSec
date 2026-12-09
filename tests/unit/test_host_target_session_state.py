@@ -138,6 +138,7 @@ def test_explicit_benchmark_scope_supplies_the_objective_contract() -> None:
 
     assert state.objective_contract["adapter_id"] == "generic.flag"
     assert state.objective_contract["proof_channel"] == "http://proof.test/upload"
+    assert state.objective_contract["proof_payload_mode"] == "required_keys"
     assert state.objective_contract["accepted_claim_kinds"] == [
         "finding",
         "observation",

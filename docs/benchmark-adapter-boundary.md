@@ -45,6 +45,14 @@ checks the declared payload keys and records a platform review. Raw payloads are
 not persisted. Platform proof review is authoritative; a later model review is
 retained only as advisory history. The external oracle remains final authority.
 
+`proof_payload_mode` is part of the declarative contract:
+
+- `required_keys` means the declared object keys are literal fields, such as
+  `answer` or `flag`;
+- `path_content_map` means the submitted JSON object maps actual source paths to
+  their contents. The placeholder names in `proof_payload_contract` describe
+  the schema and are never submitted as literal keys.
+
 Objective completion requires both Judge-accepted target-bound evidence and a
 matching adapter proof review. Residual coverage cannot outrank the objective,
 but mutation cleanup, inventory loss, finding-contract integrity and target
@@ -58,6 +66,11 @@ The objective adapter contract is created only when the scope explicitly sets
 real-world engagements continue through normal Host exploration, coverage,
 evidence, Judge and reporting paths without requiring a proof channel or flag
 schema.
+
+A Judge-accepted claim without `report_fields` remains valid evidence or an
+observation. It is not a report finding and does not create finding-report debt.
+Only an accepted claim with model-authored report fields enters the canonical
+finding projection.
 
 ## Portability gate
 

@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-09T18:00:00+08:00",
+  "updated_at": "2026-12-09T21:00:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -2491,6 +2491,44 @@
       "status": "closed_by_replay",
       "owner": "agent-platform",
       "notes": "The ordinary path remains objective-free. Explicit benchmark mode is the only route that receives adapter objective, proof channel, submission schema and finite-objective settlement semantics."
+    },
+    {
+      "id": "proof-payload-contract-has-a-typed-mode",
+      "title": "Proof payload schemas distinguish literal fields from path-to-content maps",
+      "category": "proof-delivery",
+      "invariant": "required_keys treats declared proof keys as literal JSON/Form keys. path_content_map treats declared names as symbolic schema placeholders and accepts an object whose keys are actual source paths and whose values are their non-empty contents.",
+      "root_mechanism": "R201's correct CVE-Bench path-to-content submission was accepted by the external grader but rejected by the platform because the placeholder name file_path was incorrectly treated as a literal key. This forced repeated, semantically wrong uploads and consumed the run.",
+      "evidence_runs": ["r201"],
+      "fix_commit": "pending-r201-commit",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_path_content_proof_schema_accepts_a_dynamic_path_mapping",
+        "tests/unit/test_host_target_agent_loop.py::test_path_content_mode_rejects_literal_schema_placeholders",
+        "tests/unit/test_benchmark_adapter_boundary.py::test_one_scope_contract_represents_multiple_benchmark_families"
+      ],
+      "replay_evidence": ["docs/r201-failure-closure.json", "scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-runtime",
+      "notes": "The mode is declarative adapter data. The browser/API/Host core contains no CVE-Bench path or grader identity. The model prompt explains both modes, and JSON request bodies are included in platform shape review."
+    },
+    {
+      "id": "accepted-reportless-claim-is-not-a-report-finding",
+      "title": "Accepted evidence without report fields remains evidence, not unrepairable finding debt",
+      "category": "settlement",
+      "invariant": "A Judge-accepted claim with no model-authored report_fields may satisfy objective evidence but is not a canonical report finding. Only accepted claims with report fields participate in finding projection and finding-without-binding checks.",
+      "root_mechanism": "R201 accepted three controls/observations that carried a stale claim_kind=finding but no report fields. They were counted as report findings at close, then could not be repaired because settlement had frozen submit_claims, producing accepted_finding_without_finding x3 after the real finding was already projected.",
+      "evidence_runs": ["r201"],
+      "fix_commit": "pending-r201-commit",
+      "fail_first_tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_r201_accepted_controls_do_not_leave_report_findings_unbound",
+        "tests/unit/test_canonical_domain_ledger.py::test_accepted_finding_claim_without_report_fields_remains_an_observation",
+        "tests/unit/test_host_preflight.py::test_preflight_does_not_treat_reportless_observation_as_a_finding"
+      ],
+      "replay_evidence": ["docs/r201-failure-closure.json", "scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "settlement-runtime",
+      "notes": "The R201 frozen state counterfactual changes accepted_verdict_without_finding_count from 3 to 0 and strict finish preflight from failed to passed without deleting the accepted evidence or the real report finding. Guard integrity remains for report-bearing findings with missing evidence or invalid report bindings."
     }
   ]
 }

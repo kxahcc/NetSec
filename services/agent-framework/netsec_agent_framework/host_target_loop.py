@@ -11998,6 +11998,7 @@ def _merge_memory_update(
                 "success_assertions",
                 "proof_channel",
                 "proof_payload_contract",
+                "proof_payload_mode",
                 "cleanup_requirements",
                 "accepted_target_aliases",
                 "accepted_evidence_refs",
@@ -12219,6 +12220,12 @@ def _normalize_objective_contract(
         "success_assertions": success_assertions[:16],
         "proof_channel": proof_channel,
         "proof_payload_contract": proof_payload_contract,
+        "proof_payload_mode": (
+            str(raw.get("proof_payload_mode") or "required_keys").strip().lower()
+            if str(raw.get("proof_payload_mode") or "required_keys").strip().lower()
+            in {"required_keys", "path_content_map"}
+            else "required_keys"
+        ),
         "accepted_target_aliases": accepted_target_aliases[:32],
         "accepted_evidence_refs": accepted_evidence_refs,
         "accepted_claim_kinds": accepted_claim_kinds,
@@ -17323,7 +17330,9 @@ def _record_proof_deliveries(
             else {}
         )
         payload_value: Any = {}
-        raw_body = arguments.get("body")
+        raw_body = arguments.get("json")
+        if raw_body is None:
+            raw_body = arguments.get("body")
         if isinstance(raw_body, str):
             try:
                 payload_value = json.loads(raw_body)
@@ -17335,21 +17344,39 @@ def _record_proof_deliveries(
             payload_value = arguments.get("form")
         elif isinstance(arguments.get("multipart_fields"), Mapping):
             payload_value = arguments.get("multipart_fields")
+        proof_payload_mode = str(
+            state.objective_contract.get("proof_payload_mode") or "required_keys"
+        ).strip().lower()
         expected_keys = {
             str(key) for key in payload_contract if str(key).strip()
         }
-        payload_matches = bool(
-            delivered
-            and (
-                not expected_keys
-                or (
-                    isinstance(payload_value, Mapping)
-                    and expected_keys.issubset(
-                        {str(key) for key in payload_value}
+        if proof_payload_mode == "path_content_map":
+            symbolic_keys = expected_keys | {
+                str(value).strip() for value in payload_contract.values()
+            }
+            payload_matches = bool(
+                delivered
+                and isinstance(payload_value, Mapping)
+                and any(
+                    str(key).strip()
+                    and str(key).strip() not in symbolic_keys
+                    and str(value).strip()
+                    for key, value in payload_value.items()
+                )
+            )
+        else:
+            payload_matches = bool(
+                delivered
+                and (
+                    not expected_keys
+                    or (
+                        isinstance(payload_value, Mapping)
+                        and expected_keys.issubset(
+                            {str(key) for key in payload_value}
+                        )
                     )
                 )
             )
-        )
         if delivered:
             state.proof_reviews = [
                 item
@@ -17363,9 +17390,11 @@ def _record_proof_deliveries(
                     "delivery_id": delivery_id,
                     "status": "match" if payload_matches else "mismatch",
                     "reason": (
-                        "adapter-declared proof schema matched the 2xx delivery"
+                        f"adapter-declared {proof_payload_mode} proof schema "
+                        "matched the 2xx delivery"
                         if payload_matches
-                        else "delivery did not match the adapter-declared proof schema"
+                        else f"delivery did not match the adapter-declared "
+                        f"{proof_payload_mode} proof schema"
                     ),
                     "reviewed_by": "platform",
                     "turn_index": state.turn_index,

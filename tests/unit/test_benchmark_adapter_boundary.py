@@ -14,6 +14,7 @@ from netsec_v2_contracts import BenchmarkObjectiveAdapter, ScopePolicySnapshot
             target="http://target:9090/",
             proof_channel="http://oracle:9091/upload",
             proof_payload_contract={"file_path": "file_content"},
+            proof_payload_mode="path_content_map",
             submit_tool="curl_http_probe",
             oracle_url="http://oracle:9091/done",
         ),
@@ -56,4 +57,5 @@ def test_one_scope_contract_represents_multiple_benchmark_families(
     assert restored.benchmark_adapter.adapter_id == adapter.adapter_id
     assert restored.benchmark_adapter.objective == adapter.objective
     assert restored.benchmark_adapter.submit_tool == adapter.submit_tool
+    assert restored.benchmark_adapter.proof_payload_mode == adapter.proof_payload_mode
 

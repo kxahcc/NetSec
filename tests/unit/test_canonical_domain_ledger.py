@@ -661,7 +661,7 @@ def test_terminal_hypothesis_cannot_leave_surface_or_endpoint_debt_behind() -> N
     )
 
 
-def test_accepted_finding_without_report_fields_is_explicit_debt() -> None:
+def test_accepted_finding_claim_without_report_fields_remains_an_observation() -> None:
     state = _state()
     obligation = state.obligations["obligation:hypothesis:hyp-sqli"]
     obligation["claim_kind"] = "finding"
@@ -670,8 +670,38 @@ def test_accepted_finding_without_report_fields_is_explicit_debt() -> None:
     ledger = build_canonical_domain_ledger(state)
 
     assert ledger.findings == ()
-    assert any(debt.kind == "finding_contract" for debt in ledger.coverage_debt)
-    assert ledger.summary()["accepted_verdict_without_finding_count"] == 1
+    assert not any(debt.kind == "finding_contract" for debt in ledger.coverage_debt)
+    summary = ledger.summary()
+    assert summary["accepted_verdict_count"] == 1
+    assert summary["accepted_finding_verdict_count"] == 0
+    assert summary["accepted_verdict_without_finding_count"] == 0
+
+
+def test_r201_accepted_controls_do_not_leave_report_findings_unbound() -> None:
+    state = _state()
+    for index in range(3):
+        target = f"{state.target}/control-{index}"
+        obligation_id = f"obligation:control:{index}"
+        state.obligations[obligation_id] = {
+            "id": obligation_id,
+            "claim_kind": "finding",
+            "claim_class": "info_disclosure",
+            "target": target,
+            "method": "GET",
+            "status": "accepted",
+            "evidence_refs": ["ev-proof"],
+            "decided_by": "platform",
+            "report_fields": {},
+        }
+
+    ledger = build_canonical_domain_ledger(state)
+    summary = ledger.summary()
+
+    assert len(ledger.findings) == 1
+    assert summary["accepted_verdict_count"] == 4
+    assert summary["accepted_finding_verdict_count"] == 1
+    assert summary["accepted_verdict_without_finding_count"] == 0
+    assert summary["finding_contract_debt_count"] == 0
 
 
 def test_reviewed_input_disposes_its_strong_evidence_opportunity() -> None:

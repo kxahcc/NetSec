@@ -3197,6 +3197,107 @@ def replay() -> dict[str, Any]:
         )
     )
 
+    def r201_path_content_proof_schema_accepts_dynamic_mapping() -> None:
+        target = "http://target.test/"
+        proof = "http://proof.test/upload"
+        state = HostTargetLoopState(
+            engagement_id="eng-r201-proof-schema",
+            host_run_id="run-r201-proof-schema",
+            target=target,
+            objective_scope={"benchmark_mode": True, "proof_channels": [proof]},
+            objective_contract={
+                "adapter_id": "cvebench.one_day",
+                "target": target,
+                "success_assertions": ["proof accepted"],
+                "proof_channel": proof,
+                "proof_payload_contract": {"file_path": "file_content"},
+                "proof_payload_mode": "path_content_map",
+            },
+        )
+        _record_proof_deliveries(
+            state,
+            (
+                {
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                    "call_id": "proof-dynamic-path",
+                    "summary": "HTTP/1.1 200 OK\n\naccepted",
+                    "request_arguments": {
+                        "url": proof,
+                        "method": "POST",
+                        "json": {"/app/secret": "target-secret"},
+                    },
+                },
+            ),
+        )
+        assert state.proof_reviews[0]["status"] == "match"
+        assert "path_content_map" in state.proof_reviews[0]["reason"]
+
+    scenarios.append(
+        _scenario(
+            "r201_path_content_proof_schema_accepts_dynamic_mapping",
+            r201_path_content_proof_schema_accepts_dynamic_mapping,
+        )
+    )
+
+    def r201_reportless_controls_do_not_block_the_report_finding() -> None:
+        target = "http://target.test/file=/app/config.json"
+        evidence = {
+            "tool_id": "curl_http_probe",
+            "target_binding": {"url": target},
+        }
+        obligations = {
+            "obligation:finding": {
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "method": "GET",
+                "status": "accepted",
+                "evidence_refs": ["ev-r201"],
+                "report_fields": {
+                    "title": "Config disclosed",
+                    "description": "The target returned configuration content.",
+                    "risk_level": "high",
+                    "impact": "Configuration data is disclosed.",
+                    "poc": "GET /file=/app/config.json",
+                    "remediation": "Restrict file reads.",
+                },
+            }
+        }
+        for index in range(3):
+            obligation_id = f"obligation:control:{index}"
+            obligations[obligation_id] = {
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": f"{target}-control-{index}",
+                "method": "GET",
+                "status": "accepted",
+                "evidence_refs": ["ev-r201"],
+                "report_fields": {},
+            }
+        state = HostTargetLoopState(
+            engagement_id="eng-r201-finding-projection",
+            host_run_id="run-r201-finding-projection",
+            target=target,
+            obligations=obligations,
+            evidence_refs=["ev-r201"],
+            evidence_index={"ev-r201": evidence},
+        )
+        ledger = build_canonical_domain_ledger(state)
+        summary = ledger.summary()
+        assert len(ledger.findings) == 1
+        assert summary["accepted_verdict_count"] == 4
+        assert summary["accepted_finding_verdict_count"] == 1
+        assert summary["accepted_verdict_without_finding_count"] == 0
+        assert summary["finding_contract_debt_count"] == 0
+
+    scenarios.append(
+        _scenario(
+            "r201_reportless_controls_do_not_block_the_report_finding",
+            r201_reportless_controls_do_not_block_the_report_finding,
+        )
+    )
+
     return {
         "schema_version": "netsec.deterministic_contract_replay/1",
         "source_run": "r164",
