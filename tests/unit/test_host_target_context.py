@@ -2321,7 +2321,7 @@ def test_hard_context_compaction_preserves_all_actionable_evidence_opportunities
 
 
 def test_r178_frozen_state_projects_without_replaying_redundant_history() -> None:
-    fixture = ROOT / "docs" / "r178-final-state.json.gz"
+    fixture = ROOT / "docs" / "history" / "runs" / "r178-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])
@@ -2731,7 +2731,7 @@ def test_provider_history_projection_still_compacts_a_small_transcript_ceiling()
 
 
 def test_r180_keeps_the_durable_workset_but_bounds_the_provider_projection() -> None:
-    fixture = ROOT / "docs" / "r180-final-state.json.gz"
+    fixture = ROOT / "docs" / "history" / "runs" / "r180-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])

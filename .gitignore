@@ -19,12 +19,8 @@ __pycache__/
 # Local research and intermediate development material
 /ref/
 
-# Archived design history and local development ledgers. Published product
-# documentation lives directly under docs/.
-/docs/v1/
-/docs/v2/
-/docs/v3/
-/docs/interview/
+# Local development archives live outside the maintained docs tree.
+/ref/docs-archive/
 
 # NetSec Agent V2 runtime/generated state
 /data/

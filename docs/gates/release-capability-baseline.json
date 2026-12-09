@@ -15,14 +15,14 @@
   "comparisons": [
     {
       "run_id": "r124",
-      "oracle": "docs/r124-dvwa-oracle.json",
+      "oracle": "docs/history/runs/r124-dvwa-oracle.json",
       "role": "primary_high_watermark",
       "required": true,
       "reason": "Highest measured DVWA capability: 20 unique findings and 6/6 core recall."
     },
     {
       "run_id": "r145",
-      "oracle": "docs/r145-dvwa-oracle.json",
+      "oracle": "docs/history/runs/r145-dvwa-oracle.json",
       "role": "extended_capability_floor",
       "required": true,
       "reason": "Preserves extended capabilities such as users listing and phpinfo that R124 did not score explicitly."
@@ -51,7 +51,7 @@
   "observation_baselines": [
     {
       "run_id": "r164",
-      "scorecard": "docs/r164-acceptance-scorecard.json",
+      "scorecard": "docs/history/runs/r164-acceptance-scorecard.json",
       "purpose": "Efficiency and context regression reference only; it is not a capability floor."
     }
   ],

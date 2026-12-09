@@ -112,20 +112,21 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 - Web 路径：新建任务 → 填目标 URL → `open_mode` → 自动 Stage1 → 批准 Host Handoff → Host 深测自动运行 → 报告页查看/审核/定稿。
 - 命令路径：`POST /engagements` 创建项目 → 轮询 `agent-runtime` → （如遇 mode_change 门按说明放行）→ `POST /host-runs/{run_id}:run-capability-probes` 复验 → `POST /report-writer:run?regenerate=true` 生成报告。
 
-详细两条路径见[用户使用手册 §30.1](docs/NetSec%20Agent%20V2用户使用手册.md)。
+详细两条路径见[用户使用手册 §30.1](docs/guides/NetSec%20Agent%20V2用户使用手册.md)。
 
 ## 文档
 
-- [系统设计白皮书](docs/NetSec%20Agent%20V2系统设计白皮书.md)：设计目标、架构与实现原理（含分层架构、一帧生命周期、Stage 2 状态图、RAG/Skills 技术路线、工具总表）
-- [系统说明](docs/NetSec%20Agent%20V2系统说明.md)：产品定位、核心概念与系统组成
-- [用户使用手册](docs/NetSec%20Agent%20V2用户使用手册.md)：Web 界面操作与任务流程
-- [Kali 部署与人工验证指南](docs/Kali部署与人工验证指南.md)：环境部署、升级、运行维护与验收
+- [Runtime V3 权威方案](最终改进方案.md)：唯一设计与验收权威
+- [系统设计白皮书](docs/design/NetSec%20Agent%20V2系统设计白皮书.md)：设计目标、架构与实现原理（含分层架构、一帧生命周期、Stage 2 状态图、RAG/Skills 技术路线、工具总表）
+- [系统说明](docs/design/NetSec%20Agent%20V2系统说明.md)：产品定位、核心概念与系统组成
+- [用户使用手册](docs/guides/NetSec%20Agent%20V2用户使用手册.md)：Web 界面操作与任务流程
+- [Kali 部署与人工验证指南](docs/deployment/Kali部署与人工验证指南.md)：环境部署、升级、运行维护与验收
 
 ## 界面预览
 
-![NetSec Agent V2 控制台](docs/screenshot-agent.png)
+![NetSec Agent V2 控制台](docs/assets/screenshot-agent.png)
 
-控制台包含会话（Agent Cockpit）、任务中心、资产与 Web 攻击面、Host 深测、深测看板（运行统计 / ChannelGraph / 探测工作台）、报告、Knowledge、Skills 与设置等工作区；完整操作说明见[用户使用手册](docs/NetSec%20Agent%20V2用户使用手册.md)。
+控制台包含会话（Agent Cockpit）、任务中心、资产与 Web 攻击面、Host 深测、深测看板（运行统计 / ChannelGraph / 探测工作台）、报告、Knowledge、Skills 与设置等工作区；完整操作说明见[用户使用手册](docs/guides/NetSec%20Agent%20V2用户使用手册.md)。
 
 ## 安全声明
 

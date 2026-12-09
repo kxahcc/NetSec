@@ -11,7 +11,7 @@ So the guard has two halves, and the second is the non-vacuous one:
 * the methodology graph builder must not exist in product code at all;
 * the selector variable must not appear anywhere in product code, not even in a comment
   explaining why it is gone: a name a reader can see is a name the next reader will
-  believe, and the history of it lives in docs/v2.
+  believe, and the history of it lives in docs/history/legacy/v2.
 
 Both are checked by scanning, and the scan is tested against a planted file so it cannot
 pass by looking at nothing.

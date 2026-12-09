@@ -61,7 +61,7 @@ def test_duplicate_tool_metric_uses_fingerprints_and_ignores_unknown_identity() 
 
 def test_dvwa_finding_floor_matches_release_capability_baseline() -> None:
     baseline = json.loads(
-        (ROOT / "docs" / "release-capability-baseline.json").read_text(
+        (ROOT / "docs" / "gates" / "release-capability-baseline.json").read_text(
             encoding="utf-8-sig"
         )
     )

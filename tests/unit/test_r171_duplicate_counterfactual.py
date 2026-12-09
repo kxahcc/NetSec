@@ -18,13 +18,13 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
 
 def test_r171_duplicate_successes_are_suppressed_by_the_counterfactual_guard() -> None:
     with gzip.open(
-        ROOT / "docs" / "r171-behavior-trace.json.gz",
+        ROOT / "docs" / "history" / "runs" / "r171-behavior-trace.json.gz",
         "rt",
         encoding="utf-8",
     ) as handle:
         behavior = json.load(handle)
     replay = json.loads(
-        (ROOT / "docs" / "r171-contract-replay.json").read_text(encoding="utf-8")
+        (ROOT / "docs" / "history" / "runs" / "r171-contract-replay.json").read_text(encoding="utf-8")
     )
     batches = {
         int(event.get("payload", {}).get("turn_index") or 0): event["payload"]

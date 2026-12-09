@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.g1_fault_matrix/1",
   "engagement_id": "eng_r135_dvwa_20261121",
-  "behaviour_trace": "docs/r135-behavior-trace.json.gz",
+  "behaviour_trace": "docs/history/runs/r135-behavior-trace.json.gz",
   "scenarios": [
     {
       "id": "all_payloads_matched",

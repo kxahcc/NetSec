@@ -31,8 +31,8 @@ from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa:
 
 
 DEFAULT_BASELINES = (
-    (124, Path("docs/r124-host-contract-trace.json.gz"), 20),
-    (145, Path("docs/r145-host-contract-trace.json.gz"), 16),
+    (124, Path("docs/history/runs/r124-host-contract-trace.json.gz"), 20),
+    (145, Path("docs/history/runs/r145-host-contract-trace.json.gz"), 16),
 )
 
 

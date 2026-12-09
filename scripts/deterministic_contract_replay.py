@@ -1211,7 +1211,7 @@ def replay() -> dict[str, Any]:
         assert _profile_thresholds("dvwa")["min_confirmed_findings"] == 20
 
     def provider_response_boundary_is_one_shot() -> None:
-        fixture = ROOT / "docs" / "r178-final-state.json.gz"
+        fixture = ROOT / "docs" / "history" / "runs" / "r178-final-state.json.gz"
         with gzip.open(fixture, "rt", encoding="utf-8") as handle:
             payload = json.load(handle)
         state = HostTargetLoopState.model_validate(payload["state"])
@@ -1561,7 +1561,7 @@ def replay() -> dict[str, Any]:
 
     def r178_context_projection_stays_bounded() -> None:
         with gzip.open(
-            ROOT / "docs" / "r178-final-state.json.gz",
+            ROOT / "docs" / "history" / "runs" / "r178-final-state.json.gz",
             "rt",
             encoding="utf-8",
         ) as handle:

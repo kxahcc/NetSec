@@ -4,7 +4,7 @@ Until 2026-09-18 this module also carried the 16-node / 67-edge methodology grap
 environment variable that chose between the two.  That made "which orchestration is live?"
 an environment fact: a restart that did not set the variable silently ran the old graph
 for three minutes while the readings looked like a fix that had not taken effect
-(measured 2026-09-18; the history is in docs/v2).  A second compilable graph is not a
+(measured 2026-09-18; the history is in docs/history/legacy/v2).  A second compilable graph is not a
 fallback; it is a second product, and the name of the variable that used to select it is
 deliberately not repeated here so that a scan for it stays meaningful.
 

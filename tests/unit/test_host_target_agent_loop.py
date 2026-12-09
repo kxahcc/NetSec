@@ -11849,7 +11849,7 @@ def test_settlement_finish_submits_exact_safe_claims_before_partial_finish() -> 
 
 
 def test_r187_frozen_state_projects_the_claim_ready_safe_drafts() -> None:
-    fixture = ROOT / "docs" / "r187-final-state.json"
+    fixture = ROOT / "docs" / "history" / "runs" / "r187-final-state.json"
     payload = json.loads(fixture.read_text(encoding="utf-8"))
     state = HostTargetLoopState.model_validate(payload["state"])
 
@@ -12139,7 +12139,7 @@ def test_claim_cooldown_is_visible_as_obligation_scoped_not_global() -> None:
 
 
 def test_r189_frozen_state_promotes_ready_evidence_and_bounds_prompt() -> None:
-    fixture = ROOT / "docs" / "r189-frozen-state.json.gz"
+    fixture = ROOT / "docs" / "history" / "runs" / "r189-frozen-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])
@@ -12170,7 +12170,7 @@ def test_r189_frozen_state_promotes_ready_evidence_and_bounds_prompt() -> None:
 
 
 def test_r192_frozen_state_projects_a_smaller_cache_safe_prompt() -> None:
-    fixture = ROOT / "docs" / "r192-frozen-state.json.gz"
+    fixture = ROOT / "docs" / "history" / "runs" / "r192-frozen-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])
@@ -22014,7 +22014,7 @@ def test_r177_shaped_seventeen_deferrals_terminalize_without_budget_exhaustion()
 
 
 def test_r177_finding_contract_debt_blocks_exact_deferral_finish() -> None:
-    fixture = ROOT / "docs" / "r177-final-state.json.gz"
+    fixture = ROOT / "docs" / "history" / "runs" / "r177-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])

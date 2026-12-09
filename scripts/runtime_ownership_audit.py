@@ -13,7 +13,7 @@ from typing import Any
 
 SCHEMA_VERSION = "netsec.runtime_ownership_audit/1"
 OWNERSHIP_SCHEMA = "netsec.runtime_ownership/1"
-DEFAULT_MANIFEST = Path("docs/runtime-ownership.json")
+DEFAULT_MANIFEST = Path("docs/gates/runtime-ownership.json")
 
 
 def _load(path: Path) -> dict[str, Any]:

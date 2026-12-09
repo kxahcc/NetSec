@@ -17,7 +17,7 @@ from typing import Any, Mapping
 SCHEMA_VERSION = "netsec.release_regression_gate/1"
 BASELINE_SCHEMA = "netsec.release_regression_baseline/1"
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BASELINE = Path("docs/release-regression-baseline.json")
+DEFAULT_BASELINE = Path("docs/gates/release-regression-baseline.json")
 SUITES = {"unit": "tests/unit", "guard": "tests/guard"}
 PYTEST_SUITE_ARGS = ("-q", "--tb=short")
 

@@ -60,5 +60,5 @@ finding projection 把所有 accepted finding 都硬编码为 `l5_impact`，会�
 
 ## 结果边界
 
-R147 的历史报告不被改写；其精确根因保留在 `docs/r147-after-action.md`。本次修复适用于后续
+R147 的历史报告不被改写；其精确根因保留在 `docs/history/runs/r147-after-action.md`。本次修复适用于后续
 新生成的报告 revision。没有启动新的 live run。

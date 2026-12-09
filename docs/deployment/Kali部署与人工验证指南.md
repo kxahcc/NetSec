@@ -495,6 +495,6 @@ curl -s -X POST http://127.0.0.1:8000/engagements -H 'Content-Type: application/
 
 ## 37. 相关文档
 
-- [系统说明](./NetSec%20Agent%20V2系统说明.md)
-- [系统设计白皮书](./NetSec%20Agent%20V2系统设计白皮书.md)
-- [用户使用手册](./NetSec%20Agent%20V2用户使用手册.md)
+- [系统说明](../design/NetSec%20Agent%20V2系统说明.md)
+- [系统设计白皮书](../design/NetSec%20Agent%20V2系统设计白皮书.md)
+- [用户使用手册](../guides/NetSec%20Agent%20V2用户使用手册.md)

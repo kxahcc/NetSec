@@ -52,8 +52,8 @@ def test_holdout_gate_requires_clean_passing_same_commit_report() -> None:
 
 
 def test_live_admission_depends_on_the_holdout_gate() -> None:
-    ledger = _load("docs/release-closure-ledger.json")
-    baseline = _load("docs/release-capability-baseline.json")
+    ledger = _load("docs/gates/release-closure-ledger.json")
+    baseline = _load("docs/gates/release-capability-baseline.json")
     commit = _git_head(ROOT)
     provenance = {
         "commit": commit,
@@ -80,8 +80,8 @@ def test_live_admission_depends_on_the_holdout_gate() -> None:
 
 
 def test_live_admission_depends_on_full_regression_and_replay_evidence() -> None:
-    ledger = _load("docs/release-closure-ledger.json")
-    baseline = _load("docs/release-capability-baseline.json")
+    ledger = _load("docs/gates/release-closure-ledger.json")
+    baseline = _load("docs/gates/release-capability-baseline.json")
     commit = _git_head(ROOT)
     provenance = {
         "commit": commit,
@@ -239,7 +239,7 @@ def _baseline() -> dict:
             "surface_observation_misclassified_ceiling": 0,
         },
         "comparisons": [
-            {"run_id": "r124", "oracle": "docs/r124-dvwa-oracle.json", "required": True}
+            {"run_id": "r124", "oracle": "docs/history/runs/r124-dvwa-oracle.json", "required": True}
         ],
         "floor_capabilities": {
             "core": [{"id": "sqli"}],
@@ -262,9 +262,9 @@ def _candidate(*, count: int = 20, core_hit: bool = True) -> dict:
 
 
 def test_current_ledger_closes_r169_deterministic_blockers_and_keeps_empirical_work() -> None:
-    ledger = _load("docs/release-closure-ledger.json")
-    baseline = _load("docs/release-capability-baseline.json")
-    candidate = _load("docs/r164-dvwa-oracle.json")
+    ledger = _load("docs/gates/release-closure-ledger.json")
+    baseline = _load("docs/gates/release-capability-baseline.json")
+    candidate = _load("docs/history/runs/r164-dvwa-oracle.json")
 
     ledger_audit = evaluate_closure_ledger(ledger, root=ROOT)
     capability = evaluate_capability_floor(baseline, candidate, root=ROOT)
@@ -358,7 +358,7 @@ def test_empirical_pending_does_not_waive_fixed_awaiting_replay(tmp_path: Path) 
 
 
 def test_release_gate_passes_contract_audit_but_not_live_without_provenance() -> None:
-    replay = Path("docs/r164-contract-replay.json")
+    replay = Path("docs/history/runs/r164-contract-replay.json")
     ledger = _ledger(
         _entry("closed", "closed_by_replay", replay_evidence=[str(replay)])
     )
@@ -382,7 +382,7 @@ def test_release_gate_passes_contract_audit_but_not_live_without_provenance() ->
 
 
 def test_post_run_acceptance_requires_closed_floor_and_clean_build() -> None:
-    replay = Path("docs/r164-contract-replay.json")
+    replay = Path("docs/history/runs/r164-contract-replay.json")
     ledger = _ledger(
         _entry("closed", "closed_by_replay", replay_evidence=[str(replay)]),
         _entry("empirical", "empirical_pending"),
@@ -418,7 +418,7 @@ def test_post_run_acceptance_requires_closed_floor_and_clean_build() -> None:
 
 
 def test_clean_pre_run_does_not_require_post_run_capability_results() -> None:
-    replay = Path("docs/r164-contract-replay.json")
+    replay = Path("docs/history/runs/r164-contract-replay.json")
     ledger = _ledger(
         _entry("closed", "closed_by_replay", replay_evidence=[str(replay)]),
         _entry("empirical", "empirical_pending"),
@@ -465,8 +465,8 @@ def test_capability_floor_blocks_count_and_missing_capability() -> None:
 
 
 def test_capability_floor_requires_the_three_high_value_misses() -> None:
-    baseline = _load("docs/release-capability-baseline.json")
-    candidate = _load("docs/r170-dvwa-oracle.json")
+    baseline = _load("docs/gates/release-capability-baseline.json")
+    candidate = _load("docs/history/runs/r170-dvwa-oracle.json")
 
     report = evaluate_capability_floor(baseline, candidate, root=ROOT)
     kinds = {row["kind"] for row in report["failures"]}
@@ -517,7 +517,7 @@ def test_release_policy_cannot_be_weakened_to_waive_fixed_work(tmp_path: Path) -
 
 def test_runtime_ownership_audit_passes_for_the_active_architecture() -> None:
     report = evaluate_runtime_ownership(
-        _load("docs/runtime-ownership.json"),
+        _load("docs/gates/runtime-ownership.json"),
         root=ROOT,
     )
 
@@ -533,7 +533,7 @@ def test_runtime_ownership_audit_blocks_a_second_canonical_reducer(tmp_path: Pat
         "def build_canonical_domain_ledger(value):\n    return value\n",
         encoding="utf-8",
     )
-    manifest = _load("docs/runtime-ownership.json")
+    manifest = _load("docs/gates/runtime-ownership.json")
 
     report = evaluate_runtime_ownership(manifest, root=tmp_path)
 

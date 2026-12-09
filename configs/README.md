@@ -74,7 +74,7 @@ be deleted?" could not be answered from the console or the readings.
 
 Two things now make the decision legible:
 
-1. `docs/v2/tools/acceptance_pack.py` prints the last retention record
+1. `docs/history/legacy/v2/tools/acceptance_pack.py` prints the last retention record
    (`dry_run`, `ran_at`, `removed_count`, `removed_bytes`, the TTLs) at the end of
    its run.
 2. This section names the switch, so turning it on is a normal, reviewable change

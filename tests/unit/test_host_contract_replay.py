@@ -693,7 +693,7 @@ def test_resource_retargeted_finding_is_matched_by_verdict_identity() -> None:
 
 
 def test_r133_golden_trace_replays_without_invariant_violations() -> None:
-    trace_path = ROOT / "docs" / "r133-host-contract-trace.json.gz"
+    trace_path = ROOT / "docs" / "history" / "runs" / "r133-host-contract-trace.json.gz"
     with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
         trace = json.load(handle)
 
@@ -705,7 +705,7 @@ def test_r133_golden_trace_replays_without_invariant_violations() -> None:
 
 
 def test_r141_unknown_terminal_evidence_is_deferred_before_judge() -> None:
-    trace_path = ROOT / "docs" / "r141-host-contract-trace.json.gz"
+    trace_path = ROOT / "docs" / "history" / "runs" / "r141-host-contract-trace.json.gz"
     with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
         trace = json.load(handle)
 
@@ -761,8 +761,8 @@ def test_r141_unknown_terminal_evidence_is_deferred_before_judge() -> None:
 
 
 def test_r143_golden_trace_freezes_lifecycle_and_capability_regression() -> None:
-    contract_path = ROOT / "docs" / "r143-host-contract-trace.json.gz"
-    behavior_path = ROOT / "docs" / "r143-behavior-trace.json.gz"
+    contract_path = ROOT / "docs" / "history" / "runs" / "r143-host-contract-trace.json.gz"
+    behavior_path = ROOT / "docs" / "history" / "runs" / "r143-behavior-trace.json.gz"
     with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
         contract_trace = json.load(handle)
     with gzip.open(behavior_path, "rt", encoding="utf-8") as handle:
@@ -782,7 +782,7 @@ def test_r143_golden_trace_freezes_lifecycle_and_capability_regression() -> None
 
 
 def test_r143_revision_merge_does_not_legitimize_missing_scope() -> None:
-    contract_path = ROOT / "docs" / "r143-host-contract-trace.json.gz"
+    contract_path = ROOT / "docs" / "history" / "runs" / "r143-host-contract-trace.json.gz"
     with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
         trace = json.load(handle)
 
@@ -811,8 +811,8 @@ def test_r143_revision_merge_does_not_legitimize_missing_scope() -> None:
 
 
 def test_r145_golden_trace_preserves_partial_coverage_and_repeat_regression() -> None:
-    contract_path = ROOT / "docs" / "r145-host-contract-trace.json.gz"
-    behavior_path = ROOT / "docs" / "r145-behavior-trace.json.gz"
+    contract_path = ROOT / "docs" / "history" / "runs" / "r145-host-contract-trace.json.gz"
+    behavior_path = ROOT / "docs" / "history" / "runs" / "r145-behavior-trace.json.gz"
     with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
         contract_trace = json.load(handle)
     with gzip.open(behavior_path, "rt", encoding="utf-8") as handle:
@@ -837,7 +837,7 @@ def test_r145_golden_trace_preserves_partial_coverage_and_repeat_regression() ->
 
 
 def test_r124_golden_trace_preserves_the_twenty_finding_high_watermark() -> None:
-    contract_path = ROOT / "docs" / "r124-host-contract-trace.json.gz"
+    contract_path = ROOT / "docs" / "history" / "runs" / "r124-host-contract-trace.json.gz"
     with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
         contract_trace = json.load(handle)
 
@@ -852,7 +852,7 @@ def test_r124_golden_trace_preserves_the_twenty_finding_high_watermark() -> None
 
 
 def test_r148_golden_trace_is_a_capability_failure_baseline() -> None:
-    contract_path = ROOT / "docs" / "r148-host-contract-trace.json.gz"
+    contract_path = ROOT / "docs" / "history" / "runs" / "r148-host-contract-trace.json.gz"
     with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
         contract_trace = json.load(handle)
 
@@ -866,8 +866,8 @@ def test_r148_golden_trace_is_a_capability_failure_baseline() -> None:
 
 
 def test_r146_golden_trace_preserves_false_unreachable_regression() -> None:
-    contract_path = ROOT / "docs" / "r146-host-contract-trace.json.gz"
-    behavior_path = ROOT / "docs" / "r146-behavior-trace.json.gz"
+    contract_path = ROOT / "docs" / "history" / "runs" / "r146-host-contract-trace.json.gz"
+    behavior_path = ROOT / "docs" / "history" / "runs" / "r146-behavior-trace.json.gz"
     with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
         contract_trace = json.load(handle)
     with gzip.open(behavior_path, "rt", encoding="utf-8") as handle:
@@ -894,7 +894,7 @@ def test_r146_golden_trace_preserves_false_unreachable_regression() -> None:
 
 
 def test_r135_behavior_trace_preserves_the_failure_signatures() -> None:
-    trace_path = ROOT / "docs" / "r135-behavior-trace.json.gz"
+    trace_path = ROOT / "docs" / "history" / "runs" / "r135-behavior-trace.json.gz"
     with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
         trace = json.load(handle)
 
@@ -918,7 +918,7 @@ def test_r135_behavior_trace_preserves_the_failure_signatures() -> None:
 
 
 def test_r135_execute_tool_decisions_run_through_current_host_validation() -> None:
-    trace_path = ROOT / "docs" / "r135-behavior-trace.json.gz"
+    trace_path = ROOT / "docs" / "history" / "runs" / "r135-behavior-trace.json.gz"
     with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
         trace = json.load(handle)
 

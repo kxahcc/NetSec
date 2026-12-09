@@ -5,12 +5,12 @@ param(
     [string]$CandidateMaturityOutput = "",
     [string]$ClosureLedger = "",
     [string]$CapabilityBaseline = "",
-    [string]$RuntimeOwnershipManifest = "docs/runtime-ownership.json",
+    [string]$RuntimeOwnershipManifest = "docs/gates/runtime-ownership.json",
     [string]$CandidateProvenance = "",
-    [string]$RuntimeBaseline = "docs/release-runtime-baseline.json",
+    [string]$RuntimeBaseline = "docs/gates/release-runtime-baseline.json",
     [string]$HoldoutReport = "artifacts/release-holdout-gate.json",
     [string]$RegressionReport = "artifacts/release-regression-gate.json",
-    [string]$RegressionBaseline = "docs/release-regression-baseline.json",
+    [string]$RegressionBaseline = "docs/gates/release-regression-baseline.json",
     [ValidateSet("pre-run", "post-run")]
     [string]$ReleaseMode = "pre-run",
     [switch]$AdmitLiveRun

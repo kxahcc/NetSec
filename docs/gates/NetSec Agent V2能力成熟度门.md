@@ -90,11 +90,11 @@
 
 新增两个跨 session 的机器可读基线：
 
-- `docs/release-closure-ledger.json`：15 条设计、实现、合同和能力缺口。只有
+- `docs/gates/release-closure-ledger.json`：15 条设计、实现、合同和能力缺口。只有
   `closed_by_replay` 表示关闭；`open_design`、`open_implementation`、
   `fixed_awaiting_replay` 和 `deferred_with_operator_reason` 都会阻断 live run。
   `empirical_pending` 只保留目标交互才能证明的能力缺口，不能豁免确定性缺陷。
-- `docs/release-capability-baseline.json`：R124 的 20 unique findings、6/6 core recall、
+- `docs/gates/release-capability-baseline.json`：R124 的 20 unique findings、6/6 core recall、
   R145 的扩展能力，以及 evidence binding、duplicate 和 surface misclassification 门槛。
 
 `scripts/release_gate.py` 同时检查：
@@ -124,7 +124,7 @@ R164 的 post-run 结果仍冻结为 FAIL。当前 closure ledger 为 12 条
 - Host target state 的 memory/SQL 持久化边界现在共同执行 revision 单调、identity 稳定、
   evidence refs 不丢失、terminal obligation 不复活的合同。terminal state 不可被后续
   checkpoint 重写。
-- `docs/runtime-ownership.json` 与 `scripts/runtime_ownership_audit.py` 固定 10 个 active
+- `docs/gates/runtime-ownership.json` 与 `scripts/runtime_ownership_audit.py` 固定 10 个 active
   owner；重复 canonical reducer、额外 report snapshot、额外 Host runner、未接入 transition
   validator 或未隔离 legacy Host task 均直接失败。
 - closure priority 只记录 advisory，不再替代或阻止模型选择的 target action。mandatory debt

@@ -6,8 +6,8 @@
 这份清单只回答一个问题：是否已经具备启动下一次真实 clean run 的理论条件。
 “通过”表示设计、实现和离线合同门已收口，不表示真实能力指标已经达标。
 
-自 2026-11-24 起，live run 的最终准入以 `docs/release-closure-ledger.json`、
-`docs/release-capability-baseline.json` 和 `scripts/release_gate.py` 为准。任何
+自 2026-11-24 起，live run 的最终准入以 `docs/gates/release-closure-ledger.json`、
+`docs/gates/release-capability-baseline.json` 和 `scripts/release_gate.py` 为准。任何
 `open_design`、`open_implementation`、`fixed_awaiting_replay` 或
 `deferred_with_operator_reason` 条目都会阻断 run；`empirical_pending` 仅表示必须由目标交互
 关闭的能力问题，不能豁免确定性缺陷。每次准入结果必须保存为同一构建的
@@ -30,7 +30,7 @@
 - [x] 产品 Python 可执行字符串禁止出现 DVWA 路径、默认凭据和 benchmark 特判。
 - [x] 活跃 YAML/JSON 配置值和 `apps/web/src` 前端源码同样禁止 benchmark 路径与凭据，
   YAML 注释不误报。
-- [x] 完整说明见 `docs/NetSec Agent V2质量回归与反过拟合门.md`。
+- [x] 完整说明见 `docs/gates/NetSec Agent V2质量回归与反过拟合门.md`。
 
 - [x] Host turn、obligation、hypothesis、domain ledger、report 使用同一 canonical reducer。
 - [x] terminal hypothesis/obligation 不能复活；R111 的 accepted→needs_evidence 序列已由预判别名合并、Judge 后同源闭包和终态守卫三层合同阻断。
@@ -168,7 +168,7 @@
 
 - [x] 固化 R135 sanitized behavior trace，保留模型决策、工具 receipt、Judge、settlement 和 Report Writer 事件，不保存原始响应正文。
 - [x] 行为审计能识别 R135 历史失败形态：全 payload 命中、重复成功工具动作、settlement 重开、Report Writer 自身 plumbing 重触发。
-- [x] `docs/r135-g1-fault-matrix.json` 把 11 类历史失败映射到 20 个当前代码 fail-first 回归测试。
+- [x] `docs/history/runs/r135-g1-fault-matrix.json` 把 11 类历史失败映射到 20 个当前代码 fail-first 回归测试。
 - [x] Host state 新增 sanitized `decision_journal`，未来 run 可保留完整模型决策、tool calls、claims 和 record_state 输入，不依赖被截断的 transcript。
 - [x] R135 的 70 个 execute_tools 决策已用当前 Host validator 重放，当前代码识别并抑制同一 batch 的重复动作。
 - [ ] R135 历史 trace 的 claims/record_state 原始文本已被旧版截断，无法恢复完整历史 turn 重放；该限制只影响旧 trace，新 build 由 decision journal 消除。
@@ -392,9 +392,9 @@ R143 后补充审计：
 - [x] settlement 允许 governed `resource_read` 读取本次 run 已创建的 artifact，仍禁止新 probe/mutation。
 - [x] R124/R141 历史能力门固化为回归测试；R143 不得成为新 baseline。
 - [x] `/hackable` -> child directory discovery 与 CSP/JavaScript/XSS-D 真实浏览器执行已通过；
-  证据见 `docs/r145-pre-run-mechanism-acceptance.json`。
+  证据见 `docs/history/runs/r145-pre-run-mechanism-acceptance.json`。
 - [x] 104 turns / 113 calls / 116K prompt 的成本回退已归因：动态 workboard 仅约 18K chars，
-  append-only transcript 最大 688K chars；证据见 `docs/r145-prompt-cost-attribution.json`。
+  append-only transcript 最大 688K chars；证据见 `docs/history/runs/r145-prompt-cost-attribution.json`。
 - [x] 超大动态 guidance 在历史中只保留 kind/instruction/counts；typed workboard 保留完整当前行，
   且未降低 316.8K/320K watermark。
 - [x] context metrics 增加 transcript 字符的 role/kind 归因，下一轮可直接验证成本改善。
@@ -429,7 +429,7 @@ run 后已关闭三个直接实现根因：JSON-string browser action double enc
 
 当前重新回到 **NO-GO**。下一轮之前必须完成：stored-XSS fix 的离线 golden/真实机制复验；
 CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；context/turn/call
-效率门；最终 package 与远端回归。详见 `docs/r145-after-action.md`。
+效率门；最终 package 与远端回归。详见 `docs/history/runs/r145-after-action.md`。
 
 ## R145 后第二轮起 run 前复核（2026-11-22）
 
@@ -459,7 +459,7 @@ CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；c
   `PASS=19 FAIL=0`，Playwright/Chromium 可用。
 
 当前状态：**GO for one clean acceptance run**（仅一次）。包与部署见
-`docs/NetSec Agent V2成熟度整改台账.md` 的 “Exact package 与 Kali 门”。
+`docs/audit/NetSec Agent V2成熟度整改台账.md` 的 “Exact package 与 Kali 门”。
 
 ## R146 验收结果与再次收口门（2026-11-22）
 
@@ -482,7 +482,7 @@ CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；c
 当前状态：**技术门 GO for a new single acceptance run, awaiting operator authorization**。
 R146 本身仍是失败验收；本轮没有启动第二次 live run。
 
-最终跨域审计结论见 `docs/NetSec Agent V2全面收口审计-2026-11-22.md`：实现门 GO，
+最终跨域审计结论见 `docs/audit/NetSec Agent V2全面收口审计-2026-11-22.md`：实现门 GO，
 不足项集中在尚未由新 live run 验证的 recall、coverage 收敛、prompt/cache 成本和 reflexion 实战效果。
 
 ## R147 验收结果与再次收口门（2026-11-22）
@@ -563,7 +563,7 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
   successful actions 和 2 settlement windows 仍未经过新 live run 验证收敛。
 
 当前仍为 **NO-GO for another live run**。回退原因已写入口径化分析：
-`docs/r148-regression-analysis.md`。
+`docs/history/runs/r148-regression-analysis.md`。
 
 - [x] exact package `183abc039` 已推送 GitHub 并部署 Kali r156；archive SHA256
   `0b01adb1a2d90d25b51708b4bbfcd486241f1a74cc0dd892a277a8d827306343`，strict-clean 通过，
@@ -589,7 +589,7 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
   固定 `deepseek-flash` 1M/900K，live probe=`ok`，engagement 数 0。
 - [ ] 远端 8 个旧 framework 环境测试在 r156/r157 同样失败，需单独修远端测试环境；
   该问题不阻塞本次 Host proof-liveness 相关影响面，但继续保留为部署工程债。
-- [ ] 对照 `docs/r124-r145-r148-capability-audit.md`，setup/CSRF/brute-force/目录/
+- [ ] 对照 `docs/history/runs/r124-r145-r148-capability-audit.md`，setup/CSRF/brute-force/目录/
   phpinfo/CSP/source-viewer 的 live capability recovery 尚未认证。
 - [x] R157 机制复核：security=low 锁定；setup/phpinfo/目录/tokenless CSRF/brute-force 和
   real-Chromium CSP 均通过；source-viewer 确认不是当前计分 extended 项。
@@ -717,7 +717,7 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
 - [ ] post-R161 exact package、远端 Kali 同包回归和新的 live run 尚未执行。
 
 当前继续保持 **NO-GO for another live run**。完整归因见
-`docs/r161-after-action.md`。
+`docs/history/runs/r161-after-action.md`。
 
 ### R185 后能力投影门
 
@@ -732,7 +732,7 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
 - [ ] 真实 CSRF、CSP、weak-ID、stored-XSS 路径仍需最终授权 live run 认证。
 
 当前继续保持 **NO-GO for another live run**。详见
-`docs/r186-pre-run-capability-closure.md`。
+`docs/history/runs/r186-pre-run-capability-closure.md`。
 
 ### R186 唯一 live acceptance 结果
 
@@ -743,7 +743,7 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
 - [ ] CSRF、CSP、users listing 和 total finding floor 仍未通过。
 - [ ] scorecard 与 post-run release gate 均为 FAIL；当前分支不得 stage-lock。
 
-当前继续保持 **NO-GO for another live full run**。详见 `docs/r186-after-action.md`。
+当前继续保持 **NO-GO for another live full run**。详见 `docs/history/runs/r186-after-action.md`。
 
 R186 后新增离线门：
 
@@ -780,7 +780,7 @@ R186 后新增离线门：
 - [ ] 6 个 safe drafts 尚需 Judge 与新的 live trace 认证。
 - [ ] CSP browser execution、authenticated phpinfo 和 context/cache/turn ratchet 仍未收口。
 
-当前仍是 **NO-GO for another live full run**。详见 `docs/r187-postfix-closure.md`。
+当前仍是 **NO-GO for another live full run**。详见 `docs/history/runs/r187-postfix-closure.md`。
 
 ### Objective-first Host 收口（2026-12-08）
 

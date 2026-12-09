@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_r159_artifact_reads_project_to_the_per_uri_closure_floor() -> None:
     with gzip.open(
-        ROOT / "docs" / "r159-behavior-trace.json.gz",
+        ROOT / "docs" / "history" / "runs" / "r159-behavior-trace.json.gz",
         "rt",
         encoding="utf-8",
     ) as handle:

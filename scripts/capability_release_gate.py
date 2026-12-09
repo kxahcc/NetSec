@@ -12,8 +12,8 @@ from acceptance_oracle_regression import compare_oracles
 
 
 DEFAULT_BASELINES = (
-    Path("docs/r124-dvwa-oracle.json"),
-    Path("docs/r145-dvwa-oracle.json"),
+    Path("docs/history/runs/r124-dvwa-oracle.json"),
+    Path("docs/history/runs/r145-dvwa-oracle.json"),
 )
 
 

@@ -455,9 +455,9 @@ R110 回答了“是否只会做工程”这一问题：主能力路径成立，
    - 新增 `scripts/host_contract_replay.py`：不调用模型，检查 turn 顺序、
      非模型决策、终态复活、accept 无证据、重复 finding、最终终态，并输出
      findings/turns/calls/cache/prompt/debt。
-   - R110 基线保存为 `docs/r110-host-regression-baseline.json`。任何新结果不得低于
+   - R110 基线保存为 `docs/history/runs/r110-host-regression-baseline.json`。任何新结果不得低于
      14 findings，或回退超过 R110 的 turns/calls/cache/prompt/debt 门槛。
-   - R110 自包含 golden trace 保存为 `docs/r110-host-contract-trace.json.gz`，包含
+   - R110 自包含 golden trace 保存为 `docs/history/runs/r110-host-contract-trace.json.gz`，包含
      107 个 Host turn 的决策/状态迁移、工具摘要、Judge/finding/debt 与成本读数，
      不包含原始响应正文；导出使用固定 gzip mtime，可作为确定性回归 fixture。
 6. **报告观察窗口**
@@ -493,7 +493,7 @@ scorecard 新增 C07/C08 生命周期硬门：report_pending 或 blocked Report 
 ```bash
 python scripts/host_contract_replay.py <engagement> \
   --base-url http://127.0.0.1:18000 \
-  --baseline-json docs/r110-host-regression-baseline.json \
+  --baseline-json docs/history/runs/r110-host-regression-baseline.json \
   --strict
 ```
 
@@ -553,7 +553,7 @@ R111 明确漏掉 canonical SQLi、file upload 和 setup exposure。离线事实
 当前 R111 历史事件回放仍会显示 turn 56–58 的 terminal resurrection，因为回放工具检查的是
 已经落盘的历史迁移，不追改旧 run。新代码只能通过定向合同测试和后续状态投影验证；
 下一次真实 run 才可证明这些合同在模型真实决策链中生效。
-R111 的 sanitized golden trace 保存在 `docs/r111-host-contract-trace.json.gz`，用于
+R111 的 sanitized golden trace 保存在 `docs/history/runs/r111-host-contract-trace.json.gz`，用于
 后续离线回归和失败模式复现，不作为通过基线。
 
 ### 当前判断
@@ -619,9 +619,9 @@ R112 的直接失败点：
 运行后无 active task/lease，Report Writer 最终完成；报告仍按真实 failed/partial 语义生成。
 DVWA upload 目录已恢复为空。产物：
 
-- `docs/r112-host-contract-trace.json.gz`
-- `docs/r112-dvwa-oracle.json`
-- `docs/r112-acceptance-scorecard.md`
+- `docs/history/runs/r112-host-contract-trace.json.gz`
+- `docs/history/runs/r112-dvwa-oracle.json`
+- `docs/history/runs/r112-acceptance-scorecard.md`
 
 本轮没有在运行中修改代码，也没有自动启动第二次 run。
 
@@ -759,9 +759,9 @@ R114 验证了 R113 的部分修复确实生效：
 
 R114 的历史 scorecard、oracle 与 trace 保留为失败基线：
 
-- `docs/r114-acceptance-scorecard.md`
-- `docs/r114-dvwa-oracle.json`
-- `docs/r114-host-contract-trace.json.gz`
+- `docs/history/runs/r114-acceptance-scorecard.md`
+- `docs/history/runs/r114-dvwa-oracle.json`
+- `docs/history/runs/r114-host-contract-trace.json.gz`
 
 当前结论：仍为 **NO-GO**。必须在新 run 中验证 breadth gate 不再杀死 target-review-only
 session，且 findings/core recall 至少恢复到 R110 ratchet。
@@ -1011,10 +1011,10 @@ R117 暴露的通用根因：
 
 验收工件：
 
-- `docs/r117-acceptance-scorecard.json`
-- `docs/r117-acceptance-scorecard.md`
-- `docs/r117-dvwa-oracle.json`
-- `docs/r117-host-contract-trace.json.gz`
+- `docs/history/runs/r117-acceptance-scorecard.json`
+- `docs/history/runs/r117-acceptance-scorecard.md`
+- `docs/history/runs/r117-dvwa-oracle.json`
+- `docs/history/runs/r117-host-contract-trace.json.gz`
 
 当前结论仍为 **NO-GO**。不能把“Host 成功结束”解释为“Agent 能力达标”；下一次 run 之前
 必须先修复上述通用合同，尤其是 placeholder、state-change schema、source attribution、
@@ -1141,10 +1141,10 @@ provenance 来支持最小真命题；Judge 拒绝是正确行为，问题在上
 
 验收工件：
 
-- `docs/r118-acceptance-scorecard.json`
-- `docs/r118-acceptance-scorecard.md`
-- `docs/r118-dvwa-oracle.json`
-- `docs/r118-host-contract-trace.json.gz`
+- `docs/history/runs/r118-acceptance-scorecard.json`
+- `docs/history/runs/r118-acceptance-scorecard.md`
+- `docs/history/runs/r118-dvwa-oracle.json`
+- `docs/history/runs/r118-host-contract-trace.json.gz`
 
 当前结论仍为 **NO-GO**。R118 证明运行、缓存、去重和部分覆盖修复有效，但还不能稳定把已有强证据
 转化为最小、可证、可接受的 finding，也没有达到目标 recall/finding 数或上下文效率。下一轮 run
@@ -1205,10 +1205,10 @@ R119 后的第二轮收口进一步把幂等推进到持久化 store 边界，�
 
 验收工件：
 
-- `docs/r119-acceptance-scorecard.json`
-- `docs/r119-acceptance-scorecard.md`
-- `docs/r119-dvwa-oracle.json`
-- `docs/r119-host-contract-trace.json.gz`
+- `docs/history/runs/r119-acceptance-scorecard.json`
+- `docs/history/runs/r119-acceptance-scorecard.md`
+- `docs/history/runs/r119-dvwa-oracle.json`
+- `docs/history/runs/r119-host-contract-trace.json.gz`
 
 ## R120 clean acceptance 与 proof-efficiency 收口（2026-11-19）
 
@@ -1237,12 +1237,12 @@ R119 后的第二轮收口进一步把幂等推进到持久化 store 边界，�
 
 验收工件：
 
-- `docs/r120-acceptance-scorecard.json`
-- `docs/r120-acceptance-scorecard.md`
-- `docs/r120-dvwa-oracle.json`
-- `docs/r120-host-contract-trace.json.gz`
-- `docs/r120-run-acceptance.txt`
-- `docs/r120-contract-replay.json`
+- `docs/history/runs/r120-acceptance-scorecard.json`
+- `docs/history/runs/r120-acceptance-scorecard.md`
+- `docs/history/runs/r120-dvwa-oracle.json`
+- `docs/history/runs/r120-host-contract-trace.json.gz`
+- `docs/history/runs/r120-run-acceptance.txt`
+- `docs/history/runs/r120-contract-replay.json`
 
 ## R124 -> R128 能力回退根因收口（2026-11-20，未起新 run）
 
@@ -1420,7 +1420,7 @@ deterministic fallback report 是否成功持久化，以及 capability oracle �
 
 ## R134 clean run 验收（2026-11-20）
 
-- 结果：**FAIL / NO-GO for benchmark**。完整记录见 docs/r134-run-acceptance.txt。
+- 结果：**FAIL / NO-GO for benchmark**。完整记录见 docs/history/runs/r134-run-acceptance.txt。
 - Engagement：`eng_r134_dvwa_20261120`；Host run：
   `host_asset_url_798054e338c75cb22395_handoff_2e6bc51b8c2ed003`；执行 build：
   `060cd3804d21`。
@@ -1453,11 +1453,11 @@ deterministic fallback report 是否成功持久化，以及 capability oracle �
   `/var/www/html/hackable/uploads/`。已记录并手工删除，当前目录为空。
 - Report Writer 已完成完整 results 报告，但仍是 draft / truthful partial，对应
   scorecard A01 fail、I03 warn。
-- 验收产物：`docs/r134-run-acceptance.txt`、`docs/r134-acceptance-scorecard.*`、
-  `docs/r134-dvwa-oracle.json`、`docs/r134-oracle-regression-vs-r124.json`、
-  `docs/r134-oracle-regression-vs-r133.json`、`docs/r134-contract-replay.json`、
-  `docs/r134-host-contract-trace.json.gz`、`docs/r134-cache-prefix-replay.json`、
-  `docs/r134-run-report.md`。
+- 验收产物：`docs/history/runs/r134-run-acceptance.txt`、`docs/history/runs/r134-acceptance-scorecard.*`、
+  `docs/history/runs/r134-dvwa-oracle.json`、`docs/history/runs/r134-oracle-regression-vs-r124.json`、
+  `docs/history/runs/r134-oracle-regression-vs-r133.json`、`docs/history/runs/r134-contract-replay.json`、
+  `docs/history/runs/r134-host-contract-trace.json.gz`、`docs/history/runs/r134-cache-prefix-replay.json`、
+  `docs/history/runs/r134-run-report.md`。
 
 下一步不得直接再起 live run。必须先修复 scope canonicalization、closure gate
 单次阻断后的显式可执行路由、disposition/contract normalization、上传后目录
@@ -1538,16 +1538,16 @@ regression，再决定是否允许 R135。
 
 验收产物：
 
-- `docs/r135-run-acceptance.txt`
-- `docs/r135-acceptance-scorecard.md`
-- `docs/r135-acceptance-scorecard.json`
-- `docs/r135-dvwa-oracle.json`
-- `docs/r135-oracle-regression-vs-r124.json`
-- `docs/r135-oracle-regression-vs-r134.json`
-- `docs/r135-contract-replay.json`
-- `docs/r135-host-contract-trace.json.gz`
-- `docs/r135-cache-prefix-replay.json`
-- `docs/r135-run-report.md`
+- `docs/history/runs/r135-run-acceptance.txt`
+- `docs/history/runs/r135-acceptance-scorecard.md`
+- `docs/history/runs/r135-acceptance-scorecard.json`
+- `docs/history/runs/r135-dvwa-oracle.json`
+- `docs/history/runs/r135-oracle-regression-vs-r124.json`
+- `docs/history/runs/r135-oracle-regression-vs-r134.json`
+- `docs/history/runs/r135-contract-replay.json`
+- `docs/history/runs/r135-host-contract-trace.json.gz`
+- `docs/history/runs/r135-cache-prefix-replay.json`
+- `docs/history/runs/r135-run-report.md`
 
 结论：机制修复不是无效的，R135 从 R134 的 10 条恢复至 15 条并达到历史最高 score，
 但“成熟自主 Agent”仍未达标。下一轮 live run 前必须收口 stored-XSS transaction、
@@ -1590,9 +1590,9 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
 - 全量 unit：`4437 passed, 4 skipped`；guard：`168 passed`。
 - R135 strict replay：`invariants_pass=true`、`violations=[]`、15 findings、23 debt，
   说明本轮修复没有改变历史 finding 账本或掩盖真实 debt。
-- R135 behavior trace 已生成：`docs/r135-behavior-trace.json.gz`。它保留模型决策、
+- R135 behavior trace 已生成：`docs/history/runs/r135-behavior-trace.json.gz`。它保留模型决策、
   Host tool batch、Judge、settlement 与 Report Writer 行为 receipt，但不保存原始响应正文。
-- `docs/r135-g1-fault-matrix.json` 已把 11 类故障映射到 20 个当前代码 fail-first 测试；
+- `docs/history/runs/r135-g1-fault-matrix.json` 已把 11 类故障映射到 20 个当前代码 fail-first 测试；
   含矩阵 guard 的 G1 门命令 `24 passed`。execute_tools 决策已重新经过当前 Host
   validator；claims/record_state 的旧 R135 原文因历史 transcript 截断不可恢复。
 - G1 相关 Host/replay/tool/ledger/report 聚合：`530 passed`；guard：`170 passed`。
@@ -1623,7 +1623,7 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
   `unknown_terminal_evidence` 拒绝。
 - 修复：claim 进入 Judge 前统一校验 evidence refs；未知 ref 会以
   `claim_evidence_ref_unknown:<ref>` defer，并从 obligation 中剥离，禁止进入终态。
-- 验收工件：`docs/r141-run-acceptance.txt`、scorecard、oracle、contract/behavior trace。
+- 验收工件：`docs/history/runs/r141-run-acceptance.txt`、scorecard、oracle、contract/behavior trace。
 - 本轮不立即起第二轮；需部署修复并通过离线 replay/回归后再决定。
 - 修复已提交并部署为 build `18870675a`（Kali r142），package SHA256
   `c01ee5fed20c1b5d1173ab14d3b932d655808cc1b50085f418104a9190530c90`；
@@ -1769,8 +1769,8 @@ R143 trace 回归还直接断言 canonical ledger 中所有 accepted verdict 的
 guard 中按 `input` 分诊，独立 Judge 仍决定安全结论。验证结果：全量 unit `4477 passed, 4
 skipped`，guard `170 passed`，Host/ledger/context/replay `549 passed`，oracle/scorecard
 回归 `21 passed`，Ruff、compileall 和 `git diff --check` 通过。
-机器可读对照保存在 `docs/r143-oracle-regression-vs-r124.json` 与
-`docs/r143-oracle-regression-vs-r141.json`。
+机器可读对照保存在 `docs/history/runs/r143-oracle-regression-vs-r124.json` 与
+`docs/history/runs/r143-oracle-regression-vs-r141.json`。
 
 这些修改只关闭了已知根因，不是 clean run 授权。当前仍为 **NO-GO**：尚未完成 exact package
 verification、远端同 build 回归和新的 acceptance run；之后仍需单独决定是否允许一次 live run。
@@ -1784,7 +1784,7 @@ chars / 304 messages`。因此降低 provider window 或重写历史都不是正
 checkpoint/coverage guidance 在历史中压缩为 kind、instruction、集合计数与原始大小；完整当前行
 仍由 typed workboard 提供。context metrics 同时增加 transcript 字符的 role/kind 归因。
 
-窄范围真实机制验收全部通过，证据见 `docs/r145-pre-run-mechanism-acceptance.json`：
+窄范围真实机制验收全部通过，证据见 `docs/history/runs/r145-pre-run-mechanism-acceptance.json`：
 
 - 匿名 `/setup.php` 结构化 exposure；
 - authenticated `/phpinfo.php` diagnostic exposure；
@@ -1796,7 +1796,7 @@ checkpoint/coverage guidance 在历史中压缩为 kind、instruction、集合�
 验证：全量 unit `4480 passed, 4 skipped`、guard `170 passed`、Host/context/replay
 `510 passed`；r145 candidate package 通过 `--strict-clean`，远端 affected suite 为
 `591 passed` 加缺失临时目录修正后的 `2 passed`。packaging wrapper 的 `-AllowDirty` 传播
-缺陷也已修正。最终成本归因见 `docs/r145-prompt-cost-attribution.json`。
+缺陷也已修正。最终成本归因见 `docs/history/runs/r145-prompt-cost-attribution.json`。
 
 当前仍保持 **NO-GO**：需要从包含成本修复的最终 commit 重新构建 exact package、重新执行
 远端 affected suite，并在切换服务前完成 DVWA preflight。不得直接把候选包用于 clean run。
@@ -1850,8 +1850,8 @@ confirmed 均有目标绑定证据，未发现 surface observation 被当成 fin
 late-run 可执行性；brute bounded repetition；input/mechanism debt 收敛；context/call 效率；
 最后由新 golden replay 与一次新的 clean run 验证，不能把本次 post-run 修复视为已通过 live。
 
-完整结果与 artifacts 见 `docs/r145-after-action.md`、`docs/r145-acceptance-scorecard.md`、
-`docs/r145-dvwa-oracle.json`、`docs/r145-contract-replay.json` 及两份 oracle regression。
+完整结果与 artifacts 见 `docs/history/runs/r145-after-action.md`、`docs/history/runs/r145-acceptance-scorecard.md`、
+`docs/history/runs/r145-dvwa-oracle.json`、`docs/history/runs/r145-contract-replay.json` 及两份 oracle regression。
 
 ## R145 后第二轮离线收口（2026-11-22，未起新 run）
 
@@ -1983,10 +1983,10 @@ R146 报告生命周期审计进一步确认：第二次 writer 由真实 `stage
   active run/lane/claimed/ready 全 0。
 
 最终跨域审计矩阵与剩余风险见
-`docs/NetSec Agent V2全面收口审计-2026-11-22.md`。实现门为 GO；生产成熟度仍未由新 live run 认证。
+`docs/audit/NetSec Agent V2全面收口审计-2026-11-22.md`。实现门为 GO；生产成熟度仍未由新 live run 认证。
 
-完整结果与 artifacts 见 `docs/r146-after-action.md`、`docs/r146-acceptance-scorecard.*`、
-`docs/r146-dvwa-oracle.json`、`docs/r146-contract-replay.json` 和 R146 两份 trace。
+完整结果与 artifacts 见 `docs/history/runs/r146-after-action.md`、`docs/history/runs/r146-acceptance-scorecard.*`、
+`docs/history/runs/r146-dvwa-oracle.json`、`docs/history/runs/r146-contract-replay.json` 和 R146 两份 trace。
 
 R146 后修复已重新通过发布门：
 
@@ -2027,7 +2027,7 @@ Stage-1 的错误 evidence id 被 fail closed，没有为通过合同而模糊�
 `673 passed`，Ruff/compileall/diff check 通过。exact package 与远端验证状态在下一次起 run 前重新执行。
 R147 仍是失败基线；本轮修复
 不是 live certified，当前状态为 **NO-GO for another live run until exact-package gates pass**。
-完整归因见 `docs/r147-after-action.md`。
+完整归因见 `docs/history/runs/r147-after-action.md`。
 
 R147 后的报告层收口进一步修复了两个语义缺陷：
 
@@ -2038,7 +2038,7 @@ R147 后的报告层收口进一步修复了两个语义缺陷：
 
 真实目标不可用或完整性破坏仍必须由 accepted、evidence-bound finding 证明，并进入核心
 finding 与 target-impact 统计。R147 历史报告不改写。详见
-`docs/NetSec Agent V2报告执行完整性与目标影响-2026-11-22.md`。
+`docs/audit/NetSec Agent V2报告执行完整性与目标影响-2026-11-22.md`。
 
 报告层最终 release gate：runtime commit `c35c601d6b0b`；全量 unit `4519 passed, 4 skipped`、
 guard `170 passed`；Web typecheck/build/i18n/run-vocabulary/bundle contracts 通过。Exact package
@@ -2050,7 +2050,7 @@ active workload 全 0；DVWA preflight 通过。未启动新的 live run。
 `host_pentest` 路由回落到默认 `deepseek-v4-pro` 且 `configured=false`，worker 为
 `waiting_for_model`。此外新 release 使用新 SQLite，当前 `/engagements` 为空，R147 无法从 live
 API replay；历史 artifacts 仍保留在 docs。恢复固定 `deepseek-flash` 配置并明确 clean-state/
-data-root 策略前禁止测试。详见 `docs/NetSec Agent V2当前起run前审计-2026-11-22.md`。
+data-root 策略前禁止测试。详见 `docs/audit/NetSec Agent V2当前起run前审计-2026-11-22.md`。
 Context profile 也发生回退：当前 host_pentest 为 `131072 / 117964`，不是批准的 1M / 900K；
 不能在只补 API key 后直接起 run。
 
@@ -2070,7 +2070,7 @@ R148 新暴露并修复两个确定性缺陷：Results Writer batched path 缺�
 匿名 readback/Judge；CSRF、CSP、authenticated phpinfo 和目录 findings 未 claim。另有 31 次
 contract failure、24 次 workflow correction、18 次重复 artifact read、9 次 duplicate action
 和两次 settlement window，说明 claim/proof/coverage 的调度效率仍需设计级修正。
-完整归因见 `docs/r148-after-action.md`。
+完整归因见 `docs/history/runs/r148-after-action.md`。
 
 R148 后三个确定性修复的冻结源码验证：全量 unit `4522 passed, 4 skipped`、guard
 `170 passed`、affected Host/Writer/scheduler/daemon 聚合 `549 passed`，Ruff/compileall/
@@ -2105,7 +2105,7 @@ coverage starvation age 从 0 增至 14，但 findings 从 16 降至 13。
 `4523 passed, 4 skipped`；Ruff、compileall、diff check 通过。仍未关闭 six claim
 tools-frozen、two mutation debt、重复读取/动作和 settlement window 等能力与效率问题，
 因此当前状态为 **NO-GO for another live run**。完整分析见
-`docs/r148-regression-analysis.md`。
+`docs/history/runs/r148-regression-analysis.md`。
 
 该修复已提交为 `183abc0398496dead48c62e6dca2f2e44aeaeb14` 并推送 GitHub。exact package
 `netsec-agent-v2-phase-r-v2-183abc039.zip` 的 SHA256 为
@@ -2116,8 +2116,8 @@ strict-clean 校验通过，同包 Host/context/worker 回归 `605 passed`。服
 新 data root 的 engagement 数仍为 0，未启动新的 live run。
 
 R148 已固化为低于 R124/R145 的失败基线：
-`docs/r148-oracle-regression-vs-r124.json` 与
-`docs/r148-oracle-regression-vs-r145.json` 均明确记录 setup、CSRF、brute-force
+`docs/history/runs/r148-oracle-regression-vs-r124.json` 与
+`docs/history/runs/r148-oracle-regression-vs-r145.json` 均明确记录 setup、CSRF、brute-force
 和目录暴露的 capability regression。历史高水位门现在同时覆盖“不能把 R148 当作
 新 floor”的回归，避免后续把更严格的状态语义误判为能力改进。
 
@@ -2150,11 +2150,11 @@ strict-clean 通过，相关 Host/context/worker/high-watermark suite `614 passe
 环境测试在 r156 同包同样失败，已确认不是本提交引入；后续单独修部署测试环境，不用 live run 掩盖。
 
 R124/R145/R148 的逐能力审计已固化到
-`docs/r124-r145-r148-capability-audit.md`。当前判断是：确定性 proof-liveness
+`docs/history/runs/r124-r145-r148-capability-audit.md`。当前判断是：确定性 proof-liveness
 根因已经收起，但 setup、CSRF、brute-force、目录暴露、authenticated phpinfo、CSP 和
 source-viewer traversal 仍未获得新的 live capability 认证，因此系统不能宣称成熟。
 
-R157 窄机制复核记录在 `docs/r157-pre-run-mechanism-acceptance.json`：security level 已
+R157 窄机制复核记录在 `docs/history/runs/r157-pre-run-mechanism-acceptance.json`：security level 已
 固定为 low；匿名 setup、认证 phpinfo、三个 hackable 目录、tokenless same-password CSRF
 GET、5 次错误凭据 + 1 次有效凭据的 brute-force oracle、真实 Chromium CSP POST execution
 均通过。source-viewer traversal 是旧 oracle 项，
@@ -2210,7 +2210,7 @@ R159 后已执行的环境与门禁收口：
 - `scripts/check_dvwa_preflight.ps1` 增加 uploads 空目录 fail-closed 硬门；
 - 同 exact package r158 服务重启后，commit/dirty/package 身份一致，worker running，
   active run/lane/ready/claimed/lease 全 0；
-- 完整结果、gate、scorecard、replay 和 trace 已固化到 `docs/r159-*`。
+- 完整结果、gate、scorecard、replay 和 trace 已固化到 `docs/history/runs/r159-*`。
 
 当前状态是 **NO-GO for another live run**。下一阶段必须先修复上述能力转化和证明闭环，
 通过 replay/contract/high-watermark 门后再申请新的一次 clean run。
@@ -2266,7 +2266,7 @@ uploads directory。仍缺失：SQLi、文件上传、stored XSS、CSRF、brute-
 未形成 accepted write；CSRF baseline 被工具拒绝为写入型 baseline；stored XSS/CSP/JS
 在工具冻结前没有完成浏览器执行证明；brute-force 只覆盖 `/login.php` 而没有覆盖计分
 `/vulnerabilities/brute/`；用户目录和 phpinfo 未访问；behavior replay 仍有 4 个重复成功
-动作和 1 次 all-payload matched intruder。完整结果见 `docs/r160-after-action.md`。
+动作和 1 次 all-payload matched intruder。完整结果见 `docs/history/runs/r160-after-action.md`。
 
 ### R160 后能力保持与成熟度门（2026-11-23）
 
@@ -2283,7 +2283,7 @@ uploads directory。仍缺失：SQLi、文件上传、stored XSS、CSRF、brute-
   behavior-strict 和 scorecard PASS。
 - 新增能力转换矩阵测试，覆盖 9 个 effect shape；相关 Host/context/tool suite
   `618 passed`；全量 unit `4558 passed, 4 skipped`，guard `170 passed`，发布门脚本
-  `264 passed`。详细门定义见 `docs/NetSec Agent V2能力成熟度门.md`。
+  `264 passed`。详细门定义见 `docs/gates/NetSec Agent V2能力成熟度门.md`。
 
 实现提交 `5ac41c440b8609eb634a5efac94fbdae1060df1b` 已推送并打包为
 `netsec-agent-v2-phase-r-v2-5ac41c440.zip`，SHA256
@@ -2311,7 +2311,7 @@ classes、evidence binding 100%，但持久化报告只发布了 4 条 Web 候�
 
 R161 frozen trace 的离线反事实重放现可把 18 条 canonical rows 全部投影为 confirmed，得到
 18 unique / 0 duplicate、core 5/6、extended 6/8、evidence binding 100%。原始 R161 oracle
-仍保持 0，不改写失败基线；反事实结果单独冻结在 `docs/r161-counterfactual-oracle.json`。
+仍保持 0，不改写失败基线；反事实结果单独冻结在 `docs/history/runs/r161-counterfactual-oracle.json`。
 R161 本身仍缺 setup exposure、CSP 和 user-directory，且存在 22
 次 state workflow 中 15 次失败、21 次 contract failure、8 个 duplicate successful action、
 39 条 debt、endpoint coverage 66.1% 等行为缺口。
@@ -2319,7 +2319,7 @@ R161 本身仍缺 setup exposure、CSP 和 user-directory，且存在 22
 相关 targeted suite `681 passed`；全量 unit `4561 passed, 4 skipped`、guard `170 passed`、
 acceptance/backend `264 passed`，Ruff/compile/frontend typecheck/build/i18n/bundle gates 通过。
 exact package、远端 Kali 和新的 live run 均未在本轮 post-R161 修复后执行；当前 **NO-GO**。
-完整归因见 `docs/r161-after-action.md`。
+完整归因见 `docs/history/runs/r161-after-action.md`。
 
 ### R161 后续缺口闭环（2026-11-23）
 
@@ -2342,7 +2342,7 @@ exact package、远端 Kali 和新的 live run 均未在本轮 post-R161 修复�
 
 对应交叉回归 `668 passed`；全量 unit `4576 passed, 4 skipped`、guard `170 passed`、acceptance
 `265 passed`，Ruff/compile/frontend gates 通过。逐项缺口和“仍须 live evidence 才能结案”的
-项目见 `docs/r161-gap-closure.md`。当前仍为 **NO-GO**：blind SQLi differential、CSP browser
+项目见 `docs/history/runs/r161-gap-closure.md`。当前仍为 **NO-GO**：blind SQLi differential、CSP browser
 execution、真实目录/setup 响应、上下文/缓存目标以及 exact package/Kali 都尚未在新的 live run
 中认证。
 
@@ -2366,10 +2366,10 @@ settlement reopen。Report Writer 最终完成，任务与租约均归零。
 `/vulnerabilities/upload` 与 `/hackable/uploads/mk9921.txt` 归一至
 `/hackable/uploads` 后消失。该问题在当时尚未修复；后续代码修复和反事实证据见下一小节。
 
-冻结产物：`docs/r163-after-action.md`、`docs/r163-acceptance-scorecard.*`、
-`docs/r163-dvwa-oracle.json`、`docs/r163-capability-gate.json`、
-`docs/r163-maturity-gate.json`、`docs/r163-contract-replay.json`、
-`docs/r163-host-contract-trace.json.gz`、`docs/r163-behavior-trace.json.gz`。
+冻结产物：`docs/history/runs/r163-after-action.md`、`docs/history/runs/r163-acceptance-scorecard.*`、
+`docs/history/runs/r163-dvwa-oracle.json`、`docs/history/runs/r163-capability-gate.json`、
+`docs/history/runs/r163-maturity-gate.json`、`docs/history/runs/r163-contract-replay.json`、
+`docs/history/runs/r163-host-contract-trace.json.gz`、`docs/history/runs/r163-behavior-trace.json.gz`。
 当前 **NO-GO for another live run**。
 
 ### R163 后确定性收口（2026-11-23）
@@ -2399,7 +2399,7 @@ R163 暴露的四类确定性回退已在代码层关闭：
 - 关联 claim class 的唯一映射移入 contracts，并由 canonical ledger 复用；accepted 的关联
   proof lane 可关闭同 target/method 的 synthetic debt。R163 反事实 debt 从 `46/43` 降至
   `37/34`（total/blocking），但 XSS 等参数级 sink 不会因此被误关闭。剩余 blocking debt
-  已逐项冻结在 `docs/r163-blocking-debt-classification.json`。
+  已逐项冻结在 `docs/history/runs/r163-blocking-debt-classification.json`。
 - incompatible claim binding 第一次仍 fail closed；随后两回合按 obligation id cooldown，
   换 alias/错误 target 的重交不会再次进入 contract repair。
 
@@ -2410,7 +2410,7 @@ deferrable 3），`completion_safe_to_finish=false`。这不是成功 run，也�
 
 验证：全量 unit `4576 passed, 4 skipped`，guard `170 passed`，acceptance/backend `265 passed`，
 targeted Host/coverage/ledger/context/report `655 passed`，Ruff/compileall/diff-check 通过。
-冻结结果见 `docs/r163-postfix-counterfactual.json` 与 `docs/r163-postfix-closure.md`。
+冻结结果见 `docs/history/runs/r163-postfix-counterfactual.json` 与 `docs/history/runs/r163-postfix-closure.md`。
 当前仍为 **NO-GO for live run**，下一次 live 验收必须证明 stored XSS、CSP、匿名 setup control
 实际完成并恢复 R124 能力高水位。
 
@@ -2425,7 +2425,7 @@ Host/ledger/coverage/contracts `552 passed`、Host target/worker/replay `545 pas
 compileall、diff-check、frontend typecheck/build/i18n/run-vocabulary/bundle 全部通过。
 
 当前结论：代码层通过，但 live-run 仍为 **NO-GO**。必须先按
-`docs/r163-closure-audit.md` 完成 current-commit exact package、Kali strict-clean、同包回归、
+`docs/history/runs/r163-closure-audit.md` 完成 current-commit exact package、Kali strict-clean、同包回归、
 service health、provider/tooling/DVWA preflight，才具备下一次单一 clean acceptance run 资格。
 
 ### R164 clean acceptance run 与事后收口（2026-11-24）
@@ -2454,9 +2454,9 @@ R164 得到 13 confirmed findings、13 accepted verdicts、0 orphan、0 duplicat
 - R164 的 file upload、CSP、uploads/users directory 未在 proof tail 前闭环。这部分不能靠
   reducer 洗白，仍需下一轮 live 验证；本轮只关闭了已由 trace 证明的共同确定性原因。
 
-冻结产物：`docs/r164-after-action.md`、`docs/r164-acceptance-scorecard.*`、
-`docs/r164-dvwa-oracle.json`、`docs/r164-capability-gate.json`、
-`docs/r164-maturity-gate.json`、`docs/r164-contract-replay.json`、R164 contract/behavior
+冻结产物：`docs/history/runs/r164-after-action.md`、`docs/history/runs/r164-acceptance-scorecard.*`、
+`docs/history/runs/r164-dvwa-oracle.json`、`docs/history/runs/r164-capability-gate.json`、
+`docs/history/runs/r164-maturity-gate.json`、`docs/history/runs/r164-contract-replay.json`、R164 contract/behavior
 traces 和两份 oracle regression。当前仍为 **NO-GO for another live run**，等待本轮后续
 全量回归与 exact-package gate。
 
@@ -2538,7 +2538,7 @@ median `60,200`、115 turns / 126 Host calls / 167 tool calls、scorecard `0.653
   组件先后选择终态。不能放宽 immutable guard；必须把 open-obligation/coverage settlement
   audit 放到唯一 terminal write 之前，completion 只能幂等重放同一决定。
 
-冻结产物为 `docs/r169-*`。R169 是 FAIL / NO-GO，没有启动补跑。
+冻结产物为 `docs/history/runs/r169-*`。R169 是 FAIL / NO-GO，没有启动补跑。
 
 R169 后确定性修复 commit `7c7501ec9` 已关闭上述两项：所有 persisted-lease 时间比较统一
 经过 `as_utc_datetime`；finish node 在 checkpoint 前执行终态一致性审计，truthful partial
@@ -2583,13 +2583,13 @@ R170 冻结了六个新的 blocking closure entry：
 
 最终 gate：replay invariants PASS，behavior-strict FAIL，capability high-watermark FAIL，
 scorecard `0.66 / FAIL`，maturity/release gate FAIL。完整冻结见
-`docs/r170-after-action.md` 与 `docs/r170-*`。R170 不再补跑，下一次 live run 必须重新授权。
+`docs/history/runs/r170-after-action.md` 与 `docs/history/runs/r170-*`。R170 不再补跑，下一次 live run 必须重新授权。
 
 ### R170 后七项根因收口（2026-11-25）
 
 Commit `0d2db5d63` 已关闭 R170 live 暴露的六个 blocking entry，并新增关闭 Judge cache
 与 critical coverage 两项合同。closure ledger 当前 blocking entry 为 0；
-`docs/r170-postfix-deterministic-replay.json` 为 `23/23 passed`。
+`docs/history/runs/r170-postfix-deterministic-replay.json` 为 `23/23 passed`。
 
 本轮改动：
 
@@ -2655,7 +2655,7 @@ diff-check、frontend typecheck/contracts/build 全部通过。没有启动真�
 Commit `e4d4081f1` 新增 `scripts/release_regression_gate.py`：一次执行 full unit、full
 guard、deterministic replay、frontend typecheck 和 production build，生成
 `netsec.release_regression_gate/1` 报告。报告绑定同一 clean commit，包含 unit/guard 通过数、
-replay scenario 数及完整返回码；floor 由 `docs/release-regression-baseline.json` 冻结。
+replay scenario 数及完整返回码；floor 由 `docs/gates/release-regression-baseline.json` 冻结。
 `release_gate.py` 在 live admission 和 post-run acceptance 中强制校验该报告。
 
 closure policy 现已设置 `live_run_requires_replay_invariants=true`，并新增
@@ -2699,7 +2699,7 @@ scorecard/replay cache projection 一致性及效率回退、coverage debt 在 s
 terminalization。R171 不补跑；这些条目关闭并通过 replay/全量/同包/admission 前不得再次
 启动 live run。
 
-完整冻结见 `docs/r171-after-action.md` 与 `docs/r171-*`。
+完整冻结见 `docs/history/runs/r171-after-action.md` 与 `docs/history/runs/r171-*`。
 
 ### R171 后确定性收口（2026-11-25）
 
@@ -2718,7 +2718,7 @@ terminalization。R171 不补跑；这些条目关闭并通过 replay/全量/同
 
 R177 原始 clean run 保留为 FAIL：21 findings、23 verdicts，但 turn 116 仍以
 `budget_exhausted / unresolved_work_at_settlement_end` 结束。完整冻结与 17 条残余债见
-`docs/r177-after-action.md` 和 `docs/r177-*`。
+`docs/history/runs/r177-after-action.md` 和 `docs/history/runs/r177-*`。
 
 实现提交 `b9e1e7e87` 关闭了两个新的 deterministic 根因：
 
@@ -2748,7 +2748,7 @@ pre-run release gate 为 `passed=true / contracts_ready=true`，但没有使用
 
 R178 唯一 clean acceptance run 保留为 FAIL：18 findings、29 blocking debt、112 turns、
 125 Host calls、83.89% cache、84,687 prompt median，turn 112 后因 provider response
-`generator raised StopIteration` 失败。完整结果和冻结产物见 `docs/r178-after-action.md`。
+`generator raised StopIteration` 失败。完整结果和冻结产物见 `docs/history/runs/r178-after-action.md`。
 
 后续离线审计按同一条失败 trace 依次关闭：
 
@@ -2777,7 +2777,7 @@ live 数字没有被追认；upload claim、CSP/CSRF、contract failure、cache 
 
 R179 在 exact package `5af0f9493`、dirty=false、Kali 新控制面已激活的前提下仅运行一次。
 Host 在 turn 81 以 `budget_exhausted / target_unreachable` 结束，Report Writer 完成但报告保持
-draft/partial。完整冻结见 `docs/r179-after-action.md` 和 `docs/r179-*`。
+draft/partial。完整冻结见 `docs/history/runs/r179-after-action.md` 和 `docs/history/runs/r179-*`。
 
 结果：8 confirmed findings、11 verdicts、core recall `5/6`、extended recall `1/8`、
 endpoint coverage `96.67%`、input coverage `14.89%`、cache `85.22%`、prompt median `58,334`、
@@ -2810,7 +2810,7 @@ DVWA preflight 通过，34 个 deterministic replay 场景全部通过。R179 �
 
 R179 在 exact package `5af0f9493`、dirty=false、Kali 新控制面已激活的前提下仅运行一次。
 Host 在 turn 81 以 `budget_exhausted / target_unreachable` 结束，Report Writer 完成但报告保持
-draft/partial。完整冻结见 `docs/r179-after-action.md` 和 `docs/r179-*`。
+draft/partial。完整冻结见 `docs/history/runs/r179-after-action.md` 和 `docs/history/runs/r179-*`。
 
 结果：8 confirmed findings、11 verdicts、core recall `5/6`、extended recall `1/8`、
 endpoint coverage `96.67%`、input coverage `14.89%`、cache `85.22%`、prompt median `58,334`、
@@ -2843,7 +2843,7 @@ closure ledger 新增 `r179-target-transport-health`、`r179-mutating-post-dupli
 R180 在 build `b9f7db73c` 上只运行一次，45 分钟后冻结为历史 FAIL：13 个原始 finding、
 core recall `5/6`、extended recall `2/8`、cache `81.36%`、116 turns、127 Host calls。
 worker 最终状态为 `budget_exhausted / unresolved_work_at_settlement_end`，settlement 仍有
-22 条 blocking debt。完整证据见 `docs/r180-after-action.md` 和 `docs/r180-*`。
+22 条 blocking debt。完整证据见 `docs/history/runs/r180-after-action.md` 和 `docs/history/runs/r180-*`。
 
 本轮确认了四个跨层根因并完成 deterministic 修复：
 
@@ -2930,7 +2930,7 @@ tool budget 仅使用 `176/256`、engagement uncached allowance 仍有 `3,948,87
 
 新增 R184-shaped 离线回放覆盖 24 条结算债务、claim-ready 未提交身份、settlement expiry、
 重复 contract shape、start rollback/compensation 和 evidence separator alias。设计合同见
-`docs/NetSec Agent V2单一终止合同.md`，冻结因果摘要见 `docs/r184-terminal-causality.json`。
+`docs/design/NetSec Agent V2单一终止合同.md`，冻结因果摘要见 `docs/history/runs/r184-terminal-causality.json`。
 
 验证阶段记录：全量 unit 首轮为 `4668 passed, 4 skipped, 2 failed`；两个失败均来自旧测试名
 与 replay scenario count 的发布门引用漂移，修复后 `test_release_gate.py` 通过。当前仍不
@@ -2960,8 +2960,8 @@ journal/artifact 重建。已增加 mutation recovery provenance，保存脱敏�
 arguments、workflow phase requests、artifact/envelope/evidence refs 和结果摘要，并增加
 fail-first 回归。R185 本身保持历史结果，不由该离线修复追认。
 
-结果与 oracle/scorecard/replay 见 `docs/r185-after-action.md`、`docs/r185-dvwa-oracle.json`、
-`docs/r185-acceptance-scorecard.json` 和 `docs/r185-host-contract-replay.json`。
+结果与 oracle/scorecard/replay 见 `docs/history/runs/r185-after-action.md`、`docs/history/runs/r185-dvwa-oracle.json`、
+`docs/history/runs/r185-acceptance-scorecard.json` 和 `docs/history/runs/r185-host-contract-replay.json`。
 
 ### R185 后能力投影与 proof contract 收口（2026-12-04）
 
@@ -3002,9 +3002,9 @@ R186 已在 exact package `ef94c0485` 上完成唯一一次 live run。Host 正�
 命名 server-side resource stem 时保留原 target。对 R186 冻结状态反事实重投影仍为 16
 findings，但 core 恢复为 `6/6`；这不追认 live report，也不改变 16 的总数。
 
-结果见 `docs/r186-after-action.md`、`docs/r186-dvwa-oracle.json`、
-`docs/r186-acceptance-scorecard.json`、`docs/r186-contract-replay.json`、
-`docs/r186-capability-gate.json` 和 `docs/r186-release-gate.json`。
+结果见 `docs/history/runs/r186-after-action.md`、`docs/history/runs/r186-dvwa-oracle.json`、
+`docs/history/runs/r186-acceptance-scorecard.json`、`docs/history/runs/r186-contract-replay.json`、
+`docs/history/runs/r186-capability-gate.json` 和 `docs/history/runs/r186-release-gate.json`。
 
 R186 后离线归因进一步确认：
 
@@ -3051,8 +3051,8 @@ user-directory listing 与 authenticated phpinfo。CSP bypass 也仍未完成，
 deterministic scenario `42/42` 均通过。证据在 commit `e2730081a` 冻结后，regression 与
 holdout wrapper 在 `dirty=false` 的工作树上重跑并 PASS；post-run release gate 的 closure
 ledger、runtime ownership、holdout 和 regression 均 PASS，但 exact-build provenance、
-capability floor 与 maturity gate 仍阻断 release。完整结果见 `docs/r187-after-action.md`、
-`docs/r187-*`。下一次 live run 前必须先用冻结 trace 证明 reflected-XSS 与 brute-force
+capability floor 与 maturity gate 仍阻断 release。完整结果见 `docs/history/runs/r187-after-action.md`、
+`docs/history/runs/r187-*`。下一次 live run 前必须先用冻结 trace 证明 reflected-XSS 与 brute-force
 证据能无损投影，并修复 claim cooldown、settlement tail 和 metric-source 三项，不得继续以
 完整 run 作为调试器。
 
@@ -3180,7 +3180,7 @@ R193 的这项修复只恢复生命周期读模型的一致性，不改变本轮
 ### R194 平台/模型边界审计与观察合同收口（2026-12-08）
 
 R194 没有启动新的 live run。审计确认并关闭了三类跨场景的平台过度解释问题，详见
-`docs/r194-platform-boundary-audit.md`：
+`docs/history/runs/r194-platform-boundary-audit.md`：
 
 - 工具执行状态不再等同于观察可用性。`ToolResultEnvelope` 新增
   `execution_status`、`observation_status` 和 `http_status_code`；Host 的 read receipt、

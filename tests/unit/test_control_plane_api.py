@@ -8729,7 +8729,7 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
     # the deleted two-stage methodology graph's anchor (``stage1.summary``).  That
     # anchor could only ever read "not finished" on a live run, so the phase after it
     # was unreachable: measured 2026-09-21, 27 engagements and none of them read
-    # ``stage2_handoff``.  See docs/v2/评审/对齐矩阵-理想形态与实现差距-20260922.md §2.1.
+    # ``stage2_handoff``.  See docs/history/legacy/v2/评审/对齐矩阵-理想形态与实现差距-20260922.md §2.1.
     assert assessed.json()["current_phase"] == "stage2_handoff"
     assert assessed.json()["ready_for_handoff"] is True
     assert assessed.json()["metrics"]["handoff_ready_asset_count"] == 1

@@ -1368,7 +1368,7 @@ def test_resource_level_finding_uses_explicit_backup_poc_as_canonical_subject() 
 
 
 def test_r180_config_backup_aliases_collapse_under_the_live_trace() -> None:
-    fixture = ROOT / "docs" / "r180-final-state.json.gz"
+    fixture = ROOT / "docs" / "history" / "runs" / "r180-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])
@@ -1401,7 +1401,7 @@ def test_r180_config_backup_aliases_collapse_under_the_live_trace() -> None:
 
 
 def test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection() -> None:
-    fixture = ROOT / "docs" / "r185-final-state.json.gz"
+    fixture = ROOT / "docs" / "history" / "runs" / "r185-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])

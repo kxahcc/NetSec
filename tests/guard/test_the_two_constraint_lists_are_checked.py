@@ -9,7 +9,7 @@ context organisation, prose history summaries, role-group tool filtering, severa
 for one fact, the old frontend projection).
 
 Read only, both lists quietly stop being true -- a refactor drops the lease machinery while
-every test stays green.  `docs/v2/tools/constraint_check.py` turns them into a runnable
+every test stays green.  `docs/history/legacy/v2/tools/constraint_check.py` turns them into a runnable
 check, and this guard keeps that check honest: it must cover every named item, it must
 delegate to the guards that already pin each removal, and it must have run clean here.
 """

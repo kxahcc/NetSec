@@ -1884,7 +1884,7 @@ def build_engagement_report(
     # names for one port are one node with two aliases.  The defect the identity
     # work removed is the opposite shape -- one identity rendered as two nodes
     # with two keys -- and that can only be read from the merged graph, which is
-    # what ``docs/v2/tools/asset_graph_probe.py`` does (r11/r10: duplicates 0).
+    # what ``docs/history/legacy/v2/tools/asset_graph_probe.py`` does (r11/r10: duplicates 0).
     # (A first version of this metric counted shared keys and reported 3
     # "duplicates" for r11, i.e. it cried wolf about healthy merges.)
     _distinct_keys = {key for key in _asset_keys if key}

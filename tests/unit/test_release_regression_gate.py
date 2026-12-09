@@ -144,7 +144,7 @@ def test_regression_baseline_cannot_drop_below_frozen_floors() -> None:
     import json
 
     baseline = json.loads(
-        (ROOT / "docs" / "release-regression-baseline.json").read_text(encoding="utf-8")
+        (ROOT / "docs" / "gates" / "release-regression-baseline.json").read_text(encoding="utf-8")
     )
     policy = baseline["policy"]
 

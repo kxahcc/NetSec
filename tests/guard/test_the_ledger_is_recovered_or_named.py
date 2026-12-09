@@ -12,7 +12,7 @@ body returns to the canonical name, this guard stops applying -- there is nothin
 about an incident whose cure is in place.
 
 Not applicable (for CI and other checkouts) when the ledger directory or file is absent, exactly
-like the receipt guard: ``docs/v2`` is a local document.
+like the receipt guard: ``docs/history/legacy/v2`` is archived documentation.
 """
 
 from __future__ import annotations

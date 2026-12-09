@@ -106,7 +106,7 @@ def _profile_thresholds(profile: str) -> dict[str, float | int]:
     thresholds = dict(PROFILES[profile])
     if profile != "dvwa":
         return thresholds
-    baseline_path = _ROOT / "docs" / "release-capability-baseline.json"
+    baseline_path = _ROOT / "docs" / "gates" / "release-capability-baseline.json"
     try:
         baseline = json.loads(baseline_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, TypeError):

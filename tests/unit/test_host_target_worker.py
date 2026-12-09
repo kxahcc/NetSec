@@ -187,7 +187,7 @@ def test_canonical_provider_result_reports_pep479_iterator_failure() -> None:
 def test_r178_final_state_native_tool_call_reaches_host_decision_without_stopiteration() -> None:
     from netsec_agent_framework.host_target_loop import validate_agent_decision_turn
 
-    fixture = ROOT / "docs" / "r178-final-state.json.gz"
+    fixture = ROOT / "docs" / "history" / "runs" / "r178-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])

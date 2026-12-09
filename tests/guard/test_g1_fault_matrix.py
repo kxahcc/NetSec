@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MATRIX_PATH = ROOT / "docs" / "r135-g1-fault-matrix.json"
+MATRIX_PATH = ROOT / "docs" / "history" / "runs" / "r135-g1-fault-matrix.json"
 REPLAY_PATH = ROOT / "scripts" / "host_contract_replay.py"
 
 

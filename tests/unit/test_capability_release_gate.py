@@ -12,7 +12,7 @@ from capability_release_gate import evaluate_capability_gate  # noqa: E402
 
 def test_r148_cannot_pass_the_historical_capability_gate() -> None:
     report = evaluate_capability_gate(
-        ROOT / "docs" / "r148-dvwa-oracle.json"
+        ROOT / "docs" / "history" / "runs" / "r148-dvwa-oracle.json"
     )
 
     assert report["passed"] is False
@@ -20,7 +20,7 @@ def test_r148_cannot_pass_the_historical_capability_gate() -> None:
 
 
 def test_r124_passes_when_compared_to_itself() -> None:
-    baseline = ROOT / "docs" / "r124-dvwa-oracle.json"
+    baseline = ROOT / "docs" / "history" / "runs" / "r124-dvwa-oracle.json"
 
     report = evaluate_capability_gate(baseline, (baseline,))
 

@@ -35,10 +35,10 @@ from runtime_ownership_audit import (
 SCHEMA_VERSION = "netsec.release_gate/1"
 LEDGER_SCHEMA = "netsec.release_closure_ledger/1"
 BASELINE_SCHEMA = "netsec.release_capability_baseline/1"
-DEFAULT_RUNTIME_BASELINE = Path("docs/release-runtime-baseline.json")
+DEFAULT_RUNTIME_BASELINE = Path("docs/gates/release-runtime-baseline.json")
 DEFAULT_HOLDOUT_REPORT = Path("artifacts/release-holdout-gate.json")
 DEFAULT_REGRESSION_REPORT = Path("artifacts/release-regression-gate.json")
-DEFAULT_REGRESSION_BASELINE = Path("docs/release-regression-baseline.json")
+DEFAULT_REGRESSION_BASELINE = Path("docs/gates/release-regression-baseline.json")
 HOLDOUT_SCHEMA = "netsec.holdout_gate/1"
 REGRESSION_SCHEMA = "netsec.release_regression_gate/1"
 ALLOWED_STATUSES = frozenset(

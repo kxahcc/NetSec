@@ -1,9 +1,9 @@
 # NetSec Agent V2 Working Invariants
 
 These rules are cross-session product constraints, not preferences that may be
-re-tuned by a local optimization. Read
-`docs/NetSec Agent V2起run前审计清单.md` and the latest section of
-`docs/NetSec Agent V2成熟度整改台账.md` before changing Host runtime,
+re-tuned by a local optimization. Read the root `最终改进方案.md`,
+`docs/audit/NetSec Agent V2起run前审计清单.md` and the latest section of
+`docs/audit/NetSec Agent V2成熟度整改台账.md` before changing Host runtime,
 coverage, evidence, context or report behavior.
 
 ## Decision precedence

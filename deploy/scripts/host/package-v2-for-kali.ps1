@@ -30,12 +30,14 @@ try {
     # embedding CJK filenames literally corrupted the package manifest on a
     # Chinese host. ASCII prefix discovery keeps the manifest byte-accurate.
     $requiredDocPaths = @(
-        Get-ChildItem -LiteralPath (Join-Path $repoRoot "docs") -File |
+        Get-ChildItem -LiteralPath (Join-Path $repoRoot "docs") -File -Recurse |
             Where-Object {
                 $_.Name -like "Kali*.md" -or $_.Name -like "NetSec Agent V2*.md"
             } |
             Sort-Object Name |
-            ForEach-Object { "docs/$($_.Name)" }
+            ForEach-Object {
+                $_.FullName.Substring($repoRoot.Length + 1).Replace('', '/')
+            }
     )
 
     $requiredPaths = @(
@@ -114,7 +116,7 @@ try {
         product = [ordered]@{
             name = "NetSec Agent V2"
             stage = "Windows-to-Kali product validation package"
-            branch_policy = "tracked V2 product source; local docs/v1 and docs/v2 archives are excluded"
+            branch_policy = "tracked V2 product source; local ref/docs-archive material is excluded"
         }
         sbom = [ordered]@{
             entry = "NETSEC_SBOM.cdx.json"

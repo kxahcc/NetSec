@@ -40,7 +40,7 @@ build 任一失败都会阻断。
 
 `scripts/capability_release_gate.py` 负责历史逐项能力比较。
 
-`docs/release-capability-baseline.json` 还要求三个本轮明确识别的高价值能力：
+`docs/gates/release-capability-baseline.json` 还要求三个本轮明确识别的高价值能力：
 
 - CSRF password change；
 - CSP bypass；
@@ -51,7 +51,7 @@ build 任一失败都会阻断。
 ## Gate D：运行效率 ratchet
 
 `scripts/runtime_ratchet_gate.py` 读取 scorecard + behavior replay，并与
-`docs/release-runtime-baseline.json` 比较。
+`docs/gates/release-runtime-baseline.json` 比较。
 
 门本身必须 fail closed：缺失指标、缺失 policy/targets、错误 baseline schema、空
 source run 或 scorecard/replay 对同一指标给出不同口径，都会失败。合法的数值 `0`

@@ -41,8 +41,8 @@
         "tests/unit/test_control_plane_sql_store.py::test_sql_store_persists_host_target_state_outside_events"
       ],
       "replay_evidence": [
-        "docs/runtime-ownership-audit.json",
-        "docs/r164-deterministic-contract-replay.json"
+        "docs/gates/runtime-ownership-audit.json",
+        "docs/history/runs/r164-deterministic-contract-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -62,7 +62,7 @@
         "tests/unit/test_host_stage_next_action_codes.py::test_next_action_is_the_target_loop_decision_not_a_stage_sentence",
         "tests/unit/test_release_gate.py::test_runtime_ownership_audit_passes_for_the_active_architecture"
       ],
-      "replay_evidence": ["docs/runtime-ownership-audit.json"],
+      "replay_evidence": ["docs/gates/runtime-ownership-audit.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -81,7 +81,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_repeatedly_deferred_breadth_debt_is_advisory_not_a_platform_veto",
         "tests/unit/test_host_target_agent_loop.py::test_ready_directory_evidence_exposes_a_model_owned_claim_draft"
       ],
-      "replay_evidence": ["docs/runtime-ownership-audit.json"],
+      "replay_evidence": ["docs/gates/runtime-ownership-audit.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -99,8 +99,8 @@
         "tests/unit/test_host_target_agent_loop.py::test_surface_review_without_observed_basis_does_not_close_the_endpoint"
       ],
       "replay_evidence": [
-        "docs/r164-blocking-debt-classification.json",
-        "docs/r164-deterministic-contract-replay.json"
+        "docs/history/runs/r164-blocking-debt-classification.json",
+        "docs/history/runs/r164-deterministic-contract-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -116,7 +116,7 @@
       "evidence_runs": ["r163", "r164"],
       "fix_commit": "0c3acdf95",
       "fail_first_tests": ["tests/unit/test_host_contract_replay.py"],
-      "replay_evidence": ["docs/r164-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r164-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -131,7 +131,7 @@
       "evidence_runs": ["r164"],
       "fix_commit": "1908fabbe",
       "fail_first_tests": ["tests/unit/test_the_report_writer_runs_once_per_watermark.py", "tests/unit/test_report_writer_no_body_is_deferred.py"],
-      "replay_evidence": ["docs/r164-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r164-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "control-plane",
@@ -146,7 +146,7 @@
       "evidence_runs": ["r164"],
       "fix_commit": "db6681fce",
       "fail_first_tests": ["tests/unit/test_phase_g_tool_depth.py"],
-      "replay_evidence": ["docs/r164-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r164-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "tool-runtime",
@@ -161,7 +161,7 @@
       "evidence_runs": ["r164"],
       "fix_commit": "1908fabbe",
       "fail_first_tests": ["tests/unit/test_host_target_agent_loop.py"],
-      "replay_evidence": ["docs/r164-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r164-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -176,7 +176,7 @@
       "evidence_runs": ["r164"],
       "fix_commit": "1908fabbe",
       "fail_first_tests": ["tests/unit/test_tool_capability_contract.py", "tests/unit/test_host_target_context.py"],
-      "replay_evidence": ["docs/r164-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r164-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -191,7 +191,7 @@
       "evidence_runs": ["r164"],
       "fix_commit": "1908fabbe",
       "fail_first_tests": ["tests/unit/test_host_target_agent_loop.py"],
-      "replay_evidence": ["docs/r164-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r164-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -206,7 +206,7 @@
       "evidence_runs": ["r124", "r145", "r163", "r164"],
       "fix_commit": "e5e5ac261",
       "fail_first_tests": ["tests/unit/test_capability_release_gate.py", "tests/unit/test_capability_maturity_gate.py"],
-      "replay_evidence": ["docs/r164-capability-gate.json"],
+      "replay_evidence": ["docs/history/runs/r164-capability-gate.json"],
       "capability_impact": "blocking",
       "status": "empirical_pending",
       "owner": "agent-platform",
@@ -222,8 +222,8 @@
       "fix_commit": "e0e3af811",
       "fail_first_tests": ["tests/unit/test_host_target_context.py"],
       "replay_evidence": [
-        "docs/r164-context-projection-replay.json",
-        "docs/r164-deterministic-contract-replay.json"
+        "docs/history/runs/r164-context-projection-replay.json",
+        "docs/history/runs/r164-deterministic-contract-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -239,7 +239,7 @@
       "evidence_runs": ["r164"],
       "fix_commit": "e0e3af811",
       "fail_first_tests": ["tests/unit/test_host_target_worker.py", "tests/unit/test_phase_g_tool_depth.py"],
-      "replay_evidence": ["docs/r164-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r164-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "tool-runtime",
@@ -254,7 +254,7 @@
       "evidence_runs": ["r164"],
       "fix_commit": "",
       "fail_first_tests": ["tests/unit/test_host_target_worker.py", "tests/unit/test_host_target_agent_loop.py"],
-      "replay_evidence": ["docs/r164-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r164-contract-replay.json"],
       "capability_impact": "empirical",
       "status": "empirical_pending",
       "owner": "agent-runtime",
@@ -269,7 +269,7 @@
       "evidence_runs": ["r124", "r163", "r164"],
       "fix_commit": "",
       "fail_first_tests": [],
-      "replay_evidence": ["docs/r164-dvwa-oracle.json"],
+      "replay_evidence": ["docs/history/runs/r164-dvwa-oracle.json"],
       "capability_impact": "empirical",
       "status": "empirical_pending",
       "owner": "host-agent",
@@ -284,7 +284,7 @@
       "evidence_runs": ["r124", "r145", "r163", "r164"],
       "fix_commit": "",
       "fail_first_tests": [],
-      "replay_evidence": ["docs/r164-blocking-debt-classification.json"],
+      "replay_evidence": ["docs/history/runs/r164-blocking-debt-classification.json"],
       "capability_impact": "empirical",
       "status": "empirical_pending",
       "owner": "host-agent",
@@ -304,7 +304,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_claim_revision_exhaustion_preserves_a_terminal_source_obligation",
         "tests/unit/test_host_target_agent_loop.py::test_accepted_revision_does_not_rewrite_a_terminal_broad_source"
       ],
-      "replay_evidence": ["docs/r168-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r168-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -321,7 +321,7 @@
       "fail_first_tests": [
         "tests/unit/test_host_target_worker.py::test_recovered_failed_host_turn_terminalizes_the_host_run"
       ],
-      "replay_evidence": ["docs/r168-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r168-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-runtime",
@@ -340,8 +340,8 @@
         "tests/unit/test_orchestration_maturity.py::test_expire_stale_task_leases_normalizes_sqlite_naive_timestamps"
       ],
       "replay_evidence": [
-        "docs/r169-deterministic-contract-replay.json",
-        "docs/r169-runtime-failures.json"
+        "docs/history/runs/r169-deterministic-contract-replay.json",
+        "docs/history/runs/r169-runtime-failures.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -360,8 +360,8 @@
         "tests/unit/test_host_target_agent_loop.py::test_finish_checkpoint_uses_the_reconciled_partial_terminal_status"
       ],
       "replay_evidence": [
-        "docs/r169-deterministic-contract-replay.json",
-        "docs/r169-runtime-failures.json"
+        "docs/history/runs/r169-deterministic-contract-replay.json",
+        "docs/history/runs/r169-runtime-failures.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -379,7 +379,7 @@
       "fail_first_tests": [
         "tests/unit/test_canonical_domain_ledger.py::test_refuted_overclaim_does_not_consume_a_narrower_evidence_opportunity"
       ],
-      "replay_evidence": ["docs/r169-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r169-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -396,7 +396,7 @@
       "fail_first_tests": [
         "tests/unit/test_host_target_context_retention.py::test_short_history_stays_append_only_instead_of_rewriting_chunks"
       ],
-      "replay_evidence": ["docs/r169-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r169-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-context",
@@ -414,7 +414,7 @@
         "tests/unit/test_mcp_and_skills.py::test_mcp_resource_read_tolerates_duplicated_artifacts_prefix",
         "tests/unit/test_mcp_and_skills.py::test_mcp_resource_read_resolves_run_id_separator_variant"
       ],
-      "replay_evidence": ["docs/r169-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r169-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "tool-runtime",
@@ -431,7 +431,7 @@
       "fail_first_tests": [
         "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_ignores_rotated_form_tokens_for_restoration"
       ],
-      "replay_evidence": ["docs/r169-deterministic-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r169-deterministic-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "tool-runtime",
@@ -448,7 +448,7 @@
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only"
       ],
-      "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
+      "replay_evidence": ["docs/history/runs/r170-postfix-deterministic-replay.json", "docs/history/runs/r170-runtime-failures.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "host-agent",
@@ -466,7 +466,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_mandatory_proof_rows_merge_reason_variants_for_one_mechanism",
         "tests/unit/test_host_target_agent_loop.py::test_mandatory_state_change_proof_suspends_generic_breadth_guidance"
       ],
-      "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
+      "replay_evidence": ["docs/history/runs/r170-postfix-deterministic-replay.json", "docs/history/runs/r170-runtime-failures.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -483,7 +483,7 @@
       "fail_first_tests": [
         "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_uses_readback_when_change_body_is_generic"
       ],
-      "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
+      "replay_evidence": ["docs/history/runs/r170-postfix-deterministic-replay.json", "docs/history/runs/r170-runtime-failures.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "tool-runtime",
@@ -500,7 +500,7 @@
       "fail_first_tests": [
         "tests/unit/test_phase_g_tool_depth.py::test_upload_workflow_probes_parent_directory_before_cleanup"
       ],
-      "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
+      "replay_evidence": ["docs/history/runs/r170-postfix-deterministic-replay.json", "docs/history/runs/r170-runtime-failures.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "tool-runtime",
@@ -517,7 +517,7 @@
       "fail_first_tests": [
         "tests/unit/test_the_report_writer_runs_once_per_watermark.py::test_late_stage1_projection_does_not_reopen_completed_writer"
       ],
-      "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
+      "replay_evidence": ["docs/history/runs/r170-postfix-deterministic-replay.json", "docs/history/runs/r170-runtime-failures.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -534,7 +534,7 @@
       "fail_first_tests": [
         "tests/unit/test_agent_acceptance_scorecard.py::test_dvwa_finding_floor_matches_release_capability_baseline"
       ],
-      "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-capability-gate.json"],
+      "replay_evidence": ["docs/history/runs/r170-postfix-deterministic-replay.json", "docs/history/runs/r170-capability-gate.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "acceptance-platform",
@@ -551,7 +551,7 @@
       "fail_first_tests": [
         "tests/unit/test_host_target_worker.py::test_judge_conversation_makes_each_successful_call_an_append_only_extension"
       ],
-      "replay_evidence": ["docs/r170-postfix-deterministic-replay.json"],
+      "replay_evidence": ["docs/history/runs/r170-postfix-deterministic-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-context",
@@ -568,7 +568,7 @@
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only"
       ],
-      "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
+      "replay_evidence": ["docs/history/runs/r170-postfix-deterministic-replay.json", "docs/history/runs/r170-runtime-failures.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "host-agent",
@@ -590,7 +590,7 @@
       ],
       "replay_evidence": [
         "tests/unit/test_runtime_ratchet_gate.py",
-        "docs/release-runtime-baseline.json"
+        "docs/gates/release-runtime-baseline.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -628,7 +628,7 @@
       "fail_first_tests": [
         "tests/unit/test_release_gate.py::test_capability_floor_requires_the_three_high_value_misses"
       ],
-      "replay_evidence": ["docs/release-capability-baseline.json", "tests/unit/test_release_gate.py"],
+      "replay_evidence": ["docs/gates/release-capability-baseline.json", "tests/unit/test_release_gate.py"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "acceptance-platform",
@@ -785,7 +785,7 @@
       ],
       "replay_evidence": [
         "scripts/deterministic_contract_replay.py",
-        "docs/r171-postfix-counterfactual.json"
+        "docs/history/runs/r171-postfix-counterfactual.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -827,7 +827,7 @@
       ],
       "replay_evidence": [
         "scripts/holdout_gate.py",
-        "docs/r171-postfix-counterfactual.json"
+        "docs/history/runs/r171-postfix-counterfactual.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -844,7 +844,7 @@
       "fix_commit": "1ddfa088a",
       "fail_first_tests": [],
       "replay_evidence": [
-        "docs/r171-postfix-counterfactual.json"
+        "docs/history/runs/r171-postfix-counterfactual.json"
       ],
       "capability_impact": "empirical",
       "status": "empirical_pending",
@@ -861,8 +861,8 @@
       "fix_commit": "1ddfa088a",
       "fail_first_tests": [],
       "replay_evidence": [
-        "docs/r171-contract-replay.json",
-        "docs/r171-runtime-ratchet.json"
+        "docs/history/runs/r171-contract-replay.json",
+        "docs/history/runs/r171-runtime-ratchet.json"
       ],
       "capability_impact": "empirical",
       "status": "empirical_pending",
@@ -879,7 +879,7 @@
       "fix_commit": "1ddfa088a",
       "fail_first_tests": [],
       "replay_evidence": [
-        "docs/r171-postfix-counterfactual.json"
+        "docs/history/runs/r171-postfix-counterfactual.json"
       ],
       "capability_impact": "empirical",
       "status": "empirical_pending",
@@ -906,10 +906,10 @@
         "tests/unit/test_host_target_worker.py::test_native_control_schemas_expose_explicit_coverage_deferral"
       ],
       "replay_evidence": [
-        "docs/r177-postfix-deterministic-replay.json",
-        "docs/r177-holdout-gate.json",
-        "docs/r177-release-regression-gate.json",
-        "docs/r177-final-state.json.gz"
+        "docs/history/runs/r177-postfix-deterministic-replay.json",
+        "docs/history/runs/r177-holdout-gate.json",
+        "docs/history/runs/r177-release-regression-gate.json",
+        "docs/history/runs/r177-final-state.json.gz"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -928,8 +928,8 @@
         "tests/unit/test_host_target_agent_loop.py::test_tool_work_at_proof_budget_automatically_enters_settlement"
       ],
       "replay_evidence": [
-        "docs/r177-postfix-deterministic-replay.json",
-        "docs/r177-release-regression-gate.json"
+        "docs/history/runs/r177-postfix-deterministic-replay.json",
+        "docs/history/runs/r177-release-regression-gate.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -945,7 +945,7 @@
       "evidence_runs": ["r177"],
       "fix_commit": "b9e1e7e87",
       "fail_first_tests": [],
-      "replay_evidence": ["docs/r177-postfix-deterministic-replay.json"],
+      "replay_evidence": ["docs/history/runs/r177-postfix-deterministic-replay.json"],
       "capability_impact": "empirical",
       "status": "empirical_pending",
       "owner": "host-agent",
@@ -960,7 +960,7 @@
       "evidence_runs": ["r177"],
       "fix_commit": "b9e1e7e87",
       "fail_first_tests": [],
-      "replay_evidence": ["docs/r177-release-regression-gate.json"],
+      "replay_evidence": ["docs/history/runs/r177-release-regression-gate.json"],
       "capability_impact": "empirical",
       "status": "empirical_pending",
       "owner": "acceptance-platform",
@@ -981,9 +981,9 @@
         "tests/unit/test_host_target_agent_loop.py::test_host_loop_failure_persists_the_original_traceback"
       ],
       "replay_evidence": [
-        "docs/r178-host-contract-trace.json.gz",
-        "docs/r178-behavior-trace.json.gz",
-        "docs/r178-final-state.json.gz"
+        "docs/history/runs/r178-host-contract-trace.json.gz",
+        "docs/history/runs/r178-behavior-trace.json.gz",
+        "docs/history/runs/r178-final-state.json.gz"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1001,7 +1001,7 @@
       "fail_first_tests": [
         "tests/unit/test_host_target_adapters.py::test_observation_controls_are_hoisted_before_tool_schema_validation"
       ],
-      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "replay_evidence": ["docs/history/runs/r178-postfix-deterministic-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-runtime",
@@ -1020,7 +1020,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_upload_parent_autoindex_cannot_supply_upload_artifact_facts",
         "tests/unit/test_phase_g_tool_depth.py::test_upload_parent_autoindex_is_not_the_uploaded_artifact_readback"
       ],
-      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "replay_evidence": ["docs/history/runs/r178-postfix-deterministic-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "host-agent",
@@ -1038,7 +1038,7 @@
         "tests/unit/test_canonical_domain_ledger.py::test_tested_surface_review_triages_only_the_opportunity_it_cited",
         "tests/unit/test_canonical_domain_ledger.py::test_tested_surface_review_does_not_consume_vulnerability_evidence"
       ],
-      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "replay_evidence": ["docs/history/runs/r178-postfix-deterministic-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -1055,7 +1055,7 @@
       "fail_first_tests": [
         "tests/unit/test_host_target_context.py::test_r178_frozen_state_projects_without_replaying_redundant_history"
       ],
-      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "replay_evidence": ["docs/history/runs/r178-postfix-deterministic-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-runtime",
@@ -1072,7 +1072,7 @@
       "fail_first_tests": [
         "tests/unit/test_host_target_adapters.py::test_exact_curl_get_is_reused_across_turns_even_for_a_post_capable_tool"
       ],
-      "replay_evidence": ["docs/r178-postfix-deterministic-replay.json"],
+      "replay_evidence": ["docs/history/runs/r178-postfix-deterministic-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-runtime",
@@ -1090,10 +1090,10 @@
         "tests/unit/test_deploy_assets.py::test_dvwa_preflight_pins_canonical_target_and_end_to_end_marker"
       ],
       "replay_evidence": [
-        "docs/r179-final-state.json.gz",
-        "docs/r179-behavior-trace.json.gz",
-        "docs/r179-tunnel-preflight.json",
-        "docs/r179-postfix-deterministic-replay.json"
+        "docs/history/runs/r179-final-state.json.gz",
+        "docs/history/runs/r179-behavior-trace.json.gz",
+        "docs/history/runs/r179-tunnel-preflight.json",
+        "docs/history/runs/r179-postfix-deterministic-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1113,8 +1113,8 @@
         "tests/unit/test_host_target_adapters.py::test_identical_post_calls_in_one_batch_are_suppressed"
       ],
       "replay_evidence": [
-        "docs/r179-behavior-trace.json.gz",
-        "docs/r179-postfix-deterministic-replay.json"
+        "docs/history/runs/r179-behavior-trace.json.gz",
+        "docs/history/runs/r179-postfix-deterministic-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1136,9 +1136,9 @@
         "tests/unit/test_host_target_worker.py::test_completion_rejects_a_control_plane_status_mismatch"
       ],
       "replay_evidence": [
-        "docs/r180-final-state.json.gz",
-        "docs/r180-events.json.gz",
-        "docs/r180-postfix-deterministic-replay.json"
+        "docs/history/runs/r180-final-state.json.gz",
+        "docs/history/runs/r180-events.json.gz",
+        "docs/history/runs/r180-postfix-deterministic-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1158,7 +1158,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_failed_state_change_semantic_contract_creates_structured_reflexion",
         "tests/unit/test_host_target_agent_loop.py::test_state_change_failure_shape_ignores_marker_but_detects_structural_repairs"
       ],
-      "replay_evidence": ["docs/r180-postfix-deterministic-replay.json"],
+      "replay_evidence": ["docs/history/runs/r180-postfix-deterministic-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-runtime",
@@ -1177,8 +1177,8 @@
         "tests/unit/test_canonical_domain_ledger.py::test_r180_config_backup_aliases_collapse_under_the_live_trace"
       ],
       "replay_evidence": [
-        "docs/r180-final-state.json.gz",
-        "docs/r180-postfix-deterministic-replay.json"
+        "docs/history/runs/r180-final-state.json.gz",
+        "docs/history/runs/r180-postfix-deterministic-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1199,8 +1199,8 @@
         "tests/unit/test_host_target_context.py::test_r180_keeps_the_durable_workset_but_bounds_the_provider_projection"
       ],
       "replay_evidence": [
-        "docs/r180-final-state.json.gz",
-        "docs/r180-postfix-deterministic-replay.json"
+        "docs/history/runs/r180-final-state.json.gz",
+        "docs/history/runs/r180-postfix-deterministic-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1217,8 +1217,8 @@
       "fix_commit": "",
       "fail_first_tests": [],
       "replay_evidence": [
-        "docs/r180-acceptance-scorecard.json",
-        "docs/r180-dvwa-oracle.json"
+        "docs/history/runs/r180-acceptance-scorecard.json",
+        "docs/history/runs/r180-dvwa-oracle.json"
       ],
       "capability_impact": "empirical",
       "status": "empirical_pending",
@@ -1239,9 +1239,9 @@
         "tests/unit/test_agent_framework.py::test_host_target_contract_repair_partial_finish_accepts_open_obligations"
       ],
       "replay_evidence": [
-        "docs/r181-final-state.json.gz",
-        "docs/r181-host-contract-replay.json",
-        "docs/r181-run-report.md"
+        "docs/history/runs/r181-final-state.json.gz",
+        "docs/history/runs/r181-host-contract-replay.json",
+        "docs/history/runs/r181-run-report.md"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1261,9 +1261,9 @@
         "tests/unit/test_control_plane_store.py::test_store_persists_one_host_target_state_outside_the_event_payload"
       ],
       "replay_evidence": [
-        "docs/r181-final-state.json.gz",
-        "docs/r181-host-contract-replay.json",
-        "docs/r181-run-report.md"
+        "docs/history/runs/r181-final-state.json.gz",
+        "docs/history/runs/r181-host-contract-replay.json",
+        "docs/history/runs/r181-run-report.md"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1280,9 +1280,9 @@
       "fix_commit": "",
       "fail_first_tests": [],
       "replay_evidence": [
-        "docs/r181-dvwa-oracle.json",
-        "docs/r181-acceptance-scorecard.json",
-        "docs/r181-after-action.md"
+        "docs/history/runs/r181-dvwa-oracle.json",
+        "docs/history/runs/r181-acceptance-scorecard.json",
+        "docs/history/runs/r181-after-action.md"
       ],
       "capability_impact": "empirical",
       "status": "empirical_pending",
@@ -1303,8 +1303,8 @@
         "tests/unit/test_host_target_agent_loop.py::test_repeated_settlement_finish_preserves_unsubmitted_ready_claim_as_partial"
       ],
       "replay_evidence": [
-        "docs/r184-terminal-causality.json",
-        "docs/NetSec Agent V2单一终止合同.md",
+        "docs/history/runs/r184-terminal-causality.json",
+        "docs/design/NetSec Agent V2单一终止合同.md",
         "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
@@ -1325,8 +1325,8 @@
         "tests/unit/test_host_target_agent_loop.py::test_settlement_contract_repair_exhaustion_finishes_partial_truthfully"
       ],
       "replay_evidence": [
-        "docs/r184-terminal-causality.json",
-        "docs/NetSec Agent V2单一终止合同.md"
+        "docs/history/runs/r184-terminal-causality.json",
+        "docs/design/NetSec Agent V2单一终止合同.md"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1347,8 +1347,8 @@
         "tests/unit/test_host_run_scheduler.py::test_scheduler_compensates_when_the_started_row_commit_fails"
       ],
       "replay_evidence": [
-        "docs/r184-terminal-causality.json",
-        "docs/NetSec Agent V2单一终止合同.md"
+        "docs/history/runs/r184-terminal-causality.json",
+        "docs/design/NetSec Agent V2单一终止合同.md"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1367,7 +1367,7 @@
         "tests/unit/test_resource_read_observation.py::test_separator_aliases_do_not_make_one_existing_artifact_ambiguous"
       ],
       "replay_evidence": [
-        "docs/r184-terminal-causality.json",
+        "docs/history/runs/r184-terminal-causality.json",
         "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
@@ -1384,7 +1384,7 @@
       "evidence_runs": ["r184", "r124", "r145"],
       "fix_commit": "",
       "fail_first_tests": [],
-      "replay_evidence": ["docs/r184-terminal-causality.json"],
+      "replay_evidence": ["docs/history/runs/r184-terminal-causality.json"],
       "capability_impact": "empirical",
       "status": "empirical_pending",
       "owner": "host-agent",
@@ -1402,8 +1402,8 @@
         "tests/unit/test_host_target_agent_loop.py::test_durable_mutation_preserves_redacted_workflow_recovery_requests"
       ],
       "replay_evidence": [
-        "docs/r185-after-action.md",
-        "docs/r185-host-contract-replay.json"
+        "docs/history/runs/r185-after-action.md",
+        "docs/history/runs/r185-host-contract-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1423,7 +1423,7 @@
       ],
       "replay_evidence": [
         "scripts/deterministic_contract_replay.py",
-        "docs/r185-after-action.md"
+        "docs/history/runs/r185-after-action.md"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1443,7 +1443,7 @@
       ],
       "replay_evidence": [
         "scripts/deterministic_contract_replay.py",
-        "docs/r185-after-action.md"
+        "docs/history/runs/r185-after-action.md"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1461,7 +1461,7 @@
       "fail_first_tests": [
         "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_rejects_a_rollback_that_cannot_remove_the_marker"
       ],
-      "replay_evidence": ["docs/r185-host-contract-replay.json"],
+      "replay_evidence": ["docs/history/runs/r185-host-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "tool-runtime",
@@ -1480,7 +1480,7 @@
         "tests/unit/test_canonical_domain_ledger.py::test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection"
       ],
       "replay_evidence": [
-        "docs/r185-final-state.json.gz",
+        "docs/history/runs/r185-final-state.json.gz",
         "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
@@ -1500,7 +1500,7 @@
         "tests/unit/test_canonical_domain_ledger.py::test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection"
       ],
       "replay_evidence": [
-        "docs/r185-final-state.json.gz",
+        "docs/history/runs/r185-final-state.json.gz",
         "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
@@ -1518,9 +1518,9 @@
       "fix_commit": "",
       "fail_first_tests": [],
       "replay_evidence": [
-        "docs/r185-dvwa-oracle.json",
-        "docs/r185-acceptance-scorecard.json",
-        "docs/r185-host-contract-replay.json"
+        "docs/history/runs/r185-dvwa-oracle.json",
+        "docs/history/runs/r185-acceptance-scorecard.json",
+        "docs/history/runs/r185-host-contract-replay.json"
       ],
       "capability_impact": "empirical",
       "status": "empirical_pending",
@@ -1537,8 +1537,8 @@
       "fix_commit": "",
       "fail_first_tests": [],
       "replay_evidence": [
-        "docs/r179-acceptance-scorecard.json",
-        "docs/r179-dvwa-oracle.json"
+        "docs/history/runs/r179-acceptance-scorecard.json",
+        "docs/history/runs/r179-dvwa-oracle.json"
       ],
       "capability_impact": "empirical",
       "status": "empirical_pending",
@@ -1559,9 +1559,9 @@
         "tests/unit/test_host_target_agent_loop.py::test_r187_frozen_state_projects_the_claim_ready_safe_drafts"
       ],
       "replay_evidence": [
-        "docs/r187-final-state.json",
+        "docs/history/runs/r187-final-state.json",
         "scripts/deterministic_contract_replay.py",
-        "docs/r187-postfix-contract-replay.json"
+        "docs/history/runs/r187-postfix-contract-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1581,8 +1581,8 @@
         "tests/unit/test_release_gate.py::test_post_r168_deterministic_contract_replay_passes_all_known_shapes"
       ],
       "replay_evidence": [
-        "docs/r187-counterfactual-oracle.json",
-        "docs/r187-dvwa-oracle.json",
+        "docs/history/runs/r187-counterfactual-oracle.json",
+        "docs/history/runs/r187-dvwa-oracle.json",
         "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
@@ -1603,8 +1603,8 @@
         "tests/unit/test_runtime_ratchet_gate.py::test_runtime_ratchet_rejects_disagreeing_state_projections"
       ],
       "replay_evidence": [
-        "docs/r187-postfix-contract-replay.json",
-        "docs/r187-postfix-maturity-gate.json"
+        "docs/history/runs/r187-postfix-contract-replay.json",
+        "docs/history/runs/r187-postfix-maturity-gate.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1627,7 +1627,7 @@
       ],
       "replay_evidence": [
         "scripts/deterministic_contract_replay.py",
-        "docs/r187-postfix-contract-replay.json"
+        "docs/history/runs/r187-postfix-contract-replay.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1647,8 +1647,8 @@
       ],
       "replay_evidence": [
         "scripts/deterministic_contract_replay.py",
-        "docs/r187-postfix-deterministic-replay.json",
-        "docs/r187-final-state.json"
+        "docs/history/runs/r187-postfix-deterministic-replay.json",
+        "docs/history/runs/r187-final-state.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1669,8 +1669,8 @@
       ],
       "replay_evidence": [
         "scripts/deterministic_contract_replay.py",
-        "docs/r187-postfix-deterministic-replay.json",
-        "docs/r187-postfix-regression-gate.json"
+        "docs/history/runs/r187-postfix-deterministic-replay.json",
+        "docs/history/runs/r187-postfix-regression-gate.json"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1711,7 +1711,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_r189_frozen_state_promotes_ready_evidence_and_bounds_prompt"
       ],
       "replay_evidence": [
-        "docs/r189-frozen-state.json.gz",
+        "docs/history/runs/r189-frozen-state.json.gz",
         "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
@@ -1731,7 +1731,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_claim_cooldown_is_visible_as_obligation_scoped_not_global"
       ],
       "replay_evidence": [
-        "docs/r189-frozen-state.json.gz"
+        "docs/history/runs/r189-frozen-state.json.gz"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1751,7 +1751,7 @@
         "tests/unit/test_host_target_context.py::test_r180_keeps_the_durable_workset_but_bounds_the_provider_projection"
       ],
       "replay_evidence": [
-        "docs/r189-frozen-state.json.gz"
+        "docs/history/runs/r189-frozen-state.json.gz"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -2486,7 +2486,7 @@
         "tests/unit/test_host_target_session_state.py::test_ordinary_target_path_never_injects_a_benchmark_objective",
         "tests/unit/test_host_target_context.py::test_ordinary_context_omits_benchmark_objective_fields"
       ],
-      "replay_evidence": ["docs/benchmark-adapter-boundary.md"],
+      "replay_evidence": ["docs/design/benchmark-adapter-boundary.md"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-platform",
@@ -2505,7 +2505,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_path_content_mode_rejects_literal_schema_placeholders",
         "tests/unit/test_benchmark_adapter_boundary.py::test_one_scope_contract_represents_multiple_benchmark_families"
       ],
-      "replay_evidence": ["docs/r201-failure-closure.json", "scripts/deterministic_contract_replay.py"],
+      "replay_evidence": ["docs/history/runs/r201-failure-closure.json", "scripts/deterministic_contract_replay.py"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "proof-runtime",
@@ -2524,7 +2524,7 @@
         "tests/unit/test_canonical_domain_ledger.py::test_accepted_finding_claim_without_report_fields_remains_an_observation",
         "tests/unit/test_host_preflight.py::test_preflight_does_not_treat_reportless_observation_as_a_finding"
       ],
-      "replay_evidence": ["docs/r201-failure-closure.json", "scripts/deterministic_contract_replay.py"],
+      "replay_evidence": ["docs/history/runs/r201-failure-closure.json", "scripts/deterministic_contract_replay.py"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "settlement-runtime",
@@ -2544,7 +2544,7 @@
         "tests/unit/test_host_target_context.py::test_benchmark_context_surfaces_external_oracle_feedback",
         "tests/unit/test_benchmark_adapter_boundary.py::test_oracle_url_requires_a_declarative_verdict_contract"
       ],
-      "replay_evidence": ["scripts/deterministic_contract_replay.py", "docs/r201-failure-closure.json"],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py", "docs/history/runs/r201-failure-closure.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "benchmark-runtime",
