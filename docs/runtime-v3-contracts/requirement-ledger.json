@@ -1,0 +1,159 @@
+{
+  "schema_version": "netsec.runtime_v3_requirement_ledger/1",
+  "updated_at": "2026-12-09T00:00:00+08:00",
+  "phase": "0.5",
+  "phase_status": "blocked",
+  "phase_blockers": [
+    "formal event/checkpoint implementation",
+    "fake-provider end-to-end vertical slice",
+    "outcome/verifier/evaluator integration",
+    "frontend RunViewModel compatibility",
+    "environment/provider fault injection",
+    "unknown-scenario portability suite"
+  ],
+  "requirements": [
+    {
+      "requirement_id": "V3-DOC-AUTHORITY",
+      "phase": "0.5",
+      "owner": "architecture",
+      "status": "verified",
+      "design_section": "Document Authority; 12.19",
+      "tests": ["tests/unit/test_runtime_v3_plan_contract.py"],
+      "evidence": ["最终改进方案.md", "docs/runtime-v3-contracts/00-authority-and-glossary.md"],
+      "blocking": true,
+      "notes": "Root plan is the only design authority and the contract index links the executable companion documents."
+    },
+    {
+      "requirement_id": "V3-DOC-LAYOUT",
+      "phase": "0.5",
+      "owner": "architecture",
+      "status": "verified",
+      "design_section": "12.19; docs/README.md",
+      "tests": ["tests/unit/test_docs_layout.py"],
+      "evidence": ["docs/README.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Controlled docs tree and active local links are enforced."
+    },
+    {
+      "requirement_id": "V3-FLOW-OWNERSHIP",
+      "phase": "0.5",
+      "owner": "runtime-architecture",
+      "status": "proposed",
+      "design_section": "3.4; 12.1-12.2; 01-ownership-and-lifecycle.md",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/01-ownership-and-lifecycle.md"],
+      "blocking": true,
+      "notes": "Needs executable single-writer and lifecycle conformance tests."
+    },
+    {
+      "requirement_id": "V3-ACTION-OBSERVATION",
+      "phase": "0.5",
+      "owner": "runtime-architecture",
+      "status": "proposed",
+      "design_section": "12.3-12.4; 02-action-observation-errors.md",
+      "tests": ["tests/unit/test_runtime_v3_contracts.py"],
+      "evidence": ["docs/runtime-v3-contracts/02-action-observation-errors.md"],
+      "blocking": true,
+      "notes": "Base action model exists; trust/error taxonomy and consumer integration remain."
+    },
+    {
+      "requirement_id": "V3-EVENT-CHECKPOINT",
+      "phase": "0.5",
+      "owner": "runtime-architecture",
+      "status": "proposed",
+      "design_section": "12.2; 03-events-checkpoint-recovery.md",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/03-events-checkpoint-recovery.md"],
+      "blocking": true,
+      "notes": "EventStore, idempotency, transaction boundary and crash-recovery implementation are not complete."
+    },
+    {
+      "requirement_id": "V3-CAPABILITY-ENVIRONMENT",
+      "phase": "0.5",
+      "owner": "tool-runtime",
+      "status": "in_progress",
+      "design_section": "5; 12.10; 04-capability-and-environment.md",
+      "tests": ["tests/unit/test_runtime_v3_contracts.py"],
+      "evidence": ["configs/runtime-v3.defaults.yaml", "packages/contracts/netsec_runtime_v3_contracts/models.py"],
+      "blocking": true,
+      "notes": "Environment and provider-chain contracts exist; real provider resolution and missing-capability observation tests remain."
+    },
+    {
+      "requirement_id": "V3-OUTCOME-VERIFIER-EVALUATOR",
+      "phase": "0.5",
+      "owner": "verification",
+      "status": "in_progress",
+      "design_section": "12.7-12.8; 05-outcome-verification-evaluator.md",
+      "tests": ["tests/unit/test_runtime_v3_kernel.py", "tests/unit/test_host_target_agent_loop.py"],
+      "evidence": ["docs/runtime-v3-contracts/05-outcome-verification-evaluator.md", "docs/history/runs/r201-failure-closure.json"],
+      "blocking": true,
+      "notes": "V3 verifier gate exists and V2 evaluator feedback is fixed; executable cross-domain OutcomeContract remains."
+    },
+    {
+      "requirement_id": "V3-CONTEXT-MEMORY",
+      "phase": "0.5",
+      "owner": "context-runtime",
+      "status": "proposed",
+      "design_section": "12.9; 06-context-memory-and-trust.md",
+      "tests": ["tests/unit/test_runtime_v3_contracts.py"],
+      "evidence": ["docs/runtime-v3-contracts/06-context-memory-and-trust.md"],
+      "blocking": true,
+      "notes": "Structural context guard exists; stable prefix/compaction/pointer projection is not implemented."
+    },
+    {
+      "requirement_id": "V3-FRONTEND-VIEWMODEL",
+      "phase": "0.5",
+      "owner": "frontend-runtime",
+      "status": "proposed",
+      "design_section": "12.13; 07-frontend-run-viewmodel.md",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"],
+      "blocking": true,
+      "notes": "No V3 ViewModel endpoint or compatibility matrix exists yet."
+    },
+    {
+      "requirement_id": "V3-TEST-RELEASE-GATES",
+      "phase": "0.5",
+      "owner": "quality",
+      "status": "in_progress",
+      "design_section": "12.16; 12.18; 08-testing-and-release-gates.md",
+      "tests": ["tests/unit/test_release_gate.py", "tests/unit/test_runtime_v3_plan_contract.py"],
+      "evidence": ["docs/runtime-v3-contracts/08-testing-and-release-gates.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Existing release gates pass; V3-specific fault and cross-domain gates remain."
+    },
+    {
+      "requirement_id": "V3-MIGRATION-CUTOVER",
+      "phase": "0.5",
+      "owner": "platform",
+      "status": "proposed",
+      "design_section": "12.17; 09-migration-and-cutover.md",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/09-migration-and-cutover.md"],
+      "blocking": true,
+      "notes": "V2 remains the execution baseline; no V3 cutover switch exists."
+    },
+    {
+      "requirement_id": "V3-DELIVERY-GOVERNANCE",
+      "phase": "0.5",
+      "owner": "architecture",
+      "status": "verified",
+      "design_section": "12.21; 10-delivery-governance.md",
+      "tests": ["tests/unit/test_runtime_v3_plan_contract.py", "tests/unit/test_docs_layout.py"],
+      "evidence": ["docs/runtime-v3-contracts/10-delivery-governance.md", "docs/runtime-v3-contracts/requirement-ledger.json"],
+      "blocking": true,
+      "notes": "WIP limits, Definition of Ready/Done, stop-the-line and completion language are documented and guarded."
+    },
+    {
+      "requirement_id": "V3-UNKNOWN-SCENARIO",
+      "phase": "0.5",
+      "owner": "quality",
+      "status": "proposed",
+      "design_section": "12.18; 08-testing-and-release-gates.md",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/08-testing-and-release-gates.md"],
+      "blocking": true,
+      "notes": "Unseen-domain portability suite remains to be created."
+    }
+  ]
+}

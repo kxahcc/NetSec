@@ -14,6 +14,8 @@ executable companion specifications:
 - [07-frontend-run-viewmodel.md](07-frontend-run-viewmodel.md)
 - [08-testing-and-release-gates.md](08-testing-and-release-gates.md)
 - [09-migration-and-cutover.md](09-migration-and-cutover.md)
+- [10-delivery-governance.md](10-delivery-governance.md)
+- [requirement-ledger.json](requirement-ledger.json)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first
 tests, fault injection and a fake-provider vertical slice.
