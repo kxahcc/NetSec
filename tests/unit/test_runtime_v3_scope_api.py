@@ -11,14 +11,28 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane import InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
 
 
-def _client() -> TestClient:
+def _client(tmp_path: Path, monkeypatch) -> TestClient:
+    monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
     settings = ServerSettings(
         allow_legacy_execution=False,
         agent_worker_mode="disabled",
     )
-    client = TestClient(create_app(store=InMemoryControlPlaneStore(), settings=settings))
+    client = TestClient(
+        create_app(
+            store=InMemoryControlPlaneStore(),
+            model_config_store=model_store,
+            settings=settings,
+        )
+    )
     created = client.post(
         "/engagements",
         json={
@@ -32,8 +46,11 @@ def _client() -> TestClient:
     return client
 
 
-def test_engagement_v3_run_uses_control_plane_scope_and_links_task() -> None:
-    client = _client()
+def test_engagement_v3_run_uses_control_plane_scope_and_links_task(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
 
     launched = client.post(
         "/runtime-v3/engagements/eng-v3-scope/runs",
@@ -56,8 +73,11 @@ def test_engagement_v3_run_uses_control_plane_scope_and_links_task() -> None:
     assert task["metadata"]["execution_owner"] == "runtime_v3"
 
 
-def test_engagement_v3_run_rejects_caller_supplied_scope_fields() -> None:
-    client = _client()
+def test_engagement_v3_run_rejects_caller_supplied_scope_fields(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
 
     response = client.post(
         "/runtime-v3/engagements/eng-v3-scope/runs",
@@ -72,8 +92,11 @@ def test_engagement_v3_run_rejects_caller_supplied_scope_fields() -> None:
     assert response.status_code == 422
 
 
-def test_engagement_v3_run_rejects_unapproved_assets_and_evaluatorless_modes() -> None:
-    client = _client()
+def test_engagement_v3_run_rejects_unapproved_assets_and_evaluatorless_modes(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
 
     host = client.post(
         "/runtime-v3/engagements/eng-v3-scope/runs",
