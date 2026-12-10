@@ -56,10 +56,10 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # Phase 6 deliberately adds eight read-only Runtime V3 routes: list, run view,
 # timeline, evidence, artifacts, report, compatibility facade and the engagement
 # host-run alias. They are projection-only and do not change V2 execution.
-# Phase 8 adds the explicit V3 run-start and approval-decision writes while the
-# compatibility facade remains immutable. Direct Host intake remains a ledger
-# blocker and is intentionally not used as a reason to inflate this alarm.
-_EXPECTED_ROUTE_COUNT = 434
+# Phase 8 adds the explicit V3 run-start, approval-decision and the
+# control-plane-owned engagement run entrypoint while the compatibility facade
+# remains immutable.
+_EXPECTED_ROUTE_COUNT = 435
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure

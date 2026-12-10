@@ -278,43 +278,21 @@ export function useAssetHostActions({
   async function prepareHostRuns(assetIds: string[] = selectedAssetIds, findingIds: string[] = []) {
     if (!currentEngagementId || !assetIds.length) throw new Error("Select handoff-ready assets first.");
     const selected = assets.filter((asset) => assetIds.includes(asset.asset_id));
-    const targets = selected.map((asset) => asset.value).filter(Boolean);
-    if (!targets.length) throw new Error("The selected assets have no concrete target values.");
-    const primaryTarget = (
-      selected.find((asset) => asset.asset_type === "service")
-      || selected.find((asset) => asset.asset_type === "ip")
-      || selected[0]
-    ).value;
+    if (!selected.length) throw new Error("The selected assets are unavailable.");
     const objective = findingIds.length
       ? `Perform an authorized Host security assessment for the selected findings: ${findingIds.join(", ")}.`
       : "Perform an authorized Host security assessment for the selected authorized targets.";
-    const launched = (await api.startRuntimeV3Run({
-      engagement_id: currentEngagementId,
+    const launched = (await api.startRuntimeV3EngagementRun(currentEngagementId, {
       objective,
-      target: primaryTarget,
       task_type: "host",
-      scope_targets: Array.from(new Set(targets)),
-      metadata: { finding_ids: findingIds, selected_asset_ids: assetIds },
-    })) as { run_id: string };
-    const linked = (await api.createAgentRuntimeTask(currentEngagementId, {
-      agent_role: "supervisor",
-      status: "running",
+      asset_ids: assetIds,
       mission_id: selectedMissionId,
       conversation_id: selectedConversationId,
       title: "Runtime V3 Host assessment",
-      objective,
-      phase: "runtime_v3",
-      worker_kind: "supervisor",
-      priority: 100,
       actor_id: "operator",
-      metadata: {
-        execution_owner: "runtime_v3",
-        runtime_v3_run_id: launched.run_id,
-        runtime_v3_status: "running",
-        selected_asset_ids: assetIds,
-      },
-    })) as { task: { task_id: string } };
-    setSelectedRuntimeTaskId(linked.task.task_id);
+      metadata: { finding_ids: findingIds },
+    })) as { run_id: string; task_id: string };
+    setSelectedRuntimeTaskId(launched.task_id);
     setHandoffPreview(L("generated.hostRunsPrepared"));
     await afterMutation(L("generated.hostRunsPrepared"));
     notifySuccess(L("generated.hostRunsPrepared"));

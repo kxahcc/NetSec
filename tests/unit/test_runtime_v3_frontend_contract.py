@@ -29,9 +29,10 @@ def test_host_workspace_starts_and_renders_runtime_v3_without_legacy_debt_ui() -
 
     assert "RuntimeV3RunPanel" in host_page
     assert "runtimeV3RunId" in host_page
-    assert "startRuntimeV3Run" in host_actions
+    assert "startRuntimeV3EngagementRun" in host_actions
+    assert "createAgentRuntimeTask" not in host_actions
     assert "prepare_host_runs" not in host_actions
-    assert "runtime_v3_run_id" in host_actions
+    assert "launched.task_id" in host_actions
 
 
 def test_compatibility_facade_is_v3_projected_and_immutable() -> None:

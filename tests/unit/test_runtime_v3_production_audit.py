@@ -15,7 +15,7 @@ def test_product_phase_cannot_hide_unresolved_production_blockers() -> None:
     blockers = tuple(ledger["phase_blockers"])
 
     assert ledger["phase_status"] == "blocked"
-    assert len(blockers) >= 13
+    assert len(blockers) >= 10
     for requirement_id in blockers:
         assert requirement_id in by_id
         assert by_id[requirement_id]["blocking"] is True

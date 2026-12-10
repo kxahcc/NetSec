@@ -33,3 +33,31 @@ class RuntimeV3ApprovalDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     approved: bool
+
+
+class RuntimeV3EngagementRunCreateRequest(BaseModel):
+    """Product-owned V3 run creation; callers cannot supply scope targets."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    objective: str = Field(min_length=1, max_length=10000)
+    task_type: Literal[
+        "web",
+        "api",
+        "benchmark",
+        "ctf",
+        "whitebox",
+        "cryptography",
+        "reverse",
+        "forensics",
+        "host",
+        "general",
+    ] = "web"
+    asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    mission_id: str = Field(default="", max_length=160)
+    conversation_id: str = Field(default="", max_length=180)
+    title: str = Field(default="Runtime V3 execution", min_length=1, max_length=180)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    max_steps: int = Field(default=96, ge=1, le=10000)

@@ -4,9 +4,13 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
-from .runtime_v3_api_models import RuntimeV3ApprovalDecision, RuntimeV3RunRequest
+from .runtime_v3_api_models import (
+    RuntimeV3ApprovalDecision,
+    RuntimeV3EngagementRunCreateRequest,
+    RuntimeV3RunRequest,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -26,6 +30,7 @@ def create_runtime_v3_router(
     store: Any,
     *,
     run_starter: Callable[[Any], Any] | None = None,
+    engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
     approval_decider: Callable[..., Any] | None = None,
 ) -> APIRouter:
     _ensure_runtime_paths()
@@ -58,12 +63,28 @@ def create_runtime_v3_router(
     @router.post("/runs", status_code=202)
     def create_runtime_v3_run(request: RuntimeV3RunRequest) -> Any:
         if run_starter is None:
-            raise HTTPException(status_code=503, detail="runtime v3 execution is unavailable")
+            raise HTTPException(
+                status_code=410,
+                detail=(
+                    "standalone Runtime V3 start is disabled; use the authorized "
+                    "engagement run endpoint"
+                ),
+            )
         try:
             launched = run_starter(request)
             return {"run_id": launched} if isinstance(launched, str) else launched
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    @router.post("/engagements/{engagement_id}/runs", status_code=202)
+    def create_engagement_runtime_v3_run(
+        engagement_id: str,
+        request: RuntimeV3EngagementRunCreateRequest,
+        http_request: Request,
+    ) -> Any:
+        if engagement_run_starter is None:
+            raise HTTPException(status_code=503, detail="Runtime V3 execution is unavailable")
+        return engagement_run_starter(engagement_id, request, http_request)
 
     @router.get("/runs/{run_id}")
     def get_runtime_v3_run(run_id: str) -> Any:
@@ -164,6 +185,7 @@ def register_runtime_v3_routes(
     workspace_directory: str,
     model_config_store: Any,
     run_starter: Callable[[Any], Any] | None = None,
+    engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
 ) -> Any:
     _ensure_runtime_paths()
     from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore
@@ -179,7 +201,8 @@ def register_runtime_v3_routes(
     )
     router = create_runtime_v3_router(
         store,
-        run_starter=run_starter or manager.start,
+        run_starter=run_starter,
+        engagement_run_starter=engagement_run_starter,
         approval_decider=manager.decide_approval,
     )
     # The control-plane app already owns a catch-all static route; extending the

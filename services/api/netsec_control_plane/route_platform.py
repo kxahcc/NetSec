@@ -505,6 +505,7 @@ def register_platform_routes(
                     conversation_id=conversation_id,
                     actor_id=request.actor_id,
                     title=f"Runtime V3: {plan.normalized_goal}"[:180],
+                    asset_ids=tuple(direct_target_asset_ids),
                     existing_task_id=existing_task_id,
                 )
                 runtime_v3_run_id = str(launched.get("run_id") or "")

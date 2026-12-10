@@ -20,6 +20,8 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
 )
 from netsec_agent_framework.runtime_v3.errors import ModelProtocolError  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
+    EvidenceBackedVerifier,
+    ModelBackedJudge,
     RuntimeV3ExecutionBundle,
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
@@ -29,12 +31,15 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
+    Claim,
     EvidenceRef,
     JudgeDecision,
     ModelVisibleContext,
     Observation,
+    OutcomeKind,
     RunEventType,
     RunStatus,
+    TaskSpec,
     TerminationReason,
     VerificationResult,
 )
@@ -197,3 +202,130 @@ def test_background_start_creates_the_run_before_returning_and_reports_completio
     assert completed.wait(timeout=5)
     assert outcomes[0].status == RunStatus.SUCCEEDED
     manager.store.close()
+
+
+def test_manager_compiles_non_evaluator_outcome_contract(
+    tmp_path: Path,
+) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+
+    task = manager._task_for(
+        "v3-web",
+        RuntimeV3RunRequest(
+            objective="Assess the target.",
+            target="https://target.test",
+            task_type="web",
+        ),
+    )
+
+    assert task.outcome_contract is not None
+    assert task.outcome_contract.kind == OutcomeKind.WEB
+    assert task.outcome_contract.cleanup_required is True
+    manager.store.close()
+
+
+def test_manager_rejects_benchmark_without_adapter_before_creating_a_run(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+
+    with pytest.raises(ValueError, match="adapter and evaluator"):
+        manager.start(
+            RuntimeV3RunRequest(
+                objective="Submit the benchmark proof.",
+                task_type="benchmark",
+            ),
+            run_id="v3-benchmark",
+        )
+
+    assert not store.list_runs()
+    store.close()
+
+
+def test_finish_requires_an_accepted_semantic_claim() -> None:
+    ledger = EvidenceLedger()
+    evidence = EvidenceRef(
+        evidence_id="evidence-verifier",
+        observation_id="obs-verifier",
+        target="https://target.test",
+        kind="http_response",
+        summary="response observed",
+    )
+    ledger.record_observation(
+        Observation(
+            observation_id="obs-verifier",
+            run_id="run-verifier",
+            step=0,
+            kind="http_response",
+            status="ok",
+            target="https://target.test",
+            evidence_refs=(evidence,),
+        )
+    )
+    verifier = EvidenceBackedVerifier(ledger)
+    task = TaskSpec(task_id="task-verifier", objective="Verify evidence.")
+    action = AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+    assert verifier.verify(task, action, ()).status == "pending"
+
+    claim = ledger.submit_claim(
+        run_id="run-verifier",
+        step=1,
+        summary="The response contains the expected marker.",
+        evidence_refs=(evidence.evidence_id,),
+    )
+    ledger.ingest_judge_decision(
+        claim,
+        JudgeDecision(
+            status="accepted",
+            reason="exact evidence supports the claim",
+            evidence_refs=(evidence.evidence_id,),
+            judge_id="judge-verifier",
+        ),
+    )
+
+    verification = verifier.verify(task, action, ())
+    assert verification.status == "accepted"
+    assert verification.evidence_refs == (evidence.evidence_id,)
+
+
+def test_model_judge_records_prompt_hash_and_identity() -> None:
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+
+            class Result:
+                message = {
+                    "content": '{"status":"accepted","reason":"evidence matches"}'
+                }
+
+            return Result()
+
+    judge = ModelBackedJudge(Provider(), model_identity="judge-model")
+    decision = judge.judge(
+        Claim(
+            claim_id="claim-judge",
+            run_id="run-judge",
+            step=1,
+            summary="Exact claim",
+            evidence_refs=("evidence-judge",),
+        ),
+        ({"evidence_id": "evidence-judge"},),
+    )
+
+    assert decision.status == "accepted"
+    assert decision.judge_id == "model:judge-model"
+    assert len(decision.prompt_sha256) == 64

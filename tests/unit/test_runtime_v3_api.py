@@ -177,3 +177,44 @@ def test_runtime_v3_execution_and_approval_mutations_are_explicit(
     assert launches
     assert decided.status_code == 200
     assert approvals == [("v3-new", "approval-1", True)]
+
+
+def test_engagement_run_endpoint_owns_scope_and_standalone_start_is_disabled(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path / "v3.sqlite3")
+    launches: list[tuple[str, object]] = []
+    app = FastAPI()
+    app.include_router(
+        create_runtime_v3_router(
+            store,
+            engagement_run_starter=lambda engagement_id, request, http_request: (
+                launches.append((engagement_id, request))
+                or {"run_id": "v3-owned", "task_id": "task-owned"}
+            ),
+        )
+    )
+    client = TestClient(app)
+
+    created = client.post(
+        "/runtime-v3/engagements/eng-owned/runs",
+        json={
+            "objective": "Assess the approved target.",
+            "task_type": "host",
+            "asset_ids": ["asset-approved"],
+        },
+    )
+    standalone = client.post(
+        "/runtime-v3/runs",
+        json={
+            "objective": "Attempt a caller-owned scope.",
+            "task_type": "web",
+            "target": "https://outside.test",
+            "scope_targets": ["https://outside.test"],
+        },
+    )
+
+    assert created.status_code == 202
+    assert created.json()["task_id"] == "task-owned"
+    assert launches[0][0] == "eng-owned"
+    assert standalone.status_code == 410

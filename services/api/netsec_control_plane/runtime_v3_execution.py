@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -32,6 +33,8 @@ from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentSpec,
     JudgeDecision,
     ModelVisibleContext,
+    OutcomeContract,
+    OutcomeKind,
     RunStatus,
     TaskSpec,
     TerminationReason,
@@ -70,7 +73,10 @@ class RuntimeV3ExecutionBundle:
 
 
 class EvidenceBackedVerifier:
-    """Require observed evidence before an open-ended objective can finish."""
+    """Require an accepted semantic verdict before objective completion."""
+
+    def __init__(self, ledger: EvidenceLedger) -> None:
+        self.ledger = ledger
 
     def verify(
         self,
@@ -79,16 +85,23 @@ class EvidenceBackedVerifier:
         observations: tuple[Any, ...],
     ) -> VerificationResult:
         del task, action
-        evidence = tuple(
-            item.evidence_id
-            for observation in observations
-            for item in observation.evidence_refs
+        accepted = tuple(
+            verdict for verdict in self.ledger.verdicts() if verdict.status == "accepted"
         )
-        if evidence:
-            return VerificationResult(status="accepted", evidence_refs=evidence)
+        if accepted:
+            return VerificationResult(
+                status="accepted",
+                evidence_refs=tuple(
+                    dict.fromkeys(
+                        evidence_id
+                        for verdict in accepted
+                        for evidence_id in verdict.evidence_refs
+                    )
+                ),
+            )
         return VerificationResult(
             status="pending",
-            message="finish requires at least one target-backed evidence record",
+            message="finish requires an accepted evidence-bound semantic claim",
         )
 
 
@@ -125,6 +138,9 @@ class ModelBackedJudge:
                 temperature=0,
                 response_format={"type": "json_object"},
             )
+            prompt_sha256 = hashlib.sha256(
+                (system + "\n" + payload).encode("utf-8")
+            ).hexdigest()
             parsed = _parse_json_object(str((result.message or {}).get("content") or ""))
             status = str(parsed.get("status") or "inconclusive").lower()
             if status not in {"accepted", "rejected", "inconclusive"}:
@@ -135,6 +151,7 @@ class ModelBackedJudge:
                 evidence_refs=tuple(claim.evidence_refs),
                 judge_id=f"model:{self.model_identity}",
                 model_identity=self.model_identity,
+                prompt_sha256=prompt_sha256,
             )
         except Exception as exc:  # noqa: BLE001 - judge failure is conservative
             return JudgeDecision(
@@ -405,12 +422,32 @@ class RuntimeV3RunManager:
 
     @staticmethod
     def _task_for(run_id: str, request: RuntimeV3RunRequest) -> TaskSpec:
+        if request.task_type in {"ctf", "benchmark"}:
+            raise ValueError(
+                f"{request.task_type} execution requires an explicit adapter and evaluator"
+            )
+        outcome_kind = {
+            "web": OutcomeKind.WEB,
+            "api": OutcomeKind.API,
+            "whitebox": OutcomeKind.WHITEBOX,
+            "cryptography": OutcomeKind.CRYPTO,
+            "reverse": OutcomeKind.REVERSE,
+            "forensics": OutcomeKind.FORENSICS,
+            "host": OutcomeKind.HOST,
+            "general": OutcomeKind.OPEN_ENDED,
+        }[request.task_type]
         return TaskSpec(
             task_id=f"task-{run_id}",
             objective=request.objective,
             task_type=request.task_type,
             target=request.target,
             capability_packs=request.capability_packs or _packs_for_type(request.task_type),
+            outcome_contract=OutcomeContract(
+                outcome_id=f"outcome-{run_id}",
+                kind=outcome_kind,
+                cleanup_required=request.task_type in {"web", "api", "host"},
+                partial_allowed=True,
+            ),
             metadata={**request.metadata, "engagement_id": request.engagement_id},
         )
 
@@ -454,13 +491,17 @@ class RuntimeV3RunManager:
             )
         )
         approval_gate = InMemoryApprovalGate()
+        ledger = EvidenceLedger()
         runtime = ToolRuntime(
             registry=registry,
             environment=ExecutionEnvironmentSpec(
                 environment_id=f"runtime-v3-{request.engagement_id or 'standalone'}",
                 kind=ExecutionEnvironmentKind.LOCAL_VM,
             ),
-            policy=PolicyEngine(scope=ScopeEnvelope(scope_targets)),
+            policy=PolicyEngine(
+                scope=ScopeEnvelope(scope_targets),
+                workspace=self.workspace_directory,
+            ),
             artifacts=ArtifactStore(self.artifact_directory / _spec_safe(task.task_id)),
             approvals=approval_gate,
         )
@@ -471,9 +512,9 @@ class RuntimeV3RunManager:
             ),
             tools=ToolRuntimeAdapter(runtime),
             capabilities=registry.capabilities_for_task(task),
-            verifier=EvidenceBackedVerifier(),
+            verifier=EvidenceBackedVerifier(ledger),
             judge=ModelBackedJudge(provider, model_identity=model_identity),
-            evidence_ledger=EvidenceLedger(),
+            evidence_ledger=ledger,
             approval_gate=approval_gate,
         )
 

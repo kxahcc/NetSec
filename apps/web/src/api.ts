@@ -1536,6 +1536,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  startRuntimeV3EngagementRun: (engagementId: string, body: unknown) =>
+    requestJson(`/runtime-v3/engagements/${encodeURIComponent(engagementId)}/runs`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   runtimeV3CompatibilityRun: (runId: string) =>
     requestJson(`/runtime-v3/compat/runs/${encodeURIComponent(runId)}`),
   engagementRuntimeV3Run: (engagementId: string, runId: string) =>

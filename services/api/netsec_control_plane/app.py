@@ -22438,13 +22438,89 @@ def create_app(
         legacy_execution_enabled=active_settings.allow_legacy_execution,
     )
 
+    runtime_v3_engagement_starter_holder: dict[str, Any] = {}
     runtime_v3_run_manager = register_runtime_v3_routes(
         app,
         database_path=active_settings.runtime_v3_database_path,
         artifact_directory=active_settings.runtime_v3_artifact_directory,
         workspace_directory=active_settings.runtime_v3_workspace_directory,
         model_config_store=active_model_config_store,
+        engagement_run_starter=lambda engagement_id, request, http_request: (
+            runtime_v3_engagement_starter_holder["start"](
+                engagement_id,
+                request,
+                http_request,
+            )
+        ),
     )
+
+    def _authorized_runtime_v3_scope(
+        *,
+        engagement_id: str,
+        task_type: str,
+        requested_targets: tuple[str, ...],
+        asset_ids: tuple[str, ...],
+    ) -> tuple[str, tuple[str, ...]]:
+        from netsec_agent_framework.runtime_v3.scope import ScopeEnvelope
+
+        engagement = active_store.get_engagement(engagement_id)
+        scope_snapshot = engagement.scope_snapshot
+        roots = tuple(str(item) for item in scope_snapshot.allowed_roots if str(item))
+        if asset_ids:
+            assets = {
+                asset.asset_id: asset
+                for asset in active_store.list_assets(engagement_id)
+            }
+            selected = []
+            for asset_id in dict.fromkeys(asset_ids):
+                asset = assets.get(asset_id)
+                if asset is None:
+                    raise ContractViolation(
+                        f"asset {asset_id} does not belong to engagement {engagement_id}"
+                    )
+                status = str(getattr(asset.status, "value", asset.status))
+                if status != "approved":
+                    raise ContractViolation(
+                        f"asset {asset_id} is not approved for execution"
+                    )
+                if asset.scope_snapshot_id != scope_snapshot.snapshot_id:
+                    raise ContractViolation(
+                        f"asset {asset_id} is not bound to the active scope snapshot"
+                    )
+                selected.append(asset)
+            if task_type == "host" and not selected:
+                raise ContractViolation("Host execution requires approved target assets")
+            values = tuple(dict.fromkeys(str(asset.value) for asset in selected if asset.value))
+            if not values:
+                raise ContractViolation("approved assets have no executable target values")
+            scope_targets = (
+                values
+                if task_type == "host"
+                else tuple(dict.fromkeys((*roots, *values)))
+            )
+            primary = next(
+                (
+                    str(asset.value)
+                    for asset in selected
+                    if str(getattr(asset.asset_type, "value", asset.asset_type))
+                    in {"service", "url", "root_domain", "ip"}
+                ),
+                values[0],
+            )
+            return primary, scope_targets
+
+        if not roots:
+            raise ContractViolation("engagement scope has no authorized roots")
+        envelope = ScopeEnvelope(roots)
+        requested = tuple(dict.fromkeys(item for item in requested_targets if item))
+        for target in requested:
+            decision = envelope.authorize(target)
+            if not decision.allowed:
+                raise ContractViolation(
+                    f"requested target is outside engagement scope: {target}"
+                )
+        primary = requested[0] if requested else roots[0]
+        return primary, roots
 
     def _start_runtime_v3_run(
         *,
@@ -22457,10 +22533,22 @@ def create_app(
         conversation_id: str,
         actor_id: str,
         title: str,
+        asset_ids: tuple[str, ...] = (),
+        metadata: dict[str, Any] | None = None,
         existing_task_id: str = "",
     ) -> dict[str, str]:
         from .runtime_v3_execution import RuntimeV3RunRequest
 
+        if task_type in {"ctf", "benchmark"}:
+            raise ContractViolation(
+                f"{task_type} execution requires an explicit adapter and evaluator"
+            )
+        target, scope_targets = _authorized_runtime_v3_scope(
+            engagement_id=engagement_id,
+            task_type=task_type,
+            requested_targets=scope_targets or ((target,) if target else ()),
+            asset_ids=asset_ids,
+        )
         run_id = runtime_v3_run_manager.new_run_id()
         task_id = existing_task_id
         if task_id:
@@ -22503,6 +22591,7 @@ def create_app(
                         "execution_owner": "runtime_v3",
                         "runtime_v3_run_id": run_id,
                         "runtime_v3_status": "running",
+                        "selected_asset_ids": list(asset_ids),
                     },
                 ),
             )
@@ -22556,18 +22645,100 @@ def create_app(
                 },
             )
 
-        runtime_v3_run_manager.start(
-            RuntimeV3RunRequest(
-                engagement_id=engagement_id,
-                objective=objective,
-                target=target,
-                task_type=task_type,
-                scope_targets=scope_targets,
-            ),
-            run_id=run_id,
-            on_finished=_finished,
-        )
+        try:
+            runtime_v3_run_manager.start(
+                RuntimeV3RunRequest(
+                    engagement_id=engagement_id,
+                    objective=objective,
+                    target=target,
+                    task_type=task_type,
+                    scope_targets=scope_targets,
+                    metadata={
+                        **(metadata or {}),
+                        "selected_asset_ids": list(asset_ids),
+                        "scope_snapshot_id": active_store.get_engagement(
+                            engagement_id
+                        ).scope_snapshot.snapshot_id,
+                    },
+                ),
+                run_id=run_id,
+                on_finished=_finished,
+            )
+        except Exception as exc:
+            emit_control_plane_event(
+                active_store,
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor="runtime_v3",
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                payload={
+                    "task_id": task_id,
+                    "update": {
+                        "status": "failed",
+                        "summary": f"Runtime V3 launch failed: {type(exc).__name__}: {exc}",
+                        "metadata": {
+                            "runtime_v3_status": "failed",
+                            "runtime_v3_launch_error": str(exc),
+                        },
+                    },
+                },
+            )
+            raise
         return {"run_id": run_id, "task_id": task_id}
+
+    def _start_runtime_v3_engagement_run(
+        engagement_id: str,
+        request: Any,
+        http_request: Request,
+    ) -> dict[str, Any]:
+        owner, is_admin = _tenant_owner_from_request(
+            http_request,
+            active_auth_backend=active_auth_backend,
+            active_settings=active_settings,
+        )
+        engagement = active_store.get_engagement(engagement_id)
+        if not is_admin and engagement.owner_user_id != owner:
+            raise HTTPException(status_code=404, detail="resource not found")
+        mission_id = request.mission_id or stage1_mission_id(engagement_id)
+        conversation_id = request.conversation_id or runtime_conversation_id(
+            engagement_id, "supervisor"
+        )
+        if request.mission_id:
+            mission_engagement_id, _, _ = locate_mission(
+                request.mission_id,
+                runtime=runtime,
+            )
+            if mission_engagement_id != engagement_id:
+                raise HTTPException(status_code=404, detail="resource not found")
+        if request.conversation_id:
+            conversation_engagement_id, _, _ = locate_conversation(
+                request.conversation_id,
+                runtime=runtime,
+            )
+            if conversation_engagement_id != engagement_id:
+                raise HTTPException(status_code=404, detail="resource not found")
+        launched = _start_runtime_v3_run(
+            engagement_id=engagement_id,
+            objective=request.objective,
+            target="",
+            task_type=request.task_type,
+            scope_targets=(),
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+            actor_id=request.actor_id,
+            title=request.title,
+            asset_ids=request.asset_ids,
+            metadata={**request.metadata, "max_steps": request.max_steps},
+        )
+        return {
+            **launched,
+            "engagement_id": engagement_id,
+            "mission_id": mission_id,
+            "conversation_id": conversation_id,
+        }
+
+    runtime_v3_engagement_starter_holder["start"] = _start_runtime_v3_engagement_run
 
     register_subagent_profiles_routes(
         app,

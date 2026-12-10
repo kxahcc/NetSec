@@ -4,7 +4,6 @@
   "phase": "8",
   "phase_status": "blocked",
   "phase_blockers": [
-    "V3-PROD-SCOPE",
     "V3-PROD-TERMINAL",
     "V3-PROD-LIFECYCLE",
     "V3-PROD-LEASE",
@@ -13,10 +12,8 @@
     "V3-PROD-CAPABILITY",
     "V3-PROD-APPROVAL",
     "V3-PROD-FRONTEND-CONTROLS",
-    "V3-PROD-BINDING",
     "V3-PROD-ARTIFACT",
     "V3-PROD-EVENT-SCHEMA",
-    "V3-PROD-JUDGE-AUDIT",
     "V3-P8-HOLDOUT",
     "V3-P8-GATES"
   ],
@@ -740,12 +737,12 @@
       "requirement_id": "V3-PROD-SCOPE",
       "phase": "8",
       "owner": "security",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "12.1; 04-capability-and-environment; production scope authority",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_scope_api.py", "tests/unit/test_control_plane_api.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Runtime V3 trusts caller-supplied target/scope and does not bind execution authorization to the engagement scope snapshot or tenant ownership."
+      "notes": "Product V3 run creation is engagement/path owner checked and derives network scope from approved assets or the immutable scope snapshot; caller scope fields are rejected."
     },
     {
       "requirement_id": "V3-PROD-TERMINAL",
@@ -756,7 +753,7 @@
       "tests": [],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Default manager does not compile OutcomeContract/evaluator and its verifier accepts any evidence, so CTF/benchmark/ordinary success authority is incomplete."
+      "notes": "Ordinary tasks compile OutcomeContract and finish requires an accepted semantic verdict. CTF/benchmark now fail closed because evaluator adapter integration is still missing."
     },
     {
       "requirement_id": "V3-PROD-LIFECYCLE",
@@ -839,12 +836,12 @@
       "requirement_id": "V3-PROD-BINDING",
       "phase": "8",
       "owner": "runtime-api",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "Phase 8 atomic run/task identity binding",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_scope_api.py", "tests/unit/test_runtime_v3_frontend_contract.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Host UI starts a run then creates its linked task in a second request, leaving a possible orphan run."
+      "notes": "Host UI uses one control-plane-owned engagement run endpoint; run and linked task identity are established before execution starts."
     },
     {
       "requirement_id": "V3-PROD-ARTIFACT",
@@ -872,12 +869,12 @@
       "requirement_id": "V3-PROD-JUDGE-AUDIT",
       "phase": "8",
       "owner": "verification",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "05-outcome-verification-evaluator Judge auditability",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_execution.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Model Judge decisions leave prompt_sha256 empty, so prompt/hash auditability is incomplete."
+      "notes": "Model Judge decisions now record model identity and a SHA-256 of the exact system/user prompt."
     },
     {
       "requirement_id": "V3-P8-HOLDOUT",
