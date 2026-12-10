@@ -24,6 +24,7 @@ executable companion specifications:
 - [17-phase-6-api-frontend-migration.md](17-phase-6-api-frontend-migration.md)
 - [18-phase-7-headless-cli.md](18-phase-7-headless-cli.md)
 - [19-phase-8-cutover.md](19-phase-8-cutover.md)
+- [20-production-readiness-audit.md](20-production-readiness-audit.md)
 - [requirement-ledger.json](requirement-ledger.json)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first

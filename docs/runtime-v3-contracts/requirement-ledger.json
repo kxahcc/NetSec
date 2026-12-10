@@ -1,9 +1,22 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-10T16:40:00+08:00",
+  "updated_at": "2026-12-10T21:30:00+08:00",
   "phase": "8",
   "phase_status": "blocked",
   "phase_blockers": [
+    "V3-PROD-SCOPE",
+    "V3-PROD-TERMINAL",
+    "V3-PROD-LIFECYCLE",
+    "V3-PROD-LEASE",
+    "V3-PROD-METRICS",
+    "V3-PROD-ENV",
+    "V3-PROD-CAPABILITY",
+    "V3-PROD-APPROVAL",
+    "V3-PROD-FRONTEND-CONTROLS",
+    "V3-PROD-BINDING",
+    "V3-PROD-ARTIFACT",
+    "V3-PROD-EVENT-SCHEMA",
+    "V3-PROD-JUDGE-AUDIT",
     "V3-P8-HOLDOUT",
     "V3-P8-GATES"
   ],
@@ -680,7 +693,7 @@
       "notes": "Web/API and Direct Host operator intake start RuntimeV3RunManager and link the primary runtime task with runtime_v3_run_id."
     },
     {
-      "requirement_id": "V3-P8-FRONTEND",
+      "requirement_id": "V3-P8-FRONTEND-PANEL",
       "phase": "8",
       "owner": "frontend",
       "status": "verified",
@@ -688,7 +701,7 @@
       "tests": ["tests/unit/test_runtime_v3_frontend_contract.py", "tests/unit/test_control_plane_api.py"],
       "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md", "apps/web/src/components/runtime-v3-run-panel.tsx"],
       "blocking": true,
-      "notes": "Task Center selects the linked V3 task and the shared panel polls running V3 projections until terminal."
+      "notes": "Task Center selects the linked V3 task and the shared panel renders stable projections; lifecycle controls are tracked separately as a production blocker."
     },
     {
       "requirement_id": "V3-P8-LEGACY-WRITE",
@@ -713,15 +726,158 @@
       "notes": "All active V3 model, API and frontend paths are guarded against legacy debt/repair/proof DSL tokens; the source is retained only in explicit migration/replay mode."
     },
     {
-      "requirement_id": "V3-P8-HOLDOUT-OFFLINE",
+      "requirement_id": "V3-P8-ROUTING-HOLDOUT",
       "phase": "8",
       "owner": "quality",
       "status": "verified",
-      "design_section": "Phase 8 cross-domain offline holdout",
+      "design_section": "Phase 8 cross-domain routing fixture",
       "tests": ["tests/unit/test_runtime_v3_cross_domain_holdout.py"],
       "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
       "blocking": true,
-      "notes": "One V3 manager completes web, API, whitebox, crypto, reverse, forensics and host holdouts through tool, evidence, Judge and report without core edits."
+      "notes": "Fake-tool fixtures verify that one V3 manager routes web/API/whitebox/crypto/reverse/forensics/host task types through the same kernel. This is not evidence that the real domain tools work."
+    },
+    {
+      "requirement_id": "V3-PROD-SCOPE",
+      "phase": "8",
+      "owner": "security",
+      "status": "blocked",
+      "design_section": "12.1; 04-capability-and-environment; production scope authority",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Runtime V3 trusts caller-supplied target/scope and does not bind execution authorization to the engagement scope snapshot or tenant ownership."
+    },
+    {
+      "requirement_id": "V3-PROD-TERMINAL",
+      "phase": "8",
+      "owner": "verification",
+      "status": "blocked",
+      "design_section": "05-outcome-verification-evaluator; production terminal authority",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Default manager does not compile OutcomeContract/evaluator and its verifier accepts any evidence, so CTF/benchmark/ordinary success authority is incomplete."
+    },
+    {
+      "requirement_id": "V3-PROD-LIFECYCLE",
+      "phase": "8",
+      "owner": "runtime-api",
+      "status": "blocked",
+      "design_section": "01-ownership-and-lifecycle; 03-events-checkpoint-recovery; product controls",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Product API lacks V3 pause/resume/cancel and startup rehydration; daemon-thread execution cannot recover after restart."
+    },
+    {
+      "requirement_id": "V3-PROD-LEASE",
+      "phase": "8",
+      "owner": "runtime-api",
+      "status": "blocked",
+      "design_section": "03-events-checkpoint-recovery single-writer lease",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "EventStore leases exist but RuntimeV3RunManager never acquires or renews one."
+    },
+    {
+      "requirement_id": "V3-PROD-METRICS",
+      "phase": "8",
+      "owner": "observability",
+      "status": "blocked",
+      "design_section": "08-testing-and-release-gates; 12.17",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Provider usage is discarded; V3 has no durable token/cache/cost/contract-failure/duplicate-action ratchet."
+    },
+    {
+      "requirement_id": "V3-PROD-ENV",
+      "phase": "8",
+      "owner": "tool-runtime",
+      "status": "blocked",
+      "design_section": "04-capability-and-environment; execution environment abstraction",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Product manager hardcodes local_vm and does not wire container, platform sandbox, remote MCP or MCP-only providers."
+    },
+    {
+      "requirement_id": "V3-PROD-CAPABILITY",
+      "phase": "8",
+      "owner": "capability-runtime",
+      "status": "blocked",
+      "design_section": "Phase 3 production capability packs; packaging",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Current packs are toy primitives and are not connected to the real Kali tool registry, browser, MCP or competition toolchain."
+    },
+    {
+      "requirement_id": "V3-PROD-APPROVAL",
+      "phase": "8",
+      "owner": "security",
+      "status": "blocked",
+      "design_section": "07-frontend-run-viewmodel approval controls; 12.11",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Approvals lack scope hash and expiry, and pending approvals cannot be recovered through the product manager after restart."
+    },
+    {
+      "requirement_id": "V3-PROD-FRONTEND-CONTROLS",
+      "phase": "8",
+      "owner": "frontend",
+      "status": "blocked",
+      "design_section": "07-frontend-run-viewmodel controls",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "V3 panel lacks pause/resume/cancel, approvals, evaluator feedback, SSE reconnect and planned-state polling coverage."
+    },
+    {
+      "requirement_id": "V3-PROD-BINDING",
+      "phase": "8",
+      "owner": "runtime-api",
+      "status": "blocked",
+      "design_section": "Phase 8 atomic run/task identity binding",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Host UI starts a run then creates its linked task in a second request, leaving a possible orphan run."
+    },
+    {
+      "requirement_id": "V3-PROD-ARTIFACT",
+      "phase": "8",
+      "owner": "api",
+      "status": "blocked",
+      "design_section": "07-frontend-run-viewmodel artifact link",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Artifact content download is not exposed by the default V3 API or panel."
+    },
+    {
+      "requirement_id": "V3-PROD-EVENT-SCHEMA",
+      "phase": "8",
+      "owner": "runtime-architecture",
+      "status": "blocked",
+      "design_section": "03-events-checkpoint-recovery RunEvent schema_version",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "RunEvent schema_version is not persisted in the runtime_v3_events row and rehydrates with the current default."
+    },
+    {
+      "requirement_id": "V3-PROD-JUDGE-AUDIT",
+      "phase": "8",
+      "owner": "verification",
+      "status": "blocked",
+      "design_section": "05-outcome-verification-evaluator Judge auditability",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "blocking": true,
+      "notes": "Model Judge decisions leave prompt_sha256 empty, so prompt/hash auditability is incomplete."
     },
     {
       "requirement_id": "V3-P8-HOLDOUT",
