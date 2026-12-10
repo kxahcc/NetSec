@@ -206,6 +206,21 @@ class CapabilityDescriptor(V3Model):
     cost_class: Literal["free", "local", "metered"] = "local"
 
 
+class CapabilityPackDefinition(V3Model):
+    pack_id: str = Field(min_length=1, max_length=160)
+    version: str = "1"
+    domains: tuple[str, ...] = Field(default_factory=tuple)
+    description: str = Field(min_length=1, max_length=2000)
+    capabilities: tuple[CapabilityDescriptor, ...] = Field(default_factory=tuple)
+
+
+class CapabilitySearchResult(V3Model):
+    pack_id: str
+    description: str
+    capability_ids: tuple[str, ...] = Field(default_factory=tuple)
+    score: int = 0
+
+
 class TaskSpec(V3Model):
     task_id: str = Field(min_length=1, max_length=200)
     objective: str = Field(min_length=1, max_length=10000)

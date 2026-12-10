@@ -10,6 +10,7 @@ V3_CORE = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "ru
 V3_CONTRACTS = ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts"
 PHASE1_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "12-phase-1-agent-kernel.md"
 PHASE2_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "13-phase-2-tool-runtime.md"
+PHASE3_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "14-phase-3-capability-packs.md"
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -104,4 +105,16 @@ def test_phase2_contract_is_linked_and_target_neutral() -> None:
     assert "one failed batch item" in text
     assert "13-phase-2-tool-runtime.md" in index
     assert "dvwa" not in text.casefold()
+
+
+def test_phase3_contract_requires_gap_based_pack_loading() -> None:
+    text = PHASE3_CONTRACT.read_text(encoding="utf-8")
+    index = (ROOT / "docs" / "runtime-v3-contracts" / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Authority: root `最终改进方案.md`, Phase 3" in text
+    assert "capability.search" in text
+    assert "observed gap" in text
+    assert "14-phase-3-capability-packs.md" in index
 

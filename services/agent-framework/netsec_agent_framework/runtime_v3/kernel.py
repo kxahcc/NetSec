@@ -134,6 +134,9 @@ class AgentKernel:
         self._steps_by_run: dict[str, list[AgentStep]] = {}
 
     def _capabilities_for_task(self, task: TaskSpec) -> tuple[CapabilityDescriptor, ...]:
+        capability_source = getattr(self.tools, "capabilities_for_task", None)
+        if callable(capability_source):
+            return tuple(capability_source(task))
         if task.capability_ids:
             wanted = set(task.capability_ids)
             return tuple(
@@ -989,6 +992,7 @@ class AgentKernel:
         consecutive_protocol_failures = 0
         consecutive_provider_failures = 0
         for step in range(start_step, self.max_steps):
+            capabilities = self._capabilities_for_task(task)
             context = self._context(
                 task,
                 run_id,

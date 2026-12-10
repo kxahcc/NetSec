@@ -18,6 +18,7 @@ executable companion specifications:
 - [11-test-strategy-and-ci-efficiency.md](11-test-strategy-and-ci-efficiency.md)
 - [12-phase-1-agent-kernel.md](12-phase-1-agent-kernel.md)
 - [13-phase-2-tool-runtime.md](13-phase-2-tool-runtime.md)
+- [14-phase-3-capability-packs.md](14-phase-3-capability-packs.md)
 - [requirement-ledger.json](requirement-ledger.json)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first

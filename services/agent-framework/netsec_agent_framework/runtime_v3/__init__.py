@@ -10,12 +10,14 @@ from .event_store import (
     TerminalStateConflict,
 )
 from .capabilities import CapabilityRegistry, CapabilityToolAdapter
+from .capability_packs import CapabilityPack, CapabilityPackRegistry
 from .approvals import InMemoryApprovalGate
 from .artifacts import ArtifactStore
 from .context import RuntimeV3ContextBuilder
 from .kernel import AgentKernel
 from .outcomes import outcome_contract_for_task
 from .provider import ModelProviderAdapter
+from .domain_packs import build_domain_pack_registry
 from .providers import (
     BrowserAdapter,
     HttpAdapter,
@@ -43,6 +45,8 @@ __all__ = [
     "AgentKernel",
     "ArtifactStore",
     "BrowserAdapter",
+    "CapabilityPack",
+    "CapabilityPackRegistry",
     "CheckpointPort",
     "CheckpointConflict",
     "CapabilityRegistry",
@@ -75,5 +79,6 @@ __all__ = [
     "ToolRuntime",
     "ToolRuntimeAdapter",
     "outcome_contract_for_task",
+    "build_domain_pack_registry",
 ]
 

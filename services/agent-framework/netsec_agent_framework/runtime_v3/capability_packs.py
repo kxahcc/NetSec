@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from threading import RLock
+from typing import Any, Mapping, Sequence
+
+from netsec_runtime_v3_contracts import (
+    CapabilityDescriptor,
+    CapabilityPackDefinition,
+    CapabilityProviderKind,
+    CapabilitySearchResult,
+    Observation,
+    TaskSpec,
+)
+
+from .capabilities import CapabilityHandler, CapabilityRegistry
+
+
+@dataclass(frozen=True)
+class CapabilityPack:
+    definition: CapabilityPackDefinition
+    handlers: Mapping[CapabilityProviderKind, CapabilityHandler]
+
+
+class CapabilityPackRegistry(CapabilityRegistry):
+    """Registry that activates declarative packs after semantic search."""
+
+    def __init__(
+        self,
+        packs: Sequence[CapabilityPack],
+        *,
+        core_capabilities: Sequence[CapabilityDescriptor] = (),
+        core_handlers: Mapping[CapabilityProviderKind, CapabilityHandler] | None = None,
+        initial_pack_ids: Sequence[str] = (),
+    ) -> None:
+        self._packs = {pack.definition.pack_id: pack for pack in packs}
+        self._core_capabilities = tuple(core_capabilities)
+        self._core_handlers = dict(core_handlers or {})
+        self._active_pack_ids = set(initial_pack_ids)
+        self._lock = RLock()
+        search = CapabilityDescriptor(
+            capability_id="capability.search",
+            domains=("core",),
+            description="Search and activate a capability pack for an observed gap.",
+            input_schema={"query": {"type": "string"}},
+            requires_scope=False,
+            scope_type="none",
+            provider_chain=(CapabilityProviderKind.INTERNAL_SERVICE,),
+        )
+        capabilities = (search, *core_capabilities) + tuple(
+            capability
+            for pack in packs
+            for capability in pack.definition.capabilities
+        )
+        super().__init__(capabilities, self._core_handlers)
+        for pack in packs:
+            for capability in pack.definition.capabilities:
+                for provider, handler in pack.handlers.items():
+                    self.register_handler(
+                        capability.capability_id,
+                        provider,
+                        handler,
+                    )
+        self.register_handler(
+            "capability.search",
+            CapabilityProviderKind.INTERNAL_SERVICE,
+            self._search_handler,
+        )
+
+    @property
+    def active_pack_ids(self) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(sorted(self._active_pack_ids))
+
+    def activate_pack(self, pack_id: str) -> CapabilityPack:
+        pack = self._packs.get(pack_id)
+        if pack is None:
+            raise KeyError(pack_id)
+        with self._lock:
+            self._active_pack_ids.add(pack_id)
+        return pack
+
+    def search(self, query: str, *, limit: int = 5) -> tuple[CapabilitySearchResult, ...]:
+        terms = {
+            item
+            for item in re.split(r"[^a-z0-9_]+", query.casefold())
+            if len(item) >= 2
+        }
+        results: list[CapabilitySearchResult] = []
+        for pack in self._packs.values():
+            definition = pack.definition
+            haystack = " ".join(
+                (
+                    definition.pack_id,
+                    definition.description,
+                    *definition.domains,
+                    *(item.capability_id for item in definition.capabilities),
+                    *(item.description for item in definition.capabilities),
+                )
+            ).casefold()
+            score = sum(haystack.count(term) for term in terms)
+            if score:
+                results.append(
+                    CapabilitySearchResult(
+                        pack_id=definition.pack_id,
+                        description=definition.description,
+                        capability_ids=tuple(
+                            item.capability_id
+                            for item in definition.capabilities
+                        ),
+                        score=score,
+                    )
+                )
+        results.sort(key=lambda item: (-item.score, item.pack_id))
+        return tuple(results[:limit])
+
+    def capabilities_for_task(self, task: TaskSpec) -> tuple[CapabilityDescriptor, ...]:
+        with self._lock:
+            active = set(self._active_pack_ids)
+        if task.capability_packs:
+            requested = set(task.capability_packs)
+            active.update(requested & set(self._packs))
+        selected: list[CapabilityDescriptor] = [
+            item for item in self._capabilities.values() if item.domains == ("core",)
+        ]
+        selected.extend(self._core_capabilities)
+        for pack_id in sorted(active):
+            pack = self._packs.get(pack_id)
+            if pack is not None:
+                selected.extend(pack.definition.capabilities)
+        if task.capability_ids:
+            wanted = set(task.capability_ids)
+            selected = [item for item in selected if item.capability_id in wanted]
+        return tuple(
+            {
+                item.capability_id: item
+                for item in selected
+            }.values()
+        )
+
+    def _search_handler(
+        self,
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Observation | Mapping[str, Any]:
+        query = str(arguments.get("query") or task.objective)
+        results = self.search(query)
+        activated: list[str] = []
+        if bool(arguments.get("activate", True)):
+            for result in results[:1]:
+                self.activate_pack(result.pack_id)
+                activated.append(result.pack_id)
+        return {
+            "kind": "capability_catalog",
+            "status": "ok",
+            "summary": "capability packs matched the observed gap",
+            "payload": {
+                "results": [item.model_dump(mode="json") for item in results],
+                "activated_packs": activated,
+            },
+        }

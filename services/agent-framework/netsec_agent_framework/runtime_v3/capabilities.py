@@ -67,6 +67,17 @@ class CapabilityRegistry:
     ) -> None:
         self._capabilities = {item.capability_id: item for item in capabilities}
         self._handlers = dict(handlers)
+        self._capability_handlers: dict[
+            tuple[str, CapabilityProviderKind], CapabilityHandler
+        ] = {}
+
+    def register_handler(
+        self,
+        capability_id: str,
+        provider: CapabilityProviderKind,
+        handler: CapabilityHandler,
+    ) -> None:
+        self._capability_handlers[(capability_id, provider)] = handler
 
     def capabilities_for_task(self, task: TaskSpec) -> tuple[CapabilityDescriptor, ...]:
         if task.capability_ids:
@@ -147,7 +158,9 @@ class CapabilityRegistry:
                 ActionErrorCode.CAPABILITY_UNAVAILABLE,
                 resolution.unavailable_reason,
             )
-        handler = self._handlers.get(resolution.selected_provider)
+        handler = self._capability_handlers.get(
+            (capability_id, resolution.selected_provider)
+        ) or self._handlers.get(resolution.selected_provider)
         if handler is None:
             return self._error_observation(
                 run_id,

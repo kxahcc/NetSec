@@ -360,3 +360,9 @@ class ToolRuntimeAdapter:
             capability_id=action.tool_id,
             arguments=action.arguments,
         )
+
+    def capabilities_for_task(
+        self,
+        task: TaskSpec,
+    ) -> tuple[CapabilityDescriptor, ...]:
+        return self.runtime.registry.capabilities_for_task(task)

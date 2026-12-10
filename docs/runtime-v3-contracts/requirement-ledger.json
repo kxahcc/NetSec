@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
   "updated_at": "2026-12-10T00:00:00+08:00",
-  "phase": "2",
+  "phase": "3",
   "phase_status": "passed",
   "phase_blockers": [],
   "requirements": [
@@ -323,6 +323,94 @@
       "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md", "docs/gates/release-regression-baseline.json"],
       "blocking": true,
       "notes": "Phase 2 impact gate passes; clean-commit release regression is the final phase boundary check."
+    },
+    {
+      "requirement_id": "V3-P3-PACK-MANIFEST",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "Phase 3; 12.10",
+      "tests": ["tests/unit/test_runtime_v3_capability_packs.py"],
+      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "blocking": true,
+      "notes": "CapabilityPackDefinition and pack metadata roundtrip through contracts."
+    },
+    {
+      "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "Phase 3 discovery contract",
+      "tests": ["tests/unit/test_runtime_v3_capability_packs.py"],
+      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "blocking": true,
+      "notes": "capability.search activates a pack and the kernel refreshes active capabilities next step."
+    },
+    {
+      "requirement_id": "V3-P3-WEB-API",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "Phase 3 order 1",
+      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
+      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "blocking": true,
+      "notes": "Web and API toy requests pass through the same kernel and ToolRuntime."
+    },
+    {
+      "requirement_id": "V3-P3-EXEC-WHITEBOX",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "Phase 3 order 2",
+      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
+      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "blocking": true,
+      "notes": "Generic process and workspace source-read capabilities are declared by pack metadata."
+    },
+    {
+      "requirement_id": "V3-P3-CRYPTO-BINARY-FORENSICS",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "Phase 3 order 3-5",
+      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
+      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "blocking": true,
+      "notes": "Crypto decode, binary inspection and forensic identification toy tasks pass."
+    },
+    {
+      "requirement_id": "V3-P3-HOST-AD",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "Phase 3 order 6",
+      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
+      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "blocking": true,
+      "notes": "Host process and injectable AD directory query capability are declared; AD toy query passes."
+    },
+    {
+      "requirement_id": "V3-P3-HOLDOUT",
+      "phase": "3",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 3 acceptance",
+      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
+      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "blocking": true,
+      "notes": "Six domains complete toy tasks through the same AgentKernel/ToolRuntime via descriptors and adapters."
+    },
+    {
+      "requirement_id": "V3-P3-GATES",
+      "phase": "3",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 3; 12.16",
+      "tests": ["tests/unit/test_runtime_v3_capability_packs.py", "tests/unit/test_runtime_v3_domain_packs.py"],
+      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Phase 3 impact gate passes; clean-commit release regression is the final phase boundary check."
     }
   ]
 }
