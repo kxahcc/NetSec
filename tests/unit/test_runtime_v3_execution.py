@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,15 +15,24 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    AdapterRegistry,
+    ArtifactStore,
+    CapabilityRegistry,
     EvidenceLedger,
     InMemoryApprovalGate,
+    LeaseConflict,
+    PolicyEngine,
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
+    ScopeEnvelope,
+    ToolRuntime,
+    ToolRuntimeAdapter,
 )
 from netsec_agent_framework.runtime_v3.errors import ModelProtocolError  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     EvidenceBackedVerifier,
     ModelBackedJudge,
+    OpenAICompatibleModelCall,
     RuntimeV3ExecutionBundle,
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
@@ -31,15 +42,25 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
+    CapabilityProviderKind,
     Claim,
     EvidenceRef,
+    EffectClass,
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
     JudgeDecision,
+    EvaluatorContract,
+    EvaluatorResponseContract,
     ModelVisibleContext,
     Observation,
+    OutcomeContract,
     OutcomeKind,
+    SubmissionContract,
     RunEventType,
     RunStatus,
     TaskSpec,
+    TaskAdapterSpec,
+    TerminationContract,
     TerminationReason,
     VerificationResult,
 )
@@ -60,6 +81,37 @@ class QueueModel:
     def decide(self, context: ModelVisibleContext, capabilities) -> AgentAction:
         del context, capabilities
         return self.actions.pop(0)
+
+
+class BlockingModel(QueueModel):
+    def __init__(self, entered: threading.Event, release: threading.Event) -> None:
+        super().__init__()
+        self.entered = entered
+        self.release = release
+        self.calls = 0
+
+    def decide(self, context: ModelVisibleContext, capabilities) -> AgentAction:
+        del context, capabilities
+        self.calls += 1
+        if self.calls == 2:
+            self.entered.set()
+            assert self.release.wait(timeout=10)
+        return self.actions.pop(0)
+
+
+class FinishModel:
+    def decide(self, context, capabilities) -> AgentAction:
+        del context, capabilities
+        return AgentAction(kind=ActionKind.FINISH, finish_reason="resumed")
+
+
+class ApprovalModel(QueueModel):
+    def __init__(self) -> None:
+        super().__init__()
+        self.actions = [
+            AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
+            AgentAction(kind=ActionKind.ASK, question="Approve the mutation."),
+        ]
 
 
 class FixtureTools:
@@ -116,9 +168,9 @@ class FixtureJudge:
         )
 
 
-def _bundle() -> RuntimeV3ExecutionBundle:
+def _bundle(model=None) -> RuntimeV3ExecutionBundle:
     return RuntimeV3ExecutionBundle(
-        model=QueueModel(),
+        model=model or QueueModel(),
         tools=FixtureTools(),
         capabilities=FixtureTools().capabilities_for_task(None),
         verifier=FixtureVerifier(),
@@ -169,6 +221,406 @@ def test_model_json_parser_accepts_fenced_action_and_rejects_plain_text() -> Non
 
     with pytest.raises(ModelProtocolError, match="JSON"):
         _parse_json_object("not json")
+
+
+def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None:
+    calls: list[dict[str, object]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            calls.append({"messages": messages, **kwargs})
+            return SimpleNamespace(
+                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+                usage={
+                    "prompt_tokens": 1_000,
+                    "cached_prompt_tokens": 600,
+                    "uncached_prompt_tokens": 400,
+                    "completion_tokens": 100,
+                },
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+        cost_estimator=lambda provider, model, prompt, completion, cached: 0.125,
+    )
+    action = call(
+        ModelVisibleContext(
+            run_id="run-cost",
+            step=1,
+            objective="Finish the fixture.",
+        ),
+        (),
+    )
+
+    assert action == {"kind": "finish", "finish_reason": "done"}
+    assert calls
+    assert {
+        key: call.last_usage[key]
+        for key in (
+            "provider",
+            "model",
+            "prompt_tokens",
+            "cached_prompt_tokens",
+            "uncached_prompt_tokens",
+            "completion_tokens",
+            "estimated_cost_usd",
+        )
+    } == {
+        "provider": "fixture-provider",
+        "model": "fixture-model",
+        "prompt_tokens": 1_000,
+        "cached_prompt_tokens": 600,
+        "uncached_prompt_tokens": 400,
+        "completion_tokens": 100,
+        "estimated_cost_usd": 0.125,
+    }
+    assert call.last_usage["usage_recorded_at"]
+
+
+def test_resume_uses_the_model_binding_frozen_at_run_creation(
+    tmp_path: Path,
+) -> None:
+    current = SimpleNamespace(
+        configured=True,
+        provider="provider-a",
+        model="model-a",
+        base_url="https://provider-a.test/v1",
+        api_path="/chat/completions",
+        auth_env="PROVIDER_A_KEY",
+        backend="openai",
+    )
+    observed: list[object] = []
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: current,
+        secret_provider=lambda: {},
+        provider_factory=lambda status: observed.append(status) or SimpleNamespace(),
+    )
+    request = RuntimeV3RunRequest(
+        objective="Freeze the model binding.",
+        target="https://target.test",
+        task_type="web",
+        scope_targets=("https://target.test",),
+    )
+    task = manager._task_for("run-frozen-model", request)
+    frozen = dict(task.metadata["model_binding"])
+
+    current.provider = "provider-b"
+    current.model = "model-b"
+    current.base_url = "https://provider-b.test/v1"
+    bundle = manager._production_bundle(task, request)
+
+    assert frozen["provider"] == "provider-a"
+    assert frozen["model"] == "model-a"
+    assert observed == [frozen]
+    assert bundle.model.last_usage == {}
+    manager.store.close()
+
+
+def test_product_runtime_honors_the_run_environment_and_persists_it(
+    tmp_path: Path,
+) -> None:
+    status = SimpleNamespace(
+        configured=True,
+        provider="provider-a",
+        model="model-a",
+        base_url="https://provider-a.test/v1",
+        api_path="/chat/completions",
+        auth_env="PROVIDER_A_KEY",
+        backend="openai",
+    )
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: status,
+        secret_provider=lambda: {},
+        provider_factory=lambda _status: SimpleNamespace(),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="competition-sandbox",
+        kind=ExecutionEnvironmentKind.PLATFORM_SANDBOX,
+        supports_persistent_workspace=True,
+        limits={"available_providers": ["platform_api"]},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Run in the supplied sandbox.",
+        target="https://target.test",
+        task_type="general",
+        scope_targets=("https://target.test",),
+        environment=environment,
+    )
+    task = manager._task_for("run-environment", request)
+    manager.store.create_run("run-environment", task)
+
+    bundle = manager._production_bundle(task, request)
+    resumed_request = manager._request_from_stored_task("run-environment")
+
+    assert task.environment_id == "competition-sandbox"
+    assert bundle.tools.runtime.environment.kind == ExecutionEnvironmentKind.PLATFORM_SANDBOX
+    assert bundle.tools.runtime.environment.environment_id == "competition-sandbox"
+    assert resumed_request.environment == environment.model_copy(
+        update={"workspace": str((tmp_path / "workspace").resolve())}
+    )
+    manager.store.close()
+
+
+def test_product_runtime_builds_remote_shell_from_environment_limits() -> None:
+    environment = ExecutionEnvironmentSpec(
+        environment_id="remote-kali",
+        kind=ExecutionEnvironmentKind.HYBRID,
+        limits={
+            "remote_shell": {
+                "host": "10.134.86.80",
+                "user": "kali",
+                "port": 22,
+                "known_hosts_file": "/workspace/known_hosts",
+                "identity_file": "/workspace/id_ed25519",
+            }
+        },
+    )
+
+    runner = RuntimeV3RunManager._process_runner_for(environment)
+
+    assert runner is not None
+    assert runner.host == "10.134.86.80"
+    assert runner.user == "kali"
+    assert runner.known_hosts_file == "/workspace/known_hosts"
+
+
+def test_product_runtime_exposes_optional_playwright_browser_driver() -> None:
+    environment = ExecutionEnvironmentSpec(
+        environment_id="browser-enabled",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+        supports_browser=True,
+        limits={"browser_timeout_ms": 12000},
+    )
+
+    driver = RuntimeV3RunManager._browser_driver_for(environment)
+
+    assert driver is not None
+    assert driver.timeout_ms == 12000
+
+
+def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
+    tmp_path: Path,
+) -> None:
+    calls: list[dict[str, object]] = []
+    status = SimpleNamespace(
+        configured=True,
+        provider="provider-a",
+        model="model-a",
+        base_url="https://provider-a.test/v1",
+        api_path="/chat/completions",
+        auth_env="PROVIDER_A_KEY",
+        backend="openai",
+    )
+    connector = SimpleNamespace(
+        server_id="competition-tools",
+        enabled=True,
+        approval_status="approved",
+        availability="configured",
+        risk_level="low",
+    )
+    tool = SimpleNamespace(
+        server_id="competition-tools",
+        tool_name="inspect_artifact",
+        title="Inspect artifact",
+        description="Inspect a challenge artifact through the remote tool service.",
+        input_schema={"target": {"type": "string", "required": True}},
+        availability="available_with_server",
+    )
+    catalog = SimpleNamespace(connectors=(connector,), tool_schemas=(tool,))
+
+    class Caller:
+        def call(self, actual_connector, actual_tool, request):
+            calls.append(
+                {
+                    "connector": actual_connector.server_id,
+                    "tool": actual_tool.tool_name,
+                    "arguments": request.arguments,
+                    "confirmed": request.confirmed,
+                }
+            )
+            return SimpleNamespace(
+                status="called",
+                error="",
+                result={"content": "remote artifact inspected"},
+            )
+
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: status,
+        secret_provider=lambda: {},
+        provider_factory=lambda _status: SimpleNamespace(),
+        default_environment=ExecutionEnvironmentSpec(
+            environment_id="mcp-only",
+            kind=ExecutionEnvironmentKind.REMOTE_MCP,
+            limits={
+                "available_providers": ["remote_mcp"],
+                "approval_policy": "auto",
+            },
+        ),
+        mcp_config_store=SimpleNamespace(response=lambda: catalog),
+        mcp_tool_caller=Caller(),
+    )
+    request = RuntimeV3RunRequest(
+        objective="Inspect the remote artifact.",
+        target="https://target.test",
+        task_type="general",
+        scope_targets=("https://target.test",),
+    )
+    task = manager._task_for("run-mcp-product", request)
+    bundle = manager._production_bundle(task, request)
+    capability = next(
+        item for item in bundle.capabilities if item.capability_id.startswith("mcp.")
+    )
+    observation = bundle.tools.runtime.execute(
+        run_id="run-mcp-product",
+        step=1,
+        task=task,
+        capability_id=capability.capability_id,
+        arguments={"target": "https://target.test/artifact"},
+    )
+
+    assert task.capability_packs[-1] == "mcp"
+    assert capability.provider_chain[0].value == "remote_mcp"
+    assert observation.status == "ok"
+    assert observation.summary == "remote artifact inspected"
+    assert observation.payload["content"] == "remote artifact inspected"
+    assert capability.effect_class.value == "read_only"
+    assert calls == [
+        {
+            "connector": "competition-tools",
+            "tool": "inspect_artifact",
+            "arguments": {"target": "https://target.test/artifact"},
+            "confirmed": True,
+        }
+    ]
+    manager.store.close()
+
+
+def test_product_runtime_compiles_ctf_adapter_and_official_evaluator(
+    tmp_path: Path,
+) -> None:
+    status = SimpleNamespace(
+        configured=True,
+        provider="provider-a",
+        model="model-a",
+        base_url="https://provider-a.test/v1",
+        api_path="/chat/completions",
+        auth_env="PROVIDER_A_KEY",
+        backend="openai",
+    )
+    registry = AdapterRegistry()
+    registry.register(
+        TaskAdapterSpec(
+            adapter_id="fixture-ctf",
+            task_type="ctf",
+            objective="Recover and submit the challenge flag.",
+            target="https://target.test/challenge",
+            capability_packs=("web-api", "exec-whitebox"),
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-fixture-ctf",
+                kind=OutcomeKind.CTF,
+                evaluator_required=True,
+            ),
+            evaluator=EvaluatorContract(
+                evaluator_id="fixture-oracle",
+                submission=SubmissionContract(
+                    url="https://oracle.test/submit",
+                    body_template={"flag": "{{solution}}"},
+                ),
+                response=EvaluatorResponseContract(),
+                scope_targets=("https://oracle.test",),
+            ),
+            termination=TerminationContract(mode="evaluator"),
+        )
+    )
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: status,
+        secret_provider=lambda: {},
+        provider_factory=lambda _status: SimpleNamespace(),
+        adapter_registry=registry,
+    )
+    request = RuntimeV3RunRequest(
+        objective="Launch the configured CTF adapter.",
+        target="https://target.test/challenge",
+        task_type="ctf",
+        scope_targets=(
+            "https://target.test/challenge",
+            "https://oracle.test/submit",
+        ),
+        adapter_id="fixture-ctf",
+    )
+
+    task = manager._task_for("run-ctf-adapter", request)
+    bundle = manager._production_bundle(task, request)
+
+    assert task.task_type == "ctf"
+    assert task.adapter_id == "fixture-ctf"
+    assert task.outcome_contract is not None
+    assert task.outcome_contract.evaluator_required is True
+    assert bundle.evaluator is not None
+    manager.store.close()
+
+
+def test_product_artifact_reader_returns_only_run_bound_verified_content(
+    tmp_path: Path,
+) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Store an artifact.",
+        task_type="general",
+    )
+    task = manager._task_for("run-artifact", request)
+    manager.store.create_run("run-artifact", task)
+    store = ArtifactStore(tmp_path / "artifacts" / task.task_id)
+    artifact = store.write(
+        b"verified artifact content",
+        media_type="text/plain",
+        summary="fixture artifact",
+    )
+    observation = Observation(
+        observation_id="obs-artifact",
+        run_id="run-artifact",
+        step=0,
+        kind="artifact",
+        summary="artifact",
+        artifact_refs=(artifact,),
+    )
+    manager.store.append_event(
+        "run-artifact",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": observation.model_dump(mode="json")},
+        idempotency_key="artifact-observation",
+    )
+
+    content, media_type = manager.artifact_content(
+        "run-artifact",
+        artifact.artifact_id,
+    )
+
+    assert content == b"verified artifact content"
+    assert media_type == "text/plain"
+    with pytest.raises(KeyError):
+        manager.artifact_content("run-artifact", "artifact-unknown")
+    manager.store.close()
 
 
 def test_background_start_creates_the_run_before_returning_and_reports_completion(
@@ -329,3 +781,249 @@ def test_model_judge_records_prompt_hash_and_identity() -> None:
     assert decision.status == "accepted"
     assert decision.judge_id == "model:judge-model"
     assert len(decision.prompt_sha256) == 64
+
+
+def test_manager_pause_resume_releases_and_reacquires_the_lease(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    entered = threading.Event()
+    release = threading.Event()
+    factory_calls = 0
+
+    def factory(task, request):
+        nonlocal factory_calls
+        del task, request
+        factory_calls += 1
+        if factory_calls == 1:
+            return _bundle(BlockingModel(entered, release))
+        return _bundle(FinishModel())
+
+    request = RuntimeV3RunRequest(
+        objective="Pause and resume the run.",
+        target="https://target.test",
+        max_steps=8,
+    )
+    run_id = manager.start(request, run_id="v3-pause", bundle_factory=factory)
+    assert entered.wait(timeout=5)
+    paused_summaries = []
+    pauser = threading.Thread(target=lambda: paused_summaries.append(manager.pause(run_id)))
+    pauser.start()
+    deadline = time.monotonic() + 5
+    while manager._controls.get(run_id) != "pause" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    release.set()
+    pauser.join(timeout=5)
+
+    assert paused_summaries[-1].status == RunStatus.PAUSED
+    replacement = store.acquire_lease(run_id, "replacement-worker")
+    store.release_lease(replacement)
+
+    manager.resume(run_id)
+    deadline = time.monotonic() + 5
+    status = RunStatus.RUNNING
+    while time.monotonic() < deadline:
+        status = RuntimeV3ViewModelProjector().project(run_id, store).summary.status
+        if status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.PARTIAL}:
+            break
+        time.sleep(0.01)
+    assert status == RunStatus.SUCCEEDED
+    store.close()
+
+
+def test_single_writer_lease_and_cancel_control(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    first = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    second = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    entered = threading.Event()
+    release = threading.Event()
+    request = RuntimeV3RunRequest(
+        objective="Cancel the run.",
+        target="https://target.test",
+        max_steps=8,
+    )
+    run_id = first.start(
+        request,
+        run_id="v3-cancel",
+        bundle_factory=lambda task, run: _bundle(BlockingModel(entered, release)),
+    )
+    assert entered.wait(timeout=5)
+
+    with pytest.raises(LeaseConflict):
+        second.start(request, run_id=run_id)
+
+    cancelled = []
+    canceller = threading.Thread(
+        target=lambda: cancelled.append(first.cancel(run_id))
+    )
+    canceller.start()
+    deadline = time.monotonic() + 5
+    while first._controls.get(run_id) != "cancel" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    release.set()
+    canceller.join(timeout=5)
+
+    assert cancelled[-1].status == RunStatus.CANCELLED
+    replacement = store.acquire_lease(run_id, "replacement-worker")
+    store.release_lease(replacement)
+    store.close()
+
+
+def test_recover_running_rehydrates_nonterminal_runs_on_startup(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    task = TaskSpec(
+        task_id="task-recover",
+        objective="Recover after restart.",
+        target="https://target.test",
+        metadata={
+            "engagement_id": "eng-recover",
+            "scope_targets": ["https://target.test"],
+            "max_steps": 8,
+        },
+    )
+    store.create_run("v3-recover", task)
+    store.append_event(
+        "v3-recover",
+        RunEventType.RUN_STARTED,
+        {"task_id": task.task_id},
+        idempotency_key="started",
+    )
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    starts: list[tuple[str, str]] = []
+
+    def fake_start(request, *, run_id="", **kwargs):
+        del kwargs
+        starts.append((run_id, request.objective))
+        return run_id
+
+    monkeypatch.setattr(manager, "start", fake_start)
+
+    assert manager.recover_running() == ("v3-recover",)
+    assert starts == [("v3-recover", "Recover after restart.")]
+    store.close()
+
+
+def test_manager_approval_decision_is_durable(tmp_path: Path) -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.write",
+        domains=("fixture",),
+        description="Apply a fixture mutation.",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        scope_type="none",
+        effect_class=EffectClass.MUTATING,
+        risk="high",
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: Observation(
+                observation_id="obs-write",
+                run_id="placeholder",
+                step=0,
+                kind="mutation",
+                summary="mutation requested",
+                target=task.target,
+            )
+        },
+    )
+    tool_runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(),
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+
+    def factory(task, request):
+        del request
+        return RuntimeV3ExecutionBundle(
+            model=ApprovalModel(),
+            tools=ToolRuntimeAdapter(tool_runtime),
+            capabilities=registry.capabilities_for_task(task),
+            verifier=FixtureVerifier(),
+            judge=FixtureJudge(),
+            evidence_ledger=EvidenceLedger(),
+            approval_gate=tool_runtime.approvals,
+        )
+
+    run_id = manager.start(
+        RuntimeV3RunRequest(
+            objective="Await approval.",
+            target="https://target.test",
+            task_type="general",
+            capability_packs=("fixture",),
+            max_steps=4,
+        ),
+        run_id="v3-approval",
+        bundle_factory=factory,
+    )
+    deadline = time.monotonic() + 5
+    while (
+        RuntimeV3ViewModelProjector().project(run_id, store).summary.status
+        != RunStatus.PAUSED
+        and time.monotonic() < deadline
+    ):
+        time.sleep(0.01)
+    events = store.events(run_id)
+    requested = next(
+        event for event in events if event.event_type == RunEventType.APPROVAL_REQUESTED
+    )
+    approval_id = str(requested.payload["approval_id"])
+    assert requested.payload["scope_hash"]
+    assert requested.payload["expires_at"]
+
+    restarted = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    restarted._production_bundle = lambda task, request: factory(task, request)
+    restarted.decide_approval(run_id, approval_id, approved=True)
+
+    assert any(
+        event.event_type == RunEventType.APPROVAL_DECIDED
+        and event.payload["approval_id"] == approval_id
+        for event in store.events(run_id)
+    )
+    store.close()

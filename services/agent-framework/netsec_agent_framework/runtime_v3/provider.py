@@ -26,16 +26,19 @@ class ModelProviderAdapter:
     def __init__(self, *, call: ModelCall, max_attempts: int = 2) -> None:
         self.call = call
         self.max_attempts = max(1, int(max_attempts))
+        self.last_usage: dict[str, Any] = {}
 
     def decide(
         self,
         context: ModelVisibleContext,
         capabilities: tuple[CapabilityDescriptor, ...],
     ) -> AgentAction:
+        self.last_usage = {}
         last_error: Exception | None = None
         for _attempt in range(self.max_attempts):
             try:
                 raw = self.call(context, capabilities)
+                self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
             except (ProviderUnavailableError, ConnectionError) as exc:
                 last_error = exc
                 continue

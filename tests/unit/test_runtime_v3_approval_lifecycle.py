@@ -82,7 +82,12 @@ def _capabilities() -> tuple[CapabilityDescriptor, ...]:
     )
 
 
-def _runtime(tmp_path: Path, tools: MutationTools) -> ToolRuntime:
+def _runtime(
+    tmp_path: Path,
+    tools: MutationTools,
+    *,
+    auto_approve: bool = False,
+) -> ToolRuntime:
     registry = CapabilityRegistry(
         _capabilities(),
         {
@@ -99,7 +104,7 @@ def _runtime(tmp_path: Path, tools: MutationTools) -> ToolRuntime:
         ),
         policy=PolicyEngine(scope=ScopeEnvelope(())),
         artifacts=ArtifactStore(tmp_path / "artifacts"),
-        approvals=InMemoryApprovalGate(),
+        approvals=InMemoryApprovalGate(auto_approve=auto_approve),
     )
 
 
@@ -138,6 +143,8 @@ def test_approval_request_decision_and_resume_are_durable(tmp_path: Path) -> Non
     assert paused.status == RunStatus.PAUSED
     assert first_tools.calls == 0
     approval_id = str(paused.observations[0].payload["approval_id"])
+    assert paused.observations[0].payload["approval_scope_hash"]
+    assert paused.observations[0].payload["approval_expires_at"]
     assert RunEventType.APPROVAL_REQUESTED in {
         event.event_type for event in store.events("run-approval")
     }
@@ -164,3 +171,35 @@ def test_approval_request_decision_and_resume_are_durable(tmp_path: Path) -> Non
 
     assert resumed.status == RunStatus.PAUSED
     assert resumed_tools.calls == 1
+
+
+def test_preauthorized_environment_auto_approves_with_durable_audit(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "auto-approval.sqlite3")
+    tools = MutationTools()
+    result = _kernel(
+        _runtime(tmp_path, tools, auto_approve=True),
+        QueueModel(
+            [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
+                AgentAction(kind=ActionKind.ASK, question="Pause after execution."),
+            ]
+        ),
+        store,
+    ).run(_task(), run_id="run-auto-approval")
+
+    assert result.status == RunStatus.PAUSED
+    assert tools.calls == 1
+    approval = result.observations[0]
+    assert approval.status == "ok"
+    assert approval.payload["approval_status"] == "approved"
+    assert approval.payload["approval_source"] == "platform_policy"
+    events = store.events("run-auto-approval")
+    assert RunEventType.APPROVAL_REQUESTED in {event.event_type for event in events}
+    decided = next(
+        event for event in events
+        if event.event_type == RunEventType.APPROVAL_DECIDED
+    )
+    assert decided.payload["decision"] == "approved"
+    assert decided.payload["source"] == "platform_policy"

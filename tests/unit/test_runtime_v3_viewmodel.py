@@ -190,3 +190,97 @@ def test_approval_decision_is_projected_without_internal_ledger_types(
 
     assert view.approvals[0].approval_id == "approval-1"
     assert view.approvals[0].status == "approved"
+
+
+def test_summary_aggregates_all_model_usage_and_runtime_quality_metrics(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "run-metrics",
+        TaskSpec(
+            task_id="task-metrics",
+            objective="Measure runtime quality without projecting secrets.",
+            task_type="web",
+        ),
+    )
+    planner_action = AgentAction(
+        kind=ActionKind.TOOL,
+        tool_id="web.http",
+        arguments={"url": "https://target.test"},
+    ).model_dump(mode="json")
+    for step, action_id in ((1, "action-1"), (2, "action-2")):
+        store.append_event(
+            "run-metrics",
+            RunEventType.MODEL_DECISION,
+            {
+                "action": planner_action,
+                "action_id": action_id,
+                "usage": {
+                    "provider": "fixture",
+                    "model": "fixture-model",
+                    "prompt_tokens": 100,
+                    "cached_prompt_tokens": 25,
+                    "uncached_prompt_tokens": 75,
+                    "completion_tokens": 10,
+                    "estimated_cost_usd": 0.001,
+                },
+            },
+            idempotency_key=f"model-{step}",
+        )
+        store.append_event(
+            "run-metrics",
+            RunEventType.ACTION_ACCEPTED,
+            {
+                "action_id": action_id,
+                "kind": "tool",
+                "tool_id": "web.http",
+            },
+            idempotency_key=f"accepted-{step}",
+        )
+    store.append_event(
+        "run-metrics",
+        RunEventType.VERDICT_RECORDED,
+        {
+            "usage": {
+                "provider": "fixture",
+                "model": "fixture-model",
+                "prompt_tokens": 40,
+                "cached_prompt_tokens": 10,
+                "uncached_prompt_tokens": 30,
+                "completion_tokens": 5,
+                "estimated_cost_usd": 0.0005,
+            },
+        },
+        idempotency_key="verdict-usage",
+    )
+    invalid = Observation(
+        observation_id="obs-invalid",
+        run_id="run-metrics",
+        step=2,
+        kind="tool_error",
+        status="error",
+        error_code="invalid_argument",
+        source_capability="web.http",
+        summary="invalid tool arguments",
+    )
+    store.append_event(
+        "run-metrics",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": invalid.model_dump(mode="json")},
+        idempotency_key="invalid-observation",
+    )
+
+    summary = RuntimeV3ViewModelProjector().project("run-metrics", store).summary
+
+    assert summary.provider_identity == "fixture"
+    assert summary.model_identity == "fixture-model"
+    assert summary.model_calls == 3
+    assert summary.prompt_tokens == 240
+    assert summary.cached_prompt_tokens == 60
+    assert summary.uncached_prompt_tokens == 180
+    assert summary.completion_tokens == 25
+    assert summary.cache_hit_rate == 0.25
+    assert summary.estimated_cost_usd == 0.0025
+    assert summary.contract_failure_count == 1
+    assert summary.duplicate_action_count == 1

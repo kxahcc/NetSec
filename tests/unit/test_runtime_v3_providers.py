@@ -19,6 +19,8 @@ from netsec_agent_framework.runtime_v3.providers import (  # noqa: E402
     McpBridge,
     PersistentProcessSession,
     PersistentShellSession,
+    PlaywrightBrowserDriver,
+    SshProcessRunner,
 )
 
 
@@ -71,6 +73,43 @@ def test_persistent_shell_runs_multiple_commands_without_restart() -> None:
 
     assert "one" in first
     assert "two" in second
+
+
+def test_ssh_process_runner_uses_strict_host_and_argument_escaping() -> None:
+    captured: list[tuple[list[str], str | None]] = []
+
+    class Transport:
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del env, input_text
+            captured.append((list(argv), cwd))
+            return pytest.importorskip("netsec_agent_framework.runtime_v3.providers").ProcessResult(
+                exit_code=0,
+                stdout="remote-ok",
+                stderr="",
+            )
+
+    runner = SshProcessRunner(
+        host="10.134.86.80",
+        user="kali",
+        port=22,
+        known_hosts_file="/workspace/known_hosts",
+        identity_file="/workspace/id_ed25519",
+        runner=Transport(),
+    )
+    result = runner.run(
+        ["bash", "-lc", "printf '%s' 'space value'"],
+        cwd="/tmp/work dir",
+    )
+
+    assert result.stdout == "remote-ok"
+    argv, cwd = captured[0]
+    assert argv[0] == "ssh"
+    assert "StrictHostKeyChecking=yes" in argv
+    assert "BatchMode=yes" in argv
+    assert "kali@10.134.86.80" in argv
+    assert "cd " in argv[-1]
+    assert "/tmp/work dir" in argv[-1]
+    assert cwd is None
 
 
 def test_http_adapter_treats_all_2xx_as_success_without_following_redirects() -> None:
@@ -128,3 +167,15 @@ def test_browser_and_mcp_adapters_normalize_provider_output() -> None:
     assert browser.artifact_bytes == b"png"
     assert mcp.summary == "fixture_tool:value"
     assert mcp.untrusted is True
+
+
+def test_playwright_browser_driver_executes_a_real_page() -> None:
+    result = PlaywrightBrowserDriver(headless=True, timeout_ms=15000).execute(
+        "content",
+        {
+            "url": "data:text/html,<html><body>browser-marker</body></html>",
+        },
+    )
+
+    assert result["status"] == "ok"
+    assert b"browser-marker" in result["artifact_bytes"]

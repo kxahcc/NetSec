@@ -157,6 +157,7 @@ class DeadlineModel:
     def __init__(self, model: Any, *, deadline: float) -> None:
         self.model = model
         self.deadline = deadline
+        self.last_usage: dict[str, int] = {}
 
     def decide(
         self,
@@ -165,7 +166,9 @@ class DeadlineModel:
     ) -> AgentAction:
         if time.monotonic() >= self.deadline:
             raise ProviderUnavailableError("headless wall-time limit exceeded")
-        return self.model.decide(context, capabilities)
+        action = self.model.decide(context, capabilities)
+        self.last_usage = dict(getattr(self.model, "last_usage", {}) or {})
+        return action
 
 
 class ConstantVerifier:

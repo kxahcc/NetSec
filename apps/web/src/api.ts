@@ -262,6 +262,53 @@ export async function requestJson<T>(path: string, options: RequestInit = {}): P
   return payload as T;
 }
 
+export async function streamRuntimeV3Events(
+  runId: string,
+  after: number,
+  onEvent: (sequence: number) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  let cursor = Math.max(0, after);
+  while (!signal.aborted) {
+    const headers = new Headers({ Accept: "text/event-stream" });
+    const token = getAccessToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    try {
+      const response = await fetch(
+        apiUrl(`/runtime-v3/runs/${encodeURIComponent(runId)}/stream?after=${cursor}`),
+        { headers, signal, credentials: "same-origin" },
+      );
+      if (!response.ok) throw new Error(`SSE HTTP ${response.status}`);
+      const reader = response.body?.getReader();
+      if (!reader) return;
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (!signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const idLine = block.split("\n").find((line) => line.startsWith("id:"));
+          if (idLine) {
+            const sequence = Number(idLine.slice(3).trim());
+            if (Number.isFinite(sequence) && sequence > cursor) {
+              cursor = sequence;
+              onEvent(sequence);
+            }
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+    } catch {
+      if (signal.aborted) return;
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+    }
+  }
+}
+
 export async function requestForm<T>(path: string, body: FormData, options: RequestInit = {}): Promise<T> {
   const response = await fetch(apiUrl(path), {
     ...options,
@@ -1538,6 +1585,21 @@ export const api = {
     }),
   runtimeV3CompatibilityRun: (runId: string) =>
     requestJson(`/runtime-v3/compat/runs/${encodeURIComponent(runId)}`),
+  pauseRuntimeV3Run: (runId: string, body: unknown = { reason: "operator_request" }) =>
+    requestJson(`/runtime-v3/runs/${encodeURIComponent(runId)}:pause`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  resumeRuntimeV3Run: (runId: string, body: unknown = { reason: "operator_request" }) =>
+    requestJson(`/runtime-v3/runs/${encodeURIComponent(runId)}:resume`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  cancelRuntimeV3Run: (runId: string, body: unknown = { reason: "operator_request" }) =>
+    requestJson(`/runtime-v3/runs/${encodeURIComponent(runId)}:cancel`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   engagementRuntimeV3Run: (engagementId: string, runId: string) =>
     requestJson(
       `/runtime-v3/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}`,

@@ -19,7 +19,11 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/agent-framework/netsec_agent_framework/runtime_v3/",
             "services/agent-framework/netsec_agent_framework/__init__.py",
             "services/api/netsec_control_plane/runtime_v3_execution.py",
+            "services/api/netsec_control_plane/runtime_v3_adapters.py",
+            "services/api/netsec_control_plane/runtime_v3_environment.py",
             "configs/runtime-v3.defaults.yaml",
+            "configs/runtime-v3-adapters.yaml",
+            "configs/runtime-v3-metrics-baseline.json",
         ),
         (
             "tests/unit/test_runtime_v3_capabilities.py",
@@ -42,6 +46,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_portability.py",
             "tests/unit/test_runtime_v3_providers.py",
             "tests/unit/test_runtime_v3_react.py",
+            "tests/unit/test_runtime_v3_real_domain_holdout.py",
             "tests/unit/test_runtime_v3_recovery.py",
             "tests/unit/test_runtime_v3_requirement_ledger.py",
             "tests/unit/test_runtime_v3_vertical_slice.py",
@@ -50,6 +55,9 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_task_adapters.py",
             "tests/unit/test_runtime_v3_tool_runtime.py",
             "tests/unit/test_runtime_v3_execution.py",
+            "tests/unit/test_runtime_v3_adapter_config.py",
+            "tests/unit/test_runtime_v3_environment_config.py",
+            "tests/unit/test_runtime_v3_metrics_gate.py",
         ),
     ),
     (
@@ -99,6 +107,10 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         ("scripts/runtime_v3_fast_gate.py",),
         ("tests/unit/test_runtime_v3_fast_gate.py",),
+    ),
+    (
+        ("scripts/runtime_v3_metrics_gate.py",),
+        ("tests/unit/test_runtime_v3_metrics_gate.py",),
     ),
     (
         (

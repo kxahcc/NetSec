@@ -12,12 +12,14 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     AgentKernel,
     ArtifactStore,
+    McpToolAdapter,
     PolicyEngine,
     ScopeEnvelope,
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
 )
+from netsec_agent_framework.runtime_v3.providers import ProcessResult  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
@@ -263,6 +265,53 @@ def test_exec_pack_routes_to_process_handler(tmp_path: Path) -> None:
     assert "exec-ok" in observation.payload["stdout"]
 
 
+def test_exec_pack_honors_the_injected_execution_environment_runner(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    class RemoteRunner:
+        def __init__(self) -> None:
+            self.calls: list[tuple[list[str], str | None]] = []
+
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del env, input_text
+            self.calls.append((list(argv), cwd))
+            return ProcessResult(
+                exit_code=0,
+                stdout="remote-environment-ok",
+                stderr="",
+            )
+
+    runner = RemoteRunner()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_runner=runner,
+    )
+    task = TaskSpec(
+        task_id="task-remote-exec",
+        objective="Run through the configured environment.",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    observation = registry.execute(
+        run_id="run-remote-exec",
+        step=0,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="remote-kali",
+            kind=ExecutionEnvironmentKind.HYBRID,
+        ),
+        capability_id="exec.process.run",
+        arguments={"argv": ["nmap", "-sV", "10.0.0.1"]},
+    )
+
+    assert observation.status == "ok"
+    assert observation.payload["stdout"] == "remote-environment-ok"
+    assert runner.calls == [(["nmap", "-sV", "10.0.0.1"], None)]
+
+
 def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
     calls: list[str] = []
 
@@ -303,3 +352,79 @@ def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
     assert observation.status == "ok"
     assert observation.summary == "browser inspected"
     assert calls == ["navigate"]
+
+
+def test_remote_mcp_tool_is_data_driven_and_runs_in_mcp_only_environment(
+    tmp_path: Path,
+) -> None:
+    invocations: list[dict[str, Any]] = []
+
+    def invoke(arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        invocations.append(dict(arguments))
+        return {
+            "status": "ok",
+            "content": "remote tool observed the marker",
+            "payload": {"marker": "remote-ok"},
+        }
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        mcp_tools=(
+            McpToolAdapter(
+                capability_id="mcp.fixture.inspect",
+                tool_name="fixture_inspect",
+                description="Inspect the supplied challenge through remote MCP.",
+                input_schema={"query": {"type": "string", "required": True}},
+                invoke=invoke,
+            ),
+        ),
+    )
+    task = TaskSpec(
+        task_id="task-mcp",
+        objective="Use a remote MCP capability.",
+        task_type="general",
+        capability_packs=("mcp",),
+    )
+    observation = registry.execute(
+        run_id="run-mcp",
+        step=0,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="mcp-only",
+            kind=ExecutionEnvironmentKind.REMOTE_MCP,
+            limits={"available_providers": ["remote_mcp"]},
+        ),
+        capability_id="mcp.fixture.inspect",
+        arguments={"query": "marker"},
+    )
+
+    assert observation.status == "ok"
+    assert observation.summary == "remote tool observed the marker"
+    assert observation.payload["marker"] == "remote-ok"
+    assert invocations == [{"query": "marker"}]
+
+
+def test_every_domain_capability_exposes_an_executable_input_schema(
+    tmp_path: Path,
+) -> None:
+    registry = build_domain_pack_registry(workspace=tmp_path)
+    task = TaskSpec(
+        task_id="task-schemas",
+        objective="Load all domain packs.",
+        task_type="general",
+        capability_packs=(
+            "web-api",
+            "exec-whitebox",
+            "crypto",
+            "binary-re",
+            "forensics",
+            "host-ad",
+        ),
+    )
+
+    capabilities = registry.capabilities_for_task(task)
+
+    assert capabilities
+    assert all(item.input_schema for item in capabilities)

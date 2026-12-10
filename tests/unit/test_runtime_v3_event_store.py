@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -85,6 +86,31 @@ def test_idempotency_key_cannot_change_payload(tmp_path: Path) -> None:
             {"value": 2},
             idempotency_key="same",
         )
+
+
+def test_event_schema_version_is_persisted_not_reapplied_as_a_default(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "schema-version.sqlite3"
+    store = RuntimeV3SQLiteStore(database)
+    store.create_run(
+        "run-schema",
+        TaskSpec(task_id="task-schema", objective="Persist event schema."),
+    )
+
+    with sqlite3.connect(database) as connection:
+        values = [
+            row[0]
+            for row in connection.execute(
+                "SELECT schema_version FROM runtime_v3_events "
+                "WHERE run_id = 'run-schema' ORDER BY sequence"
+            ).fetchall()
+        ]
+
+    assert values
+    assert set(values) == {"netsec.runtime_v3_event/1"}
+    assert store.events("run-schema")[0].schema_version == values[0]
+    store.close()
 
 
 def test_checkpoint_is_written_with_event_transaction(tmp_path: Path) -> None:

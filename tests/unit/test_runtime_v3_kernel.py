@@ -9,7 +9,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import AgentKernel  # noqa: E402
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    AgentKernel,
+    RuntimeV3SQLiteStore,
+    RuntimeV3ViewModelProjector,
+)
+from netsec_agent_framework.runtime_v3.errors import ModelProtocolError  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
@@ -178,6 +183,43 @@ def test_kernel_stops_only_on_explicit_evaluator_acceptance() -> None:
     assert result.answer == "flag{test}"
     assert result.observations[-1].kind == "evaluator"
     assert result.observations[-1].trust_level == "operator"
+
+
+def test_protocol_failure_usage_is_charged_in_the_durable_summary(
+    tmp_path: Path,
+) -> None:
+    class InvalidModel:
+        last_usage = {
+            "provider": "fixture-provider",
+            "model": "fixture-invalid",
+            "prompt_tokens": 20,
+            "cached_prompt_tokens": 5,
+            "uncached_prompt_tokens": 15,
+            "completion_tokens": 3,
+            "estimated_cost_usd": 0.002,
+        }
+
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            raise ModelProtocolError("invalid JSON")
+
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    result = AgentKernel(
+        model=InvalidModel(),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        event_store=store,
+        max_protocol_failures=1,
+        max_steps=2,
+    ).run(_task("general"), run_id="run-invalid-usage")
+    view = RuntimeV3ViewModelProjector().project("run-invalid-usage", store)
+
+    assert result.status == RunStatus.FAILED
+    assert view.summary.model_calls == 1
+    assert view.summary.prompt_tokens == 20
+    assert view.summary.cached_prompt_tokens == 5
+    assert view.summary.estimated_cost_usd == 0.002
+    assert view.summary.contract_failure_count == 1
 
 
 def test_record_observation_does_not_call_the_tool_runtime() -> None:

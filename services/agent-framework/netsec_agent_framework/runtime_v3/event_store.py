@@ -69,6 +69,7 @@ def _event_fingerprint(row: Mapping[str, object]) -> str:
                 "run_id": row["run_id"],
                 "sequence": row["sequence"],
                 "event_type": row["event_type"],
+                "schema_version": row["schema_version"],
                 "occurred_at": row["occurred_at"],
                 "actor": row["actor"],
                 "correlation_id": row["correlation_id"],
@@ -128,6 +129,7 @@ class RuntimeV3SQLiteStore:
                     sequence INTEGER NOT NULL,
                     event_id TEXT NOT NULL UNIQUE,
                     event_type TEXT NOT NULL,
+                    schema_version TEXT NOT NULL DEFAULT 'netsec.runtime_v3_event/1',
                     occurred_at TEXT NOT NULL,
                     actor TEXT NOT NULL,
                     correlation_id TEXT NOT NULL,
@@ -173,6 +175,11 @@ class RuntimeV3SQLiteStore:
                         f"ALTER TABLE runtime_v3_events "
                         f"ADD COLUMN {name} TEXT NOT NULL DEFAULT ''"
                     )
+            if "schema_version" not in columns:
+                connection.execute(
+                    "ALTER TABLE runtime_v3_events ADD COLUMN schema_version "
+                    "TEXT NOT NULL DEFAULT 'netsec.runtime_v3_event/1'"
+                )
 
     @staticmethod
     def _event_from_row(row: sqlite3.Row) -> RunEvent:
@@ -181,6 +188,7 @@ class RuntimeV3SQLiteStore:
             run_id=row["run_id"],
             sequence=int(row["sequence"]),
             event_type=RunEventType(row["event_type"]),
+            schema_version=row["schema_version"],
             occurred_at=row["occurred_at"],
             actor=row["actor"],
             correlation_id=row["correlation_id"],
@@ -232,11 +240,13 @@ class RuntimeV3SQLiteStore:
                     connection.execute(
                         """
                         INSERT INTO runtime_v3_events
-                            (run_id, sequence, event_id, event_type, occurred_at,
+                            (run_id, sequence, event_id, event_type, schema_version,
+                             occurred_at,
                              actor, correlation_id, idempotency_key, action_id,
                              observation_id, evidence_id, payload_json,
                              payload_sha256, prev_event_sha256)
-                        VALUES (?, 1, ?, ?, ?, 'platform', ?, 'run-created',
+                        VALUES (?, 1, ?, ?, 'netsec.runtime_v3_event/1', ?,
+                                'platform', ?, 'run-created',
                                 '', '', '', ?, ?, '')
                         """,
                         (
@@ -361,11 +371,13 @@ class RuntimeV3SQLiteStore:
                 connection.execute(
                     """
                     INSERT INTO runtime_v3_events
-                        (run_id, sequence, event_id, event_type, occurred_at,
+                        (run_id, sequence, event_id, event_type, schema_version,
+                         occurred_at,
                          actor, correlation_id, idempotency_key, action_id,
                          observation_id, evidence_id, payload_json,
                          payload_sha256, prev_event_sha256)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, 'netsec.runtime_v3_event/1', ?,
+                            ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         run_id,

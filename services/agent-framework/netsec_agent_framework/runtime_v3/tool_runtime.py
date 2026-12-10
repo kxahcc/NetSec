@@ -104,6 +104,7 @@ class ToolRuntime:
                 action_hash=action_hash,
                 target=policy.normalized_target,
                 risk=capability.risk,
+                scope_hash=self.policy.scope_hash,
             )
             if approval.status != "approved":
                 return Observation(
@@ -123,6 +124,13 @@ class ToolRuntime:
                         "approval_action_hash": action_hash,
                         "approval_target": policy.normalized_target,
                         "approval_risk": capability.risk,
+                        "approval_source": approval.source,
+                        "approval_scope_hash": self.policy.scope_hash,
+                        "approval_expires_at": (
+                            approval.expires_at.isoformat()
+                            if approval.expires_at
+                            else ""
+                        ),
                     },
                 )
         observation = self.registry.execute(
@@ -133,10 +141,20 @@ class ToolRuntime:
             capability_id=capability_id,
             arguments=arguments,
         )
+        observation_target = (
+            policy.normalized_target
+            or observation.target
+            or task.target
+            or f"capability://{capability_id}"
+        )
+        if not observation.target:
+            observation = observation.model_copy(
+                update={"target": observation_target}
+            )
         if observation.status == "ok":
             observation = self._capture_artifact(
                 observation,
-                target=policy.normalized_target,
+                target=observation_target,
             )
         if approval is not None:
             payload = dict(observation.payload)
@@ -147,6 +165,13 @@ class ToolRuntime:
                     "approval_action_hash": action_hash,
                     "approval_target": policy.normalized_target,
                     "approval_risk": capability.risk,
+                    "approval_source": approval.source,
+                    "approval_scope_hash": self.policy.scope_hash,
+                    "approval_expires_at": (
+                        approval.expires_at.isoformat()
+                        if approval.expires_at
+                        else ""
+                    ),
                 }
             )
             observation = observation.model_copy(update={"payload": payload})
@@ -284,6 +309,13 @@ class ToolRuntime:
             combined += (
                 f"\n[stdout]\n{stdout}\n[stderr]\n{stderr}".encode("utf-8")
             )
+        if payload:
+            combined += b"\n[payload]\n" + json.dumps(
+                payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ).encode("utf-8")
         if not combined:
             return observation
         content = combined[: self.artifact_capture_limit]

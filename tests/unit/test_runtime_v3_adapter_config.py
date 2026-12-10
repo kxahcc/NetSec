@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.runtime_v3_adapters import (  # noqa: E402
+    load_adapter_registry,
+)
+
+
+def test_checked_in_adapter_catalog_loads_without_core_code_changes() -> None:
+    registry = load_adapter_registry(ROOT / "configs" / "runtime-v3-adapters.yaml")
+
+    with pytest.raises(KeyError):
+        registry.compile("not-configured", task_id="task-missing")
+
+
+def test_declarative_ctf_adapter_is_loaded_from_yaml(tmp_path: Path) -> None:
+    config = tmp_path / "adapters.yaml"
+    config.write_text(
+        "schema_version: netsec.runtime_v3_adapters/1\n"
+        "adapters:\n"
+        "  - adapter_id: fixture-ctf\n"
+        "    task_type: ctf\n"
+        "    objective: Recover the flag.\n"
+        "    target: https://target.test/challenge\n"
+        "    capability_packs: [web-api, exec-whitebox]\n"
+        "    outcome_contract:\n"
+        "      outcome_id: outcome-fixture\n"
+        "      kind: ctf\n"
+        "      evaluator_required: true\n"
+        "    evaluator:\n"
+        "      evaluator_id: fixture-oracle\n"
+        "      submission:\n"
+        "        url: https://oracle.test/submit\n"
+        "        body_template:\n"
+        "          flag: '{{solution}}'\n"
+        "      response: {}\n"
+        "      scope_targets: [https://oracle.test/submit]\n"
+        "    termination:\n"
+        "      mode: evaluator\n",
+        encoding="utf-8",
+    )
+
+    registry = load_adapter_registry(config)
+    task = registry.compile("fixture-ctf", task_id="task-1")
+
+    assert task.adapter_id == "fixture-ctf"
+    assert task.task_type == "ctf"
+    assert task.outcome_contract is not None
+    assert task.outcome_contract.evaluator_required is True
+
+
+def test_duplicate_adapter_ids_fail_closed(tmp_path: Path) -> None:
+    config = tmp_path / "adapters.yaml"
+    spec = (
+        "    - adapter_id: duplicate\n"
+        "      task_type: web\n"
+        "      objective: Inspect a target.\n"
+        "      outcome_contract:\n"
+        "        outcome_id: outcome-duplicate\n"
+        "        kind: web\n"
+    )
+    config.write_text(
+        "schema_version: netsec.runtime_v3_adapters/1\n"
+        "adapters:\n"
+        + spec
+        + spec,
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="duplicate runtime v3 adapter"):
+        load_adapter_registry(config)

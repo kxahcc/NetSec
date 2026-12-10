@@ -22439,12 +22439,51 @@ def create_app(
     )
 
     runtime_v3_engagement_starter_holder: dict[str, Any] = {}
+    runtime_v3_store_holder: dict[str, Any] = {}
+
+    def _authorize_runtime_v3_run_access(
+        http_request: Request,
+        run_id: str,
+    ) -> None:
+        runtime_v3_store = runtime_v3_store_holder.get("store")
+        if runtime_v3_store is None:
+            raise HTTPException(status_code=503, detail="Runtime V3 store unavailable")
+        try:
+            task = runtime_v3_store.task(run_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="runtime v3 run not found") from None
+        engagement_id = str(task.metadata.get("engagement_id") or "")
+        if not engagement_id:
+            raise HTTPException(status_code=404, detail="runtime v3 run is not engagement-scoped")
+        owner, is_admin = _tenant_owner_from_request(
+            http_request,
+            active_auth_backend=active_auth_backend,
+            active_settings=active_settings,
+        )
+        try:
+            engagement = active_store.get_engagement(engagement_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="runtime v3 run not found") from None
+        if not is_admin and engagement.owner_user_id != owner:
+            raise HTTPException(status_code=404, detail="runtime v3 run not found")
+
+    def _can_list_runtime_v3_run(http_request: Request, run_id: str) -> bool:
+        try:
+            _authorize_runtime_v3_run_access(http_request, run_id)
+        except HTTPException:
+            return False
+        return True
+
     runtime_v3_run_manager = register_runtime_v3_routes(
         app,
         database_path=active_settings.runtime_v3_database_path,
         artifact_directory=active_settings.runtime_v3_artifact_directory,
         workspace_directory=active_settings.runtime_v3_workspace_directory,
         model_config_store=active_model_config_store,
+        mcp_config_store=active_mcp_connector_store,
+        read_authorizer=_authorize_runtime_v3_run_access,
+        list_authorizer=_can_list_runtime_v3_run,
+        control_authorizer=_authorize_runtime_v3_run_access,
         engagement_run_starter=lambda engagement_id, request, http_request: (
             runtime_v3_engagement_starter_holder["start"](
                 engagement_id,
@@ -22453,6 +22492,7 @@ def create_app(
             )
         ),
     )
+    runtime_v3_store_holder["store"] = runtime_v3_run_manager.store
 
     def _authorized_runtime_v3_scope(
         *,
@@ -22529,6 +22569,8 @@ def create_app(
         target: str,
         task_type: str,
         scope_targets: tuple[str, ...],
+        environment: Any | None = None,
+        adapter_id: str = "",
         mission_id: str,
         conversation_id: str,
         actor_id: str,
@@ -22606,6 +22648,26 @@ def create_app(
                 run_id=task.host_run_id,
                 payload={"task": task.model_dump(mode="json")},
             )
+            emit_control_plane_event(
+                active_store,
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                payload={
+                    "task_id": task_id,
+                    "update": {
+                        "status": "running",
+                        "summary": "Runtime V3 execution started",
+                        "metadata": {
+                            "execution_owner": "runtime_v3",
+                            "runtime_v3_run_id": run_id,
+                            "runtime_v3_status": "running",
+                        },
+                    },
+                },
+            )
 
         def _finished(outcome: Any) -> None:
             task_status = (
@@ -22653,6 +22715,8 @@ def create_app(
                     target=target,
                     task_type=task_type,
                     scope_targets=scope_targets,
+                    environment=environment,
+                    adapter_id=adapter_id,
                     metadata={
                         **(metadata or {}),
                         "selected_asset_ids": list(asset_ids),
@@ -22724,6 +22788,8 @@ def create_app(
             target="",
             task_type=request.task_type,
             scope_targets=(),
+            environment=request.environment,
+            adapter_id=request.adapter_id,
             mission_id=mission_id,
             conversation_id=conversation_id,
             actor_id=request.actor_id,
@@ -22739,6 +22805,9 @@ def create_app(
         }
 
     runtime_v3_engagement_starter_holder["start"] = _start_runtime_v3_engagement_run
+    if active_settings.runtime_v3_auto_recover:
+        runtime_v3_run_manager.recover_running()
+        runtime_v3_run_manager.start_supervisor()
 
     register_subagent_profiles_routes(
         app,

@@ -668,6 +668,17 @@ class RunSummary(V3Model):
     turn_count: int = 0
     observation_count: int = 0
     evidence_count: int = 0
+    provider_identity: str = ""
+    model_identity: str = ""
+    model_calls: int = 0
+    prompt_tokens: int = 0
+    cached_prompt_tokens: int = 0
+    uncached_prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cache_hit_rate: float = 0.0
+    estimated_cost_usd: float = Field(default=0.0, ge=0.0)
+    contract_failure_count: int = 0
+    duplicate_action_count: int = 0
     latest_evaluator_feedback: EvaluatorFeedback | None = None
     report_status: Literal["not_started", "pending", "final", "failed"] = (
         "not_started"

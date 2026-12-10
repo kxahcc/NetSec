@@ -120,6 +120,9 @@ class ServerSettings(BaseModel):
     runtime_v3_database_path: str = "runtime/state/netsec-runtime-v3.sqlite3"
     runtime_v3_artifact_directory: str = "artifacts/runtime-v3"
     runtime_v3_workspace_directory: str = "runtime/runtime-v3-workspaces"
+    runtime_v3_auto_recover: bool = Field(
+        default_factory=lambda: os.environ.get("NETSEC_RUNTIME_V3_AUTO_RECOVER", "1") != "0"
+    )
 
     @model_validator(mode="after")
     def validate_legacy_worker_mode(self) -> ServerSettings:

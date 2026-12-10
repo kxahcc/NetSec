@@ -64,6 +64,9 @@ def test_engagement_v3_run_uses_control_plane_scope_and_links_task(
     payload = launched.json()
     assert payload["run_id"].startswith("v3-")
     assert payload["task_id"]
+    run_view = client.get(f"/runtime-v3/runs/{payload['run_id']}")
+    assert run_view.status_code == 200, run_view.text
+    assert run_view.json()["summary"]["run_id"] == payload["run_id"]
     runtime = client.get("/engagements/eng-v3-scope/agent-runtime?lightweight=true")
     assert runtime.status_code == 200
     task = next(

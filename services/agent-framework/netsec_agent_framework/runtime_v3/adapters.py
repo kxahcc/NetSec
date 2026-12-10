@@ -170,5 +170,8 @@ class AdapterRegistry:
     def compile(self, adapter_id: str, *, task_id: str) -> TaskSpec:
         return self._adapters[adapter_id].compile_task(task_id=task_id)
 
+    def spec(self, adapter_id: str) -> TaskAdapterSpec:
+        return self._adapters[adapter_id].spec
+
     def evaluator(self, adapter_id: str) -> AdapterEvaluator | None:
         return self._adapters[adapter_id].evaluator_port()

@@ -110,7 +110,7 @@ class DomainJudge:
         ("host", "host-ad", "host.process.run", "10.10.10.5:22"),
     ],
 )
-def test_same_v3_manager_completes_domain_holdout_without_core_edits(
+def test_same_v3_manager_routes_domain_fixtures_without_core_edits(
     tmp_path: Path,
     task_type: str,
     pack_id: str,

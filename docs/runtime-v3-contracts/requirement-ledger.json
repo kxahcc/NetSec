@@ -1,20 +1,9 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-10T21:30:00+08:00",
+  "updated_at": "2026-12-10T23:55:00+08:00",
   "phase": "8",
   "phase_status": "blocked",
   "phase_blockers": [
-    "V3-PROD-TERMINAL",
-    "V3-PROD-LIFECYCLE",
-    "V3-PROD-LEASE",
-    "V3-PROD-METRICS",
-    "V3-PROD-ENV",
-    "V3-PROD-CAPABILITY",
-    "V3-PROD-APPROVAL",
-    "V3-PROD-FRONTEND-CONTROLS",
-    "V3-PROD-ARTIFACT",
-    "V3-PROD-EVENT-SCHEMA",
-    "V3-P8-HOLDOUT",
     "V3-P8-GATES"
   ],
   "requirements": [
@@ -748,20 +737,20 @@
       "requirement_id": "V3-PROD-TERMINAL",
       "phase": "8",
       "owner": "verification",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "05-outcome-verification-evaluator; production terminal authority",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_task_adapters.py", "tests/unit/test_runtime_v3_adapter_config.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Ordinary tasks compile OutcomeContract and finish requires an accepted semantic verdict. CTF/benchmark now fail closed because evaluator adapter integration is still missing."
+      "notes": "Product manager compiles ordinary OutcomeContracts and declarative CTF/benchmark adapters, attaches the official evaluator to the same kernel, and rejects adapter/evaluator endpoints outside engagement scope."
     },
     {
       "requirement_id": "V3-PROD-LIFECYCLE",
       "phase": "8",
       "owner": "runtime-api",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "01-ownership-and-lifecycle; 03-events-checkpoint-recovery; product controls",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_api.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
       "notes": "Product API lacks V3 pause/resume/cancel and startup rehydration; daemon-thread execution cannot recover after restart."
@@ -770,9 +759,9 @@
       "requirement_id": "V3-PROD-LEASE",
       "phase": "8",
       "owner": "runtime-api",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "03-events-checkpoint-recovery single-writer lease",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_event_store.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
       "notes": "EventStore leases exist but RuntimeV3RunManager never acquires or renews one."
@@ -781,42 +770,42 @@
       "requirement_id": "V3-PROD-METRICS",
       "phase": "8",
       "owner": "observability",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "08-testing-and-release-gates; 12.17",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_viewmodel.py", "tests/unit/test_runtime_v3_kernel.py", "tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_metrics_gate.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Provider usage is discarded; V3 has no durable token/cache/cost/contract-failure/duplicate-action ratchet."
+      "notes": "Planner, Judge, malformed-output and failed-run usage are durably projected with model identity, cache rate, cost, contract failures and duplicate accepted actions. A checked-in bootstrap release budget (90% cache, zero contract failures/duplicate actions) gates the first clean run; the accepted run must replace it with measured values."
     },
     {
       "requirement_id": "V3-PROD-ENV",
       "phase": "8",
       "owner": "tool-runtime",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "04-capability-and-environment; execution environment abstraction",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_environment_config.py", "tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_domain_packs.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Product manager hardcodes local_vm and does not wire container, platform sandbox, remote MCP or MCP-only providers."
+      "notes": "RunSpec persists the effective environment; config can select local/container/platform/remote-MCP/hybrid; approved MCP catalogs are registered into the product capability registry; MCP-only execution and pre-authorized approval audit are covered by product tests."
     },
     {
       "requirement_id": "V3-PROD-CAPABILITY",
       "phase": "8",
       "owner": "capability-runtime",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "Phase 3 production capability packs; packaging",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_real_domain_holdout.py", "tests/unit/test_runtime_v3_domain_packs.py", "tests/unit/test_runtime_v3_providers.py", "tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_cli_packaging.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Current packs are toy primitives and are not connected to the real Kali tool registry, browser, MCP or competition toolchain."
+      "notes": "Product execution now connects generic Kali CLI execution through local/container or strict remote SSH, actual Playwright browser inspection/interaction, approved MCP tools, web/API, source, crypto, binary, forensics and AD packs. The real seven-domain holdout passes and the portable image includes core CLI utilities plus optional Chromium."
     },
     {
       "requirement_id": "V3-PROD-APPROVAL",
       "phase": "8",
       "owner": "security",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "07-frontend-run-viewmodel approval controls; 12.11",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_approval_lifecycle.py", "tests/unit/test_runtime_v3_execution.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
       "notes": "Approvals lack scope hash and expiry, and pending approvals cannot be recovered through the product manager after restart."
@@ -825,9 +814,9 @@
       "requirement_id": "V3-PROD-FRONTEND-CONTROLS",
       "phase": "8",
       "owner": "frontend",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "07-frontend-run-viewmodel controls",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_frontend_contract.py", "tests/unit/test_runtime_v3_api.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
       "notes": "V3 panel lacks pause/resume/cancel, approvals, evaluator feedback, SSE reconnect and planned-state polling coverage."
@@ -847,20 +836,20 @@
       "requirement_id": "V3-PROD-ARTIFACT",
       "phase": "8",
       "owner": "api",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "07-frontend-run-viewmodel artifact link",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_api.py", "tests/unit/test_runtime_v3_execution.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Artifact content download is not exposed by the default V3 API or panel."
+      "notes": "The V3 API exposes a tenant-authorized run-bound artifact download and verifies the stored digest before returning content with nosniff/no-store headers."
     },
     {
       "requirement_id": "V3-PROD-EVENT-SCHEMA",
       "phase": "8",
       "owner": "runtime-architecture",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "03-events-checkpoint-recovery RunEvent schema_version",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_event_store.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
       "notes": "RunEvent schema_version is not persisted in the runtime_v3_events row and rehydrates with the current default."
@@ -880,12 +869,12 @@
       "requirement_id": "V3-P8-HOLDOUT",
       "phase": "8",
       "owner": "quality",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "Phase 8 acceptance",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_real_domain_holdout.py", "tests/unit/test_runtime_v3_cross_domain_holdout.py", "tests/unit/test_runtime_v3_adapter_config.py", "tests/unit/test_runtime_v3_execution.py"],
       "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
       "blocking": true,
-      "notes": "Cross-domain V3 holdout and a new benchmark requiring adapter-only changes have not yet been certified."
+      "notes": "The same manager/kernel passes a real seven-domain handler/evidence holdout; the older fake-tool test is retained only as a routing fixture; a declarative adapter catalog and official evaluator compile through the product manager without core edits."
     },
     {
       "requirement_id": "V3-P8-GATES",

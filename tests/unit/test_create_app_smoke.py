@@ -56,10 +56,14 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # Phase 6 deliberately adds eight read-only Runtime V3 routes: list, run view,
 # timeline, evidence, artifacts, report, compatibility facade and the engagement
 # host-run alias. They are projection-only and do not change V2 execution.
-# Phase 8 adds the explicit V3 run-start, approval-decision and the
-# control-plane-owned engagement run entrypoint while the compatibility facade
-# remains immutable.
-_EXPECTED_ROUTE_COUNT = 435
+# Phase 8 adds explicit V3 run-start, approval, control-plane engagement start
+# and pause/resume/cancel controls while the compatibility facade remains
+# immutable.
+# Production-readiness R6 adds the run-bound artifact content download. It is a
+# deliberate V3 product capability backed by digest readback and tenant checks,
+# so the route drift alarm moves with it. The cursor-reconnect SSE projection is
+# the second deliberate Phase 6 capability.
+_EXPECTED_ROUTE_COUNT = 440
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -79,6 +83,8 @@ _CRITICAL_PATHS = (
     "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
     "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope",
     "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope:load",
+    "/runtime-v3/runs/{run_id}/artifacts/{artifact_id}",
+    "/runtime-v3/runs/{run_id}/stream",
     "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources",
     "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources:list",
     "/action-requests/{action_request_id}:decide",

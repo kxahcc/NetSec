@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 
@@ -20,6 +20,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     Observation,
     ReportView,
     RunEventType,
+    RunSummary,
     TaskSpec,
 )
 
@@ -30,6 +31,7 @@ def _store(path: Path) -> RuntimeV3SQLiteStore:
         task_id="task-v3-api",
         objective="Read a verified result.",
         task_type="general",
+        metadata={"engagement_id": "eng-1"},
     )
     store.create_run("run-1", task)
     artifact = ArtifactRef(
@@ -93,14 +95,26 @@ def _store(path: Path) -> RuntimeV3SQLiteStore:
 def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     store = _store(tmp_path / "v3.sqlite3")
     app = FastAPI()
-    app.include_router(create_runtime_v3_router(store))
+    app.include_router(
+        create_runtime_v3_router(
+            store,
+            artifact_reader=lambda _run_id, _artifact_id: (
+                b"verified artifact",
+                "text/plain",
+            ),
+        )
+    )
     client = TestClient(app)
 
     view = client.get("/runtime-v3/runs/run-1")
     timeline = client.get("/runtime-v3/runs/run-1/timeline?after=2")
     evidence = client.get("/runtime-v3/runs/run-1/evidence")
     artifacts = client.get("/runtime-v3/runs/run-1/artifacts")
+    artifact_content = client.get(
+        "/runtime-v3/runs/run-1/artifacts/artifact-1"
+    )
     report = client.get("/runtime-v3/runs/run-1/report")
+    stream = client.get("/runtime-v3/runs/run-1/stream?after=2")
     runs = client.get("/runtime-v3/runs")
 
     assert view.status_code == 200
@@ -113,7 +127,17 @@ def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     assert timeline.json()["cursor"] == body["summary"]["revision"]
     assert evidence.json()["evidence"][0]["artifact_id"] == "artifact-1"
     assert artifacts.json()["artifacts"][0]["artifact_id"] == "artifact-1"
+    assert artifacts.json()["artifacts"][0]["download_uri"].endswith(
+        "/runtime-v3/runs/run-1/artifacts/artifact-1"
+    )
+    assert artifact_content.status_code == 200
+    assert artifact_content.content == b"verified artifact"
+    assert artifact_content.headers["content-type"].startswith("text/plain")
+    assert artifact_content.headers["x-content-type-options"] == "nosniff"
     assert report.json()["report"]["status"] == "final"
+    assert stream.status_code == 200
+    assert "event: runtime-v3-event" in stream.text
+    assert "id: 3" in stream.text
     assert runs.json()[0]["run_id"] == "run-1"
 
 
@@ -218,3 +242,63 @@ def test_engagement_run_endpoint_owns_scope_and_standalone_start_is_disabled(
     assert created.json()["task_id"] == "task-owned"
     assert launches[0][0] == "eng-owned"
     assert standalone.status_code == 410
+
+
+def test_runtime_v3_lifecycle_control_routes_are_explicit(tmp_path: Path) -> None:
+    store = _store(tmp_path / "v3.sqlite3")
+    calls: list[tuple[str, str, str]] = []
+    summary = RunSummary(
+        run_id="run-1",
+        task_id="task-v3-api",
+        objective="Read a verified result.",
+        status="paused",
+    )
+    app = FastAPI()
+    app.include_router(
+        create_runtime_v3_router(
+            store,
+            pause_controller=lambda run_id: (
+                calls.append(("pause", run_id, "")) or summary
+            ),
+            resume_controller=lambda run_id: (
+                calls.append(("resume", run_id, "")) or summary
+            ),
+            cancel_controller=lambda run_id, *, reason: (
+                calls.append(("cancel", run_id, reason)) or summary
+            ),
+        )
+    )
+    client = TestClient(app)
+
+    paused = client.post("/runtime-v3/runs/run-1:pause", json={"reason": "operator"})
+    resumed = client.post("/runtime-v3/runs/run-1:resume", json={"reason": "operator"})
+    cancelled = client.post("/runtime-v3/runs/run-1:cancel", json={"reason": "operator"})
+
+    assert [paused.status_code, resumed.status_code, cancelled.status_code] == [200, 200, 200]
+    assert calls == [
+        ("pause", "run-1", ""),
+        ("resume", "run-1", ""),
+        ("cancel", "run-1", "operator"),
+    ]
+
+
+def test_runtime_v3_reads_fail_closed_when_run_tenant_is_denied(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path / "v3.sqlite3")
+
+    def deny(_request, _run_id: str) -> None:
+        raise HTTPException(status_code=403, detail="run access denied")
+
+    app = FastAPI()
+    app.include_router(
+        create_runtime_v3_router(
+            store,
+            read_authorizer=deny,
+            list_authorizer=lambda _request, _run_id: False,
+        )
+    )
+    client = TestClient(app)
+
+    assert client.get("/runtime-v3/runs/run-1").status_code == 403
+    assert client.get("/runtime-v3/runs").json() == []

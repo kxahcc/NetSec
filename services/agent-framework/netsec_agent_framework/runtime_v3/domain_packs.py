@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -87,11 +88,19 @@ def _file_read_handler(arguments: Mapping[str, Any], task: Any, provider: Capabi
     }
 
 
-def _process_handler(arguments: Mapping[str, Any], task: Any, provider: CapabilityProviderKind):
+def _process_handler(
+    arguments: Mapping[str, Any],
+    task: Any,
+    provider: CapabilityProviderKind,
+    *,
+    runner=None,
+):
+    del task, provider
     argv = tuple(str(item) for item in arguments.get("argv") or ())
-    result = LocalProcessRunner(
+    active_runner = runner or LocalProcessRunner(
         timeout_seconds=float(arguments.get("timeout") or 30)
-    ).run(argv, cwd=arguments.get("cwd"))
+    )
+    result = active_runner.run(argv, cwd=arguments.get("cwd"))
     return {
         "kind": "process_result",
         "status": "ok" if result.exit_code == 0 else "error",
@@ -186,6 +195,7 @@ def _descriptor(
     domains: tuple[str, ...],
     description: str,
     *,
+    input_schema: Mapping[str, Any] | None = None,
     scope_type: str = "none",
     effect: EffectClass = EffectClass.READ_ONLY,
     risk: str = "low",
@@ -195,6 +205,7 @@ def _descriptor(
         capability_id=capability_id,
         domains=domains,
         description=description,
+        input_schema=dict(input_schema or {}),
         scope_type=scope_type,
         effect_class=effect,
         risk=risk,
@@ -206,23 +217,112 @@ def _descriptor(
     )
 
 
+@dataclass(frozen=True)
+class McpToolAdapter:
+    capability_id: str
+    tool_name: str
+    description: str
+    input_schema: Mapping[str, Any]
+    invoke: Callable[[Mapping[str, Any]], Mapping[str, Any]]
+    risk: str = "medium"
+    scope_type: str = "none"
+    effect_class: EffectClass = EffectClass.READ_ONLY
+
+
+def _mcp_handler(tool: McpToolAdapter) -> Callable[..., Mapping[str, Any]]:
+    def handler(
+        arguments: Mapping[str, Any],
+        task: Any,
+        provider: CapabilityProviderKind,
+    ) -> Mapping[str, Any]:
+        del task, provider
+        raw = dict(tool.invoke(arguments) or {})
+        return {
+            "kind": "mcp_tool_result",
+            "status": str(raw.get("status") or "ok"),
+            "summary": str(
+                raw.get("summary") or raw.get("content") or ""
+            ),
+            "payload": dict(raw.get("payload") or raw),
+        }
+
+    return handler
+
+
 def build_domain_pack_registry(
     *,
     workspace: Path,
     http_transport=None,
     browser_driver=None,
     directory_query=None,
+    mcp_tools=(),
+    process_runner=None,
 ) -> CapabilityPackRegistry:
     web_http = _http_handler(http_transport)
     browser = _browser_handler(browser_driver)
     directory = _directory_handler(directory_query)
+    def process(arguments, task, provider):
+        return _process_handler(
+            arguments,
+            task,
+            provider,
+            runner=process_runner,
+        )
     web_caps = (
-        _descriptor("web.http.request", ("web", "http"), "Perform an HTTP web request.", scope_type="network"),
-        _descriptor("api.http.request", ("api", "http"), "Call an HTTP API endpoint.", scope_type="network"),
+        _descriptor(
+            "web.http.request",
+            ("web", "http"),
+            "Perform an HTTP web request.",
+            scope_type="network",
+            input_schema={
+                "url": {"type": "string", "required": True},
+                "method": {"type": "string", "required": False},
+                "headers": {"type": "object", "required": False},
+                "body": {"type": "string", "required": False},
+                "timeout": {"type": "number", "required": False},
+            },
+        ),
+        _descriptor(
+            "api.http.request",
+            ("api", "http"),
+            "Call an HTTP API endpoint.",
+            scope_type="network",
+            input_schema={
+                "url": {"type": "string", "required": True},
+                "method": {"type": "string", "required": False},
+                "headers": {"type": "object", "required": False},
+                "body": {"type": "string", "required": False},
+                "timeout": {"type": "number", "required": False},
+            },
+        ),
     )
     if browser is not None:
         web_caps += (
-            _descriptor("web.browser.inspect", ("web", "browser"), "Inspect a web page in a browser.", scope_type="network"),
+            _descriptor(
+                "web.browser.inspect",
+                ("web", "browser"),
+                "Inspect a web page in a browser.",
+                scope_type="network",
+                input_schema={
+                    "operation": {"type": "string", "required": False},
+                    "url": {"type": "string", "required": True},
+                },
+            ),
+            _descriptor(
+                "web.browser.interact",
+                ("web", "browser"),
+                "Interact with an authorized web page, including click, fill, evaluate and screenshot.",
+                scope_type="network",
+                effect=EffectClass.EXTERNAL_SIDE_EFFECT,
+                risk="high",
+                input_schema={
+                    "operation": {"type": "string", "required": True},
+                    "url": {"type": "string", "required": True},
+                    "selector": {"type": "string", "required": False},
+                    "value": {"type": "string", "required": False},
+                    "expression": {"type": "string", "required": False},
+                },
+            ),
         )
     packs = [
         CapabilityPack(
@@ -244,6 +344,9 @@ def build_domain_pack_registry(
                     {
                         "web.browser.inspect": {
                             CapabilityProviderKind.PYTHON_RUNTIME: browser,
+                        },
+                        "web.browser.interact": {
+                            CapabilityProviderKind.PYTHON_RUNTIME: browser,
                         }
                     }
                     if browser is not None
@@ -260,23 +363,31 @@ def build_domain_pack_registry(
                     _descriptor(
                         "exec.process.run",
                         ("exec",),
-                        "Run a bounded local process.",
+                        "Run any installed security CLI through the configured execution environment, including nmap, ffuf, sqlmap, nuclei, curl, openssl, readelf, objdump, r2, gdb, binwalk and Python.",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
+                        input_schema={
+                            "argv": {"type": "array", "required": True},
+                            "cwd": {"type": "string", "required": False},
+                            "timeout": {"type": "number", "required": False},
+                        },
                     ),
                     _descriptor(
                         "whitebox.file.read",
                         ("whitebox", "source"),
                         "Read a workspace source file.",
                         scope_type="workspace",
+                        input_schema={
+                            "path": {"type": "string", "required": True},
+                        },
                     ),
                 ),
             ),
             {},
             capability_handlers={
                 "exec.process.run": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: _process_handler,
-                    CapabilityProviderKind.NATIVE_PROCESS: _process_handler,
+                    CapabilityProviderKind.PYTHON_RUNTIME: process,
+                    CapabilityProviderKind.NATIVE_PROCESS: process,
                 },
                 "whitebox.file.read": {
                     CapabilityProviderKind.PYTHON_RUNTIME: _file_read_handler,
@@ -289,7 +400,26 @@ def build_domain_pack_registry(
                 domains=("cryptography", "crypto"),
                 description="Cryptographic transform and decoding capability.",
                 capabilities=(
-                    _descriptor("crypto.transform", ("cryptography", "crypto"), "Decode, hash or transform challenge data."),
+                    _descriptor(
+                        "crypto.transform",
+                        ("cryptography", "crypto"),
+                        "Decode, hash or transform challenge data.",
+                        input_schema={
+                            "operation": {
+                                "type": "string",
+                                "required": True,
+                                "enum": [
+                                    "base64_decode",
+                                    "base64_encode",
+                                    "hex_decode",
+                                    "sha256",
+                                    "xor",
+                                ],
+                            },
+                            "data": {"type": "string", "required": True},
+                            "key": {"type": "integer", "required": False},
+                        },
+                    ),
                 ),
             ),
             {CapabilityProviderKind.PYTHON_RUNTIME: _crypto_handler},
@@ -300,7 +430,16 @@ def build_domain_pack_registry(
                 domains=("binary", "reverse"),
                 description="Binary format, hash and strings inspection.",
                 capabilities=(
-                    _descriptor("binary.inspect", ("binary", "reverse"), "Inspect binary strings and format.", scope_type="workspace"),
+                    _descriptor(
+                        "binary.inspect",
+                        ("binary", "reverse"),
+                        "Inspect binary strings and format.",
+                        scope_type="workspace",
+                        input_schema={
+                            "path": {"type": "string", "required": False},
+                            "data": {"type": "string", "required": False},
+                        },
+                    ),
                 ),
             ),
             {CapabilityProviderKind.PYTHON_RUNTIME: _binary_handler},
@@ -311,10 +450,52 @@ def build_domain_pack_registry(
                 domains=("forensics",),
                 description="Artifact identification and forensic hashing.",
                 capabilities=(
-                    _descriptor("forensics.inspect", ("forensics",), "Identify and hash an evidence artifact.", scope_type="workspace"),
+                    _descriptor(
+                        "forensics.inspect",
+                        ("forensics",),
+                        "Identify and hash an evidence artifact.",
+                        scope_type="workspace",
+                        input_schema={
+                            "path": {"type": "string", "required": False},
+                            "data": {"type": "string", "required": False},
+                        },
+                    ),
                 ),
             ),
             {CapabilityProviderKind.PYTHON_RUNTIME: _forensics_handler},
+        ),
+        *(
+            (
+                CapabilityPack(
+                    CapabilityPackDefinition(
+                        pack_id="mcp",
+                        domains=("mcp", "remote"),
+                        description="Approved remote MCP tool catalog.",
+                        capabilities=tuple(
+                            CapabilityDescriptor(
+                                capability_id=tool.capability_id,
+                                domains=("mcp", "remote"),
+                                description=tool.description,
+                                input_schema=dict(tool.input_schema),
+                                scope_type=tool.scope_type,
+                                effect_class=tool.effect_class,
+                                risk=tool.risk,
+                                provider_chain=(CapabilityProviderKind.REMOTE_MCP,),
+                            )
+                            for tool in mcp_tools
+                        ),
+                    ),
+                    {},
+                    capability_handlers={
+                        tool.capability_id: {
+                            CapabilityProviderKind.REMOTE_MCP: _mcp_handler(tool),
+                        }
+                        for tool in mcp_tools
+                    },
+                ),
+            )
+            if mcp_tools
+            else ()
         ),
         CapabilityPack(
             CapabilityPackDefinition(
@@ -325,9 +506,14 @@ def build_domain_pack_registry(
                     _descriptor(
                         "host.process.run",
                         ("host",),
-                        "Run a bounded host process.",
+                        "Run a bounded host or remote-Kali process through the configured execution environment.",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
+                        input_schema={
+                            "argv": {"type": "array", "required": True},
+                            "cwd": {"type": "string", "required": False},
+                            "timeout": {"type": "number", "required": False},
+                        },
                     ),
                     *(
                         (
@@ -335,6 +521,9 @@ def build_domain_pack_registry(
                                 "ad.directory.lookup",
                                 ("active_directory", "ad"),
                                 "Query an authorized directory.",
+                                input_schema={
+                                    "query": {"type": "string", "required": True},
+                                },
                             ),
                         )
                         if directory is not None
@@ -345,7 +534,7 @@ def build_domain_pack_registry(
             {},
             capability_handlers={
                 "host.process.run": {
-                    CapabilityProviderKind.NATIVE_PROCESS: _process_handler,
+                    CapabilityProviderKind.NATIVE_PROCESS: process,
                 },
                 **(
                     {

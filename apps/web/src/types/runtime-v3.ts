@@ -8,6 +8,17 @@ export interface RuntimeV3RunSummary {
   turn_count: number;
   observation_count: number;
   evidence_count: number;
+  provider_identity?: string;
+  model_identity?: string;
+  model_calls?: number;
+  prompt_tokens?: number;
+  cached_prompt_tokens?: number;
+  uncached_prompt_tokens?: number;
+  completion_tokens?: number;
+  cache_hit_rate?: number;
+  estimated_cost_usd?: number;
+  contract_failure_count?: number;
+  duplicate_action_count?: number;
   report_status: "not_started" | "pending" | "final" | "failed";
   revision: number;
 }

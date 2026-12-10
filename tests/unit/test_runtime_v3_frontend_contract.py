@@ -19,6 +19,10 @@ def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
     assert "RuntimeV3RunPanel" in task_center
     assert "RuntimeV3RunPanel" in cockpit
     assert "runtime_v3_run_id" in panel
+    assert "pauseRuntimeV3Run" in panel
+    assert "resumeRuntimeV3Run" in panel
+    assert "cancelRuntimeV3Run" in panel
+    assert '["planned", "running"]' in panel
     for forbidden in ("obligation_id", "coverage_debt", "settlement", "hypothesis_id"):
         assert forbidden not in panel.casefold()
 

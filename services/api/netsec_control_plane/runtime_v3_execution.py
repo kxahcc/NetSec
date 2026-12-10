@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -8,19 +9,25 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from netsec_agent_framework.runtime_v3 import (
+    AdapterRegistry,
     AgentKernel,
     ArtifactStore,
     EvidenceLedger,
     InMemoryApprovalGate,
+    LeaseConflict,
+    McpToolAdapter,
     ModelProviderAdapter,
     PolicyEngine,
+    PlaywrightBrowserDriver,
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
     ScopeEnvelope,
+    SshProcessRunner,
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
@@ -42,6 +49,10 @@ from netsec_runtime_v3_contracts import (
 )
 
 from .runtime_v3_api_models import RuntimeV3RunRequest
+from .costing import estimate_llm_cost
+
+
+CostEstimator = Callable[[str, str, int, int, int], float]
 
 
 @dataclass(frozen=True)
@@ -70,6 +81,7 @@ class RuntimeV3ExecutionBundle:
     judge: Any
     evidence_ledger: EvidenceLedger
     approval_gate: InMemoryApprovalGate
+    evaluator: Any = None
 
 
 class EvidenceBackedVerifier:
@@ -108,15 +120,26 @@ class EvidenceBackedVerifier:
 class ModelBackedJudge:
     """Judge claim scope against evidence without exposing internal DSL."""
 
-    def __init__(self, provider: Any, *, model_identity: str) -> None:
+    def __init__(
+        self,
+        provider: Any,
+        *,
+        provider_identity: str = "",
+        model_identity: str,
+        cost_estimator: CostEstimator = estimate_llm_cost,
+    ) -> None:
         self.provider = provider
+        self.provider_identity = provider_identity
         self.model_identity = model_identity
+        self.cost_estimator = cost_estimator
+        self.last_usage: dict[str, Any] = {}
 
     def judge(
         self,
         claim: Any,
         evidence: tuple[Mapping[str, Any], ...],
     ) -> JudgeDecision:
+        self.last_usage = {}
         system = (
             "You are a conservative security-evidence judge. Decide only whether the "
             "supplied evidence supports the exact claim. Reject broader claims, inferred "
@@ -137,6 +160,12 @@ class ModelBackedJudge:
                 ],
                 temperature=0,
                 response_format={"type": "json_object"},
+            )
+            self.last_usage = _metered_usage(
+                getattr(result, "usage", {}),
+                provider_identity=self.provider_identity,
+                model_identity=self.model_identity,
+                cost_estimator=self.cost_estimator,
             )
             prompt_sha256 = hashlib.sha256(
                 (system + "\n" + payload).encode("utf-8")
@@ -185,9 +214,19 @@ def _parse_json_object(text: str) -> dict[str, Any]:
 
 
 class OpenAICompatibleModelCall:
-    def __init__(self, provider: Any, *, model_identity: str) -> None:
+    def __init__(
+        self,
+        provider: Any,
+        *,
+        provider_identity: str,
+        model_identity: str,
+        cost_estimator: CostEstimator = estimate_llm_cost,
+    ) -> None:
         self.provider = provider
+        self.provider_identity = provider_identity
         self.model_identity = model_identity
+        self.cost_estimator = cost_estimator
+        self.last_usage: dict[str, Any] = {}
 
     def __call__(
         self,
@@ -234,14 +273,92 @@ class OpenAICompatibleModelCall:
             temperature=0.1,
             response_format={"type": "json_object"},
         )
+        self.last_usage = _metered_usage(
+            getattr(result, "usage", {}),
+            provider_identity=self.provider_identity,
+            model_identity=self.model_identity,
+            cost_estimator=self.cost_estimator,
+        )
         content = (result.message or {}).get("content") or ""
         return _parse_json_object(str(content))
+
+
+def _metered_usage(
+    raw_usage: object,
+    *,
+    provider_identity: str,
+    model_identity: str,
+    cost_estimator: CostEstimator,
+) -> dict[str, Any]:
+    usage = dict(raw_usage) if isinstance(raw_usage, Mapping) else {}
+    prompt = _non_negative_int(usage.get("prompt_tokens"))
+    cached = min(_non_negative_int(usage.get("cached_prompt_tokens")), prompt)
+    reported_uncached = _non_negative_int(usage.get("uncached_prompt_tokens"))
+    uncached = (
+        min(reported_uncached, max(0, prompt - cached))
+        if prompt
+        else 0
+    )
+    completion = _non_negative_int(usage.get("completion_tokens"))
+    normalized: dict[str, Any] = {
+        **usage,
+        "provider": provider_identity,
+        "model": model_identity,
+        "prompt_tokens": prompt,
+        "cached_prompt_tokens": cached,
+        "uncached_prompt_tokens": uncached,
+        "completion_tokens": completion,
+    }
+    try:
+        normalized["estimated_cost_usd"] = round(
+            float(
+                cost_estimator(
+                    provider_identity,
+                    model_identity,
+                    prompt,
+                    completion,
+                    cached,
+                )
+            ),
+            6,
+        )
+    except Exception:  # noqa: BLE001 - telemetry cannot break an active run
+        normalized["estimated_cost_usd"] = None
+    normalized["usage_recorded_at"] = datetime.now(timezone.utc).isoformat()
+    return normalized
+
+
+def _non_negative_int(value: object) -> int:
+    if value is None or isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _status_value(value: Any, key: str, default: str = "") -> str:
     if isinstance(value, Mapping):
         return str(value.get(key) or default)
     return str(getattr(value, key, default) or default)
+
+
+def _freeze_model_binding(value: Any) -> dict[str, Any]:
+    configured = (
+        value.get("configured", True)
+        if isinstance(value, Mapping)
+        else getattr(value, "configured", True)
+    )
+    return {
+        "role": "host_pentest",
+        "configured": bool(configured),
+        "provider": _status_value(value, "provider", "configured-provider"),
+        "model": _status_value(value, "model", "configured-model"),
+        "base_url": _status_value(value, "base_url"),
+        "api_path": _status_value(value, "api_path", "/chat/completions"),
+        "auth_env": _status_value(value, "auth_env"),
+        "backend": _status_value(value, "backend", "auto"),
+    }
 
 
 def _packs_for_type(task_type: str) -> tuple[str, ...]:
@@ -271,6 +388,10 @@ class RuntimeV3RunManager:
         model_status_provider: Callable[[str], Any],
         secret_provider: Callable[[], Mapping[str, str]],
         provider_factory: Callable[[Any], Any] | None = None,
+        default_environment: ExecutionEnvironmentSpec | None = None,
+        mcp_config_store: Any | None = None,
+        mcp_tool_caller: Any | None = None,
+        adapter_registry: AdapterRegistry | None = None,
     ) -> None:
         self.store = store
         self.artifact_directory = Path(artifact_directory)
@@ -278,12 +399,66 @@ class RuntimeV3RunManager:
         self.model_status_provider = model_status_provider
         self.secret_provider = secret_provider
         self.provider_factory = provider_factory
+        self.default_environment = default_environment
+        self.mcp_config_store = mcp_config_store
+        self.mcp_tool_caller = mcp_tool_caller
+        self.adapter_registry = adapter_registry or AdapterRegistry()
         self._threads: dict[str, threading.Thread] = {}
         self._runtimes: dict[str, ToolRuntime] = {}
+        self._kernels: dict[str, AgentKernel] = {}
+        self._bundle_factories: dict[str, Callable[..., RuntimeV3ExecutionBundle]] = {}
+        self._controls: dict[str, str] = {}
+        self._leases: dict[str, Any] = {}
+        self._lease_stops: dict[str, threading.Event] = {}
+        self._lease_owner = f"runtime-v3-{uuid.uuid4().hex}"
+        self._supervisor_stop = threading.Event()
+        self._supervisor_thread: threading.Thread | None = None
         self._lock = threading.RLock()
 
     def new_run_id(self) -> str:
         return f"v3-{uuid.uuid4().hex}"
+
+    def _acquire_lease(self, run_id: str) -> None:
+        lease = self.store.acquire_lease(
+            run_id,
+            self._lease_owner,
+            ttl_seconds=300,
+        )
+        stop = threading.Event()
+        with self._lock:
+            self._leases[run_id] = lease
+            self._lease_stops[run_id] = stop
+
+        def renew() -> None:
+            while not stop.wait(60):
+                try:
+                    renewed = self.store.acquire_lease(
+                        run_id,
+                        self._lease_owner,
+                        ttl_seconds=300,
+                    )
+                except Exception:
+                    return
+                with self._lock:
+                    self._leases[run_id] = renewed
+
+        threading.Thread(
+            target=renew,
+            name=f"runtime-v3-lease-{run_id}",
+            daemon=True,
+        ).start()
+
+    def _release_lease(self, run_id: str) -> None:
+        with self._lock:
+            stop = self._lease_stops.pop(run_id, None)
+            lease = self._leases.pop(run_id, None)
+        if stop is not None:
+            stop.set()
+        if lease is not None:
+            try:
+                self.store.release_lease(lease)
+            except Exception:
+                pass
 
     def start(
         self,
@@ -300,6 +475,10 @@ class RuntimeV3RunManager:
         with self._lock:
             if effective_id in self._threads:
                 raise ValueError(f"runtime v3 run already active: {effective_id}")
+            if bundle_factory is not None:
+                self._bundle_factories[effective_id] = bundle_factory
+        self._acquire_lease(effective_id)
+        with self._lock:
             thread = threading.Thread(
                 target=self._execute,
                 kwargs={
@@ -325,6 +504,8 @@ class RuntimeV3RunManager:
     ) -> RuntimeV3ExecutionOutcome:
         effective_id = run_id or self.new_run_id()
         task = self._task_for(effective_id, request)
+        self.store.create_run(effective_id, task)
+        self._acquire_lease(effective_id)
         return self._execute(
             RuntimeV3ExecutionSpec(effective_id, request),
             task=task,
@@ -334,10 +515,116 @@ class RuntimeV3RunManager:
 
     def decide_approval(self, run_id: str, approval_id: str, *, approved: bool) -> Any:
         with self._lock:
-            runtime = self._runtimes.get(run_id)
-        if runtime is None:
-            raise KeyError(run_id)
-        return runtime.decide_approval(approval_id, approved=approved)
+            kernel = self._kernels.get(run_id)
+        if kernel is None:
+            request = self._request_from_stored_task(run_id)
+            task = self.store.task(run_id)
+            builder = self._bundle_factories.get(run_id) or self._production_bundle
+            bundle = builder(task, request)
+            kernel = AgentKernel(
+                model=bundle.model,
+                tools=bundle.tools,
+                capabilities=bundle.capabilities,
+                verifier=bundle.verifier,
+                judge=bundle.judge,
+                evaluator=bundle.evaluator,
+                evidence_ledger=bundle.evidence_ledger,
+                event_store=self.store,
+                max_steps=request.max_steps,
+            )
+            with self._lock:
+                self._kernels[run_id] = kernel
+        return kernel.decide_approval(run_id, approval_id, approved=approved)
+
+    def pause(self, run_id: str) -> Any:
+        summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+        if summary.status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
+            return summary
+        with self._lock:
+            self._controls[run_id] = "pause"
+            thread = self._threads.get(run_id)
+        if thread is not None:
+            thread.join(timeout=10)
+        return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+
+    def resume(self, run_id: str) -> Any:
+        summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+        if summary.status != RunStatus.PAUSED:
+            raise ValueError(f"run {run_id} is not paused")
+        with self._lock:
+            if run_id in self._threads:
+                raise ValueError(f"run {run_id} is already active")
+            self._controls.pop(run_id, None)
+        self.start(
+            self._request_from_stored_task(run_id),
+            run_id=run_id,
+            bundle_factory=self._bundle_factories.get(run_id),
+        )
+        return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+
+    def cancel(self, run_id: str, *, reason: str = "operator_request") -> Any:
+        del reason
+        summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+        if summary.status == RunStatus.CANCELLED:
+            return summary
+        with self._lock:
+            self._controls[run_id] = "cancel"
+            thread = self._threads.get(run_id)
+        if thread is not None:
+            thread.join(timeout=10)
+        else:
+            self.start(
+                self._request_from_stored_task(run_id),
+                run_id=run_id,
+                bundle_factory=self._bundle_factories.get(run_id),
+            )
+        return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+
+    def recover_running(self) -> tuple[str, ...]:
+        recovered: list[str] = []
+        projector = RuntimeV3ViewModelProjector()
+        for row in self.store.list_runs(limit=500):
+            run_id = str(row["run_id"])
+            try:
+                status = projector.project(run_id, self.store).summary.status
+            except Exception:
+                continue
+            if status not in {RunStatus.PLANNED, RunStatus.RUNNING}:
+                continue
+            with self._lock:
+                if run_id in self._threads:
+                    continue
+            try:
+                self.start(self._request_from_stored_task(run_id), run_id=run_id)
+            except (LeaseConflict, ValueError):
+                continue
+            recovered.append(run_id)
+        return tuple(recovered)
+
+    def start_supervisor(self, *, interval_seconds: float = 30.0) -> None:
+        with self._lock:
+            if self._supervisor_thread is not None:
+                return
+            self._supervisor_stop.clear()
+
+            def monitor() -> None:
+                while not self._supervisor_stop.wait(interval_seconds):
+                    self.recover_running()
+
+            self._supervisor_thread = threading.Thread(
+                target=monitor,
+                name="runtime-v3-supervisor",
+                daemon=True,
+            )
+            self._supervisor_thread.start()
+
+    def stop_supervisor(self) -> None:
+        self._supervisor_stop.set()
+        with self._lock:
+            thread = self._supervisor_thread
+            self._supervisor_thread = None
+        if thread is not None:
+            thread.join(timeout=2)
 
     def _execute(
         self,
@@ -358,16 +645,21 @@ class RuntimeV3RunManager:
             if runtime is not None:
                 with self._lock:
                     self._runtimes[spec.run_id] = runtime
-            result = AgentKernel(
+            kernel = AgentKernel(
                 model=bundle.model,
                 tools=bundle.tools,
                 capabilities=bundle.capabilities,
                 verifier=bundle.verifier,
                 judge=bundle.judge,
+                evaluator=bundle.evaluator,
                 evidence_ledger=bundle.evidence_ledger,
                 event_store=self.store,
                 max_steps=request.max_steps,
-            ).run(task, run_id=spec.run_id)
+                control_check=lambda run_id, step: self._controls.get(run_id),
+            )
+            with self._lock:
+                self._kernels[spec.run_id] = kernel
+            result = kernel.run(task, run_id=spec.run_id)
             view = RuntimeV3ViewModelProjector().project(spec.run_id, self.store)
             outcome = RuntimeV3ExecutionOutcome(
                 run_id=spec.run_id,
@@ -409,10 +701,14 @@ class RuntimeV3RunManager:
                 report_status="failed",
             )
         finally:
+            self._release_lease(spec.run_id)
             with self._lock:
                 self._threads.pop(spec.run_id, None)
+                self._controls.pop(spec.run_id, None)
                 if len(self._runtimes) > 32:
                     self._runtimes.pop(next(iter(self._runtimes)), None)
+                if len(self._kernels) > 32:
+                    self._kernels.pop(next(iter(self._kernels)), None)
         if on_finished is not None:
             try:
                 on_finished(outcome)
@@ -420,35 +716,108 @@ class RuntimeV3RunManager:
                 pass
         return outcome
 
-    @staticmethod
-    def _task_for(run_id: str, request: RuntimeV3RunRequest) -> TaskSpec:
-        if request.task_type in {"ctf", "benchmark"}:
-            raise ValueError(
-                f"{request.task_type} execution requires an explicit adapter and evaluator"
+    def _task_for(self, run_id: str, request: RuntimeV3RunRequest) -> TaskSpec:
+        if request.adapter_id:
+            try:
+                task = self.adapter_registry.compile(
+                    request.adapter_id,
+                    task_id=f"task-{run_id}",
+                )
+            except KeyError as exc:
+                raise ValueError(
+                    f"adapter is not registered: {request.adapter_id}"
+                ) from exc
+            if task.task_type != request.task_type:
+                raise ValueError("request task type does not match adapter")
+            if (
+                request.target
+                and task.target
+                and request.target.rstrip("/") != task.target.rstrip("/")
+            ):
+                raise ValueError("request target does not match adapter target")
+            if not task.target and request.target:
+                task = task.model_copy(update={"target": request.target})
+            _authorize_adapter_scope(
+                task,
+                request.scope_targets,
+                evaluator=self.adapter_registry.spec(request.adapter_id).evaluator,
             )
-        outcome_kind = {
-            "web": OutcomeKind.WEB,
-            "api": OutcomeKind.API,
-            "whitebox": OutcomeKind.WHITEBOX,
-            "cryptography": OutcomeKind.CRYPTO,
-            "reverse": OutcomeKind.REVERSE,
-            "forensics": OutcomeKind.FORENSICS,
-            "host": OutcomeKind.HOST,
-            "general": OutcomeKind.OPEN_ENDED,
-        }[request.task_type]
-        return TaskSpec(
-            task_id=f"task-{run_id}",
-            objective=request.objective,
-            task_type=request.task_type,
-            target=request.target,
-            capability_packs=request.capability_packs or _packs_for_type(request.task_type),
-            outcome_contract=OutcomeContract(
-                outcome_id=f"outcome-{run_id}",
-                kind=outcome_kind,
-                cleanup_required=request.task_type in {"web", "api", "host"},
-                partial_allowed=True,
+        else:
+            if request.task_type in {"ctf", "benchmark"}:
+                raise ValueError(
+                    f"{request.task_type} execution requires a registered adapter and evaluator"
+                )
+            outcome_kind = {
+                "web": OutcomeKind.WEB,
+                "api": OutcomeKind.API,
+                "whitebox": OutcomeKind.WHITEBOX,
+                "cryptography": OutcomeKind.CRYPTO,
+                "reverse": OutcomeKind.REVERSE,
+                "forensics": OutcomeKind.FORENSICS,
+                "host": OutcomeKind.HOST,
+                "general": OutcomeKind.OPEN_ENDED,
+            }[request.task_type]
+            task = TaskSpec(
+                task_id=f"task-{run_id}",
+                objective=request.objective,
+                task_type=request.task_type,
+                target=request.target,
+                outcome_contract=OutcomeContract(
+                    outcome_id=f"outcome-{run_id}",
+                    kind=outcome_kind,
+                    cleanup_required=request.task_type in {"web", "api", "host"},
+                    partial_allowed=True,
+                ),
+            )
+        model_binding = _freeze_model_binding(
+            self.model_status_provider("host_pentest")
+        )
+        environment = self._environment_for_task(request=request)
+        selected_packs = (
+            request.capability_packs
+            or task.capability_packs
+            or _packs_for_type(request.task_type)
+        )
+        if environment.kind in {
+            ExecutionEnvironmentKind.REMOTE_MCP,
+            ExecutionEnvironmentKind.HYBRID,
+        }:
+            selected_packs = tuple(dict.fromkeys((*selected_packs, "mcp")))
+        return task.model_copy(
+            update={
+                "capability_packs": selected_packs,
+                "environment_id": environment.environment_id,
+                "metadata": {
+                    **request.metadata,
+                    **task.metadata,
+                    "engagement_id": request.engagement_id,
+                    "scope_targets": list(request.scope_targets),
+                    "max_steps": request.max_steps,
+                    "model_binding": model_binding,
+                    "environment": environment.model_dump(mode="json"),
+                },
+            }
+        )
+
+    def _request_from_stored_task(self, run_id: str) -> RuntimeV3RunRequest:
+        task = self.store.task(run_id)
+        metadata = dict(task.metadata)
+        environment_raw = metadata.get("environment")
+        return RuntimeV3RunRequest(
+            engagement_id=str(metadata.get("engagement_id") or ""),
+            objective=task.objective,
+            target=task.target,
+            task_type=task.task_type,
+            scope_targets=tuple(metadata.get("scope_targets") or ()),
+            capability_packs=task.capability_packs,
+            adapter_id=task.adapter_id,
+            environment=(
+                ExecutionEnvironmentSpec.model_validate(environment_raw)
+                if isinstance(environment_raw, Mapping)
+                else None
             ),
-            metadata={**request.metadata, "engagement_id": request.engagement_id},
+            metadata=metadata,
+            max_steps=int(metadata.get("max_steps") or 96),
         )
 
     def _production_bundle(
@@ -456,8 +825,20 @@ class RuntimeV3RunManager:
         task: TaskSpec,
         request: RuntimeV3RunRequest,
     ) -> RuntimeV3ExecutionBundle:
-        status = self.model_status_provider("host_pentest")
-        if not bool(getattr(status, "configured", True)):
+        frozen_binding = task.metadata.get("model_binding")
+        status = (
+            dict(frozen_binding)
+            if isinstance(frozen_binding, Mapping)
+            and frozen_binding.get("provider")
+            and frozen_binding.get("model")
+            else self.model_status_provider("host_pentest")
+        )
+        configured = (
+            status.get("configured", True)
+            if isinstance(status, Mapping)
+            else getattr(status, "configured", True)
+        )
+        if not bool(configured):
             raise RuntimeError("model provider is not configured")
         for key, value in self.secret_provider().items():
             os.environ.setdefault(str(key), str(value))
@@ -479,10 +860,17 @@ class RuntimeV3RunManager:
                     max_retries=1,
                 )
             )
+        provider_identity = _status_value(status, "provider", "configured-provider")
         model_identity = _status_value(status, "model", "configured-model")
         self.workspace_directory.mkdir(parents=True, exist_ok=True)
         self.artifact_directory.mkdir(parents=True, exist_ok=True)
-        registry = build_domain_pack_registry(workspace=self.workspace_directory)
+        environment = self._environment_for_task(task=task, request=request)
+        registry = build_domain_pack_registry(
+            workspace=self.workspace_directory,
+            mcp_tools=self._mcp_tools(),
+            process_runner=self._process_runner_for(environment),
+            browser_driver=self._browser_driver_for(environment),
+        )
         scope_targets = tuple(
             dict.fromkeys(
                 item
@@ -490,14 +878,16 @@ class RuntimeV3RunManager:
                 if item
             )
         )
-        approval_gate = InMemoryApprovalGate()
+        approval_gate = InMemoryApprovalGate(
+            auto_approve=str(
+                environment.limits.get("approval_policy") or "manual"
+            ).lower()
+            == "auto"
+        )
         ledger = EvidenceLedger()
         runtime = ToolRuntime(
             registry=registry,
-            environment=ExecutionEnvironmentSpec(
-                environment_id=f"runtime-v3-{request.engagement_id or 'standalone'}",
-                kind=ExecutionEnvironmentKind.LOCAL_VM,
-            ),
+            environment=environment,
             policy=PolicyEngine(
                 scope=ScopeEnvelope(scope_targets),
                 workspace=self.workspace_directory,
@@ -507,17 +897,268 @@ class RuntimeV3RunManager:
         )
         return RuntimeV3ExecutionBundle(
             model=ModelProviderAdapter(
-                call=OpenAICompatibleModelCall(provider, model_identity=model_identity),
+                call=OpenAICompatibleModelCall(
+                    provider,
+                    provider_identity=provider_identity,
+                    model_identity=model_identity,
+                ),
                 max_attempts=2,
             ),
             tools=ToolRuntimeAdapter(runtime),
             capabilities=registry.capabilities_for_task(task),
             verifier=EvidenceBackedVerifier(ledger),
-            judge=ModelBackedJudge(provider, model_identity=model_identity),
+            judge=ModelBackedJudge(
+                provider,
+                provider_identity=provider_identity,
+                model_identity=model_identity,
+            ),
             evidence_ledger=ledger,
             approval_gate=approval_gate,
+            evaluator=(
+                self.adapter_registry.evaluator(task.adapter_id)
+                if task.adapter_id
+                else None
+            ),
         )
+
+    def _environment_for_task(
+        self,
+        *,
+        task: TaskSpec | None = None,
+        request: RuntimeV3RunRequest | None = None,
+    ) -> ExecutionEnvironmentSpec:
+        raw = task.metadata.get("environment") if task is not None else None
+        if isinstance(raw, Mapping):
+            environment = ExecutionEnvironmentSpec.model_validate(raw)
+        elif request is not None and request.environment is not None:
+            environment = request.environment
+        elif self.default_environment is not None:
+            environment = self.default_environment
+        else:
+            environment = _fallback_execution_environment()
+        if environment.workspace:
+            return environment
+        return environment.model_copy(
+            update={"workspace": str(self.workspace_directory.resolve())}
+        )
+
+    def artifact_content(self, run_id: str, artifact_id: str) -> tuple[bytes, str]:
+        view = RuntimeV3ViewModelProjector().project(run_id, self.store)
+        artifact = next(
+            (item for item in view.artifacts if item.artifact_id == artifact_id),
+            None,
+        )
+        if artifact is None:
+            raise KeyError(artifact_id)
+        digest = artifact.sha256
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("invalid artifact digest")
+        task = self.store.task(run_id)
+        path = self.artifact_directory / _spec_safe(task.task_id) / digest
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise ValueError("artifact content failed integrity verification")
+        return content, artifact.media_type or "application/octet-stream"
+
+    @staticmethod
+    def _process_runner_for(
+        environment: ExecutionEnvironmentSpec,
+    ) -> SshProcessRunner | None:
+        raw = environment.limits.get("remote_shell")
+        if raw is None:
+            return None
+        if not isinstance(raw, Mapping):
+            raise ValueError("remote_shell environment limit must be an object")
+        return SshProcessRunner(
+            host=str(raw.get("host") or ""),
+            user=str(raw.get("user") or ""),
+            port=int(raw.get("port") or 22),
+            known_hosts_file=str(raw.get("known_hosts_file") or ""),
+            identity_file=str(raw.get("identity_file") or ""),
+            timeout_seconds=float(raw.get("timeout_seconds") or 120),
+        )
+
+    @staticmethod
+    def _browser_driver_for(
+        environment: ExecutionEnvironmentSpec,
+    ) -> PlaywrightBrowserDriver | None:
+        if not environment.supports_browser:
+            return None
+        if importlib.util.find_spec("playwright") is None:
+            return None
+        return PlaywrightBrowserDriver(
+            headless=bool(environment.limits.get("headless_browser", True)),
+            timeout_ms=int(environment.limits.get("browser_timeout_ms") or 30_000),
+        )
+
+    def _mcp_tools(self) -> tuple[McpToolAdapter, ...]:
+        if self.mcp_config_store is None:
+            return ()
+        from netsec_v2_contracts import RiskMode
+
+        from .mcp_tool_call import (
+            DefaultMCPExternalToolCaller,
+            MCPExternalToolCallRequest,
+        )
+
+        response = self.mcp_config_store.response()
+        connectors = {
+            str(item.server_id): item
+            for item in getattr(response, "connectors", ())
+            if bool(getattr(item, "enabled", False))
+            and str(getattr(item, "approval_status", "")) == "approved"
+            and str(getattr(item, "availability", "")) == "configured"
+        }
+        caller = self.mcp_tool_caller or DefaultMCPExternalToolCaller()
+        adapters: list[McpToolAdapter] = []
+        capability_ids: set[str] = set()
+        for tool in getattr(response, "tool_schemas", ()):
+            connector = connectors.get(str(getattr(tool, "server_id", "")))
+            if (
+                connector is None
+                or str(getattr(tool, "availability", ""))
+                != "available_with_server"
+            ):
+                continue
+            capability_id = _mcp_capability_id(
+                str(getattr(tool, "server_id", "")),
+                str(getattr(tool, "tool_name", "")),
+            )
+            if capability_id in capability_ids:
+                continue
+            capability_ids.add(capability_id)
+
+            def invoke(
+                arguments: Mapping[str, Any],
+                *,
+                _caller=caller,
+                _connector=connector,
+                _tool=tool,
+            ) -> Mapping[str, Any]:
+                transport = _caller.call(
+                    _connector,
+                    _tool,
+                    MCPExternalToolCallRequest(
+                        agent_role="host_pentest",
+                        current_phase="runtime_v3",
+                        arguments=dict(arguments),
+                        dry_run=False,
+                        confirmed=True,
+                        risk_mode=RiskMode.OPEN_MODE,
+                        timeout_seconds=30.0,
+                    ),
+                )
+                payload = dict(getattr(transport, "result", {}) or {})
+                return {
+                    "status": (
+                        "ok"
+                        if str(getattr(transport, "status", "")) == "called"
+                        else "error"
+                    ),
+                    "summary": str(
+                        getattr(transport, "error", "")
+                        or payload.get("content")
+                        or payload.get("summary")
+                        or ""
+                    ),
+                    "payload": payload,
+                }
+
+            adapters.append(
+                McpToolAdapter(
+                    capability_id=capability_id,
+                    tool_name=str(getattr(tool, "tool_name", "")),
+                    description=str(
+                        getattr(tool, "description", "")
+                        or getattr(tool, "title", "")
+                        or capability_id
+                    )[:2000],
+                    input_schema=dict(getattr(tool, "input_schema", {}) or {}),
+                    invoke=invoke,
+                    risk=str(getattr(connector, "risk_level", "medium")),
+                    scope_type=_mcp_scope_type(
+                        dict(getattr(tool, "input_schema", {}) or {})
+                    ),
+                    effect_class=_mcp_effect_class(tool, connector),
+                )
+            )
+        return tuple(adapters)
 
 
 def _spec_safe(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "-", value)[:120].strip("-") or "run"
+
+
+def _fallback_execution_environment() -> ExecutionEnvironmentSpec:
+    return ExecutionEnvironmentSpec(
+        environment_id="runtime-v3-local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+        supports_shell=True,
+        supports_binary_execution=True,
+        supports_long_running_process=True,
+        supports_persistent_workspace=True,
+    )
+
+
+def _mcp_capability_id(server_id: str, tool_name: str) -> str:
+    raw = f"{server_id}:{tool_name}"
+    safe_server = re.sub(r"[^A-Za-z0-9_.-]+", "-", server_id).strip("-")
+    safe_tool = re.sub(r"[^A-Za-z0-9_.-]+", "-", tool_name).strip("-")
+    suffix = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+    return f"mcp.{safe_server}.{safe_tool}.{suffix}"[:160]
+
+
+def _mcp_scope_type(input_schema: Mapping[str, Any]) -> str:
+    properties = input_schema.get("properties")
+    fields = properties if isinstance(properties, Mapping) else input_schema
+    keys = {str(key).casefold() for key in fields}
+    if keys & {"url", "uri", "target", "host", "endpoint"}:
+        return "network"
+    if keys & {"path", "file", "workspace"}:
+        return "workspace"
+    return "none"
+
+
+def _mcp_effect_class(tool: Any, connector: Any):
+    from netsec_runtime_v3_contracts import EffectClass
+
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, Mapping):
+        if bool(annotations.get("readOnlyHint", False)):
+            return EffectClass.READ_ONLY
+        if bool(
+            annotations.get("destructiveHint", False)
+            or annotations.get("openWorldHint", False)
+        ):
+            return EffectClass.EXTERNAL_SIDE_EFFECT
+    return (
+        EffectClass.EXTERNAL_SIDE_EFFECT
+        if str(getattr(connector, "risk_level", "low")) == "high"
+        else EffectClass.READ_ONLY
+    )
+
+
+def _authorize_adapter_scope(
+    task: TaskSpec,
+    scope_targets: tuple[str, ...],
+    *,
+    evaluator: Any | None,
+) -> None:
+    scope = ScopeEnvelope(scope_targets)
+    required = (task.target,) if task.target else ()
+    if evaluator is not None:
+        submission = getattr(evaluator, "submission", None)
+        required = tuple(
+            dict.fromkeys(
+                (
+                    *required,
+                    str(getattr(submission, "url", "") or ""),
+                )
+            )
+        )
+    denied = [target for target in required if not scope.authorize(target).allowed]
+    if denied:
+        raise ValueError(
+            "adapter target or evaluator endpoint is outside authorized scope: "
+            + ",".join(denied)
+        )

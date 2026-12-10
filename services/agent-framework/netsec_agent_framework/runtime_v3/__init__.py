@@ -18,7 +18,7 @@ from .context import RuntimeV3ContextBuilder
 from .kernel import AgentKernel
 from .outcomes import outcome_contract_for_task
 from .provider import ModelProviderAdapter
-from .domain_packs import build_domain_pack_registry
+from .domain_packs import McpToolAdapter, build_domain_pack_registry
 from .evidence import EvidenceLedger
 from .providers import (
     BrowserAdapter,
@@ -27,6 +27,8 @@ from .providers import (
     McpBridge,
     PersistentProcessSession,
     PersistentShellSession,
+    PlaywrightBrowserDriver,
+    SshProcessRunner,
 )
 from .reporting import RuntimeReportBuilder
 from .viewmodel import RuntimeV3ViewModelProjector
@@ -70,8 +72,11 @@ __all__ = [
     "ModelProviderAdapter",
     "LocalProcessRunner",
     "McpBridge",
+    "McpToolAdapter",
     "PersistentProcessSession",
     "PersistentShellSession",
+    "PlaywrightBrowserDriver",
+    "SshProcessRunner",
     "PolicyEngine",
     "ToolPort",
     "VerifierPort",

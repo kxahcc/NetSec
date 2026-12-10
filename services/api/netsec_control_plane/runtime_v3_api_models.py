@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from netsec_runtime_v3_contracts import ExecutionEnvironmentSpec
+
 
 class RuntimeV3RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -25,6 +27,8 @@ class RuntimeV3RunRequest(BaseModel):
     ] = "general"
     scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    adapter_id: str = Field(default="", max_length=160)
+    environment: ExecutionEnvironmentSpec | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     max_steps: int = Field(default=96, ge=1, le=10000)
 
@@ -33,6 +37,12 @@ class RuntimeV3ApprovalDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     approved: bool
+
+
+class RuntimeV3RunControlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reason: str = Field(default="operator_request", max_length=800)
 
 
 class RuntimeV3EngagementRunCreateRequest(BaseModel):
@@ -55,6 +65,8 @@ class RuntimeV3EngagementRunCreateRequest(BaseModel):
     ] = "web"
     asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    adapter_id: str = Field(default="", max_length=160)
+    environment: ExecutionEnvironmentSpec | None = None
     mission_id: str = Field(default="", max_length=160)
     conversation_id: str = Field(default="", max_length=180)
     title: str = Field(default="Runtime V3 execution", min_length=1, max_length=180)

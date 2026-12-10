@@ -1,0 +1,3 @@
+schema_version: netsec.runtime_v3_adapters/1
+description: Declarative Runtime V3 task adapters. Add challenge targets and official evaluators here without changing Agent core code.
+adapters: []

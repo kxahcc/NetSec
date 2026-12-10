@@ -1,0 +1,13 @@
+{
+  "schema_version": "netsec.runtime_v3_metrics_baseline/1",
+  "baseline_kind": "bootstrap_release_budget",
+  "source_run": "pre-v3-bootstrap",
+  "notes": "Initial V3 ratchet. The first accepted clean run must replace this with measured median/worst-case values; it may tighten these bounds but may not silently loosen them.",
+  "turn_count_ceiling": 96,
+  "model_calls_ceiling": 128,
+  "prompt_tokens_ceiling": 12000000,
+  "cache_hit_floor": 0.9,
+  "estimated_cost_usd_ceiling": 0.75,
+  "contract_failure_count_ceiling": 0,
+  "duplicate_action_count_ceiling": 0
+}

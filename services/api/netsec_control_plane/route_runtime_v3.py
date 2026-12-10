@@ -1,17 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import APIRouter, HTTPException, Query, Request
-
-from .runtime_v3_api_models import (
-    RuntimeV3ApprovalDecision,
-    RuntimeV3EngagementRunCreateRequest,
-    RuntimeV3RunRequest,
-)
-
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -26,12 +22,29 @@ def _ensure_runtime_paths() -> None:
             sys.path.insert(0, value)
 
 
+_ensure_runtime_paths()
+
+from .runtime_v3_api_models import (  # noqa: E402
+    RuntimeV3ApprovalDecision,
+    RuntimeV3EngagementRunCreateRequest,
+    RuntimeV3RunControlRequest,
+    RuntimeV3RunRequest,
+)
+
+
 def create_runtime_v3_router(
     store: Any,
     *,
     run_starter: Callable[[Any], Any] | None = None,
     engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
     approval_decider: Callable[..., Any] | None = None,
+    pause_controller: Callable[[str], Any] | None = None,
+    resume_controller: Callable[[str], Any] | None = None,
+    cancel_controller: Callable[..., Any] | None = None,
+    artifact_reader: Callable[[str, str], tuple[bytes, str]] | None = None,
+    read_authorizer: Callable[[Request, str], None] | None = None,
+    list_authorizer: Callable[[Request, str], bool] | None = None,
+    control_authorizer: Callable[[Request, str], None] | None = None,
 ) -> APIRouter:
     _ensure_runtime_paths()
     from netsec_agent_framework.runtime_v3 import (
@@ -41,19 +54,34 @@ def create_runtime_v3_router(
     router = APIRouter(prefix="/runtime-v3", tags=["runtime-v3"])
     projector = RuntimeV3ViewModelProjector()
 
-    def view(run_id: str) -> Any:
+    def authorize(
+        authorizer: Callable[[Request, str], None] | None,
+        http_request: Request | None,
+        run_id: str,
+    ) -> None:
+        if authorizer is not None and http_request is not None:
+            authorizer(http_request, run_id)
+
+    def view(run_id: str, http_request: Request | None = None) -> Any:
+        authorize(read_authorizer, http_request, run_id)
         try:
             return projector.project(run_id, store)
         except (KeyError, EventStoreError):
             raise HTTPException(status_code=404, detail="runtime v3 run not found") from None
 
     @router.get("/runs", response_model=list[dict[str, Any]])
-    def list_runtime_v3_runs(limit: int = Query(default=100, ge=1, le=500)):
+    def list_runtime_v3_runs(
+        http_request: Request,
+        limit: int = Query(default=100, ge=1, le=500),
+    ):
         summaries: list[dict[str, Any]] = []
         for row in store.list_runs(limit=limit):
+            run_id = str(row["run_id"])
+            if list_authorizer is not None and not list_authorizer(http_request, run_id):
+                continue
             try:
                 summaries.append(
-                    projector.project(str(row["run_id"]), store)
+                    projector.project(run_id, store)
                     .summary.model_dump(mode="json")
                 )
             except Exception:  # noqa: BLE001 - one bad projection cannot hide others
@@ -87,15 +115,54 @@ def create_runtime_v3_router(
         return engagement_run_starter(engagement_id, request, http_request)
 
     @router.get("/runs/{run_id}")
-    def get_runtime_v3_run(run_id: str) -> Any:
-        return view(run_id)
+    def get_runtime_v3_run(run_id: str, http_request: Request) -> Any:
+        return view(run_id, http_request)
+
+    @router.post("/runs/{run_id}:pause")
+    def pause_runtime_v3_run(
+        run_id: str,
+        request: RuntimeV3RunControlRequest,
+        http_request: Request,
+    ) -> Any:
+        del request
+        authorize(control_authorizer, http_request, run_id)
+        if pause_controller is None:
+            raise HTTPException(status_code=503, detail="pause authority is unavailable")
+        return pause_controller(run_id).model_dump(mode="json")
+
+    @router.post("/runs/{run_id}:resume")
+    def resume_runtime_v3_run(
+        run_id: str,
+        request: RuntimeV3RunControlRequest,
+        http_request: Request,
+    ) -> Any:
+        del request
+        authorize(control_authorizer, http_request, run_id)
+        if resume_controller is None:
+            raise HTTPException(status_code=503, detail="resume authority is unavailable")
+        try:
+            return resume_controller(run_id).model_dump(mode="json")
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    @router.post("/runs/{run_id}:cancel")
+    def cancel_runtime_v3_run(
+        run_id: str,
+        request: RuntimeV3RunControlRequest,
+        http_request: Request,
+    ) -> Any:
+        authorize(control_authorizer, http_request, run_id)
+        if cancel_controller is None:
+            raise HTTPException(status_code=503, detail="cancel authority is unavailable")
+        return cancel_controller(run_id, reason=request.reason).model_dump(mode="json")
 
     @router.get("/runs/{run_id}/timeline")
     def get_runtime_v3_timeline(
         run_id: str,
+        http_request: Request,
         after: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
-        projected = view(run_id)
+        projected = view(run_id, http_request)
         timeline = tuple(event for event in projected.timeline if event.sequence > after)
         return {
             "run_id": run_id,
@@ -103,25 +170,104 @@ def create_runtime_v3_router(
             "events": [event.model_dump(mode="json") for event in timeline],
         }
 
+    @router.get("/runs/{run_id}/stream")
+    async def stream_runtime_v3_events(
+        run_id: str,
+        http_request: Request,
+        after: int = Query(default=0, ge=0),
+    ) -> StreamingResponse:
+        authorize(read_authorizer, http_request, run_id)
+
+        async def event_stream():
+            cursor = after
+            yield "retry: 2000\n\n"
+            while True:
+                projected = view(run_id)
+                events = [
+                    event
+                    for event in projected.timeline
+                    if event.sequence > cursor
+                ]
+                for event in events:
+                    cursor = event.sequence
+                    yield (
+                        f"id: {event.sequence}\n"
+                        "event: runtime-v3-event\n"
+                        f"data: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n"
+                    )
+                if projected.summary.status in {
+                    "succeeded",
+                    "partial",
+                    "failed",
+                    "cancelled",
+                }:
+                    break
+                if not events:
+                    yield ": keepalive\n\n"
+                await asyncio.sleep(1)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     @router.get("/runs/{run_id}/evidence")
-    def get_runtime_v3_evidence(run_id: str) -> dict[str, Any]:
-        projected = view(run_id)
+    def get_runtime_v3_evidence(
+        run_id: str,
+        http_request: Request,
+    ) -> dict[str, Any]:
+        projected = view(run_id, http_request)
         return {
             "run_id": run_id,
             "evidence": [item.model_dump(mode="json") for item in projected.evidence],
         }
 
     @router.get("/runs/{run_id}/artifacts")
-    def get_runtime_v3_artifacts(run_id: str) -> dict[str, Any]:
-        projected = view(run_id)
+    def get_runtime_v3_artifacts(
+        run_id: str,
+        http_request: Request,
+    ) -> dict[str, Any]:
+        projected = view(run_id, http_request)
         return {
             "run_id": run_id,
             "artifacts": [item.model_dump(mode="json") for item in projected.artifacts],
         }
 
+    @router.get("/runs/{run_id}/artifacts/{artifact_id}")
+    def get_runtime_v3_artifact_content(
+        run_id: str,
+        artifact_id: str,
+        http_request: Request,
+    ) -> Response:
+        authorize(read_authorizer, http_request, run_id)
+        if artifact_reader is None:
+            raise HTTPException(status_code=404, detail="artifact not found")
+        try:
+            content, media_type = artifact_reader(run_id, artifact_id)
+        except (KeyError, FileNotFoundError, OSError, ValueError):
+            raise HTTPException(status_code=404, detail="artifact not found") from None
+        return Response(
+            content=content,
+            media_type=media_type or "application/octet-stream",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="{artifact_id}.bin"'
+                ),
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @router.get("/runs/{run_id}/report")
-    def get_runtime_v3_report(run_id: str) -> dict[str, Any]:
-        projected = view(run_id)
+    def get_runtime_v3_report(
+        run_id: str,
+        http_request: Request,
+    ) -> dict[str, Any]:
+        projected = view(run_id, http_request)
         return {
             "run_id": run_id,
             "report": projected.report.model_dump(mode="json"),
@@ -132,7 +278,9 @@ def create_runtime_v3_router(
         run_id: str,
         approval_id: str,
         decision: RuntimeV3ApprovalDecision,
+        http_request: Request,
     ) -> dict[str, Any]:
+        authorize(control_authorizer, http_request, run_id)
         if approval_decider is None:
             raise HTTPException(status_code=503, detail="approval authority is unavailable")
         try:
@@ -150,8 +298,11 @@ def create_runtime_v3_router(
         }
 
     @router.get("/compat/runs/{run_id}")
-    def get_v2_compatibility_projection(run_id: str) -> dict[str, Any]:
-        projected = view(run_id)
+    def get_v2_compatibility_projection(
+        run_id: str,
+        http_request: Request,
+    ) -> dict[str, Any]:
+        projected = view(run_id, http_request)
         return {
             "schema_version": "netsec.runtime_v3_compat/1",
             "run_id": run_id,
@@ -167,8 +318,12 @@ def create_runtime_v3_router(
     def get_engagement_runtime_v3_run(
         engagement_id: str,
         run_id: str,
+        http_request: Request,
     ) -> dict[str, Any]:
-        projected = view(run_id)
+        projected = view(run_id, http_request)
+        task = store.task(run_id)
+        if str(task.metadata.get("engagement_id") or "") != engagement_id:
+            raise HTTPException(status_code=404, detail="runtime v3 run not found")
         return {
             "engagement_id": engagement_id,
             "view": projected.model_dump(mode="json"),
@@ -184,11 +339,18 @@ def register_runtime_v3_routes(
     artifact_directory: str,
     workspace_directory: str,
     model_config_store: Any,
+    mcp_config_store: Any | None = None,
+    adapter_registry: Any | None = None,
+    read_authorizer: Callable[[Request, str], None] | None = None,
+    list_authorizer: Callable[[Request, str], bool] | None = None,
+    control_authorizer: Callable[[Request, str], None] | None = None,
     run_starter: Callable[[Any], Any] | None = None,
     engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
 ) -> Any:
     _ensure_runtime_paths()
     from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore
+    from .runtime_v3_adapters import load_adapter_registry
+    from .runtime_v3_environment import load_execution_environment
     from .runtime_v3_execution import RuntimeV3RunManager
 
     store = RuntimeV3SQLiteStore(database_path)
@@ -198,12 +360,22 @@ def register_runtime_v3_routes(
         workspace_directory=workspace_directory,
         model_status_provider=lambda role: model_config_store.get_role_status(role),
         secret_provider=lambda: model_config_store.secret_environment(),
+        default_environment=load_execution_environment(),
+        mcp_config_store=mcp_config_store,
+        adapter_registry=adapter_registry or load_adapter_registry(),
     )
     router = create_runtime_v3_router(
         store,
         run_starter=run_starter,
         engagement_run_starter=engagement_run_starter,
         approval_decider=manager.decide_approval,
+        pause_controller=manager.pause,
+        resume_controller=manager.resume,
+        cancel_controller=manager.cancel,
+        artifact_reader=manager.artifact_content,
+        read_authorizer=read_authorizer,
+        list_authorizer=list_authorizer,
+        control_authorizer=control_authorizer,
     )
     # The control-plane app already owns a catch-all static route; extending the
     # router directly keeps these exact read-only API paths ahead of that fallback.

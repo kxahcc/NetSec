@@ -1,7 +1,8 @@
-import { Alert, Card, Descriptions, Empty, List, Space, Tabs, Tag, Typography } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, Card, Descriptions, Empty, List, Popconfirm, Space, Tabs, Tag, Typography } from "antd";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 
-import { api } from "../api";
+import { api, streamRuntimeV3Events } from "../api";
 import { formatTimestamp } from "../product/time-format";
 import type { AgentRuntimeTask, RuntimeV3RunViewModel } from "../types";
 
@@ -23,14 +24,41 @@ function statusTone(status: string): string {
 }
 
 export function RuntimeV3RunPanel({ runId }: { runId: string }) {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["runtime-v3-run-view", runId],
     queryFn: () => api.runtimeV3Run(runId) as Promise<RuntimeV3RunViewModel>,
     enabled: Boolean(runId),
     retry: false,
     refetchInterval: (query) =>
-      query.state.data?.summary.status === "running" ? 2500 : false,
+      ["planned", "running"].includes(String(query.state.data?.summary.status || ""))
+        ? 2500
+        : false,
     refetchIntervalInBackground: true,
+  });
+  useEffect(() => {
+    const status = query.data?.summary.status;
+    if (!runId || !query.data || !status || !["planned", "running", "paused"].includes(status)) return undefined;
+    const controller = new AbortController();
+    void streamRuntimeV3Events(
+      runId,
+      query.data.summary.revision,
+      () => {
+        void queryClient.invalidateQueries({ queryKey: ["runtime-v3-run-view", runId] });
+      },
+      controller.signal,
+    );
+    return () => controller.abort();
+  }, [query.data?.summary.status, queryClient, runId]);
+  const control = useMutation({
+    mutationFn: async (operation: "pause" | "resume" | "cancel") => {
+      if (operation === "pause") return api.pauseRuntimeV3Run(runId);
+      if (operation === "resume") return api.resumeRuntimeV3Run(runId);
+      return api.cancelRuntimeV3Run(runId);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["runtime-v3-run-view", runId] });
+    },
   });
   if (!runId) return null;
   if (query.isLoading) {
@@ -44,6 +72,11 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     );
   }
   const view = query.data;
+  const isPaused = view.summary.status === "paused";
+  const isActive = ["planned", "running"].includes(view.summary.status);
+  const promptTokens = Number(view.summary.prompt_tokens || 0);
+  const cachedTokens = Number(view.summary.cached_prompt_tokens || 0);
+  const cacheRate = promptTokens ? Math.round((cachedTokens / promptTokens) * 1000) / 10 : 0;
   const tabs = [
     {
       key: "timeline",
@@ -117,7 +150,22 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     <Card
       size="small"
       title="Runtime V3"
-      extra={<Tag color={statusTone(view.summary.status)}>{view.summary.status}</Tag>}
+      extra={(
+        <Space>
+          <Tag color={statusTone(view.summary.status)}>{view.summary.status}</Tag>
+          {isActive ? (
+            <Button size="small" loading={control.isPending} onClick={() => control.mutate("pause")}>Pause</Button>
+          ) : null}
+          {isPaused ? (
+            <Button size="small" type="primary" loading={control.isPending} onClick={() => control.mutate("resume")}>Resume</Button>
+          ) : null}
+          {isActive || isPaused ? (
+            <Popconfirm title="Cancel this run?" onConfirm={() => control.mutate("cancel")}>
+              <Button size="small" danger loading={control.isPending}>Cancel</Button>
+            </Popconfirm>
+          ) : null}
+        </Space>
+      )}
       className="span-12"
     >
       <Descriptions size="small" column={4}>
@@ -125,8 +173,15 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         <Descriptions.Item label="Turns">{view.summary.turn_count}</Descriptions.Item>
         <Descriptions.Item label="Evidence">{view.summary.evidence_count}</Descriptions.Item>
         <Descriptions.Item label="Revision">{view.summary.revision}</Descriptions.Item>
+        <Descriptions.Item label="Model calls">{view.summary.model_calls || 0}</Descriptions.Item>
+        <Descriptions.Item label="Prompt tokens">{promptTokens}</Descriptions.Item>
+        <Descriptions.Item label="Cache">{cacheRate}%</Descriptions.Item>
+        <Descriptions.Item label="Estimated cost">${Number(view.summary.estimated_cost_usd || 0).toFixed(4)}</Descriptions.Item>
+        <Descriptions.Item label="Contract failures">{view.summary.contract_failure_count || 0}</Descriptions.Item>
+        <Descriptions.Item label="Duplicate actions">{view.summary.duplicate_action_count || 0}</Descriptions.Item>
       </Descriptions>
       <Paragraph type="secondary">{view.summary.objective}</Paragraph>
+      {control.isError ? <Alert type="error" showIcon message={(control.error as Error).message} /> : null}
       <Tabs items={tabs} />
     </Card>
   );

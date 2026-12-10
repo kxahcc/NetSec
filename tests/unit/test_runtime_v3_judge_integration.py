@@ -34,6 +34,15 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
 class QueueModel:
     def __init__(self, actions: list[AgentAction]) -> None:
         self.actions = list(actions)
+        self.last_usage = {
+            "provider": "fixture-provider",
+            "model": "fixture-planner",
+            "prompt_tokens": 10,
+            "cached_prompt_tokens": 4,
+            "uncached_prompt_tokens": 6,
+            "completion_tokens": 2,
+            "estimated_cost_usd": 0.001,
+        }
 
     def decide(self, context: ModelVisibleContext, capabilities: tuple[CapabilityDescriptor, ...]) -> AgentAction:
         return self.actions.pop(0)
@@ -71,6 +80,15 @@ class ConstantJudge:
     def __init__(self, status: str) -> None:
         self.status = status
         self.claims: list[str] = []
+        self.last_usage = {
+            "provider": "fixture-provider",
+            "model": "fixture-judge",
+            "prompt_tokens": 5,
+            "cached_prompt_tokens": 1,
+            "uncached_prompt_tokens": 4,
+            "completion_tokens": 1,
+            "estimated_cost_usd": 0.0005,
+        }
 
     def judge(self, claim, evidence) -> JudgeDecision:
         self.claims.append(claim.summary)
@@ -154,6 +172,10 @@ def test_kernel_judges_natural_claim_and_reports_canonical_finding(tmp_path: Pat
     event_types = [event.event_type for event in store.events("run-judge")]
     assert RunEventType.CLAIM_SUBMITTED in event_types
     assert RunEventType.VERDICT_RECORDED in event_types
+    assert view.summary.model_calls == 4
+    assert view.summary.prompt_tokens == 35
+    assert view.summary.cached_prompt_tokens == 13
+    assert view.summary.estimated_cost_usd == 0.0035
 
 
 def test_rejected_judge_decision_creates_no_finding() -> None:

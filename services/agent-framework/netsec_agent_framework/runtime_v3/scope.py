@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import posixpath
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,6 +85,18 @@ class PolicyEngine:
     def __init__(self, *, scope: ScopeEnvelope, workspace: Path | None = None) -> None:
         self.scope = scope
         self.workspace = workspace.resolve() if workspace else None
+
+    @property
+    def scope_hash(self) -> str:
+        values = sorted(
+            {
+                (item.scheme, item.host, item.port, item.path)
+                for item in self.scope._targets
+            }
+        )
+        return hashlib.sha256(
+            json.dumps(values, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()
 
     def evaluate(
         self,

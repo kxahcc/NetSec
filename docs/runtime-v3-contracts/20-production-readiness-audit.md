@@ -1,6 +1,6 @@
 # Runtime V3 Production Readiness Audit
 
-Audit baseline: `f9834d3924f7fb7b01bece99e2887bd1e90178f3`
+Audit baseline: `f9834d3924f7fb7b01bece99e2887bd1e90178f3`; remediation checkpoint: `runtime-v3` working tree, 2026-12-10.
 
 Authority: root `最终改进方案.md` and the Runtime V3 executable contracts.
 
@@ -18,9 +18,18 @@ implementation checkpoint:
 - model Judge decisions record prompt SHA-256 and identity.
 
 Additionally, ordinary tasks now compile an OutcomeContract and finish requires
-an accepted semantic verdict. CTF/benchmark start fails closed until a real
-evaluator adapter is supplied. Evaluator-backed completion remains a blocker,
-but the previous false-success path is closed.
+an accepted semantic verdict. CTF/benchmark runs compile a declarative adapter
+and attach its official evaluator to the same kernel; unknown adapters and
+out-of-scope evaluator endpoints still fail closed.
+
+The durable-lifecycle slice additionally closes:
+
+- single-writer lease acquisition, renewal and release in the product manager;
+- durable pause/resume/cancel control with explicit API and frontend controls;
+- startup rehydration plus a periodic supervisor for nonterminal runs;
+- durable approval decisions recoverable after restart;
+- approval scope hashes and expiry timestamps;
+- persisted RunEvent schema_version.
 
 The kernel, durable RunEvent store, evidence ledger and isolated capability
 contracts exist and pass their unit tests. The default product execution path
@@ -43,20 +52,15 @@ owner-scoped, so body `engagement_id` is not sufficient tenant authorization.
 Required: derive and verify the execution scope from control-plane authority,
 not from the run request.
 
-### Terminal authority [partially closed]
+### Terminal authority [closed]
 
-The default manager creates a plain `TaskSpec` for every task type. It does not
-compile an adapter `OutcomeContract` and does not supply an evaluator. A
-`task_type=benchmark` or `task_type=ctf` request therefore has no official
-external verdict requirement in the product path.
+The product manager now compiles ordinary tasks and declarative adapters, binds
+the adapter's task type/target to the authorized scope, and attaches a compiled
+official evaluator for CTF/benchmark. The verifier requires an accepted semantic
+verdict for ordinary completion. Adapter catalog loading, out-of-scope rejection
+and evaluator attachment are covered by product tests.
 
-`EvidenceBackedVerifier` accepts any non-empty evidence set. It does not require
-an accepted semantic claim, accepted verdict or official evaluator response.
-
-Required: CTF/benchmark success only through official evaluator acceptance;
-ordinary objective success only through the compiled OutcomeContract.
-
-### Lifecycle and recovery [blocked]
+### Lifecycle and recovery [closed]
 
 The kernel supports cancellation and implicit checkpoint resume. The product
 manager exposes only start and approval. There is no pause, resume, cancel,
@@ -66,57 +70,68 @@ The manager executes work in a daemon thread and keeps tool/approval runtime
 state in process memory. A process restart can preserve events but cannot resume
 or decide approvals for the interrupted run.
 
-### Single-writer lease [blocked]
+### Single-writer lease [closed]
 
 The EventStore implements leases and tests them, but the default execution
 manager never acquires one. Two runtime processes can attempt the same run.
 
-### Resource and cache ratchet [blocked]
+### Resource and cache ratchet [closed; bootstrap baseline]
 
-The production model call discards provider usage. V3 RunSummary/ViewModel carry
-no prompt tokens, cached tokens, uncached tokens, cost, contract-failure count or
-duplicate-action metrics. The release standard requiring a V3 cache/turn/cost
-ratchet is therefore not implemented.
+Provider usage is normalized and durably attached to planner calls, Judge calls
+and malformed-output calls. RunSummary now carries provider/model identity,
+prompt/cached/uncached/completion tokens, cache ratio, estimated cost, contract
+failures and duplicate accepted tool actions. `runtime_v3_metrics_gate.py`
+fails closed on missing, inconsistent or regressed values, and resume is frozen
+to the model binding captured at run creation. A checked-in bootstrap budget
+uses the product release floor of 90% cache, zero contract failures and zero
+duplicate actions; the first accepted run must replace it with measured
+median/worst-case values and may not silently loosen it.
 
 ## P1 blockers
 
-### Execution environment and MCP [blocked]
+### Execution environment and MCP [closed]
 
-The default manager always constructs `ExecutionEnvironmentKind.LOCAL_VM`.
-`McpBridge` exists only as an isolated adapter; the product manager never wires
-MCP, platform sandbox, container or remote capability providers.
+The effective environment is persisted in RunSpec metadata and restored on
+resume. Configuration can select local VM, container, platform sandbox, remote
+MCP or hybrid. Approved and enabled MCP catalogs are registered into the same
+product capability registry, MCP-only execution has a real product test, and
+pre-authorized environments emit durable automatic approval events.
 
-### Capability packs [blocked]
+### Capability packs [closed]
 
-The current packs provide generic HTTP, process, file, basic crypto/string/hash
-operations. They are not connected to the existing Kali tool registry, browser,
-nmap/ffuf/sqlmap/nuclei, Ghidra/radare/gdb or competition tool services. The
-container contains only the Python runtime and minimal Python dependencies.
+Real handlers and schemas now cover HTTP, source, process, crypto, binary,
+forensics and AD. Generic process execution routes through the selected local,
+container or strict remote-SSH environment, so installed Kali CLIs are available
+without hard-coding individual challenge tools. Playwright browser inspection
+and interaction are product-wired, approved MCP tools share the same registry,
+the seven-domain real holdout passes, and the portable image includes core CLI
+utilities plus optional Chromium.
 
-### Approval contract [blocked]
+### Approval contract [closed]
 
 Approval identity currently binds action hash, target and risk. The executable
 contract also requires scope hash and expiry, plus durable recovery of pending
 approvals after restart. Those are missing.
 
-### Frontend controls [blocked]
+### Frontend controls [closed]
 
-The shared V3 panel renders projections and polls while status is `running`.
-It has no pause/resume/cancel, approval controls, evaluator feedback controls or
-cursor-based streaming reconnect. A run whose first read is still `planned` can
-stop polling before execution begins.
+The shared V3 panel renders projections, polls planned/running/paused states,
+and maintains an authenticated cursor-based SSE connection with reconnect.
+Pause/resume/cancel controls are present, and approval/evaluator state is
+projected from durable events rather than client inference.
 
 ### Atomic task binding [closed]
 
 The Host UI starts a run and then performs a second request to create the linked
 control-plane task. Failure of the second request leaves an orphan running run.
 
-### Artifact delivery [blocked]
+### Artifact delivery [closed]
 
-Artifact metadata is projected, but there is no controlled V3 artifact content
-download route in the default API.
+The V3 API exposes a tenant-authorized run-bound download route. The manager
+resolves the artifact inside that run, reads the content-addressed file,
+recomputes SHA-256 and returns no-store/nosniff headers.
 
-### Event schema durability [blocked]
+### Event schema durability [closed]
 
 `RunEvent.schema_version` is defined in the model but is not stored in the
 SQLite event row. Rehydrated historical events receive the current model default
@@ -130,7 +145,18 @@ empty even though the executable contract requires prompt/hash auditability.
 ## Test-evidence correction
 
 `test_runtime_v3_cross_domain_holdout.py` verifies routing through one kernel
-using fake tools. It is a routing/contract fixture, not a capability holdout.
+using fake tools. It is retained only as a routing/contract fixture, not a
+capability holdout.
+
+`test_runtime_v3_real_domain_holdout.py` is the capability proof: the same
+manager/kernel executes actual Web/API HTTP transports, source-file reads,
+crypto transforms, binary inspection, forensic inspection and AD lookup;
+evidence is generated by the canonical ledger and accepted through the same
+Judge/Verifier path.
+
+`test_runtime_v3_adapter_config.py` and the product CTF test prove that a new
+challenge changes YAML/task data and compiles an official evaluator without
+editing Agent kernel, Judge, termination or frontend business logic.
 
 The headless container smoke uses a scripted provider. It verifies packaging and
 SQLite compatibility, not a real model/tool solving path.

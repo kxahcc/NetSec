@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import os
 import queue
+import shlex
 import subprocess
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -77,6 +79,65 @@ class LocalProcessRunner:
             )
         else:
             os.killpg(process.pid, 9)
+
+
+class SshProcessRunner:
+    """Execute an argv command through strict, non-interactive SSH."""
+
+    def __init__(
+        self,
+        *,
+        host: str,
+        user: str = "",
+        port: int = 22,
+        known_hosts_file: str,
+        identity_file: str = "",
+        timeout_seconds: float = 120,
+        runner: LocalProcessRunner | None = None,
+    ) -> None:
+        if not host.strip():
+            raise ValueError("SSH host is required")
+        if not known_hosts_file.strip():
+            raise ValueError("SSH known_hosts_file is required")
+        self.host = host.strip()
+        self.user = user.strip()
+        self.port = int(port)
+        self.known_hosts_file = known_hosts_file.strip()
+        self.identity_file = identity_file.strip()
+        self.runner = runner or LocalProcessRunner(
+            timeout_seconds=timeout_seconds
+        )
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        input_text: str | None = None,
+    ) -> ProcessResult:
+        remote = shlex.join([str(item) for item in argv])
+        if cwd:
+            remote = f"cd -- {shlex.quote(cwd)} && {remote}"
+        command = [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts_file}",
+            "-p",
+            str(self.port),
+        ]
+        if self.identity_file:
+            command.extend(("-i", self.identity_file))
+        command.extend(("--", f"{self.user}@{self.host}" if self.user else self.host, remote))
+        return self.runner.run(
+            command,
+            env=env,
+            input_text=input_text,
+        )
 
 
 class PersistentProcessSession:
@@ -293,6 +354,75 @@ class BrowserAdapter:
             artifact_bytes=bytes(raw.get("artifact_bytes") or b""),
             target=str(raw.get("target") or arguments.get("url") or ""),
         )
+
+
+class PlaywrightBrowserDriver:
+    """Small Playwright port; optional browser binaries fail as observations."""
+
+    def __init__(self, *, headless: bool = True, timeout_ms: int = 30_000) -> None:
+        self.headless = bool(headless)
+        self.timeout_ms = int(timeout_ms)
+
+    def execute(
+        self,
+        operation: str,
+        arguments: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        if os.name == "nt":
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                return executor.submit(
+                    self._execute_sync,
+                    operation,
+                    arguments,
+                ).result()
+        return self._execute_sync(operation, arguments)
+
+    def _execute_sync(
+        self,
+        operation: str,
+        arguments: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        if os.name == "nt":
+            import asyncio
+
+            asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+        from playwright.sync_api import sync_playwright
+
+        url = str(arguments.get("url") or "about:blank")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=self.headless)
+            try:
+                page = browser.new_page()
+                page.set_default_timeout(self.timeout_ms)
+                if operation not in {"screenshot"} or url != "about:blank":
+                    page.goto(url, wait_until="domcontentloaded")
+                artifact_bytes = b""
+                if operation in {"navigate", "goto", "inspect", "dom"}:
+                    artifact_bytes = page.content().encode("utf-8")
+                elif operation == "screenshot":
+                    artifact_bytes = page.screenshot(full_page=True)
+                elif operation == "content":
+                    artifact_bytes = page.content().encode("utf-8")
+                elif operation == "evaluate":
+                    artifact_bytes = str(
+                        page.evaluate(str(arguments.get("expression") or "document.body.innerText"))
+                    ).encode("utf-8")
+                elif operation == "click":
+                    page.locator(str(arguments.get("selector") or "body")).click()
+                elif operation == "fill":
+                    page.locator(str(arguments.get("selector") or "body")).fill(
+                        str(arguments.get("value") or "")
+                    )
+                else:
+                    raise ValueError(f"unsupported browser operation: {operation}")
+                return {
+                    "status": "ok",
+                    "summary": f"browser {operation}: {page.url}",
+                    "target": page.url,
+                    "artifact_bytes": artifact_bytes,
+                }
+            finally:
+                browser.close()
 
 
 class McpClientPort(Protocol):

@@ -4,7 +4,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
     ActionErrorCode,
@@ -116,6 +116,7 @@ class AgentKernel:
         provider_retry_limit: int = 1,
         max_protocol_failures: int = 2,
         termination_evaluator: RuntimeTerminationEvaluator | None = None,
+        control_check: Callable[[str, int], str | None] | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -134,6 +135,7 @@ class AgentKernel:
         self.report_builder = report_builder or RuntimeReportBuilder()
         self.provider_retry_limit = max(0, int(provider_retry_limit))
         self.max_protocol_failures = max(1, int(max_protocol_failures))
+        self.control_check = control_check
         self.termination_evaluator = (
             termination_evaluator or RuntimeTerminationEvaluator()
         )
@@ -318,31 +320,72 @@ class AgentKernel:
                 for event in self.event_store.events(run_id)
                 if event.event_type == RunEventType.EVIDENCE_BOUND
             }
-            if (
-                stored_observation.kind == "approval"
-                and stored_observation.payload.get("approval_id")
-            ):
+            existing_events = self.event_store.events(run_id)
+            existing_approval_ids = {
+                str(event.payload.get("approval_id") or "")
+                for event in existing_events
+                if event.event_type == RunEventType.APPROVAL_REQUESTED
+            }
+            decided_approval_ids = {
+                str(event.payload.get("approval_id") or "")
+                for event in existing_events
+                if event.event_type == RunEventType.APPROVAL_DECIDED
+            }
+            if stored_observation.payload.get("approval_id"):
                 approval_id = str(stored_observation.payload["approval_id"])
-                self._append_event(
-                    run_id,
-                    RunEventType.APPROVAL_REQUESTED,
-                    {
-                        "approval_id": approval_id,
-                        "approval_status": stored_observation.payload.get(
-                            "approval_status", "pending"
-                        ),
-                        "action_sha256": stored_observation.payload.get(
-                            "approval_action_hash", ""
-                        ),
-                        "target": stored_observation.payload.get(
-                            "approval_target", stored_observation.target
-                        ),
-                        "risk": stored_observation.payload.get("approval_risk", ""),
-                        "summary": stored_observation.summary,
-                    },
-                    actor="platform",
-                    idempotency_key=f"approval-request:{approval_id}",
+                approval_status = str(
+                    stored_observation.payload.get("approval_status", "pending")
                 )
+                approval_source = str(
+                    stored_observation.payload.get(
+                        "approval_source", "operator"
+                    )
+                )
+                if approval_id not in existing_approval_ids:
+                    self._append_event(
+                        run_id,
+                        RunEventType.APPROVAL_REQUESTED,
+                        {
+                            "approval_id": approval_id,
+                            "approval_status": "pending",
+                            "action_sha256": stored_observation.payload.get(
+                                "approval_action_hash", ""
+                            ),
+                            "target": stored_observation.payload.get(
+                                "approval_target", stored_observation.target
+                            ),
+                            "risk": stored_observation.payload.get(
+                                "approval_risk", ""
+                            ),
+                            "source": approval_source,
+                            "scope_hash": stored_observation.payload.get(
+                                "approval_scope_hash", ""
+                            ),
+                            "expires_at": stored_observation.payload.get(
+                                "approval_expires_at", ""
+                            ),
+                            "summary": stored_observation.summary,
+                        },
+                        actor="platform",
+                        idempotency_key=f"approval-request:{approval_id}",
+                    )
+                if (
+                    approval_status == "approved"
+                    and approval_source == "platform_policy"
+                    and approval_id not in decided_approval_ids
+                ):
+                    self._append_event(
+                        run_id,
+                        RunEventType.APPROVAL_DECIDED,
+                        {
+                            "approval_id": approval_id,
+                            "decision": "approved",
+                            "source": approval_source,
+                            "summary": "approved by pre-authorized execution policy",
+                        },
+                        actor="platform",
+                        idempotency_key=f"approval-decision:{approval_id}",
+                    )
             for artifact in stored_observation.artifact_refs:
                 self._append_event(
                     run_id,
@@ -1094,6 +1137,28 @@ class AgentKernel:
         consecutive_protocol_failures = 0
         consecutive_provider_failures = 0
         for step in range(start_step, self.max_steps):
+            if self.control_check is not None:
+                requested_control = self.control_check(run_id, step)
+                if requested_control == "cancel":
+                    return self._terminal(
+                        task=task,
+                        run_id=run_id,
+                        status=RunStatus.CANCELLED,
+                        reason=TerminationReason.CANCELLED,
+                        step=step,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                        event_type=RunEventType.RUN_CANCELLED,
+                    )
+                if requested_control == "pause":
+                    return self._pause(
+                        task=task,
+                        run_id=run_id,
+                        step=step,
+                        reason=TerminationReason.AWAITING_USER,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                    )
             capabilities = self._capabilities_for_task(task)
             context = self._context(
                 task,
@@ -1187,6 +1252,16 @@ class AgentKernel:
                         consecutive_provider_failures = 0
                         consecutive_protocol_failures = 0
                         break
+                model_usage = dict(getattr(self.model, "last_usage", {}) or {})
+                if model_usage:
+                    observation = observation.model_copy(
+                        update={
+                            "payload": {
+                                **observation.payload,
+                                "usage": model_usage,
+                            }
+                        }
+                    )
                 observations.append(observation)
                 self._record_observation(
                     run_id,
@@ -1232,12 +1307,14 @@ class AgentKernel:
                 continue
 
             action_id = _action_id(run_id, step, action)
+            model_usage = dict(getattr(self.model, "last_usage", {}) or {})
             self._append_event(
                 run_id,
                 RunEventType.MODEL_DECISION,
                 {
                     "action": action.model_dump(mode="json"),
                     "action_id": action_id,
+                    "usage": model_usage,
                 },
                 actor="model",
                 idempotency_key=f"model:{run_id}:{step}",
@@ -1586,6 +1663,9 @@ class AgentKernel:
                                 "claim": claim.model_dump(mode="json"),
                                 "decision": decision.model_dump(mode="json"),
                                 "verdict": verdict.model_dump(mode="json"),
+                                "usage": dict(
+                                    getattr(self.judge, "last_usage", {}) or {}
+                                ),
                                 "summary": decision.reason,
                             },
                             actor="judge",
