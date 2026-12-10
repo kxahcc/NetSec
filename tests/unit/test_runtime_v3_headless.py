@@ -11,6 +11,8 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "runtime-v3-cli"))
 
 from netsec_runtime_v3_cli.headless import (  # noqa: E402
+    HeadlessInfrastructureError,
+    HeadlessPersistenceError,
     HeadlessRunner,
     ProviderBundle,
     load_challenge,
@@ -116,6 +118,51 @@ def test_single_cli_command_completes_challenge(tmp_path: Path, capsys) -> None:
     assert payload["run_id"] == "headless-run"
     assert payload["status"] == "succeeded"
     assert Path(payload["database_path"]).is_file()
+
+
+def test_cli_maps_pre_run_infrastructure_failure_to_exit_30(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    def fail_before_run(self, challenge):
+        raise HeadlessInfrastructureError("event store unavailable")
+
+    monkeypatch.setattr(HeadlessRunner, "run", fail_before_run)
+
+    assert cli_main(["run", "--task", str(_write_challenge(tmp_path))]) == 30
+    assert "infrastructure" in capsys.readouterr().err
+
+
+def test_real_event_store_initialization_failure_is_exit_30(
+    tmp_path: Path,
+    capsys,
+) -> None:
+    challenge_path = _write_challenge(tmp_path)
+    import yaml
+
+    config = yaml.safe_load(challenge_path.read_text(encoding="utf-8"))
+    (tmp_path / "not-a-directory").write_text("blocked", encoding="utf-8")
+    config["paths"]["database"] = "not-a-directory/runtime.sqlite3"
+    challenge_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    assert cli_main(["run", "--task", str(challenge_path)]) == 30
+    assert "infrastructure" in capsys.readouterr().err
+    assert not (tmp_path / "not-a-directory" / "runtime.sqlite3").exists()
+
+
+def test_cli_maps_post_run_persistence_failure_to_exit_20(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    def fail_after_run(self, challenge):
+        raise HeadlessPersistenceError("result volume became unavailable")
+
+    monkeypatch.setattr(HeadlessRunner, "run", fail_after_run)
+
+    assert cli_main(["run", "--task", str(_write_challenge(tmp_path))]) == 20
+    assert "persistence" in capsys.readouterr().err
 
 
 def test_headless_secret_is_not_projected_into_result_or_report(tmp_path: Path) -> None:

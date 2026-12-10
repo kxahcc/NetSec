@@ -29,6 +29,15 @@ def test_v3_contract_change_selects_fast_contract_suite() -> None:
     assert "tests/unit/test_host_target_agent_loop.py" not in tests
 
 
+def test_framework_package_boundary_selects_v3_portability_suite() -> None:
+    tests = _module().select_tests(
+        ["services/agent-framework/netsec_agent_framework/__init__.py"]
+    )
+
+    assert "tests/unit/test_runtime_v3_portability.py" in tests
+    assert "tests/unit/test_runtime_v3_requirement_ledger.py" in tests
+
+
 def test_docs_change_does_not_trigger_runtime_suite() -> None:
     tests = _module().select_tests(["docs/runtime-v3-contracts/02-action-observation-errors.md"])
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import sqlite3
 import sys
 import time
 from dataclasses import dataclass
@@ -117,6 +118,14 @@ class ProviderFactory(Protocol):
         secrets: Mapping[str, str],
         mcp_tools: tuple[dict[str, Any], ...],
     ) -> ProviderBundle: ...
+
+
+class HeadlessInfrastructureError(RuntimeError):
+    """Execution infrastructure failed before a Runtime V3 run was created."""
+
+
+class HeadlessPersistenceError(RuntimeError):
+    """Artifact persistence failed after Runtime V3 had already created the run."""
 
 
 class NullTools:
@@ -327,8 +336,13 @@ class HeadlessRunner:
         database_path = _resolve(base, config.paths.database)
         artifact_dir = _resolve(base, config.paths.artifacts)
         workspace = _resolve(base, config.paths.workspace)
-        workspace.mkdir(parents=True, exist_ok=True)
-        artifact_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            workspace.mkdir(parents=True, exist_ok=True)
+            artifact_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise HeadlessInfrastructureError(
+                f"filesystem initialization failed: {exc}"
+            ) from exc
         task = config.task.compile_task(task_id=f"task-{config.run_id}")
         bundle = provider_builder(
             config.provider,
@@ -347,7 +361,12 @@ class HeadlessRunner:
             bundle.model,
             deadline=time.monotonic() + config.limits.wall_time_seconds,
         )
-        store = RuntimeV3SQLiteStore(database_path)
+        try:
+            store = RuntimeV3SQLiteStore(database_path)
+        except (OSError, sqlite3.Error) as exc:
+            raise HeadlessInfrastructureError(
+                f"event store initialization failed: {exc}"
+            ) from exc
         result = AgentKernel(
             model=model,
             tools=bundle.tools,
@@ -377,11 +396,16 @@ class HeadlessRunner:
             "answer_present": bool(result.answer),
             "step": result.step,
         }
-        _atomic_write(
-            result_path,
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        )
-        _atomic_write(report_path, view.report.markdown)
+        try:
+            _atomic_write(
+                result_path,
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            )
+            _atomic_write(report_path, view.report.markdown)
+        except OSError as exc:
+            raise HeadlessPersistenceError(
+                f"run completed but artifact persistence failed: {exc}"
+            ) from exc
         store.close()
         return HeadlessResult(
             run_id=config.run_id,

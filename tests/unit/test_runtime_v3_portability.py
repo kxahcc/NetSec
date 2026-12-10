@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -86,6 +87,46 @@ def _handler(
         trust_level="capability",
         payload={"arguments": dict(arguments)},
     )
+
+
+def test_runtime_v3_import_does_not_require_v2_langchain_stack() -> None:
+    script = f"""
+import sys
+sys.path.insert(0, {str(ROOT / 'packages' / 'contracts')!r})
+sys.path.insert(0, {str(ROOT / 'services' / 'agent-framework')!r})
+
+class BlockOptionalV2:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.startswith(('langchain', 'langgraph')):
+            raise ModuleNotFoundError(fullname)
+        return None
+
+sys.meta_path.insert(0, BlockOptionalV2())
+from netsec_agent_framework.runtime_v3 import AgentKernel
+assert AgentKernel is not None
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_lazy_framework_exports_preserve_the_historical_public_api() -> None:
+    import netsec_agent_framework as framework
+
+    unresolved = []
+    for name in framework.__all__:
+        try:
+            getattr(framework, name)
+        except Exception as exc:  # noqa: BLE001 - report every broken public export
+            unresolved.append((name, type(exc).__name__, str(exc)))
+
+    assert unresolved == []
 
 
 @pytest.mark.parametrize(

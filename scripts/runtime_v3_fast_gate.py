@@ -17,6 +17,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         (
             "packages/contracts/netsec_runtime_v3_contracts/",
             "services/agent-framework/netsec_agent_framework/runtime_v3/",
+            "services/agent-framework/netsec_agent_framework/__init__.py",
             "configs/runtime-v3.defaults.yaml",
         ),
         (

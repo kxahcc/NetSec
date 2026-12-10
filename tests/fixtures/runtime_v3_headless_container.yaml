@@ -1,0 +1,28 @@
+schema_version: netsec.runtime_v3_headless/1
+run_id: container-smoke
+task:
+  adapter_id: container-smoke
+  task_type: general
+  objective: Verify the packaged headless runtime.
+  target: fixture://container-smoke
+  outcome_contract:
+    outcome_id: container-smoke-outcome
+    kind: open_ended
+    evaluator_required: false
+    cleanup_required: false
+  termination:
+    mode: verifier
+    partial_allowed: true
+provider:
+  type: scripted
+  actions:
+    - kind: finish
+      finish_reason: packaged-runtime-ok
+  verification_status: accepted
+paths:
+  database: /work/state/runtime.sqlite3
+  artifacts: /work/artifacts
+  workspace: /work/workspace
+limits:
+  max_steps: 4
+  wall_time_seconds: 30
