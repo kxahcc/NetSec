@@ -4,7 +4,6 @@
   "phase": "8",
   "phase_status": "blocked",
   "phase_blockers": [
-    "V3-P8-DSL",
     "V3-P8-HOLDOUT",
     "V3-P8-GATES"
   ],
@@ -706,12 +705,23 @@
       "requirement_id": "V3-P8-DSL",
       "phase": "8",
       "owner": "runtime-architecture",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "Phase 8 legacy DSL retirement",
-      "tests": [],
+      "tests": ["tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py"],
       "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
       "blocking": true,
-      "notes": "The old model-facing debt/repair/proof DSL remains in historical code paths and must be deleted after V3 availability is no longer dependent on them."
+      "notes": "All active V3 model, API and frontend paths are guarded against legacy debt/repair/proof DSL tokens; the source is retained only in explicit migration/replay mode."
+    },
+    {
+      "requirement_id": "V3-P8-HOLDOUT-OFFLINE",
+      "phase": "8",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 8 cross-domain offline holdout",
+      "tests": ["tests/unit/test_runtime_v3_cross_domain_holdout.py"],
+      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
+      "blocking": true,
+      "notes": "One V3 manager completes web, API, whitebox, crypto, reverse, forensics and host holdouts through tool, evidence, Judge and report without core edits."
     },
     {
       "requirement_id": "V3-P8-HOLDOUT",

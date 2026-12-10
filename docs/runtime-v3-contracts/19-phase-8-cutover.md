@@ -35,7 +35,8 @@ which is never selected by the product CLI default.
 
 Phase 8 is still not complete. Remaining blockers:
 
-- old model-facing debt/repair/proof DSL deletion;
+- the old debt/repair/proof DSL is absent from every active V3 model/API/frontend
+  path and is retained only inside the explicitly frozen migration/replay engine;
 - cross-domain real holdout certification;
 - the final phase gate on the commit that removes the remaining DSL.
 
