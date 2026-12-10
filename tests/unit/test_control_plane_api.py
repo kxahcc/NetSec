@@ -1,20 +1,18 @@
 from __future__ import annotations
 
-import pytest
-
-pytestmark = pytest.mark.slow
+# ruff: noqa: E402
 
 import hashlib
 import importlib
 import json
 import shutil
 import sys
-import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -44,6 +42,8 @@ from netsec_control_plane.mcp_probe import MCPConnectorProbeResponse, MCPConnect
 from netsec_control_plane.mcp_tool_call import MCPExternalToolTransportResult  # noqa: E402
 from netsec_control_plane.mission_identity import graph_run_id_for, runtime_conversation_id, stage1_mission_id  # noqa: E402
 from netsec_control_plane.system_config import LocalSystemConfigStore  # noqa: E402
+
+pytestmark = pytest.mark.slow
 from netsec_control_plane.host_scheduler import (  # noqa: E402
     GraphHostRunExecutor,
     HostRunLaunch,
@@ -977,20 +977,9 @@ def test_control_plane_api_propagates_response_language_to_intake_and_agent_cont
     assert "Simplified Chinese" in context_payload["prompt_brief"]["response_language_instruction"]
 
 
-def test_control_plane_api_web_commit_queues_graph_without_blocking(
-    monkeypatch: pytest.MonkeyPatch,
+def test_control_plane_api_web_commit_starts_runtime_v3_without_blocking(
     tmp_path: Path,
 ) -> None:
-    app_module = importlib.import_module("netsec_control_plane.app")
-    graph_started = threading.Event()
-    release_graph = threading.Event()
-
-    def blocked_graph(*_args: object, **_kwargs: object) -> object:
-        graph_started.set()
-        release_graph.wait(timeout=2)
-        raise RuntimeError("recorded background graph failure")
-
-    monkeypatch.setattr(app_module, "run_engagement_agent_graph", blocked_graph)
     client = TestClient(create_app(model_config_store=_isolated_model_store(tmp_path)))
     engagement_id = "eng-intake-async-web"
 
@@ -1006,18 +995,29 @@ def test_control_plane_api_web_commit_queues_graph_without_blocking(
     )
 
     assert committed.status_code == 200
-    assert committed.json()["graph_execution"] is None
-    assert graph_started.wait(timeout=1)
+    payload = committed.json()
+    assert payload["graph_execution"] is None
+    assert payload["runtime_v3_started"] is True
+    assert payload["runtime_v3_run_id"].startswith("v3-")
+    assert payload["runtime_v3_task_id"]
+    run_id = payload["runtime_v3_run_id"]
+    projected = client.get(f"/runtime-v3/runs/{run_id}")
+    assert projected.status_code == 200
+    assert projected.json()["summary"]["status"] in {
+        "planned",
+        "running",
+        "failed",
+        "partial",
+        "succeeded",
+    }
     events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
-    assert "agent_framework.graph_start_queued" in {event["event_type"] for event in events}
-
-    release_graph.set()
-    for _ in range(20):
-        events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
-        if any(event["event_type"] == "agent_framework.graph_start_failed" for event in events):
-            break
-        time.sleep(0.01)
-    assert any(event["event_type"] == "agent_framework.graph_start_failed" for event in events)
+    v3_task = next(
+        event
+        for event in events
+        if event["event_type"] == "agent_runtime.task_updated"
+        and event["payload"].get("task_id") == payload["runtime_v3_task_id"]
+    )
+    assert v3_task["payload"]["update"]["metadata"]["runtime_v3_run_id"] == run_id
 
 
 def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp_path: Path) -> None:
@@ -1206,6 +1206,13 @@ def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
     )
     assert committed.status_code == 200
     graph_execution = committed.json()["graph_execution"]
+    if graph_execution is None:
+        explicit = client.post(
+            f"/engagements/{engagement_id}/agent-framework/graph:run",
+            json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "explicit legacy test"},
+        )
+        assert explicit.status_code == 200
+        graph_execution = explicit.json()
     if graph_execution["graph_run"]["backend"] != "langgraph":
         assert committed.json()["graph_start_error"]
         return
@@ -7738,6 +7745,7 @@ def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> Non
         )
         evidence = client.get(f"/engagements/{engagement.engagement_id}/evidence")
         report = client.get(f"/engagements/{engagement.engagement_id}/report")
+        assert report.status_code == 200
 
         assert sync.status_code == 200
         assert sync.json()["sync"]["evidence_ref_count"] >= 3
@@ -8068,7 +8076,6 @@ def test_control_plane_api_auto_distills_skill_after_successful_web_probe(monkey
 def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import netsec_control_plane.app as control_plane_app
     from netsec_web_intel_agent import (
         WebSurfaceCommandFailure,
         WebSurfaceProbeAssetResult,
@@ -8274,7 +8281,6 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
 def test_control_plane_api_executes_ready_agent_action_safe_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import netsec_control_plane.app as control_plane_app
     from netsec_web_intel_agent import (
         WebSurfaceProbeAssetResult,
         WebSurfaceProbeCommand,
@@ -11121,6 +11127,13 @@ def test_control_plane_api_open_mode_auto_approves_human_gates(
     )
     assert committed.status_code == 200, committed.text
     graph_execution = committed.json()["graph_execution"]
+    if graph_execution is None:
+        explicit = client.post(
+            "/engagements/eng-openmode-gates-1/agent-framework/graph:run",
+            json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "explicit legacy test"},
+        )
+        assert explicit.status_code == 200
+        graph_execution = explicit.json()
     if graph_execution["graph_run"]["backend"] != "langgraph":
         assert committed.json().get("graph_start_error")
         return
@@ -11258,7 +11271,15 @@ def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: 
         },
     )
     assert committed.status_code == 200, committed.text
-    if committed.json()["graph_execution"]["graph_run"]["backend"] != "langgraph":
+    graph_execution = committed.json()["graph_execution"]
+    if graph_execution is None:
+        explicit = client.post(
+            f"/engagements/{engagement_id}/agent-framework/graph:run",
+            json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "explicit legacy test"},
+        )
+        assert explicit.status_code == 200
+        graph_execution = explicit.json()
+    if graph_execution["graph_run"]["backend"] != "langgraph":
         # Explicit skip instead of a silent pass: this scenario can only be
         # verified with the langgraph backend, and a bare `return` made the test
         # look green while proving nothing (test-quality finding, 2026-09-15).

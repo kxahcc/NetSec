@@ -580,6 +580,9 @@ export interface OperatorIntakeCommitResponse {
   agent_worker?: AgentWorkerDaemonStatus | null;
   confirmed_seed_asset_ids: string[];
   graph_start_error: string;
+  runtime_v3_run_id?: string;
+  runtime_v3_task_id?: string;
+  runtime_v3_started?: boolean;
 }
 
 export interface AgentWorkerDaemonStatus {

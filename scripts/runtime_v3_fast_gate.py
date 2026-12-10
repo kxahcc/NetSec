@@ -18,6 +18,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "packages/contracts/netsec_runtime_v3_contracts/",
             "services/agent-framework/netsec_agent_framework/runtime_v3/",
             "services/agent-framework/netsec_agent_framework/__init__.py",
+            "services/api/netsec_control_plane/runtime_v3_execution.py",
             "configs/runtime-v3.defaults.yaml",
         ),
         (
@@ -48,6 +49,18 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_scope_policy.py",
             "tests/unit/test_runtime_v3_task_adapters.py",
             "tests/unit/test_runtime_v3_tool_runtime.py",
+            "tests/unit/test_runtime_v3_execution.py",
+        ),
+    ),
+    (
+        (
+            "services/api/netsec_control_plane/route_platform.py",
+            "services/api/netsec_control_plane/app_models.py",
+        ),
+        (
+            "tests/unit/test_control_plane_api.py::test_control_plane_api_web_commit_starts_runtime_v3_without_blocking",
+            "tests/unit/test_runtime_v3_api.py",
+            "tests/unit/test_runtime_v3_frontend_contract.py",
         ),
     ),
     (
@@ -92,6 +105,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         (
             "services/api/netsec_control_plane/route_runtime_v3.py",
+            "services/api/netsec_control_plane/runtime_v3_api_models.py",
             "services/api/netsec_control_plane/server.py",
             "services/api/netsec_control_plane/app.py",
             "apps/web/src/components/runtime-v3-run-panel.tsx",

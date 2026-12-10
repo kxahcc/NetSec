@@ -135,3 +135,45 @@ def test_compatibility_facade_projects_v3_without_internal_ledger(tmp_path: Path
     assert "settlement" not in response.text
     assert engagement.status_code == 200
     assert engagement.json()["engagement_id"] == "eng-1"
+
+
+def test_runtime_v3_execution_and_approval_mutations_are_explicit(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path / "v3.sqlite3")
+    launches: list[object] = []
+    approvals: list[tuple[str, str, bool]] = []
+    app = FastAPI()
+    app.include_router(
+        create_runtime_v3_router(
+            store,
+            run_starter=lambda request: (
+                launches.append(request) or {"run_id": "v3-new", "task_id": "task-v3"}
+            ),
+            approval_decider=lambda run_id, approval_id, *, approved: approvals.append(
+                (run_id, approval_id, approved)
+            ),
+        )
+    )
+    client = TestClient(app)
+
+    created = client.post(
+        "/runtime-v3/runs",
+        json={
+            "engagement_id": "eng-1",
+            "objective": "Assess the authorized target.",
+            "target": "https://target.test",
+            "task_type": "web",
+            "scope_targets": ["https://target.test"],
+        },
+    )
+    decided = client.post(
+        "/runtime-v3/runs/v3-new/approvals/approval-1",
+        json={"approved": True},
+    )
+
+    assert created.status_code == 202
+    assert created.json() == {"run_id": "v3-new", "task_id": "task-v3"}
+    assert launches
+    assert decided.status_code == 200
+    assert approvals == [("v3-new", "approval-1", True)]

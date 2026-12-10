@@ -207,6 +207,10 @@ def test_control_plane_producers_use_the_explicit_event_emitter() -> None:
         "span_tree.py",
         # The emitter itself is the boundary that calls the store.
         "event_emitter.py",
+        # Runtime V3 owns a separate typed RunEventType store. Its crash
+        # finalizer must close that durable run state and never writes the
+        # control-plane Engagement event taxonomy.
+        "runtime_v3_execution.py",
     }
     for path in CONTROL_PLANE_ROOT.rglob("*.py"):
         if "__pycache__" in path.parts or path.name in allowed_direct_append_modules:

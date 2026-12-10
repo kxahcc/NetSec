@@ -627,6 +627,9 @@ export function useEngagementWorkflowActions({
     setSelectedConversationId(payload.conversation_id);
     setPreferredConversationSessionId(payload.conversation_id);
     setSelectedRuntimeSessionId(payload.conversation_id);
+    if (payload.runtime_v3_task_id) {
+      setSelectedRuntimeTaskId(payload.runtime_v3_task_id);
+    }
     setPendingSkillRefs([]);
     setIntakeForm((current) => ({ ...current, message: "" }));
     setSelectedAssetIds(payload.ingestion?.assets?.map((asset) => asset.asset_id) || []);
@@ -686,6 +689,9 @@ export function useEngagementWorkflowActions({
       await refreshGlobal();
       await refreshEngagement(payload.engagement.engagement_id, { silent: true });
       await refreshMission(payload.mission_id, payload.conversation_id);
+      if (payload.runtime_v3_task_id) {
+        setSelectedRuntimeTaskId(payload.runtime_v3_task_id);
+      }
     })().catch(() => {
       // The durable task was created successfully. A later SSE event or the
       // explicit refresh action will retry projection hydration.

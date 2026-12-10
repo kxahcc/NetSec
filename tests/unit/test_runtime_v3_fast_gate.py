@@ -38,6 +38,15 @@ def test_framework_package_boundary_selects_v3_portability_suite() -> None:
     assert "tests/unit/test_runtime_v3_requirement_ledger.py" in tests
 
 
+def test_runtime_v3_execution_selects_api_and_default_entry_checks() -> None:
+    tests = _module().select_tests(
+        ["services/api/netsec_control_plane/runtime_v3_execution.py"]
+    )
+
+    assert "tests/unit/test_runtime_v3_execution.py" in tests
+    assert "tests/unit/test_runtime_v3_portability.py" in tests
+
+
 def test_docs_change_does_not_trigger_runtime_suite() -> None:
     tests = _module().select_tests(["docs/runtime-v3-contracts/02-action-observation-errors.md"])
 

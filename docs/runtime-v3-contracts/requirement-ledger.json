@@ -1,9 +1,13 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-10T00:00:00+08:00",
-  "phase": "7",
-  "phase_status": "passed",
-  "phase_blockers": [],
+  "updated_at": "2026-12-10T16:40:00+08:00",
+  "phase": "8",
+  "phase_status": "blocked",
+  "phase_blockers": [
+    "V3-P8-LEGACY-WRITE",
+    "V3-P8-HOLDOUT",
+    "V3-P8-GATES"
+  ],
   "requirements": [
     {
       "requirement_id": "V3-DOC-AUTHORITY",
@@ -664,6 +668,61 @@
       "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md", "docs/gates/release-regression-baseline.json"],
       "blocking": true,
       "notes": "Phase 7 impact gate passes; clean-commit release regression is the final boundary check."
+    },
+    {
+      "requirement_id": "V3-P8-DEFAULT",
+      "phase": "8",
+      "owner": "runtime-api",
+      "status": "verified",
+      "design_section": "Phase 8 V3 default",
+      "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_api.py", "tests/unit/test_control_plane_api.py"],
+      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
+      "blocking": true,
+      "notes": "Ordinary Web/API operator intake starts RuntimeV3RunManager and links the primary runtime task with runtime_v3_run_id; Direct Host remains an explicit blocker."
+    },
+    {
+      "requirement_id": "V3-P8-FRONTEND",
+      "phase": "8",
+      "owner": "frontend",
+      "status": "verified",
+      "design_section": "Phase 8 frontend cutover",
+      "tests": ["tests/unit/test_runtime_v3_frontend_contract.py", "tests/unit/test_control_plane_api.py"],
+      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md", "apps/web/src/components/runtime-v3-run-panel.tsx"],
+      "blocking": true,
+      "notes": "Task Center selects the linked V3 task and the shared panel polls running V3 projections until terminal."
+    },
+    {
+      "requirement_id": "V3-P8-LEGACY-WRITE",
+      "phase": "8",
+      "owner": "runtime-api",
+      "status": "blocked",
+      "design_section": "Phase 8 V2 read-only retirement",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
+      "blocking": true,
+      "notes": "Direct Host intake, graph:run, host-runs:prepare and agent-worker task paths can still start legacy execution and must be removed or routed to V3."
+    },
+    {
+      "requirement_id": "V3-P8-HOLDOUT",
+      "phase": "8",
+      "owner": "quality",
+      "status": "blocked",
+      "design_section": "Phase 8 acceptance",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
+      "blocking": true,
+      "notes": "Cross-domain V3 holdout and a new benchmark requiring adapter-only changes have not yet been certified."
+    },
+    {
+      "requirement_id": "V3-P8-GATES",
+      "phase": "8",
+      "owner": "quality",
+      "status": "blocked",
+      "design_section": "Phase 8 release gate",
+      "tests": [],
+      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Full clean-commit regression and legacy-entry retirement must pass together before Phase 8 can be marked passed."
     }
   ]
 }

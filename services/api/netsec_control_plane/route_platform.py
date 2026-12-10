@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -12,7 +11,6 @@ from netsec_v2_contracts import (
     ContractViolation,
 )
 from .agent_framework_bridge import (
-    EngagementAgentGraphRunRequest,
     EngagementAgentGraphRunResponse,
 )
 from .agent_runtime import (
@@ -35,7 +33,6 @@ from .retention import RetentionPolicy, run_retention
 from .local_model_discovery import discover_local_openai_compatible_endpoints
 from .mission_identity import (
     graph_run_id_for,
-    graph_thread_id_for,
     runtime_conversation_id,
     stage1_mission_id,
 )
@@ -128,6 +125,7 @@ def register_platform_routes(
     model_stream_lock: Any,
     model_stream_store: Any,
     prepare_host_runs: Any,
+    start_runtime_v3_run: Any,
 ) -> None:
     @app.post("/interactions:start", response_model=InteractionStartResponse)
     def start_interaction(request: InteractionStartRequest) -> InteractionStartResponse:
@@ -480,110 +478,52 @@ def register_platform_routes(
                         risk_mode=record.scope_snapshot.risk_mode,
                     ),
                 )
-
         graph_execution: EngagementAgentGraphRunResponse | None = None
         agent_worker: dict[str, Any] | None = None
         graph_start_error = ""
-        direct_host_graph_not_required = bool(direct_target_asset_ids)
-        if request.run_initial_discovery and not direct_host_graph_not_required:
-            # Intake accepts a long natural-language plan, while the graph
-            # contract intentionally bounds its explicit goal.  A 8000-char
-            # intake message previously reached this constructor unchanged and
-            # returned HTTP 500 after the engagement had already been created.
-            graph_goal = str(request.objectives or plan.normalized_goal).strip()
-            if len(graph_goal) > 1200:
-                graph_goal = graph_goal[:1197].rstrip() + "..."
-            graph_request = EngagementAgentGraphRunRequest(
-                actor_id=request.actor_id,
-                explicit_goal=graph_goal,
-                max_nodes=24,
-                require_langgraph=True,
-                mission_id=stage1_mission_id(record.engagement_id),
-                conversation_id=conversation_id,
-                graph_run_id=graph_run_id_for(conversation_id),
-                graph_thread_id=graph_thread_id_for(conversation_id),
-                handler_mode="production_plan",
-                reason=f"operator confirmed intake plan {plan.plan_id}; start authoritative Agent graph",
+        runtime_v3_run_id = ""
+        runtime_v3_task_id = ""
+        if request.run_initial_discovery and not direct_target_asset_ids:
+            scope_targets = tuple(
+                dict.fromkeys(target.value for target in plan.targets if target.value)
             )
-            if request.wait_for_graph:
-                try:
-                    graph_execution = _execute_engagement_agent_graph(record.engagement_id, graph_request)
-                    if (
-                        graph_execution.graph_run.backend == "langgraph"
-                        and graph_execution.graph_run.status in {"completed", "interrupted"}
-                    ):
-                        agent_worker = _agent_worker_status_snapshot()
-                    elif graph_execution.graph_run.backend != "langgraph":
-                        graph_start_error = next(
-                            (
-                                note
-                                for note in graph_execution.graph_run.notes
-                                if "unavailable" in note.lower() or "install" in note.lower()
-                            ),
-                            f"Agent graph backend is {graph_execution.graph_run.backend}.",
-                        )
-                except Exception as exc:
-                    graph_start_error = str(exc) or exc.__class__.__name__
-                    emit_control_plane_event(active_store,
-                        record.engagement_id,
-                        event_type="agent_framework.graph_start_failed",
-                        actor="agent_runtime",
-                        mission_id=stage1_mission_id(record.engagement_id),
-                        conversation_id=conversation_id,
-                        graph_run_id=graph_run_id_for(conversation_id),
-                        payload={
-                            "plan_id": plan.plan_id,
-                            "error": graph_start_error,
-                            "error_type": exc.__class__.__name__,
-                            "retryable": True,
-                        },
-                    )
-            else:
-                # The graph may include model calls and tool-loop work. Running
-                # it in this request kept the UI in a global loading state and
-                # prevented the event feed from showing work already happening.
-                # Persist the queue marker before returning, then let a daemon
-                # thread perform the same authoritative graph path.
-                emit_control_plane_event(active_store,
-                    record.engagement_id,
-                    event_type="agent_framework.graph_start_queued",
-                    actor="agent_runtime",
+            primary_target = scope_targets[0] if scope_targets else ""
+            task_type = "web"
+            existing_task_id = (
+                runtime_plan.created_task_ids[0]
+                if len(runtime_plan.created_task_ids) == 1
+                else ""
+            )
+            try:
+                launched = start_runtime_v3_run(
+                    engagement_id=record.engagement_id,
+                    objective=str(request.objectives or plan.normalized_goal).strip(),
+                    target=primary_target,
+                    task_type=task_type,
+                    scope_targets=scope_targets,
                     mission_id=stage1_mission_id(record.engagement_id),
                     conversation_id=conversation_id,
-                    graph_run_id=graph_run_id_for(conversation_id),
+                    actor_id=request.actor_id,
+                    title=f"Runtime V3: {plan.normalized_goal}"[:180],
+                    existing_task_id=existing_task_id,
+                )
+                runtime_v3_run_id = str(launched.get("run_id") or "")
+                runtime_v3_task_id = str(launched.get("task_id") or "")
+            except Exception as exc:  # noqa: BLE001 - report launch failure honestly
+                graph_start_error = f"{type(exc).__name__}: {exc}"
+                emit_control_plane_event(
+                    active_store,
+                    record.engagement_id,
+                    event_type="runtime_v3.start_failed",
+                    actor="runtime_v3",
+                    mission_id=stage1_mission_id(record.engagement_id),
+                    conversation_id=conversation_id,
                     payload={
                         "plan_id": plan.plan_id,
-                        "handler_mode": graph_request.handler_mode,
-                        "reason": graph_request.reason,
-                        "status": "queued",
+                        "error": graph_start_error,
+                        "retryable": True,
                     },
                 )
-
-                def run_initial_graph() -> None:
-                    try:
-                        _execute_engagement_agent_graph(record.engagement_id, graph_request)
-                    except Exception as exc:  # noqa: BLE001 - durable event is the user-visible failure path.
-                        error = str(exc) or exc.__class__.__name__
-                        emit_control_plane_event(active_store,
-                            record.engagement_id,
-                            event_type="agent_framework.graph_start_failed",
-                            actor="agent_runtime",
-                            mission_id=stage1_mission_id(record.engagement_id),
-                            conversation_id=conversation_id,
-                            graph_run_id=graph_run_id_for(conversation_id),
-                            payload={
-                                "plan_id": plan.plan_id,
-                                "error": error,
-                                "error_type": exc.__class__.__name__,
-                                "retryable": True,
-                            },
-                        )
-
-                threading.Thread(
-                    target=run_initial_graph,
-                    name=f"agent-graph:{record.engagement_id}",
-                    daemon=True,
-                ).start()
         try:
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
@@ -614,29 +554,24 @@ def register_platform_routes(
             agent_worker=agent_worker,
             confirmed_seed_asset_ids=confirmed_seed_asset_ids,
             graph_start_error=graph_start_error,
-            # ``wait_for_graph=false`` runs the same graph in a daemon thread
-            # (agent_framework.graph_start_queued), so "started" means "a graph
-            # run was launched", not "this request awaited it".
-            graph_started=bool(
-                request.run_initial_discovery
-                and not graph_start_error
-                and not direct_host_graph_not_required
-            ),
+            graph_started=bool(runtime_v3_run_id),
             graph_start_skipped_reason=(
                 graph_start_error
                 if graph_start_error
                 else (
-                    "direct_host_entry: the Host Mission graph is already running; "
-                    "the global Stage 1 graph was not started"
+                    "direct_host_entry: the Host Mission path is still the explicit V2 "
+                    "migration blocker"
                 )
-                if direct_host_graph_not_required
-                else ""
+                if direct_target_asset_ids
+                else "runtime_v3_default"
                 if request.run_initial_discovery
                 else (
-                    "run_initial_discovery=false: no authoritative graph was started; "
-                    "the worker pool will start it once the pool is enabled"
+                    "run_initial_discovery=false: no runtime was started"
                 )
             ),
+            runtime_v3_run_id=runtime_v3_run_id,
+            runtime_v3_task_id=runtime_v3_task_id,
+            runtime_v3_started=bool(runtime_v3_run_id),
         )
     @app.post("/agent-tools:inspect", response_model=AgentToolCapabilityCatalog)
     def inspect_agent_tools(request: AgentToolCatalogRequest) -> AgentToolCapabilityCatalog:

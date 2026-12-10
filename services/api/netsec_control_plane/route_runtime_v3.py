@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException, Query
+
+from .runtime_v3_api_models import RuntimeV3ApprovalDecision, RuntimeV3RunRequest
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -22,13 +24,15 @@ def _ensure_runtime_paths() -> None:
 
 def create_runtime_v3_router(
     store: Any,
+    *,
+    run_starter: Callable[[Any], Any] | None = None,
+    approval_decider: Callable[..., Any] | None = None,
 ) -> APIRouter:
     _ensure_runtime_paths()
     from netsec_agent_framework.runtime_v3 import (
         EventStoreError,
         RuntimeV3ViewModelProjector,
     )
-
     router = APIRouter(prefix="/runtime-v3", tags=["runtime-v3"])
     projector = RuntimeV3ViewModelProjector()
 
@@ -50,6 +54,16 @@ def create_runtime_v3_router(
             except Exception:  # noqa: BLE001 - one bad projection cannot hide others
                 continue
         return summaries
+
+    @router.post("/runs", status_code=202)
+    def create_runtime_v3_run(request: RuntimeV3RunRequest) -> Any:
+        if run_starter is None:
+            raise HTTPException(status_code=503, detail="runtime v3 execution is unavailable")
+        try:
+            launched = run_starter(request)
+            return {"run_id": launched} if isinstance(launched, str) else launched
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
 
     @router.get("/runs/{run_id}")
     def get_runtime_v3_run(run_id: str) -> Any:
@@ -92,6 +106,28 @@ def create_runtime_v3_router(
             "report": projected.report.model_dump(mode="json"),
         }
 
+    @router.post("/runs/{run_id}/approvals/{approval_id}")
+    def decide_runtime_v3_approval(
+        run_id: str,
+        approval_id: str,
+        decision: RuntimeV3ApprovalDecision,
+    ) -> dict[str, Any]:
+        if approval_decider is None:
+            raise HTTPException(status_code=503, detail="approval authority is unavailable")
+        try:
+            approval_decider(
+                run_id,
+                approval_id,
+                approved=decision.approved,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="runtime v3 run not found") from None
+        return {
+            "run_id": run_id,
+            "approval_id": approval_id,
+            "approved": decision.approved,
+        }
+
     @router.get("/compat/runs/{run_id}")
     def get_v2_compatibility_projection(run_id: str) -> dict[str, Any]:
         projected = view(run_id)
@@ -124,12 +160,29 @@ def register_runtime_v3_routes(
     app: Any,
     *,
     database_path: str,
-) -> None:
+    artifact_directory: str,
+    workspace_directory: str,
+    model_config_store: Any,
+    run_starter: Callable[[Any], Any] | None = None,
+) -> Any:
     _ensure_runtime_paths()
     from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore
+    from .runtime_v3_execution import RuntimeV3RunManager
 
     store = RuntimeV3SQLiteStore(database_path)
-    router = create_runtime_v3_router(store)
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=artifact_directory,
+        workspace_directory=workspace_directory,
+        model_status_provider=lambda role: model_config_store.get_role_status(role),
+        secret_provider=lambda: model_config_store.secret_environment(),
+    )
+    router = create_runtime_v3_router(
+        store,
+        run_starter=run_starter or manager.start,
+        approval_decider=manager.decide_approval,
+    )
     # The control-plane app already owns a catch-all static route; extending the
     # router directly keeps these exact read-only API paths ahead of that fallback.
     app.router.routes.extend(router.routes)
+    return manager

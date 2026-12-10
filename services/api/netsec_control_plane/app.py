@@ -22419,10 +22419,136 @@ def create_app(
         model_routing_enabled=bool(getattr(getattr(getattr(runtime, "active_app_config", None), "run", None), "model_routing", False)),
     )
 
-    register_runtime_v3_routes(
+    runtime_v3_run_manager = register_runtime_v3_routes(
         app,
         database_path=active_settings.runtime_v3_database_path,
+        artifact_directory=active_settings.runtime_v3_artifact_directory,
+        workspace_directory=active_settings.runtime_v3_workspace_directory,
+        model_config_store=active_model_config_store,
     )
+
+    def _start_runtime_v3_run(
+        *,
+        engagement_id: str,
+        objective: str,
+        target: str,
+        task_type: str,
+        scope_targets: tuple[str, ...],
+        mission_id: str,
+        conversation_id: str,
+        actor_id: str,
+        title: str,
+        existing_task_id: str = "",
+    ) -> dict[str, str]:
+        from .runtime_v3_execution import RuntimeV3RunRequest
+
+        run_id = runtime_v3_run_manager.new_run_id()
+        task_id = existing_task_id
+        if task_id:
+            emit_control_plane_event(
+                active_store,
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                payload={
+                    "task_id": task_id,
+                    "update": {
+                        "status": "running",
+                        "summary": "Runtime V3 execution started",
+                        "metadata": {
+                            "execution_owner": "runtime_v3",
+                            "runtime_v3_run_id": run_id,
+                            "runtime_v3_status": "running",
+                        },
+                    },
+                },
+            )
+        else:
+            task = task_from_create_request(
+                engagement_id=engagement_id,
+                current_phase="runtime_v3",
+                request=AgentRuntimeTaskCreateRequest(
+                    agent_role="supervisor",
+                    status="running",
+                    mission_id=mission_id,
+                    conversation_id=conversation_id,
+                    title=title,
+                    objective=objective,
+                    phase="runtime_v3",
+                    worker_kind="supervisor",
+                    priority=100,
+                    actor_id=actor_id,
+                    metadata={
+                        "execution_owner": "runtime_v3",
+                        "runtime_v3_run_id": run_id,
+                        "runtime_v3_status": "running",
+                    },
+                ),
+            )
+            task_id = task.task_id
+            emit_control_plane_event(
+                active_store,
+                engagement_id,
+                event_type="agent_runtime.task_created",
+                actor=actor_id,
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                run_id=task.host_run_id,
+                payload={"task": task.model_dump(mode="json")},
+            )
+
+        def _finished(outcome: Any) -> None:
+            task_status = (
+                "completed"
+                if outcome.status.value == "succeeded"
+                else "waiting_user"
+                if outcome.status.value == "paused"
+                else "blocked"
+                if outcome.status.value == "partial"
+                else "failed"
+            )
+            emit_control_plane_event(
+                active_store,
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor="runtime_v3",
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                payload={
+                    "task_id": task_id,
+                    "update": {
+                        "status": task_status,
+                        "summary": (
+                            f"Runtime V3 {outcome.status.value}: {outcome.reason.value}; "
+                            f"evidence={outcome.evidence_count}; report={outcome.report_status}"
+                        ),
+                        "metadata": {
+                            "execution_owner": "runtime_v3",
+                            "runtime_v3_run_id": run_id,
+                            "runtime_v3_status": outcome.status.value,
+                            "runtime_v3_reason": outcome.reason.value,
+                            "runtime_v3_turn_count": outcome.turn_count,
+                            "runtime_v3_evidence_count": outcome.evidence_count,
+                            "runtime_v3_report_status": outcome.report_status,
+                        },
+                    },
+                },
+            )
+
+        runtime_v3_run_manager.start(
+            RuntimeV3RunRequest(
+                engagement_id=engagement_id,
+                objective=objective,
+                target=target,
+                task_type=task_type,
+                scope_targets=scope_targets,
+            ),
+            run_id=run_id,
+            on_finished=_finished,
+        )
+        return {"run_id": run_id, "task_id": task_id}
 
     register_subagent_profiles_routes(
         app,
@@ -22799,6 +22925,7 @@ def create_app(
         model_stream_lock=model_stream_lock,
         model_stream_store=model_stream_store,
         prepare_host_runs=prepare_host_runs,
+        start_runtime_v3_run=_start_runtime_v3_run,
     )
     # Registered last on purpose: the console's own entry paths (`/host`, `/reports`, …)
     # have to reach the mount that serves it, and nothing registered here may shadow an

@@ -1544,6 +1544,9 @@ class OperatorIntakeCommitResponse(BaseModel):
     # engagement is only holding UI projection tasks.
     graph_started: bool = False
     graph_start_skipped_reason: str = ""
+    runtime_v3_run_id: str = ""
+    runtime_v3_task_id: str = ""
+    runtime_v3_started: bool = False
 
 class OperatorConversationTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")

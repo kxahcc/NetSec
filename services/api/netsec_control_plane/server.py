@@ -106,6 +106,8 @@ class ServerSettings(BaseModel):
     system_secret_path: str = "runtime/secrets/system.env"
     project_memory_path: str = "runtime/config/project-memory.json"
     runtime_v3_database_path: str = "runtime/state/netsec-runtime-v3.sqlite3"
+    runtime_v3_artifact_directory: str = "artifacts/runtime-v3"
+    runtime_v3_workspace_directory: str = "runtime/runtime-v3-workspaces"
 
 
 def resolve_project_path(path_value: str) -> str:
@@ -136,6 +138,12 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "project_memory_path": resolve_project_path(settings.project_memory_path),
             "runtime_v3_database_path": resolve_project_path(
                 settings.runtime_v3_database_path
+            ),
+            "runtime_v3_artifact_directory": resolve_project_path(
+                settings.runtime_v3_artifact_directory
+            ),
+            "runtime_v3_workspace_directory": resolve_project_path(
+                settings.runtime_v3_workspace_directory
             ),
             "agent_runtime_config_path": resolve_project_path(settings.agent_runtime_config_path),
             "subagent_profile_config_path": resolve_project_path(settings.subagent_profile_config_path),

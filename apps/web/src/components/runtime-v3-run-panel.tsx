@@ -28,6 +28,9 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     queryFn: () => api.runtimeV3Run(runId) as Promise<RuntimeV3RunViewModel>,
     enabled: Boolean(runId),
     retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.summary.status === "running" ? 2500 : false,
+    refetchIntervalInBackground: true,
   });
   if (!runId) return null;
   if (query.isLoading) {
