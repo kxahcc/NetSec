@@ -7,6 +7,7 @@ from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
     Claim,
     EvaluatorFeedback,
+    JudgeDecision,
     ModelVisibleContext,
     Observation,
     RunCheckpoint,
@@ -15,7 +16,6 @@ from netsec_runtime_v3_contracts import (
     RunLease,
     RunStatus,
     TaskSpec,
-    Verdict,
     VerificationResult,
 )
 
@@ -67,7 +67,7 @@ class JudgePort(Protocol):
         self,
         claim: Claim,
         evidence: tuple[dict[str, Any], ...],
-    ) -> Verdict: ...
+    ) -> JudgeDecision: ...
 
 
 class EventStorePort(Protocol):

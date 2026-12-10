@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from netsec_runtime_v3_contracts import (
+    EvidenceRecord,
+    Finding,
     Observation,
     ReportView,
     RunStatus,
@@ -25,8 +27,23 @@ class RuntimeReportBuilder:
         status: RunStatus,
         reason: TerminationReason,
         observations: Sequence[Observation],
+        evidence_records: Sequence[EvidenceRecord] = (),
+        findings: Sequence[Finding] = (),
     ) -> ReportView:
-        provenance = tuple(item.observation_id for item in observations)
+        provenance = tuple(
+            dict.fromkeys(
+                (
+                    *(item.observation_id for item in observations),
+                    *(item.evidence_id for item in evidence_records),
+                    *(
+                        value
+                        for finding in findings
+                        for value in (*finding.aliases, *finding.verdict_ids)
+                    ),
+                    *(item.finding_id for item in findings),
+                )
+            )
+        )
         lines = [
             f"# Run {run_id}",
             "",
@@ -34,8 +51,32 @@ class RuntimeReportBuilder:
             f"Status: {status.value}",
             f"Termination: {reason.value}",
             "",
-            "## Observations",
+            "## Findings",
         ]
+        if findings:
+            for finding in findings:
+                lines.extend(
+                    (
+                        f"### {finding.finding_id}",
+                        _redact(finding.summary),
+                        "Evidence: " + ", ".join(finding.evidence_refs),
+                        "Aliases: " + ", ".join(finding.aliases),
+                        "Verdicts: " + ", ".join(finding.verdict_ids),
+                        "",
+                    )
+                )
+        else:
+            lines.extend(("No accepted findings were recorded.", ""))
+        lines.extend(("## Evidence",))
+        if evidence_records:
+            for item in evidence_records:
+                lines.append(
+                    f"- {item.evidence_id} [{item.kind}] target={item.target}: "
+                    f"{_redact(item.summary)}"
+                )
+        else:
+            lines.append("No normalized evidence was recorded.")
+        lines.extend(("", "## Observations"))
         if not observations:
             lines.append("No observations were recorded.")
         for item in observations:

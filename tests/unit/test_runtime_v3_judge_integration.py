@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    AgentKernel,
+    EvidenceLedger,
+    RuntimeV3SQLiteStore,
+    RuntimeV3ViewModelProjector,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
+    AgentAction,
+    ArtifactRef,
+    CapabilityDescriptor,
+    EvaluatorFeedback,
+    EvidenceRef,
+    JudgeDecision,
+    ModelVisibleContext,
+    Observation,
+    RunEventType,
+    RunStatus,
+    TaskSpec,
+    VerificationResult,
+)
+
+
+class QueueModel:
+    def __init__(self, actions: list[AgentAction]) -> None:
+        self.actions = list(actions)
+
+    def decide(self, context: ModelVisibleContext, capabilities: tuple[CapabilityDescriptor, ...]) -> AgentAction:
+        return self.actions.pop(0)
+
+
+class EvidenceTools:
+    def execute(self, run_id: str, step: int, action: AgentAction, task: TaskSpec) -> Observation:
+        artifact = ArtifactRef(
+            artifact_id="artifact-1",
+            uri="artifact://evidence-content",
+            media_type="text/plain",
+            summary="marker observed",
+        )
+        evidence = EvidenceRef(
+            evidence_id="evidence-1",
+            observation_id="obs-1",
+            artifact=artifact,
+            target="https://target.test/item",
+            kind="http_response",
+            summary="marker observed",
+        )
+        return Observation(
+            observation_id="obs-1",
+            run_id=run_id,
+            step=step,
+            kind="tool",
+            target="https://target.test/item",
+            summary="marker observed",
+            artifact_refs=(artifact,),
+            evidence_refs=(evidence,),
+        )
+
+
+class ConstantJudge:
+    def __init__(self, status: str) -> None:
+        self.status = status
+        self.claims: list[str] = []
+
+    def judge(self, claim, evidence) -> JudgeDecision:
+        self.claims.append(claim.summary)
+        return JudgeDecision(
+            status=self.status,
+            evidence_refs=claim.evidence_refs,
+            judge_id="judge-1",
+            model_identity="test-judge",
+            prompt_sha256="a" * 64,
+            finding_signature="marker-exposed",
+            reason="test decision",
+        )
+
+
+class AcceptedVerifier:
+    def verify(self, task, action, observations) -> VerificationResult:
+        return VerificationResult(status="accepted")
+
+
+class RejectedVerifier:
+    def verify(self, task, action, observations) -> VerificationResult:
+        return VerificationResult(status="rejected", message="no accepted finding")
+
+
+def _actions() -> list[AgentAction]:
+    return [
+        AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
+        AgentAction(
+            kind=ActionKind.OBSERVATION,
+            observation="The marker is exposed on the authorized endpoint.",
+            evidence_refs=("evidence-1",),
+        ),
+        AgentAction(kind=ActionKind.FINISH, finish_reason="finding judged"),
+    ]
+
+
+def _task(task_type: str = "general") -> TaskSpec:
+    return TaskSpec(
+        task_id="task-judge",
+        objective="Produce a supported finding.",
+        task_type=task_type,
+        target="https://target.test/item",
+    )
+
+
+def _capabilities() -> tuple[CapabilityDescriptor, ...]:
+    return (
+        CapabilityDescriptor(
+            capability_id="fixture.read",
+            domains=("fixture",),
+            description="Read fixture.",
+        ),
+    )
+
+
+def test_kernel_judges_natural_claim_and_reports_canonical_finding(tmp_path: Path) -> None:
+    ledger = EvidenceLedger()
+    judge = ConstantJudge("accepted")
+    store = RuntimeV3SQLiteStore(tmp_path / "events.sqlite3")
+    result = AgentKernel(
+        model=QueueModel(_actions()),
+        tools=EvidenceTools(),
+        capabilities=_capabilities(),
+        verifier=AcceptedVerifier(),
+        judge=judge,
+        evidence_ledger=ledger,
+        event_store=store,
+        max_steps=3,
+    ).run(_task(), run_id="run-judge")
+    view = RuntimeV3ViewModelProjector().project("run-judge", store)
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert judge.claims == ["The marker is exposed on the authorized endpoint."]
+    assert len(ledger.findings()) == 1
+    finding_id = ledger.findings()[0].finding_id
+    claim_id = ledger.claims()[0].claim_id
+    assert claim_id in ledger.evidence("evidence-1").claim_refs
+    assert "## Findings" in view.report.markdown
+    assert "The marker is exposed" in view.report.markdown
+    assert finding_id in view.report.provenance_ids
+    event_types = [event.event_type for event in store.events("run-judge")]
+    assert RunEventType.CLAIM_SUBMITTED in event_types
+    assert RunEventType.VERDICT_RECORDED in event_types
+
+
+def test_rejected_judge_decision_creates_no_finding() -> None:
+    ledger = EvidenceLedger()
+    result = AgentKernel(
+        model=QueueModel(_actions()),
+        tools=EvidenceTools(),
+        capabilities=_capabilities(),
+        verifier=RejectedVerifier(),
+        judge=ConstantJudge("rejected"),
+        evidence_ledger=ledger,
+        max_steps=3,
+    ).run(_task(), run_id="run-rejected")
+
+    assert result.status == RunStatus.PARTIAL
+    assert ledger.findings() == ()
+
+
+def test_evaluator_rejection_stays_separate_from_judge_finding() -> None:
+    ledger = EvidenceLedger()
+
+    def evaluator(task, action, observations) -> EvaluatorFeedback:
+        return EvaluatorFeedback(status="rejected")
+
+    result = AgentKernel(
+        model=QueueModel(
+            [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
+                AgentAction(
+                    kind=ActionKind.OBSERVATION,
+                    observation="A supported local finding exists.",
+                    evidence_refs=("evidence-1",),
+                ),
+                AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="wrong"),
+            ]
+        ),
+        tools=EvidenceTools(),
+        capabilities=_capabilities(),
+        evaluator=evaluator,
+        judge=ConstantJudge("accepted"),
+        evidence_ledger=ledger,
+        max_steps=3,
+    ).run(_task("ctf"), run_id="run-evaluator-rejected")
+
+    assert result.status != RunStatus.SUCCEEDED
+    assert ledger.findings()

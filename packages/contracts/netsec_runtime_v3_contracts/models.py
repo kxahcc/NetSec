@@ -153,6 +153,25 @@ class Claim(V3Model):
     step: int = Field(ge=0)
     summary: str = Field(min_length=1, max_length=4000)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class JudgeDecision(V3Model):
+    status: Literal["accepted", "rejected", "inconclusive", "pending"]
+    reason: str = ""
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    judge_id: str = ""
+    model_identity: str = ""
+    prompt_sha256: str = ""
+    finding_signature: str = ""
+
+    @model_validator(mode="after")
+    def validate_judge_authority(self) -> JudgeDecision:
+        if self.status in {"accepted", "rejected"} and not self.judge_id:
+            raise ValueError("final Judge decision requires judge_id")
+        if self.status in {"accepted", "rejected"} and not self.evidence_refs:
+            raise ValueError("final Judge decision requires evidence")
+        return self
 
 
 class Verdict(V3Model):
@@ -171,6 +190,26 @@ class Verdict(V3Model):
             raise ValueError("accepted verdict requires evidence")
         if self.status == "accepted" and not self.canonical_finding_id:
             raise ValueError("accepted verdict requires a canonical finding identity")
+        return self
+
+
+class Finding(V3Model):
+    finding_id: str
+    title: str = ""
+    summary: str = ""
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    verdict_ids: tuple[str, ...] = Field(default_factory=tuple)
+    aliases: tuple[str, ...] = Field(default_factory=tuple)
+    provenance_ids: tuple[str, ...] = Field(default_factory=tuple)
+    status: Literal["accepted"] = "accepted"
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_finding(self) -> Finding:
+        if not self.evidence_refs:
+            raise ValueError("finding requires evidence")
+        if not self.verdict_ids:
+            raise ValueError("finding requires accepted verdicts")
         return self
 
 

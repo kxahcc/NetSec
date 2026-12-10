@@ -18,6 +18,7 @@ from .kernel import AgentKernel
 from .outcomes import outcome_contract_for_task
 from .provider import ModelProviderAdapter
 from .domain_packs import build_domain_pack_registry
+from .evidence import EvidenceLedger
 from .providers import (
     BrowserAdapter,
     HttpAdapter,
@@ -53,6 +54,7 @@ __all__ = [
     "CapabilityToolAdapter",
     "EventStoreError",
     "EvaluatorPort",
+    "EvidenceLedger",
     "EventStorePort",
     "IdempotencyConflict",
     "HttpAdapter",

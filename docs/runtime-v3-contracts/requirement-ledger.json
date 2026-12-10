@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
   "updated_at": "2026-12-10T00:00:00+08:00",
-  "phase": "3",
+  "phase": "4",
   "phase_status": "passed",
   "phase_blockers": [],
   "requirements": [
@@ -411,6 +411,72 @@
       "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md", "docs/gates/release-regression-baseline.json"],
       "blocking": true,
       "notes": "Phase 3 impact gate passes; clean-commit release regression is the final phase boundary check."
+    },
+    {
+      "requirement_id": "V3-P4-EVIDENCE-NORMALIZATION",
+      "phase": "4",
+      "owner": "evidence-runtime",
+      "status": "verified",
+      "design_section": "Phase 4; 12.3; 12.7",
+      "tests": ["tests/unit/test_runtime_v3_evidence_ledger.py"],
+      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "blocking": true,
+      "notes": "Target-bound and artifact-only observations normalize into evidence records."
+    },
+    {
+      "requirement_id": "V3-P4-SEMANTIC-CLAIM-JUDGE",
+      "phase": "4",
+      "owner": "verification",
+      "status": "verified",
+      "design_section": "Phase 4; 12.8",
+      "tests": ["tests/unit/test_runtime_v3_judge_integration.py", "tests/unit/test_runtime_v3_evidence_ledger.py"],
+      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "blocking": true,
+      "notes": "Natural observation claims and evidence refs flow through JudgePort with audited identity."
+    },
+    {
+      "requirement_id": "V3-P4-FINDING-IDENTITY",
+      "phase": "4",
+      "owner": "evidence-runtime",
+      "status": "verified",
+      "design_section": "Phase 4 acceptance",
+      "tests": ["tests/unit/test_runtime_v3_evidence_ledger.py"],
+      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "blocking": true,
+      "notes": "Platform-generated canonical identity merges aliases while retaining every accepted verdict."
+    },
+    {
+      "requirement_id": "V3-P4-REPORT-PROVENANCE",
+      "phase": "4",
+      "owner": "report-runtime",
+      "status": "verified",
+      "design_section": "Phase 4; 12.14",
+      "tests": ["tests/unit/test_runtime_v3_judge_integration.py", "tests/unit/test_runtime_v3_evidence_ledger.py"],
+      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "blocking": true,
+      "notes": "Deterministic report includes canonical findings/evidence and full provenance IDs."
+    },
+    {
+      "requirement_id": "V3-P4-EVALUATOR-SEPARATION",
+      "phase": "4",
+      "owner": "verification",
+      "status": "verified",
+      "design_section": "Phase 4 acceptance; 12.7-12.8",
+      "tests": ["tests/unit/test_runtime_v3_judge_integration.py"],
+      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "blocking": true,
+      "notes": "Judge findings remain evidence records while evaluator rejection prevents success."
+    },
+    {
+      "requirement_id": "V3-P4-GATES",
+      "phase": "4",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 4; 12.16",
+      "tests": ["tests/unit/test_runtime_v3_evidence_ledger.py", "tests/unit/test_runtime_v3_judge_integration.py"],
+      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Phase 4 impact gate passes; clean-commit release regression is the final phase boundary check."
     }
   ]
 }

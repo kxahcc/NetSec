@@ -11,6 +11,7 @@ V3_CONTRACTS = ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts"
 PHASE1_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "12-phase-1-agent-kernel.md"
 PHASE2_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "13-phase-2-tool-runtime.md"
 PHASE3_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "14-phase-3-capability-packs.md"
+PHASE4_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "15-phase-4-evidence-judge-reporter.md"
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -117,4 +118,17 @@ def test_phase3_contract_requires_gap_based_pack_loading() -> None:
     assert "capability.search" in text
     assert "observed gap" in text
     assert "14-phase-3-capability-packs.md" in index
+
+
+def test_phase4_contract_requires_canonical_evidence_chain() -> None:
+    text = PHASE4_CONTRACT.read_text(encoding="utf-8")
+    index = (ROOT / "docs" / "runtime-v3-contracts" / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Authority: root `最终改进方案.md`, Phase 4" in text
+    assert "observation -> normalized evidence -> semantic claim" in text
+    assert "canonical finding" in text
+    assert "aliases and accepted verdict IDs" in text
+    assert "15-phase-4-evidence-judge-reporter.md" in index
 

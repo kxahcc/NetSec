@@ -13,6 +13,7 @@ from netsec_runtime_v3_contracts import (
     AgentAction,
     CapabilityDescriptor,
     EffectClass,
+    EvidenceRef,
     EvaluatorFeedback,
     ModelVisibleContext,
     Observation,
@@ -29,6 +30,7 @@ from .ports import (
     CheckpointPort,
     EvaluatorPort,
     EventStorePort,
+    JudgePort,
     ModelPort,
     ToolPort,
     VerifierPort,
@@ -42,6 +44,7 @@ from .errors import (
     ScopeDeniedError,
     ToolTimeoutError,
 )
+from .evidence import EvidenceLedger
 from .outcomes import outcome_contract_for_task
 from .provider import decode_model_action
 from .reporting import RuntimeReportBuilder
@@ -102,6 +105,8 @@ class AgentKernel:
         checkpoint: CheckpointPort | None = None,
         verifier: VerifierPort | None = None,
         evaluator: EvaluatorPort | None = None,
+        judge: JudgePort | None = None,
+        evidence_ledger: EvidenceLedger | None = None,
         event_store: EventStorePort | None = None,
         max_steps: int = 96,
         build_identity: str = "",
@@ -118,6 +123,8 @@ class AgentKernel:
         self.checkpoint = checkpoint or _NullCheckpoint()
         self.verifier = verifier
         self.evaluator = evaluator
+        self.judge = judge
+        self.evidence_ledger = evidence_ledger
         self.event_store = event_store
         self.context_builder = RuntimeV3ContextBuilder()
         self.max_steps = max(1, int(max_steps))
@@ -281,8 +288,37 @@ class AgentKernel:
         observations: Sequence[Observation],
         latest_evaluator: EvaluatorFeedback | None = None,
     ) -> Observation:
+        evidence_refs = list(observation.evidence_refs)
+        if self.evidence_ledger is not None:
+            existing_evidence = {item.evidence_id for item in evidence_refs}
+            for record in self.evidence_ledger.record_observation(observation):
+                if record.evidence_id in existing_evidence:
+                    continue
+                evidence_refs.append(
+                    EvidenceRef(
+                        evidence_id=record.evidence_id,
+                        observation_id=record.observation_id,
+                        artifact=record.artifact,
+                        target=record.target,
+                        kind=record.kind,
+                        summary=record.summary,
+                    )
+                )
+        stored_observation = observation.model_copy(
+            update={"evidence_refs": tuple(evidence_refs)}
+        )
+        if isinstance(observations, list):
+            for index, item in enumerate(observations):
+                if item.observation_id == observation.observation_id:
+                    observations[index] = stored_observation
+                    break
         if self.event_store is not None:
-            for artifact in observation.artifact_refs:
+            bound_evidence_ids = {
+                str(event.payload.get("evidence_id") or "")
+                for event in self.event_store.events(run_id)
+                if event.event_type == RunEventType.EVIDENCE_BOUND
+            }
+            for artifact in stored_observation.artifact_refs:
                 self._append_event(
                     run_id,
                     RunEventType.ARTIFACT_CREATED,
@@ -293,7 +329,9 @@ class AgentKernel:
                     actor="platform",
                     idempotency_key=f"artifact:{artifact.artifact_id}",
                 )
-            for evidence in observation.evidence_refs:
+            for evidence in stored_observation.evidence_refs:
+                if evidence.evidence_id in bound_evidence_ids:
+                    continue
                 self._append_event(
                     run_id,
                     RunEventType.EVIDENCE_BOUND,
@@ -369,9 +407,9 @@ class AgentKernel:
             run_id,
             RunEventType.OBSERVATION_RECORDED,
             {
-                "observation": observation.model_dump(mode="json"),
-                "observation_id": observation.observation_id,
-                "summary": observation.summary,
+                    "observation": stored_observation.model_dump(mode="json"),
+                    "observation_id": stored_observation.observation_id,
+                    "summary": stored_observation.summary,
             },
             actor="platform",
             idempotency_key=f"observation:{observation.observation_id}",
@@ -395,7 +433,7 @@ class AgentKernel:
                     ),
                 },
             )
-        return observation
+        return stored_observation
 
     def _terminal(
         self,
@@ -424,6 +462,16 @@ class AgentKernel:
             status=status,
             reason=reason,
             observations=observations,
+            evidence_records=(
+                self.evidence_ledger.evidence_records()
+                if self.evidence_ledger is not None
+                else ()
+            ),
+            findings=(
+                self.evidence_ledger.display_findings()
+                if self.evidence_ledger is not None
+                else ()
+            ),
         )
         checkpoint = self._checkpoint(
             run_id=run_id,
@@ -1446,6 +1494,110 @@ class AgentKernel:
                 continue
 
             if action.kind == ActionKind.OBSERVATION:
+                if (
+                    self.judge is not None
+                    and self.evidence_ledger is not None
+                    and action.evidence_refs
+                ):
+                    try:
+                        claim = self.evidence_ledger.submit_claim(
+                            run_id=run_id,
+                            step=step,
+                            summary=action.observation,
+                            evidence_refs=action.evidence_refs,
+                        )
+                        self._append_event(
+                            run_id,
+                            RunEventType.CLAIM_SUBMITTED,
+                            {
+                                "claim": claim.model_dump(mode="json"),
+                                "summary": claim.summary,
+                            },
+                            actor="model",
+                            idempotency_key=f"claim:{claim.claim_id}",
+                        )
+                        evidence_payload = tuple(
+                            self.evidence_ledger.evidence(item).model_dump(mode="json")
+                            for item in claim.evidence_refs
+                        )
+                        decision = self.judge.judge(claim, evidence_payload)
+                        verdict = self.evidence_ledger.ingest_judge_decision(
+                            claim,
+                            decision,
+                        )
+                        self._append_event(
+                            run_id,
+                            RunEventType.VERDICT_RECORDED,
+                            {
+                                "claim": claim.model_dump(mode="json"),
+                                "decision": decision.model_dump(mode="json"),
+                                "verdict": verdict.model_dump(mode="json"),
+                                "summary": decision.reason,
+                            },
+                            actor="judge",
+                            idempotency_key=f"verdict:{verdict.verdict_id}",
+                        )
+                        records = tuple(
+                            self.evidence_ledger.evidence(item)
+                            for item in verdict.evidence_refs
+                        )
+                        observation = Observation(
+                            observation_id=f"obs-{run_id}-{step}-verdict",
+                            run_id=run_id,
+                            step=step,
+                            kind="verdict",
+                            status=(
+                                "ok"
+                                if verdict.status == "accepted"
+                                else "pending"
+                                if verdict.status == "pending"
+                                else "error"
+                            ),
+                            source_capability="judge",
+                            trust_level="platform",
+                            summary=decision.reason or claim.summary,
+                            target=records[0].target if records else "",
+                            evidence_refs=tuple(
+                                EvidenceRef(
+                                    evidence_id=item.evidence_id,
+                                    observation_id=item.observation_id,
+                                    artifact=item.artifact,
+                                    target=item.target,
+                                    kind=item.kind,
+                                    summary=item.summary,
+                                )
+                                for item in records
+                            ),
+                            payload={
+                                "claim_id": claim.claim_id,
+                                "verdict_id": verdict.verdict_id,
+                                "verdict_status": verdict.status,
+                                "canonical_finding_id": verdict.canonical_finding_id,
+                            },
+                        )
+                    except Exception as exc:  # noqa: BLE001 - claim feedback is recoverable
+                        observation = Observation(
+                            observation_id=f"obs-{run_id}-{step}-claim-error",
+                            run_id=run_id,
+                            step=step,
+                            kind="claim_error",
+                            status="error",
+                            error_code=ActionErrorCode.INVALID_ARGUMENT,
+                            source_capability="judge",
+                            trust_level="platform",
+                            summary=f"{type(exc).__name__}: {exc}",
+                        )
+                    observations.append(observation)
+                    stored = self._record_observation(
+                        run_id,
+                        step,
+                        observation,
+                        next_step=step + 1,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                    )
+                    observations[-1] = stored
+                    continue
                 observation = Observation(
                     observation_id=f"obs-{run_id}-{step}-model",
                     run_id=run_id,

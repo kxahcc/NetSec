@@ -1,0 +1,34 @@
+# Phase 4: Evidence, Judge and Reporter
+
+Authority: root `最终改进方案.md`, Phase 4 and Chapter 12.
+
+## Scope
+
+Phase 4 creates one auditable chain:
+
+```
+observation -> normalized evidence -> semantic claim -> Judge verdict
+-> canonical finding -> report provenance
+```
+
+The model submits only a natural-language claim plus evidence IDs through the
+existing `observation` action. It does not submit finding IDs, verdict IDs or a
+report schema.
+
+## Required behavior
+
+- successful target-bound observations normalize into evidence records;
+- artifact-backed observations retain artifact hash/URI provenance;
+- the platform creates claim IDs and canonical finding IDs;
+- Judge receives evidence, claim and immutable judge identity metadata;
+- rejected/inconclusive Judge decisions never create a finding;
+- aliases and accepted verdict IDs survive display deduplication;
+- report output is generated from canonical evidence/findings with provenance;
+- evaluator rejection remains separate from Judge acceptance and cannot create
+  successful terminal state.
+
+## Exit gate
+
+Phase 4 is `passed` only when automatic normalization, accepted/rejected Judge
+paths, finding alias preservation, canonical report provenance, evaluator
+separation and the clean-commit release regression pass.
