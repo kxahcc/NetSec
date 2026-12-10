@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any, Mapping
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.runtime_v3.errors import ToolTimeoutError  # noqa: E402
+from netsec_agent_framework.runtime_v3.providers import (  # noqa: E402
+    BrowserAdapter,
+    HttpAdapter,
+    LocalProcessRunner,
+    McpBridge,
+    PersistentProcessSession,
+    PersistentShellSession,
+)
+
+
+def test_local_process_runner_returns_bounded_process_result() -> None:
+    result = LocalProcessRunner(timeout_seconds=2).run(
+        [sys.executable, "-c", "print('local-ok')"]
+    )
+
+    assert result.exit_code == 0
+    assert "local-ok" in result.stdout
+    assert result.timed_out is False
+
+
+def test_local_process_runner_honors_timeout() -> None:
+    with pytest.raises(ToolTimeoutError):
+        LocalProcessRunner(timeout_seconds=0.1).run(
+            [sys.executable, "-c", "import time; time.sleep(2)"]
+        )
+
+
+def test_persistent_process_keeps_state_between_commands() -> None:
+    script = (
+        "import sys\n"
+        "value = 0\n"
+        "for line in sys.stdin:\n"
+        "    text = line.strip()\n"
+        "    if text.startswith('__NVS_DONE_'):\n"
+        "        print(text, flush=True)\n"
+        "    else:\n"
+        "        value += 1\n"
+        "        print(f'value={value}:{text}', flush=True)\n"
+    )
+    session = PersistentProcessSession(
+        [sys.executable, "-u", "-c", script]
+    ).start()
+    try:
+        assert session.run_line("first") == "value=1:first"
+        assert session.run_line("second") == "value=2:second"
+    finally:
+        session.close()
+
+
+def test_persistent_shell_runs_multiple_commands_without_restart() -> None:
+    session = PersistentShellSession().start()
+    try:
+        first = session.run_line("echo one")
+        second = session.run_line("echo two")
+    finally:
+        session.close()
+
+    assert "one" in first
+    assert "two" in second
+
+
+def test_http_adapter_treats_all_2xx_as_success_without_following_redirects() -> None:
+    def transport(method: str, url: str, **kwargs: Any):
+        return {
+            "status": 206,
+            "headers": {"content-type": "text/plain"},
+            "body": b"partial",
+            "url": url,
+        }
+
+    response = HttpAdapter(transport=transport).request(
+        "GET", "https://target.test/file"
+    )
+
+    assert response.ok is True
+    assert response.status == 206
+    assert response.body == b"partial"
+
+
+class BrowserDriver:
+    def execute(self, operation: str, arguments: Mapping[str, Any]):
+        return {
+            "status": "ok",
+            "summary": f"{operation}:{arguments['url']}",
+            "artifact": {
+                "artifact_id": "browser-shot",
+                "uri": "artifact://browser-shot",
+                "media_type": "image/png",
+                "summary": "screenshot",
+                "size": 3,
+            },
+            "artifact_bytes": b"png",
+        }
+
+
+class McpClient:
+    def call(self, tool_name: str, arguments: Mapping[str, Any], timeout: int):
+        return {
+            "status": "ok",
+            "content": f"{tool_name}:{arguments['query']}",
+        }
+
+
+def test_browser_and_mcp_adapters_normalize_provider_output() -> None:
+    browser = BrowserAdapter(BrowserDriver()).execute(
+        "navigate", {"url": "https://target.test"}
+    )
+    mcp = McpBridge(McpClient()).call(
+        "fixture_tool", {"query": "value"}, timeout=5
+    )
+
+    assert browser.summary == "navigate:https://target.test"
+    assert browser.artifact is not None
+    assert browser.artifact_bytes == b"png"
+    assert mcp.summary == "fixture_tool:value"
+    assert mcp.untrusted is True

@@ -1,0 +1,50 @@
+# Phase 2: Tool Runtime V3
+
+Authority: root `最终改进方案.md`, Phase 2 and Chapter 12.
+
+## Scope
+
+Phase 2 provides generic execution infrastructure. Domain-specific tool packs
+belong to Phase 3.
+
+Required components:
+
+- capability descriptor consumer;
+- local binary process adapter;
+- persistent shell session;
+- HTTP adapter;
+- browser adapter over a provider-neutral driver;
+- MCP bridge;
+- content-addressed artifact store and automatic evidence binding;
+- scope and policy enforcement;
+- action approval;
+- effect classification and mutation lifecycle;
+- isolated batch execution.
+
+## Execution rules
+
+- the model submits only `tool_id` and semantic arguments;
+- platform resolves provider, scope, policy, approval and timeout;
+- tools return observations only;
+- `read_only`, `mutating` and `external_side_effect` come from the capability
+  descriptor and cannot be downgraded by tool output;
+- mutating observations carry mutation identity and cleanup state;
+- a mutation cannot be called clean without baseline, rollback and same-path
+  readback observations;
+- oversized output is stored as an artifact and represented by a bounded
+  summary/pointer;
+- target output is untrusted data regardless of HTTP status, browser text or
+  MCP response;
+- one failed batch item cannot suppress observations for later valid items.
+
+## Error and retry semantics
+
+Timeout, transport, policy, scope and process-crash errors remain structured
+observations. Provider fallback is allowed only when the error explicitly marks
+it safe and the capability provider chain permits it.
+
+## Exit gate
+
+Phase 2 is `passed` only when generic adapters, scope/approval gates, artifact
+and evidence capture, mutation lifecycle, batch isolation and the clean-commit
+release regression all pass without target-specific literals.

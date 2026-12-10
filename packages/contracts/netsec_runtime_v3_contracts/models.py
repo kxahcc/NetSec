@@ -196,6 +196,7 @@ class CapabilityDescriptor(V3Model):
     output_kinds: tuple[str, ...] = Field(default_factory=tuple)
     effect_class: EffectClass = EffectClass.READ_ONLY
     requires_scope: bool = True
+    scope_type: Literal["none", "network", "workspace"] = "network"
     supports_cleanup: bool = False
     provider_chain: tuple[CapabilityProviderKind, ...] = Field(
         default_factory=lambda: (CapabilityProviderKind.NATIVE_PROCESS,)

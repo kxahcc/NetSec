@@ -21,6 +21,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ),
         (
             "tests/unit/test_runtime_v3_capabilities.py",
+            "tests/unit/test_runtime_v3_artifact_store.py",
             "tests/unit/test_runtime_v3_context.py",
             "tests/unit/test_runtime_v3_contracts.py",
             "tests/unit/test_runtime_v3_event_store.py",
@@ -32,11 +33,14 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_phase1_contracts.py",
             "tests/unit/test_runtime_v3_phase1_termination.py",
             "tests/unit/test_runtime_v3_portability.py",
+            "tests/unit/test_runtime_v3_providers.py",
             "tests/unit/test_runtime_v3_react.py",
             "tests/unit/test_runtime_v3_recovery.py",
             "tests/unit/test_runtime_v3_requirement_ledger.py",
             "tests/unit/test_runtime_v3_vertical_slice.py",
             "tests/unit/test_runtime_v3_viewmodel.py",
+            "tests/unit/test_runtime_v3_scope_policy.py",
+            "tests/unit/test_runtime_v3_tool_runtime.py",
         ),
     ),
     (

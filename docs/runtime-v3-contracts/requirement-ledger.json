@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
   "updated_at": "2026-12-10T00:00:00+08:00",
-  "phase": "1",
+  "phase": "2",
   "phase_status": "passed",
   "phase_blockers": [],
   "requirements": [
@@ -235,6 +235,94 @@
       "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/gates/release-regression-baseline.json"],
       "blocking": true,
       "notes": "Phase 1 impact gate passes; clean-commit release regression is the final phase boundary check."
+    },
+    {
+      "requirement_id": "V3-P2-CAPABILITY-CONSUMER",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2; 12.10; 04-capability-and-environment.md",
+      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
+      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "blocking": true,
+      "notes": "ToolRuntime consumes capability effect, scope, risk and provider resolution before execution."
+    },
+    {
+      "requirement_id": "V3-P2-SCOPE-POLICY",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2; 12.4; 12.6",
+      "tests": ["tests/unit/test_runtime_v3_scope_policy.py"],
+      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "blocking": true,
+      "notes": "Exact scheme/host/port/path scope and workspace containment fail closed."
+    },
+    {
+      "requirement_id": "V3-P2-APPROVAL",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2; 12.6",
+      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
+      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "blocking": true,
+      "notes": "Mutating/high-risk actions bind approval to action hash/target/risk and never run before approval."
+    },
+    {
+      "requirement_id": "V3-P2-ARTIFACT-EVIDENCE",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2; 12.2-12.3",
+      "tests": ["tests/unit/test_runtime_v3_artifact_store.py", "tests/unit/test_runtime_v3_tool_runtime.py"],
+      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "blocking": true,
+      "notes": "Content-addressed artifacts, truncation metadata and automatic target-bound evidence pass."
+    },
+    {
+      "requirement_id": "V3-P2-PROVIDERS",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2; 12.5; 12.10",
+      "tests": ["tests/unit/test_runtime_v3_providers.py"],
+      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "blocking": true,
+      "notes": "Local process, persistent process/shell, HTTP, browser and MCP adapters pass."
+    },
+    {
+      "requirement_id": "V3-P2-MUTATION-LIFECYCLE",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2; 12.6",
+      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
+      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "blocking": true,
+      "notes": "Mutation identity/state and baseline/rollback/readback completion are explicit."
+    },
+    {
+      "requirement_id": "V3-P2-BATCH-ISOLATION",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2 acceptance",
+      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
+      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "blocking": true,
+      "notes": "Batch execution returns a structured failure and continues to later valid items."
+    },
+    {
+      "requirement_id": "V3-P2-GATES",
+      "phase": "2",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 2; 12.16",
+      "tests": ["tests/unit/test_runtime_v3_providers.py", "tests/unit/test_runtime_v3_tool_runtime.py", "tests/unit/test_runtime_v3_scope_policy.py"],
+      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Phase 2 impact gate passes; clean-commit release regression is the final phase boundary check."
     }
   ]
 }

@@ -1,0 +1,290 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any, Mapping
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    AgentKernel,
+    ArtifactStore,
+    CapabilityRegistry,
+    InMemoryApprovalGate,
+    PolicyEngine,
+    ScopeEnvelope,
+    ToolRuntime,
+    ToolRuntimeAdapter,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionErrorCode,
+    ActionKind,
+    AgentAction,
+    CapabilityDescriptor,
+    CapabilityProviderKind,
+    EffectClass,
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
+    ModelVisibleContext,
+    Observation,
+    TaskSpec,
+    VerificationResult,
+)
+
+
+def _task() -> TaskSpec:
+    return TaskSpec(
+        task_id="task-tool-runtime",
+        objective="Execute generic tools.",
+        task_type="general",
+        target="https://target.test",
+    )
+
+
+def _capabilities() -> tuple[CapabilityDescriptor, ...]:
+    return (
+        CapabilityDescriptor(
+            capability_id="fixture.read",
+            domains=("fixture",),
+            description="Read fixture data.",
+            provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            scope_type="network",
+            effect_class=EffectClass.READ_ONLY,
+        ),
+        CapabilityDescriptor(
+            capability_id="fixture.write",
+            domains=("fixture",),
+            description="Mutate fixture data.",
+            provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            scope_type="network",
+            effect_class=EffectClass.MUTATING,
+            supports_cleanup=True,
+            risk="high",
+        ),
+    )
+
+
+def _handler(arguments: Mapping[str, Any], calls: list[str]):
+    mode = str(arguments.get("mode") or "ok")
+    calls.append(mode)
+    if mode == "fail":
+        raise RuntimeError("isolated failure")
+    return {
+        "kind": "fixture",
+        "status": "ok",
+        "target": str(arguments.get("target") or "https://target.test"),
+        "summary": "fixture result",
+        "payload": {
+            "body": b"large target body" * 100,
+            "stdout": "bounded stdout",
+        },
+    }
+
+
+class QueueModel:
+    def __init__(self, actions: list[AgentAction]) -> None:
+        self.actions = list(actions)
+
+    def decide(
+        self,
+        context: ModelVisibleContext,
+        capabilities: tuple[CapabilityDescriptor, ...],
+    ) -> AgentAction:
+        return self.actions.pop(0)
+
+
+class AcceptedVerifier:
+    def verify(
+        self,
+        task: TaskSpec,
+        action: AgentAction,
+        observations: tuple[Observation, ...],
+    ) -> VerificationResult:
+        return VerificationResult(status="accepted")
+
+
+def _runtime(
+    tmp_path: Path,
+    calls: list[str],
+    *,
+    capture_limit: int = 8 * 1024 * 1024,
+) -> ToolRuntime:
+    registry = CapabilityRegistry(
+        _capabilities(),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: _handler(
+                arguments, calls
+            )
+        },
+    )
+    return ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(),
+        artifact_capture_limit=capture_limit,
+    )
+
+
+def test_runtime_auto_records_artifact_and_evidence_without_raw_body(
+    tmp_path: Path,
+) -> None:
+    runtime = _runtime(tmp_path, [])
+    observation = runtime.execute(
+        run_id="run-1",
+        step=0,
+        task=_task(),
+        capability_id="fixture.read",
+        arguments={"target": "https://target.test/data"},
+    )
+
+    assert len(observation.artifact_refs) == 1
+    assert len(observation.evidence_refs) == 1
+    assert observation.evidence_refs[0].target == "https://target.test/data"
+    assert "body" not in observation.payload
+    assert observation.payload["artifact_ids"] == [
+        observation.artifact_refs[0].artifact_id
+    ]
+
+
+def test_scope_denial_prevents_provider_execution(tmp_path: Path) -> None:
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls)
+    observation = runtime.execute(
+        run_id="run-1",
+        step=0,
+        task=_task(),
+        capability_id="fixture.read",
+        arguments={"target": "https://outside.test/data"},
+    )
+
+    assert observation.error_code == ActionErrorCode.SCOPE_DENIED
+    assert calls == []
+
+
+def test_large_output_is_truncated_at_artifact_boundary(tmp_path: Path) -> None:
+    runtime = _runtime(tmp_path, [], capture_limit=16)
+    observation = runtime.execute(
+        run_id="run-1",
+        step=0,
+        task=_task(),
+        capability_id="fixture.read",
+        arguments={"target": "https://target.test/data"},
+    )
+
+    assert observation.payload["capture_truncated"] is True
+    artifact = observation.artifact_refs[0]
+    assert artifact.size == 16
+
+
+def test_mutation_requires_approval_and_has_cleanup_state(tmp_path: Path) -> None:
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls)
+    first = runtime.execute(
+        run_id="run-1",
+        step=0,
+        task=_task(),
+        capability_id="fixture.write",
+        arguments={"target": "https://target.test/write"},
+    )
+
+    assert first.status == "pending"
+    assert calls == []
+    approval_id = str(first.payload["approval_id"])
+    runtime.approvals.decide(approval_id, approved=True)
+    second = runtime.execute(
+        run_id="run-1",
+        step=1,
+        task=_task(),
+        capability_id="fixture.write",
+        arguments={"target": "https://target.test/write"},
+    )
+
+    assert second.side_effect_possible is True
+    assert second.cleanup_required is True
+    assert second.payload["mutation_state"] == "cleanup_pending"
+    mutation_id = str(second.payload["mutation_id"])
+    record = runtime.complete_mutation(
+        mutation_id,
+        baseline_observation_id="obs-baseline",
+        rollback_observation_id="obs-rollback",
+        readback_observation_id="obs-readback",
+    )
+    assert record.state == "cleanup_verified"
+    assert record.readback_observation_id == "obs-readback"
+
+
+def test_rejected_approval_prevents_mutation(tmp_path: Path) -> None:
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls)
+    pending = runtime.execute(
+        run_id="run-1",
+        step=0,
+        task=_task(),
+        capability_id="fixture.write",
+        arguments={"target": "https://target.test/write"},
+    )
+    runtime.approvals.decide(
+        str(pending.payload["approval_id"]), approved=False
+    )
+    rejected = runtime.execute(
+        run_id="run-1",
+        step=1,
+        task=_task(),
+        capability_id="fixture.write",
+        arguments={"target": "https://target.test/write"},
+    )
+
+    assert rejected.status == "blocked"
+    assert calls == []
+
+
+def test_batch_isolates_one_failure_from_later_items(tmp_path: Path) -> None:
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls)
+    observations = runtime.execute_batch(
+        run_id="run-1",
+        step=0,
+        task=_task(),
+        requests=(
+            ("fixture.read", {"mode": "fail", "target": "https://target.test/a"}),
+            ("fixture.read", {"mode": "ok", "target": "https://target.test/b"}),
+        ),
+    )
+
+    assert len(observations) == 2
+    assert observations[0].error_code == ActionErrorCode.TOOL_CRASHED
+    assert observations[1].status == "ok"
+    assert calls == ["fail", "ok"]
+
+
+def test_tool_runtime_is_the_kernel_execution_path(tmp_path: Path) -> None:
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls)
+    task = _task()
+    result = AgentKernel(
+        model=QueueModel(
+            [
+                AgentAction(
+                    kind=ActionKind.TOOL,
+                    tool_id="fixture.read",
+                    arguments={"target": "https://target.test/data"},
+                ),
+                AgentAction(kind=ActionKind.FINISH, finish_reason="verified"),
+            ]
+        ),
+        tools=ToolRuntimeAdapter(runtime),
+        capabilities=runtime.registry.capabilities_for_task(task),
+        verifier=AcceptedVerifier(),
+        max_steps=2,
+    ).run(task, run_id="run-kernel-runtime")
+
+    assert result.status.value == "succeeded"
+    assert len(result.observations[0].artifact_refs) == 1

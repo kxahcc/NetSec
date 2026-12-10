@@ -9,6 +9,7 @@ PLAN = ROOT / "最终改进方案.md"
 V3_CORE = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3"
 V3_CONTRACTS = ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts"
 PHASE1_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "12-phase-1-agent-kernel.md"
+PHASE2_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "13-phase-2-tool-runtime.md"
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -89,4 +90,18 @@ def test_phase1_contract_is_linked_to_the_authoritative_plan() -> None:
     assert "TerminationEvaluator" in text
     assert "Exact clean-commit release regression" in text
     assert "12-phase-1-agent-kernel.md" in index
+
+
+def test_phase2_contract_is_linked_and_target_neutral() -> None:
+    text = PHASE2_CONTRACT.read_text(encoding="utf-8")
+    index = (ROOT / "docs" / "runtime-v3-contracts" / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Authority: root `最终改进方案.md`, Phase 2" in text
+    assert "Tool Runtime V3" in text
+    assert "scope and policy enforcement" in text
+    assert "one failed batch item" in text
+    assert "13-phase-2-tool-runtime.md" in index
+    assert "dvwa" not in text.casefold()
 

@@ -1,0 +1,362 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from netsec_runtime_v3_contracts import (
+    AgentAction,
+    ActionErrorCode,
+    ArtifactRef,
+    CapabilityDescriptor,
+    EffectClass,
+    EvidenceRef,
+    ExecutionEnvironmentSpec,
+    MutationRecord,
+    Observation,
+    TaskSpec,
+)
+
+from .approvals import InMemoryApprovalGate
+from .artifacts import ArtifactStore
+from .capabilities import CapabilityRegistry
+from .scope import PolicyEngine
+
+
+def _canonical(value: object) -> str:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
+class ToolRuntime:
+    """Provider-neutral tool boundary for policy, effects and evidence capture."""
+
+    def __init__(
+        self,
+        *,
+        registry: CapabilityRegistry,
+        environment: ExecutionEnvironmentSpec,
+        policy: PolicyEngine,
+        artifacts: ArtifactStore,
+        approvals: InMemoryApprovalGate | None = None,
+        artifact_capture_limit: int = 8 * 1024 * 1024,
+    ) -> None:
+        self.registry = registry
+        self.environment = environment
+        self.policy = policy
+        self.artifacts = artifacts
+        self.approvals = approvals or InMemoryApprovalGate()
+        self.artifact_capture_limit = artifact_capture_limit
+        self._mutations: dict[str, MutationRecord] = {}
+
+    def execute(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        task: TaskSpec,
+        capability_id: str,
+        arguments: Mapping[str, Any],
+    ) -> Observation:
+        capability = self._capability(task, capability_id)
+        if capability is None:
+            return self._error(
+                run_id,
+                step,
+                capability_id,
+                ActionErrorCode.CAPABILITY_UNAVAILABLE,
+                "capability is not enabled for this task",
+            )
+        target = self._target(arguments, capability, task)
+        policy = self.policy.evaluate(capability, target)
+        if not policy.allowed:
+            return self._error(
+                run_id,
+                step,
+                capability_id,
+                ActionErrorCode.SCOPE_DENIED,
+                policy.reason,
+            )
+        action_hash = hashlib.sha256(
+            _canonical(
+                {
+                    "capability_id": capability_id,
+                    "arguments": dict(arguments),
+                    "target": policy.normalized_target,
+                }
+            ).encode("utf-8")
+        ).hexdigest()
+        approval_required = (
+            capability.effect_class != EffectClass.READ_ONLY
+            or capability.risk in {"high", "critical"}
+        )
+        if approval_required:
+            approval = self.approvals.request(
+                action_hash=action_hash,
+                target=policy.normalized_target,
+                risk=capability.risk,
+            )
+            if approval.status != "approved":
+                return Observation(
+                    observation_id=f"obs-{run_id}-{step}-approval",
+                    run_id=run_id,
+                    step=step,
+                    kind="approval",
+                    status="pending" if approval.status == "pending" else "blocked",
+                    error_code=ActionErrorCode.POLICY_BLOCKED,
+                    source_capability=capability_id,
+                    trust_level="platform",
+                    summary=approval.reason,
+                    target=policy.normalized_target,
+                    payload={
+                        "approval_id": approval.approval_id,
+                        "approval_status": approval.status,
+                    },
+                )
+        observation = self.registry.execute(
+            run_id=run_id,
+            step=step,
+            task=task,
+            environment=self.environment,
+            capability_id=capability_id,
+            arguments=arguments,
+        )
+        if observation.status == "ok":
+            observation = self._capture_artifact(
+                observation,
+                target=policy.normalized_target,
+            )
+        if capability.effect_class != EffectClass.READ_ONLY:
+            mutation_id = f"mutation-{action_hash[:24]}"
+            payload = dict(observation.payload)
+            payload.update(
+                {
+                    "effect_class": capability.effect_class.value,
+                    "mutation_id": mutation_id,
+                    "mutation_state": (
+                        "cleanup_pending"
+                        if capability.supports_cleanup
+                        else "cleanup_unavailable"
+                    ),
+                    "approval_id": (
+                        approval.approval_id if approval_required else ""
+                    ),
+                }
+            )
+            observation = observation.model_copy(
+                update={
+                    "side_effect_possible": True,
+                    "cleanup_required": capability.supports_cleanup,
+                    "payload": payload,
+                }
+            )
+            self._mutations[mutation_id] = MutationRecord(
+                mutation_id=mutation_id,
+                capability_id=capability_id,
+                target=policy.normalized_target,
+                state="cleanup_pending" if capability.supports_cleanup else "failed",
+                mutation_observation_id=observation.observation_id,
+                summary=observation.summary,
+            )
+        return observation
+
+    def execute_batch(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        task: TaskSpec,
+        requests: Sequence[tuple[str, Mapping[str, Any]]],
+    ) -> tuple[Observation, ...]:
+        observations: list[Observation] = []
+        for offset, (capability_id, arguments) in enumerate(requests):
+            try:
+                observation = self.execute(
+                    run_id=run_id,
+                    step=step + offset,
+                    task=task,
+                    capability_id=capability_id,
+                    arguments=arguments,
+                )
+            except Exception as exc:  # noqa: BLE001 - batch isolation boundary
+                observation = self._error(
+                    run_id,
+                    step + offset,
+                    capability_id,
+                    ActionErrorCode.TOOL_CRASHED,
+                    f"{type(exc).__name__}: {exc}",
+                )
+            observations.append(observation)
+        return tuple(observations)
+
+    def complete_mutation(
+        self,
+        mutation_id: str,
+        *,
+        baseline_observation_id: str,
+        rollback_observation_id: str,
+        readback_observation_id: str,
+    ) -> MutationRecord:
+        if not all(
+            (
+                baseline_observation_id,
+                rollback_observation_id,
+                readback_observation_id,
+            )
+        ):
+            raise ValueError("mutation cleanup requires baseline, rollback and readback")
+        current = self._mutations.get(mutation_id)
+        if current is None:
+            raise KeyError(mutation_id)
+        updated = current.model_copy(
+            update={
+                "state": "cleanup_verified",
+                "baseline_observation_id": baseline_observation_id,
+                "rollback_observation_id": rollback_observation_id,
+                "readback_observation_id": readback_observation_id,
+            }
+        )
+        self._mutations[mutation_id] = updated
+        return updated
+
+    def _capture_artifact(
+        self,
+        observation: Observation,
+        *,
+        target: str,
+    ) -> Observation:
+        payload = dict(observation.payload)
+        body = payload.pop("body", b"")
+        body_bytes = (
+            b""
+            if body is None
+            else body.encode("utf-8")
+            if isinstance(body, str)
+            else bytes(body)
+        )
+        stdout = str(payload.pop("stdout", "") or "")
+        stderr = str(payload.pop("stderr", "") or "")
+        combined = body_bytes
+        if stdout or stderr:
+            combined += (
+                f"\n[stdout]\n{stdout}\n[stderr]\n{stderr}".encode("utf-8")
+            )
+        if not combined:
+            return observation
+        content = combined[: self.artifact_capture_limit]
+        artifact: ArtifactRef = self.artifacts.write(
+            content,
+            media_type="application/octet-stream",
+            summary=observation.summary[:500],
+        )
+        evidence_id = (
+            "evidence-"
+            + hashlib.sha256(
+                f"{observation.observation_id}|{artifact.artifact_id}|{target}".encode(
+                    "utf-8"
+                )
+            ).hexdigest()[:24]
+        )
+        evidence = EvidenceRef(
+            evidence_id=evidence_id,
+            observation_id=observation.observation_id,
+            artifact=artifact,
+            target=target,
+            kind=observation.kind,
+            summary=observation.summary[:500],
+        )
+        payload["artifact_ids"] = [artifact.artifact_id]
+        payload["capture_truncated"] = len(combined) > len(content)
+        return observation.model_copy(
+            update={
+                "artifact_refs": observation.artifact_refs + (artifact,),
+                "evidence_refs": observation.evidence_refs + (evidence,),
+                "payload": payload,
+            }
+        )
+
+    def _capability(
+        self,
+        task: TaskSpec,
+        capability_id: str,
+    ) -> CapabilityDescriptor | None:
+        return next(
+            (
+                item
+                for item in self.registry.capabilities_for_task(task)
+                if item.capability_id == capability_id
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _target(
+        arguments: Mapping[str, Any],
+        capability: CapabilityDescriptor,
+        task: TaskSpec,
+    ) -> str:
+        for key in ("target", "url", "uri", "path", "host"):
+            value = arguments.get(key)
+            if value:
+                return str(value)
+        if capability.requires_scope and capability.scope_type != "none":
+            return ""
+        return task.target
+
+    @staticmethod
+    def _error(
+        run_id: str,
+        step: int,
+        capability_id: str,
+        code: ActionErrorCode,
+        summary: str,
+    ) -> Observation:
+        return Observation(
+            observation_id=f"obs-{run_id}-{step}-{capability_id}-error",
+            run_id=run_id,
+            step=step,
+            kind="tool_error",
+            status=(
+                "blocked"
+                if code
+                in {
+                    ActionErrorCode.POLICY_BLOCKED,
+                    ActionErrorCode.SCOPE_DENIED,
+                    ActionErrorCode.CAPABILITY_UNAVAILABLE,
+                }
+                else "error"
+            ),
+            error_code=code,
+            retryable=code == ActionErrorCode.TRANSPORT_ERROR,
+            source_capability=capability_id,
+            trust_level="capability",
+            summary=summary,
+        )
+
+
+class ToolRuntimeAdapter:
+    """Bind ToolRuntime to the kernel ToolPort contract."""
+
+    def __init__(self, runtime: ToolRuntime) -> None:
+        self.runtime = runtime
+
+    def execute(
+        self,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        task: TaskSpec,
+    ) -> Observation:
+        return self.runtime.execute(
+            run_id=run_id,
+            step=step,
+            task=task,
+            capability_id=action.tool_id,
+            arguments=action.arguments,
+        )

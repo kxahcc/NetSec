@@ -10,13 +10,25 @@ from .event_store import (
     TerminalStateConflict,
 )
 from .capabilities import CapabilityRegistry, CapabilityToolAdapter
+from .approvals import InMemoryApprovalGate
+from .artifacts import ArtifactStore
 from .context import RuntimeV3ContextBuilder
 from .kernel import AgentKernel
 from .outcomes import outcome_contract_for_task
 from .provider import ModelProviderAdapter
+from .providers import (
+    BrowserAdapter,
+    HttpAdapter,
+    LocalProcessRunner,
+    McpBridge,
+    PersistentProcessSession,
+    PersistentShellSession,
+)
 from .reporting import RuntimeReportBuilder
 from .viewmodel import RuntimeV3ViewModelProjector
 from .termination import RuntimeTerminationEvaluator
+from .scope import PolicyEngine, ScopeEnvelope
+from .tool_runtime import ToolRuntime, ToolRuntimeAdapter
 from .ports import (
     CheckpointPort,
     EvaluatorPort,
@@ -29,6 +41,8 @@ from .ports import (
 
 __all__ = [
     "AgentKernel",
+    "ArtifactStore",
+    "BrowserAdapter",
     "CheckpointPort",
     "CheckpointConflict",
     "CapabilityRegistry",
@@ -37,11 +51,18 @@ __all__ = [
     "EvaluatorPort",
     "EventStorePort",
     "IdempotencyConflict",
+    "HttpAdapter",
+    "InMemoryApprovalGate",
     "JudgePort",
     "LeaseConflict",
     "RunIdentityConflict",
     "ModelPort",
     "ModelProviderAdapter",
+    "LocalProcessRunner",
+    "McpBridge",
+    "PersistentProcessSession",
+    "PersistentShellSession",
+    "PolicyEngine",
     "ToolPort",
     "VerifierPort",
     "RuntimeV3SQLiteStore",
@@ -49,7 +70,10 @@ __all__ = [
     "RuntimeV3ViewModelProjector",
     "RuntimeReportBuilder",
     "RuntimeTerminationEvaluator",
+    "ScopeEnvelope",
     "TerminalStateConflict",
+    "ToolRuntime",
+    "ToolRuntimeAdapter",
     "outcome_contract_for_task",
 ]
 

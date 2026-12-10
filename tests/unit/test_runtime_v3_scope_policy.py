@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.runtime_v3.scope import (  # noqa: E402
+    PolicyEngine,
+    ScopeEnvelope,
+)
+from netsec_runtime_v3_contracts import CapabilityDescriptor  # noqa: E402
+
+
+def test_network_scope_binds_scheme_host_port_and_path_prefix() -> None:
+    scope = ScopeEnvelope(("https://target.test:8443/base",))
+
+    allowed = scope.authorize("https://target.test:8443/base/items?q=1")
+    assert allowed.allowed is True
+    assert allowed.normalized_target == "https://target.test:8443/base/items?q=1"
+
+    for target in (
+        "http://target.test:8443/base/items",
+        "https://target.test/base/items",
+        "https://other.test:8443/base/items",
+        "https://target.test:8443/other",
+        "https://target.test:8443/base/../private",
+    ):
+        assert scope.authorize(target).allowed is False, target
+
+
+def test_scheme_less_host_port_scope_is_parsed_without_collapsing_port() -> None:
+    scope = ScopeEnvelope(("target.test:9000/base",))
+
+    assert scope.authorize("target.test:9000/base/child").allowed is True
+    assert scope.authorize("target.test:9001/base/child").allowed is False
+
+
+def test_empty_scope_denies_all_scoped_targets() -> None:
+    decision = ScopeEnvelope(()).authorize("https://target.test")
+
+    assert decision.allowed is False
+    assert "empty" in decision.reason.casefold()
+
+
+def test_workspace_policy_rejects_path_escape(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    inside = workspace / "notes.txt"
+    inside.write_text("ok", encoding="utf-8")
+    capability = CapabilityDescriptor(
+        capability_id="files.read",
+        domains=("files",),
+        description="Read a workspace file.",
+        scope_type="workspace",
+    )
+    engine = PolicyEngine(scope=ScopeEnvelope(()), workspace=workspace)
+
+    assert engine.evaluate(capability, str(inside)).allowed is True
+    assert engine.evaluate(capability, str(tmp_path / "outside.txt")).allowed is False
