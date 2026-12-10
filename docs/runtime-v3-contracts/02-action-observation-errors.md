@@ -10,6 +10,10 @@ ask(question)
 finish(reason)
 ```
 
+The production model prompt must expose every action the task can use. For
+benchmark/ctf tasks this includes `submit_solution`; omitting it makes official
+evaluator success impossible even when the model has enough evidence.
+
 The platform validates shape, capability selection, scope, policy and budget
 before execution.
 

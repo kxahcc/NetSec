@@ -65,7 +65,8 @@ authorized scope, and attaches a compiled official evaluator for
 CTF/benchmark. A proof-sink 2xx is delivery evidence, not success when an oracle
 is declared. The verifier requires an accepted semantic verdict for ordinary
 completion. Adapter catalog loading, out-of-scope rejection, two-phase oracle
-completion and evaluator attachment are covered by product tests.
+completion, public `submit_solution` exposure, operator-provided adapter context
+and evaluator attachment are covered by product tests.
 
 ### Lifecycle and recovery [closed]
 

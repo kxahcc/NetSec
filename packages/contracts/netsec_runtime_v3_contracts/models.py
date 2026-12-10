@@ -360,6 +360,7 @@ class TaskAdapterSpec(V3Model):
         "general",
     ]
     objective: str = Field(min_length=1, max_length=10000)
+    operator_context: str = Field(default="", max_length=10000)
     target: str = ""
     environment_id: str = ""
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
@@ -383,9 +384,15 @@ class TaskAdapterSpec(V3Model):
         return self
 
     def compile_task(self, *, task_id: str) -> TaskSpec:
+        objective = self.objective.strip()
+        if self.operator_context.strip():
+            objective += (
+                "\n\nOperator-provided task context:\n"
+                + self.operator_context.strip()
+            )
         return TaskSpec(
             task_id=task_id,
-            objective=self.objective,
+            objective=objective,
             task_type=self.task_type,
             target=self.target,
             capability_ids=self.capability_ids,

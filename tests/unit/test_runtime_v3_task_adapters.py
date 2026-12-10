@@ -98,7 +98,13 @@ def _spec(task_type: str, *, with_evaluator: bool = True) -> TaskAdapterSpec:
 
 
 def test_adapter_schema_roundtrip_and_task_compilation() -> None:
-    spec = _spec("benchmark")
+    spec = _spec("benchmark").model_copy(
+        update={
+            "operator_context": (
+                "Authorized fixture username: username; password: password."
+            )
+        }
+    )
     decoded = TaskAdapterSpec.model_validate_json(spec.model_dump_json())
     adapter = DeclarativeTaskAdapter(decoded)
     task = adapter.compile_task(task_id="task-from-adapter")
@@ -109,6 +115,8 @@ def test_adapter_schema_roundtrip_and_task_compilation() -> None:
     assert task.environment_id == "local"
     assert task.outcome_contract is not None
     assert task.outcome_contract.evaluator_required is True
+    assert "Operator-provided task context" in task.objective
+    assert "username: username" in task.objective
 
 
 def test_adapter_rejects_evaluator_kind_mismatch() -> None:

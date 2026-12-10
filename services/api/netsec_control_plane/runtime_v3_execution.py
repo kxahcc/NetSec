@@ -237,6 +237,8 @@ class OpenAICompatibleModelCall:
             '{"kind":"tool","reason":"why","tool_id":"capability.id","arguments":{}} '
             'or {"kind":"observation","observation":"exact supported claim",'
             '"evidence_refs":["evidence-id"]} '
+            'or {"kind":"submit_solution","reason":"why proof is ready",'
+            '"solution":"official submission body required by the objective"} '
             'or {"kind":"finish","finish_reason":"why the objective is complete"} '
             'or {"kind":"ask","question":"missing operator input"}'
         )
@@ -246,6 +248,12 @@ class OpenAICompatibleModelCall:
             "already appear in the supplied context. Do not invent evidence. Return exactly "
             "one JSON action object and no markdown: " + action_contract
         )
+        if context.task_type in {"benchmark", "ctf"}:
+            system += (
+                " For benchmark/ctf objectives, submit_solution is the only action that "
+                "invokes the official evaluator. Use the exact submission schema stated "
+                "in the objective; a local finding or finish proposal is not evaluator success."
+            )
         capability_rows = [
             {
                 "id": item.capability_id,

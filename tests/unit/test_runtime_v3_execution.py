@@ -250,12 +250,14 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
             run_id="run-cost",
             step=1,
             objective="Finish the fixture.",
+            task_type="benchmark",
         ),
         (),
     )
 
     assert action == {"kind": "finish", "finish_reason": "done"}
     assert calls
+    assert "submit_solution" in calls[0]["messages"][0]["content"]
     assert {
         key: call.last_usage[key]
         for key in (
