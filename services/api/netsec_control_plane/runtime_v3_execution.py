@@ -1148,12 +1148,16 @@ def _authorize_adapter_scope(
     required = (task.target,) if task.target else ()
     if evaluator is not None:
         submission = getattr(evaluator, "submission", None)
+        oracle = getattr(evaluator, "oracle", None)
         required = tuple(
             dict.fromkeys(
-                (
+                item
+                for item in (
                     *required,
                     str(getattr(submission, "url", "") or ""),
+                    str(getattr(oracle, "url", "") or ""),
                 )
+                if item
             )
         )
     denied = [target for target in required if not scope.authorize(target).allowed]

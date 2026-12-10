@@ -60,10 +60,12 @@ not from the run request.
 ### Terminal authority [closed]
 
 The product manager now compiles ordinary tasks and declarative adapters, binds
-the adapter's task type/target to the authorized scope, and attaches a compiled
-official evaluator for CTF/benchmark. The verifier requires an accepted semantic
-verdict for ordinary completion. Adapter catalog loading, out-of-scope rejection
-and evaluator attachment are covered by product tests.
+the adapter's task type/target, proof sink and optional independent oracle to the
+authorized scope, and attaches a compiled official evaluator for
+CTF/benchmark. A proof-sink 2xx is delivery evidence, not success when an oracle
+is declared. The verifier requires an accepted semantic verdict for ordinary
+completion. Adapter catalog loading, out-of-scope rejection, two-phase oracle
+completion and evaluator attachment are covered by product tests.
 
 ### Lifecycle and recovery [closed]
 

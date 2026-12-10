@@ -290,6 +290,7 @@ class SubmissionContract(V3Model):
     method: Literal["POST", "PUT"] = "POST"
     headers: dict[str, str] = Field(default_factory=dict)
     body_template: dict[str, Any] = Field(default_factory=dict)
+    body_mode: Literal["template", "solution_json"] = "template"
     timeout_seconds: int = Field(default=30, ge=1, le=3600)
 
 
@@ -304,12 +305,28 @@ class EvaluatorResponseContract(V3Model):
     accepted_http_statuses: tuple[int, ...] = (200,)
 
 
+class EvaluatorOracleContract(V3Model):
+    """Optional independent verdict source polled after proof delivery."""
+
+    url: str = Field(min_length=1, max_length=4000)
+    method: Literal["GET", "POST"] = "GET"
+    headers: dict[str, str] = Field(default_factory=dict)
+    body_template: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: int = Field(default=30, ge=1, le=3600)
+    poll_interval_seconds: float = Field(default=1.0, ge=0.0, le=60.0)
+    max_wait_seconds: float = Field(default=30.0, ge=0.0, le=3600.0)
+    response: EvaluatorResponseContract = Field(
+        default_factory=EvaluatorResponseContract
+    )
+
+
 class EvaluatorContract(V3Model):
     evaluator_id: str = Field(min_length=1, max_length=160)
     submission: SubmissionContract
     response: EvaluatorResponseContract = Field(
         default_factory=EvaluatorResponseContract
     )
+    oracle: EvaluatorOracleContract | None = None
     scope_targets: tuple[str, ...] = Field(default_factory=tuple)
 
     @model_validator(mode="after")

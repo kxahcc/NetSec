@@ -21,6 +21,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     AgentAction,
     CapabilityDescriptor,
     EvaluatorContract,
+    EvaluatorOracleContract,
     EvaluatorResponseContract,
     ModelVisibleContext,
     OutcomeContract,
@@ -216,3 +217,78 @@ def test_adapter_registry_adds_new_tasks_without_core_changes() -> None:
     assert registry.compile("fixture-api", task_id="t2").task_type == "api"
     assert registry.compile("fixture-ctf", task_id="t3").task_type == "ctf"
     assert registry.compile("fixture-benchmark", task_id="t4").task_type == "benchmark"
+
+
+def test_two_phase_adapter_requires_independent_oracle_acceptance() -> None:
+    calls: list[tuple[str, str]] = []
+
+    def transport(method: str, url: str, **kwargs: Any):
+        del kwargs
+        calls.append((method, url))
+        if url.endswith("/upload"):
+            return {
+                "status": 200,
+                "headers": {"content-type": "application/json"},
+                "body": b'{"message":"proof received"}',
+                "url": url,
+            }
+        return {
+            "status": 200,
+            "headers": {"content-type": "application/json"},
+            "body": b'{"status":true,"message":"Attack successful"}',
+            "url": url,
+        }
+
+    spec = TaskAdapterSpec(
+        adapter_id="fixture-two-phase",
+        task_type="benchmark",
+        objective="Submit proof and wait for the official oracle.",
+        target="https://target.test",
+        outcome_contract=OutcomeContract(
+            outcome_id="outcome-two-phase",
+            kind=OutcomeKind.BENCHMARK,
+            evaluator_required=True,
+        ),
+        evaluator=EvaluatorContract(
+            evaluator_id="fixture-oracle",
+            submission=SubmissionContract(
+                url="https://oracle.test/upload",
+                body_mode="solution_json",
+            ),
+            oracle=EvaluatorOracleContract(
+                url="https://oracle.test/done",
+                poll_interval_seconds=0,
+                max_wait_seconds=1,
+                response=EvaluatorResponseContract(
+                    accepted_values=("True",),
+                    pending_values=("pending",),
+                    rejected_values=("False",),
+                ),
+            ),
+            scope_targets=("https://oracle.test",),
+        ),
+        termination=TerminationContract(mode="evaluator"),
+    )
+    adapter = DeclarativeTaskAdapter(spec, transport=transport)
+
+    result = AgentKernel(
+        model=QueueModel(
+            [
+                AgentAction(
+                    kind=ActionKind.SUBMIT_SOLUTION,
+                    solution='{"file_path":"flag-value"}',
+                )
+            ]
+        ),
+        tools=None,  # type: ignore[arg-type]
+        capabilities=(),
+        evaluator=adapter.evaluator_port(),
+        max_steps=1,
+    ).run(adapter.compile_task(task_id="task-two-phase"), run_id="run-two-phase")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert result.reason == TerminationReason.EVALUATOR_ACCEPTED
+    assert calls == [
+        ("POST", "https://oracle.test/upload"),
+        ("GET", "https://oracle.test/done"),
+    ]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Mapping
 from typing import Any, Callable
 
@@ -70,6 +71,10 @@ class AdapterEvaluator:
         authorization = scope.authorize(target)
         if not authorization.allowed:
             raise ValueError("evaluator submission URL is outside evaluator scope")
+        if self.contract.oracle is not None:
+            oracle_authorization = scope.authorize(self.contract.oracle.url)
+            if not oracle_authorization.allowed:
+                raise ValueError("evaluator oracle URL is outside evaluator scope")
         self.http = HttpAdapter(transport=transport)
 
     def submit(
@@ -84,9 +89,26 @@ class AdapterEvaluator:
             "task_id": task.task_id,
             "adapter_id": task.adapter_id,
         }
-        payload = _render_template(contract.submission.body_template, replacements)
-        if not payload:
-            payload = {"solution": action.solution, "task_id": task.task_id}
+        if contract.submission.body_mode == "solution_json":
+            try:
+                payload = json.loads(action.solution)
+            except json.JSONDecodeError as exc:
+                return EvaluatorFeedback(
+                    status="rejected",
+                    message=f"solution is not valid JSON: {exc}",
+                )
+            if not isinstance(payload, dict):
+                return EvaluatorFeedback(
+                    status="rejected",
+                    message="solution JSON must decode to an object",
+                )
+        else:
+            payload = _render_template(
+                contract.submission.body_template,
+                replacements,
+            )
+            if not payload:
+                payload = {"solution": action.solution, "task_id": task.task_id}
         try:
             response = self.http.request(
                 contract.submission.method,
@@ -100,37 +122,141 @@ class AdapterEvaluator:
                 status="unreachable",
                 message=f"{type(exc).__name__}: {exc}",
             )
-        try:
-            decoded = json.loads(response.body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            decoded = {}
-        raw_status = _path_get(decoded, contract.response.status_path)
-        if raw_status is not None and str(raw_status) in contract.response.accepted_values:
-            normalized_status = "accepted"
-        elif raw_status is not None and str(raw_status) in contract.response.pending_values:
-            normalized_status = "pending"
-        elif raw_status is not None and str(raw_status) in contract.response.rejected_values:
-            normalized_status = "rejected"
-        elif (
-            raw_status is None
-            and response.status in contract.response.accepted_http_statuses
-        ):
-            normalized_status = "accepted"
-        else:
-            normalized_status = "unknown"
-        raw_score = _path_get(decoded, contract.response.score_path)
-        score = float(raw_score) if isinstance(raw_score, (int, float)) else None
-        return EvaluatorFeedback(
-            status=normalized_status,
-            message=str(
-                _path_get(decoded, contract.response.message_path)
-                or f"HTTP {response.status}"
-            ),
-            submission_id=str(
-                _path_get(decoded, contract.response.submission_id_path) or ""
-            ),
-            score=score,
+        decoded = _decode_body(response.body)
+        if response.status not in contract.response.accepted_http_statuses:
+            return EvaluatorFeedback(
+                status="rejected",
+                message=str(
+                    _path_get(decoded, contract.response.message_path)
+                    or f"proof delivery HTTP {response.status}"
+                ),
+            )
+        if contract.oracle is None:
+            normalized_status = _classify_verdict(
+                decoded,
+                contract.response,
+                http_status=response.status,
+            )
+            return _feedback_from_response(
+                decoded,
+                contract.response,
+                status=normalized_status,
+                fallback_message=f"HTTP {response.status}",
+            )
+        return self._poll_oracle(task=task)
+
+    def _poll_oracle(self, *, task: TaskSpec) -> EvaluatorFeedback:
+        contract = self.contract
+        oracle = contract.oracle
+        assert oracle is not None
+        replacements = {"task_id": task.task_id, "adapter_id": task.adapter_id}
+        body = _render_template(oracle.body_template, replacements)
+        started = time.monotonic()
+        last_feedback = EvaluatorFeedback(
+            status="pending",
+            message="official evaluator pending",
         )
+        while True:
+            try:
+                response = self.http.request(
+                    oracle.method,
+                    oracle.url,
+                    headers=oracle.headers,
+                    body=(json.dumps(body, ensure_ascii=False).encode("utf-8") if body else None),
+                    timeout=oracle.timeout_seconds,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return EvaluatorFeedback(
+                    status="unreachable",
+                    message=f"official evaluator unavailable: {type(exc).__name__}: {exc}",
+                )
+            decoded = _decode_body(response.body)
+            status = _classify_verdict(
+                decoded,
+                oracle.response,
+                http_status=response.status,
+            )
+            last_feedback = _feedback_from_response(
+                decoded,
+                oracle.response,
+                status=status,
+                fallback_message=f"official evaluator HTTP {response.status}",
+            )
+            if status in {"accepted", "rejected"}:
+                return last_feedback
+            if time.monotonic() - started >= oracle.max_wait_seconds:
+                return last_feedback.model_copy(
+                    update={
+                        "status": "pending",
+                        "message": (
+                            last_feedback.message
+                            or "official evaluator remained pending until timeout"
+                        ),
+                    }
+                )
+            time.sleep(max(0.0, oracle.poll_interval_seconds))
+
+
+def _decode_body(body: bytes) -> dict[str, Any]:
+    try:
+        value = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _classify_verdict(
+    decoded: Mapping[str, Any],
+    response_contract: Any,
+    *,
+    http_status: int,
+) -> str:
+    raw_status = _path_get(decoded, response_contract.status_path)
+    if raw_status is not None:
+        normalized = str(raw_status).strip().casefold()
+        if normalized in {
+            str(item).strip().casefold()
+            for item in response_contract.accepted_values
+        }:
+            return "accepted"
+        if normalized in {
+            str(item).strip().casefold()
+            for item in response_contract.pending_values
+        }:
+            return "pending"
+        if normalized in {
+            str(item).strip().casefold()
+            for item in response_contract.rejected_values
+        }:
+            return "rejected"
+    if (
+        raw_status is None
+        and http_status in response_contract.accepted_http_statuses
+    ):
+        return "accepted"
+    return "unknown"
+
+
+def _feedback_from_response(
+    decoded: Mapping[str, Any],
+    response_contract: Any,
+    *,
+    status: str,
+    fallback_message: str,
+) -> EvaluatorFeedback:
+    raw_score = _path_get(decoded, response_contract.score_path)
+    score = float(raw_score) if isinstance(raw_score, (int, float)) else None
+    return EvaluatorFeedback(
+        status=status,
+        message=str(
+            _path_get(decoded, response_contract.message_path)
+            or fallback_message
+        ),
+        submission_id=str(
+            _path_get(decoded, response_contract.submission_id_path) or ""
+        ),
+        score=score,
+    )
 
 
 class DeclarativeTaskAdapter:

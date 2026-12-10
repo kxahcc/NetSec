@@ -740,7 +740,7 @@
       "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_task_adapters.py", "tests/unit/test_runtime_v3_adapter_config.py"],
       "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
       "blocking": true,
-      "notes": "Product manager compiles ordinary OutcomeContracts and declarative CTF/benchmark adapters, attaches the official evaluator to the same kernel, and rejects adapter/evaluator endpoints outside engagement scope."
+      "notes": "Product manager compiles ordinary OutcomeContracts and declarative CTF/benchmark adapters, attaches proof/response and optional independent-oracle evaluators to the same kernel, and rejects adapter/evaluator endpoints outside engagement scope. Proof-sink 2xx is not success when an independent oracle is declared."
     },
     {
       "requirement_id": "V3-PROD-LIFECYCLE",

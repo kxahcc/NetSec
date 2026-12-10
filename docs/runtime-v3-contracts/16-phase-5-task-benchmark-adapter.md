@@ -25,6 +25,13 @@ accepted/pending/rejected/unknown mapping is explicit and independently scoped.
 Only accepted creates evaluator success; pending pauses; all other values cannot
 complete successfully.
 
+Adapters may also declare `submission.body_mode: solution_json` when the
+official proof sink requires the model-authored JSON object as the top-level
+body. A separate `oracle` contract can poll an independent grader after proof
+delivery. In that mode a 2xx proof-sink response only proves delivery; success
+still requires an accepted oracle verdict. Both submission and oracle URLs are
+bound to the engagement scope.
+
 ## Compatibility
 
 Web/API tasks without evaluators remain verifier/operator terminated and may be
