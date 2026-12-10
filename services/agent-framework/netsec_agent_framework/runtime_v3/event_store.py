@@ -629,5 +629,17 @@ class RuntimeV3SQLiteStore:
         row = self.run_row(run_id)
         return TaskSpec.model_validate_json(str(row["task_json"]))
 
+    def list_runs(self, *, limit: int = 100) -> tuple[dict[str, object], ...]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM runtime_v3_runs
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (max(1, min(int(limit), 500)),),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
     def close(self) -> None:
         return None

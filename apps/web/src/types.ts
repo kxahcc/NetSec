@@ -6,3 +6,4 @@ export * from "./types/runtime";
 export * from "./types/missions";
 export * from "./types/knowledge-skills";
 export * from "./types/host-reports";
+export * from "./types/runtime-v3";

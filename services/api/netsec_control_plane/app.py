@@ -330,6 +330,7 @@ from .runtime_status import (
     database_runtime_status,
 )
 from .server import ServerSettings, require_safe_bind, resolve_server_settings_paths
+from .route_runtime_v3 import register_runtime_v3_routes
 from .system_config import (
     LocalSystemConfigStore,
 )
@@ -22416,6 +22417,11 @@ def create_app(
         active_settings=active_settings,
         active_store=active_store,
         model_routing_enabled=bool(getattr(getattr(getattr(runtime, "active_app_config", None), "run", None), "model_routing", False)),
+    )
+
+    register_runtime_v3_routes(
+        app,
+        database_path=active_settings.runtime_v3_database_path,
     )
 
     register_subagent_profiles_routes(

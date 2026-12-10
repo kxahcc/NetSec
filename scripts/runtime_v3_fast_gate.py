@@ -88,6 +88,20 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_host_target_session_state.py",
         ),
     ),
+    (
+        (
+            "services/api/netsec_control_plane/route_runtime_v3.py",
+            "services/api/netsec_control_plane/server.py",
+            "services/api/netsec_control_plane/app.py",
+            "apps/web/src/components/runtime-v3-run-panel.tsx",
+            "apps/web/src/types/runtime-v3.ts",
+        ),
+        (
+            "tests/unit/test_runtime_v3_api.py",
+            "tests/unit/test_runtime_v3_frontend_contract.py",
+            "tests/unit/test_docs_layout.py",
+        ),
+    ),
     (("deploy/", "deploy/scripts/"), ("tests/unit/test_deploy_assets.py",)),
 )
 

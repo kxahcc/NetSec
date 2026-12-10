@@ -53,7 +53,10 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # The retired hard-coded capability-probe route was removed. This is an
 # intentional reduction: target actions are model-authored and terminal Host
 # completion performs no platform-side probe.
-_EXPECTED_ROUTE_COUNT = 424
+# Phase 6 deliberately adds eight read-only Runtime V3 routes: list, run view,
+# timeline, evidence, artifacts, report, compatibility facade and the engagement
+# host-run alias. They are projection-only and do not change V2 execution.
+_EXPECTED_ROUTE_COUNT = 432
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure

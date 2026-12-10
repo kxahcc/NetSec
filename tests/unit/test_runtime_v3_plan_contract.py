@@ -13,6 +13,7 @@ PHASE2_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "13-phase-2-tool-runt
 PHASE3_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "14-phase-3-capability-packs.md"
 PHASE4_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "15-phase-4-evidence-judge-reporter.md"
 PHASE5_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "16-phase-5-task-benchmark-adapter.md"
+PHASE6_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "17-phase-6-api-frontend-migration.md"
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -144,4 +145,17 @@ def test_phase5_contract_keeps_benchmark_authority_in_adapters() -> None:
     assert "Adapters declare only" in text
     assert "Only accepted creates evaluator success" in text
     assert "16-phase-5-task-benchmark-adapter.md" in index
+
+
+def test_phase6_contract_is_read_only_and_old_task_compatible() -> None:
+    text = PHASE6_CONTRACT.read_text(encoding="utf-8")
+    index = (ROOT / "docs" / "runtime-v3-contracts" / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Authority: root `最终改进方案.md`, Phase 6" in text
+    assert "V2 compatibility facade" in text
+    assert "runtime_v3_run_id" in text
+    assert "Default execution remains V2" in text
+    assert "17-phase-6-api-frontend-migration.md" in index
 

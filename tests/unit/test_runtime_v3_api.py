@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore  # noqa: E402
+from netsec_control_plane.route_runtime_v3 import create_runtime_v3_router  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ArtifactRef,
+    EvidenceRef,
+    Observation,
+    ReportView,
+    RunEventType,
+    TaskSpec,
+)
+
+
+def _store(path: Path) -> RuntimeV3SQLiteStore:
+    store = RuntimeV3SQLiteStore(path)
+    task = TaskSpec(
+        task_id="task-v3-api",
+        objective="Read a verified result.",
+        task_type="general",
+    )
+    store.create_run("run-1", task)
+    artifact = ArtifactRef(
+        artifact_id="artifact-1",
+        uri="artifact://artifact-1",
+        media_type="text/plain",
+        summary="artifact",
+    )
+    evidence = EvidenceRef(
+        evidence_id="evidence-1",
+        observation_id="obs-1",
+        artifact=artifact,
+        target="fixture://target",
+        kind="fixture",
+        summary="evidence",
+    )
+    observation = Observation(
+        observation_id="obs-1",
+        run_id="run-1",
+        step=0,
+        kind="tool",
+        target="fixture://target",
+        summary="result",
+        artifact_refs=(artifact,),
+        evidence_refs=(evidence,),
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"task_id": task.task_id},
+        idempotency_key="start",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": observation.model_dump(mode="json")},
+        observation_id=observation.observation_id,
+        idempotency_key="obs",
+    )
+    report = ReportView(
+        report_id="report-1",
+        status="final",
+        markdown="# Final\nEvidence-backed report.",
+        provenance_ids=("obs-1", "evidence-1"),
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.REPORT_COMPLETED,
+        {"report": report.model_dump(mode="json")},
+        idempotency_key="report",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_FINISHED,
+        {"status": "succeeded", "reason": "objective_verified"},
+        idempotency_key="finish",
+    )
+    return store
+
+
+def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
+    store = _store(tmp_path / "v3.sqlite3")
+    app = FastAPI()
+    app.include_router(create_runtime_v3_router(store))
+    client = TestClient(app)
+
+    view = client.get("/runtime-v3/runs/run-1")
+    timeline = client.get("/runtime-v3/runs/run-1/timeline?after=2")
+    evidence = client.get("/runtime-v3/runs/run-1/evidence")
+    artifacts = client.get("/runtime-v3/runs/run-1/artifacts")
+    report = client.get("/runtime-v3/runs/run-1/report")
+    runs = client.get("/runtime-v3/runs")
+
+    assert view.status_code == 200
+    body = view.json()
+    assert body["summary"]["status"] == "succeeded"
+    assert body["evidence"][0]["evidence_id"] == "evidence-1"
+    assert "obligation_id" not in view.text
+    assert "settlement" not in view.text
+    assert timeline.status_code == 200
+    assert timeline.json()["cursor"] == body["summary"]["revision"]
+    assert evidence.json()["evidence"][0]["artifact_id"] == "artifact-1"
+    assert artifacts.json()["artifacts"][0]["artifact_id"] == "artifact-1"
+    assert report.json()["report"]["status"] == "final"
+    assert runs.json()[0]["run_id"] == "run-1"
+
+
+def test_compatibility_facade_projects_v3_without_internal_ledger(tmp_path: Path) -> None:
+    store = _store(tmp_path / "v3.sqlite3")
+    app = FastAPI()
+    app.include_router(create_runtime_v3_router(store))
+    client = TestClient(app)
+
+    response = client.get("/runtime-v3/compat/runs/run-1")
+    engagement = client.get("/runtime-v3/engagements/eng-1/host-runs/run-1")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["schema_version"] == "netsec.runtime_v3_compat/1"
+    assert payload["status"] == "succeeded"
+    assert payload["report"]["status"] == "final"
+    assert "debt" not in response.text
+    assert "settlement" not in response.text
+    assert engagement.status_code == 200
+    assert engagement.json()["engagement_id"] == "eng-1"

@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
   "updated_at": "2026-12-10T00:00:00+08:00",
-  "phase": "5",
+  "phase": "6",
   "phase_status": "passed",
   "phase_blockers": [],
   "requirements": [
@@ -543,6 +543,61 @@
       "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md", "docs/gates/release-regression-baseline.json"],
       "blocking": true,
       "notes": "Phase 5 impact gate passes; clean-commit release regression is the final phase boundary check."
+    },
+    {
+      "requirement_id": "V3-P6-RUN-API",
+      "phase": "6",
+      "owner": "api",
+      "status": "verified",
+      "design_section": "Phase 6 read-only V3 API",
+      "tests": ["tests/unit/test_runtime_v3_api.py"],
+      "evidence": ["docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"],
+      "blocking": true,
+      "notes": "Read-only run, timeline, evidence, artifact, report and list routes pass."
+    },
+    {
+      "requirement_id": "V3-P6-COMPAT",
+      "phase": "6",
+      "owner": "api",
+      "status": "verified",
+      "design_section": "Phase 6 compatibility facade",
+      "tests": ["tests/unit/test_runtime_v3_api.py", "tests/unit/test_runtime_v3_frontend_contract.py"],
+      "evidence": ["docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"],
+      "blocking": true,
+      "notes": "Read-only V2 compatibility facade is deterministically projected from V3 events."
+    },
+    {
+      "requirement_id": "V3-P6-FRONTEND",
+      "phase": "6",
+      "owner": "frontend",
+      "status": "verified",
+      "design_section": "Phase 6 frontend boundary",
+      "tests": ["tests/unit/test_runtime_v3_frontend_contract.py"],
+      "evidence": ["apps/web/src/components/runtime-v3-run-panel.tsx", "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"],
+      "blocking": true,
+      "notes": "Task Center and Cockpit consume the shared RuntimeV3RunPanel and stable ViewModel."
+    },
+    {
+      "requirement_id": "V3-P6-OLD-TASKS",
+      "phase": "6",
+      "owner": "frontend",
+      "status": "verified",
+      "design_section": "Phase 6 compatibility",
+      "tests": ["tests/unit/test_runtime_v3_frontend_contract.py"],
+      "evidence": ["apps/web/src/components/runtime-v3-run-panel.tsx"],
+      "blocking": true,
+      "notes": "Tasks without runtime_v3_run_id keep the existing V2 read path."
+    },
+    {
+      "requirement_id": "V3-P6-GATES",
+      "phase": "6",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 6; 12.16",
+      "tests": ["tests/unit/test_runtime_v3_api.py", "tests/unit/test_runtime_v3_frontend_contract.py"],
+      "evidence": ["docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Phase 6 impact gate passes; clean-commit release regression is the final boundary check."
     }
   ]
 }

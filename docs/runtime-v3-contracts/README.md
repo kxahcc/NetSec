@@ -21,6 +21,7 @@ executable companion specifications:
 - [14-phase-3-capability-packs.md](14-phase-3-capability-packs.md)
 - [15-phase-4-evidence-judge-reporter.md](15-phase-4-evidence-judge-reporter.md)
 - [16-phase-5-task-benchmark-adapter.md](16-phase-5-task-benchmark-adapter.md)
+- [17-phase-6-api-frontend-migration.md](17-phase-6-api-frontend-migration.md)
 - [requirement-ledger.json](requirement-ledger.json)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first

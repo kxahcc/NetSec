@@ -105,6 +105,7 @@ class ServerSettings(BaseModel):
     system_config_path: str = "runtime/config/system.json"
     system_secret_path: str = "runtime/secrets/system.env"
     project_memory_path: str = "runtime/config/project-memory.json"
+    runtime_v3_database_path: str = "runtime/state/netsec-runtime-v3.sqlite3"
 
 
 def resolve_project_path(path_value: str) -> str:
@@ -133,6 +134,9 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "system_config_path": resolve_project_path(settings.system_config_path),
             "system_secret_path": resolve_project_path(settings.system_secret_path),
             "project_memory_path": resolve_project_path(settings.project_memory_path),
+            "runtime_v3_database_path": resolve_project_path(
+                settings.runtime_v3_database_path
+            ),
             "agent_runtime_config_path": resolve_project_path(settings.agent_runtime_config_path),
             "subagent_profile_config_path": resolve_project_path(settings.subagent_profile_config_path),
             "test_identities_path": resolve_project_path(settings.test_identities_path),

@@ -111,6 +111,8 @@ class EventStorePort(Protocol):
 
     def task(self, run_id: str) -> TaskSpec: ...
 
+    def list_runs(self, *, limit: int = 100) -> tuple[Mapping[str, Any], ...]: ...
+
     def acquire_lease(
         self,
         run_id: str,

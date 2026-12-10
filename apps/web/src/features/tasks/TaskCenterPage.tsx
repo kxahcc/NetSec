@@ -21,11 +21,16 @@ import { statusLabel } from "../../components/agent-conversation-labels";
 import { useAuth } from "../auth/auth-context";
 import { SessionCockpitCard } from "../../components/session-cockpit";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
+import {
+  RuntimeV3RunPanel,
+  runtimeV3RunIdForTask,
+} from "../../components/runtime-v3-run-panel";
 import { Badge, Empty, Panel } from "../../components/ui";
 import type {
   ActionRequest,
   AgentRuntimeSession,
   AgentRuntimeSessionCockpitResponse,
+  AgentRuntimeTask,
   EngagementAgentGraphRunHistoryRecord,
   EngagementSummary,
   Mission,
@@ -64,6 +69,7 @@ interface TaskCenterPageProps {
   selectedConversationId: string;
   actionRequests: ActionRequest[];
   selectedRuntimeSession: AgentRuntimeSession | null;
+  selectedRuntimeTask: AgentRuntimeTask | null;
   agentGraphRuns: EngagementAgentGraphRunHistoryRecord[];
   latestAgentGraphRun: EngagementAgentGraphRunHistoryRecord | null;
   projectFilter: string;
@@ -110,6 +116,7 @@ export function TaskCenterPage({
   selectedConversationId,
   actionRequests,
   selectedRuntimeSession,
+  selectedRuntimeTask,
   agentGraphRuns,
   latestAgentGraphRun,
   projectFilter,
@@ -799,6 +806,7 @@ export function TaskCenterPage({
         <SessionCockpitCard {...sessionCockpitProps} />
       </AdvancedSection>
       ) : null}
+      <RuntimeV3RunPanel runId={runtimeV3RunIdForTask(selectedRuntimeTask)} />
     </>
   );
 }

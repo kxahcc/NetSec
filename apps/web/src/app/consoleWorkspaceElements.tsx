@@ -404,6 +404,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         actionRequests={ctx.actionRequests}
         agentGraphRuns={ctx.agentFrameworkRuns}
         latestAgentGraphRun={ctx.agentFrameworkRuns[0] || null}
+        selectedRuntimeTask={ctx.selectedRuntimeTask}
         selectedRuntimeSession={ctx.selectedRuntimeSession}
         projectFilter={ctx.taskCenterProjectFilter}
         onProjectFilterChange={ctx.setTaskCenterProjectFilter}
