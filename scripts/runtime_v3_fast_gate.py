@@ -102,6 +102,16 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_docs_layout.py",
         ),
     ),
+    (
+        (
+            "services/runtime-v3-cli/",
+            "deploy/runtime-v3/",
+        ),
+        (
+            "tests/unit/test_runtime_v3_headless.py",
+            "tests/unit/test_runtime_v3_cli_packaging.py",
+        ),
+    ),
     (("deploy/", "deploy/scripts/"), ("tests/unit/test_deploy_assets.py",)),
 )
 

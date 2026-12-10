@@ -11,6 +11,7 @@ __pycache__/
 .tmp/
 *.egg-info/
 .eggs/
+/build/
 
 /artifacts/
 /services/api/artifacts/

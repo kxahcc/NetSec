@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "runtime-v3-cli"))
+
+from netsec_runtime_v3_cli.headless import (  # noqa: E402
+    HeadlessRunner,
+    ProviderBundle,
+    load_challenge,
+)
+from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
+from netsec_agent_framework.runtime_v3 import RuntimeV3ViewModelProjector  # noqa: E402
+from netsec_agent_framework.runtime_v3.errors import ProviderUnavailableError  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
+    AgentAction,
+    ModelVisibleContext,
+    RunStatus,
+    VerificationResult,
+)
+
+
+class QueueModel:
+    def __init__(self, actions: list[AgentAction]) -> None:
+        self.actions = list(actions)
+
+    def decide(
+        self,
+        context: ModelVisibleContext,
+        capabilities,
+    ) -> AgentAction:
+        return self.actions.pop(0)
+
+
+class AcceptedVerifier:
+    def verify(self, task, action, observations) -> VerificationResult:
+        return VerificationResult(status="accepted")
+
+
+class NoTools:
+    def execute(self, run_id, step, action, task):
+        raise AssertionError("tool must not run")
+
+
+def _write_challenge(tmp_path: Path) -> Path:
+    challenge = {
+        "schema_version": "netsec.runtime_v3_headless/1",
+        "run_id": "headless-run",
+        "task": {
+            "adapter_id": "headless-fixture",
+            "task_type": "general",
+            "objective": "Finish the headless task.",
+            "target": "fixture://target",
+            "outcome_contract": {
+                "outcome_id": "headless-outcome",
+                "kind": "open_ended",
+                "evaluator_required": False,
+                "cleanup_required": False,
+            },
+            "termination": {"mode": "verifier", "partial_allowed": True},
+        },
+        "provider": {
+            "type": "scripted",
+            "actions": [{"kind": "finish", "finish_reason": "done"}],
+            "verification_status": "accepted",
+        },
+        "paths": {
+            "database": "state/runtime.sqlite3",
+            "artifacts": "artifacts",
+            "workspace": "workspace",
+        },
+        "limits": {"max_steps": 4, "wall_time_seconds": 30},
+    }
+    path = tmp_path / "challenge.yaml"
+    import yaml
+
+    path.write_text(yaml.safe_dump(challenge), encoding="utf-8")
+    return path
+
+
+def test_headless_runner_writes_result_report_and_matching_v3_database(
+    tmp_path: Path,
+) -> None:
+    challenge = load_challenge(_write_challenge(tmp_path))
+    result = HeadlessRunner().run(challenge)
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert result.exit_code == 0
+    payload = json.loads(Path(result.result_path).read_text(encoding="utf-8"))
+    assert payload["run_id"] == "headless-run"
+    assert payload["status"] == "succeeded"
+    assert Path(result.report_path).is_file()
+    from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore
+
+    view = RuntimeV3ViewModelProjector().project(
+        "headless-run",
+        RuntimeV3SQLiteStore(payload["database_path"]),
+    )
+    assert view.summary.status == RunStatus.SUCCEEDED
+    assert view.report.status == "final"
+
+
+def test_single_cli_command_completes_challenge(tmp_path: Path, capsys) -> None:
+    exit_code = cli_main(["run", "--task", str(_write_challenge(tmp_path))])
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+
+    assert exit_code == 0
+    assert payload["run_id"] == "headless-run"
+    assert payload["status"] == "succeeded"
+    assert Path(payload["database_path"]).is_file()
+
+
+def test_headless_secret_is_not_projected_into_result_or_report(tmp_path: Path) -> None:
+    challenge_path = _write_challenge(tmp_path)
+    with challenge_path.open("a", encoding="utf-8") as stream:
+        stream.write("\nsecret_env: secrets.env\n")
+    (tmp_path / "secrets.env").write_text("API_TOKEN=super-secret\n", encoding="utf-8")
+
+    result = HeadlessRunner().run(load_challenge(challenge_path))
+    serialized = Path(result.result_path).read_text(encoding="utf-8")
+    report = Path(result.report_path).read_text(encoding="utf-8")
+
+    assert "super-secret" not in serialized
+    assert "super-secret" not in report
+
+
+def test_step_limit_is_a_truthful_partial_and_distinct_exit_code(tmp_path: Path) -> None:
+    challenge_path = _write_challenge(tmp_path)
+    # The existing fixture reaches finish on step 0, so a zero-action scripted
+    # provider is used to exercise the bounded step limit explicitly.
+    import yaml
+
+    config = yaml.safe_load(challenge_path.read_text(encoding="utf-8"))
+    config["provider"]["actions"] = [
+        {"kind": "observation", "observation": "still working"}
+    ]
+    config["limits"]["max_steps"] = 1
+    challenge_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    result = HeadlessRunner().run(load_challenge(challenge_path))
+
+    assert result.status == RunStatus.PARTIAL
+    assert result.exit_code == 10
+
+
+def test_provider_retry_and_mcp_secret_injection_are_headless_safe(
+    tmp_path: Path,
+) -> None:
+    challenge_path = _write_challenge(tmp_path)
+    import yaml
+
+    config = yaml.safe_load(challenge_path.read_text(encoding="utf-8"))
+    config["mcp_tools"] = [{"name": "remote.fixture", "provider": "remote_mcp"}]
+    config["secret_env"] = "secrets.env"
+    challenge_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    (tmp_path / "secrets.env").write_text(
+        "API_TOKEN=super-secret\n", encoding="utf-8"
+    )
+    challenge = load_challenge(challenge_path)
+    captured: dict[str, object] = {}
+
+    class TransientModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, context, capabilities):
+            self.calls += 1
+            if self.calls == 1:
+                raise ProviderUnavailableError("temporary disconnect")
+            return AgentAction(kind=ActionKind.FINISH, finish_reason="recovered")
+
+    def builder(provider_config, *, task, secrets, mcp_tools):
+        captured["secrets"] = dict(secrets)
+        captured["mcp_tools"] = mcp_tools
+        return ProviderBundle(
+            model=TransientModel(),
+            tools=NoTools(),
+            verifier=AcceptedVerifier(),
+            evidence_ledger=None,
+        )
+
+    result = HeadlessRunner().run(challenge, provider_builder=builder)
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert captured["mcp_tools"] == (
+        {"name": "remote.fixture", "provider": "remote_mcp"},
+    )
+    assert captured["secrets"] == {"API_TOKEN": "super-secret"}
+    assert "super-secret" not in Path(result.result_path).read_text(encoding="utf-8")
+
+
+def test_headless_official_evaluator_acceptance_is_terminal_authority(
+    tmp_path: Path,
+) -> None:
+    challenge = {
+        "schema_version": "netsec.runtime_v3_headless/1",
+        "run_id": "headless-ctf",
+        "task": {
+            "adapter_id": "headless-ctf",
+            "task_type": "ctf",
+            "objective": "Submit the flag.",
+            "outcome_contract": {
+                "outcome_id": "ctf-outcome",
+                "kind": "ctf",
+                "evaluator_required": True,
+            },
+            "evaluator": {
+                "evaluator_id": "fixture-evaluator",
+                "submission": {"url": "https://oracle.test/submit"},
+                "scope_targets": ["https://oracle.test"],
+            },
+            "termination": {"mode": "evaluator", "partial_allowed": True},
+        },
+        "provider": {
+            "type": "scripted",
+            "actions": [{"kind": "submit_solution", "solution": "flag{headless}"}],
+            "verification_status": "rejected",
+            "evaluator_status": "accepted",
+        },
+    }
+    import yaml
+
+    path = tmp_path / "ctf.yaml"
+    path.write_text(yaml.safe_dump(challenge), encoding="utf-8")
+    result = HeadlessRunner().run(load_challenge(path))
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert result.reason.value == "evaluator_accepted"
+    assert result.exit_code == 0

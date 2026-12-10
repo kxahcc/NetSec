@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
   "updated_at": "2026-12-10T00:00:00+08:00",
-  "phase": "6",
+  "phase": "7",
   "phase_status": "passed",
   "phase_blockers": [],
   "requirements": [
@@ -598,6 +598,72 @@
       "evidence": ["docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md", "docs/gates/release-regression-baseline.json"],
       "blocking": true,
       "notes": "Phase 6 impact gate passes; clean-commit release regression is the final boundary check."
+    },
+    {
+      "requirement_id": "V3-P7-HEADLESS",
+      "phase": "7",
+      "owner": "runtime-cli",
+      "status": "verified",
+      "design_section": "Phase 7 command/challenge contract",
+      "tests": ["tests/unit/test_runtime_v3_headless.py"],
+      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md"],
+      "blocking": true,
+      "notes": "One challenge file completes through netsec run without Web services."
+    },
+    {
+      "requirement_id": "V3-P7-LIMITS",
+      "phase": "7",
+      "owner": "runtime-cli",
+      "status": "verified",
+      "design_section": "Phase 7 exit codes/limits",
+      "tests": ["tests/unit/test_runtime_v3_headless.py"],
+      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md"],
+      "blocking": true,
+      "notes": "Step/wall time limits and 0/2/10/20 exit mappings are tested."
+    },
+    {
+      "requirement_id": "V3-P7-INJECTION",
+      "phase": "7",
+      "owner": "runtime-cli",
+      "status": "verified",
+      "design_section": "Phase 7 challenge contract",
+      "tests": ["tests/unit/test_runtime_v3_headless.py"],
+      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md"],
+      "blocking": true,
+      "notes": "Secrets and MCP tool declarations inject only into ProviderBundle."
+    },
+    {
+      "requirement_id": "V3-P7-PACKAGE",
+      "phase": "7",
+      "owner": "packaging",
+      "status": "verified",
+      "design_section": "Phase 7 modes/package",
+      "tests": ["tests/unit/test_runtime_v3_cli_packaging.py"],
+      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md", "pyproject.toml"],
+      "blocking": true,
+      "notes": "netsec entrypoint and SQLite-only container asset pass packaging guards."
+    },
+    {
+      "requirement_id": "V3-P7-FRONTEND",
+      "phase": "7",
+      "owner": "runtime-cli",
+      "status": "verified",
+      "design_section": "Phase 7 frontend compatibility",
+      "tests": ["tests/unit/test_runtime_v3_headless.py"],
+      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md", "apps/web/src/components/runtime-v3-run-panel.tsx"],
+      "blocking": true,
+      "notes": "Headless SQLite/result/report are readable by the Phase 6 projector/API."
+    },
+    {
+      "requirement_id": "V3-P7-GATES",
+      "phase": "7",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 7; 12.16",
+      "tests": ["tests/unit/test_runtime_v3_headless.py", "tests/unit/test_runtime_v3_cli_packaging.py"],
+      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Phase 7 impact gate passes; clean-commit release regression is the final boundary check."
     }
   ]
 }
