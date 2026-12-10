@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import yaml
 from fastapi.testclient import TestClient
 
 
@@ -119,3 +120,73 @@ def test_engagement_v3_run_rejects_unapproved_assets_and_evaluatorless_modes(
 
     assert host.status_code == 400
     assert benchmark.status_code == 400
+
+
+def test_benchmark_adapter_id_passes_the_product_start_guard(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    adapter_config = tmp_path / "live-adapters.yaml"
+    adapter_config.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "netsec.runtime_v3_adapters/1",
+                "adapters": [
+                    {
+                        "adapter_id": "fixture-benchmark",
+                        "task_type": "benchmark",
+                        "objective": "Submit proof to the configured benchmark.",
+                        "target": "example.test",
+                        "capability_packs": ["web-api"],
+                        "outcome_contract": {
+                            "outcome_id": "outcome-fixture-benchmark",
+                            "kind": "benchmark",
+                            "evaluator_required": True,
+                        },
+                        "evaluator": {
+                            "evaluator_id": "fixture-oracle",
+                            "submission": {
+                                "url": "https://example.test/proof",
+                                "body_mode": "solution_json",
+                            },
+                            "oracle": {
+                                "url": "https://example.test/done",
+                                "poll_interval_seconds": 0,
+                                "max_wait_seconds": 1,
+                                "response": {
+                                    "accepted_values": ["True"],
+                                    "rejected_values": ["False"],
+                                },
+                            },
+                            "scope_targets": [
+                                "https://example.test/challenge",
+                                "https://example.test/proof",
+                                "https://example.test/done",
+                            ],
+                        },
+                        "termination": {"mode": "evaluator"},
+                    }
+                ],
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(
+        "NETSEC_RUNTIME_V3_ADAPTER_CONFIG",
+        str(adapter_config),
+    )
+    client = _client(tmp_path, monkeypatch)
+
+    launched = client.post(
+        "/runtime-v3/engagements/eng-v3-scope/runs",
+        json={
+            "objective": "Run the registered benchmark adapter.",
+            "task_type": "benchmark",
+            "adapter_id": "fixture-benchmark",
+            "max_steps": 2,
+        },
+    )
+
+    assert launched.status_code == 202, launched.text
+    assert launched.json()["run_id"].startswith("v3-")

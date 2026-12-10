@@ -22581,7 +22581,7 @@ def create_app(
     ) -> dict[str, str]:
         from .runtime_v3_execution import RuntimeV3RunRequest
 
-        if task_type in {"ctf", "benchmark"}:
+        if task_type in {"ctf", "benchmark"} and not adapter_id:
             raise ContractViolation(
                 f"{task_type} execution requires an explicit adapter and evaluator"
             )
