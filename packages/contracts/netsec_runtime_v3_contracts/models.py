@@ -284,6 +284,106 @@ class TaskSpec(V3Model):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class SubmissionContract(V3Model):
+    tool_id: str = "platform.submit"
+    url: str = Field(min_length=1, max_length=4000)
+    method: Literal["POST", "PUT"] = "POST"
+    headers: dict[str, str] = Field(default_factory=dict)
+    body_template: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: int = Field(default=30, ge=1, le=3600)
+
+
+class EvaluatorResponseContract(V3Model):
+    status_path: str = "status"
+    accepted_values: tuple[str, ...] = ("accepted",)
+    pending_values: tuple[str, ...] = ("pending",)
+    rejected_values: tuple[str, ...] = ("rejected",)
+    message_path: str = "message"
+    score_path: str = "score"
+    submission_id_path: str = "submission_id"
+    accepted_http_statuses: tuple[int, ...] = (200,)
+
+
+class EvaluatorContract(V3Model):
+    evaluator_id: str = Field(min_length=1, max_length=160)
+    submission: SubmissionContract
+    response: EvaluatorResponseContract = Field(
+        default_factory=EvaluatorResponseContract
+    )
+    scope_targets: tuple[str, ...] = Field(default_factory=tuple)
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> EvaluatorContract:
+        if not self.scope_targets:
+            raise ValueError("evaluator requires an explicit authorized scope")
+        return self
+
+
+class TerminationContract(V3Model):
+    mode: Literal["verifier", "evaluator", "operator"] = "verifier"
+    partial_allowed: bool = True
+
+
+class TaskAdapterSpec(V3Model):
+    schema_version: Literal["netsec.runtime_v3_task_adapter/1"] = (
+        "netsec.runtime_v3_task_adapter/1"
+    )
+    adapter_id: str = Field(min_length=1, max_length=160)
+    version: str = "1"
+    task_type: Literal[
+        "web",
+        "api",
+        "benchmark",
+        "ctf",
+        "whitebox",
+        "cryptography",
+        "reverse",
+        "forensics",
+        "host",
+        "general",
+    ]
+    objective: str = Field(min_length=1, max_length=10000)
+    target: str = ""
+    environment_id: str = ""
+    capability_ids: tuple[str, ...] = Field(default_factory=tuple)
+    capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    outcome_contract: OutcomeContract
+    evaluator: EvaluatorContract | None = None
+    termination: TerminationContract = Field(default_factory=TerminationContract)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_adapter_authority(self) -> TaskAdapterSpec:
+        requires_evaluator = self.task_type in {"ctf", "benchmark"}
+        if requires_evaluator and self.evaluator is None:
+            raise ValueError("ctf/benchmark adapter requires evaluator authority")
+        if not requires_evaluator and self.evaluator is not None:
+            raise ValueError("evaluator authority is reserved for ctf/benchmark adapters")
+        if self.outcome_contract.evaluator_required != requires_evaluator:
+            raise ValueError("adapter outcome evaluator requirement is inconsistent")
+        if requires_evaluator and self.termination.mode != "evaluator":
+            raise ValueError("evaluator adapter requires evaluator termination")
+        return self
+
+    def compile_task(self, *, task_id: str) -> TaskSpec:
+        return TaskSpec(
+            task_id=task_id,
+            objective=self.objective,
+            task_type=self.task_type,
+            target=self.target,
+            capability_ids=self.capability_ids,
+            capability_packs=self.capability_packs,
+            adapter_id=self.adapter_id,
+            environment_id=self.environment_id,
+            outcome_contract=self.outcome_contract,
+            metadata={
+                **self.metadata,
+                "adapter_id": self.adapter_id,
+                "adapter_version": self.version,
+            },
+        )
+
+
 class Observation(V3Model):
     observation_id: str
     run_id: str

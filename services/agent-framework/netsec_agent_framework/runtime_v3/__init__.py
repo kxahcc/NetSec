@@ -12,6 +12,7 @@ from .event_store import (
 from .capabilities import CapabilityRegistry, CapabilityToolAdapter
 from .capability_packs import CapabilityPack, CapabilityPackRegistry
 from .approvals import InMemoryApprovalGate
+from .adapters import AdapterEvaluator, AdapterRegistry, DeclarativeTaskAdapter
 from .artifacts import ArtifactStore
 from .context import RuntimeV3ContextBuilder
 from .kernel import AgentKernel
@@ -44,6 +45,8 @@ from .ports import (
 
 __all__ = [
     "AgentKernel",
+    "AdapterEvaluator",
+    "AdapterRegistry",
     "ArtifactStore",
     "BrowserAdapter",
     "CapabilityPack",
@@ -57,6 +60,7 @@ __all__ = [
     "EvidenceLedger",
     "EventStorePort",
     "IdempotencyConflict",
+    "DeclarativeTaskAdapter",
     "HttpAdapter",
     "InMemoryApprovalGate",
     "JudgePort",

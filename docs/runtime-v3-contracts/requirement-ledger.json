@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
   "updated_at": "2026-12-10T00:00:00+08:00",
-  "phase": "4",
+  "phase": "5",
   "phase_status": "passed",
   "phase_blockers": [],
   "requirements": [
@@ -477,6 +477,72 @@
       "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md", "docs/gates/release-regression-baseline.json"],
       "blocking": true,
       "notes": "Phase 4 impact gate passes; clean-commit release regression is the final phase boundary check."
+    },
+    {
+      "requirement_id": "V3-P5-ADAPTER-SCHEMA",
+      "phase": "5",
+      "owner": "adapter-runtime",
+      "status": "verified",
+      "design_section": "Phase 5 adapter contract",
+      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
+      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "blocking": true,
+      "notes": "TaskAdapterSpec, submission, evaluator, response and termination contracts roundtrip."
+    },
+    {
+      "requirement_id": "V3-P5-COMPILE",
+      "phase": "5",
+      "owner": "adapter-runtime",
+      "status": "verified",
+      "design_section": "Phase 5 adapter contract",
+      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
+      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "blocking": true,
+      "notes": "Declarative adapters compile to TaskSpec without kernel or termination edits."
+    },
+    {
+      "requirement_id": "V3-P5-EVALUATOR",
+      "phase": "5",
+      "owner": "verification",
+      "status": "verified",
+      "design_section": "Phase 5 evaluator contract",
+      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
+      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "blocking": true,
+      "notes": "Official evaluator accepted/pending/rejected/unknown mappings are isolated and tested."
+    },
+    {
+      "requirement_id": "V3-P5-NO-EVALUATOR",
+      "phase": "5",
+      "owner": "verification",
+      "status": "verified",
+      "design_section": "Phase 5 compatibility",
+      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
+      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "blocking": true,
+      "notes": "Verifier tasks without evaluator retain truthful success/partial semantics."
+    },
+    {
+      "requirement_id": "V3-P5-HOLDOUT",
+      "phase": "5",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 5 acceptance",
+      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
+      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "blocking": true,
+      "notes": "Web, API, CTF and benchmark adapter fixtures share the same kernel."
+    },
+    {
+      "requirement_id": "V3-P5-GATES",
+      "phase": "5",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 5; 12.16",
+      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
+      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md", "docs/gates/release-regression-baseline.json"],
+      "blocking": true,
+      "notes": "Phase 5 impact gate passes; clean-commit release regression is the final phase boundary check."
     }
   ]
 }

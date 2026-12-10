@@ -12,6 +12,7 @@ PHASE1_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "12-phase-1-agent-ker
 PHASE2_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "13-phase-2-tool-runtime.md"
 PHASE3_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "14-phase-3-capability-packs.md"
 PHASE4_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "15-phase-4-evidence-judge-reporter.md"
+PHASE5_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "16-phase-5-task-benchmark-adapter.md"
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -131,4 +132,16 @@ def test_phase4_contract_requires_canonical_evidence_chain() -> None:
     assert "canonical finding" in text
     assert "aliases and accepted verdict IDs" in text
     assert "15-phase-4-evidence-judge-reporter.md" in index
+
+
+def test_phase5_contract_keeps_benchmark_authority_in_adapters() -> None:
+    text = PHASE5_CONTRACT.read_text(encoding="utf-8")
+    index = (ROOT / "docs" / "runtime-v3-contracts" / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Authority: root `最终改进方案.md`, Phase 5" in text
+    assert "Adapters declare only" in text
+    assert "Only accepted creates evaluator success" in text
+    assert "16-phase-5-task-benchmark-adapter.md" in index
 

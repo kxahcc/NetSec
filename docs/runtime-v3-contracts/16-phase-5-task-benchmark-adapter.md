@@ -1,0 +1,39 @@
+# Phase 5: Task and Benchmark Adapters
+
+Authority: root `最终改进方案.md`, Phase 5.
+
+## Adapter contract
+
+Adapters declare only:
+
+- adapter identity/version;
+- task type and objective;
+- authorized target and environment ID;
+- capability IDs or capability packs;
+- OutcomeContract;
+- optional submission and evaluator response mapping;
+- termination policy.
+
+They do not contain kernel branches, finding generation, Judge logic or report
+field schemas.
+
+## Evaluator contract
+
+The evaluator is a platform port, isolated from ordinary target tools.
+Submission payloads are built from adapter-declared templates. Official
+accepted/pending/rejected/unknown mapping is explicit and independently scoped.
+Only accepted creates evaluator success; pending pauses; all other values cannot
+complete successfully.
+
+## Compatibility
+
+Web/API tasks without evaluators remain verifier/operator terminated and may be
+truthful partial. CTF and benchmark tasks require official evaluator acceptance.
+Adding or replacing an adapter must not modify AgentKernel, termination, Judge,
+finding identity or report logic.
+
+## Exit gate
+
+Phase 5 is `passed` only when multiple adapter fixtures compile to the same
+TaskSpec contract, evaluator response mappings are tested, unknown tasks remain
+portable, and the clean-commit release regression passes.

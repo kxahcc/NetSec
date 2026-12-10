@@ -45,6 +45,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_vertical_slice.py",
             "tests/unit/test_runtime_v3_viewmodel.py",
             "tests/unit/test_runtime_v3_scope_policy.py",
+            "tests/unit/test_runtime_v3_task_adapters.py",
             "tests/unit/test_runtime_v3_tool_runtime.py",
         ),
     ),
