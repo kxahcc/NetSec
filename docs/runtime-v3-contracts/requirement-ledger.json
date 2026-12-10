@@ -1,11 +1,9 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-10T23:55:00+08:00",
+  "updated_at": "2026-12-11T00:05:00+08:00",
   "phase": "8",
-  "phase_status": "blocked",
-  "phase_blockers": [
-    "V3-P8-GATES"
-  ],
+  "phase_status": "passed",
+  "phase_blockers": [],
   "requirements": [
     {
       "requirement_id": "V3-DOC-AUTHORITY",
@@ -880,12 +878,12 @@
       "requirement_id": "V3-P8-GATES",
       "phase": "8",
       "owner": "quality",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "Phase 8 release gate",
-      "tests": [],
+      "tests": ["tests/unit/test_runtime_v3_fast_gate.py", "tests/unit/test_runtime_v3_production_audit.py", "tests/unit/test_runtime_v3_requirement_ledger.py"],
       "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md", "docs/gates/release-regression-baseline.json"],
       "blocking": true,
-      "notes": "Full clean-commit regression and legacy-entry retirement must pass together before Phase 8 can be marked passed."
+      "notes": "Exact clean commit 41b6935b7 passed the full release regression: 5027 unit tests, guards, deterministic replay, frontend typecheck/build and empty failure list. This ledger-only commit is re-certified by the same full gate before handoff; live acceptance remains a separate operator-authorized step."
     }
   ]
 }

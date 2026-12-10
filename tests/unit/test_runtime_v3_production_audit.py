@@ -14,13 +14,13 @@ def test_product_phase_cannot_hide_unresolved_production_blockers() -> None:
     by_id = {row["requirement_id"]: row for row in ledger["requirements"]}
     blockers = tuple(ledger["phase_blockers"])
 
-    assert ledger["phase_status"] == "blocked"
-    # All product capabilities are now backed by tests. The sole remaining gate
-    # is the clean-commit full regression; the metrics bootstrap is checked in and
-    # must be replaced by the first accepted run's measured values.
-    assert set(blockers) == {
-        "V3-P8-GATES",
-    }
+    assert ledger["phase_status"] == "passed"
+    assert blockers == ()
+    assert all(
+        row["status"] == "verified"
+        for row in ledger["requirements"]
+        if row["blocking"]
+    )
     for requirement_id in blockers:
         assert requirement_id in by_id
         assert by_id[requirement_id]["blocking"] is True

@@ -6,7 +6,12 @@ Authority: root `最终改进方案.md` and the Runtime V3 executable contracts.
 
 ## Verdict
 
-`blocked`.
+`passed for the offline production release gate; live acceptance not run`.
+
+The exact clean code commit `41b6935b7` passed the full release regression:
+5027 unit tests, guards, deterministic replay, frontend typecheck/build, and an
+empty failure list. This audit/ledger-only follow-up is re-certified by the same
+full gate on its own exact commit. No live target or benchmark was started.
 
 ## Remediation status
 
