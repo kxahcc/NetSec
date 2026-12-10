@@ -47,6 +47,19 @@ def test_runtime_v3_execution_selects_api_and_default_entry_checks() -> None:
     assert "tests/unit/test_runtime_v3_portability.py" in tests
 
 
+def test_host_workspace_cutover_selects_frontend_contract() -> None:
+    tests = _module().select_tests(["apps/web/src/features/host/HostPage.tsx"])
+
+    assert "tests/unit/test_runtime_v3_frontend_contract.py" in tests
+
+
+def test_shared_test_harness_change_selects_legacy_freeze_contract() -> None:
+    tests = _module().select_tests(["tests/conftest.py"])
+
+    assert "tests/unit/test_runtime_v3_legacy_freeze.py" in tests
+    assert "tests/conftest.py" not in tests
+
+
 def test_docs_change_does_not_trigger_runtime_suite() -> None:
     tests = _module().select_tests(["docs/runtime-v3-contracts/02-action-observation-errors.md"])
 

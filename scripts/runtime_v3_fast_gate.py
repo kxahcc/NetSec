@@ -54,6 +54,20 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         (
+            "services/api/netsec_control_plane/route_agent_framework.py",
+            "services/api/netsec_control_plane/route_engagements_runtime.py",
+            "services/api/netsec_control_plane/cli.py",
+            "tests/conftest.py",
+        ),
+        (
+            "tests/unit/test_runtime_v3_legacy_freeze.py",
+            "tests/unit/test_control_plane_api.py::test_control_plane_api_web_commit_starts_runtime_v3_without_blocking",
+            "tests/unit/test_runtime_v3_api.py",
+            "tests/unit/test_runtime_v3_frontend_contract.py",
+        ),
+    ),
+    (
+        (
             "services/api/netsec_control_plane/route_platform.py",
             "services/api/netsec_control_plane/app_models.py",
         ),
@@ -108,7 +122,11 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/api/netsec_control_plane/runtime_v3_api_models.py",
             "services/api/netsec_control_plane/server.py",
             "services/api/netsec_control_plane/app.py",
+            "apps/web/src/api.ts",
+            "apps/web/src/app/useAssetHostActions.ts",
+            "apps/web/src/app/useConsoleActionBundles.ts",
             "apps/web/src/components/runtime-v3-run-panel.tsx",
+            "apps/web/src/features/host/HostPage.tsx",
             "apps/web/src/types/runtime-v3.ts",
         ),
         (
@@ -141,7 +159,11 @@ def select_tests(changed: list[str]) -> list[str]:
             if path.startswith(prefixes):
                 selected.update(tests)
                 matched = True
-        if path.startswith("tests/") and path.endswith(".py"):
+        if (
+            path.startswith("tests/")
+            and path.endswith(".py")
+            and path != "tests/conftest.py"
+        ):
             selected.add(path)
             matched = True
         if path.startswith(PYTHON_ROOTS) and path.endswith(".py") and not matched:

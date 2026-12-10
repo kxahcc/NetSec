@@ -4,7 +4,7 @@ Authority: root `最终改进方案.md`, Phase 8.
 
 ## Default execution
 
-New ordinary Web/API product work now starts through `RuntimeV3RunManager`:
+New Web/API and Direct Host product work now starts through `RuntimeV3RunManager`:
 
 - operator intake creates the Engagement/Mission/Conversation root;
 - the primary runtime task is linked through `metadata.runtime_v3_run_id`;
@@ -26,17 +26,18 @@ mutations are allowed; `/compat` remains immutable.
 
 ## Remaining cutover blockers
 
-Phase 8 is not complete yet. These entrypoints still need removal or routing to
-V3 under a separate fail-first change:
+Product mode now freezes the historical V2 execution entrypoints. Graph run,
+Host-run preparation, legacy worker-task creation, claim-next, scheduler ticks,
+dispatch loops and worker-pool ticks fail closed with HTTP 409. The embedded
+Agent Worker defaults to disabled. Historical execution remains available only
+through the explicit `NETSEC_ALLOW_LEGACY_EXECUTION=1` migration/replay mode,
+which is never selected by the product CLI default.
 
-- the direct `/agent-framework/graph:run` API;
-- the direct `/host-runs:prepare` API;
-- Direct Host intake, which intentionally remains on its explicit legacy path
-  until V3 Host parity is proven;
-- worker-pool and micro-task APIs that can still mint work with
-  `execution_owner=agent_worker`;
+Phase 8 is still not complete. Remaining blockers:
+
 - old model-facing debt/repair/proof DSL deletion;
-- cross-domain real holdout certification.
+- cross-domain real holdout certification;
+- the final phase gate on the commit that removes the remaining DSL.
 
 Until those are closed, the ledger phase state is `blocked`; Phase 7 remains the
 last fully released phase.

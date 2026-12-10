@@ -4,7 +4,7 @@
   "phase": "8",
   "phase_status": "blocked",
   "phase_blockers": [
-    "V3-P8-LEGACY-WRITE",
+    "V3-P8-DSL",
     "V3-P8-HOLDOUT",
     "V3-P8-GATES"
   ],
@@ -678,7 +678,7 @@
       "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_api.py", "tests/unit/test_control_plane_api.py"],
       "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
       "blocking": true,
-      "notes": "Ordinary Web/API operator intake starts RuntimeV3RunManager and links the primary runtime task with runtime_v3_run_id; Direct Host remains an explicit blocker."
+      "notes": "Web/API and Direct Host operator intake start RuntimeV3RunManager and link the primary runtime task with runtime_v3_run_id."
     },
     {
       "requirement_id": "V3-P8-FRONTEND",
@@ -695,12 +695,23 @@
       "requirement_id": "V3-P8-LEGACY-WRITE",
       "phase": "8",
       "owner": "runtime-api",
-      "status": "blocked",
+      "status": "verified",
       "design_section": "Phase 8 V2 read-only retirement",
+      "tests": ["tests/unit/test_runtime_v3_legacy_freeze.py", "tests/unit/test_agent_framework.py"],
+      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
+      "blocking": true,
+      "notes": "Product mode fails closed on graph run, Host prepare, legacy task creation, claim-next, scheduler, dispatch and worker-pool ticks; explicit migration mode is the only opt-in."
+    },
+    {
+      "requirement_id": "V3-P8-DSL",
+      "phase": "8",
+      "owner": "runtime-architecture",
+      "status": "blocked",
+      "design_section": "Phase 8 legacy DSL retirement",
       "tests": [],
       "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
       "blocking": true,
-      "notes": "Direct Host intake, graph:run, host-runs:prepare and agent-worker task paths can still start legacy execution and must be removed or routed to V3."
+      "notes": "The old model-facing debt/repair/proof DSL remains in historical code paths and must be deleted after V3 availability is no longer dependent on them."
     },
     {
       "requirement_id": "V3-P8-HOLDOUT",

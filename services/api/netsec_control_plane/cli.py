@@ -473,8 +473,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--agent-worker-mode",
         choices=("embedded", "external", "disabled"),
-        default=os.getenv("NETSEC_V2_AGENT_WORKER_MODE", "embedded"),
-        help="Product Agent worker lifecycle. Embedded is the single-node default; external is for a supervised daemon.",
+        default=os.getenv(
+            "NETSEC_V2_AGENT_WORKER_MODE",
+            (
+                "embedded"
+                if os.getenv("NETSEC_ALLOW_LEGACY_EXECUTION") == "1"
+                else "disabled"
+            ),
+        ),
+        help="Legacy Agent worker lifecycle. Disabled unless explicit V2 migration mode is enabled.",
+    )
+    parser.add_argument(
+        "--allow-legacy-execution",
+        action="store_true",
+        default=os.getenv("NETSEC_ALLOW_LEGACY_EXECUTION") == "1",
+        help="Explicit V2 migration/replay mode; new product work still defaults to Runtime V3.",
     )
     parser.add_argument(
         "--agent-worker-execution-mode",
@@ -519,6 +532,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         dev_default_admin_password=args.dev_default_admin_password,
         database_url=args.database_url or system_config_store.effective_database_url(saved_system_config),
         langgraph_checkpoint_uri=args.langgraph_checkpoint_uri,
+        allow_legacy_execution=args.allow_legacy_execution,
         runtime_config_path=args.runtime_config,
         tools_path=args.tools_path,
         model_defaults=model_defaults,

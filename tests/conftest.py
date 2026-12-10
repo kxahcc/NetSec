@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import faulthandler
+import os
 import socket
 import sys
 import time
 from contextlib import contextmanager
 
 import pytest
+
+
+# The legacy engine is frozen for product execution. The historical engine's
+# oracle/regression tests still need an explicit migration-mode app instance.
+os.environ.setdefault("NETSEC_ALLOW_LEGACY_EXECUTION", "1")
 
 
 if sys.platform == "win32":

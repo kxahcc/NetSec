@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
-from fastapi import Query
+from fastapi import HTTPException, Query
 from netsec_agent_framework import (
     build_runtime_service_call,
     build_runtime_service_result,
@@ -363,6 +363,15 @@ def register_engagement_agent_runtime_routes(
                 "creating or claiming work"
             )
 
+    def _require_legacy_execution() -> None:
+        if not active_settings.allow_legacy_execution:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "legacy agent-worker execution is frozen; Runtime V3 owns new work"
+                ),
+            )
+
     def _require_worker_task_writable(task: Any) -> None:
         """Reject worker writes after the task or its Host run was cancelled."""
 
@@ -699,6 +708,7 @@ def register_engagement_agent_runtime_routes(
         engagement_id: str,
         request: AgentRuntimeTaskClaimRequest,
     ) -> AgentRuntimeTaskClaimResponse:
+        _require_legacy_execution()
         return execution_authority.claim_next(engagement_id, request)
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:update",
@@ -1086,6 +1096,7 @@ def register_engagement_agent_runtime_routes(
         engagement_id: str,
         request: AgentRuntimeWorkerPoolTickRequest,
     ) -> AgentRuntimeWorkerPoolTickResponse:
+        _require_legacy_execution()
         active_store.get_engagement(engagement_id)
         tick_id = f"runtime_worker_pool_tick_{uuid4().hex}"
         initial_status = _runtime_worker_pool_status(engagement_id)

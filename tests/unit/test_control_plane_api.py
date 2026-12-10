@@ -1044,9 +1044,8 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp
     assert payload["ingestion"]["assets"]
     assert {asset["status"] for asset in payload["ingestion"]["assets"]} == {"candidate"}
     assert {asset["asset_type"] for asset in payload["ingestion"]["assets"]} >= {"ip", "service"}
-    # A direct IP:port target is already an exact Stage-2 unit, so the product
-    # lane starts the Host mission instead of parking it for Web assessment.
-    assert payload["flow_state"]["current_phase"] == "host_pentest_running"
+    # This request only confirms the exact target; it does not ask to start a run.
+    assert payload["flow_state"]["current_phase"] in {"stage2_handoff", "host_run_start"}
 
     service_asset_id = next(asset["asset_id"] for asset in payload["ingestion"]["assets"] if asset["asset_type"] == "service")
     assert service_asset_id in payload["confirmed_seed_asset_ids"]
@@ -1059,10 +1058,8 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp
 
     direct_flow = client.get("/engagements/eng-intake-ip/flow-state")
     assert direct_flow.status_code == 200
-    assert direct_flow.json()["current_phase"] == "host_pentest_running"
-    # The direct target has already crossed the handoff boundary and is
-    # running, so there is no second handoff waiting to be accepted.
-    assert direct_flow.json()["ready_for_handoff"] is False
+    assert direct_flow.json()["current_phase"] in {"stage2_handoff", "host_run_start"}
+    assert direct_flow.json()["ready_for_handoff"] is True
     assert not any("Web surface assessment" in blocker for blocker in direct_flow.json()["blockers"])
     assert direct_handoff.status_code == 200
     assert direct_handoff.json()["handoffs"][0]["target"]["ip"] == "10.10.10.5"
@@ -1092,19 +1089,11 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp
     assert event_types[-1] == "handoffs.previewed"
 
 
-def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_mission(
+def test_control_plane_api_confirmed_direct_host_product_flow_starts_runtime_v3(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app_module = importlib.import_module("netsec_control_plane.app")
-
-    def recorded_background_graph_failure(*_args: object, **_kwargs: object) -> object:
-        raise RuntimeError("recorded background graph failure")
-
-    monkeypatch.setattr(app_module, "run_engagement_agent_graph", recorded_background_graph_failure)
     client = TestClient(
         create_app(
-            host_run_executor=FakeHostRunExecutor(),
             model_config_store=_isolated_model_store(tmp_path),
             settings=ServerSettings(
                 langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'direct-host-product.sqlite3'}",
@@ -1125,13 +1114,15 @@ def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_m
 
     assert committed.status_code == 200
     payload = committed.json()
-    # The graph is queued asynchronously; the control-plane wiring below is
-    # produced synchronously by the commit itself and must hold regardless of
-    # the background graph outcome.
+    # Runtime V3 starts in the background; the durable link between the UI task
+    # and its run is created synchronously by the commit.
     assert payload["graph_execution"] is None
     assert payload["graph_start_error"] == ""
-    assert payload["graph_started"] is False
-    assert "direct_host_entry" in payload["graph_start_skipped_reason"]
+    assert payload["graph_started"] is True
+    assert payload["runtime_v3_started"] is True
+    assert payload["runtime_v3_run_id"].startswith("v3-")
+    assert payload["runtime_v3_task_id"]
+    assert payload["graph_start_skipped_reason"] == "runtime_v3_default"
     events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
     assert not any(event["event_type"] == "agent_runtime.worker_pool_configured" for event in events)
     assert not any(event["event_type"] == "agent_framework.graph_start_queued" for event in events)
@@ -1147,31 +1138,26 @@ def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_m
     assert next(asset for asset in assets if asset["asset_id"] == selected_asset_ids[0])["asset_type"] == "service"
 
     host_runs = client.get(f"/engagements/{engagement_id}/host-runs").json()["host_runs"]
-    assert len(host_runs) == 1
-    missions = client.get(f"/engagements/{engagement_id}/missions").json()["missions"]
-    host_missions = [mission for mission in missions if mission["mission_type"] == "host_pentest"]
-    assert len(host_missions) == 1
-    conversations = [
-        item
-        for item in client.get("/agent-conversations").json()["conversations"]
-        if item["engagement_id"] == engagement_id and item["mission_type"] == "host_pentest"
-    ]
-    assert len(conversations) == 1
-    action_requests = client.get(
-        f"/conversations/{conversations[0]['conversation_id']}/action-requests"
-    ).json()["action_requests"]
-    assert [item["gate_type"] for item in action_requests] == ["host_runtime_start"]
+    assert host_runs == []
     event_types = [
         event["event_type"]
         for event in client.get(f"/engagements/{engagement_id}/events").json()["events"]
     ]
-    assert "host_runs.prepared" in event_types
+    assert "host_runs.prepared" not in event_types
     assert "web_surface.assessed" not in event_types
     runtime = client.get(f"/engagements/{engagement_id}/agent-runtime?lightweight=true").json()
+    v3_task = next(
+        task for task in runtime["tasks"] if task["task_id"] == payload["runtime_v3_task_id"]
+    )
+    assert v3_task["metadata"]["runtime_v3_run_id"] == payload["runtime_v3_run_id"]
+    assert v3_task["metadata"]["execution_owner"] == "runtime_v3"
     assert not any(
-        task["worker_kind"] == "web_surface" and task["status"] != "cancelled"
+        task.get("lease") is not None and task["lease"].get("status") == "active"
         for task in runtime["tasks"]
     )
+    projected = client.get(f"/runtime-v3/runs/{payload['runtime_v3_run_id']}")
+    assert projected.status_code == 200
+    assert projected.json()["summary"]["task_type"] == "host"
 
 
 def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(

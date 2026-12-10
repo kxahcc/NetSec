@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge-service"
 if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
@@ -42,6 +43,11 @@ class ServerSettings(BaseModel):
     admin_password_env: str = "NETSEC_ADMIN_PASSWORD"
     database_url: str | None = None
     langgraph_checkpoint_uri: str | None = None
+    # Temporary migration lever for replaying the historical V2 engine. Product
+    # defaults must remain false; tests opt in explicitly through their harness.
+    allow_legacy_execution: bool = Field(
+        default_factory=lambda: os.environ.get("NETSEC_ALLOW_LEGACY_EXECUTION") == "1"
+    )
     runtime_config_path: str = "configs/runtime.defaults.yaml"
     tools_path: str = "configs/tool-registry.yaml"
     model_defaults: ModelProviderDefaults = Field(default_factory=ModelProviderDefaults)
@@ -57,7 +63,13 @@ class ServerSettings(BaseModel):
     knowledge_maintenance_interval_seconds: float = Field(default=60.0, ge=5.0, le=3600.0)
     knowledge_inbox_path: str = "knowledge/inbox"
     knowledge_inbox_manifest_path: str = "runtime/state/knowledge-inbox-manifest.json"
-    agent_worker_mode: Literal["embedded", "external", "disabled"] = "embedded"
+    agent_worker_mode: Literal["embedded", "external", "disabled"] = Field(
+        default_factory=lambda: (
+            "embedded"
+            if os.environ.get("NETSEC_ALLOW_LEGACY_EXECUTION") == "1"
+            else "disabled"
+        )
+    )
     agent_worker_execution_mode: Literal["execution", "projection"] = "execution"
     agent_worker_poll_interval_seconds: float = Field(default=3.0, ge=1.0, le=60.0)
     agent_worker_max_tasks_per_engagement: int = Field(default=4, ge=1, le=64)
@@ -108,6 +120,15 @@ class ServerSettings(BaseModel):
     runtime_v3_database_path: str = "runtime/state/netsec-runtime-v3.sqlite3"
     runtime_v3_artifact_directory: str = "artifacts/runtime-v3"
     runtime_v3_workspace_directory: str = "runtime/runtime-v3-workspaces"
+
+    @model_validator(mode="after")
+    def validate_legacy_worker_mode(self) -> ServerSettings:
+        if self.agent_worker_mode != "disabled" and not self.allow_legacy_execution:
+            raise ValueError(
+                "agent_worker_mode requires allow_legacy_execution=True; "
+                "Runtime V3 does not use the legacy worker"
+            )
+        return self
 
 
 def resolve_project_path(path_value: str) -> str:

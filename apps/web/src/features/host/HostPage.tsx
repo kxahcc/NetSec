@@ -4,6 +4,7 @@ import { Alert, Button, Space, Tag } from "antd";
 import { ObligationBoard } from "../../components/obligation-board";
 import { HostRunEvidencePanel } from "../../components/host-run-evidence";
 import { HostRunRecoveryPanel } from "../../components/host-run-recovery";
+import { RuntimeV3RunPanel } from "../../components/runtime-v3-run-panel";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Panel } from "../../components/ui";
@@ -32,6 +33,7 @@ export function HostPage({
   onSelectMission,
   onSelectEngagement,
   engagementId,
+  runtimeV3RunId,
   coverageGaps,
   domainLedger,
   coverageDebt,
@@ -55,6 +57,7 @@ export function HostPage({
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
   onSelectEngagement: (engagementId: string) => void;
   engagementId: string;
+  runtimeV3RunId?: string;
   coverageGaps: Record<string, unknown>;
   domainLedger?: {
     surface_fact_count?: number;
@@ -158,6 +161,10 @@ export function HostPage({
           the pre-rework presentation because their readings are unchanged and that
           standard (progressive disclosure, ids behind tooltips, sentences for empty
           states) is the one this page has to meet. */}
+      {runtimeV3RunId ? (
+        <RuntimeV3RunPanel runId={runtimeV3RunId} />
+      ) : (
+        <>
       <ObligationBoard
         engagementId={engagementId}
         missionId={selectedMissionId}
@@ -234,6 +241,8 @@ export function HostPage({
       </Panel>
       <HostRunEvidencePanel {...hostEvidenceProps} />
       <HostRunRecoveryPanel {...runRecoveryProps} />
+        </>
+      )}
     </>
   );
 }

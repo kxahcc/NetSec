@@ -23,7 +23,7 @@ from uuid import uuid4
 from types import SimpleNamespace
 from functools import partial
 
-from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -19842,6 +19842,17 @@ def create_app(
 
     app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
+
+    def _require_legacy_execution() -> None:
+        if not active_settings.allow_legacy_execution:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "V2 execution is frozen in product mode; start new work through "
+                    "POST /runtime-v3/runs"
+                ),
+            )
+
     @app.post("/action-requests/{action_request_id}:decide")
     def decide_action_request(
         action_request_id: str,
@@ -19851,6 +19862,7 @@ def create_app(
 
     @app.post("/engagements/{engagement_id}/host-runs:prepare", response_model=HostRunPrepareResponse)
     def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
+        _require_legacy_execution()
         built = _build_stage2_handoffs(runtime.active_store, engagement_id, request, model_config_store=runtime.active_model_config_store)
         engagement = runtime.active_store.get_engagement(engagement_id)
         scope_risk_mode = getattr(engagement.scope_snapshot, "risk_mode", None)
@@ -20290,6 +20302,7 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimeSchedulerTickRequest,
     ) -> AgentRuntimeSchedulerTickResponse:
+        _require_legacy_execution()
         runtime.active_store.get_engagement(engagement_id)
         tick_id = f"runtime_tick_{uuid4().hex}"
         materialized_task_ids: list[str] = []
@@ -20495,6 +20508,7 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimeDispatchRequest,
     ) -> AgentRuntimeDispatchResponse:
+        _require_legacy_execution()
         runtime.active_store.get_engagement(engagement_id)
         dispatch_id = f"runtime_dispatch_{uuid4().hex}"
         worker_kinds, filtered_worker_kinds = _runtime_dispatch_worker_kinds(request.worker_kinds)
@@ -20724,6 +20738,7 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimeDispatchLoopRequest,
     ) -> AgentRuntimeDispatchLoopResponse:
+        _require_legacy_execution()
         runtime.active_store.get_engagement(engagement_id)
         loop_id = f"runtime_dispatch_loop_{uuid4().hex}"
         dispatches: list[AgentRuntimeDispatchResponse] = []
@@ -20811,6 +20826,9 @@ def create_app(
         engagement_id: str,
         request: AgentRuntimeTaskCreateRequest,
     ) -> AgentRuntimeMutationResponse:
+        execution_owner = str(request.metadata.get("execution_owner") or "agent_worker")
+        if execution_owner != "runtime_v3":
+            _require_legacy_execution()
         engagement = runtime.active_store.get_engagement(engagement_id)
         if engagement_cancelled(runtime.active_store.list_events(engagement_id)):
             raise ContractViolation(
@@ -22417,6 +22435,7 @@ def create_app(
         active_settings=active_settings,
         active_store=active_store,
         model_routing_enabled=bool(getattr(getattr(getattr(runtime, "active_app_config", None), "run", None), "model_routing", False)),
+        legacy_execution_enabled=active_settings.allow_legacy_execution,
     )
 
     runtime_v3_run_manager = register_runtime_v3_routes(
@@ -22924,7 +22943,6 @@ def create_app(
         materialize_engagement_agent_runtime_plan=materialize_engagement_agent_runtime_plan,
         model_stream_lock=model_stream_lock,
         model_stream_store=model_stream_store,
-        prepare_host_runs=prepare_host_runs,
         start_runtime_v3_run=_start_runtime_v3_run,
     )
     # Registered last on purpose: the console's own entry paths (`/host`, `/reports`, …)

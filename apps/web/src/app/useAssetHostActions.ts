@@ -2,23 +2,20 @@ import type { Dispatch, SetStateAction } from "react";
 
 import { api } from "../api";
 import { csv, summarizeHandoffPackage } from "../app-support";
-import type { WorkspaceId } from "../product/workspaces";
 import type {
   ActionRequest,
   ActionRequestDecision,
   ActionRequestDecisionResponse,
-  ActionRequestProposalResponse,
   HandoffPreviewResponse,
   HostRunCancelResponse,
   HostRunRecoveryResponse,
   HostRunRecord,
   HostTargetLoopStateResponse,
   WebSurfaceProbeResponse,
+  Asset,
 } from "../types";
 
 type Localized = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
-type WorkspaceSetter = (workspace: WorkspaceId) => void;
-
 type AssetForm = {
   assetType: string;
   value: string;
@@ -47,6 +44,9 @@ type ProbeForm = {
 export function useAssetHostActions({
   L,
   currentEngagementId,
+  selectedMissionId,
+  selectedConversationId,
+  assets,
   selectedAssetIds,
   selectedSkillRefs,
   selectedHostRunId,
@@ -58,17 +58,20 @@ export function useAssetHostActions({
   setLastWebProbe,
   setHandoffPreview,
   setSelectedHostRunId,
+  setSelectedRuntimeTaskId,
   setHostRuns,
   setHostRunRecovery,
   setHostTargetLoopState,
   setRecoveryNotice,
-  setActiveWorkspace,
   refreshEngagement,
   afterMutation,
   notifySuccess,
 }: {
   L: Localized;
   currentEngagementId: string;
+  selectedMissionId: string;
+  selectedConversationId: string;
+  assets: Asset[];
   selectedAssetIds: string[];
   selectedSkillRefs: string[];
   selectedHostRunId: string;
@@ -85,11 +88,11 @@ export function useAssetHostActions({
   setLastWebProbe: Dispatch<SetStateAction<WebSurfaceProbeResponse | null>>;
   setHandoffPreview: Dispatch<SetStateAction<string>>;
   setSelectedHostRunId: Dispatch<SetStateAction<string>>;
+  setSelectedRuntimeTaskId: Dispatch<SetStateAction<string>>;
   setHostRuns: Dispatch<SetStateAction<HostRunRecord[]>>;
   setHostRunRecovery: Dispatch<SetStateAction<HostRunRecoveryResponse | null>>;
   setHostTargetLoopState: Dispatch<SetStateAction<HostTargetLoopStateResponse | null>>;
   setRecoveryNotice: Dispatch<SetStateAction<string>>;
-  setActiveWorkspace: WorkspaceSetter;
   refreshEngagement: (engagementId?: string, options?: { silent?: boolean }) => Promise<void>;
   afterMutation: (message: string) => Promise<void>;
   notifySuccess: (message: string) => void;
@@ -274,37 +277,47 @@ export function useAssetHostActions({
 
   async function prepareHostRuns(assetIds: string[] = selectedAssetIds, findingIds: string[] = []) {
     if (!currentEngagementId || !assetIds.length) throw new Error("Select handoff-ready assets first.");
-    const actionRequest = pendingActionRequest("target_selection");
-    if (actionRequest) {
-      setHandoffPreview(L("generated.openedTheExistingHostTargetReviewCardApprovalWillCreateIsolatedHost"));
-      setActiveWorkspace("cockpit");
-      await afterMutation(L("generated.useTheCockpitHumanReviewPanelToConfirmHostTargets"));
-      return;
-    }
-    const proposal = (await api.proposeActionRequest(currentEngagementId, {
-      gate_type: "target_selection",
-      asset_ids: assetIds,
+    const selected = assets.filter((asset) => assetIds.includes(asset.asset_id));
+    const targets = selected.map((asset) => asset.value).filter(Boolean);
+    if (!targets.length) throw new Error("The selected assets have no concrete target values.");
+    const primaryTarget = (
+      selected.find((asset) => asset.asset_type === "service")
+      || selected.find((asset) => asset.asset_type === "ip")
+      || selected[0]
+    ).value;
+    const objective = findingIds.length
+      ? `Perform an authorized Host security assessment for the selected findings: ${findingIds.join(", ")}.`
+      : "Perform an authorized Host security assessment for the selected authorized targets.";
+    const launched = (await api.startRuntimeV3Run({
+      engagement_id: currentEngagementId,
+      objective,
+      target: primaryTarget,
+      task_type: "host",
+      scope_targets: Array.from(new Set(targets)),
+      metadata: { finding_ids: findingIds, selected_asset_ids: assetIds },
+    })) as { run_id: string };
+    const linked = (await api.createAgentRuntimeTask(currentEngagementId, {
+      agent_role: "supervisor",
+      status: "running",
+      mission_id: selectedMissionId,
+      conversation_id: selectedConversationId,
+      title: "Runtime V3 Host assessment",
+      objective,
+      phase: "runtime_v3",
+      worker_kind: "supervisor",
+      priority: 100,
       actor_id: "operator",
-      reason: findingIds.length
-        ? `Operator requested focused deep test for findings: ${findingIds.join(", ")}.`
-        : "Operator requested Host handoff from Web UI.",
-      skill_refs: selectedSkillRefs,
-      prepare_host_runs: true,
-      finding_ids: findingIds,
-      max_steps: null,
-    })) as ActionRequestProposalResponse;
-    setHandoffPreview(
-      proposal.existing
-        ? L("generated.openedTheExistingHostTargetReviewCardApprovalWillCreateIsolatedHost")
-        : L("generated.createdAHostTargetReviewCardApprovalWillCreateIsolatedHostMissions"),
-    );
-    setActiveWorkspace("cockpit");
-    await afterMutation(
-      proposal.existing
-        ? L("generated.useTheCockpitHumanReviewPanelToConfirmHostTargets")
-        : L("generated.createdHostTargetReviewApproveOrRejectItInTheCockpitHuman"),
-    );
-    return;
+      metadata: {
+        execution_owner: "runtime_v3",
+        runtime_v3_run_id: launched.run_id,
+        runtime_v3_status: "running",
+        selected_asset_ids: assetIds,
+      },
+    })) as { task: { task_id: string } };
+    setSelectedRuntimeTaskId(linked.task.task_id);
+    setHandoffPreview(L("generated.hostRunsPrepared"));
+    await afterMutation(L("generated.hostRunsPrepared"));
+    notifySuccess(L("generated.hostRunsPrepared"));
   }
 
   async function cancelHostRun(runId: string, terminateProcess = true) {

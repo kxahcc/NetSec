@@ -1,5 +1,6 @@
 import type { AppWorkspaceRouteElements } from "./routes";
 import { api } from "../api";
+import { runtimeV3RunIdForTask } from "../components/runtime-v3-run-panel";
 import type { WorkspaceId } from "../product/workspaces";
 import type { Locale } from "../i18n";
 import { conversationRecordProductTitle } from "../product/mission-presentation";
@@ -619,6 +620,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenReports={() => openWorkspace("reports")}
         selectedMissionId={hostScopeMissionId}
         engagementId={ctx.currentEngagementId}
+        runtimeV3RunId={runtimeV3RunIdForTask(ctx.selectedRuntimeTask)}
         onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
         onSelectEngagement={ctx.selectEngagementInPlace}
         onRefresh={() =>

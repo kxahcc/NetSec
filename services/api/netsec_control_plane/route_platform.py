@@ -67,7 +67,6 @@ from .app_helpers import (
 from .app_models import (
     AssetIngestionResponse,
     EngagementResponse,
-    HandoffPreviewRequest,
     OperatorIntakeCommitResponse,
 )
 
@@ -124,7 +123,6 @@ def register_platform_routes(
     materialize_engagement_agent_runtime_plan: Any,
     model_stream_lock: Any,
     model_stream_store: Any,
-    prepare_host_runs: Any,
     start_runtime_v3_run: Any,
 ) -> None:
     @app.post("/interactions:start", response_model=InteractionStartResponse)
@@ -469,26 +467,28 @@ def register_platform_routes(
                     actor_id=request.actor_id,
                     reason=f"operator confirmed direct Host targets in intake plan {plan.plan_id}",
                 )
-                prepare_host_runs(
-                    record.engagement_id,
-                    HandoffPreviewRequest(
-                        asset_ids=direct_target_asset_ids,
-                        actor_id=request.actor_id,
-                        reason=f"operator confirmed direct Host Mission from intake plan {plan.plan_id}",
-                        risk_mode=record.scope_snapshot.risk_mode,
-                    ),
-                )
         graph_execution: EngagementAgentGraphRunResponse | None = None
         agent_worker: dict[str, Any] | None = None
         graph_start_error = ""
         runtime_v3_run_id = ""
         runtime_v3_task_id = ""
-        if request.run_initial_discovery and not direct_target_asset_ids:
+        if request.run_initial_discovery:
             scope_targets = tuple(
                 dict.fromkeys(target.value for target in plan.targets if target.value)
             )
-            primary_target = scope_targets[0] if scope_targets else ""
-            task_type = "web"
+            primary_target = next(
+                (
+                    target.value
+                    for target in plan.targets
+                    if target.target_type == "service" and target.value
+                ),
+                scope_targets[0] if scope_targets else "",
+            )
+            task_type = (
+                "host"
+                if direct_target_asset_ids or plan.start_phase == "host_pentest_direct_review"
+                else "web"
+            )
             existing_task_id = (
                 runtime_plan.created_task_ids[0]
                 if len(runtime_plan.created_task_ids) == 1
@@ -558,11 +558,6 @@ def register_platform_routes(
             graph_start_skipped_reason=(
                 graph_start_error
                 if graph_start_error
-                else (
-                    "direct_host_entry: the Host Mission path is still the explicit V2 "
-                    "migration blocker"
-                )
-                if direct_target_asset_ids
                 else "runtime_v3_default"
                 if request.run_initial_discovery
                 else (

@@ -23,6 +23,17 @@ def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
         assert forbidden not in panel.casefold()
 
 
+def test_host_workspace_starts_and_renders_runtime_v3_without_legacy_debt_ui() -> None:
+    host_page = (WEB / "features" / "host" / "HostPage.tsx").read_text(encoding="utf-8")
+    host_actions = (WEB / "app" / "useAssetHostActions.ts").read_text(encoding="utf-8")
+
+    assert "RuntimeV3RunPanel" in host_page
+    assert "runtimeV3RunId" in host_page
+    assert "startRuntimeV3Run" in host_actions
+    assert "prepare_host_runs" not in host_actions
+    assert "runtime_v3_run_id" in host_actions
+
+
 def test_compatibility_facade_is_v3_projected_and_immutable() -> None:
     route = (
         ROOT / "services" / "api" / "netsec_control_plane" / "route_runtime_v3.py"

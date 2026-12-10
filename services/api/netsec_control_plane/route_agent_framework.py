@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 
-from fastapi import Query
+from fastapi import HTTPException, Query
 from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
@@ -40,6 +40,7 @@ def register_agent_framework_routes(
     active_settings: Any,
     active_store: Any,
     model_routing_enabled: bool = False,
+    legacy_execution_enabled: bool = False,
 ) -> None:
     framework_state_cache: dict[str, tuple[str, EngagementAgentFrameworkStateResponse]] = {}
     framework_state_cache_lock = threading.Lock()
@@ -125,4 +126,12 @@ def register_agent_framework_routes(
         engagement_id: str,
         request: EngagementAgentGraphRunRequest,
     ) -> EngagementAgentGraphRunResponse:
+        if not legacy_execution_enabled:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "V2 graph execution is frozen; start new work through "
+                    "POST /runtime-v3/runs"
+                ),
+            )
         return _execute_engagement_agent_graph(engagement_id, request)
