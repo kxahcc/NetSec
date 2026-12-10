@@ -267,7 +267,7 @@
       "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
       "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
       "blocking": true,
-      "notes": "Mutating/high-risk actions bind approval to action hash/target/risk and never run before approval."
+      "notes": "Approval request/decision events are durable and rehydrate the gate after resume."
     },
     {
       "requirement_id": "V3-P2-ARTIFACT-EVIDENCE",
@@ -278,7 +278,7 @@
       "tests": ["tests/unit/test_runtime_v3_artifact_store.py", "tests/unit/test_runtime_v3_tool_runtime.py"],
       "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
       "blocking": true,
-      "notes": "Content-addressed artifacts, truncation metadata and automatic target-bound evidence pass."
+      "notes": "Artifacts are fsynced, atomically published and hash/size-read back before evidence binding."
     },
     {
       "requirement_id": "V3-P2-PROVIDERS",
@@ -344,7 +344,7 @@
       "tests": ["tests/unit/test_runtime_v3_capability_packs.py"],
       "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
       "blocking": true,
-      "notes": "capability.search activates a pack and the kernel refreshes active capabilities next step."
+      "notes": "capability.search activates packs and durable catalog observations restore active packs on resume."
     },
     {
       "requirement_id": "V3-P3-WEB-API",
@@ -355,7 +355,7 @@
       "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
       "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
       "blocking": true,
-      "notes": "Web and API toy requests pass through the same kernel and ToolRuntime."
+      "notes": "Web/API and browser capabilities have capability-specific handlers and pass toy requests."
     },
     {
       "requirement_id": "V3-P3-EXEC-WHITEBOX",
@@ -366,7 +366,7 @@
       "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
       "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
       "blocking": true,
-      "notes": "Generic process and workspace source-read capabilities are declared by pack metadata."
+      "notes": "Exec routes to the process handler and whitebox routes to workspace file read."
     },
     {
       "requirement_id": "V3-P3-CRYPTO-BINARY-FORENSICS",
@@ -421,7 +421,7 @@
       "tests": ["tests/unit/test_runtime_v3_evidence_ledger.py"],
       "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
       "blocking": true,
-      "notes": "Target-bound and artifact-only observations normalize into evidence records."
+      "notes": "Evidence normalizes from observations and is rebuilt from RunEvents after restart."
     },
     {
       "requirement_id": "V3-P4-SEMANTIC-CLAIM-JUDGE",
@@ -432,7 +432,7 @@
       "tests": ["tests/unit/test_runtime_v3_judge_integration.py", "tests/unit/test_runtime_v3_evidence_ledger.py"],
       "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
       "blocking": true,
-      "notes": "Natural observation claims and evidence refs flow through JudgePort with audited identity."
+      "notes": "Claims and Judge decisions are event-sourced and restored without model-owned IDs."
     },
     {
       "requirement_id": "V3-P4-FINDING-IDENTITY",
@@ -443,7 +443,7 @@
       "tests": ["tests/unit/test_runtime_v3_evidence_ledger.py"],
       "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
       "blocking": true,
-      "notes": "Platform-generated canonical identity merges aliases while retaining every accepted verdict."
+      "notes": "Canonical findings, aliases and every accepted verdict survive display dedup and resume."
     },
     {
       "requirement_id": "V3-P4-REPORT-PROVENANCE",
@@ -454,7 +454,7 @@
       "tests": ["tests/unit/test_runtime_v3_judge_integration.py", "tests/unit/test_runtime_v3_evidence_ledger.py"],
       "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
       "blocking": true,
-      "notes": "Deterministic report includes canonical findings/evidence and full provenance IDs."
+      "notes": "Reports from a resumed Kernel retain canonical findings/evidence and full provenance."
     },
     {
       "requirement_id": "V3-P4-EVALUATOR-SEPARATION",

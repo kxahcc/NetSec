@@ -15,10 +15,12 @@ from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentSpec,
     MutationRecord,
     Observation,
+    RunEvent,
+    RunEventType,
     TaskSpec,
 )
 
-from .approvals import InMemoryApprovalGate
+from .approvals import ApprovalDecision, InMemoryApprovalGate
 from .artifacts import ArtifactStore
 from .capabilities import CapabilityRegistry
 from .scope import PolicyEngine
@@ -96,6 +98,7 @@ class ToolRuntime:
             capability.effect_class != EffectClass.READ_ONLY
             or capability.risk in {"high", "critical"}
         )
+        approval: ApprovalDecision | None = None
         if approval_required:
             approval = self.approvals.request(
                 action_hash=action_hash,
@@ -117,6 +120,9 @@ class ToolRuntime:
                     payload={
                         "approval_id": approval.approval_id,
                         "approval_status": approval.status,
+                        "approval_action_hash": action_hash,
+                        "approval_target": policy.normalized_target,
+                        "approval_risk": capability.risk,
                     },
                 )
         observation = self.registry.execute(
@@ -132,6 +138,18 @@ class ToolRuntime:
                 observation,
                 target=policy.normalized_target,
             )
+        if approval is not None:
+            payload = dict(observation.payload)
+            payload.update(
+                {
+                    "approval_id": approval.approval_id,
+                    "approval_status": approval.status,
+                    "approval_action_hash": action_hash,
+                    "approval_target": policy.normalized_target,
+                    "approval_risk": capability.risk,
+                }
+            )
+            observation = observation.model_copy(update={"payload": payload})
         if capability.effect_class != EffectClass.READ_ONLY:
             mutation_id = f"mutation-{action_hash[:24]}"
             payload = dict(observation.payload)
@@ -165,6 +183,25 @@ class ToolRuntime:
                 summary=observation.summary,
             )
         return observation
+
+    def decide_approval(self, approval_id: str, *, approved: bool) -> ApprovalDecision:
+        return self.approvals.decide(approval_id, approved=approved)
+
+    def restore_state(
+        self,
+        events: Sequence[RunEvent],
+        observations: Sequence[Observation],
+    ) -> None:
+        restore_capabilities = getattr(self.registry, "restore_from_observations", None)
+        if callable(restore_capabilities):
+            restore_capabilities(observations)
+        for event in events:
+            if event.event_type != RunEventType.APPROVAL_DECIDED:
+                continue
+            approval_id = str(event.payload.get("approval_id") or "")
+            decision = str(event.payload.get("decision") or "")
+            if approval_id and decision:
+                self.approvals.restore(approval_id, decision)
 
     def execute_batch(
         self,
@@ -366,3 +403,18 @@ class ToolRuntimeAdapter:
         task: TaskSpec,
     ) -> tuple[CapabilityDescriptor, ...]:
         return self.runtime.registry.capabilities_for_task(task)
+
+    def decide_approval(
+        self,
+        approval_id: str,
+        *,
+        approved: bool,
+    ) -> ApprovalDecision:
+        return self.runtime.decide_approval(approval_id, approved=approved)
+
+    def restore_state(
+        self,
+        events: Sequence[RunEvent],
+        observations: Sequence[Observation],
+    ) -> None:
+        self.runtime.restore_state(events, observations)

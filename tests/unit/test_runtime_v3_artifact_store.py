@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import os
 from pathlib import Path
 
 
@@ -38,3 +39,23 @@ def test_artifact_store_rejects_unsafe_reference(tmp_path: Path) -> None:
         assert "unsafe" in str(exc).casefold()
     else:
         raise AssertionError("unsafe artifact URI was accepted")
+
+
+def test_artifact_store_fsyncs_and_verifies_before_returning(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    calls: list[int] = []
+
+    def fsync(fd: int) -> None:
+        calls.append(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    artifact = ArtifactStore(tmp_path / "artifacts").write(
+        b"durable",
+        media_type="text/plain",
+        summary="durable artifact",
+    )
+
+    assert calls
+    assert artifact.sha256

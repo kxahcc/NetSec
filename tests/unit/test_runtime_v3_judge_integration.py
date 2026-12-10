@@ -200,3 +200,48 @@ def test_evaluator_rejection_stays_separate_from_judge_finding() -> None:
 
     assert result.status != RunStatus.SUCCEEDED
     assert ledger.findings()
+
+
+def test_resume_rebuilds_canonical_findings_from_run_events(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "resume.sqlite3")
+    first_ledger = EvidenceLedger()
+    first_kernel = AgentKernel(
+        model=QueueModel(
+            [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
+                AgentAction(
+                    kind=ActionKind.OBSERVATION,
+                    observation="The marker is exposed after restart.",
+                    evidence_refs=("evidence-1",),
+                ),
+                AgentAction(kind=ActionKind.ASK, question="Continue?"),
+            ]
+        ),
+        tools=EvidenceTools(),
+        capabilities=_capabilities(),
+        judge=ConstantJudge("accepted"),
+        evidence_ledger=first_ledger,
+        event_store=store,
+        max_steps=4,
+    )
+    paused = first_kernel.run(_task(), run_id="run-resume-finding")
+    assert paused.status == RunStatus.PAUSED
+    assert len(first_ledger.findings()) == 1
+
+    resumed_ledger = EvidenceLedger()
+    resumed_kernel = AgentKernel(
+        model=QueueModel([AgentAction(kind=ActionKind.FINISH, finish_reason="resume")]),
+        tools=EvidenceTools(),
+        capabilities=_capabilities(),
+        verifier=AcceptedVerifier(),
+        judge=ConstantJudge("accepted"),
+        evidence_ledger=resumed_ledger,
+        event_store=store,
+        max_steps=4,
+    )
+    result = resumed_kernel.run(_task(), run_id="run-resume-finding")
+    view = RuntimeV3ViewModelProjector().project("run-resume-finding", store)
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert len(resumed_ledger.findings()) == 1
+    assert "No accepted findings" not in view.report.markdown

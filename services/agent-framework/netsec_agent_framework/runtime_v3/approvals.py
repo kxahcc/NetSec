@@ -41,3 +41,9 @@ class InMemoryApprovalGate:
         with self._lock:
             self._decisions[approval_id] = status
         return ApprovalDecision(approval_id=approval_id, status=status)
+
+    def restore(self, approval_id: str, status: str) -> None:
+        if status not in {"approved", "rejected", "expired"}:
+            return
+        with self._lock:
+            self._decisions[approval_id] = status

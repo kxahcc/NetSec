@@ -18,6 +18,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityProviderKind,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
+    Observation,
     TaskSpec,
 )
 
@@ -87,3 +88,42 @@ def test_search_activates_a_pack_for_the_next_context() -> None:
     assert "fixture.read" in {
         item.capability_id for item in registry.capabilities_for_task(task)
     }
+
+
+def test_dynamic_pack_activation_is_restorable_from_observations() -> None:
+    definition = _pack_definition()
+    pack = CapabilityPack(
+        definition,
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: {
+                "kind": "fixture",
+                "status": "ok",
+                "summary": "fixture read",
+            }
+        },
+    )
+    first = CapabilityPackRegistry((pack,))
+    first.execute(
+        run_id="run-1",
+        step=0,
+        task=TaskSpec(task_id="task-1", objective="fixture", task_type="general"),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        capability_id="capability.search",
+        arguments={"query": "fixture read"},
+    )
+    resumed = CapabilityPackRegistry((pack,))
+
+    resumed.restore_from_observations(
+        (Observation(
+            observation_id="obs-search",
+            run_id="run-1",
+            step=0,
+            kind="capability_catalog",
+            payload={"activated_packs": ["fixture-pack"]},
+        ),)
+    )
+
+    assert resumed.active_pack_ids == ("fixture-pack",)

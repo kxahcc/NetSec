@@ -235,3 +235,71 @@ def test_host_ad_pack_queries_toy_directory(tmp_path: Path) -> None:
 
     assert result.status == RunStatus.SUCCEEDED
     assert registry.active_pack_ids == ("host-ad",)
+
+
+def test_exec_pack_routes_to_process_handler(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    task = TaskSpec(
+        task_id="task-exec",
+        objective="run process",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    observation = registry.execute(
+        run_id="run-exec",
+        step=0,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        capability_id="exec.process.run",
+        arguments={"argv": [sys.executable, "-c", "print('exec-ok')"]},
+    )
+
+    assert observation.status == "ok"
+    assert "exec-ok" in observation.payload["stdout"]
+
+
+def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    class Driver:
+        def execute(self, operation, arguments):
+            calls.append(operation)
+            return {
+                "status": "ok",
+                "summary": "browser inspected",
+                "target": arguments["url"],
+                "artifact_bytes": b"png",
+            }
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        browser_driver=Driver(),
+    )
+    task = TaskSpec(
+        task_id="task-browser",
+        objective="inspect page",
+        task_type="web",
+        capability_packs=("web-api",),
+    )
+    observation = registry.execute(
+        run_id="run-browser",
+        step=0,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        capability_id="web.browser.inspect",
+        arguments={"operation": "navigate", "url": "https://target.test"},
+    )
+
+    assert observation.status == "ok"
+    assert observation.summary == "browser inspected"
+    assert calls == ["navigate"]

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import RLock
 from typing import Any, Mapping, Sequence
 
@@ -21,6 +21,9 @@ from .capabilities import CapabilityHandler, CapabilityRegistry
 class CapabilityPack:
     definition: CapabilityPackDefinition
     handlers: Mapping[CapabilityProviderKind, CapabilityHandler]
+    capability_handlers: Mapping[
+        str, Mapping[CapabilityProviderKind, CapabilityHandler]
+    ] = field(default_factory=dict)
 
 
 class CapabilityPackRegistry(CapabilityRegistry):
@@ -56,7 +59,11 @@ class CapabilityPackRegistry(CapabilityRegistry):
         super().__init__(capabilities, self._core_handlers)
         for pack in packs:
             for capability in pack.definition.capabilities:
-                for provider, handler in pack.handlers.items():
+                handlers = {
+                    **pack.handlers,
+                    **pack.capability_handlers.get(capability.capability_id, {}),
+                }
+                for provider, handler in handlers.items():
                     self.register_handler(
                         capability.capability_id,
                         provider,
@@ -80,6 +87,16 @@ class CapabilityPackRegistry(CapabilityRegistry):
         with self._lock:
             self._active_pack_ids.add(pack_id)
         return pack
+
+    def restore_from_observations(self, observations: Sequence[Observation]) -> None:
+        with self._lock:
+            for observation in observations:
+                raw = observation.payload.get("activated_packs")
+                if not isinstance(raw, (list, tuple)):
+                    continue
+                for pack_id in raw:
+                    if str(pack_id) in self._packs:
+                        self._active_pack_ids.add(str(pack_id))
 
     def search(self, query: str, *, limit: int = 5) -> tuple[CapabilitySearchResult, ...]:
         terms = {

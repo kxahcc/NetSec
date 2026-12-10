@@ -10,6 +10,8 @@ from netsec_runtime_v3_contracts import (
     Finding,
     JudgeDecision,
     Observation,
+    RunEvent,
+    RunEventType,
     Verdict,
 )
 
@@ -80,6 +82,42 @@ class EvidenceLedger:
                 self._evidence[evidence_id] = record
                 records.append(record)
         return tuple(records)
+
+    def restore_from_events(self, events: tuple[RunEvent, ...]) -> None:
+        for event in events:
+            if event.event_type == RunEventType.OBSERVATION_RECORDED:
+                raw_observation = event.payload.get("observation")
+                if isinstance(raw_observation, dict):
+                    self.record_observation(
+                        Observation.model_validate(raw_observation)
+                    )
+            elif event.event_type == RunEventType.CLAIM_SUBMITTED:
+                raw_claim = event.payload.get("claim")
+                if isinstance(raw_claim, dict):
+                    claim = Claim.model_validate(raw_claim)
+                    with self._lock:
+                        self._claims[claim.claim_id] = claim
+                        for evidence_id in claim.evidence_refs:
+                            record = self._evidence.get(evidence_id)
+                            if record is None:
+                                continue
+                            self._evidence[evidence_id] = record.model_copy(
+                                update={
+                                    "claim_refs": tuple(
+                                        dict.fromkeys(
+                                            (*record.claim_refs, claim.claim_id)
+                                        )
+                                    )
+                                }
+                            )
+            elif event.event_type == RunEventType.VERDICT_RECORDED:
+                raw_claim = event.payload.get("claim")
+                raw_decision = event.payload.get("decision")
+                if isinstance(raw_claim, dict) and isinstance(raw_decision, dict):
+                    self.ingest_judge_decision(
+                        Claim.model_validate(raw_claim),
+                        JudgeDecision.model_validate(raw_decision),
+                    )
 
     def submit_claim(
         self,

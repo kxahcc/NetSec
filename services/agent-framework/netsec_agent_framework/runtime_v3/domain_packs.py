@@ -224,14 +224,6 @@ def build_domain_pack_registry(
         web_caps += (
             _descriptor("web.browser.inspect", ("web", "browser"), "Inspect a web page in a browser.", scope_type="network"),
         )
-    handlers = {
-        CapabilityProviderKind.PYTHON_RUNTIME: web_http,
-        CapabilityProviderKind.NATIVE_PROCESS: _process_handler,
-    }
-    file_handlers = {
-        CapabilityProviderKind.PYTHON_RUNTIME: _file_read_handler,
-        CapabilityProviderKind.NATIVE_PROCESS: _process_handler,
-    }
     packs = [
         CapabilityPack(
             CapabilityPackDefinition(
@@ -240,7 +232,24 @@ def build_domain_pack_registry(
                 description="Web and API request capability.",
                 capabilities=web_caps,
             ),
-            handlers,
+            {},
+            capability_handlers={
+                "web.http.request": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: web_http,
+                },
+                "api.http.request": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: web_http,
+                },
+                **(
+                    {
+                        "web.browser.inspect": {
+                            CapabilityProviderKind.PYTHON_RUNTIME: browser,
+                        }
+                    }
+                    if browser is not None
+                    else {}
+                ),
+            },
         ),
         CapabilityPack(
             CapabilityPackDefinition(
@@ -263,7 +272,16 @@ def build_domain_pack_registry(
                     ),
                 ),
             ),
-            file_handlers,
+            {},
+            capability_handlers={
+                "exec.process.run": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: _process_handler,
+                    CapabilityProviderKind.NATIVE_PROCESS: _process_handler,
+                },
+                "whitebox.file.read": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: _file_read_handler,
+                },
+            },
         ),
         CapabilityPack(
             CapabilityPackDefinition(
@@ -324,10 +342,17 @@ def build_domain_pack_registry(
                     ),
                 ),
             ),
-            {
-                CapabilityProviderKind.NATIVE_PROCESS: _process_handler,
+            {},
+            capability_handlers={
+                "host.process.run": {
+                    CapabilityProviderKind.NATIVE_PROCESS: _process_handler,
+                },
                 **(
-                    {CapabilityProviderKind.PYTHON_RUNTIME: directory}
+                    {
+                        "ad.directory.lookup": {
+                            CapabilityProviderKind.PYTHON_RUNTIME: directory,
+                        }
+                    }
                     if directory is not None
                     else {}
                 ),

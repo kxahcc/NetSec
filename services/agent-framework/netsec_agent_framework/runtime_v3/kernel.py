@@ -318,6 +318,31 @@ class AgentKernel:
                 for event in self.event_store.events(run_id)
                 if event.event_type == RunEventType.EVIDENCE_BOUND
             }
+            if (
+                stored_observation.kind == "approval"
+                and stored_observation.payload.get("approval_id")
+            ):
+                approval_id = str(stored_observation.payload["approval_id"])
+                self._append_event(
+                    run_id,
+                    RunEventType.APPROVAL_REQUESTED,
+                    {
+                        "approval_id": approval_id,
+                        "approval_status": stored_observation.payload.get(
+                            "approval_status", "pending"
+                        ),
+                        "action_sha256": stored_observation.payload.get(
+                            "approval_action_hash", ""
+                        ),
+                        "target": stored_observation.payload.get(
+                            "approval_target", stored_observation.target
+                        ),
+                        "risk": stored_observation.payload.get("approval_risk", ""),
+                        "summary": stored_observation.summary,
+                    },
+                    actor="platform",
+                    idempotency_key=f"approval-request:{approval_id}",
+                )
             for artifact in stored_observation.artifact_refs:
                 self._append_event(
                     run_id,
@@ -882,6 +907,30 @@ class AgentKernel:
             event_type=RunEventType.RUN_CANCELLED,
         )
 
+    def decide_approval(
+        self,
+        run_id: str,
+        approval_id: str,
+        *,
+        approved: bool,
+    ):  # noqa: ANN201
+        decide = getattr(self.tools, "decide_approval", None)
+        if not callable(decide):
+            raise RuntimeError("tool runtime does not support approvals")
+        decision = decide(approval_id, approved=approved)
+        self._append_event(
+            run_id,
+            RunEventType.APPROVAL_DECIDED,
+            {
+                "approval_id": approval_id,
+                "decision": decision.status,
+                "summary": f"operator {decision.status} approval",
+            },
+            actor="operator",
+            idempotency_key=f"approval-decision:{approval_id}",
+        )
+        return decision
+
     def run(self, task: TaskSpec, *, run_id: str) -> KernelResult:  # noqa: PLR0912
         capabilities = self._capabilities_for_task(task)
         self._tasks[run_id] = task
@@ -894,6 +943,8 @@ class AgentKernel:
             self.event_store.create_run(run_id, task)
             existing = self.event_store.events(run_id)
             self._steps_by_run[run_id] = self._restore_steps(existing)
+            if self.evidence_ledger is not None:
+                self.evidence_ledger.restore_from_events(existing)
             for event in existing:
                 if event.event_type == RunEventType.OBSERVATION_RECORDED:
                     raw = event.payload.get("observation")
@@ -933,6 +984,9 @@ class AgentKernel:
                         steps=tuple(self._steps_by_run.get(run_id, ())),
                     )
             checkpoint = self.event_store.load_checkpoint(run_id)
+            restore_tools = getattr(self.tools, "restore_state", None)
+            if callable(restore_tools):
+                restore_tools(existing, tuple(observations))
             if checkpoint:
                 available_observations = {
                     item.observation_id for item in observations

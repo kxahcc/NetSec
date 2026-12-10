@@ -23,6 +23,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_capabilities.py",
             "tests/unit/test_runtime_v3_capability_packs.py",
             "tests/unit/test_runtime_v3_artifact_store.py",
+            "tests/unit/test_runtime_v3_approval_lifecycle.py",
             "tests/unit/test_runtime_v3_context.py",
             "tests/unit/test_runtime_v3_domain_packs.py",
             "tests/unit/test_runtime_v3_contracts.py",
