@@ -297,6 +297,11 @@ class OpenAICompatibleModelCall:
             )
             if key in context_payload
         }
+        stable_context["guidance"] = context_payload.get("guidance", [])
+        workboard = context_payload.get("workboard")
+        cleanup_pending = []
+        if isinstance(workboard, dict):
+            cleanup_pending = list(workboard.get("cleanup_pending") or [])
         stable_payload = {
             "task": stable_context,
             "capabilities": capability_rows,
@@ -314,7 +319,13 @@ class OpenAICompatibleModelCall:
         user = json.dumps(
             {
                 "history": history_payload,
-                "current_state": context_payload,
+                "current_state": {
+                    "step": context_payload.get("step", 0),
+                    "latest_evaluator_feedback": context_payload.get(
+                        "latest_evaluator_feedback"
+                    ),
+                    "cleanup_pending": cleanup_pending,
+                },
             },
             ensure_ascii=False,
             sort_keys=False,
