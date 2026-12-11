@@ -540,3 +540,45 @@ def test_summary_aggregates_all_model_usage_and_runtime_quality_metrics(
     assert summary.estimated_cost_usd == 0.0025
     assert summary.contract_failure_count == 1
     assert summary.duplicate_action_count == 1
+
+
+def test_summary_counts_outcome_verifier_usage(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "run-verifier-usage",
+        TaskSpec(
+            task_id="task-verifier-usage",
+            objective="Measure outcome verifier calls.",
+        ),
+    )
+    store.append_event(
+        "run-verifier-usage",
+        RunEventType.RUN_FINISHED,
+        {
+            "status": "failed",
+            "reason": "provider_failed",
+            "verifier_usage": {
+                "provider": "judge-provider",
+                "model": "objective-verifier",
+                "prompt_tokens": 100,
+                "cached_prompt_tokens": 80,
+                "uncached_prompt_tokens": 20,
+                "completion_tokens": 5,
+                "estimated_cost_usd": 0.001,
+            },
+        },
+        idempotency_key="run-finished",
+    )
+
+    summary = RuntimeV3ViewModelProjector().project(
+        "run-verifier-usage", store
+    ).summary
+
+    assert summary.model_calls == 1
+    assert summary.prompt_tokens == 100
+    assert summary.cached_prompt_tokens == 80
+    assert summary.completion_tokens == 5
+    assert summary.cache_hit_rate == 0.8
+    assert summary.estimated_cost_usd == 0.001
+    assert summary.provider_identity == "judge-provider"
+    assert summary.model_identity == "objective-verifier"

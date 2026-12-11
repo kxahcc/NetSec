@@ -111,6 +111,26 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
 from netsec_agent_framework.runtime_v3.approvals import (  # noqa: E402
     InMemoryApprovalGate,
 )
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    CapabilityRegistry,
+    EvidenceLedger,
+)
+from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
+    ModelBackedOutcomeVerifier,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
+    AgentAction,
+    CapabilityDescriptor,
+    CapabilityProviderKind,
+    EffectClass,
+    EvidenceRef,
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
+    JudgeDecision,
+    Observation,
+    TaskSpec,
+)
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolGatewayResult,
     durable_mutation_signal,
@@ -3418,6 +3438,137 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r204_approval_expiry_is_immutable_and_fail_closed",
             r204_approval_expiry_is_immutable_and_fail_closed,
+        )
+    )
+
+    def r205_judge_acceptance_does_not_implicitly_complete_the_objective() -> None:
+        ledger = EvidenceLedger()
+        evidence = EvidenceRef(
+            evidence_id="evidence-r205",
+            observation_id="obs-r205",
+            target="https://target.test",
+            kind="http_response",
+            summary="a response header was observed",
+        )
+        ledger.record_observation(
+            Observation(
+                observation_id="obs-r205",
+                run_id="run-r205",
+                step=0,
+                kind="http_response",
+                target="https://target.test",
+                evidence_refs=(evidence,),
+            )
+        )
+        claim = ledger.submit_claim(
+            run_id="run-r205",
+            step=1,
+            summary="The response contains a header.",
+            evidence_refs=(evidence.evidence_id,),
+        )
+        ledger.ingest_judge_decision(
+            claim,
+            JudgeDecision(
+                status="accepted",
+                evidence_refs=(evidence.evidence_id,),
+                judge_id="judge-r205",
+            ),
+        )
+
+        class RejectingObjectiveProvider:
+            def chat(self, messages, **kwargs):
+                del messages, kwargs
+
+                class Result:
+                    message = {
+                        "content": (
+                            '{"status":"rejected","reason":"a response header does '
+                            'not prove command execution"}'
+                        )
+                    }
+
+                return Result()
+
+        verification = ModelBackedOutcomeVerifier(
+            ledger,
+            RejectingObjectiveProvider(),
+            model_identity="objective-verifier-r205",
+        ).verify(
+            TaskSpec(
+                task_id="task-r205",
+                objective="Prove command execution on the target.",
+            ),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="header observed"),
+            (),
+        )
+        assert verification.status == "rejected"
+
+    scenarios.append(
+        _scenario(
+            "r205_judge_acceptance_does_not_implicitly_complete_the_objective",
+            r205_judge_acceptance_does_not_implicitly_complete_the_objective,
+        )
+    )
+
+    def r205_read_only_capability_falls_back_after_provider_timeout() -> None:
+        capability = CapabilityDescriptor(
+            capability_id="web.http",
+            domains=("web",),
+            description="Issue a read-only HTTP request.",
+            input_schema={"url": {"type": "string"}},
+            provider_chain=(
+                CapabilityProviderKind.NATIVE_PROCESS,
+                CapabilityProviderKind.PYTHON_RUNTIME,
+            ),
+            effect_class=EffectClass.READ_ONLY,
+        )
+
+        def native(arguments, task, provider):
+            del arguments, task, provider
+            raise TimeoutError("native provider timed out")
+
+        def python(arguments, task, provider):
+            del task
+            return {
+                "kind": "http_response",
+                "status": "ok",
+                "summary": f"{provider.value}:{arguments['url']}",
+            }
+
+        registry = CapabilityRegistry(
+            (capability,),
+            {
+                CapabilityProviderKind.NATIVE_PROCESS: native,
+                CapabilityProviderKind.PYTHON_RUNTIME: python,
+            },
+        )
+        observation = registry.execute(
+            run_id="run-r205-capability",
+            step=0,
+            task=TaskSpec(
+                task_id="task-r205-capability",
+                objective="Read the target.",
+                task_type="web",
+                capability_packs=("web",),
+            ),
+            environment=ExecutionEnvironmentSpec(
+                environment_id="local-r205",
+                kind=ExecutionEnvironmentKind.LOCAL_VM,
+            ),
+            capability_id="web.http",
+            arguments={"url": "https://target.test"},
+        )
+        assert observation.status == "ok"
+        assert observation.payload["provider_attempts"][0]["status"] == "timeout"
+        assert (
+            observation.payload["provider_attempts"][1]["provider"]
+            == CapabilityProviderKind.PYTHON_RUNTIME.value
+        )
+
+    scenarios.append(
+        _scenario(
+            "r205_read_only_capability_falls_back_after_provider_timeout",
+            r205_read_only_capability_falls_back_after_provider_timeout,
         )
     )
 

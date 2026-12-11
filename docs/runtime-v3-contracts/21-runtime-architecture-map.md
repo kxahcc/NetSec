@@ -38,7 +38,10 @@ terminal state or mutate event payloads directly.
 | `runtime_v3/context.py` | Stable prompt prefix and append-only model workboard | Durable truth or report authority |
 | `runtime_v3/viewmodel.py` | Read-only projection from one event-store snapshot | Writes or terminal inference from UI text |
 | `runtime_v3/reporting.py` | Report projection and provenance | Judge acceptance |
-| `services/api/.../runtime_v3_execution.py` | Product composition: providers, tools, manager, recovery | Kernel invariants or benchmark literals |
+| `services/api/.../runtime_v3_model_runtime.py` | Planner provider call, JSON protocol repair and usage metering | Objective acceptance or lifecycle |
+| `services/api/.../runtime_v3_verification.py` | Claim Judge and Outcome Verifier roles | Tool execution or terminal publication |
+| `services/api/.../runtime_v3_bundle.py` | Declarative bundle data, task pack mapping, MCP naming and adapter scope/contract validation | Active run lifecycle or model reasoning |
+| `services/api/.../runtime_v3_execution.py` | Product manager: provider/tool composition, lifecycle and recovery | Kernel invariants or benchmark literals |
 | `services/api/.../route_runtime_v3.py` | Auth, request/response transport, stable API shape | Lifecycle inference or direct state mutation |
 | `apps/web/.../runtime-v3-*` | Stable ViewModel display and operator controls | Internal debt/settlement/repair DSL |
 
@@ -50,6 +53,7 @@ platform    -> scope, approval, policy and terminal decision
 tool runtime-> observation, effect classification and cleanup facts
 evidence    -> immutable evidence identity
 judge       -> semantic verdict
+verifier    -> objective completion against OutcomeContract
 evaluator   -> external accepted/rejected/pending verdict
 report      -> projection bound to one terminal source snapshot
 viewmodel   -> read-only projection of the above
@@ -98,4 +102,13 @@ design contract
 Kernel/adapter tests cannot close a product blocker. Phase 8 blocking
 requirements must use `product` or `live` verification scope. A green test suite
 without this traceability is not release evidence.
+
+## Provider adaptation
+
+Capability provider chains are resolved against both the execution environment
+and the handlers that actually exist. An advertised provider without a handler
+is skipped. Read-only capabilities may fall back to the next provider after a
+timeout, transport failure or explicitly fallback-safe observation. Mutating
+capabilities never fall back after a possible effect; they return an explicit
+transport/effect error for readback and cleanup.
 

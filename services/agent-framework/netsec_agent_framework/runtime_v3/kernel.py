@@ -630,6 +630,12 @@ class AgentKernel:
                 "source_revision": close_snapshot.source_revision,
                 "source_sha256": close_snapshot.source_sha256,
                 "report_sha256": report.content_sha256,
+                "verifier_decision": dict(
+                    getattr(self.verifier, "last_decision", {}) or {}
+                ),
+                "verifier_usage": dict(
+                    getattr(self.verifier, "last_usage", {}) or {}
+                ),
                 "summary": f"run closed: {status.value}/{reason.value}",
             },
             actor="platform",
@@ -1685,7 +1691,15 @@ class AgentKernel:
                     source_capability="verifier",
                     trust_level="platform",
                     summary=terminal_decision.feedback,
-                    payload={"evidence_refs": list(verification.evidence_refs)},
+                    payload={
+                        "evidence_refs": list(verification.evidence_refs),
+                        "usage": dict(
+                            getattr(self.verifier, "last_usage", {}) or {}
+                        ),
+                        "verifier_decision": dict(
+                            getattr(self.verifier, "last_decision", {}) or {}
+                        ),
+                    },
                 )
                 observations.append(observation)
                 self._record_observation(

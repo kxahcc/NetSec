@@ -9,6 +9,7 @@ from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
     CapabilityProviderKind,
     CapabilityResolution,
+    EffectClass,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     Observation,
@@ -110,24 +111,40 @@ class CapabilityRegistry:
                 available=False,
                 unavailable_reason="capability is not registered",
             )
-        available = _advertised_providers(environment)
-        for provider in capability.provider_chain:
-            if provider.value in available:
-                return CapabilityResolution(
-                    capability_id=capability_id,
-                    environment_id=environment.environment_id,
-                    available=True,
-                    selected_provider=provider,
-                )
+        candidates = self._provider_candidates(capability, environment)
+        if candidates:
+            return CapabilityResolution(
+                capability_id=capability_id,
+                environment_id=environment.environment_id,
+                available=True,
+                selected_provider=candidates[0][0],
+            )
         return CapabilityResolution(
             capability_id=capability_id,
             environment_id=environment.environment_id,
             available=False,
             unavailable_reason=(
-                "no provider in chain is available: "
+                "no provider in chain has an available handler: "
                 + ",".join(item.value for item in capability.provider_chain)
             ),
         )
+
+    def _provider_candidates(
+        self,
+        capability: CapabilityDescriptor,
+        environment: ExecutionEnvironmentSpec,
+    ) -> tuple[tuple[CapabilityProviderKind, CapabilityHandler], ...]:
+        available = _advertised_providers(environment)
+        candidates: list[tuple[CapabilityProviderKind, CapabilityHandler]] = []
+        for provider in capability.provider_chain:
+            if provider.value not in available:
+                continue
+            handler = self._capability_handlers.get(
+                (capability.capability_id, provider)
+            ) or self._handlers.get(provider)
+            if handler is not None:
+                candidates.append((provider, handler))
+        return tuple(candidates)
 
     def execute(
         self,
@@ -149,27 +166,17 @@ class CapabilityRegistry:
                 ActionErrorCode.CAPABILITY_UNAVAILABLE,
                 "capability is not enabled for this task",
             )
-        resolution = self.resolve(capability_id, environment)
-        if not resolution.available or resolution.selected_provider is None:
-            return self._error_observation(
-                run_id,
-                step,
-                capability_id,
-                ActionErrorCode.CAPABILITY_UNAVAILABLE,
-                resolution.unavailable_reason,
-            )
-        handler = self._capability_handlers.get(
-            (capability_id, resolution.selected_provider)
-        ) or self._handlers.get(resolution.selected_provider)
-        if handler is None:
-            return self._error_observation(
-                run_id,
-                step,
-                capability_id,
-                ActionErrorCode.CAPABILITY_UNAVAILABLE,
-                f"provider handler is not registered: {resolution.selected_provider.value}",
-            )
         capability = self._capabilities[capability_id]
+        effect_is_read_only = capability.effect_class == EffectClass.READ_ONLY
+        candidates = self._provider_candidates(capability, environment)
+        if not candidates:
+            return self._error_observation(
+                run_id,
+                step,
+                capability_id,
+                ActionErrorCode.CAPABILITY_UNAVAILABLE,
+                "no provider in chain has an available handler",
+            )
         missing = tuple(
             name
             for name, field in capability.input_schema.items()
@@ -185,25 +192,104 @@ class CapabilityRegistry:
                 ActionErrorCode.INVALID_ARGUMENT,
                 "missing required arguments: " + ",".join(missing),
             )
-        try:
-            result = handler(arguments, task, resolution.selected_provider)
-        except TimeoutError as exc:
-            observation = self._error_observation(
-                run_id,
-                step,
-                capability_id,
-                ActionErrorCode.TIMEOUT,
-                str(exc) or "capability timed out",
+        attempts: list[dict[str, Any]] = []
+        for index, (provider, handler) in enumerate(candidates):
+            has_fallback = index + 1 < len(candidates)
+            try:
+                result = handler(arguments, task, provider)
+            except TimeoutError as exc:
+                attempts.append(
+                    {
+                        "provider": provider.value,
+                        "status": "timeout",
+                        "error": str(exc) or "capability timed out",
+                    }
+                )
+                if has_fallback and effect_is_read_only:
+                    continue
+                return self._error_observation(
+                    run_id,
+                    step,
+                    capability_id,
+                    ActionErrorCode.TIMEOUT,
+                    str(exc) or "capability timed out",
+                ).model_copy(update={"retryable": True})
+            except OSError as exc:
+                attempts.append(
+                    {
+                        "provider": provider.value,
+                        "status": "transport_error",
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                )
+                if has_fallback and effect_is_read_only:
+                    continue
+                return self._error_observation(
+                    run_id,
+                    step,
+                    capability_id,
+                    ActionErrorCode.TRANSPORT_ERROR,
+                    f"{type(exc).__name__}: {exc}",
+                ).model_copy(update={"retryable": True})
+            except Exception as exc:  # noqa: BLE001 - deterministic tool failure
+                return self._error_observation(
+                    run_id,
+                    step,
+                    capability_id,
+                    ActionErrorCode.TOOL_CRASHED,
+                    f"{type(exc).__name__}: {exc}",
+                )
+            observation = self._normalize_observation(
+                result,
+                run_id=run_id,
+                step=step,
+                capability_id=capability_id,
             )
-            return observation.model_copy(update={"retryable": True})
-        except Exception as exc:  # noqa: BLE001 - tool errors become observations
-            return self._error_observation(
-                run_id,
-                step,
-                capability_id,
-                ActionErrorCode.TOOL_CRASHED,
-                f"{type(exc).__name__}: {exc}",
+            attempts.append(
+                {
+                    "provider": provider.value,
+                    "status": observation.status,
+                    "error_code": (
+                        observation.error_code.value
+                        if observation.error_code is not None
+                        else ""
+                    ),
+                }
             )
+            if (
+                has_fallback
+                and effect_is_read_only
+                and observation.status in {"error", "blocked", "unknown"}
+                and observation.provider_fallback_allowed
+                and not observation.side_effect_possible
+            ):
+                continue
+            if len(attempts) <= 1:
+                return observation
+            return observation.model_copy(
+                update={
+                    "payload": {
+                        **observation.payload,
+                        "provider_attempts": attempts,
+                    }
+                }
+            )
+        return self._error_observation(
+            run_id,
+            step,
+            capability_id,
+            ActionErrorCode.CAPABILITY_UNAVAILABLE,
+            "all provider attempts failed",
+        )
+
+    @staticmethod
+    def _normalize_observation(
+        result: Observation | Mapping[str, Any],
+        *,
+        run_id: str,
+        step: int,
+        capability_id: str,
+    ) -> Observation:
         if isinstance(result, Observation):
             return result.model_copy(
                 update={

@@ -190,6 +190,11 @@ def test_phase8_and_architecture_map_use_scoped_release_evidence() -> None:
     assert "verification_scope" in phase8
     assert "Dependency direction" in architecture
     assert "Approval lifecycle" in architecture
+    assert "objective completion against OutcomeContract" in architecture
+    assert "runtime_v3_model_runtime.py" in architecture
+    assert "runtime_v3_verification.py" in architecture
+    assert "runtime_v3_bundle.py" in architecture
+    assert "Provider adaptation" in architecture
     assert "Phase 8 blocking" in architecture
     assert "21-runtime-architecture-map.md" in index
 

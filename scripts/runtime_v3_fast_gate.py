@@ -19,6 +19,9 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/agent-framework/netsec_agent_framework/runtime_v3/",
             "services/agent-framework/netsec_agent_framework/__init__.py",
             "services/api/netsec_control_plane/runtime_v3_execution.py",
+            "services/api/netsec_control_plane/runtime_v3_bundle.py",
+            "services/api/netsec_control_plane/runtime_v3_model_runtime.py",
+            "services/api/netsec_control_plane/runtime_v3_verification.py",
             "services/api/netsec_control_plane/runtime_v3_adapters.py",
             "services/api/netsec_control_plane/runtime_v3_environment.py",
             "configs/runtime-v3.defaults.yaml",
@@ -98,7 +101,11 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ("tests/unit/test_docs_layout.py",),
     ),
     (
-        ("scripts/release_gate.py", "scripts/release_regression_gate.py"),
+        (
+            "scripts/release_gate.py",
+            "scripts/release_regression_gate.py",
+            "scripts/deterministic_contract_replay.py",
+        ),
         (
             "tests/unit/test_release_gate.py",
             "tests/unit/test_release_regression_gate.py",

@@ -120,6 +120,36 @@ class RuntimeV3ViewModelProjector:
                         provider_identities.add(provider)
                     if model:
                         model_identities.add(model)
+            if event.event_type in {
+                RunEventType.RUN_FINISHED,
+                RunEventType.RUN_CANCELLED,
+            }:
+                usage = event.payload.get("verifier_usage")
+                if isinstance(usage, Mapping) and usage:
+                    model_calls += 1
+                    prompt = _usage_int(usage.get("prompt_tokens"))
+                    cached = min(
+                        _usage_int(usage.get("cached_prompt_tokens")),
+                        prompt,
+                    )
+                    uncached = _usage_int(usage.get("uncached_prompt_tokens"))
+                    prompt_tokens += prompt
+                    cached_prompt_tokens += cached
+                    uncached_prompt_tokens += (
+                        uncached if uncached else max(0, prompt - cached)
+                    )
+                    completion_tokens += _usage_int(
+                        usage.get("completion_tokens")
+                    )
+                    estimated_cost_usd += _usage_float(
+                        usage.get("estimated_cost_usd")
+                    )
+                    provider = str(usage.get("provider") or "").strip()
+                    model = str(usage.get("model") or "").strip()
+                    if provider:
+                        provider_identities.add(provider)
+                    if model:
+                        model_identities.add(model)
             if event.event_type == RunEventType.MODEL_DECISION:
                 action = event.payload.get("action")
                 if isinstance(action, Mapping):

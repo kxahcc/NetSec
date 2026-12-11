@@ -14,6 +14,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
     CapabilityDescriptor,
     CapabilityProviderKind,
+    EffectClass,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     TaskSpec,
@@ -40,10 +41,24 @@ def _registry() -> CapabilityRegistry:
         task: TaskSpec,
         provider: CapabilityProviderKind,
     ):
-        if arguments.get("mode") == "timeout":
+        if (
+            arguments.get("mode") == "timeout"
+            and provider == CapabilityProviderKind.NATIVE_PROCESS
+        ):
             raise TimeoutError("slow provider")
         if arguments.get("mode") == "crash":
             raise RuntimeError("broken provider")
+        if (
+            arguments.get("mode") == "native_error"
+            and provider == CapabilityProviderKind.NATIVE_PROCESS
+        ):
+            return {
+                "kind": "native_error",
+                "status": "error",
+                "error_code": ActionErrorCode.TRANSPORT_ERROR,
+                "provider_fallback_allowed": True,
+                "summary": "native transport closed",
+            }
         return {
             "kind": "http_response",
             "status": "ok",
@@ -121,7 +136,7 @@ def test_missing_capability_becomes_observation_not_exception() -> None:
     assert observation.error_code == ActionErrorCode.CAPABILITY_UNAVAILABLE
 
 
-def test_timeout_and_crash_are_normalized() -> None:
+def test_read_only_timeout_falls_back_and_crash_stays_visible() -> None:
     registry = _registry()
     environment = _environment(ExecutionEnvironmentKind.LOCAL_VM)
     timeout = registry.execute(
@@ -141,10 +156,134 @@ def test_timeout_and_crash_are_normalized() -> None:
         arguments={"url": "http://target.test", "mode": "crash"},
     )
 
-    assert timeout.error_code == ActionErrorCode.TIMEOUT
-    assert timeout.retryable is True
+    assert timeout.status == "ok"
+    assert timeout.payload["provider_attempts"] == [
+        {
+            "provider": CapabilityProviderKind.NATIVE_PROCESS.value,
+            "status": "timeout",
+            "error": "slow provider",
+        },
+        {
+            "provider": CapabilityProviderKind.PYTHON_RUNTIME.value,
+            "status": "ok",
+            "error_code": "",
+        },
+    ]
     assert crash.error_code == ActionErrorCode.TOOL_CRASHED
     assert crash.status == "error"
+
+
+def test_provider_without_handler_is_skipped_in_the_chain() -> None:
+    capability = CapabilityDescriptor(
+        capability_id="web.http",
+        domains=("web",),
+        description="Issue an HTTP request.",
+        input_schema={"url": {"type": "string"}},
+        provider_chain=(
+            CapabilityProviderKind.NATIVE_PROCESS,
+            CapabilityProviderKind.PYTHON_RUNTIME,
+        ),
+    )
+
+    def python_handler(arguments, task, provider):
+        del task
+        return {
+            "kind": "http_response",
+            "status": "ok",
+            "summary": arguments["url"],
+            "payload": {"provider": provider.value},
+        }
+
+    registry = CapabilityRegistry(
+        (capability,),
+        {CapabilityProviderKind.PYTHON_RUNTIME: python_handler},
+    )
+    environment = _environment(ExecutionEnvironmentKind.LOCAL_VM)
+
+    resolution = registry.resolve("web.http", environment)
+    observation = registry.execute(
+        run_id="run-1",
+        step=1,
+        task=_task(),
+        environment=environment,
+        capability_id="web.http",
+        arguments={"url": "http://target.test"},
+    )
+
+    assert resolution.selected_provider == CapabilityProviderKind.PYTHON_RUNTIME
+    assert observation.status == "ok"
+    assert observation.payload["provider"] == CapabilityProviderKind.PYTHON_RUNTIME.value
+
+
+def test_mutating_provider_failure_never_falls_back_after_possible_effect() -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.write",
+        domains=("fixture",),
+        description="Apply a mutation.",
+        input_schema={},
+        provider_chain=(
+            CapabilityProviderKind.NATIVE_PROCESS,
+            CapabilityProviderKind.PYTHON_RUNTIME,
+        ),
+        effect_class=EffectClass.MUTATING,
+    )
+    calls: list[str] = []
+
+    def native_handler(arguments, task, provider):
+        del arguments, task
+        calls.append(provider.value)
+        raise OSError("connection dropped after dispatch")
+
+    def python_handler(arguments, task, provider):
+        del arguments, task
+        calls.append(provider.value)
+        return {"kind": "mutation", "status": "ok", "summary": "should not run"}
+
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.NATIVE_PROCESS: native_handler,
+            CapabilityProviderKind.PYTHON_RUNTIME: python_handler,
+        },
+    )
+    observation = registry.execute(
+        run_id="run-1",
+        step=1,
+        task=_task(capability_packs=("fixture",)),
+        environment=_environment(ExecutionEnvironmentKind.LOCAL_VM),
+        capability_id="fixture.write",
+        arguments={},
+    )
+
+    assert calls == [CapabilityProviderKind.NATIVE_PROCESS.value]
+    assert observation.error_code == ActionErrorCode.TRANSPORT_ERROR
+    assert observation.status == "error"
+
+
+def test_observation_level_read_only_error_can_use_the_next_provider() -> None:
+    registry = _registry()
+    observation = registry.execute(
+        run_id="run-1",
+        step=1,
+        task=_task(),
+        environment=_environment(ExecutionEnvironmentKind.LOCAL_VM),
+        capability_id="web.http",
+        arguments={"url": "http://target.test", "mode": "native_error"},
+    )
+
+    assert observation.status == "ok"
+    assert observation.payload["provider_attempts"] == [
+        {
+            "provider": CapabilityProviderKind.NATIVE_PROCESS.value,
+            "status": "error",
+            "error_code": ActionErrorCode.TRANSPORT_ERROR.value,
+        },
+        {
+            "provider": CapabilityProviderKind.PYTHON_RUNTIME.value,
+            "status": "ok",
+            "error_code": "",
+        },
+    ]
 
 
 def test_invalid_arguments_fail_before_provider_execution() -> None:

@@ -31,13 +31,17 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
 )
 from netsec_agent_framework.runtime_v3.errors import ModelProtocolError  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
-    EvidenceBackedVerifier,
-    ModelBackedJudge,
-    OpenAICompatibleModelCall,
     RuntimeV3ExecutionBundle,
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
-    _parse_json_object,
+)
+from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
+    OpenAICompatibleModelCall,
+    parse_json_object as _parse_json_object,
+)
+from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
+    ModelBackedJudge,
+    ModelBackedOutcomeVerifier,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
@@ -627,7 +631,7 @@ def test_runtime_manager_can_adopt_an_orphaned_resumed_run(
 def test_resume_uses_the_model_binding_frozen_at_run_creation(
     tmp_path: Path,
 ) -> None:
-    current = SimpleNamespace(
+    planner = SimpleNamespace(
         configured=True,
         provider="provider-a",
         model="model-a",
@@ -636,12 +640,22 @@ def test_resume_uses_the_model_binding_frozen_at_run_creation(
         auth_env="PROVIDER_A_KEY",
         backend="openai",
     )
+    judge = SimpleNamespace(
+        configured=True,
+        provider="provider-judge",
+        model="model-judge",
+        base_url="https://provider-judge.test/v1",
+        api_path="/chat/completions",
+        auth_env="PROVIDER_JUDGE_KEY",
+        backend="openai",
+    )
+    statuses = {"host_pentest": planner, "evidence_judge": judge}
     observed: list[object] = []
     manager = RuntimeV3RunManager(
         store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
         artifact_directory=tmp_path / "artifacts",
         workspace_directory=tmp_path / "workspace",
-        model_status_provider=lambda _role: current,
+        model_status_provider=lambda role: statuses[role],
         secret_provider=lambda: {},
         provider_factory=lambda status: observed.append(status) or SimpleNamespace(),
     )
@@ -654,14 +668,31 @@ def test_resume_uses_the_model_binding_frozen_at_run_creation(
     task = manager._task_for("run-frozen-model", request)
     frozen = dict(task.metadata["model_binding"])
 
-    current.provider = "provider-b"
-    current.model = "model-b"
-    current.base_url = "https://provider-b.test/v1"
+    planner.provider = "provider-b"
+    planner.model = "model-b"
+    planner.base_url = "https://provider-b.test/v1"
+    judge.provider = "provider-judge-b"
+    judge.model = "model-judge-b"
     bundle = manager._production_bundle(task, request)
 
     assert frozen["provider"] == "provider-a"
     assert frozen["model"] == "model-a"
-    assert observed == [frozen]
+    assert observed == [
+        frozen,
+        {
+            **task.metadata["model_bindings"]["judge"],
+        },
+        {
+            **task.metadata["model_bindings"]["objective_verifier"],
+        },
+    ]
+    assert [item["role"] for item in observed] == [
+        "planner",
+        "judge",
+        "objective_verifier",
+    ]
+    assert observed[1]["provider"] == "provider-judge"
+    assert observed[2]["model"] == "model-judge"
     assert bundle.model.last_usage == {}
     manager.store.close()
 
@@ -1070,6 +1101,17 @@ def test_manager_rejects_benchmark_without_adapter_before_creating_a_run(
 
 
 def test_finish_requires_an_accepted_semantic_claim() -> None:
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+
+            class Result:
+                message = {
+                    "content": '{"status":"accepted","reason":"objective satisfied"}'
+                }
+
+            return Result()
+
     ledger = EvidenceLedger()
     evidence = EvidenceRef(
         evidence_id="evidence-verifier",
@@ -1089,7 +1131,11 @@ def test_finish_requires_an_accepted_semantic_claim() -> None:
             evidence_refs=(evidence,),
         )
     )
-    verifier = EvidenceBackedVerifier(ledger)
+    verifier = ModelBackedOutcomeVerifier(
+        ledger,
+        Provider(),
+        model_identity="objective-verifier",
+    )
     task = TaskSpec(task_id="task-verifier", objective="Verify evidence.")
     action = AgentAction(kind=ActionKind.FINISH, finish_reason="done")
 
@@ -1114,6 +1160,134 @@ def test_finish_requires_an_accepted_semantic_claim() -> None:
     verification = verifier.verify(task, action, ())
     assert verification.status == "accepted"
     assert verification.evidence_refs == (evidence.evidence_id,)
+
+
+def test_accepted_claim_does_not_implicitly_complete_an_unrelated_objective() -> None:
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+
+            class Result:
+                message = {
+                    "content": (
+                        '{"status":"rejected","reason":"claim is unrelated to the '
+                        'requested objective"}'
+                    )
+                }
+
+            return Result()
+
+    ledger = EvidenceLedger()
+    evidence = EvidenceRef(
+        evidence_id="evidence-unrelated",
+        observation_id="obs-unrelated",
+        target="https://target.test",
+        kind="http_response",
+        summary="server header observed",
+    )
+    ledger.record_observation(
+        Observation(
+            observation_id="obs-unrelated",
+            run_id="run-unrelated",
+            step=0,
+            kind="http_response",
+            target="https://target.test",
+            evidence_refs=(evidence,),
+        )
+    )
+    claim = ledger.submit_claim(
+        run_id="run-unrelated",
+        step=1,
+        summary="The server returns a header.",
+        evidence_refs=(evidence.evidence_id,),
+    )
+    ledger.ingest_judge_decision(
+        claim,
+        JudgeDecision(
+            status="accepted",
+            evidence_refs=(evidence.evidence_id,),
+            judge_id="judge-unrelated",
+        ),
+    )
+    verifier = ModelBackedOutcomeVerifier(
+        ledger,
+        Provider(),
+        model_identity="objective-verifier",
+    )
+
+    result = verifier.verify(
+        TaskSpec(
+            task_id="task-unrelated",
+            objective="Prove command execution on the target.",
+        ),
+        AgentAction(kind=ActionKind.FINISH, finish_reason="header seen"),
+        (),
+    )
+
+    assert result.status == "rejected"
+    assert "unrelated" in result.message
+
+
+def test_objective_verifier_enforces_required_evidence_kinds() -> None:
+    ledger = EvidenceLedger()
+    evidence = EvidenceRef(
+        evidence_id="evidence-http-only",
+        observation_id="obs-http-only",
+        target="https://target.test",
+        kind="http_response",
+        summary="HTTP response captured",
+    )
+    ledger.record_observation(
+        Observation(
+            observation_id="obs-http-only",
+            run_id="run-required-evidence",
+            step=0,
+            kind="http_response",
+            target="https://target.test",
+            evidence_refs=(evidence,),
+        )
+    )
+    claim = ledger.submit_claim(
+        run_id="run-required-evidence",
+        step=1,
+        summary="The endpoint responded.",
+        evidence_refs=(evidence.evidence_id,),
+    )
+    ledger.ingest_judge_decision(
+        claim,
+        JudgeDecision(
+            status="accepted",
+            evidence_refs=(evidence.evidence_id,),
+            judge_id="judge-required-evidence",
+        ),
+    )
+
+    class ProviderMustNotRun:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            raise AssertionError("provider must not run when required evidence is absent")
+
+    verifier = ModelBackedOutcomeVerifier(
+        ledger,
+        ProviderMustNotRun(),
+        model_identity="objective-verifier",
+    )
+    result = verifier.verify(
+        TaskSpec(
+            task_id="task-required-evidence",
+            objective="Prove command execution.",
+            outcome_contract=OutcomeContract(
+                outcome_id="outcome-required-evidence",
+                kind=OutcomeKind.WEB,
+                required_evidence_kinds=("command_output",),
+            ),
+        ),
+        AgentAction(kind=ActionKind.FINISH, finish_reason="HTTP response seen"),
+        (),
+    )
+
+    assert result.status == "pending"
+    assert "command_output" in result.message
 
 
 def test_model_judge_records_prompt_hash_and_identity() -> None:

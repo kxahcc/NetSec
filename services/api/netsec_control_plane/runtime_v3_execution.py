@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
-import json
 import os
 import re
 import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -31,31 +29,32 @@ from netsec_agent_framework.runtime_v3 import (
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
-    model_action_protocols,
-    validate_action_registry,
 )
-from netsec_agent_framework.runtime_v3.errors import ModelProtocolError
 from netsec_runtime_v3_contracts import (
-    AgentAction,
-    CapabilityDescriptor,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
-    JudgeDecision,
-    ModelVisibleContext,
     OutcomeContract,
     OutcomeKind,
     RunEventType,
     RunStatus,
     TaskSpec,
     TerminationReason,
-    VerificationResult,
 )
 
 from .runtime_v3_api_models import RuntimeV3RunRequest
-from .costing import estimate_llm_cost
-
-
-CostEstimator = Callable[[str, str, int, int, int], float]
+from .runtime_v3_bundle import (
+    RuntimeV3ExecutionBundle,
+    authorize_adapter_scope as _authorize_adapter_scope,
+    fallback_execution_environment as _fallback_execution_environment,
+    mcp_capability_id as _mcp_capability_id,
+    mcp_effect_class as _mcp_effect_class,
+    mcp_scope_type as _mcp_scope_type,
+    packs_for_type as _packs_for_type,
+    spec_safe as _spec_safe,
+    validate_adapter_task_contract as _validate_adapter_task_contract,
+)
+from .runtime_v3_model_runtime import OpenAICompatibleModelCall
+from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
 
 
 @dataclass(frozen=True)
@@ -75,347 +74,20 @@ class RuntimeV3ExecutionOutcome:
     answer: str = ""
 
 
-@dataclass(frozen=True)
-class RuntimeV3ExecutionBundle:
-    model: Any
-    tools: Any
-    capabilities: tuple[CapabilityDescriptor, ...]
-    verifier: Any
-    judge: Any
-    evidence_ledger: EvidenceLedger
-    approval_gate: InMemoryApprovalGate
-    evaluator: Any = None
-
-
-class EvidenceBackedVerifier:
-    """Require an accepted semantic verdict before objective completion."""
-
-    def __init__(self, ledger: EvidenceLedger) -> None:
-        self.ledger = ledger
-
-    def verify(
-        self,
-        task: TaskSpec,
-        action: AgentAction,
-        observations: tuple[Any, ...],
-    ) -> VerificationResult:
-        del task, action
-        accepted = tuple(
-            verdict for verdict in self.ledger.verdicts() if verdict.status == "accepted"
-        )
-        if accepted:
-            return VerificationResult(
-                status="accepted",
-                evidence_refs=tuple(
-                    dict.fromkeys(
-                        evidence_id
-                        for verdict in accepted
-                        for evidence_id in verdict.evidence_refs
-                    )
-                ),
-            )
-        return VerificationResult(
-            status="pending",
-            message="finish requires an accepted evidence-bound semantic claim",
-        )
-
-
-class ModelBackedJudge:
-    """Judge claim scope against evidence without exposing internal DSL."""
-
-    def __init__(
-        self,
-        provider: Any,
-        *,
-        provider_identity: str = "",
-        model_identity: str,
-        cost_estimator: CostEstimator = estimate_llm_cost,
-    ) -> None:
-        self.provider = provider
-        self.provider_identity = provider_identity
-        self.model_identity = model_identity
-        self.cost_estimator = cost_estimator
-        self.last_usage: dict[str, Any] = {}
-
-    def judge(
-        self,
-        claim: Any,
-        evidence: tuple[Mapping[str, Any], ...],
-    ) -> JudgeDecision:
-        self.last_usage = {}
-        system = (
-            "You are a conservative security-evidence judge. Decide only whether the "
-            "supplied evidence supports the exact claim. Reject broader claims, inferred "
-            "impact, and unsupported exploitation. Return JSON only with keys status "
-            "(accepted|rejected|inconclusive) and reason. Do not add evidence ids."
-        )
-        payload = json.dumps(
-            {"claim": claim.summary, "evidence": list(evidence)},
-            ensure_ascii=False,
-            sort_keys=True,
-            default=str,
-        )
-        try:
-            result = self.provider.chat(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": payload},
-                ],
-                temperature=0,
-                response_format={"type": "json_object"},
-            )
-            self.last_usage = _metered_usage(
-                getattr(result, "usage", {}),
-                provider_identity=self.provider_identity,
-                model_identity=self.model_identity,
-                cost_estimator=self.cost_estimator,
-            )
-            prompt_sha256 = hashlib.sha256(
-                (system + "\n" + payload).encode("utf-8")
-            ).hexdigest()
-            parsed = _parse_json_object(str((result.message or {}).get("content") or ""))
-            status = str(parsed.get("status") or "inconclusive").lower()
-            if status not in {"accepted", "rejected", "inconclusive"}:
-                status = "inconclusive"
-            return JudgeDecision(
-                status=status,
-                reason=str(parsed.get("reason") or "model judge decision")[:4000],
-                evidence_refs=tuple(claim.evidence_refs),
-                judge_id=f"model:{self.model_identity}",
-                model_identity=self.model_identity,
-                prompt_sha256=prompt_sha256,
-            )
-        except Exception as exc:  # noqa: BLE001 - judge failure is conservative
-            return JudgeDecision(
-                status="inconclusive",
-                reason=f"judge unavailable: {type(exc).__name__}: {exc}",
-                evidence_refs=tuple(claim.evidence_refs),
-                judge_id=f"model:{self.model_identity}",
-                model_identity=self.model_identity,
-            )
-
-
-def _loads_json_with_safe_repair(candidate: str) -> Any:
-    try:
-        return json.loads(candidate, strict=False)
-    except json.JSONDecodeError as original:
-        # Models occasionally emit a raw control character inside a JSON string
-        # or a single trailing comma. Both repairs are syntax-only and leave the
-        # semantic action untouched. Anything else remains a protocol failure.
-        repaired = re.sub(r",(\s*[}\]])", r"\1", candidate)
-        if repaired == candidate:
-            raise original
-        try:
-            return json.loads(repaired, strict=False)
-        except json.JSONDecodeError:
-            raise original from None
-
-
-def _parse_json_object(text: str) -> dict[str, Any]:
-    stripped = text.lstrip("\ufeff").strip()
-    if stripped.startswith("```"):
-        stripped = re.sub(r"^```(?:json)?\s*", "", stripped)
-        stripped = re.sub(r"\s*```$", "", stripped)
-    try:
-        value = _loads_json_with_safe_repair(stripped)
-    except json.JSONDecodeError:
-        start = stripped.find("{")
-        end = stripped.rfind("}")
-        if start < 0 or end <= start:
-            raise ModelProtocolError(
-                "model response did not contain a JSON object"
-            )
-        try:
-            value = _loads_json_with_safe_repair(stripped[start : end + 1])
-        except json.JSONDecodeError as exc:
-            raise ModelProtocolError(
-                f"invalid model JSON: {exc}"
-            ) from exc
-    if not isinstance(value, dict):
-        raise ModelProtocolError(
-            f"model action must be a JSON object, got {type(value).__name__}"
-        )
-    return value
-
-
-class OpenAICompatibleModelCall:
-    def __init__(
-        self,
-        provider: Any,
-        *,
-        provider_identity: str,
-        model_identity: str,
-        cost_estimator: CostEstimator = estimate_llm_cost,
-    ) -> None:
-        self.provider = provider
-        self.provider_identity = provider_identity
-        self.model_identity = model_identity
-        self.cost_estimator = cost_estimator
-        self.last_usage: dict[str, Any] = {}
-
-    def __call__(
-        self,
-        context: ModelVisibleContext,
-        capabilities: tuple[CapabilityDescriptor, ...],
-    ) -> dict[str, Any]:
-        validate_action_registry()
-        protocols = model_action_protocols(context.allowed_actions)
-        evaluator_instruction = ""
-        if any(item.get("kind") == "submit_solution" for item in protocols):
-            evaluator_instruction = (
-                "submit_solution invokes the official evaluator. Use the exact "
-                "submission schema in the objective; a finding or finish proposal "
-                "is not evaluator success."
-            )
-        capability_rows = [
-            {
-                "id": item.capability_id,
-                "description": item.description,
-                "input_schema": item.input_schema,
-                "effect_class": item.effect_class.value,
-                "scope_type": item.scope_type,
-                "risk": item.risk,
-            }
-            for item in capabilities
-        ]
-        context_payload = context.model_dump(mode="json")
-        history_payload = context_payload.pop("history", [])
-        # The append-only history is the cache prefix. Sliding projections are
-        # intentionally omitted here because they would rewrite that prefix.
-        context_payload.pop("latest_observations", None)
-        context_payload.pop("evidence_pointers", None)
-        stable_context = {
-            key: context_payload.pop(key)
-            for key in (
-                "run_id",
-                "objective",
-                "task_type",
-                "allowed_actions",
-                "stable_prefix_sha256",
-                "available_capability_groups",
-                "active_capabilities",
-            )
-            if key in context_payload
-        }
-        stable_context["guidance"] = context_payload.get("guidance", [])
-        workboard = context_payload.get("workboard")
-        cleanup_pending = []
-        if isinstance(workboard, dict):
-            cleanup_pending = list(workboard.get("cleanup_pending") or [])
-        stable_payload = {
-            "task": stable_context,
-            "capabilities": capability_rows,
-            "action_protocols": protocols,
-            "evaluator_instruction": evaluator_instruction,
-        }
-        system = (
-            "You are the security action planner. Explore the authorized target and "
-            "use only the listed capabilities. Every finding claim must cite evidence "
-            "ids that already appear in the supplied context. Do not invent evidence. "
-            "Return exactly one JSON action object and no markdown. Stable task and "
-            "capability contract:\n"
-            + json.dumps(stable_payload, ensure_ascii=False, sort_keys=True)
-        )
-        user = json.dumps(
-            {
-                "history": history_payload,
-                "current_state": {
-                    "step": context_payload.get("step", 0),
-                    "latest_evaluator_feedback": context_payload.get(
-                        "latest_evaluator_feedback"
-                    ),
-                    "cleanup_pending": cleanup_pending,
-                },
-            },
-            ensure_ascii=False,
-            sort_keys=False,
-        )
-        result = self.provider.chat(
-            [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            temperature=0.1,
-            response_format={"type": "json_object"},
-        )
-        self.last_usage = _metered_usage(
-            getattr(result, "usage", {}),
-            provider_identity=self.provider_identity,
-            model_identity=self.model_identity,
-            cost_estimator=self.cost_estimator,
-        )
-        content = (result.message or {}).get("content") or ""
-        return _parse_json_object(str(content))
-
-
-def _metered_usage(
-    raw_usage: object,
-    *,
-    provider_identity: str,
-    model_identity: str,
-    cost_estimator: CostEstimator,
-) -> dict[str, Any]:
-    usage = dict(raw_usage) if isinstance(raw_usage, Mapping) else {}
-    prompt = _non_negative_int(usage.get("prompt_tokens"))
-    cached = min(_non_negative_int(usage.get("cached_prompt_tokens")), prompt)
-    reported_uncached = _non_negative_int(usage.get("uncached_prompt_tokens"))
-    uncached = (
-        min(reported_uncached, max(0, prompt - cached))
-        if prompt
-        else 0
-    )
-    completion = _non_negative_int(usage.get("completion_tokens"))
-    normalized: dict[str, Any] = {
-        **usage,
-        "provider": provider_identity,
-        "model": model_identity,
-        "prompt_tokens": prompt,
-        "cached_prompt_tokens": cached,
-        "uncached_prompt_tokens": uncached,
-        "completion_tokens": completion,
-    }
-    try:
-        normalized["estimated_cost_usd"] = round(
-            float(
-                cost_estimator(
-                    provider_identity,
-                    model_identity,
-                    prompt,
-                    completion,
-                    cached,
-                )
-            ),
-            6,
-        )
-    except Exception:  # noqa: BLE001 - telemetry cannot break an active run
-        normalized["estimated_cost_usd"] = None
-    normalized["usage_recorded_at"] = datetime.now(timezone.utc).isoformat()
-    return normalized
-
-
-def _non_negative_int(value: object) -> int:
-    if value is None or isinstance(value, bool):
-        return 0
-    try:
-        return max(0, int(value))
-    except (TypeError, ValueError, OverflowError):
-        return 0
-
-
 def _status_value(value: Any, key: str, default: str = "") -> str:
     if isinstance(value, Mapping):
         return str(value.get(key) or default)
     return str(getattr(value, key, default) or default)
 
 
-def _freeze_model_binding(value: Any) -> dict[str, Any]:
+def _freeze_model_binding(value: Any, *, role: str) -> dict[str, Any]:
     configured = (
         value.get("configured", True)
         if isinstance(value, Mapping)
         else getattr(value, "configured", True)
     )
     return {
-        "role": "host_pentest",
+        "role": role,
         "configured": bool(configured),
         "provider": _status_value(value, "provider", "configured-provider"),
         "model": _status_value(value, "model", "configured-model"),
@@ -426,19 +98,26 @@ def _freeze_model_binding(value: Any) -> dict[str, Any]:
     }
 
 
-def _packs_for_type(task_type: str) -> tuple[str, ...]:
+def _freeze_role_bindings(
+    status_provider: Callable[[str], Any],
+) -> dict[str, dict[str, Any]]:
+    planner = _freeze_model_binding(
+        status_provider("host_pentest"),
+        role="planner",
+    )
+    judge = _freeze_model_binding(
+        status_provider("evidence_judge"),
+        role="judge",
+    )
+    verifier = _freeze_model_binding(
+        status_provider("evidence_judge"),
+        role="objective_verifier",
+    )
     return {
-        "web": ("web-api", "exec-whitebox"),
-        "api": ("web-api", "exec-whitebox"),
-        "host": ("host-ad", "exec-whitebox"),
-        "whitebox": ("exec-whitebox",),
-        "cryptography": ("crypto", "exec-whitebox"),
-        "reverse": ("binary-re", "exec-whitebox"),
-        "forensics": ("forensics", "exec-whitebox"),
-        "ctf": ("web-api", "exec-whitebox", "crypto", "binary-re", "forensics"),
-        "benchmark": ("web-api", "exec-whitebox", "crypto", "binary-re", "forensics"),
-        "general": ("web-api", "exec-whitebox"),
-    }.get(task_type, ("exec-whitebox",))
+        "planner": planner,
+        "judge": judge,
+        "objective_verifier": verifier,
+    }
 
 
 class RuntimeV3RunManager:
@@ -892,9 +571,8 @@ class RuntimeV3RunManager:
                     partial_allowed=True,
                 ),
             )
-        model_binding = _freeze_model_binding(
-            self.model_status_provider("host_pentest")
-        )
+        model_bindings = _freeze_role_bindings(self.model_status_provider)
+        model_binding = model_bindings["planner"]
         environment = self._environment_for_task(request=request)
         if task.environment_id:
             if (
@@ -930,6 +608,7 @@ class RuntimeV3RunManager:
                     "scope_targets": list(request.scope_targets),
                     "max_steps": request.max_steps,
                     "model_binding": model_binding,
+                    "model_bindings": model_bindings,
                     "environment": environment.model_dump(mode="json"),
                 },
             }
@@ -961,43 +640,32 @@ class RuntimeV3RunManager:
         task: TaskSpec,
         request: RuntimeV3RunRequest,
     ) -> RuntimeV3ExecutionBundle:
-        frozen_binding = task.metadata.get("model_binding")
-        status = (
-            dict(frozen_binding)
-            if isinstance(frozen_binding, Mapping)
-            and frozen_binding.get("provider")
-            and frozen_binding.get("model")
-            else self.model_status_provider("host_pentest")
-        )
-        configured = (
-            status.get("configured", True)
-            if isinstance(status, Mapping)
-            else getattr(status, "configured", True)
-        )
-        if not bool(configured):
-            raise RuntimeError("model provider is not configured")
-        for key, value in self.secret_provider().items():
-            os.environ.setdefault(str(key), str(value))
-        if self.provider_factory is not None:
-            provider = self.provider_factory(status)
-        else:
-            from agent.core.models import LLMConfig
-            from agent.llm.factory import build_provider
-
-            provider = build_provider(
-                LLMConfig(
-                    provider=_status_value(status, "provider"),
-                    base_url=_status_value(status, "base_url"),
-                    api_path=_status_value(status, "api_path", "/chat/completions"),
-                    model=_status_value(status, "model"),
-                    auth_env=_status_value(status, "auth_env"),
-                    backend=_status_value(status, "backend", "auto"),
-                    timeout_seconds=120.0,
-                    max_retries=1,
-                )
+        raw_bindings = task.metadata.get("model_bindings")
+        bindings = raw_bindings if isinstance(raw_bindings, Mapping) else {}
+        legacy_binding = task.metadata.get("model_binding")
+        planner_binding = bindings.get("planner")
+        if not isinstance(planner_binding, Mapping):
+            planner_binding = legacy_binding
+        if not isinstance(planner_binding, Mapping):
+            planner_binding = _freeze_model_binding(
+                self.model_status_provider("host_pentest"),
+                role="planner",
             )
-        provider_identity = _status_value(status, "provider", "configured-provider")
-        model_identity = _status_value(status, "model", "configured-model")
+        judge_binding = bindings.get("judge")
+        if not isinstance(judge_binding, Mapping):
+            judge_binding = planner_binding
+        verifier_binding = bindings.get("objective_verifier")
+        if not isinstance(verifier_binding, Mapping):
+            verifier_binding = judge_binding
+        planner_provider, planner_provider_id, planner_model_id = (
+            self._provider_from_binding(planner_binding)
+        )
+        judge_provider, judge_provider_id, judge_model_id = self._provider_from_binding(
+            judge_binding
+        )
+        verifier_provider, verifier_provider_id, verifier_model_id = (
+            self._provider_from_binding(verifier_binding)
+        )
         self.workspace_directory.mkdir(parents=True, exist_ok=True)
         self.artifact_directory.mkdir(parents=True, exist_ok=True)
         environment = self._environment_for_task(task=task, request=request)
@@ -1034,19 +702,24 @@ class RuntimeV3RunManager:
         return RuntimeV3ExecutionBundle(
             model=ModelProviderAdapter(
                 call=OpenAICompatibleModelCall(
-                    provider,
-                    provider_identity=provider_identity,
-                    model_identity=model_identity,
+                    planner_provider,
+                    provider_identity=planner_provider_id,
+                    model_identity=planner_model_id,
                 ),
                 max_attempts=2,
             ),
             tools=ToolRuntimeAdapter(runtime),
             capabilities=registry.capabilities_for_task(task),
-            verifier=EvidenceBackedVerifier(ledger),
+            verifier=ModelBackedOutcomeVerifier(
+                ledger,
+                verifier_provider,
+                provider_identity=verifier_provider_id,
+                model_identity=verifier_model_id,
+            ),
             judge=ModelBackedJudge(
-                provider,
-                provider_identity=provider_identity,
-                model_identity=model_identity,
+                judge_provider,
+                provider_identity=judge_provider_id,
+                model_identity=judge_model_id,
             ),
             evidence_ledger=ledger,
             approval_gate=approval_gate,
@@ -1056,6 +729,41 @@ class RuntimeV3RunManager:
                 else None
             ),
         )
+
+    def _provider_from_binding(
+        self,
+        status: Mapping[str, Any],
+    ) -> tuple[Any, str, str]:
+        configured = (
+            status.get("configured", True)
+            if isinstance(status, Mapping)
+            else getattr(status, "configured", True)
+        )
+        if not bool(configured):
+            raise RuntimeError("model provider is not configured")
+        for key, value in self.secret_provider().items():
+            os.environ.setdefault(str(key), str(value))
+        if self.provider_factory is not None:
+            provider = self.provider_factory(status)
+        else:
+            from agent.core.models import LLMConfig
+            from agent.llm.factory import build_provider
+
+            provider = build_provider(
+                LLMConfig(
+                    provider=_status_value(status, "provider"),
+                    base_url=_status_value(status, "base_url"),
+                    api_path=_status_value(status, "api_path", "/chat/completions"),
+                    model=_status_value(status, "model"),
+                    auth_env=_status_value(status, "auth_env"),
+                    backend=_status_value(status, "backend", "auto"),
+                    timeout_seconds=120.0,
+                    max_retries=1,
+                )
+            )
+        provider_identity = _status_value(status, "provider", "configured-provider")
+        model_identity = _status_value(status, "model", "configured-model")
+        return provider, provider_identity, model_identity
 
     def _environment_for_task(
         self,
@@ -1219,106 +927,3 @@ class RuntimeV3RunManager:
                 )
             )
         return tuple(adapters)
-
-
-def _spec_safe(value: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "-", value)[:120].strip("-") or "run"
-
-
-def _fallback_execution_environment() -> ExecutionEnvironmentSpec:
-    return ExecutionEnvironmentSpec(
-        environment_id="runtime-v3-local",
-        kind=ExecutionEnvironmentKind.LOCAL_VM,
-        supports_shell=True,
-        supports_binary_execution=True,
-        supports_long_running_process=True,
-        supports_persistent_workspace=True,
-    )
-
-
-def _mcp_capability_id(server_id: str, tool_name: str) -> str:
-    raw = f"{server_id}:{tool_name}"
-    safe_server = re.sub(r"[^A-Za-z0-9_.-]+", "-", server_id).strip("-")
-    safe_tool = re.sub(r"[^A-Za-z0-9_.-]+", "-", tool_name).strip("-")
-    suffix = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
-    return f"mcp.{safe_server}.{safe_tool}.{suffix}"[:160]
-
-
-def _mcp_scope_type(input_schema: Mapping[str, Any]) -> str:
-    properties = input_schema.get("properties")
-    fields = properties if isinstance(properties, Mapping) else input_schema
-    keys = {str(key).casefold() for key in fields}
-    if keys & {"url", "uri", "target", "host", "endpoint"}:
-        return "network"
-    if keys & {"path", "file", "workspace"}:
-        return "workspace"
-    return "none"
-
-
-def _mcp_effect_class(tool: Any, connector: Any):
-    from netsec_runtime_v3_contracts import EffectClass
-
-    annotations = getattr(tool, "annotations", None)
-    if isinstance(annotations, Mapping):
-        if bool(annotations.get("readOnlyHint", False)):
-            return EffectClass.READ_ONLY
-        if bool(
-            annotations.get("destructiveHint", False)
-            or annotations.get("openWorldHint", False)
-        ):
-            return EffectClass.EXTERNAL_SIDE_EFFECT
-    return (
-        EffectClass.EXTERNAL_SIDE_EFFECT
-        if str(getattr(connector, "risk_level", "low")) == "high"
-        else EffectClass.READ_ONLY
-    )
-
-
-def _authorize_adapter_scope(
-    task: TaskSpec,
-    scope_targets: tuple[str, ...],
-    *,
-    evaluator: Any | None,
-) -> None:
-    scope = ScopeEnvelope(scope_targets)
-    required = (task.target,) if task.target else ()
-    if evaluator is not None:
-        submission = getattr(evaluator, "submission", None)
-        oracle = getattr(evaluator, "oracle", None)
-        required = tuple(
-            dict.fromkeys(
-                item
-                for item in (
-                    *required,
-                    str(getattr(submission, "url", "") or ""),
-                    str(getattr(oracle, "url", "") or ""),
-                )
-                if item
-            )
-        )
-    denied = [target for target in required if not scope.authorize(target).allowed]
-    if denied:
-        raise ValueError(
-            "adapter target or evaluator endpoint is outside authorized scope: "
-            + ",".join(denied)
-        )
-
-
-def _validate_adapter_task_contract(task: TaskSpec) -> None:
-    if not task.adapter_id:
-        return
-    if task.outcome_contract is None:
-        raise ValueError("adapter task requires an OutcomeContract")
-    termination_mode = str(task.metadata.get("termination_mode") or "")
-    if task.outcome_contract.evaluator_required and termination_mode != "evaluator":
-        raise ValueError("adapter termination mode conflicts with OutcomeContract")
-    if (
-        not task.outcome_contract.evaluator_required
-        and termination_mode not in {"verifier", "operator"}
-    ):
-        raise ValueError("non-evaluator adapter requires verifier/operator termination")
-    from netsec_agent_framework.runtime_v3.action_contract import (
-        model_action_protocols,
-    )
-
-    model_action_protocols(task.allowed_actions)

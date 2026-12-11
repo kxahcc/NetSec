@@ -37,3 +37,10 @@ Missing providers produce a capability-unavailable observation. Tool bootstrap
 occurs outside the solve loop. Packaging is system-first and does not copy the
 complete development Kali.
 
+Provider resolution requires both an advertised provider and a registered
+handler. An environment claim without a handler is skipped. For read-only
+capabilities, timeout/transport failures may advance to the next provider. For
+mutating capabilities, a provider failure may already have changed target state,
+so fallback is forbidden; the run records the error and requires readback or
+cleanup instead of blindly repeating the operation elsewhere.
+

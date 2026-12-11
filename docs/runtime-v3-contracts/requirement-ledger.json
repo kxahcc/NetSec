@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-12T00:05:00+08:00",
+  "updated_at": "2026-12-12T01:23:22.4300107+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -1390,6 +1390,74 @@
       "blocking": true,
       "notes": "Release admission binds the exact clean commit to closure, requirement scope, runtime ownership, holdout, full regression and exact-package provenance. Live capability remains a separate operator-authorized acceptance step.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P4-OBJECTIVE-VERIFIER",
+      "phase": "4",
+      "owner": "verification",
+      "status": "verified",
+      "design_section": "05-outcome-verification-evaluator; separated claim and objective authority",
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/05-outcome-verification-evaluator.md"
+      ],
+      "blocking": true,
+      "notes": "Judge acceptance proves a claim only. ModelBackedOutcomeVerifier evaluates accepted canonical claims and evidence against the task OutcomeContract before a normal task can succeed.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P2-PROVIDER-FALLBACK",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "04-capability-and-environment; handler-aware provider chain",
+      "tests": [
+        "tests/unit/test_runtime_v3_capabilities.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/04-capability-and-environment.md"
+      ],
+      "blocking": true,
+      "notes": "Provider chains skip advertised providers without handlers. Read-only timeout/transport failures may fall back; mutating capabilities never retry across providers after a possible effect.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P8-MODEL-ROLE-BINDING",
+      "phase": "8",
+      "owner": "runtime-api",
+      "status": "verified",
+      "design_section": "21-runtime-architecture-map; planner judge objective verifier bindings",
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/21-runtime-architecture-map.md"
+      ],
+      "blocking": true,
+      "notes": "Run creation freezes independent planner, judge and objective-verifier role bindings. Resume and provider construction consume those exact bindings.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-ARCH-MODULE-SPLIT",
+      "phase": "0.5",
+      "owner": "architecture",
+      "status": "verified",
+      "design_section": "21-runtime-architecture-map; physical module ownership",
+      "tests": [
+        "tests/unit/test_runtime_v3_plan_contract.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/21-runtime-architecture-map.md",
+        "services/api/netsec_control_plane/runtime_v3_bundle.py",
+        "services/api/netsec_control_plane/runtime_v3_model_runtime.py",
+        "services/api/netsec_control_plane/runtime_v3_verification.py"
+      ],
+      "blocking": true,
+      "notes": "Execution manager, bundle/adaptation helpers, model runtime and verification roles are separate files with one-way dependencies.",
+      "verification_scope": "kernel"
     }
   ]
 }

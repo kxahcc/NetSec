@@ -61,7 +61,9 @@ class MutationTools:
     ) -> Observation:
         self.calls += 1
         return Observation(
-            observation_id=f"obs-mutate-{self.calls - 1}",
+            observation_id=(
+                f"obs-{run_id}-{step}-mutate-{self.calls - 1}"
+            ),
             run_id=run_id,
             step=step,
             kind="mutation",

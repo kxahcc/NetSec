@@ -25,10 +25,12 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     build_domain_pack_registry,
 )
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
-    EvidenceBackedVerifier,
     RuntimeV3ExecutionBundle,
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
+)
+from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
+    ModelBackedOutcomeVerifier,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
@@ -79,6 +81,18 @@ class AcceptedJudge:
             evidence_refs=claim.evidence_refs,
             judge_id="real-domain-holdout-judge",
         )
+
+
+class AcceptedObjectiveProvider:
+    def chat(self, messages, **kwargs):
+        del messages, kwargs
+
+        class Result:
+            message = {
+                "content": '{"status":"accepted","reason":"fixture objective satisfied"}'
+            }
+
+        return Result()
 
 
 @pytest.fixture()
@@ -244,7 +258,11 @@ def test_real_domain_pack_holdout_uses_actual_handlers_and_evidence(
             model=_evidence_model(capability_id, arguments),
             tools=ToolRuntimeAdapter(runtime),
             capabilities=(capability,),
-            verifier=EvidenceBackedVerifier(ledger),
+            verifier=ModelBackedOutcomeVerifier(
+                ledger,
+                AcceptedObjectiveProvider(),
+                model_identity="real-domain-holdout-verifier",
+            ),
             judge=AcceptedJudge(),
             evidence_ledger=ledger,
             approval_gate=runtime.approvals,
