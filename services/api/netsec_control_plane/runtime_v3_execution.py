@@ -195,13 +195,6 @@ class ModelBackedJudge:
             )
 
 
-_MODEL_JSON_REPAIR = (
-    "Return exactly one complete JSON object for one allowed action. Do not use "
-    "markdown, prose, arrays, comments, trailing commas, or unescaped newlines "
-    "inside string values."
-)
-
-
 def _loads_json_with_safe_repair(candidate: str) -> Any:
     try:
         return json.loads(candidate, strict=False)
@@ -230,19 +223,17 @@ def _parse_json_object(text: str) -> dict[str, Any]:
         end = stripped.rfind("}")
         if start < 0 or end <= start:
             raise ModelProtocolError(
-                "model response did not contain a JSON object. "
-                + _MODEL_JSON_REPAIR
+                "model response did not contain a JSON object"
             )
         try:
             value = _loads_json_with_safe_repair(stripped[start : end + 1])
         except json.JSONDecodeError as exc:
             raise ModelProtocolError(
-                f"invalid model JSON: {exc}. " + _MODEL_JSON_REPAIR
+                f"invalid model JSON: {exc}"
             ) from exc
     if not isinstance(value, dict):
         raise ModelProtocolError(
-            f"model action must be a JSON object, got {type(value).__name__}. "
-            + _MODEL_JSON_REPAIR
+            f"model action must be a JSON object, got {type(value).__name__}"
         )
     return value
 
@@ -268,25 +259,13 @@ class OpenAICompatibleModelCall:
         capabilities: tuple[CapabilityDescriptor, ...],
     ) -> dict[str, Any]:
         validate_action_registry()
-        action_contract = json.dumps(
-            model_action_protocols(context.allowed_actions),
-            ensure_ascii=False,
-            sort_keys=True,
-        )
-        system = (
-            "You are the security action planner. Explore the authorized target and use "
-            "only the listed capabilities. Every finding claim must cite evidence ids that "
-            "already appear in the supplied context. Do not invent evidence. Return exactly "
-            "one JSON action object and no markdown: " + action_contract
-        )
-        if any(
-            item.get("kind") == "submit_solution"
-            for item in model_action_protocols(context.allowed_actions)
-        ):
-            system += (
-                " submit_solution is the action that invokes the official evaluator. "
-                "Use the exact submission schema in the objective; a finding or finish "
-                "proposal is not evaluator success."
+        protocols = model_action_protocols(context.allowed_actions)
+        evaluator_instruction = ""
+        if any(item.get("kind") == "submit_solution" for item in protocols):
+            evaluator_instruction = (
+                "submit_solution invokes the official evaluator. Use the exact "
+                "submission schema in the objective; a finding or finish proposal "
+                "is not evaluator success."
             )
         capability_rows = [
             {
@@ -299,11 +278,36 @@ class OpenAICompatibleModelCall:
             }
             for item in capabilities
         ]
+        context_payload = context.model_dump(mode="json")
+        stable_context = {
+            key: context_payload.pop(key)
+            for key in (
+                "run_id",
+                "objective",
+                "task_type",
+                "allowed_actions",
+                "stable_prefix_sha256",
+                "available_capability_groups",
+                "active_capabilities",
+            )
+            if key in context_payload
+        }
+        stable_payload = {
+            "task": stable_context,
+            "capabilities": capability_rows,
+            "action_protocols": protocols,
+            "evaluator_instruction": evaluator_instruction,
+        }
+        system = (
+            "You are the security action planner. Explore the authorized target and "
+            "use only the listed capabilities. Every finding claim must cite evidence "
+            "ids that already appear in the supplied context. Do not invent evidence. "
+            "Return exactly one JSON action object and no markdown. Stable task and "
+            "capability contract:\n"
+            + json.dumps(stable_payload, ensure_ascii=False, sort_keys=True)
+        )
         user = json.dumps(
-            {
-                "context": context.model_dump(mode="json"),
-                "capabilities": capability_rows,
-            },
+            {"current_state": context_payload},
             ensure_ascii=False,
             sort_keys=True,
         )

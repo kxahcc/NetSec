@@ -268,6 +268,9 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
     assert action == {"kind": "finish", "finish_reason": "done"}
     assert calls
     assert "submit_solution" in calls[0]["messages"][0]["content"]
+    assert '"capabilities"' in calls[0]["messages"][0]["content"]
+    assert '"objective"' in calls[0]["messages"][0]["content"]
+    assert '"objective"' not in calls[0]["messages"][1]["content"]
     assert {
         key: call.last_usage[key]
         for key in (
@@ -343,6 +346,44 @@ def test_model_provider_adapter_preserves_usage_when_json_is_rejected() -> None:
     assert adapter.last_usage["prompt_tokens"] == 20
     assert adapter.last_usage["completion_tokens"] == 3
     assert adapter.last_usage["estimated_cost_usd"] == 0.25
+
+
+def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
+    calls: list[dict[str, object]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            calls.append({"messages": messages, **kwargs})
+            return SimpleNamespace(
+                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+                usage={},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    for step in (1, 2):
+        call(
+            ModelVisibleContext(
+                run_id="run-cache",
+                step=step,
+                objective="Keep the stable task prefix identical.",
+                task_type="benchmark",
+                latest_observations=({"summary": f"step-{step}"},),
+            ),
+            (
+                CapabilityDescriptor(
+                    capability_id="fixture.read",
+                    description="Read a fixture.",
+                ),
+            ),
+        )
+
+    assert calls[0]["messages"][0] == calls[1]["messages"][0]
+    assert calls[0]["messages"][1] != calls[1]["messages"][1]
+    assert "stable task prefix" not in calls[0]["messages"][1]["content"]
 
 
 def test_runtime_manager_reopens_a_protocol_failed_checkpoint(

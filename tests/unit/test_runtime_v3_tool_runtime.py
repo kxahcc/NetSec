@@ -152,6 +152,8 @@ def test_runtime_auto_records_artifact_and_evidence_without_raw_body(
     assert observation.payload["artifact_ids"] == [
         observation.artifact_refs[0].artifact_id
     ]
+    assert "bounded stdout" in observation.payload["output_excerpt"]
+    assert observation.payload["output_excerpt_truncated"] is False
 
 
 def test_scope_denial_prevents_provider_execution(tmp_path: Path) -> None:

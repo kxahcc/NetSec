@@ -52,6 +52,7 @@ class RuntimeV3ContextBuilder:
     recent_observation_limit: int = 12
     evidence_pointer_limit: int = 24
     summary_chars: int = 800
+    output_excerpt_chars: int = 1_800
 
     def stable_prefix(self, task: TaskSpec) -> dict[str, str]:
         prefix = {
@@ -84,6 +85,11 @@ class RuntimeV3ContextBuilder:
                         "summary": _redact(evidence.summary[: self.summary_chars]),
                         "target": evidence.target,
                         "observation_id": evidence.observation_id,
+                        "artifact_id": (
+                            evidence.artifact.artifact_id
+                            if evidence.artifact is not None
+                            else ""
+                        ),
                         "trust_level": "target",
                     }
                 )
@@ -117,6 +123,14 @@ class RuntimeV3ContextBuilder:
                     "status": item.status,
                     "error_code": item.error_code.value if item.error_code else "",
                     "summary": _redact(item.summary[: self.summary_chars]),
+                    "output_excerpt": _redact(
+                        str(item.payload.get("output_excerpt") or "")[
+                            : self.output_excerpt_chars
+                        ]
+                    ),
+                    "artifact_ids": tuple(
+                        artifact.artifact_id for artifact in item.artifact_refs
+                    ),
                     "target": item.target,
                     "trust_level": (
                         "target"

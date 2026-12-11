@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_agent_framework.runtime_v3 import RuntimeV3ContextBuilder  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    ArtifactRef,
     CapabilityDescriptor,
     EvidenceRef,
     Observation,
@@ -92,3 +93,42 @@ def test_evidence_pointer_is_redacted_and_keeps_provenance() -> None:
     assert context.evidence_pointers[0]["observation_id"] == "obs-1"
     assert context.evidence_pointers[0]["trust_level"] == "target"
     assert "super-secret" not in str(context.model_dump(mode="json"))
+
+
+def test_context_exposes_bounded_output_and_artifact_pointer() -> None:
+    context = RuntimeV3ContextBuilder(output_excerpt_chars=80).build(
+        run_id="run-1",
+        step=1,
+        task=TaskSpec(task_id="task-1", objective="Inspect target."),
+        observations=(
+            Observation(
+                observation_id="obs-1",
+                run_id="run-1",
+                step=0,
+                kind="process_result",
+                summary="process exited 0",
+                artifact_refs=(
+                    ArtifactRef(
+                        artifact_id="artifact-1",
+                        uri="artifact://artifact-1",
+                    ),
+                ),
+                evidence_refs=(
+                    EvidenceRef(
+                        evidence_id="evidence-1",
+                        observation_id="obs-1",
+                        artifact=ArtifactRef(
+                            artifact_id="artifact-1",
+                            uri="artifact://artifact-1",
+                        ),
+                    ),
+                ),
+                payload={"output_excerpt": "HTTP 200\nproof-marker"},
+            ),
+        ),
+        capabilities=(),
+    )
+
+    assert context.latest_observations[0]["output_excerpt"] == "HTTP 200\nproof-marker"
+    assert context.latest_observations[0]["artifact_ids"] == ("artifact-1",)
+    assert context.evidence_pointers[0]["artifact_id"] == "artifact-1"

@@ -321,6 +321,20 @@ class ToolRuntime:
         if not combined:
             return observation
         content = combined[: self.artifact_capture_limit]
+        output_text = content.decode("utf-8", errors="replace").replace("\x00", "")
+        excerpt_limit = 1_800
+        if len(output_text) <= excerpt_limit:
+            output_excerpt = output_text
+            excerpt_truncated = False
+        else:
+            head = excerpt_limit * 2 // 3
+            tail = excerpt_limit - head
+            output_excerpt = (
+                output_text[:head]
+                + "\n...[output truncated; read artifact for full content]...\n"
+                + output_text[-tail:]
+            )
+            excerpt_truncated = True
         artifact: ArtifactRef = self.artifacts.write(
             content,
             media_type="application/octet-stream",
@@ -344,6 +358,8 @@ class ToolRuntime:
         )
         payload["artifact_ids"] = [artifact.artifact_id]
         payload["capture_truncated"] = len(combined) > len(content)
+        payload["output_excerpt"] = output_excerpt
+        payload["output_excerpt_truncated"] = excerpt_truncated
         return observation.model_copy(
             update={
                 "artifact_refs": observation.artifact_refs + (artifact,),
