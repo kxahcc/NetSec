@@ -108,6 +108,9 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
     _current_turn_context,
     _provider_history_projection,
 )
+from netsec_agent_framework.runtime_v3.approvals import (  # noqa: E402
+    InMemoryApprovalGate,
+)
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolGatewayResult,
     durable_mutation_signal,
@@ -3392,6 +3395,29 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r202_objective_waits_for_the_external_oracle_verdict",
             r202_objective_waits_for_the_external_oracle_verdict,
+        )
+    )
+
+    def r204_approval_expiry_is_immutable_and_fail_closed() -> None:
+        now = [datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)]
+        gate = InMemoryApprovalGate(clock=lambda: now[0])
+        args = {
+            "action_hash": "action",
+            "target": "https://target.test",
+            "risk": "high",
+            "scope_hash": "scope",
+        }
+        requested = gate.request(**args, ttl_seconds=5)
+        repeated = gate.request(**args, ttl_seconds=60)
+        assert repeated.expires_at == requested.expires_at
+        now[0] += timedelta(seconds=6)
+        assert gate.request(**args, ttl_seconds=60).status == "expired"
+        assert gate.decide(requested.approval_id, approved=True).status == "expired"
+
+    scenarios.append(
+        _scenario(
+            "r204_approval_expiry_is_immutable_and_fail_closed",
+            r204_approval_expiry_is_immutable_and_fail_closed,
         )
     )
 
