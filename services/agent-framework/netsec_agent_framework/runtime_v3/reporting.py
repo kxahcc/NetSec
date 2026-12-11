@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime, timezone
 from typing import Sequence
 
@@ -29,6 +31,9 @@ class RuntimeReportBuilder:
         observations: Sequence[Observation],
         evidence_records: Sequence[EvidenceRecord] = (),
         findings: Sequence[Finding] = (),
+        source_event_ids: Sequence[str] = (),
+        source_revision: int = 0,
+        source_sha256: str = "",
     ) -> ReportView:
         provenance = tuple(
             dict.fromkeys(
@@ -84,10 +89,33 @@ class RuntimeReportBuilder:
                 f"- {item.observation_id} [{item.kind}/{item.status}/"
                 f"{item.trust_level}]: {_redact(item.summary)}"
             )
+        generated_at = datetime.now(timezone.utc)
+        report_payload = {
+            "report_id": f"report-{run_id}",
+            "status": "final",
+            "markdown": "\n".join(lines),
+            "provenance_ids": provenance,
+            "source_event_ids": tuple(source_event_ids),
+            "source_revision": source_revision,
+            "source_sha256": source_sha256,
+            "generated_at": generated_at.isoformat(),
+        }
+        content_sha256 = hashlib.sha256(
+            json.dumps(
+                report_payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         return ReportView(
             report_id=f"report-{run_id}",
             status="final",
             markdown="\n".join(lines),
             provenance_ids=provenance,
-            generated_at=datetime.now(timezone.utc),
+            source_event_ids=tuple(source_event_ids),
+            source_revision=source_revision,
+            source_sha256=source_sha256,
+            content_sha256=content_sha256,
+            generated_at=generated_at,
         )

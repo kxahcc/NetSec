@@ -23,6 +23,7 @@ from netsec_runtime_v3_contracts import (
 from .approvals import ApprovalDecision, InMemoryApprovalGate
 from .artifacts import ArtifactStore
 from .capabilities import CapabilityRegistry
+from .context import _redact
 from .scope import PolicyEngine
 
 
@@ -151,11 +152,10 @@ class ToolRuntime:
             observation = observation.model_copy(
                 update={"target": observation_target}
             )
-        if observation.status == "ok":
-            observation = self._capture_artifact(
-                observation,
-                target=observation_target,
-            )
+        observation = self._capture_artifact(
+            observation,
+            target=observation_target,
+        )
         if approval is not None:
             payload = dict(observation.payload)
             payload.update(
@@ -321,7 +321,9 @@ class ToolRuntime:
         if not combined:
             return observation
         content = combined[: self.artifact_capture_limit]
-        output_text = content.decode("utf-8", errors="replace").replace("\x00", "")
+        output_text = _redact(
+            content.decode("utf-8", errors="replace").replace("\x00", "")
+        )
         excerpt_limit = 1_800
         if len(output_text) <= excerpt_limit:
             output_excerpt = output_text
@@ -331,7 +333,7 @@ class ToolRuntime:
             tail = excerpt_limit - head
             output_excerpt = (
                 output_text[:head]
-                + "\n...[output truncated; read artifact for full content]...\n"
+                + "\n...[output truncated; run a narrower query if more detail is required]...\n"
                 + output_text[-tail:]
             )
             excerpt_truncated = True

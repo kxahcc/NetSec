@@ -157,6 +157,7 @@ class EvidenceRecord(V3Model):
     kind: str = ""
     summary: str = ""
     artifact: ArtifactRef | None = None
+    observed_at: datetime = Field(default_factory=utc_now)
     target_provenance: tuple[str, ...] = Field(default_factory=tuple)
     claim_refs: tuple[str, ...] = Field(default_factory=tuple)
     created_at: datetime = Field(default_factory=utc_now)
@@ -792,6 +793,36 @@ class EvidenceView(V3Model):
     observed_at: datetime = Field(default_factory=utc_now)
 
 
+class ClaimView(V3Model):
+    claim_id: str
+    step: int = Field(ge=0)
+    summary: str = ""
+    evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class VerdictView(V3Model):
+    verdict_id: str
+    claim_id: str
+    canonical_finding_id: str
+    status: Literal["accepted", "rejected", "inconclusive", "pending"]
+    reason: str = ""
+    evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
+    verifier_id: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class FindingView(V3Model):
+    finding_id: str
+    title: str = ""
+    summary: str = ""
+    evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
+    verdict_ids: tuple[str, ...] = Field(default_factory=tuple)
+    aliases: tuple[str, ...] = Field(default_factory=tuple)
+    provenance_ids: tuple[str, ...] = Field(default_factory=tuple)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class ArtifactView(V3Model):
     artifact_id: str
     media_type: str = ""
@@ -843,6 +874,10 @@ class ReportView(V3Model):
     status: Literal["not_started", "pending", "final", "failed"] = "not_started"
     markdown: str = ""
     provenance_ids: tuple[str, ...] = Field(default_factory=tuple)
+    source_event_ids: tuple[str, ...] = Field(default_factory=tuple)
+    source_revision: int = Field(default=0, ge=0)
+    source_sha256: str = ""
+    content_sha256: str = ""
     generated_at: datetime | None = None
 
 
@@ -853,6 +888,9 @@ class RunViewModel(V3Model):
     capability_calls: tuple[CapabilityCallView, ...] = Field(default_factory=tuple)
     observations: tuple[ObservationView, ...] = Field(default_factory=tuple)
     evidence: tuple[EvidenceView, ...] = Field(default_factory=tuple)
+    claims: tuple[ClaimView, ...] = Field(default_factory=tuple)
+    verdicts: tuple[VerdictView, ...] = Field(default_factory=tuple)
+    findings: tuple[FindingView, ...] = Field(default_factory=tuple)
     artifacts: tuple[ArtifactView, ...] = Field(default_factory=tuple)
     approvals: tuple[ApprovalView, ...] = Field(default_factory=tuple)
     evaluator_feedback: tuple[EvaluatorFeedbackView, ...] = Field(

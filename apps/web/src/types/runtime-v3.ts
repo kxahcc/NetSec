@@ -64,6 +64,36 @@ export interface RuntimeV3Evidence {
   observed_at: string;
 }
 
+export interface RuntimeV3Claim {
+  claim_id: string;
+  step: number;
+  summary: string;
+  evidence_ids: string[];
+  created_at: string;
+}
+
+export interface RuntimeV3Verdict {
+  verdict_id: string;
+  claim_id: string;
+  canonical_finding_id: string;
+  status: "accepted" | "rejected" | "inconclusive" | "pending";
+  reason: string;
+  evidence_ids: string[];
+  verifier_id: string;
+  created_at: string;
+}
+
+export interface RuntimeV3Finding {
+  finding_id: string;
+  title: string;
+  summary: string;
+  evidence_ids: string[];
+  verdict_ids: string[];
+  aliases: string[];
+  provenance_ids: string[];
+  created_at: string;
+}
+
 export interface RuntimeV3Artifact {
   artifact_id: string;
   media_type: string;
@@ -78,6 +108,10 @@ export interface RuntimeV3Report {
   status: "not_started" | "pending" | "final" | "failed";
   markdown: string;
   provenance_ids: string[];
+  source_event_ids: string[];
+  source_revision: number;
+  source_sha256: string;
+  content_sha256: string;
   generated_at: string | null;
 }
 
@@ -87,6 +121,9 @@ export interface RuntimeV3RunViewModel {
   actions: RuntimeV3Action[];
   observations: RuntimeV3Observation[];
   evidence: RuntimeV3Evidence[];
+  claims: RuntimeV3Claim[];
+  verdicts: RuntimeV3Verdict[];
+  findings: RuntimeV3Finding[];
   artifacts: RuntimeV3Artifact[];
   report: RuntimeV3Report;
 }
@@ -98,6 +135,9 @@ export interface RuntimeV3CompatibilityView {
   summary: RuntimeV3RunSummary;
   timeline: RuntimeV3TimelineEvent[];
   evidence: RuntimeV3Evidence[];
+  claims: RuntimeV3Claim[];
+  verdicts: RuntimeV3Verdict[];
+  findings: RuntimeV3Finding[];
   artifacts: RuntimeV3Artifact[];
   report: RuntimeV3Report;
 }

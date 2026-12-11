@@ -313,6 +313,9 @@ def create_runtime_v3_router(
             "summary": projected.summary.model_dump(mode="json"),
             "timeline": [item.model_dump(mode="json") for item in projected.timeline],
             "evidence": [item.model_dump(mode="json") for item in projected.evidence],
+            "claims": [item.model_dump(mode="json") for item in projected.claims],
+            "verdicts": [item.model_dump(mode="json") for item in projected.verdicts],
+            "findings": [item.model_dump(mode="json") for item in projected.findings],
             "artifacts": [item.model_dump(mode="json") for item in projected.artifacts],
             "report": projected.report.model_dump(mode="json"),
         }

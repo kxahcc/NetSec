@@ -7,7 +7,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
     RunCheckpoint,
@@ -83,6 +83,28 @@ def _event_fingerprint(row: Mapping[str, object]) -> str:
             }
         )
     )
+
+
+def _verify_event_rows(rows: Sequence[sqlite3.Row]) -> None:
+    previous_hash = ""
+    for row in rows:
+        payload_sha256 = _sha256(str(row["payload_json"]))
+        if payload_sha256 != str(row["payload_sha256"]):
+            raise EventStoreError(
+                f"event payload hash mismatch at sequence {row['sequence']}"
+            )
+        expected_event_id = _sha256(
+            f"{row['run_id']}|{row['sequence']}|{row['event_type']}|{payload_sha256}"
+        )[:32]
+        if expected_event_id != str(row["event_id"]):
+            raise EventStoreError(
+                f"event id mismatch at sequence {row['sequence']}"
+            )
+        if previous_hash and str(row["prev_event_sha256"]) != previous_hash:
+            raise EventStoreError(
+                f"event chain mismatch at sequence {row['sequence']}"
+            )
+        previous_hash = _event_fingerprint(row)
 
 
 class RuntimeV3SQLiteStore:
@@ -526,6 +548,28 @@ class RuntimeV3SQLiteStore:
                         """,
                         (status, reason, occurred_at, run_id),
                     )
+                elif event_type == RunEventType.RUN_STARTED:
+                    connection.execute(
+                        """
+                        UPDATE runtime_v3_runs
+                        SET status = ?, terminal_reason = '', updated_at = ?
+                        WHERE run_id = ?
+                        """,
+                        (RunStatus.RUNNING.value, occurred_at, run_id),
+                    )
+                elif event_type == RunEventType.RUN_PAUSED:
+                    reason = str(
+                        payload.get("reason")
+                        or TerminationReason.AWAITING_USER.value
+                    )
+                    connection.execute(
+                        """
+                        UPDATE runtime_v3_runs
+                        SET status = ?, terminal_reason = ?, updated_at = ?
+                        WHERE run_id = ?
+                        """,
+                        (RunStatus.PAUSED.value, reason, occurred_at, run_id),
+                    )
                 elif event_type == RunEventType.RUN_RESUMED:
                     connection.execute(
                         """
@@ -637,9 +681,14 @@ class RuntimeV3SQLiteStore:
                 WHERE run_id = ? AND sequence > ?
                 ORDER BY sequence
                 """,
-                (run_id, after),
+                (run_id, max(after - 1, 0)),
             ).fetchall()
-        return tuple(self._event_from_row(row) for row in rows)
+        _verify_event_rows(rows)
+        return tuple(
+            self._event_from_row(row)
+            for row in rows
+            if int(row["sequence"]) > after
+        )
 
     def latest_sequence(self, run_id: str) -> int:
         with self._connection() as connection:
@@ -745,6 +794,36 @@ class RuntimeV3SQLiteStore:
         if row is None:
             raise EventStoreError(f"unknown run: {run_id}")
         return dict(row)
+
+    def projection_snapshot(self, run_id: str) -> dict[str, object]:
+        """Read task, row state and events from one SQLite snapshot."""
+
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN")
+            try:
+                run = connection.execute(
+                    "SELECT * FROM runtime_v3_runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if run is None:
+                    raise EventStoreError(f"unknown run: {run_id}")
+                rows = connection.execute(
+                    """
+                    SELECT * FROM runtime_v3_events
+                    WHERE run_id = ? ORDER BY sequence
+                    """,
+                    (run_id,),
+                ).fetchall()
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        _verify_event_rows(rows)
+        return {
+            "task": TaskSpec.model_validate_json(run["task_json"]),
+            "run_row": dict(run),
+            "events": tuple(self._event_from_row(row) for row in rows),
+        }
 
     def task(self, run_id: str) -> TaskSpec:
         row = self.run_row(run_id)

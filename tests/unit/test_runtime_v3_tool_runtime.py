@@ -72,6 +72,17 @@ def _handler(arguments: Mapping[str, Any], calls: list[str]):
     calls.append(mode)
     if mode == "fail":
         raise RuntimeError("isolated failure")
+    if mode == "nonzero":
+        return {
+            "kind": "process_result",
+            "status": "error",
+            "target": str(arguments.get("target") or "https://target.test"),
+            "summary": "process exited 1",
+            "payload": {
+                "stdout": "useful stdout before failure password=super-secret",
+                "stderr": "diagnostic stderr",
+            },
+        }
     return {
         "kind": "fixture",
         "status": "ok",
@@ -184,6 +195,25 @@ def test_large_output_is_truncated_at_artifact_boundary(tmp_path: Path) -> None:
     assert observation.payload["capture_truncated"] is True
     artifact = observation.artifact_refs[0]
     assert artifact.size == 16
+
+
+def test_error_output_is_captured_and_visible_to_the_model(tmp_path: Path) -> None:
+    runtime = _runtime(tmp_path, [])
+    observation = runtime.execute(
+        run_id="run-1",
+        step=0,
+        task=_task(),
+        capability_id="fixture.read",
+        arguments={"target": "https://target.test/data", "mode": "nonzero"},
+    )
+
+    assert observation.status == "error"
+    assert observation.artifact_refs
+    assert observation.evidence_refs
+    assert "useful stdout before failure" in observation.payload["output_excerpt"]
+    assert "diagnostic stderr" in observation.payload["output_excerpt"]
+    assert "super-secret" not in observation.payload["output_excerpt"]
+    assert "[REDACTED]" in observation.payload["output_excerpt"]
 
 
 def test_mutation_requires_approval_and_has_cleanup_state(tmp_path: Path) -> None:

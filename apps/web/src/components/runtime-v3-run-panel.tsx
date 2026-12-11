@@ -117,6 +117,49 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       ) : <Empty description="No evidence" />,
     },
     {
+      key: "judgement",
+      label: `Judgement (${view.findings.length})`,
+      children: (
+        <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+          {view.findings.length ? (
+            <List
+              size="small"
+              header={<Text strong>Canonical findings</Text>}
+              dataSource={view.findings}
+              renderItem={(item) => (
+                <List.Item>
+                  <Space direction="vertical" size={2}>
+                    <Text strong>{item.title || item.finding_id}</Text>
+                    <Text>{item.summary}</Text>
+                    <Text type="secondary">Evidence: {item.evidence_ids.join(", ")}</Text>
+                    <Text type="secondary">Verdicts: {item.verdict_ids.join(", ")}</Text>
+                    {item.aliases.length ? (
+                      <Text type="secondary">Aliases: {item.aliases.join(", ")}</Text>
+                    ) : null}
+                  </Space>
+                </List.Item>
+              )}
+            />
+          ) : <Empty description="No accepted findings" />}
+          <List
+            size="small"
+            header={<Text strong>Claims and verdicts</Text>}
+            dataSource={view.verdicts}
+            locale={{ emptyText: "No claim verdicts" }}
+            renderItem={(item) => (
+              <List.Item>
+                <Space direction="vertical" size={2}>
+                  <Text strong>{item.status} · {item.verdict_id}</Text>
+                  <Text type="secondary">Claim: {item.claim_id}</Text>
+                  <Text>{item.reason || "No verdict reason recorded"}</Text>
+                </Space>
+              </List.Item>
+            )}
+          />
+        </Space>
+      ),
+    },
+    {
       key: "artifacts",
       label: `Artifacts (${view.artifacts.length})`,
       children: view.artifacts.length ? (

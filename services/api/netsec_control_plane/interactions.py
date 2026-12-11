@@ -224,7 +224,10 @@ class _InteractionRequestHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(b'{"status":"ok"}')
+        try:
+            self.wfile.write(b'{"status":"ok"}')
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            return
 
     do_GET = _handle
     do_POST = _handle

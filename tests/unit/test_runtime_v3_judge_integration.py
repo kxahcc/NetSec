@@ -159,6 +159,7 @@ def test_kernel_judges_natural_claim_and_reports_canonical_finding(tmp_path: Pat
         max_steps=3,
     ).run(_task(), run_id="run-judge")
     view = RuntimeV3ViewModelProjector().project("run-judge", store)
+    view_again = RuntimeV3ViewModelProjector().project("run-judge", store)
 
     assert result.status == RunStatus.SUCCEEDED
     assert judge.claims == ["The marker is exposed on the authorized endpoint."]
@@ -169,6 +170,21 @@ def test_kernel_judges_natural_claim_and_reports_canonical_finding(tmp_path: Pat
     assert "## Findings" in view.report.markdown
     assert "The marker is exposed" in view.report.markdown
     assert finding_id in view.report.provenance_ids
+    assert view.claims[0].claim_id == claim_id
+    assert view.verdicts[0].canonical_finding_id == finding_id
+    assert view.findings[0].finding_id == finding_id
+    assert view.findings[0].evidence_ids == ("evidence-1",)
+    assert view.findings[0].verdict_ids == (view.verdicts[0].verdict_id,)
+    assert view_again.findings[0].created_at == view.findings[0].created_at
+    terminal = store.events("run-judge")[-1]
+    assert terminal.payload["source_sha256"] == view.report.source_sha256
+    assert terminal.payload["report_sha256"] == view.report.content_sha256
+    assert view.report.content_sha256
+    assert view.report.source_revision < terminal.sequence
+    assert terminal.payload["source_event_ids"]
+    assert set(terminal.payload["source_event_ids"]) == set(
+        view.report.source_event_ids
+    )
     event_types = [event.event_type for event in store.events("run-judge")]
     assert RunEventType.CLAIM_SUBMITTED in event_types
     assert RunEventType.VERDICT_RECORDED in event_types
@@ -267,3 +283,5 @@ def test_resume_rebuilds_canonical_findings_from_run_events(tmp_path: Path) -> N
     assert result.status == RunStatus.SUCCEEDED
     assert len(resumed_ledger.findings()) == 1
     assert "No accepted findings" not in view.report.markdown
+    assert len(view.findings) == 1
+    assert view.findings[0].finding_id == resumed_ledger.findings()[0].finding_id

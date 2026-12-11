@@ -8,6 +8,9 @@ RunTimelineEvent
 CapabilityCallView
 ObservationView
 EvidenceView
+ClaimView
+VerdictView
+FindingView
 ArtifactView
 ApprovalView
 EvaluatorFeedbackView
@@ -26,7 +29,7 @@ from model text.
 | action history | `RunViewModel.timeline` and `actions` | append-only event cursor |
 | tool invocation | `CapabilityCallView` | provider-neutral; provider is display metadata |
 | observation list | `RunViewModel.observations` | trust and status are explicit |
-| findings/evidence | `RunViewModel.evidence` | display dedup never removes evidence identity |
+| findings/evidence | `RunViewModel.evidence`, `claims`, `verdicts`, `findings` | one replayed canonical chain; display dedup never removes evidence, verdict or alias identity |
 | artifact link | `RunViewModel.artifacts` | controlled download URI and hash |
 | approval state | `RunViewModel.approvals` | bound to action hash and scope hash |
 | benchmark verdict | `RunViewModel.evaluator_feedback` | official verdict only |
@@ -44,5 +47,8 @@ Controls:
 - SSE/WebSocket reconnect uses event cursor;
 - secret values never enter UI projections;
 - report pending/final is explicit;
+- resume marks the historical report pending until a new settlement snapshot is
+  completed;
+- terminal/report source hashes, report content hash and event lineage must agree;
 - old V2 API is a compatibility projection, not dual authority.
 

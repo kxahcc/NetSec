@@ -19,6 +19,7 @@ from .models import (
     CapabilityResolution,
     CapabilitySearchResult,
     Claim,
+    ClaimView,
     ContextWorkboard,
     EffectClass,
     ExecutionEnvironmentKind,
@@ -32,6 +33,7 @@ from .models import (
     EvidenceRef,
     EvidenceView,
     Finding,
+    FindingView,
     ModelVisibleContext,
     MutationRecord,
     Observation,
@@ -58,6 +60,7 @@ from .models import (
     ToolInvocation,
     VerificationResult,
     Verdict,
+    VerdictView,
 )
 
 __all__ = [
@@ -79,6 +82,7 @@ __all__ = [
     "CapabilityResolution",
     "CapabilitySearchResult",
     "Claim",
+    "ClaimView",
     "ContextWorkboard",
     "EffectClass",
     "ExecutionEnvironmentKind",
@@ -92,6 +96,7 @@ __all__ = [
     "EvidenceRef",
     "EvidenceView",
     "Finding",
+    "FindingView",
     "ModelVisibleContext",
     "MutationRecord",
     "Observation",
@@ -118,5 +123,6 @@ __all__ = [
     "ToolInvocation",
     "VerificationResult",
     "Verdict",
+    "VerdictView",
 ]
 

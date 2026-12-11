@@ -15,6 +15,8 @@ from netsec_runtime_v3_contracts import (
     Verdict,
 )
 
+from .context import _redact
+
 
 def _digest(value: str, prefix: str) -> str:
     return f"{prefix}-{hashlib.sha256(value.encode('utf-8')).hexdigest()[:24]}"
@@ -37,14 +39,31 @@ class EvidenceLedger:
                 existing = self._evidence.get(evidence.evidence_id)
                 record = EvidenceRecord(
                     evidence_id=evidence.evidence_id,
-                    observation_id=observation.observation_id,
+                    observation_id=(
+                        evidence.observation_id or observation.observation_id
+                    ),
                     target=evidence.target or observation.target,
                     kind=evidence.kind or observation.kind,
-                    summary=evidence.summary or observation.summary,
+                    summary=_redact(evidence.summary or observation.summary),
                     artifact=evidence.artifact,
-                    target_provenance=(observation.observation_id,),
+                    observed_at=evidence.observed_at or observation.observed_at,
+                    target_provenance=(
+                        existing.target_provenance
+                        if existing is not None
+                        else (evidence.observation_id or observation.observation_id,)
+                    ),
                     claim_refs=existing.claim_refs if existing else (),
                 )
+                if existing is not None and (
+                    existing.observation_id != record.observation_id
+                    or existing.target != record.target
+                    or existing.kind != record.kind
+                    or existing.summary != record.summary
+                    or existing.artifact != record.artifact
+                ):
+                    raise ValueError(
+                        f"evidence identity conflict: {record.evidence_id}"
+                    )
                 self._evidence[record.evidence_id] = record
                 records.append(record)
             if not records:
@@ -58,10 +77,21 @@ class EvidenceLedger:
                         observation_id=observation.observation_id,
                         target=observation.target,
                         kind=observation.kind,
-                        summary=observation.summary,
+                        summary=_redact(observation.summary),
                         artifact=artifact,
+                        observed_at=observation.observed_at,
                         target_provenance=(observation.observation_id,),
+                        claim_refs=(
+                            self._evidence[evidence_id].claim_refs
+                            if evidence_id in self._evidence
+                            else ()
+                        ),
                     )
+                    existing = self._evidence.get(evidence_id)
+                    if existing is not None and existing != record:
+                        raise ValueError(
+                            f"evidence identity conflict: {evidence_id}"
+                        )
                     self._evidence[evidence_id] = record
                     records.append(record)
             if (
@@ -76,14 +106,30 @@ class EvidenceLedger:
                     observation_id=observation.observation_id,
                     target=observation.target,
                     kind=observation.kind,
-                    summary=observation.summary,
+                    summary=_redact(observation.summary),
+                    observed_at=observation.observed_at,
                     target_provenance=(observation.observation_id,),
+                    claim_refs=(
+                        self._evidence[evidence_id].claim_refs
+                        if evidence_id in self._evidence
+                        else ()
+                    ),
                 )
+                existing = self._evidence.get(evidence_id)
+                if existing is not None and existing != record:
+                    raise ValueError(
+                        f"evidence identity conflict: {evidence_id}"
+                    )
                 self._evidence[evidence_id] = record
                 records.append(record)
         return tuple(records)
 
     def restore_from_events(self, events: tuple[RunEvent, ...]) -> None:
+        with self._lock:
+            self._evidence.clear()
+            self._claims.clear()
+            self._verdicts.clear()
+            self._findings.clear()
         for event in events:
             if event.event_type == RunEventType.OBSERVATION_RECORDED:
                 raw_observation = event.payload.get("observation")
@@ -91,16 +137,28 @@ class EvidenceLedger:
                     self.record_observation(
                         Observation.model_validate(raw_observation)
                     )
+                else:
+                    raise ValueError(
+                        "observation.recorded is missing its durable observation"
+                    )
             elif event.event_type == RunEventType.CLAIM_SUBMITTED:
                 raw_claim = event.payload.get("claim")
                 if isinstance(raw_claim, dict):
                     claim = Claim.model_validate(raw_claim)
                     with self._lock:
+                        missing = [
+                            item
+                            for item in claim.evidence_refs
+                            if item not in self._evidence
+                        ]
+                        if missing:
+                            raise ValueError(
+                                "claim references missing evidence: "
+                                + ",".join(missing)
+                            )
                         self._claims[claim.claim_id] = claim
                         for evidence_id in claim.evidence_refs:
                             record = self._evidence.get(evidence_id)
-                            if record is None:
-                                continue
                             self._evidence[evidence_id] = record.model_copy(
                                 update={
                                     "claim_refs": tuple(
@@ -113,11 +171,20 @@ class EvidenceLedger:
             elif event.event_type == RunEventType.VERDICT_RECORDED:
                 raw_claim = event.payload.get("claim")
                 raw_decision = event.payload.get("decision")
-                if isinstance(raw_claim, dict) and isinstance(raw_decision, dict):
-                    self.ingest_judge_decision(
-                        Claim.model_validate(raw_claim),
-                        JudgeDecision.model_validate(raw_decision),
+                raw_verdict = event.payload.get("verdict")
+                if not (
+                    isinstance(raw_claim, dict)
+                    and isinstance(raw_decision, dict)
+                    and isinstance(raw_verdict, dict)
+                ):
+                    raise ValueError(
+                        "verdict.recorded is missing its durable claim, decision or verdict"
                     )
+                self.restore_verdict(
+                    Claim.model_validate(raw_claim),
+                    JudgeDecision.model_validate(raw_decision),
+                    Verdict.model_validate(raw_verdict),
+                )
 
     def submit_claim(
         self,
@@ -127,7 +194,7 @@ class EvidenceLedger:
         summary: str,
         evidence_refs: tuple[str, ...],
     ) -> Claim:
-        normalized_summary = re.sub(r"\s+", " ", summary).strip()
+        normalized_summary = _redact(re.sub(r"\s+", " ", summary).strip())
         with self._lock:
             missing = [item for item in evidence_refs if item not in self._evidence]
             if missing:
@@ -148,6 +215,16 @@ class EvidenceLedger:
                 summary=normalized_summary,
                 evidence_refs=tuple(evidence_refs),
             )
+            existing_claim = self._claims.get(claim_id)
+            if existing_claim is not None:
+                if (
+                    existing_claim.run_id != claim.run_id
+                    or existing_claim.step != claim.step
+                    or existing_claim.summary != claim.summary
+                    or existing_claim.evidence_refs != claim.evidence_refs
+                ):
+                    raise ValueError(f"claim identity conflict: {claim_id}")
+                return existing_claim
             self._claims[claim_id] = claim
             for evidence_id in evidence_refs:
                 record = self._evidence[evidence_id]
@@ -178,12 +255,44 @@ class EvidenceLedger:
             canonical_finding_id=canonical,
             status=decision.status,
             evidence_refs=decision.evidence_refs,
-            reason=decision.reason,
+            reason=_redact(decision.reason),
             verifier_id=decision.judge_id,
         )
         with self._lock:
+            existing = self._verdicts.get(verdict_id)
+            if existing is not None:
+                if existing != verdict:
+                    raise ValueError(f"verdict identity conflict: {verdict_id}")
+                return existing
             self._verdicts[verdict_id] = verdict
             if decision.status == "accepted":
+                self._merge_finding(claim, verdict)
+        return verdict
+
+    def restore_verdict(
+        self,
+        claim: Claim,
+        decision: JudgeDecision,
+        verdict: Verdict,
+    ) -> Verdict:
+        """Restore the durable verdict identity without recomputing it."""
+
+        if verdict.claim_id != claim.claim_id:
+            raise ValueError("stored verdict claim identity does not match claim")
+        if verdict.status != decision.status:
+            raise ValueError("stored verdict status does not match Judge decision")
+        if not set(verdict.evidence_refs).issubset(claim.evidence_refs):
+            raise ValueError("stored verdict evidence must be a claim subset")
+        with self._lock:
+            existing = self._verdicts.get(verdict.verdict_id)
+            if existing is not None:
+                if existing != verdict:
+                    raise ValueError(
+                        f"verdict identity conflict: {verdict.verdict_id}"
+                    )
+                return existing
+            self._verdicts[verdict.verdict_id] = verdict
+            if verdict.status == "accepted":
                 self._merge_finding(claim, verdict)
         return verdict
 
@@ -243,6 +352,7 @@ class EvidenceLedger:
             verdict_ids=verdict_ids,
             aliases=aliases,
             provenance_ids=provenance,
+            created_at=existing.created_at if existing else verdict.created_at,
         )
 
     def evidence(self, evidence_id: str) -> EvidenceRecord:

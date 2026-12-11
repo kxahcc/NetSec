@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -10,6 +12,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     AgentKernel,
+    EvidenceLedger,
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
 )
@@ -19,8 +22,10 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ArtifactRef,
     CapabilityDescriptor,
     EvidenceRef,
+    JudgeDecision,
     ModelVisibleContext,
     Observation,
+    ReportView,
     RunEventType,
     RunStatus,
     TaskSpec,
@@ -117,6 +122,7 @@ def test_viewmodel_is_a_deterministic_safe_projection(tmp_path: Path) -> None:
     ).run(task, run_id="run-1")
 
     view = RuntimeV3ViewModelProjector().project("run-1", store)
+    projected_again = RuntimeV3ViewModelProjector().project("run-1", store)
 
     assert result.status == RunStatus.SUCCEEDED
     assert view.summary.status == RunStatus.SUCCEEDED
@@ -133,6 +139,7 @@ def test_viewmodel_is_a_deterministic_safe_projection(tmp_path: Path) -> None:
     assert "super-secret" not in view.evidence[0].summary
     assert "super-secret" not in view.report.markdown
     assert view.summary.revision == view.timeline[-1].sequence
+    assert projected_again.evidence[0].observed_at == view.evidence[0].observed_at
 
 
 def test_unfinished_report_is_explicit(tmp_path: Path) -> None:
@@ -154,6 +161,138 @@ def test_unfinished_report_is_explicit(tmp_path: Path) -> None:
 
     assert view.report.status == "pending"
     assert view.report.markdown == ""
+
+
+def test_terminal_rejects_a_report_from_a_different_snapshot(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Bind settlement to one snapshot."),
+    )
+    report = ReportView(
+        report_id="report-run-1",
+        status="final",
+        markdown="# Final",
+        source_sha256="a" * 64,
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.REPORT_COMPLETED,
+        {"report": report.model_dump(mode="json")},
+        idempotency_key="report-complete",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_FINISHED,
+        {
+            "status": "failed",
+            "reason": "provider_failed",
+            "report_id": "report-run-1",
+            "source_sha256": "b" * 64,
+        },
+        idempotency_key="run-finished",
+    )
+
+    with pytest.raises(RuntimeError, match="source snapshot"):
+        RuntimeV3ViewModelProjector().project("run-1", store)
+
+
+def test_terminal_rejects_a_report_with_a_different_content_digest(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Bind report content."),
+    )
+    report = ReportView(
+        report_id="report-run-1",
+        status="final",
+        markdown="# Final",
+        source_sha256="a" * 64,
+        content_sha256="c" * 64,
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.REPORT_COMPLETED,
+        {
+            "report": report.model_dump(mode="json"),
+            "source_sha256": "a" * 64,
+            "report_sha256": "c" * 64,
+        },
+        idempotency_key="report-complete",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_FINISHED,
+        {
+            "status": "failed",
+            "reason": "provider_failed",
+            "report_id": "report-run-1",
+            "source_sha256": "a" * 64,
+            "report_sha256": "d" * 64,
+        },
+        idempotency_key="run-finished",
+    )
+
+    with pytest.raises(RuntimeError, match="report digest"):
+        RuntimeV3ViewModelProjector().project("run-1", store)
+
+
+def test_resume_marks_the_historical_report_pending(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Resume a completed run."),
+    )
+    report = ReportView(
+        report_id="report-run-1",
+        status="final",
+        markdown="# Previous terminal",
+        source_sha256="a" * 64,
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.REPORT_COMPLETED,
+        {"report": report.model_dump(mode="json")},
+        idempotency_key="report-complete",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_FINISHED,
+        {
+            "status": "partial",
+            "reason": "model_protocol_failed",
+            "report_id": "report-run-1",
+            "source_sha256": "a" * 64,
+        },
+        idempotency_key="run-finished",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_RESUMED,
+        {"previous_terminal_reason": "model_protocol_failed"},
+        actor="operator",
+        idempotency_key="run-resumed",
+    )
+
+    view = RuntimeV3ViewModelProjector().project("run-1", store)
+
+    assert view.summary.status == RunStatus.RUNNING
+    assert view.report.status == "pending"
+    assert view.report.markdown == ""
+
+
+def test_run_row_cannot_override_the_event_derived_status(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Detect a status side channel."),
+    )
+    store.set_run_status("run-1", RunStatus.SUCCEEDED, "objective_verified")
+
+    with pytest.raises(RuntimeError, match="durable event projection"):
+        RuntimeV3ViewModelProjector().project("run-1", store)
 
 
 def test_approval_decision_is_projected_without_internal_ledger_types(
@@ -238,10 +377,59 @@ def test_summary_aggregates_all_model_usage_and_runtime_quality_metrics(
             },
             idempotency_key=f"accepted-{step}",
         )
+    metric_observation = Observation(
+        observation_id="obs-metric",
+        run_id="run-metrics",
+        step=1,
+        kind="http_response",
+        target="https://target.test",
+        summary="metric evidence",
+        evidence_refs=(
+            EvidenceRef(
+                evidence_id="evidence-metric",
+                observation_id="obs-metric",
+                target="https://target.test",
+                kind="http_response",
+                summary="metric evidence",
+            ),
+        ),
+    )
+    store.append_event(
+        "run-metrics",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": metric_observation.model_dump(mode="json")},
+        idempotency_key="metric-observation",
+    )
+    metric_ledger = EvidenceLedger()
+    metric_ledger.record_observation(metric_observation)
+    metric_claim = metric_ledger.submit_claim(
+        run_id="run-metrics",
+        step=2,
+        summary="The metric evidence exists.",
+        evidence_refs=("evidence-metric",),
+    )
+    metric_decision = JudgeDecision(
+        status="accepted",
+        evidence_refs=metric_claim.evidence_refs,
+        judge_id="judge-metric",
+    )
+    metric_verdict = metric_ledger.ingest_judge_decision(
+        metric_claim,
+        metric_decision,
+    )
+    store.append_event(
+        "run-metrics",
+        RunEventType.CLAIM_SUBMITTED,
+        {"claim": metric_claim.model_dump(mode="json")},
+        idempotency_key="metric-claim",
+    )
     store.append_event(
         "run-metrics",
         RunEventType.VERDICT_RECORDED,
         {
+            "claim": metric_claim.model_dump(mode="json"),
+            "decision": metric_decision.model_dump(mode="json"),
+            "verdict": metric_verdict.model_dump(mode="json"),
             "usage": {
                 "provider": "fixture",
                 "model": "fixture-model",

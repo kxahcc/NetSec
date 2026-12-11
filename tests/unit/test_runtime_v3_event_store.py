@@ -19,6 +19,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     RunIdentityConflict,
     RuntimeV3SQLiteStore,
 )
+from netsec_agent_framework.runtime_v3.event_store import EventStoreError  # noqa: E402
 from netsec_agent_framework.runtime_v3.event_store import TerminalStateConflict  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     RunCheckpoint,
@@ -205,6 +206,23 @@ def test_run_created_is_an_atomic_task_identity_event(tmp_path: Path) -> None:
                 task_type="general",
             ),
         )
+
+
+def test_event_chain_detects_payload_tampering(tmp_path: Path) -> None:
+    db = tmp_path / "runtime-v3.sqlite3"
+    store = _store(tmp_path)
+    store.append_event("run-1", RunEventType.RUN_STARTED, {"ok": True})
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            """
+            UPDATE runtime_v3_events SET payload_json = ?
+            WHERE run_id = 'run-1' AND sequence = 2
+            """,
+            ('{"ok":false}',),
+        )
+
+    with pytest.raises(EventStoreError, match="payload hash mismatch"):
+        store.events("run-1")
 
 
 def test_cancel_is_terminal_and_updates_run_status(tmp_path: Path) -> None:

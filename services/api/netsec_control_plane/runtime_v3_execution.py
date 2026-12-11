@@ -662,10 +662,7 @@ class RuntimeV3RunManager:
         # Validate adapter/environment/task closure before changing terminal
         # state or writing a recovery event.
         self._task_for(run_id, request)
-        if (
-            summary.status != RunStatus.PAUSED
-            and not orphaned_running
-        ):
+        if not orphaned_running:
             events = self.store.events(run_id)
             cursor = events[-1].sequence if events else 0
             self.store.append_event(

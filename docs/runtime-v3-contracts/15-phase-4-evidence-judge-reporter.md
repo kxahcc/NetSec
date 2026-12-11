@@ -24,6 +24,15 @@ report schema.
 - rejected/inconclusive Judge decisions never create a finding;
 - aliases and accepted verdict IDs survive display deduplication;
 - report output is generated from canonical evidence/findings with provenance;
+- `verdict.recorded` is replayed from its stored verdict payload; canonical
+  finding identity is never recomputed during resume;
+- missing observation/claim/verdict payloads fail replay closed rather than
+  silently dropping an accepted finding;
+- the ViewModel exposes the complete `evidence -> claim -> verdict -> finding`
+  chain from the same event snapshot used by the report;
+- terminal events and the completed report carry the same `source_revision`,
+  `source_sha256`, `report_sha256` and source event lineage, and a mismatch
+  fails projection;
 - evaluator rejection remains separate from Judge acceptance and cannot create
   successful terminal state.
 

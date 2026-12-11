@@ -54,7 +54,7 @@ def _bounded_excerpt(text: str, limit: int) -> str:
     tail = max(0, limit - head)
     return (
         text[:head]
-        + "\n...[truncated; read artifact for full content]...\n"
+        + "\n...[truncated; run a narrower query if more detail is required]...\n"
         + (text[-tail:] if tail else "")
     )
 
@@ -65,7 +65,6 @@ class RuntimeV3ContextBuilder:
     evidence_pointer_limit: int = 24
     summary_chars: int = 800
     output_excerpt_chars: int = 600
-    history_limit: int = 512
 
     def stable_prefix(self, task: TaskSpec) -> dict[str, str]:
         prefix = {
@@ -115,7 +114,7 @@ class RuntimeV3ContextBuilder:
                     artifact.artifact_id for artifact in item.artifact_refs
                 ),
             }
-            for item in observations[-self.history_limit :]
+            for item in observations
         )
         evidence_pointers: list[dict[str, str]] = []
         for observation in recent:

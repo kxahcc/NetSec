@@ -64,22 +64,28 @@ def test_interaction_server_records_real_http_callback() -> None:
         assert server.port not in {0, 19090}
         assert token in callback_url
 
+        # Probe listener readiness with an invalid token. This request is not
+        # recorded; retrying the real callback could audit the same delivery
+        # twice if the server records it before the client sees a response.
         deadline = time.monotonic() + 5
         while True:
             try:
                 with urllib.request.urlopen(
-                    f"http://127.0.0.1:{server.port}/{token}?sid=abc",
+                    f"http://127.0.0.1:{server.port}/__ready",
                     timeout=2,
                 ) as response:
                     assert response.status == 200
                 break
             except OSError:
-                # Windows can briefly delay a just-created loopback listener
-                # under the full parallel test suite. Retry the real callback
-                # rather than weakening the request or recording it in-process.
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.1)
+
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{server.port}/{token}?sid=abc",
+            timeout=5,
+        ) as response:
+            assert response.status == 200
 
         entry, records = store.poll(token)
         assert entry is not None

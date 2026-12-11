@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Mapping
+from typing import Any, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
     ActionErrorCode,
@@ -11,10 +11,12 @@ from netsec_runtime_v3_contracts import (
     ArtifactRef,
     ArtifactView,
     CapabilityCallView,
+    ClaimView,
     EvaluatorFeedback,
     EvaluatorFeedbackView,
     EvidenceRef,
     EvidenceView,
+    FindingView,
     Observation,
     ObservationView,
     ReportView,
@@ -24,9 +26,11 @@ from netsec_runtime_v3_contracts import (
     RunTimelineEvent,
     RunViewModel,
     TerminationReason,
+    VerdictView,
 )
 
 from .context import _redact
+from .evidence import EvidenceLedger
 from .ports import EventStorePort
 
 
@@ -38,9 +42,16 @@ class RuntimeV3ViewModelProjector:
         run_id: str,
         event_store: EventStorePort,
     ) -> RunViewModel:
-        events = event_store.events(run_id)
-        task = event_store.task(run_id)
-        run_row = event_store.run_row(run_id)
+        snapshot_reader = getattr(event_store, "projection_snapshot", None)
+        if callable(snapshot_reader):
+            snapshot = snapshot_reader(run_id)
+            events = tuple(snapshot["events"])
+            task = snapshot["task"]
+            run_row = snapshot["run_row"]
+        else:
+            events = event_store.events(run_id)
+            task = event_store.task(run_id)
+            run_row = event_store.run_row(run_id)
         observations: list[ObservationView] = []
         actions: list[ActionView] = []
         evidence: dict[str, EvidenceView] = {}
@@ -50,6 +61,7 @@ class RuntimeV3ViewModelProjector:
         approvals: dict[str, ApprovalView] = {}
         latest_evaluator: EvaluatorFeedback | None = None
         report = ReportView(report_id=f"report-{run_id}")
+        ledger = EvidenceLedger()
         model_calls = 0
         frozen_binding = task.metadata.get("model_binding")
         provider_identities: set[str] = set(
@@ -267,6 +279,33 @@ class RuntimeV3ViewModelProjector:
                 raw = event.payload.get("report")
                 if isinstance(raw, Mapping):
                     report = ReportView.model_validate(raw)
+                    event_source_sha = str(
+                        event.payload.get("source_sha256") or ""
+                    )
+                    if (
+                        event_source_sha
+                        and report.source_sha256
+                        and event_source_sha != report.source_sha256
+                    ):
+                        raise RuntimeError(
+                            "report event envelope does not match report snapshot"
+                        )
+                    event_report_sha = str(
+                        event.payload.get("report_sha256") or ""
+                    )
+                    if (
+                        event_report_sha
+                        and report.content_sha256
+                        and event_report_sha != report.content_sha256
+                    ):
+                        raise RuntimeError(
+                            "report event envelope does not match report content"
+                        )
+            elif event.event_type == RunEventType.RUN_RESUMED:
+                report = ReportView(
+                    report_id=f"report-{run_id}",
+                    status="pending",
+                )
             elif event.event_type == RunEventType.APPROVAL_REQUESTED:
                 raw_expires_at = str(event.payload.get("expires_at") or "")
                 approval = ApprovalView(
@@ -297,11 +336,142 @@ class RuntimeV3ViewModelProjector:
                         }
                     )
 
-        status = RunStatus(str(run_row.get("status") or RunStatus.PLANNED.value))
-        terminal_raw = str(run_row.get("terminal_reason") or "")
-        terminal_reason = (
-            TerminationReason(terminal_raw) if terminal_raw else None
+        ledger.restore_from_events(events)
+        evidence = {
+            item.evidence_id: EvidenceView(
+                evidence_id=item.evidence_id,
+                observation_id=item.observation_id,
+                kind=item.kind,
+                summary=_redact(item.summary),
+                target=item.target,
+                artifact_id=item.artifact.artifact_id if item.artifact else "",
+                observed_at=item.observed_at,
+            )
+            for item in ledger.evidence_records()
+        }
+        claims = tuple(
+            ClaimView(
+                claim_id=item.claim_id,
+                step=item.step,
+                summary=_redact(item.summary),
+                evidence_ids=item.evidence_refs,
+                created_at=item.created_at,
+            )
+            for item in sorted(ledger.claims(), key=lambda value: value.claim_id)
         )
+        verdicts = tuple(
+            VerdictView(
+                verdict_id=item.verdict_id,
+                claim_id=item.claim_id,
+                canonical_finding_id=item.canonical_finding_id,
+                status=item.status,
+                reason=_redact(item.reason),
+                evidence_ids=item.evidence_refs,
+                verifier_id=item.verifier_id,
+                created_at=item.created_at,
+            )
+            for item in sorted(ledger.verdicts(), key=lambda value: value.verdict_id)
+        )
+        findings = tuple(
+            FindingView(
+                finding_id=item.finding_id,
+                title=_redact(item.title),
+                summary=_redact(item.summary),
+                evidence_ids=item.evidence_refs,
+                verdict_ids=item.verdict_ids,
+                aliases=item.aliases,
+                provenance_ids=item.provenance_ids,
+                created_at=item.created_at,
+            )
+            for item in sorted(
+                ledger.display_findings(),
+                key=lambda value: value.finding_id,
+            )
+        )
+        latest_state_event = next(
+            (
+                event
+                for event in reversed(events)
+                if event.event_type
+                in {
+                    RunEventType.RUN_FINISHED,
+                    RunEventType.RUN_CANCELLED,
+                    RunEventType.RUN_RESUMED,
+                }
+            ),
+            None,
+        )
+        if latest_state_event is not None and latest_state_event.event_type in {
+            RunEventType.RUN_FINISHED,
+            RunEventType.RUN_CANCELLED,
+        }:
+            expected_report_id = str(
+                latest_state_event.payload.get("report_id") or ""
+            )
+            expected_source_sha = str(
+                latest_state_event.payload.get("source_sha256") or ""
+            )
+            expected_source_revision = int(
+                latest_state_event.payload.get("source_revision") or 0
+            )
+            expected_source_event_ids = tuple(
+                str(item)
+                for item in latest_state_event.payload.get("source_event_ids") or ()
+            )
+            expected_report_sha = str(
+                latest_state_event.payload.get("report_sha256") or ""
+            )
+            if expected_report_id and report.report_id != expected_report_id:
+                raise RuntimeError(
+                    "terminal close references a different report"
+                )
+            if expected_source_sha and report.status != "final":
+                raise RuntimeError(
+                    "terminal close lacks a completed report"
+                )
+            if (
+                expected_source_sha
+                and report.source_sha256
+                and report.source_sha256 != expected_source_sha
+            ):
+                raise RuntimeError(
+                    "terminal close source snapshot does not match report"
+                )
+            if (
+                expected_source_revision
+                and report.source_revision
+                and report.source_revision != expected_source_revision
+            ):
+                raise RuntimeError(
+                    "terminal close revision does not match report"
+                )
+            if (
+                expected_source_event_ids
+                and report.source_event_ids
+                and set(report.source_event_ids) != set(expected_source_event_ids)
+            ):
+                raise RuntimeError(
+                    "terminal close event lineage does not match report"
+                )
+            if (
+                expected_report_sha
+                and report.content_sha256
+                and expected_report_sha != report.content_sha256
+            ):
+                raise RuntimeError(
+                    "terminal close report digest does not match report"
+                )
+        status, terminal_reason = _derive_run_state(events)
+        row_status = RunStatus(
+            str(run_row.get("status") or RunStatus.PLANNED.value)
+        )
+        row_terminal = str(run_row.get("terminal_reason") or "")
+        if row_status != status or row_terminal != (
+            terminal_reason.value if terminal_reason is not None else ""
+        ):
+            raise RuntimeError(
+                "run row state does not match the durable event projection"
+            )
         timeline = tuple(
             RunTimelineEvent(
                 sequence=event.sequence,
@@ -362,6 +532,9 @@ class RuntimeV3ViewModelProjector:
             capability_calls=tuple(calls.values()),
             observations=tuple(observations),
             evidence=tuple(evidence.values()),
+            claims=claims,
+            verdicts=verdicts,
+            findings=findings,
             artifacts=tuple(artifacts.values()),
             approvals=tuple(approvals.values()),
             evaluator_feedback=tuple(evaluator_feedback),
@@ -410,3 +583,32 @@ def _usage_float(value: object) -> float:
         return max(0.0, float(value))
     except (TypeError, ValueError, OverflowError):
         return 0.0
+
+
+def _derive_run_state(
+    events: Sequence[Any],
+) -> tuple[RunStatus, TerminationReason | None]:
+    status = RunStatus.PLANNED
+    terminal_reason: TerminationReason | None = None
+    for event in events:
+        if event.event_type == RunEventType.RUN_STARTED:
+            status = RunStatus.RUNNING
+            terminal_reason = None
+        elif event.event_type == RunEventType.RUN_PAUSED:
+            status = RunStatus.PAUSED
+            raw_reason = str(
+                event.payload.get("reason") or "awaiting_user"
+            )
+            terminal_reason = TerminationReason(raw_reason)
+        elif event.event_type == RunEventType.RUN_RESUMED:
+            status = RunStatus.RUNNING
+            terminal_reason = None
+        elif event.event_type == RunEventType.RUN_CANCELLED:
+            status = RunStatus.CANCELLED
+            raw_reason = str(event.payload.get("reason") or "cancelled")
+            terminal_reason = TerminationReason(raw_reason)
+        elif event.event_type == RunEventType.RUN_FINISHED:
+            status = RunStatus(str(event.payload.get("status") or "failed"))
+            raw_reason = str(event.payload.get("reason") or "model_finished")
+            terminal_reason = TerminationReason(raw_reason)
+    return status, terminal_reason

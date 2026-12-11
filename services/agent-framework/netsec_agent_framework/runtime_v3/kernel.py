@@ -62,6 +62,13 @@ class KernelResult:
     steps: tuple[AgentStep, ...] = ()
 
 
+@dataclass(frozen=True)
+class _CloseSnapshot:
+    source_revision: int
+    source_event_ids: tuple[str, ...]
+    source_sha256: str
+
+
 class _NullCheckpoint:
     def load(self, run_id: str):  # noqa: ANN001
         return None
@@ -524,22 +531,37 @@ class AgentKernel:
         ):
             status = RunStatus.PARTIAL
             reason = TerminationReason.CLEANUP_UNVERIFIED
+        evidence_records = (
+            self.evidence_ledger.evidence_records()
+            if self.evidence_ledger is not None
+            else ()
+        )
+        findings = (
+            self.evidence_ledger.display_findings()
+            if self.evidence_ledger is not None
+            else ()
+        )
+        close_snapshot = self._close_snapshot(
+            run_id=run_id,
+            task=task,
+            status=status,
+            reason=reason,
+            observations=observations,
+            evidence_records=evidence_records,
+            findings=findings,
+            latest_evaluator=latest_evaluator,
+        )
         report = self.report_builder.build(
             run_id=run_id,
             task=task,
             status=status,
             reason=reason,
             observations=observations,
-            evidence_records=(
-                self.evidence_ledger.evidence_records()
-                if self.evidence_ledger is not None
-                else ()
-            ),
-            findings=(
-                self.evidence_ledger.display_findings()
-                if self.evidence_ledger is not None
-                else ()
-            ),
+            evidence_records=evidence_records,
+            findings=findings,
+            source_event_ids=close_snapshot.source_event_ids,
+            source_revision=close_snapshot.source_revision,
+            source_sha256=close_snapshot.source_sha256,
         )
         checkpoint = self._checkpoint(
             run_id=run_id,
@@ -558,7 +580,11 @@ class AgentKernel:
         self._append_event(
             run_id,
             RunEventType.REPORT_STARTED,
-            {"report_id": report.report_id},
+            {
+                "report_id": report.report_id,
+                "source_revision": close_snapshot.source_revision,
+                "source_sha256": close_snapshot.source_sha256,
+            },
             actor="platform",
             idempotency_key=f"report-start:{report_key}",
             checkpoint=checkpoint,
@@ -569,6 +595,9 @@ class AgentKernel:
             {
                 "report": report.model_dump(mode="json"),
                 "summary": "final report generated",
+                "source_revision": close_snapshot.source_revision,
+                "source_sha256": close_snapshot.source_sha256,
+                "report_sha256": report.content_sha256,
             },
             actor="platform",
             idempotency_key=f"report-complete:{report_key}",
@@ -582,6 +611,10 @@ class AgentKernel:
                 "answer": answer,
                 "answer_present": bool(answer),
                 "report_id": report.report_id,
+                "source_event_ids": list(close_snapshot.source_event_ids),
+                "source_revision": close_snapshot.source_revision,
+                "source_sha256": close_snapshot.source_sha256,
+                "report_sha256": report.content_sha256,
                 "summary": f"run closed: {status.value}/{reason.value}",
             },
             actor="platform",
@@ -605,6 +638,48 @@ class AgentKernel:
             observations=tuple(observations),
             answer=answer,
             steps=tuple(self._steps_by_run.get(run_id, ())),
+        )
+
+    def _close_snapshot(
+        self,
+        *,
+        run_id: str,
+        task: TaskSpec,
+        status: RunStatus,
+        reason: TerminationReason,
+        observations: Sequence[Observation],
+        evidence_records: Sequence[Any],
+        findings: Sequence[Any],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> _CloseSnapshot:
+        events = self.event_store.events(run_id) if self.event_store else ()
+        source_revision = events[-1].sequence if events else 0
+        source_event_ids = tuple(event.event_id for event in events)
+        state = {
+            "task": task.model_dump(mode="json"),
+            "status": status.value,
+            "reason": reason.value,
+            "observations": [
+                item.model_dump(mode="json") for item in observations
+            ],
+            "evidence": [
+                item.model_dump(mode="json") for item in evidence_records
+            ],
+            "findings": [item.model_dump(mode="json") for item in findings],
+            "mutation_state": self._mutation_state(observations),
+            "latest_evaluator": (
+                latest_evaluator.model_dump(mode="json")
+                if latest_evaluator is not None
+                else None
+            ),
+            "source_event_ids": source_event_ids,
+        }
+        return _CloseSnapshot(
+            source_revision=source_revision,
+            source_event_ids=source_event_ids,
+            source_sha256=hashlib.sha256(
+                _canonical_json(state).encode("utf-8")
+            ).hexdigest(),
         )
 
     def _pause(

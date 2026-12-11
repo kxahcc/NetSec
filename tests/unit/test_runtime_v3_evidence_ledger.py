@@ -3,17 +3,24 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import EvidenceLedger  # noqa: E402
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    EvidenceLedger,
+    RuntimeV3SQLiteStore,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ArtifactRef,
     EvidenceRef,
     JudgeDecision,
     Observation,
+    RunEventType,
+    TaskSpec,
 )
 
 
@@ -78,6 +85,37 @@ def test_artifact_only_observation_creates_evidence_without_model_help() -> None
     assert len(records) == 1
     assert records[0].artifact == artifact
     assert records[0].observation_id == "obs-raw"
+
+
+def test_evidence_identity_cannot_be_rebound_to_different_content() -> None:
+    ledger = EvidenceLedger()
+    ledger.record_observation(_observation("obs-1", "evidence-1"))
+    conflicting = _observation("obs-2", "evidence-1").model_copy(
+        update={"summary": "different evidence content"}
+    )
+
+    with pytest.raises(ValueError, match="evidence identity conflict"):
+        ledger.record_observation(conflicting)
+
+
+def test_duplicate_claim_submission_is_idempotent() -> None:
+    ledger = EvidenceLedger()
+    ledger.record_observation(_observation("obs-1", "evidence-1"))
+    first = ledger.submit_claim(
+        run_id="run-1",
+        step=1,
+        summary="The same supported claim.",
+        evidence_refs=("evidence-1",),
+    )
+    second = ledger.submit_claim(
+        run_id="run-1",
+        step=1,
+        summary="The same supported claim.",
+        evidence_refs=("evidence-1",),
+    )
+
+    assert second is first
+    assert ledger.claims() == (first,)
 
 
 def test_aliases_and_all_accepted_verdicts_survive_display_dedup() -> None:
@@ -145,6 +183,34 @@ def test_rejected_claim_creates_no_finding_but_keeps_verdict() -> None:
     assert ledger.verdicts() == (verdict,)
 
 
+def test_canonical_ledger_redacts_claim_evidence_and_verdict_reason() -> None:
+    ledger = EvidenceLedger()
+    observation = _observation("obs-1", "evidence-1")
+    observation = observation.model_copy(
+        update={"summary": "target token=super-secret"}
+    )
+    ledger.record_observation(observation)
+    claim = ledger.submit_claim(
+        run_id="run-1",
+        step=1,
+        summary="Observed password=super-secret",
+        evidence_refs=("evidence-1",),
+    )
+    verdict = ledger.ingest_judge_decision(
+        claim,
+        JudgeDecision(
+            status="accepted",
+            evidence_refs=claim.evidence_refs,
+            judge_id="judge-1",
+            reason="authorization=Bearer super-secret",
+        ),
+    )
+
+    assert "super-secret" not in claim.summary
+    assert "super-secret" not in ledger.evidence("evidence-1").summary
+    assert "super-secret" not in verdict.reason
+
+
 def test_provenance_contains_the_complete_chain() -> None:
     ledger = EvidenceLedger()
     ledger.record_observation(_observation("obs-1", "evidence-1"))
@@ -166,3 +232,112 @@ def test_provenance_contains_the_complete_chain() -> None:
     assert claim.claim_id in provenance
     assert verdict.verdict_id in provenance
     assert finding.finding_id in provenance
+
+
+def test_replay_uses_the_verdict_creation_identity_not_a_new_digest(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "identity.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Preserve finding identity."),
+    )
+    observation = _observation("obs-1", "evidence-1")
+    store.append_event(
+        "run-1",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": observation.model_dump(mode="json")},
+        idempotency_key="observation-1",
+    )
+    ledger = EvidenceLedger()
+    ledger.record_observation(observation)
+    claim = ledger.submit_claim(
+        run_id="run-1",
+        step=1,
+        summary="The endpoint exposes the marker.",
+        evidence_refs=("evidence-1",),
+    )
+    decision = JudgeDecision(
+        status="accepted",
+        evidence_refs=claim.evidence_refs,
+        judge_id="judge-1",
+        finding_signature="marker-exposed",
+    )
+    created = ledger.ingest_judge_decision(claim, decision)
+    frozen = created.model_copy(
+        update={
+            "verdict_id": "verdict-frozen",
+            "canonical_finding_id": "finding-frozen",
+        }
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.CLAIM_SUBMITTED,
+        {"claim": claim.model_dump(mode="json")},
+        idempotency_key="claim-1",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.VERDICT_RECORDED,
+        {
+            "claim": claim.model_dump(mode="json"),
+            "decision": decision.model_dump(mode="json"),
+            "verdict": frozen.model_dump(mode="json"),
+        },
+        idempotency_key="verdict-1",
+    )
+
+    restored = EvidenceLedger()
+    restored.restore_from_events(store.events("run-1"))
+    restored.restore_from_events(store.events("run-1"))
+
+    assert restored.verdicts() == (frozen,)
+    assert len(restored.findings()) == 1
+    assert restored.findings()[0].finding_id == "finding-frozen"
+
+
+def test_replay_fails_closed_when_a_verdict_event_is_incomplete(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "incomplete.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Reject incomplete verdict history."),
+    )
+    observation = _observation("obs-1", "evidence-1")
+    store.append_event(
+        "run-1",
+        RunEventType.OBSERVATION_RECORDED,
+        {"observation": observation.model_dump(mode="json")},
+        idempotency_key="observation-1",
+    )
+    ledger = EvidenceLedger()
+    ledger.record_observation(observation)
+    claim = ledger.submit_claim(
+        run_id="run-1",
+        step=1,
+        summary="Claim with durable evidence.",
+        evidence_refs=("evidence-1",),
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.CLAIM_SUBMITTED,
+        {"claim": claim.model_dump(mode="json")},
+        idempotency_key="claim-1",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.VERDICT_RECORDED,
+        {
+            "claim": claim.model_dump(mode="json"),
+            "decision": JudgeDecision(
+                status="accepted",
+                evidence_refs=claim.evidence_refs,
+                judge_id="judge-1",
+            ).model_dump(mode="json"),
+        },
+        idempotency_key="verdict-1",
+    )
+
+    with pytest.raises(ValueError, match="missing its durable"):
+        EvidenceLedger().restore_from_events(store.events("run-1"))
