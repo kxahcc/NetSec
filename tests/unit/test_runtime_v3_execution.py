@@ -434,6 +434,94 @@ def test_runtime_manager_requires_an_explicit_budget_extension(
     assert store.task("run-budget").metadata["max_steps_revised_from"] == 40
 
 
+def test_runtime_manager_preflights_resume_before_reopening_terminal_state(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: SimpleNamespace(configured=True),
+        secret_provider=lambda: {},
+    )
+    task = TaskSpec(
+        task_id="task-invalid-adapter",
+        objective="Resume a task whose adapter is no longer registered.",
+        task_type="benchmark",
+        adapter_id="missing.adapter",
+        metadata={"max_steps": 32},
+    )
+    store.create_run("run-invalid-adapter", task)
+    store.append_event("run-invalid-adapter", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-invalid-adapter",
+        RunEventType.RUN_FINISHED,
+        {"status": "failed", "reason": "provider_failed"},
+    )
+
+    with pytest.raises(ValueError, match="adapter is not registered"):
+        manager.resume("run-invalid-adapter", reason="retry")
+
+    assert store.run_row("run-invalid-adapter")["terminal_reason"] == "provider_failed"
+    assert store.events("run-invalid-adapter")[-1].event_type == RunEventType.RUN_FINISHED
+
+
+def test_runtime_manager_can_adopt_an_orphaned_resumed_run(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: SimpleNamespace(configured=True),
+        secret_provider=lambda: {},
+    )
+    task = TaskSpec(
+        task_id="task-orphan",
+        objective="Adopt an interrupted resumed run.",
+        task_type="general",
+        metadata={"max_steps": 32},
+    )
+    store.create_run("run-orphan", task)
+    store.append_event("run-orphan", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-orphan",
+        RunEventType.RUN_FINISHED,
+        {"status": "failed", "reason": "provider_failed"},
+    )
+    store.append_event(
+        "run-orphan",
+        RunEventType.RUN_RESUMED,
+        {
+            "previous_terminal_reason": "provider_failed",
+            "resume_reason": "interrupted before thread start",
+            "max_steps": 32,
+            "revised_from_max_steps": 32,
+        },
+        actor="operator",
+        idempotency_key="orphan-resume",
+    )
+    starts: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        manager,
+        "start",
+        lambda request, *, run_id, bundle_factory=None: (
+            starts.append((run_id, request.max_steps)) or run_id
+        ),
+    )
+
+    summary = manager.resume("run-orphan", reason="adopt orphan")
+
+    assert summary.status == RunStatus.RUNNING
+    assert starts == [("run-orphan", 32)]
+    assert [event.event_type for event in store.events("run-orphan")].count(
+        RunEventType.RUN_RESUMED
+    ) == 1
+
+
 def test_resume_uses_the_model_binding_frozen_at_run_creation(
     tmp_path: Path,
 ) -> None:

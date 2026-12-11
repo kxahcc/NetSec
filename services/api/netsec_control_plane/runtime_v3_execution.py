@@ -598,6 +598,9 @@ class RuntimeV3RunManager:
     ) -> Any:
         summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
         terminal_reason = str(summary.terminal_reason or "")
+        with self._lock:
+            active_in_process = run_id in self._threads
+        orphaned_running = summary.status == RunStatus.RUNNING and not active_in_process
         resumable_failure = summary.status == RunStatus.FAILED and terminal_reason in {
             TerminationReason.PROVIDER_FAILED.value,
             TerminationReason.MODEL_PROTOCOL_FAILED.value,
@@ -606,7 +609,12 @@ class RuntimeV3RunManager:
             summary.status == RunStatus.PARTIAL
             and terminal_reason == TerminationReason.BUDGET_EXHAUSTED.value
         )
-        if summary.status != RunStatus.PAUSED and not resumable_failure and not budget_exhausted:
+        if (
+            summary.status != RunStatus.PAUSED
+            and not orphaned_running
+            and not resumable_failure
+            and not budget_exhausted
+        ):
             raise ValueError(
                 f"run {run_id} is not resumable from status {summary.status.value}"
             )
@@ -627,7 +635,14 @@ class RuntimeV3RunManager:
             if run_id in self._threads:
                 raise ValueError(f"run {run_id} is already active")
             self._controls.pop(run_id, None)
-        if summary.status != RunStatus.PAUSED:
+        request = self._request_from_stored_task(run_id)
+        # Validate adapter/environment/task closure before changing terminal
+        # state or writing a recovery event.
+        self._task_for(run_id, request)
+        if (
+            summary.status != RunStatus.PAUSED
+            and not orphaned_running
+        ):
             events = self.store.events(run_id)
             cursor = events[-1].sequence if events else 0
             self.store.append_event(
@@ -644,7 +659,7 @@ class RuntimeV3RunManager:
                 idempotency_key=f"operator-resume:{run_id}:{cursor}",
             )
         self.start(
-            self._request_from_stored_task(run_id),
+            request,
             run_id=run_id,
             bundle_factory=self._bundle_factories.get(run_id),
         )
