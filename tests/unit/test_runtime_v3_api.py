@@ -260,8 +260,8 @@ def test_runtime_v3_lifecycle_control_routes_are_explicit(tmp_path: Path) -> Non
             pause_controller=lambda run_id: (
                 calls.append(("pause", run_id, "")) or summary
             ),
-            resume_controller=lambda run_id: (
-                calls.append(("resume", run_id, "")) or summary
+            resume_controller=lambda run_id, *, reason, max_steps: (
+                calls.append(("resume", run_id, f"{reason}:{max_steps}")) or summary
             ),
             cancel_controller=lambda run_id, *, reason: (
                 calls.append(("cancel", run_id, reason)) or summary
@@ -271,13 +271,16 @@ def test_runtime_v3_lifecycle_control_routes_are_explicit(tmp_path: Path) -> Non
     client = TestClient(app)
 
     paused = client.post("/runtime-v3/runs/run-1:pause", json={"reason": "operator"})
-    resumed = client.post("/runtime-v3/runs/run-1:resume", json={"reason": "operator"})
+    resumed = client.post(
+        "/runtime-v3/runs/run-1:resume",
+        json={"reason": "operator", "max_steps": 120},
+    )
     cancelled = client.post("/runtime-v3/runs/run-1:cancel", json={"reason": "operator"})
 
     assert [paused.status_code, resumed.status_code, cancelled.status_code] == [200, 200, 200]
     assert calls == [
         ("pause", "run-1", ""),
-        ("resume", "run-1", ""),
+        ("resume", "run-1", "operator:120"),
         ("cancel", "run-1", "operator"),
     ]
 

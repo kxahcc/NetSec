@@ -27,6 +27,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     ScopeEnvelope,
     ToolRuntime,
     ToolRuntimeAdapter,
+    ModelProviderAdapter,
 )
 from netsec_agent_framework.runtime_v3.errors import ModelProtocolError  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
@@ -223,6 +224,15 @@ def test_model_json_parser_accepts_fenced_action_and_rejects_plain_text() -> Non
         _parse_json_object("not json")
 
 
+def test_model_json_parser_repairs_safe_llm_json_syntax() -> None:
+    raw = '{"kind":"observation","observation":"line one\nline two","evidence_refs":[],}'
+    assert _parse_json_object(raw) == {
+        "kind": "observation",
+        "observation": "line one\nline two",
+        "evidence_refs": [],
+    }
+
+
 def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None:
     calls: list[dict[str, object]] = []
 
@@ -296,6 +306,132 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
         (),
     )
     assert "submit_solution" not in calls[-1]["messages"][0]["content"]
+
+
+def test_model_provider_adapter_preserves_usage_when_json_is_rejected() -> None:
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            return SimpleNamespace(
+                message={"content": "not json"},
+                usage={
+                    "prompt_tokens": 20,
+                    "cached_prompt_tokens": 5,
+                    "uncached_prompt_tokens": 15,
+                    "completion_tokens": 3,
+                },
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+        cost_estimator=lambda provider, model, prompt, completion, cached: 0.25,
+    )
+    adapter = ModelProviderAdapter(call=call, max_attempts=1)
+
+    with pytest.raises(ModelProtocolError, match="JSON"):
+        adapter.decide(
+            ModelVisibleContext(
+                run_id="run-protocol-usage",
+                step=1,
+                objective="Finish the fixture.",
+            ),
+            (),
+        )
+
+    assert adapter.last_usage["prompt_tokens"] == 20
+    assert adapter.last_usage["completion_tokens"] == 3
+    assert adapter.last_usage["estimated_cost_usd"] == 0.25
+
+
+def test_runtime_manager_reopens_a_protocol_failed_checkpoint(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: SimpleNamespace(configured=True),
+        secret_provider=lambda: {},
+    )
+    task = TaskSpec(
+        task_id="task-resume",
+        objective="Continue after a parser repair.",
+        task_type="general",
+        metadata={"max_steps": 96},
+    )
+    store.create_run("run-resume", task)
+    store.append_event("run-resume", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-resume",
+        RunEventType.RUN_FINISHED,
+        {"status": "failed", "reason": "model_protocol_failed"},
+    )
+    starts: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        manager,
+        "start",
+        lambda request, *, run_id, bundle_factory=None: (
+            starts.append((run_id, request.max_steps)) or run_id
+        ),
+    )
+
+    summary = manager.resume("run-resume", reason="JSON repair deployed")
+
+    assert summary.status == RunStatus.RUNNING
+    assert starts == [("run-resume", 96)]
+    assert store.events("run-resume")[-1].event_type == RunEventType.RUN_RESUMED
+
+
+def test_runtime_manager_requires_an_explicit_budget_extension(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: SimpleNamespace(configured=True),
+        secret_provider=lambda: {},
+    )
+    task = TaskSpec(
+        task_id="task-budget",
+        objective="Continue after an exhausted budget.",
+        task_type="general",
+        metadata={"max_steps": 40},
+    )
+    store.create_run("run-budget", task)
+    store.append_event("run-budget", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-budget",
+        RunEventType.RUN_FINISHED,
+        {"status": "partial", "reason": "budget_exhausted"},
+    )
+    starts: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        manager,
+        "start",
+        lambda request, *, run_id, bundle_factory=None: (
+            starts.append((run_id, request.max_steps)) or run_id
+        ),
+    )
+
+    with pytest.raises(ValueError, match="explicit higher max_steps"):
+        manager.resume("run-budget")
+
+    summary = manager.resume(
+        "run-budget",
+        reason="operator-approved continuation",
+        max_steps=64,
+    )
+
+    assert summary.status == RunStatus.RUNNING
+    assert starts == [("run-budget", 64)]
+    assert store.task("run-budget").metadata["max_steps_revised_from"] == 40
 
 
 def test_resume_uses_the_model_binding_frozen_at_run_creation(

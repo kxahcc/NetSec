@@ -136,12 +136,15 @@ def create_runtime_v3_router(
         request: RuntimeV3RunControlRequest,
         http_request: Request,
     ) -> Any:
-        del request
         authorize(control_authorizer, http_request, run_id)
         if resume_controller is None:
             raise HTTPException(status_code=503, detail="resume authority is unavailable")
         try:
-            return resume_controller(run_id).model_dump(mode="json")
+            return resume_controller(
+                run_id,
+                reason=request.reason,
+                max_steps=request.max_steps,
+            ).model_dump(mode="json")
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
 

@@ -16,6 +16,7 @@ from netsec_runtime_v3_contracts import (
     RunLease,
     RunStatus,
     TaskSpec,
+    TerminationReason,
 )
 
 
@@ -264,6 +265,61 @@ class RuntimeV3SQLiteStore:
                 connection.rollback()
                 raise
 
+    def extend_run_max_steps(self, run_id: str, max_steps: int) -> TaskSpec:
+        """Explicitly extend a terminal run's step budget before a resume.
+
+        A run's task identity is immutable. The sole authorized revision is the
+        operator-selected execution bound, recorded again in the RESUMED event.
+        """
+
+        requested = int(max_steps)
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT task_json, terminal_reason FROM runtime_v3_runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if row is None:
+                    raise EventStoreError(f"unknown run: {run_id}")
+                reason = str(row["terminal_reason"] or "")
+                if reason not in {
+                    TerminationReason.PROVIDER_FAILED.value,
+                    TerminationReason.MODEL_PROTOCOL_FAILED.value,
+                    TerminationReason.BUDGET_EXHAUSTED.value,
+                }:
+                    raise TerminalStateConflict(
+                        f"run {run_id} is not eligible for a budget extension"
+                    )
+                task = TaskSpec.model_validate_json(row["task_json"])
+                current = int(task.metadata.get("max_steps") or 0)
+                if requested <= current:
+                    raise ValueError(
+                        f"max_steps must increase beyond the current bound {current}"
+                    )
+                updated = task.model_copy(
+                    update={
+                        "metadata": {
+                            **task.metadata,
+                            "max_steps": requested,
+                            "max_steps_revised_from": current,
+                        }
+                    }
+                )
+                connection.execute(
+                    "UPDATE runtime_v3_runs SET task_json = ?, updated_at = ? WHERE run_id = ?",
+                    (
+                        _canonical_json(updated.model_dump(mode="json")),
+                        _utc_now().isoformat(),
+                        run_id,
+                    ),
+                )
+                connection.commit()
+                return updated
+            except Exception:
+                connection.rollback()
+                raise
+
     def _existing_idempotent_event(
         self,
         connection: sqlite3.Connection,
@@ -330,22 +386,66 @@ class RuntimeV3SQLiteStore:
                 if existing is not None:
                     connection.commit()
                     return existing
-                terminal = connection.execute(
+                last_state_event = connection.execute(
                     """
                     SELECT event_type FROM runtime_v3_events
-                    WHERE run_id = ? AND event_type IN (?, ?)
+                    WHERE run_id = ? AND event_type IN (?, ?, ?)
                     ORDER BY sequence DESC LIMIT 1
                     """,
                     (
                         run_id,
                         RunEventType.RUN_FINISHED.value,
                         RunEventType.RUN_CANCELLED.value,
+                        RunEventType.RUN_RESUMED.value,
                     ),
                 ).fetchone()
-                if terminal is not None:
-                    raise TerminalStateConflict(
-                        f"run {run_id} is already terminal: {terminal['event_type']}"
+                if last_state_event is not None and last_state_event["event_type"] in {
+                    RunEventType.RUN_FINISHED.value,
+                    RunEventType.RUN_CANCELLED.value,
+                }:
+                    previous_reason = str(
+                        payload.get("previous_terminal_reason") or ""
                     )
+                    current_run = connection.execute(
+                        """
+                        SELECT terminal_reason, task_json
+                        FROM runtime_v3_runs WHERE run_id = ?
+                        """,
+                        (run_id,),
+                    ).fetchone()
+                    if (
+                        event_type != RunEventType.RUN_RESUMED
+                        or actor != "operator"
+                        or previous_reason
+                        not in {
+                            TerminationReason.PROVIDER_FAILED.value,
+                            TerminationReason.MODEL_PROTOCOL_FAILED.value,
+                            TerminationReason.BUDGET_EXHAUSTED.value,
+                        }
+                        or current_run is None
+                        or str(current_run["terminal_reason"] or "")
+                        != previous_reason
+                    ):
+                        raise TerminalStateConflict(
+                            f"run {run_id} is already terminal: "
+                            f"{last_state_event['event_type']}"
+                        )
+                    if previous_reason == TerminationReason.BUDGET_EXHAUSTED.value:
+                        task = TaskSpec.model_validate_json(current_run["task_json"])
+                        current_bound = int(task.metadata.get("max_steps") or 0)
+                        revised_from = int(
+                            task.metadata.get("max_steps_revised_from") or -1
+                        )
+                        requested_bound = int(payload.get("max_steps") or 0)
+                        if (
+                            revised_from < 0
+                            or requested_bound <= revised_from
+                            or requested_bound != current_bound
+                        ):
+                            raise TerminalStateConflict(
+                                "budget-exhausted resume requires an explicit "
+                                "task-bound extension"
+                            )
                 last = connection.execute(
                     """
                     SELECT *
@@ -425,6 +525,15 @@ class RuntimeV3SQLiteStore:
                         WHERE run_id = ?
                         """,
                         (status, reason, occurred_at, run_id),
+                    )
+                elif event_type == RunEventType.RUN_RESUMED:
+                    connection.execute(
+                        """
+                        UPDATE runtime_v3_runs
+                        SET status = ?, terminal_reason = '', updated_at = ?
+                        WHERE run_id = ?
+                        """,
+                        (RunStatus.RUNNING.value, occurred_at, run_id),
                     )
                 connection.commit()
             except Exception:

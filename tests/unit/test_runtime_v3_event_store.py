@@ -19,6 +19,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     RunIdentityConflict,
     RuntimeV3SQLiteStore,
 )
+from netsec_agent_framework.runtime_v3.event_store import TerminalStateConflict  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     RunCheckpoint,
     RunEventType,
@@ -217,6 +218,82 @@ def test_cancel_is_terminal_and_updates_run_status(tmp_path: Path) -> None:
 
     row = store.run_row("run-1")
     assert row["status"] == RunStatus.CANCELLED
+
+
+def test_recoverable_terminal_run_can_resume_from_the_same_event_history(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    store.append_event("run-1", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_FINISHED,
+        {"status": "failed", "reason": "model_protocol_failed"},
+    )
+
+    resumed = store.append_event(
+        "run-1",
+        RunEventType.RUN_RESUMED,
+        {
+            "event_cursor": 3,
+            "previous_terminal_reason": "model_protocol_failed",
+            "resume_reason": "parser repaired",
+            "max_steps": 96,
+        },
+        actor="operator",
+        idempotency_key="operator-resume:run-1:3",
+    )
+    continued = store.append_event(
+        "run-1",
+        RunEventType.MODEL_DECISION,
+        {"kind": "finish"},
+        idempotency_key="after-resume",
+    )
+
+    assert resumed.sequence == 4
+    assert continued.sequence == 5
+    row = store.run_row("run-1")
+    assert row["status"] == RunStatus.RUNNING
+    assert row["terminal_reason"] == ""
+
+
+def test_budget_extension_revises_only_the_operator_selected_bound(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    task = TaskSpec(
+        task_id="task-1",
+        objective="Recover the flag.",
+        task_type="general",
+        metadata={"max_steps": 8, "stable": "value"},
+    )
+    store.create_run("run-1", task)
+    store.append_event("run-1", RunEventType.RUN_STARTED, {})
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_FINISHED,
+        {"status": "partial", "reason": "budget_exhausted"},
+    )
+
+    with pytest.raises(TerminalStateConflict, match="task-bound extension"):
+        store.append_event(
+            "run-1",
+            RunEventType.RUN_RESUMED,
+            {
+                "previous_terminal_reason": "budget_exhausted",
+                "max_steps": 12,
+                "revised_from_max_steps": 8,
+            },
+            actor="operator",
+            idempotency_key="unapproved-budget-resume",
+        )
+
+    updated = store.extend_run_max_steps("run-1", 12)
+
+    assert updated.metadata["max_steps"] == 12
+    assert updated.metadata["max_steps_revised_from"] == 8
+    assert updated.metadata["stable"] == "value"
+    assert store.task("run-1").metadata["max_steps"] == 12
 
 
 def test_lease_enforces_one_active_writer(tmp_path: Path) -> None:

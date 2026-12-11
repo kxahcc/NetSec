@@ -44,6 +44,7 @@ from netsec_runtime_v3_contracts import (
     ModelVisibleContext,
     OutcomeContract,
     OutcomeKind,
+    RunEventType,
     RunStatus,
     TaskSpec,
     TerminationReason,
@@ -194,24 +195,55 @@ class ModelBackedJudge:
             )
 
 
+_MODEL_JSON_REPAIR = (
+    "Return exactly one complete JSON object for one allowed action. Do not use "
+    "markdown, prose, arrays, comments, trailing commas, or unescaped newlines "
+    "inside string values."
+)
+
+
+def _loads_json_with_safe_repair(candidate: str) -> Any:
+    try:
+        return json.loads(candidate, strict=False)
+    except json.JSONDecodeError as original:
+        # Models occasionally emit a raw control character inside a JSON string
+        # or a single trailing comma. Both repairs are syntax-only and leave the
+        # semantic action untouched. Anything else remains a protocol failure.
+        repaired = re.sub(r",(\s*[}\]])", r"\1", candidate)
+        if repaired == candidate:
+            raise original
+        try:
+            return json.loads(repaired, strict=False)
+        except json.JSONDecodeError:
+            raise original from None
+
+
 def _parse_json_object(text: str) -> dict[str, Any]:
-    stripped = text.strip()
+    stripped = text.lstrip("\ufeff").strip()
     if stripped.startswith("```"):
         stripped = re.sub(r"^```(?:json)?\s*", "", stripped)
         stripped = re.sub(r"\s*```$", "", stripped)
     try:
-        value = json.loads(stripped)
+        value = _loads_json_with_safe_repair(stripped)
     except json.JSONDecodeError:
         start = stripped.find("{")
         end = stripped.rfind("}")
         if start < 0 or end <= start:
-            raise ModelProtocolError("model response did not contain a JSON object")
+            raise ModelProtocolError(
+                "model response did not contain a JSON object. "
+                + _MODEL_JSON_REPAIR
+            )
         try:
-            value = json.loads(stripped[start : end + 1])
+            value = _loads_json_with_safe_repair(stripped[start : end + 1])
         except json.JSONDecodeError as exc:
-            raise ModelProtocolError(f"invalid model JSON: {exc}") from exc
+            raise ModelProtocolError(
+                f"invalid model JSON: {exc}. " + _MODEL_JSON_REPAIR
+            ) from exc
     if not isinstance(value, dict):
-        raise ModelProtocolError("model action must be a JSON object")
+        raise ModelProtocolError(
+            f"model action must be a JSON object, got {type(value).__name__}. "
+            + _MODEL_JSON_REPAIR
+        )
     return value
 
 
@@ -557,14 +589,60 @@ class RuntimeV3RunManager:
             thread.join(timeout=10)
         return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
 
-    def resume(self, run_id: str) -> Any:
+    def resume(
+        self,
+        run_id: str,
+        *,
+        reason: str = "operator_request",
+        max_steps: int | None = None,
+    ) -> Any:
         summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
-        if summary.status != RunStatus.PAUSED:
-            raise ValueError(f"run {run_id} is not paused")
+        terminal_reason = str(summary.terminal_reason or "")
+        resumable_failure = summary.status == RunStatus.FAILED and terminal_reason in {
+            TerminationReason.PROVIDER_FAILED.value,
+            TerminationReason.MODEL_PROTOCOL_FAILED.value,
+        }
+        budget_exhausted = (
+            summary.status == RunStatus.PARTIAL
+            and terminal_reason == TerminationReason.BUDGET_EXHAUSTED.value
+        )
+        if summary.status != RunStatus.PAUSED and not resumable_failure and not budget_exhausted:
+            raise ValueError(
+                f"run {run_id} is not resumable from status {summary.status.value}"
+            )
+        if budget_exhausted and max_steps is None:
+            raise ValueError(
+                "budget-exhausted run requires an explicit higher max_steps"
+            )
+        task = self.store.task(run_id)
+        current_max_steps = int(task.metadata.get("max_steps") or 96)
+        if max_steps is not None:
+            if max_steps <= current_max_steps:
+                raise ValueError(
+                    "max_steps must increase beyond the current bound "
+                    f"{current_max_steps}"
+                )
+            task = self.store.extend_run_max_steps(run_id, max_steps)
         with self._lock:
             if run_id in self._threads:
                 raise ValueError(f"run {run_id} is already active")
             self._controls.pop(run_id, None)
+        if summary.status != RunStatus.PAUSED:
+            events = self.store.events(run_id)
+            cursor = events[-1].sequence if events else 0
+            self.store.append_event(
+                run_id,
+                RunEventType.RUN_RESUMED,
+                {
+                    "event_cursor": cursor,
+                    "previous_terminal_reason": terminal_reason,
+                    "resume_reason": reason[:800],
+                    "max_steps": int(task.metadata.get("max_steps") or 96),
+                    "revised_from_max_steps": current_max_steps,
+                },
+                actor="operator",
+                idempotency_key=f"operator-resume:{run_id}:{cursor}",
+            )
         self.start(
             self._request_from_stored_task(run_id),
             run_id=run_id,

@@ -136,7 +136,7 @@ def test_persistent_malformed_actions_fail_with_bounded_classification() -> None
     ).run(_task(), run_id="run-bounded")
 
     assert result.status == RunStatus.FAILED
-    assert result.reason == TerminationReason.PROVIDER_FAILED
+    assert result.reason == TerminationReason.MODEL_PROTOCOL_FAILED
 
 
 def test_model_provider_adapter_retries_transient_errors() -> None:

@@ -40,8 +40,12 @@ class ModelProviderAdapter:
                 raw = self.call(context, capabilities)
                 self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
             except (ProviderUnavailableError, ConnectionError) as exc:
+                self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
                 last_error = exc
                 continue
+            except Exception:
+                self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
+                raise
             if isinstance(raw, AgentAction):
                 return raw
             try:

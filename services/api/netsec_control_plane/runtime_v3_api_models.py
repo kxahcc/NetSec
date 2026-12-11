@@ -43,6 +43,7 @@ class RuntimeV3RunControlRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     reason: str = Field(default="operator_request", max_length=800)
+    max_steps: int | None = Field(default=None, ge=1, le=10000)
 
 
 class RuntimeV3EngagementRunCreateRequest(BaseModel):

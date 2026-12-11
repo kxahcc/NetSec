@@ -114,7 +114,7 @@ class AgentKernel:
         provider_identity: str = "",
         report_builder: RuntimeReportBuilder | None = None,
         provider_retry_limit: int = 1,
-        max_protocol_failures: int = 2,
+        max_protocol_failures: int = 4,
         termination_evaluator: RuntimeTerminationEvaluator | None = None,
         control_check: Callable[[str, int], str | None] | None = None,
     ) -> None:
@@ -548,12 +548,19 @@ class AgentKernel:
             latest_evaluator=latest_evaluator,
             terminal_candidates=(reason.value,),
         )
+        prior_report_count = 0
+        if self.event_store is not None:
+            prior_report_count = sum(
+                event.event_type == RunEventType.REPORT_COMPLETED
+                for event in self.event_store.events(run_id)
+            )
+        report_key = f"{report.report_id}:{prior_report_count}"
         self._append_event(
             run_id,
             RunEventType.REPORT_STARTED,
             {"report_id": report.report_id},
             actor="platform",
-            idempotency_key=f"report-start:{report.report_id}",
+            idempotency_key=f"report-start:{report_key}",
             checkpoint=checkpoint,
         )
         self._append_event(
@@ -564,7 +571,7 @@ class AgentKernel:
                 "summary": "final report generated",
             },
             actor="platform",
-            idempotency_key=f"report-complete:{report.report_id}",
+            idempotency_key=f"report-complete:{report_key}",
         )
         self._append_event(
             run_id,
@@ -1001,31 +1008,51 @@ class AgentKernel:
                     RunEventType.RUN_FINISHED,
                     RunEventType.RUN_CANCELLED,
                 }:
-                    default_status = (
-                        RunStatus.CANCELLED
-                        if event.event_type == RunEventType.RUN_CANCELLED
-                        else RunStatus.FAILED
-                    )
-                    status = RunStatus(str(event.payload.get("status") or default_status))
-                    reason = TerminationReason(
-                        str(
-                            event.payload.get("reason")
-                            or (
-                                TerminationReason.CANCELLED.value
-                                if status == RunStatus.CANCELLED
-                                else TerminationReason.MODEL_FINISHED.value
-                            )
+                    continue
+            latest_state_event = next(
+                (
+                    event
+                    for event in reversed(existing)
+                    if event.event_type
+                    in {
+                        RunEventType.RUN_FINISHED,
+                        RunEventType.RUN_CANCELLED,
+                        RunEventType.RUN_RESUMED,
+                    }
+                ),
+                None,
+            )
+            if latest_state_event is not None and latest_state_event.event_type in {
+                RunEventType.RUN_FINISHED,
+                RunEventType.RUN_CANCELLED,
+            }:
+                default_status = (
+                    RunStatus.CANCELLED
+                    if latest_state_event.event_type == RunEventType.RUN_CANCELLED
+                    else RunStatus.FAILED
+                )
+                status = RunStatus(
+                    str(latest_state_event.payload.get("status") or default_status)
+                )
+                reason = TerminationReason(
+                    str(
+                        latest_state_event.payload.get("reason")
+                        or (
+                            TerminationReason.CANCELLED.value
+                            if status == RunStatus.CANCELLED
+                            else TerminationReason.MODEL_FINISHED.value
                         )
                     )
-                    return KernelResult(
-                        run_id=run_id,
-                        status=status,
-                        reason=reason,
-                        step=max((item.step for item in observations), default=0),
-                        observations=tuple(observations),
-                        answer=str(event.payload.get("answer") or ""),
-                        steps=tuple(self._steps_by_run.get(run_id, ())),
-                    )
+                )
+                return KernelResult(
+                    run_id=run_id,
+                    status=status,
+                    reason=reason,
+                    step=max((item.step for item in observations), default=0),
+                    observations=tuple(observations),
+                    answer=str(latest_state_event.payload.get("answer") or ""),
+                    steps=tuple(self._steps_by_run.get(run_id, ())),
+                )
             checkpoint = self.event_store.load_checkpoint(run_id)
             restore_tools = getattr(self.tools, "restore_state", None)
             if callable(restore_tools):
@@ -1074,7 +1101,15 @@ class AgentKernel:
             started = any(
                 event.event_type == RunEventType.RUN_STARTED for event in existing
             )
-            if started:
+            if not started:
+                self._append_event(
+                    run_id,
+                    RunEventType.RUN_STARTED,
+                    {"task_id": task.task_id},
+                    actor="platform",
+                    idempotency_key="run-started",
+                )
+            elif existing[-1].event_type != RunEventType.RUN_RESUMED:
                 resume_sequence = existing[-1].sequence if existing else 0
                 self._append_event(
                     run_id,
@@ -1082,14 +1117,6 @@ class AgentKernel:
                     {"event_cursor": resume_sequence},
                     actor="operator",
                     idempotency_key=f"run-resumed:{resume_sequence}",
-                )
-            else:
-                self._append_event(
-                    run_id,
-                    RunEventType.RUN_STARTED,
-                    {"task_id": task.task_id},
-                    actor="platform",
-                    idempotency_key="run-started",
                 )
             self.event_store.set_run_status(run_id, RunStatus.RUNNING)
         else:
@@ -1189,7 +1216,12 @@ class AgentKernel:
                         budget_consumed=False,
                         source_capability="model",
                         trust_level="model",
-                        summary=str(exc),
+                        summary=(
+                            f"{exc} Repair: return exactly one complete JSON "
+                            "object for one allowed action; do not use markdown, "
+                            "prose, arrays, comments, trailing commas, or "
+                            "unescaped newlines inside strings."
+                        ),
                     )
                 except (ProviderUnavailableError, ConnectionError, OSError) as exc:
                     consecutive_provider_failures += 1
@@ -1246,7 +1278,12 @@ class AgentKernel:
                             budget_consumed=False,
                             source_capability="model",
                             trust_level="model",
-                            summary=str(exc),
+                            summary=(
+                                f"{exc} Repair: return exactly one complete JSON "
+                                "object for one allowed action; do not use markdown, "
+                                "prose, arrays, comments, trailing commas, or "
+                                "unescaped newlines inside strings."
+                            ),
                         )
                     else:
                         consecutive_provider_failures = 0
@@ -1292,7 +1329,7 @@ class AgentKernel:
                         task=task,
                         run_id=run_id,
                         status=RunStatus.FAILED,
-                        reason=TerminationReason.PROVIDER_FAILED,
+                        reason=TerminationReason.MODEL_PROTOCOL_FAILED,
                         step=step,
                         observations=observations,
                     )

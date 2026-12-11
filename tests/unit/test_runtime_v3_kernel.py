@@ -22,6 +22,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     EvaluatorFeedback,
     ModelVisibleContext,
     Observation,
+    RunEventType,
     RunStatus,
     TaskSpec,
     TerminationReason,
@@ -220,6 +221,74 @@ def test_protocol_failure_usage_is_charged_in_the_durable_summary(
     assert view.summary.cached_prompt_tokens == 5
     assert view.summary.estimated_cost_usd == 0.002
     assert view.summary.contract_failure_count == 1
+
+
+def test_protocol_failure_has_a_dedicated_terminal_reason() -> None:
+    class InvalidModel:
+        last_usage = {}
+
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            raise ModelProtocolError("model action must be a JSON object")
+
+    result = AgentKernel(
+        model=InvalidModel(),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        max_protocol_failures=1,
+        max_steps=2,
+    ).run(_task("general"), run_id="run-protocol-failure")
+
+    assert result.status == RunStatus.FAILED
+    assert result.reason == TerminationReason.MODEL_PROTOCOL_FAILED
+
+
+def test_kernel_resumes_a_recoverable_terminal_checkpoint(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    task = _task("general")
+
+    class InvalidModel:
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            raise ModelProtocolError("invalid JSON")
+
+    failed = AgentKernel(
+        model=InvalidModel(),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        event_store=store,
+        max_protocol_failures=1,
+        max_steps=3,
+    ).run(task, run_id="run-resume-protocol")
+    assert failed.reason == TerminationReason.MODEL_PROTOCOL_FAILED
+
+    cursor = store.events("run-resume-protocol")[-1].sequence
+    store.append_event(
+        "run-resume-protocol",
+        RunEventType.RUN_RESUMED,
+        {
+            "event_cursor": cursor,
+            "previous_terminal_reason": TerminationReason.MODEL_PROTOCOL_FAILED.value,
+            "resume_reason": "JSON parser repaired",
+            "max_steps": 3,
+        },
+        actor="operator",
+        idempotency_key=f"operator-resume:run-resume-protocol:{cursor}",
+    )
+    resumed = AgentKernel(
+        model=QueueModel([AgentAction(kind=ActionKind.FINISH, finish_reason="recovered")]),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        verifier=ConstantVerifier("accepted"),
+        event_store=store,
+        max_steps=3,
+    ).run(task, run_id="run-resume-protocol")
+
+    assert resumed.status == RunStatus.SUCCEEDED
+    assert resumed.reason == TerminationReason.OBJECTIVE_VERIFIED
+    assert [event.event_type for event in store.events("run-resume-protocol")].count(
+        RunEventType.RUN_RESUMED
+    ) == 1
 
 
 def test_kernel_rejects_actions_not_allowed_by_task_spec(tmp_path: Path) -> None:
