@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-11T22:55:00+08:00",
+  "updated_at": "2026-12-12T00:05:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -2567,6 +2567,61 @@
       "status": "closed_by_replay",
       "owner": "report-runtime",
       "notes": "The comparison is now tuple-exact and preserves order and multiplicity. The fix changes no Judge, exploration, tool-selection or settlement business rule. Clean-build replay records 77/77 scenarios with dirty=false."
+    },
+    {
+      "id": "approval-expiry-is-durable-and-fail-closed",
+      "title": "Approval expiry is immutable, durable and enforced before execution",
+      "category": "approval",
+      "invariant": "An approval request owns one action/target/risk/scope identity and one original expiry. Repeated reads cannot extend it; unknown or expired approvals cannot become approved; restart restores the same identity and expiry before a new decision is accepted.",
+      "root_mechanism": "The approval gate previously recomputed expiry on every pending read and discarded expiry when a decision was stored. Persisted decisions were restored by status only, so an operator could approve an expired action, including after restart.",
+      "evidence_runs": ["r124", "r145"],
+      "fix_commit": "bbba070eb",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_approval_expiry_is_stable_and_cannot_be_bypassed",
+        "tests/unit/test_runtime_v3_approval_lifecycle.py::test_restored_approval_preserves_scope_identity_and_expiry",
+        "tests/unit/test_runtime_v3_viewmodel.py::test_pending_approval_expires_in_the_projection"
+      ],
+      "replay_evidence": ["docs/history/runs/r204-approval-boundary-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "tool-runtime",
+      "notes": "The deterministic replay includes r204_approval_expiry_is_immutable_and_fail_closed. Approval expiry is compared from the original timestamp and survives decision/restart; expired actions stay blocked."
+    },
+    {
+      "id": "frontend-approval-and-evaluator-projection",
+      "title": "The stable frontend projection can display and decide approvals and evaluator feedback",
+      "category": "frontend",
+      "invariant": "The frontend ViewModel exposes approvals and evaluator feedback, renders their durable status, and can submit an approval decision without importing internal ledger/debt types.",
+      "root_mechanism": "The backend ViewModel contained ApprovalView and EvaluatorFeedbackView, but the TypeScript model and runtime panel omitted both fields and the approval mutation route. Manual approval runs could pause with no usable product control.",
+      "evidence_runs": ["r124", "r145"],
+      "fix_commit": "bbba070eb",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py::test_task_center_and_cockpit_use_the_stable_v3_panel",
+        "tests/unit/test_runtime_v3_viewmodel.py::test_pending_approval_expires_in_the_projection"
+      ],
+      "replay_evidence": ["apps/web/src/components/runtime-v3-run-panel.tsx", "docs/runtime-v3-contracts/21-runtime-architecture-map.md"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "frontend",
+      "notes": "Approval and evaluator tabs, action/scope/expiry display, approve/reject mutations and paused-state expiry polling are wired through the stable ViewModel. TypeScript typecheck and frontend build pass."
+    },
+    {
+      "id": "requirement-ledger-scoped-release-admission",
+      "title": "Release admission consumes scoped requirement evidence",
+      "category": "release",
+      "invariant": "Every requirement has a kernel/adapter/product/live verification scope. Phase 8 blocking requirements require product or live scope, and release admission fails closed when the requirement ledger is missing or unverified.",
+      "root_mechanism": "The previous release gate consumed closure, holdout and regression evidence but never read the requirement ledger. All 80 requirements lacked verification_scope, so stale kernel-level or adapter-level evidence could coexist with a passed Phase 8 declaration.",
+      "evidence_runs": ["r124", "r145", "r177"],
+      "fix_commit": "bbba070eb",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_v3_requirement_ledger.py::test_runtime_v3_requirement_ledger_is_well_formed",
+        "tests/unit/test_release_gate.py::test_requirement_ledger_rejects_non_product_phase8_blockers"
+      ],
+      "replay_evidence": ["docs/runtime-v3-contracts/requirement-ledger.json", "scripts/release_gate.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "quality",
+      "notes": "The ledger now has explicit scopes for all requirements and is a release-gate check. The runtime architecture map records ownership and change placement so future fixes cannot silently choose the wrong verification layer."
     }
   ]
 }

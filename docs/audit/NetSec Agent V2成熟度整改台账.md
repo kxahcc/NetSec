@@ -3376,3 +3376,35 @@ oracle、submission schema、内部 evidence identity 和报告生命周期从�
 当前只关闭确定性血缘缺陷，不授权 live run。下一道门仍必须是最终 docs/ledger clean commit
 上的 full unit、guard、deterministic replay、holdout 与 release admission 全绿；live
 capability 仍需单独运行认证。
+
+### R204 架构边界、approval 生命周期与发布证据收口（2026-12-12）
+
+本轮针对上一轮审计确认的实质缺口进行收束，不启动 live run：
+
+- approval request 现在只生成一次 expiry；重复读取不能续期，批准/拒绝保留原始
+  action、target、risk、scope hash 和 expiry；
+- expired/unknown approval 不能被批准；重启后先从事件流恢复 approval identity 与 expiry，
+  再接受 operator decision；
+- ViewModel 会按原始 expiry 将超时 pending approval 投影为 `expired`；
+- 前端补齐 `approvals`、`evaluator_feedback`、approve/reject 控件，并轮询 paused 状态，
+  到期后不会继续显示可批准；
+- requirement ledger 80+ 条要求全部增加 `verification_scope`；Phase 8 blocking requirement
+  只允许 product/live scope 关闭；
+- release gate 现在强制读取 requirement ledger，缺少 scope、Phase 8 用 kernel/adapter
+  证据关闭、测试或 evidence 缺失都会 fail closed；
+- 新增 `21-runtime-architecture-map.md`，固定 contracts -> core -> control plane -> API ->
+  frontend 的单向依赖和 change-placement 规则；
+- Phase 8 与 production audit 中落后的 “not complete/lacks/not persisted” 描述已改为当前
+  事实或明确标为 historical finding。
+
+本轮验证：
+
+- Runtime V3 影响范围门：`253 passed`；
+- approval/ViewModel/API/frontend/release 定向门：`88 passed`；
+- deterministic replay：`78/78`，新增
+  `r204_approval_expiry_is_immutable_and_fail_closed`，`dirty=false`；
+- 前端 typecheck 与 production build 通过。
+
+当前改动只关闭代码、投影、设计台账和 release admission 的确定性缺口。最终仍需在 docs/ledger
+clean commit 上重跑 full regression、holdout、exact package、same-package 和 admission；
+live capability 仍必须单独授权验证。

@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-11T23:39:08.6961735+08:00",
+  "updated_at": "2026-12-12T00:05:00+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -37,6 +37,22 @@
       ],
       "blocking": true,
       "notes": "Controlled docs tree and active local links are enforced.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-ARCHITECTURE-MAP",
+      "phase": "0.5",
+      "owner": "architecture",
+      "status": "verified",
+      "design_section": "21-runtime-architecture-map.md",
+      "tests": [
+        "tests/unit/test_runtime_v3_plan_contract.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/21-runtime-architecture-map.md"
+      ],
+      "blocking": true,
+      "notes": "Module ownership, dependency direction, state ownership, approval lifecycle and change-placement rules are executable documentation guarded by the plan contract.",
       "verification_scope": "kernel"
     },
     {
