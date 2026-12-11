@@ -666,6 +666,7 @@ class ModelVisibleContext(V3Model):
         default_factory=lambda: default_allowed_actions("general")
     )
     stable_prefix_sha256: str = ""
+    history: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     latest_observations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     evidence_pointers: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     available_capability_groups: tuple[str, ...] = Field(default_factory=tuple)

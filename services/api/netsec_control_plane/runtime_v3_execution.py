@@ -279,6 +279,11 @@ class OpenAICompatibleModelCall:
             for item in capabilities
         ]
         context_payload = context.model_dump(mode="json")
+        history_payload = context_payload.pop("history", [])
+        # The append-only history is the cache prefix. Sliding projections are
+        # intentionally omitted here because they would rewrite that prefix.
+        context_payload.pop("latest_observations", None)
+        context_payload.pop("evidence_pointers", None)
         stable_context = {
             key: context_payload.pop(key)
             for key in (
@@ -307,9 +312,12 @@ class OpenAICompatibleModelCall:
             + json.dumps(stable_payload, ensure_ascii=False, sort_keys=True)
         )
         user = json.dumps(
-            {"current_state": context_payload},
+            {
+                "history": history_payload,
+                "current_state": context_payload,
+            },
             ensure_ascii=False,
-            sort_keys=True,
+            sort_keys=False,
         )
         result = self.provider.chat(
             [

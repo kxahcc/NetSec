@@ -132,3 +132,6 @@ def test_context_exposes_bounded_output_and_artifact_pointer() -> None:
     assert context.latest_observations[0]["output_excerpt"] == "HTTP 200\nproof-marker"
     assert context.latest_observations[0]["artifact_ids"] == ("artifact-1",)
     assert context.evidence_pointers[0]["artifact_id"] == "artifact-1"
+    assert context.history[0]["output_excerpt"] == "HTTP 200\nproof-marker"
+    assert context.history[0]["evidence_ids"] == ("evidence-1",)
+    assert context.history[0]["artifact_ids"] == ("artifact-1",)

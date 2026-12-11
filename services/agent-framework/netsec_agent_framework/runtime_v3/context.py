@@ -47,12 +47,25 @@ def _redact(text: str) -> str:
     )
 
 
+def _bounded_excerpt(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    head = max(1, limit * 2 // 3)
+    tail = max(0, limit - head)
+    return (
+        text[:head]
+        + "\n...[truncated; read artifact for full content]...\n"
+        + (text[-tail:] if tail else "")
+    )
+
+
 @dataclass(frozen=True)
 class RuntimeV3ContextBuilder:
     recent_observation_limit: int = 12
     evidence_pointer_limit: int = 24
     summary_chars: int = 800
-    output_excerpt_chars: int = 1_800
+    output_excerpt_chars: int = 600
+    history_limit: int = 512
 
     def stable_prefix(self, task: TaskSpec) -> dict[str, str]:
         prefix = {
@@ -75,6 +88,35 @@ class RuntimeV3ContextBuilder:
         pending_mutation_ids: Sequence[str] = (),
     ) -> ModelVisibleContext:
         recent = tuple(observations[-self.recent_observation_limit :])
+        history = tuple(
+            {
+                "observation_id": item.observation_id,
+                "step": item.step,
+                "kind": item.kind,
+                "status": item.status,
+                "error_code": item.error_code.value if item.error_code else "",
+                "summary": _redact(item.summary[: self.summary_chars]),
+                "output_excerpt": _redact(
+                    _bounded_excerpt(
+                        str(item.payload.get("output_excerpt") or ""),
+                        self.output_excerpt_chars,
+                    )
+                ),
+                "target": item.target,
+                "trust_level": (
+                    "target"
+                    if item.trust_level == "capability"
+                    else item.trust_level
+                ),
+                "evidence_ids": tuple(
+                    evidence.evidence_id for evidence in item.evidence_refs
+                ),
+                "artifact_ids": tuple(
+                    artifact.artifact_id for artifact in item.artifact_refs
+                ),
+            }
+            for item in observations[-self.history_limit :]
+        )
         evidence_pointers: list[dict[str, str]] = []
         for observation in recent:
             for evidence in observation.evidence_refs:
@@ -117,6 +159,7 @@ class RuntimeV3ContextBuilder:
             task_type=task.task_type,
             allowed_actions=task.allowed_actions,
             stable_prefix_sha256=_canonical_sha256(self.stable_prefix(task)),
+            history=history,
             latest_observations=tuple(
                 {
                     "kind": item.kind,
@@ -124,9 +167,10 @@ class RuntimeV3ContextBuilder:
                     "error_code": item.error_code.value if item.error_code else "",
                     "summary": _redact(item.summary[: self.summary_chars]),
                     "output_excerpt": _redact(
-                        str(item.payload.get("output_excerpt") or "")[
-                            : self.output_excerpt_chars
-                        ]
+                        _bounded_excerpt(
+                            str(item.payload.get("output_excerpt") or ""),
+                            self.output_excerpt_chars,
+                        )
                     ),
                     "artifact_ids": tuple(
                         artifact.artifact_id for artifact in item.artifact_refs

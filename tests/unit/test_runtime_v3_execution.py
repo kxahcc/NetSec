@@ -386,6 +386,67 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
     assert "stable task prefix" not in calls[0]["messages"][1]["content"]
 
 
+def test_model_call_uses_an_append_only_history_prefix() -> None:
+    import tiktoken
+
+    calls: list[dict[str, object]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            calls.append({"messages": messages, **kwargs})
+            return SimpleNamespace(
+                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+                usage={},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    observations = tuple(
+        {"summary": f"observation-{index}", "output_excerpt": "x" * 400}
+        for index in range(12)
+    )
+    for count in range(1, 33):
+        call(
+            ModelVisibleContext(
+                run_id="run-cache-history",
+                step=count,
+                objective="Keep an append-only cache prefix.",
+                task_type="benchmark",
+                history=observations[:count],
+            ),
+            (
+                CapabilityDescriptor(
+                    capability_id="fixture.read",
+                    description="Read a fixture.",
+                ),
+            ),
+        )
+
+    prompts = [
+        str(call_row["messages"][0]["content"])
+        + str(call_row["messages"][1]["content"])
+        for call_row in calls
+    ]
+    encoding = tiktoken.get_encoding("cl100k_base")
+    cached_tokens = 0
+    total_tokens = 0
+    for index, current in enumerate(prompts):
+        total_tokens += len(encoding.encode(current))
+        if index == 0:
+            continue
+        previous = prompts[index - 1]
+        common = 0
+        for left, right in zip(previous, current):
+            if left != right:
+                break
+            common += 1
+        cached_tokens += len(encoding.encode(current[:common]))
+    assert cached_tokens / total_tokens >= 0.9
+
+
 def test_runtime_manager_reopens_a_protocol_failed_checkpoint(
     tmp_path: Path,
     monkeypatch,
