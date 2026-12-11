@@ -23,6 +23,20 @@ class ActionKind(StrEnum):
     ASK = "ask"
 
 
+BASE_MODEL_ACTIONS: tuple[ActionKind, ...] = (
+    ActionKind.TOOL,
+    ActionKind.OBSERVATION,
+    ActionKind.FINISH,
+    ActionKind.ASK,
+)
+
+
+def default_allowed_actions(task_type: str) -> tuple[ActionKind, ...]:
+    if task_type in {"benchmark", "ctf"}:
+        return (*BASE_MODEL_ACTIONS, ActionKind.SUBMIT_SOLUTION)
+    return BASE_MODEL_ACTIONS
+
+
 class EffectClass(StrEnum):
     READ_ONLY = "read_only"
     MUTATING = "mutating"
@@ -281,7 +295,19 @@ class TaskSpec(V3Model):
     adapter_id: str = ""
     environment_id: str = ""
     outcome_contract: OutcomeContract | None = None
+    allowed_actions: tuple[ActionKind, ...] = Field(default_factory=tuple)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def populate_allowed_actions(cls, value: Any) -> Any:
+        if not isinstance(value, Mapping) or value.get("allowed_actions"):
+            return value
+        updated = dict(value)
+        updated["allowed_actions"] = default_allowed_actions(
+            str(updated.get("task_type") or "general")
+        )
+        return updated
 
 
 class SubmissionContract(V3Model):
@@ -404,6 +430,7 @@ class TaskAdapterSpec(V3Model):
                 **self.metadata,
                 "adapter_id": self.adapter_id,
                 "adapter_version": self.version,
+                "termination_mode": self.termination.mode,
             },
         )
 
@@ -634,6 +661,9 @@ class ModelVisibleContext(V3Model):
     step: int = Field(ge=0)
     objective: str
     task_type: str = "general"
+    allowed_actions: tuple[ActionKind, ...] = Field(
+        default_factory=lambda: default_allowed_actions("general")
+    )
     stable_prefix_sha256: str = ""
     latest_observations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     evidence_pointers: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
@@ -642,6 +672,17 @@ class ModelVisibleContext(V3Model):
     latest_evaluator_feedback: EvaluatorFeedback | None = None
     workboard: ContextWorkboard = Field(default_factory=ContextWorkboard)
     guidance: tuple[str, ...] = Field(default_factory=tuple)
+
+    @model_validator(mode="before")
+    @classmethod
+    def populate_allowed_actions(cls, value: Any) -> Any:
+        if not isinstance(value, Mapping) or value.get("allowed_actions"):
+            return value
+        updated = dict(value)
+        updated["allowed_actions"] = default_allowed_actions(
+            str(updated.get("task_type") or "general")
+        )
+        return updated
 
     @model_validator(mode="after")
     def reject_internal_control_fields(self) -> ModelVisibleContext:

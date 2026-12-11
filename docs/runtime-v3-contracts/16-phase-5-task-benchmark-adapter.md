@@ -39,6 +39,12 @@ truthful partial. CTF and benchmark tasks require official evaluator acceptance.
 Adding or replacing an adapter must not modify AgentKernel, termination, Judge,
 finding identity or report logic.
 
+Adapter compilation is audited as a closure: its environment ID must match the
+selected environment, its termination mode must agree with evaluator authority,
+its objective/operator context must reach TaskSpec, and every required model
+action must have a registered protocol. Dead declaration fields are release-gate
+failures.
+
 ## Exit gate
 
 Phase 5 is `passed` only when multiple adapter fixtures compile to the same

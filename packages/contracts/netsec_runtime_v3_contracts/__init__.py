@@ -3,6 +3,8 @@
 from .models import (
     ActionErrorCode,
     ActionKind,
+    BASE_MODEL_ACTIONS,
+    default_allowed_actions,
     ActionRecord,
     ActionView,
     AgentStep,
@@ -61,6 +63,8 @@ from .models import (
 __all__ = [
     "ActionErrorCode",
     "ActionKind",
+    "BASE_MODEL_ACTIONS",
+    "default_allowed_actions",
     "ActionRecord",
     "ActionView",
     "AgentStep",

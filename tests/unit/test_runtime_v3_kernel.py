@@ -222,6 +222,30 @@ def test_protocol_failure_usage_is_charged_in_the_durable_summary(
     assert view.summary.contract_failure_count == 1
 
 
+def test_kernel_rejects_actions_not_allowed_by_task_spec(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "forbidden-action.sqlite3")
+    result = AgentKernel(
+        model=QueueModel(
+            [
+                AgentAction(
+                    kind=ActionKind.SUBMIT_SOLUTION,
+                    solution='{"flag":"not-allowed"}',
+                ),
+                AgentAction(kind=ActionKind.FINISH, finish_reason="stop"),
+            ]
+        ),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        event_store=store,
+        max_steps=2,
+    ).run(_task("general"), run_id="run-forbidden-action")
+
+    assert result.observations[0].kind == "model_protocol_error"
+    assert "not allowed" in result.observations[0].summary
+    assert result.status == RunStatus.PARTIAL
+    store.close()
+
+
 def test_record_observation_does_not_call_the_tool_runtime() -> None:
     tools = RecordingTools([])
     model = QueueModel(

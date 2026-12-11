@@ -9,6 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
@@ -22,7 +23,9 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     TaskSpec,
     CapabilityDescriptor,
     Verdict,
+    default_allowed_actions,
 )
+from netsec_agent_framework.runtime_v3 import validate_action_registry  # noqa: E402
 
 
 def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
@@ -127,4 +130,18 @@ def test_judge_verdict_requires_evidence_and_canonical_identity() -> None:
         verifier_id="judge-1",
     )
     assert verdict.claim_id == claim.claim_id
+
+
+def test_task_action_closure_is_derived_from_task_type() -> None:
+    web = TaskSpec(task_id="web", objective="Inspect", task_type="web")
+    benchmark = TaskSpec(
+        task_id="benchmark",
+        objective="Submit",
+        task_type="benchmark",
+    )
+
+    assert ActionKind.SUBMIT_SOLUTION not in web.allowed_actions
+    assert benchmark.allowed_actions == default_allowed_actions("benchmark")
+    assert ActionKind.SUBMIT_SOLUTION in benchmark.allowed_actions
+    validate_action_registry()
 

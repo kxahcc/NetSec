@@ -31,6 +31,8 @@ from netsec_agent_framework.runtime_v3 import (
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
+    model_action_protocols,
+    validate_action_registry,
 )
 from netsec_agent_framework.runtime_v3.errors import ModelProtocolError
 from netsec_runtime_v3_contracts import (
@@ -233,14 +235,11 @@ class OpenAICompatibleModelCall:
         context: ModelVisibleContext,
         capabilities: tuple[CapabilityDescriptor, ...],
     ) -> dict[str, Any]:
-        action_contract = (
-            '{"kind":"tool","reason":"why","tool_id":"capability.id","arguments":{}} '
-            'or {"kind":"observation","observation":"exact supported claim",'
-            '"evidence_refs":["evidence-id"]} '
-            'or {"kind":"submit_solution","reason":"why proof is ready",'
-            '"solution":"official submission body required by the objective"} '
-            'or {"kind":"finish","finish_reason":"why the objective is complete"} '
-            'or {"kind":"ask","question":"missing operator input"}'
+        validate_action_registry()
+        action_contract = json.dumps(
+            model_action_protocols(context.allowed_actions),
+            ensure_ascii=False,
+            sort_keys=True,
         )
         system = (
             "You are the security action planner. Explore the authorized target and use "
@@ -248,11 +247,14 @@ class OpenAICompatibleModelCall:
             "already appear in the supplied context. Do not invent evidence. Return exactly "
             "one JSON action object and no markdown: " + action_contract
         )
-        if context.task_type in {"benchmark", "ctf"}:
+        if any(
+            item.get("kind") == "submit_solution"
+            for item in model_action_protocols(context.allowed_actions)
+        ):
             system += (
-                " For benchmark/ctf objectives, submit_solution is the only action that "
-                "invokes the official evaluator. Use the exact submission schema stated "
-                "in the objective; a local finding or finish proposal is not evaluator success."
+                " submit_solution is the action that invokes the official evaluator. "
+                "Use the exact submission schema in the objective; a finding or finish "
+                "proposal is not evaluator success."
             )
         capability_rows = [
             {
@@ -781,6 +783,19 @@ class RuntimeV3RunManager:
             self.model_status_provider("host_pentest")
         )
         environment = self._environment_for_task(request=request)
+        if task.environment_id:
+            if (
+                request.environment is not None
+                and environment.environment_id != task.environment_id
+            ):
+                raise ValueError(
+                    "request environment does not match adapter environment_id"
+                )
+            if request.environment is None:
+                environment = environment.model_copy(
+                    update={"environment_id": task.environment_id}
+                )
+        _validate_adapter_task_contract(task)
         selected_packs = (
             request.capability_packs
             or task.capability_packs
@@ -1174,3 +1189,23 @@ def _authorize_adapter_scope(
             "adapter target or evaluator endpoint is outside authorized scope: "
             + ",".join(denied)
         )
+
+
+def _validate_adapter_task_contract(task: TaskSpec) -> None:
+    if not task.adapter_id:
+        return
+    if task.outcome_contract is None:
+        raise ValueError("adapter task requires an OutcomeContract")
+    termination_mode = str(task.metadata.get("termination_mode") or "")
+    if task.outcome_contract.evaluator_required and termination_mode != "evaluator":
+        raise ValueError("adapter termination mode conflicts with OutcomeContract")
+    if (
+        not task.outcome_contract.evaluator_required
+        and termination_mode not in {"verifier", "operator"}
+    ):
+        raise ValueError("non-evaluator adapter requires verifier/operator termination")
+    from netsec_agent_framework.runtime_v3.action_contract import (
+        model_action_protocols,
+    )
+
+    model_action_protocols(task.allowed_actions)

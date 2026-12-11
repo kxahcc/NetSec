@@ -9,6 +9,11 @@ from .event_store import (
     RuntimeV3SQLiteStore,
     TerminalStateConflict,
 )
+from .action_contract import (
+    ACTION_PROTOCOLS,
+    model_action_protocols,
+    validate_action_registry,
+)
 from .capabilities import CapabilityRegistry, CapabilityToolAdapter
 from .capability_packs import CapabilityPack, CapabilityPackRegistry
 from .approvals import InMemoryApprovalGate
@@ -47,6 +52,9 @@ from .ports import (
 
 __all__ = [
     "AgentKernel",
+    "ACTION_PROTOCOLS",
+    "model_action_protocols",
+    "validate_action_registry",
     "AdapterEvaluator",
     "AdapterRegistry",
     "ArtifactStore",

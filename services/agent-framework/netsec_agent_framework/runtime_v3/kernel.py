@@ -1306,6 +1306,41 @@ class AgentKernel:
             if action is None:
                 continue
 
+            if action.kind not in task.allowed_actions:
+                observation = Observation(
+                    observation_id=f"obs-{run_id}-{step}-action-not-allowed",
+                    run_id=run_id,
+                    step=step,
+                    kind="model_protocol_error",
+                    status="error",
+                    error_code=ActionErrorCode.INVALID_ARGUMENT,
+                    retryable=True,
+                    budget_consumed=False,
+                    source_capability="model",
+                    trust_level="model",
+                    summary=(
+                        f"action kind is not allowed for task: {action.kind.value}"
+                    ),
+                )
+                observations.append(observation)
+                self._record_observation(
+                    run_id,
+                    step,
+                    observation,
+                    next_step=step + 1,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                )
+                self._record_step(
+                    run_id=run_id,
+                    step=step,
+                    status="protocol_error",
+                    observation_ids=(observation.observation_id,),
+                    error_code=ActionErrorCode.INVALID_ARGUMENT,
+                    summary=observation.summary,
+                )
+                continue
+
             action_id = _action_id(run_id, step, action)
             model_usage = dict(getattr(self.model, "last_usage", {}) or {})
             self._append_event(

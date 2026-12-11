@@ -113,6 +113,7 @@ def test_adapter_schema_roundtrip_and_task_compilation() -> None:
     assert task.adapter_id == "fixture-benchmark"
     assert task.task_id == "task-from-adapter"
     assert task.environment_id == "local"
+    assert task.metadata["termination_mode"] == "evaluator"
     assert task.outcome_contract is not None
     assert task.outcome_contract.evaluator_required is True
     assert "Operator-provided task context" in task.objective

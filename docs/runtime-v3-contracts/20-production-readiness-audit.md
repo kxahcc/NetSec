@@ -66,7 +66,10 @@ CTF/benchmark. A proof-sink 2xx is delivery evidence, not success when an oracle
 is declared. The verifier requires an accepted semantic verdict for ordinary
 completion. Adapter catalog loading, out-of-scope rejection, two-phase oracle
 completion, public `submit_solution` exposure, operator-provided adapter context
-and evaluator attachment are covered by product tests.
+and evaluator attachment are covered by product tests. `TaskSpec.allowed_actions`
+is now the single action surface consumed by Context, model prompt and Kernel;
+adapter environment and termination declarations are likewise checked for runtime
+consumption before execution.
 
 ### Lifecycle and recovery [closed]
 

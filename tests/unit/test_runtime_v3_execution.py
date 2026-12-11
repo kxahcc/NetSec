@@ -280,6 +280,23 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
     }
     assert call.last_usage["usage_recorded_at"]
 
+    general_call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+        cost_estimator=lambda provider, model, prompt, completion, cached: 0.125,
+    )
+    general_call(
+        ModelVisibleContext(
+            run_id="run-general",
+            step=1,
+            objective="Finish the fixture.",
+            task_type="general",
+        ),
+        (),
+    )
+    assert "submit_solution" not in calls[-1]["messages"][0]["content"]
+
 
 def test_resume_uses_the_model_binding_frozen_at_run_creation(
     tmp_path: Path,
@@ -527,6 +544,7 @@ def test_product_runtime_compiles_ctf_adapter_and_official_evaluator(
             task_type="ctf",
             objective="Recover and submit the challenge flag.",
             target="https://target.test/challenge",
+            environment_id="fixture-environment",
             capability_packs=("web-api", "exec-whitebox"),
             outcome_contract=OutcomeContract(
                 outcome_id="outcome-fixture-ctf",
@@ -562,6 +580,10 @@ def test_product_runtime_compiles_ctf_adapter_and_official_evaluator(
             "https://target.test/challenge",
             "https://oracle.test/submit",
         ),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="fixture-environment",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
         adapter_id="fixture-ctf",
     )
 
@@ -573,6 +595,18 @@ def test_product_runtime_compiles_ctf_adapter_and_official_evaluator(
     assert task.outcome_contract is not None
     assert task.outcome_contract.evaluator_required is True
     assert bundle.evaluator is not None
+    with pytest.raises(ValueError, match="environment_id"):
+        manager._task_for(
+            "run-ctf-adapter-mismatch",
+            request.model_copy(
+                update={
+                    "environment": ExecutionEnvironmentSpec(
+                        environment_id="wrong-environment",
+                        kind=ExecutionEnvironmentKind.LOCAL_VM,
+                    )
+                }
+            ),
+        )
     manager.store.close()
 
 

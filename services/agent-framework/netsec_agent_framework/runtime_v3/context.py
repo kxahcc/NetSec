@@ -109,6 +109,7 @@ class RuntimeV3ContextBuilder:
             step=step,
             objective=task.objective,
             task_type=task.task_type,
+            allowed_actions=task.allowed_actions,
             stable_prefix_sha256=_canonical_sha256(self.stable_prefix(task)),
             latest_observations=tuple(
                 {
