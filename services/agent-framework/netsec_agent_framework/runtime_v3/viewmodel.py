@@ -448,7 +448,7 @@ class RuntimeV3ViewModelProjector:
             if (
                 expected_source_event_ids
                 and report.source_event_ids
-                and set(report.source_event_ids) != set(expected_source_event_ids)
+                and tuple(report.source_event_ids) != expected_source_event_ids
             ):
                 raise RuntimeError(
                     "terminal close event lineage does not match report"

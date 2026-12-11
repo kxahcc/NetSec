@@ -182,9 +182,7 @@ def test_kernel_judges_natural_claim_and_reports_canonical_finding(tmp_path: Pat
     assert view.report.content_sha256
     assert view.report.source_revision < terminal.sequence
     assert terminal.payload["source_event_ids"]
-    assert set(terminal.payload["source_event_ids"]) == set(
-        view.report.source_event_ids
-    )
+    assert tuple(terminal.payload["source_event_ids"]) == view.report.source_event_ids
     event_types = [event.event_type for event in store.events("run-judge")]
     assert RunEventType.CLAIM_SUBMITTED in event_types
     assert RunEventType.VERDICT_RECORDED in event_types

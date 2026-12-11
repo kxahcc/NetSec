@@ -239,6 +239,42 @@ def test_terminal_rejects_a_report_with_a_different_content_digest(
         RuntimeV3ViewModelProjector().project("run-1", store)
 
 
+def test_terminal_rejects_reordered_report_source_lineage(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Bind report lineage order."),
+    )
+    report = ReportView(
+        report_id="report-run-1",
+        status="final",
+        markdown="# Final",
+        source_sha256="a" * 64,
+        source_event_ids=("event-b", "event-a"),
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.REPORT_COMPLETED,
+        {"report": report.model_dump(mode="json")},
+        idempotency_key="report-complete",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_FINISHED,
+        {
+            "status": "failed",
+            "reason": "provider_failed",
+            "report_id": "report-run-1",
+            "source_sha256": "a" * 64,
+            "source_event_ids": ["event-a", "event-b"],
+        },
+        idempotency_key="run-finished",
+    )
+
+    with pytest.raises(RuntimeError, match="event lineage"):
+        RuntimeV3ViewModelProjector().project("run-1", store)
+
+
 def test_resume_marks_the_historical_report_pending(tmp_path: Path) -> None:
     store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
     store.create_run(
