@@ -15,6 +15,10 @@ PHASE4_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "15-phase-4-evidence-
 PHASE5_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "16-phase-5-task-benchmark-adapter.md"
 PHASE6_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "17-phase-6-api-frontend-migration.md"
 PHASE7_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "18-phase-7-headless-cli.md"
+PHASE8_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "19-phase-8-cutover.md"
+ARCHITECTURE_MAP = (
+    ROOT / "docs" / "runtime-v3-contracts" / "21-runtime-architecture-map.md"
+)
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -172,4 +176,20 @@ def test_phase7_contract_requires_portable_headless_run() -> None:
     assert "SQLite V3" in text
     assert "Secrets are injected" in text
     assert "18-phase-7-headless-cli.md" in index
+
+
+def test_phase8_and_architecture_map_use_scoped_release_evidence() -> None:
+    phase8 = PHASE8_CONTRACT.read_text(encoding="utf-8")
+    architecture = ARCHITECTURE_MAP.read_text(encoding="utf-8")
+    index = (ROOT / "docs" / "runtime-v3-contracts" / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Remaining acceptance boundary" in phase8
+    assert "still not complete" not in phase8.casefold()
+    assert "verification_scope" in phase8
+    assert "Dependency direction" in architecture
+    assert "Approval lifecycle" in architecture
+    assert "Phase 8 blocking" in architecture
+    assert "21-runtime-architecture-map.md" in index
 

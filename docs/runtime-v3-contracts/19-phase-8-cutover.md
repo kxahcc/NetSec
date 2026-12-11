@@ -24,7 +24,7 @@ runs remain visible. The Phase 6 guard that previously prohibited every POST in
 `route_runtime_v3.py` is intentionally narrowed: only explicit V3 run/approval
 mutations are allowed; `/compat` remains immutable.
 
-## Remaining cutover blockers
+## Cutover closure
 
 Product mode now freezes the historical V2 execution entrypoints. Graph run,
 Host-run preparation, legacy worker-task creation, claim-next, scheduler ticks,
@@ -33,12 +33,22 @@ Agent Worker defaults to disabled. Historical execution remains available only
 through the explicit `NETSEC_ALLOW_LEGACY_EXECUTION=1` migration/replay mode,
 which is never selected by the product CLI default.
 
-Phase 8 is still not complete. Remaining blockers:
+The active V3 model/API/frontend path has no legacy debt/repair/proof DSL. The
+control plane persists model binding, environment, approvals and lifecycle
+intent; acquires a single-writer lease; rehydrates nonterminal runs; and exposes
+pause/resume/cancel through the stable ViewModel. Approval expiry is derived from
+the original durable request and cannot be extended by repeated reads.
 
-- the old debt/repair/proof DSL is absent from every active V3 model/API/frontend
-  path and is retained only inside the explicitly frozen migration/replay engine;
-- cross-domain real holdout certification;
-- the final phase gate on the commit that removes the remaining DSL.
+The requirement ledger assigns every requirement an explicit `verification_scope`.
+Phase 8 blocking requirements must be verified by `product` or `live` evidence;
+kernel and adapter tests cannot close them. Release admission now consumes this
+ledger together with the closure ledger, runtime ownership, holdout, full
+regression and exact-package provenance.
 
-Until those are closed, the ledger phase state is `blocked`; Phase 7 remains the
-last fully released phase.
+## Remaining acceptance boundary
+
+Offline cutover and exact-package checks can authorize a live acceptance run, but
+they cannot certify live capability. The only remaining external step is one
+operator-authorized acceptance run on the exact package. Its findings, terminal
+state, evidence binding and runtime metrics must pass the post-run gate before a
+release is accepted.

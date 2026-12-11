@@ -36,9 +36,10 @@ The durable-lifecycle slice additionally closes:
 - approval scope hashes and expiry timestamps;
 - persisted RunEvent schema_version.
 
-The kernel, durable RunEvent store, evidence ledger and isolated capability
-contracts exist and pass their unit tests. The default product execution path
-does not yet satisfy the production contract.
+The initial audit found that kernel-level facts were not sufficient for the
+default product path. The remediation now wires the product manager, stable
+ViewModel, lifecycle controls, approvals and release admission through those
+same durable facts. Kernel-level tests remain evidence only at kernel scope.
 
 The previous ledger over-counted kernel-level and fixture-level tests as
 product-level verification. A passing release regression suite proves that the
@@ -73,18 +74,17 @@ consumption before execution.
 
 ### Lifecycle and recovery [closed]
 
-The kernel supports cancellation and implicit checkpoint resume. The product
-manager exposes only start and approval. There is no pause, resume, cancel,
-startup rehydration, supervisor or stale-run recovery API.
-
-The manager executes work in a daemon thread and keeps tool/approval runtime
-state in process memory. A process restart can preserve events but cannot resume
-or decide approvals for the interrupted run.
+Historical finding: the first product manager exposed only start and approval,
+kept recovery state in process memory, and could not adopt an interrupted run.
+Current implementation persists lifecycle intent, acquires a lease, exposes
+pause/resume/cancel, rehydrates nonterminal runs, supervises interrupted work and
+restores approval decisions from the event stream before accepting a new decision.
 
 ### Single-writer lease [closed]
 
-The EventStore implements leases and tests them, but the default execution
-manager never acquires one. Two runtime processes can attempt the same run.
+Historical finding: the event store had leases but the product manager did not
+acquire them. The current product manager acquires and renews one lease per run,
+so duplicate workers fail closed before execution.
 
 ### Resource and cache ratchet [closed; bootstrap baseline]
 
@@ -120,21 +120,24 @@ utilities plus optional Chromium.
 
 ### Approval contract [closed]
 
-Approval identity currently binds action hash, target and risk. The executable
-contract also requires scope hash and expiry, plus durable recovery of pending
-approvals after restart. Those are missing.
+Current implementation binds approval identity to action hash, target, risk and
+scope hash. The original expiry is durable, repeated reads cannot extend it,
+expired or unknown approvals cannot be approved later, and pending decisions are
+restored from the event stream after restart. The ViewModel and frontend expose
+approval status and operator decisions.
 
 ### Frontend controls [closed]
 
 The shared V3 panel renders projections, polls planned/running/paused states,
-and maintains an authenticated cursor-based SSE connection with reconnect.
-Pause/resume/cancel controls are present, and approval/evaluator state is
-projected from durable events rather than client inference.
+maintains an authenticated cursor-based SSE connection with reconnect, and
+exposes pause/resume/cancel plus approval decisions. Approval and evaluator state
+come from the ViewModel, not client inference.
 
 ### Atomic task binding [closed]
 
-The Host UI starts a run and then performs a second request to create the linked
-control-plane task. Failure of the second request leaves an orphan running run.
+Historical finding: the Host UI created a run and then attempted to create the
+linked task separately. The current endpoint establishes run and task identity in
+one control-plane operation before execution starts.
 
 ### Artifact delivery [closed]
 
@@ -144,9 +147,9 @@ recomputes SHA-256 and returns no-store/nosniff headers.
 
 ### Event schema durability [closed]
 
-`RunEvent.schema_version` is defined in the model but is not stored in the
-SQLite event row. Rehydrated historical events receive the current model default
-instead of their original durable schema identity.
+`RunEvent.schema_version` is persisted in the SQLite event row and participates
+in the event hash/provenance chain. Rehydration returns the stored schema
+identity rather than the current model default.
 
 ### Judge audit identity [closed]
 

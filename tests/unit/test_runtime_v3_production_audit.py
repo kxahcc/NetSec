@@ -29,6 +29,7 @@ def test_product_phase_cannot_hide_unresolved_production_blockers() -> None:
 
 def test_production_audit_names_the_required_execution_gaps() -> None:
     source = AUDIT.read_text(encoding="utf-8").casefold()
+    normalized = " ".join(source.split())
 
     for required in (
         "scope authority",
@@ -46,6 +47,13 @@ def test_production_audit_names_the_required_execution_gaps() -> None:
         "judge audit identity",
     ):
         assert required in source
+    for stale in (
+        "default product execution path does not yet satisfy",
+        "those are missing",
+        "approvals lack scope hash and expiry",
+        "is defined in the model but is not stored",
+    ):
+        assert stale not in normalized
 
 
 def test_routing_holdout_cannot_be_reported_as_real_capability_proof() -> None:

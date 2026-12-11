@@ -836,6 +836,8 @@ class ApprovalView(V3Model):
     approval_id: str
     action_id: str
     action_sha256: str = ""
+    target: str = ""
+    risk: str = ""
     scope_hash: str = ""
     status: Literal[
         "not_required", "pending", "approved", "rejected", "expired"

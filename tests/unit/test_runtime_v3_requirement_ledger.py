@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LEDGER = ROOT / "docs" / "runtime-v3-contracts" / "requirement-ledger.json"
 ALLOWED = {"proposed", "ready", "in_progress", "blocked", "verified", "deferred"}
+SCOPES = {"kernel", "adapter", "product", "live"}
 
 
 def test_runtime_v3_requirement_ledger_is_well_formed() -> None:
@@ -19,6 +20,7 @@ def test_runtime_v3_requirement_ledger_is_well_formed() -> None:
     assert len(ids) == len(set(ids))
     for row in requirements:
         assert row["status"] in ALLOWED, row
+        assert row["verification_scope"] in SCOPES, row
         assert row["design_section"].strip(), row
         assert isinstance(row["tests"], list)
         assert isinstance(row["evidence"], list)
@@ -28,6 +30,8 @@ def test_runtime_v3_requirement_ledger_is_well_formed() -> None:
             assert row["tests"], row["requirement_id"]
             for test_path in row["tests"]:
                 assert (ROOT / test_path).is_file(), (row["requirement_id"], test_path)
+        if row["blocking"] and str(row["phase"]).startswith("8"):
+            assert row["verification_scope"] in {"product", "live"}, row
 
 
 def test_phase_05_cannot_claim_completion_with_blocking_requirements() -> None:

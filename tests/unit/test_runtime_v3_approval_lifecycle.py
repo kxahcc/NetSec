@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -203,6 +204,66 @@ def test_preauthorized_environment_auto_approves_with_durable_audit(
     )
     assert decided.payload["decision"] == "approved"
     assert decided.payload["source"] == "platform_policy"
+
+
+def test_approval_expiry_is_stable_and_cannot_be_bypassed() -> None:
+    now = [datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)]
+    gate = InMemoryApprovalGate(clock=lambda: now[0])
+    first = gate.request(
+        action_hash="action",
+        target="https://target.test",
+        risk="high",
+        scope_hash="scope",
+        ttl_seconds=5,
+    )
+    repeated = gate.request(
+        action_hash="action",
+        target="https://target.test",
+        risk="high",
+        scope_hash="scope",
+        ttl_seconds=60,
+    )
+
+    assert repeated.expires_at == first.expires_at
+    now[0] += timedelta(seconds=6)
+    expired = gate.request(
+        action_hash="action",
+        target="https://target.test",
+        risk="high",
+        scope_hash="scope",
+        ttl_seconds=60,
+    )
+    decision = gate.decide(first.approval_id, approved=True)
+
+    assert expired.status == "expired"
+    assert decision.status == "expired"
+    assert decision.scope_hash == "scope"
+    assert decision.expires_at == first.expires_at
+
+
+def test_restored_approval_preserves_scope_identity_and_expiry() -> None:
+    expiry = datetime(2026, 12, 11, 12, 5, tzinfo=timezone.utc)
+    gate = InMemoryApprovalGate(
+        clock=lambda: datetime(2026, 12, 11, 12, 1, tzinfo=timezone.utc)
+    )
+    approval_id = InMemoryApprovalGate.approval_id(
+        "action", "https://target.test", "high", "scope"
+    )
+    gate.restore(
+        approval_id,
+        "pending",
+        action_hash="action",
+        target="https://target.test",
+        risk="high",
+        scope_hash="scope",
+        expires_at=expiry,
+    )
+
+    decision = gate.decide(approval_id, approved=True)
+
+    assert decision.status == "approved"
+    assert decision.scope_hash == "scope"
+    assert decision.expires_at == expiry
 
 
 def test_repeated_mutation_action_uses_step_scoped_ids_without_event_conflict(

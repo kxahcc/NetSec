@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-11T22:55:00+08:00",
+  "updated_at": "2026-12-11T23:39:08.6961735+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -11,10 +11,16 @@
       "owner": "architecture",
       "status": "verified",
       "design_section": "Document Authority; 12.19",
-      "tests": ["tests/unit/test_runtime_v3_plan_contract.py"],
-      "evidence": ["最终改进方案.md", "docs/runtime-v3-contracts/00-authority-and-glossary.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_plan_contract.py"
+      ],
+      "evidence": [
+        "最终改进方案.md",
+        "docs/runtime-v3-contracts/00-authority-and-glossary.md"
+      ],
       "blocking": true,
-      "notes": "Root plan is the only design authority and the contract index links the executable companion documents."
+      "notes": "Root plan is the only design authority and the contract index links the executable companion documents.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-DOC-LAYOUT",
@@ -22,10 +28,16 @@
       "owner": "architecture",
       "status": "verified",
       "design_section": "12.19; docs/README.md",
-      "tests": ["tests/unit/test_docs_layout.py"],
-      "evidence": ["docs/README.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_docs_layout.py"
+      ],
+      "evidence": [
+        "docs/README.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Controlled docs tree and active local links are enforced."
+      "notes": "Controlled docs tree and active local links are enforced.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-FLOW-OWNERSHIP",
@@ -33,10 +45,16 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "3.4; 12.1-12.2; 01-ownership-and-lifecycle.md",
-      "tests": ["tests/unit/test_runtime_v3_event_store.py", "tests/unit/test_runtime_v3_fault_recovery.py"],
-      "evidence": ["docs/runtime-v3-contracts/01-ownership-and-lifecycle.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_event_store.py",
+        "tests/unit/test_runtime_v3_fault_recovery.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/01-ownership-and-lifecycle.md"
+      ],
       "blocking": true,
-      "notes": "Lease/CAS single-writer, terminal-state rejection and pause/resume lifecycle tests pass."
+      "notes": "Lease/CAS single-writer, terminal-state rejection and pause/resume lifecycle tests pass.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-ACTION-OBSERVATION",
@@ -44,10 +62,17 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "12.3-12.4; 02-action-observation-errors.md",
-      "tests": ["tests/unit/test_runtime_v3_contracts.py", "tests/unit/test_runtime_v3_kernel.py", "tests/unit/test_runtime_v3_capabilities.py"],
-      "evidence": ["docs/runtime-v3-contracts/02-action-observation-errors.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_contracts.py",
+        "tests/unit/test_runtime_v3_kernel.py",
+        "tests/unit/test_runtime_v3_capabilities.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/02-action-observation-errors.md"
+      ],
       "blocking": true,
-      "notes": "Semantic action shapes, trust propagation, normalized errors and kernel consumers are covered."
+      "notes": "Semantic action shapes, trust propagation, normalized errors and kernel consumers are covered.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-EVENT-CHECKPOINT",
@@ -55,10 +80,16 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "12.2; 03-events-checkpoint-recovery.md",
-      "tests": ["tests/unit/test_runtime_v3_event_store.py", "tests/unit/test_runtime_v3_fault_recovery.py"],
-      "evidence": ["docs/runtime-v3-contracts/03-events-checkpoint-recovery.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_event_store.py",
+        "tests/unit/test_runtime_v3_fault_recovery.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/03-events-checkpoint-recovery.md"
+      ],
       "blocking": true,
-      "notes": "Durable identity, idempotency, checkpoint transaction, leases and no-destructive-replay recovery pass."
+      "notes": "Durable identity, idempotency, checkpoint transaction, leases and no-destructive-replay recovery pass.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-CAPABILITY-ENVIRONMENT",
@@ -66,10 +97,18 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "5; 12.10; 04-capability-and-environment.md",
-      "tests": ["tests/unit/test_runtime_v3_contracts.py", "tests/unit/test_runtime_v3_capabilities.py", "tests/unit/test_runtime_v3_portability.py"],
-      "evidence": ["configs/runtime-v3.defaults.yaml", "packages/contracts/netsec_runtime_v3_contracts/models.py"],
+      "tests": [
+        "tests/unit/test_runtime_v3_contracts.py",
+        "tests/unit/test_runtime_v3_capabilities.py",
+        "tests/unit/test_runtime_v3_portability.py"
+      ],
+      "evidence": [
+        "configs/runtime-v3.defaults.yaml",
+        "packages/contracts/netsec_runtime_v3_contracts/models.py"
+      ],
       "blocking": true,
-      "notes": "Provider chains resolve across local/container/platform/MCP, validate input and degrade to observations."
+      "notes": "Provider chains resolve across local/container/platform/MCP, validate input and degrade to observations.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-OUTCOME-VERIFIER-EVALUATOR",
@@ -77,10 +116,18 @@
       "owner": "verification",
       "status": "verified",
       "design_section": "12.7-12.8; 05-outcome-verification-evaluator.md",
-      "tests": ["tests/unit/test_runtime_v3_kernel.py", "tests/unit/test_runtime_v3_fault_recovery.py", "tests/unit/test_runtime_v3_vertical_slice.py"],
-      "evidence": ["docs/runtime-v3-contracts/05-outcome-verification-evaluator.md", "docs/history/runs/r201-failure-closure.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_kernel.py",
+        "tests/unit/test_runtime_v3_fault_recovery.py",
+        "tests/unit/test_runtime_v3_vertical_slice.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/05-outcome-verification-evaluator.md",
+        "docs/history/runs/r201-failure-closure.json"
+      ],
       "blocking": true,
-      "notes": "Outcome-specific terminal authority, evaluator verdicts, Judge contracts and cleanup proof are executable."
+      "notes": "Outcome-specific terminal authority, evaluator verdicts, Judge contracts and cleanup proof are executable.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-CONTEXT-MEMORY",
@@ -88,10 +135,17 @@
       "owner": "context-runtime",
       "status": "verified",
       "design_section": "12.9; 06-context-memory-and-trust.md",
-      "tests": ["tests/unit/test_runtime_v3_contracts.py", "tests/unit/test_runtime_v3_context.py", "tests/unit/test_runtime_v3_viewmodel.py"],
-      "evidence": ["docs/runtime-v3-contracts/06-context-memory-and-trust.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_contracts.py",
+        "tests/unit/test_runtime_v3_context.py",
+        "tests/unit/test_runtime_v3_viewmodel.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
+      ],
       "blocking": true,
-      "notes": "Stable-prefix hashing, trust labeling, secret redaction, bounded recent context and pointers pass."
+      "notes": "Stable-prefix hashing, trust labeling, secret redaction, bounded recent context and pointers pass.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-FRONTEND-VIEWMODEL",
@@ -99,10 +153,16 @@
       "owner": "frontend-runtime",
       "status": "verified",
       "design_section": "12.13; 07-frontend-run-viewmodel.md",
-      "tests": ["tests/unit/test_runtime_v3_viewmodel.py", "tests/unit/test_runtime_v3_vertical_slice.py"],
-      "evidence": ["docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_viewmodel.py",
+        "tests/unit/test_runtime_v3_vertical_slice.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+      ],
       "blocking": true,
-      "notes": "Deterministic action/observation/evidence/artifact/approval/evaluator/report projection and matrix pass."
+      "notes": "Deterministic action/observation/evidence/artifact/approval/evaluator/report projection and matrix pass.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-TEST-RELEASE-GATES",
@@ -110,10 +170,20 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "12.16; 12.18; 08-testing-and-release-gates.md",
-      "tests": ["tests/unit/test_release_gate.py", "tests/unit/test_runtime_v3_plan_contract.py", "tests/unit/test_runtime_v3_fault_recovery.py", "tests/unit/test_runtime_v3_vertical_slice.py", "tests/unit/test_runtime_v3_portability.py"],
-      "evidence": ["docs/runtime-v3-contracts/08-testing-and-release-gates.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_release_gate.py",
+        "tests/unit/test_runtime_v3_plan_contract.py",
+        "tests/unit/test_runtime_v3_fault_recovery.py",
+        "tests/unit/test_runtime_v3_vertical_slice.py",
+        "tests/unit/test_runtime_v3_portability.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/08-testing-and-release-gates.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Runtime V3 impact-scoped gate includes contracts, fault recovery, vertical slice, ViewModel and holdouts."
+      "notes": "Runtime V3 impact-scoped gate includes contracts, fault recovery, vertical slice, ViewModel and holdouts.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-MIGRATION-CUTOVER",
@@ -121,10 +191,16 @@
       "owner": "platform",
       "status": "verified",
       "design_section": "12.17; 09-migration-and-cutover.md",
-      "tests": ["tests/unit/test_runtime_v3_migration.py", "tests/unit/test_runtime_v3_event_store.py"],
-      "evidence": ["docs/runtime-v3-contracts/09-migration-and-cutover.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_migration.py",
+        "tests/unit/test_runtime_v3_event_store.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/09-migration-and-cutover.md"
+      ],
       "blocking": true,
-      "notes": "V2 new execution is frozen in contracts; V3 tables are additive, SQLite-backed and have no dual-write tables."
+      "notes": "V2 new execution is frozen in contracts; V3 tables are additive, SQLite-backed and have no dual-write tables.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-DELIVERY-GOVERNANCE",
@@ -132,10 +208,17 @@
       "owner": "architecture",
       "status": "verified",
       "design_section": "12.21; 10-delivery-governance.md",
-      "tests": ["tests/unit/test_runtime_v3_plan_contract.py", "tests/unit/test_docs_layout.py"],
-      "evidence": ["docs/runtime-v3-contracts/10-delivery-governance.md", "docs/runtime-v3-contracts/requirement-ledger.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_plan_contract.py",
+        "tests/unit/test_docs_layout.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/10-delivery-governance.md",
+        "docs/runtime-v3-contracts/requirement-ledger.json"
+      ],
       "blocking": true,
-      "notes": "WIP limits, Definition of Ready/Done, stop-the-line and completion language are documented and guarded."
+      "notes": "WIP limits, Definition of Ready/Done, stop-the-line and completion language are documented and guarded.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-UNKNOWN-SCENARIO",
@@ -143,10 +226,17 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "12.18; 08-testing-and-release-gates.md",
-      "tests": ["tests/unit/test_runtime_v3_portability.py", "tests/unit/test_runtime_v3_capabilities.py", "tests/unit/test_runtime_v3_vertical_slice.py"],
-      "evidence": ["docs/runtime-v3-contracts/08-testing-and-release-gates.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_portability.py",
+        "tests/unit/test_runtime_v3_capabilities.py",
+        "tests/unit/test_runtime_v3_vertical_slice.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/08-testing-and-release-gates.md"
+      ],
       "blocking": true,
-      "notes": "Same kernel succeeds across web/API/whitebox/crypto/reverse/forensics/general/CTF/benchmark fixtures, plus missing-provider degradation."
+      "notes": "Same kernel succeeds across web/API/whitebox/crypto/reverse/forensics/general/CTF/benchmark fixtures, plus missing-provider degradation.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P1-KERNEL-LOOP",
@@ -154,10 +244,16 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "Phase 1; 12.1; 12.3",
-      "tests": ["tests/unit/test_runtime_v3_react.py", "tests/unit/test_runtime_v3_phase1_contracts.py"],
-      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_react.py",
+        "tests/unit/test_runtime_v3_phase1_contracts.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/12-phase-1-agent-kernel.md"
+      ],
       "blocking": true,
-      "notes": "Bounded ReAct, durable AgentStep events and final KernelResult steps pass."
+      "notes": "Bounded ReAct, durable AgentStep events and final KernelResult steps pass.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P1-TOOL-INVOCATION",
@@ -165,10 +261,17 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "Phase 1; 12.4; 02-action-observation-errors.md",
-      "tests": ["tests/unit/test_runtime_v3_react.py", "tests/unit/test_runtime_v3_phase1_contracts.py"],
-      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/runtime-v3-contracts/02-action-observation-errors.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_react.py",
+        "tests/unit/test_runtime_v3_phase1_contracts.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/12-phase-1-agent-kernel.md",
+        "docs/runtime-v3-contracts/02-action-observation-errors.md"
+      ],
       "blocking": true,
-      "notes": "ToolInvocation start/finish identity and timeout/policy/scope/transport/crash taxonomy pass."
+      "notes": "ToolInvocation start/finish identity and timeout/policy/scope/transport/crash taxonomy pass.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P1-TERMINATION",
@@ -176,10 +279,16 @@
       "owner": "verification",
       "status": "verified",
       "design_section": "Phase 1; 12.7-12.8",
-      "tests": ["tests/unit/test_runtime_v3_phase1_termination.py"],
-      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/runtime-v3-contracts/05-outcome-verification-evaluator.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_phase1_termination.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/12-phase-1-agent-kernel.md",
+        "docs/runtime-v3-contracts/05-outcome-verification-evaluator.md"
+      ],
       "blocking": true,
-      "notes": "Kernel finish and evaluator/verifier transitions consume RuntimeTerminationEvaluator."
+      "notes": "Kernel finish and evaluator/verifier transitions consume RuntimeTerminationEvaluator.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P1-CONTEXT-WORKBOARD",
@@ -187,10 +296,17 @@
       "owner": "context-runtime",
       "status": "verified",
       "design_section": "Phase 1; 12.9",
-      "tests": ["tests/unit/test_runtime_v3_phase1_contracts.py", "tests/unit/test_runtime_v3_lifecycle.py"],
-      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/runtime-v3-contracts/06-context-memory-and-trust.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_phase1_contracts.py",
+        "tests/unit/test_runtime_v3_lifecycle.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/12-phase-1-agent-kernel.md",
+        "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
+      ],
       "blocking": true,
-      "notes": "Compact workboard carries errors, pointers, cleanup pending and feedback without control DSL."
+      "notes": "Compact workboard carries errors, pointers, cleanup pending and feedback without control DSL.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P1-RECOVERY",
@@ -198,10 +314,15 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "Phase 1; 12.4",
-      "tests": ["tests/unit/test_runtime_v3_recovery.py"],
-      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_recovery.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/12-phase-1-agent-kernel.md"
+      ],
       "blocking": true,
-      "notes": "Transient provider errors retry; malformed actions receive bounded corrective observation and stop safely."
+      "notes": "Transient provider errors retry; malformed actions receive bounded corrective observation and stop safely.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P1-LIFECYCLE",
@@ -209,10 +330,17 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "Phase 1; 12.1-12.2",
-      "tests": ["tests/unit/test_runtime_v3_lifecycle.py", "tests/unit/test_runtime_v3_fault_recovery.py"],
-      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/runtime-v3-contracts/03-events-checkpoint-recovery.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_lifecycle.py",
+        "tests/unit/test_runtime_v3_fault_recovery.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/12-phase-1-agent-kernel.md",
+        "docs/runtime-v3-contracts/03-events-checkpoint-recovery.md"
+      ],
       "blocking": true,
-      "notes": "Cancel is idempotent terminal; pause/resume restores observations/evidence; corrupt pointers fail closed."
+      "notes": "Cancel is idempotent terminal; pause/resume restores observations/evidence; corrupt pointers fail closed.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P1-PROVIDER-ADAPTER",
@@ -220,10 +348,16 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "Phase 1; 12.10",
-      "tests": ["tests/unit/test_runtime_v3_recovery.py", "tests/unit/test_runtime_v3_phase1_contracts.py"],
-      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_recovery.py",
+        "tests/unit/test_runtime_v3_phase1_contracts.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/12-phase-1-agent-kernel.md"
+      ],
       "blocking": true,
-      "notes": "Provider-neutral adapter validates actions and retries transient unavailability within a fixed limit."
+      "notes": "Provider-neutral adapter validates actions and retries transient unavailability within a fixed limit.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P1-GATES",
@@ -231,10 +365,19 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 1; 12.16",
-      "tests": ["tests/unit/test_runtime_v3_react.py", "tests/unit/test_runtime_v3_recovery.py", "tests/unit/test_runtime_v3_lifecycle.py", "tests/unit/test_runtime_v3_phase1_termination.py"],
-      "evidence": ["docs/runtime-v3-contracts/12-phase-1-agent-kernel.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_react.py",
+        "tests/unit/test_runtime_v3_recovery.py",
+        "tests/unit/test_runtime_v3_lifecycle.py",
+        "tests/unit/test_runtime_v3_phase1_termination.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/12-phase-1-agent-kernel.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Phase 1 impact gate passes; clean-commit release regression is the final phase boundary check."
+      "notes": "Phase 1 impact gate passes; clean-commit release regression is the final phase boundary check.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P2-CAPABILITY-CONSUMER",
@@ -242,10 +385,16 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "Phase 2; 12.10; 04-capability-and-environment.md",
-      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py", "tests/unit/test_runtime_v3_approval_lifecycle.py"],
-      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_tool_runtime.py",
+        "tests/unit/test_runtime_v3_approval_lifecycle.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
       "blocking": true,
-      "notes": "ToolRuntime consumes capability effect, scope, risk and provider resolution before execution."
+      "notes": "ToolRuntime consumes capability effect, scope, risk and provider resolution before execution.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P2-SCOPE-POLICY",
@@ -253,10 +402,15 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "Phase 2; 12.4; 12.6",
-      "tests": ["tests/unit/test_runtime_v3_scope_policy.py"],
-      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_scope_policy.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
       "blocking": true,
-      "notes": "Exact scheme/host/port/path scope and workspace containment fail closed."
+      "notes": "Exact scheme/host/port/path scope and workspace containment fail closed.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P2-APPROVAL",
@@ -264,10 +418,15 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "Phase 2; 12.6",
-      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
-      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_tool_runtime.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
       "blocking": true,
-      "notes": "Approval request/decision events are durable and rehydrate the gate after resume."
+      "notes": "Approval request/decision events are durable and rehydrate the gate after resume.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P2-ARTIFACT-EVIDENCE",
@@ -275,10 +434,16 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "Phase 2; 12.2-12.3",
-      "tests": ["tests/unit/test_runtime_v3_artifact_store.py", "tests/unit/test_runtime_v3_tool_runtime.py"],
-      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_artifact_store.py",
+        "tests/unit/test_runtime_v3_tool_runtime.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
       "blocking": true,
-      "notes": "Artifacts are fsynced, atomically published and hash/size-read back before evidence binding."
+      "notes": "Artifacts are fsynced, atomically published and hash/size-read back before evidence binding.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P2-PROVIDERS",
@@ -286,10 +451,15 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "Phase 2; 12.5; 12.10",
-      "tests": ["tests/unit/test_runtime_v3_providers.py"],
-      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_providers.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
       "blocking": true,
-      "notes": "Local process, persistent process/shell, HTTP, browser and MCP adapters pass."
+      "notes": "Local process, persistent process/shell, HTTP, browser and MCP adapters pass.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P2-MUTATION-LIFECYCLE",
@@ -297,10 +467,15 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "Phase 2; 12.6",
-      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
-      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_tool_runtime.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
       "blocking": true,
-      "notes": "Mutation identity/state and baseline/rollback/readback completion are explicit; identical actions in different steps receive distinct mutation IDs so durable events cannot conflict."
+      "notes": "Mutation identity/state and baseline/rollback/readback completion are explicit; identical actions in different steps receive distinct mutation IDs so durable events cannot conflict.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P2-BATCH-ISOLATION",
@@ -308,10 +483,15 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "Phase 2 acceptance",
-      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
-      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_tool_runtime.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
       "blocking": true,
-      "notes": "Batch execution returns a structured failure and continues to later valid items."
+      "notes": "Batch execution returns a structured failure and continues to later valid items.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P2-GATES",
@@ -319,10 +499,18 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 2; 12.16",
-      "tests": ["tests/unit/test_runtime_v3_providers.py", "tests/unit/test_runtime_v3_tool_runtime.py", "tests/unit/test_runtime_v3_scope_policy.py"],
-      "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_providers.py",
+        "tests/unit/test_runtime_v3_tool_runtime.py",
+        "tests/unit/test_runtime_v3_scope_policy.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Phase 2 impact gate passes; clean-commit release regression is the final phase boundary check."
+      "notes": "Phase 2 impact gate passes; clean-commit release regression is the final phase boundary check.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P3-PACK-MANIFEST",
@@ -330,10 +518,15 @@
       "owner": "capability-runtime",
       "status": "verified",
       "design_section": "Phase 3; 12.10",
-      "tests": ["tests/unit/test_runtime_v3_capability_packs.py"],
-      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_packs.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+      ],
       "blocking": true,
-      "notes": "CapabilityPackDefinition and pack metadata roundtrip through contracts."
+      "notes": "CapabilityPackDefinition and pack metadata roundtrip through contracts.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
@@ -341,10 +534,15 @@
       "owner": "capability-runtime",
       "status": "verified",
       "design_section": "Phase 3 discovery contract",
-      "tests": ["tests/unit/test_runtime_v3_capability_packs.py"],
-      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_packs.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+      ],
       "blocking": true,
-      "notes": "capability.search activates packs and durable catalog observations restore active packs on resume."
+      "notes": "capability.search activates packs and durable catalog observations restore active packs on resume.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P3-WEB-API",
@@ -352,10 +550,15 @@
       "owner": "capability-packs",
       "status": "verified",
       "design_section": "Phase 3 order 1",
-      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
-      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+      ],
       "blocking": true,
-      "notes": "Web/API and browser capabilities have capability-specific handlers and pass toy requests."
+      "notes": "Web/API and browser capabilities have capability-specific handlers and pass toy requests.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P3-EXEC-WHITEBOX",
@@ -363,10 +566,15 @@
       "owner": "capability-packs",
       "status": "verified",
       "design_section": "Phase 3 order 2",
-      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
-      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+      ],
       "blocking": true,
-      "notes": "Exec routes to the process handler and whitebox routes to workspace file read."
+      "notes": "Exec routes to the process handler and whitebox routes to workspace file read.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P3-CRYPTO-BINARY-FORENSICS",
@@ -374,10 +582,15 @@
       "owner": "capability-packs",
       "status": "verified",
       "design_section": "Phase 3 order 3-5",
-      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
-      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+      ],
       "blocking": true,
-      "notes": "Crypto decode, binary inspection and forensic identification toy tasks pass."
+      "notes": "Crypto decode, binary inspection and forensic identification toy tasks pass.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P3-HOST-AD",
@@ -385,10 +598,15 @@
       "owner": "capability-packs",
       "status": "verified",
       "design_section": "Phase 3 order 6",
-      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
-      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+      ],
       "blocking": true,
-      "notes": "Host process and injectable AD directory query capability are declared; AD toy query passes."
+      "notes": "Host process and injectable AD directory query capability are declared; AD toy query passes.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P3-HOLDOUT",
@@ -396,10 +614,15 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 3 acceptance",
-      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
-      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+      ],
       "blocking": true,
-      "notes": "Six domains complete toy tasks through the same AgentKernel/ToolRuntime via descriptors and adapters."
+      "notes": "Six domains complete toy tasks through the same AgentKernel/ToolRuntime via descriptors and adapters.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P3-GATES",
@@ -407,10 +630,17 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 3; 12.16",
-      "tests": ["tests/unit/test_runtime_v3_capability_packs.py", "tests/unit/test_runtime_v3_domain_packs.py"],
-      "evidence": ["docs/runtime-v3-contracts/14-phase-3-capability-packs.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_packs.py",
+        "tests/unit/test_runtime_v3_domain_packs.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Phase 3 impact gate passes; clean-commit release regression is the final phase boundary check."
+      "notes": "Phase 3 impact gate passes; clean-commit release regression is the final phase boundary check.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P4-EVIDENCE-NORMALIZATION",
@@ -418,10 +648,15 @@
       "owner": "evidence-runtime",
       "status": "verified",
       "design_section": "Phase 4; 12.3; 12.7",
-      "tests": ["tests/unit/test_runtime_v3_evidence_ledger.py"],
-      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_evidence_ledger.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"
+      ],
       "blocking": true,
-      "notes": "Evidence normalizes from observations and is rebuilt from RunEvents after restart."
+      "notes": "Evidence normalizes from observations and is rebuilt from RunEvents after restart.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P4-SEMANTIC-CLAIM-JUDGE",
@@ -429,10 +664,17 @@
       "owner": "verification",
       "status": "verified",
       "design_section": "Phase 4; 12.8",
-      "tests": ["tests/unit/test_runtime_v3_judge_integration.py", "tests/unit/test_runtime_v3_evidence_ledger.py", "tests/unit/test_runtime_v3_viewmodel.py"],
-      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_judge_integration.py",
+        "tests/unit/test_runtime_v3_evidence_ledger.py",
+        "tests/unit/test_runtime_v3_viewmodel.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"
+      ],
       "blocking": true,
-      "notes": "Claims and Judge decisions are event-sourced and restored without model-owned IDs."
+      "notes": "Claims and Judge decisions are event-sourced and restored without model-owned IDs.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P4-FINDING-IDENTITY",
@@ -440,10 +682,15 @@
       "owner": "evidence-runtime",
       "status": "verified",
       "design_section": "Phase 4 acceptance",
-      "tests": ["tests/unit/test_runtime_v3_evidence_ledger.py"],
-      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_evidence_ledger.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"
+      ],
       "blocking": true,
-      "notes": "Canonical findings, aliases and every accepted verdict survive display dedup and resume."
+      "notes": "Canonical findings, aliases and every accepted verdict survive display dedup and resume.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P4-REPORT-PROVENANCE",
@@ -451,10 +698,16 @@
       "owner": "report-runtime",
       "status": "verified",
       "design_section": "Phase 4; 12.14",
-      "tests": ["tests/unit/test_runtime_v3_judge_integration.py", "tests/unit/test_runtime_v3_evidence_ledger.py"],
-      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_judge_integration.py",
+        "tests/unit/test_runtime_v3_evidence_ledger.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"
+      ],
       "blocking": true,
-      "notes": "Reports from a resumed Kernel retain canonical findings/evidence and full provenance. Terminal settlement compares the ordered source-event sequence, so reordering or duplicate loss fails projection."
+      "notes": "Reports from a resumed Kernel retain canonical findings/evidence and full provenance. Terminal settlement compares the ordered source-event sequence, so reordering or duplicate loss fails projection.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P4-EVALUATOR-SEPARATION",
@@ -462,10 +715,15 @@
       "owner": "verification",
       "status": "verified",
       "design_section": "Phase 4 acceptance; 12.7-12.8",
-      "tests": ["tests/unit/test_runtime_v3_judge_integration.py"],
-      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_judge_integration.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"
+      ],
       "blocking": true,
-      "notes": "Judge findings remain evidence records while evaluator rejection prevents success."
+      "notes": "Judge findings remain evidence records while evaluator rejection prevents success.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P4-GATES",
@@ -473,10 +731,17 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 4; 12.16",
-      "tests": ["tests/unit/test_runtime_v3_evidence_ledger.py", "tests/unit/test_runtime_v3_judge_integration.py"],
-      "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_evidence_ledger.py",
+        "tests/unit/test_runtime_v3_judge_integration.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Phase 4 impact gate passes; clean-commit release regression is the final phase boundary check."
+      "notes": "Phase 4 impact gate passes; clean-commit release regression is the final phase boundary check.",
+      "verification_scope": "kernel"
     },
     {
       "requirement_id": "V3-P5-ADAPTER-SCHEMA",
@@ -484,10 +749,15 @@
       "owner": "adapter-runtime",
       "status": "verified",
       "design_section": "Phase 5 adapter contract",
-      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
-      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"
+      ],
       "blocking": true,
-      "notes": "TaskAdapterSpec, submission, evaluator, response and termination contracts roundtrip."
+      "notes": "TaskAdapterSpec, submission, evaluator, response and termination contracts roundtrip.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P5-COMPILE",
@@ -495,10 +765,15 @@
       "owner": "adapter-runtime",
       "status": "verified",
       "design_section": "Phase 5 adapter contract",
-      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
-      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"
+      ],
       "blocking": true,
-      "notes": "Declarative adapters compile to TaskSpec without kernel or termination edits."
+      "notes": "Declarative adapters compile to TaskSpec without kernel or termination edits.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P5-EVALUATOR",
@@ -506,10 +781,15 @@
       "owner": "verification",
       "status": "verified",
       "design_section": "Phase 5 evaluator contract",
-      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
-      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"
+      ],
       "blocking": true,
-      "notes": "Official evaluator accepted/pending/rejected/unknown mappings are isolated and tested."
+      "notes": "Official evaluator accepted/pending/rejected/unknown mappings are isolated and tested.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P5-NO-EVALUATOR",
@@ -517,10 +797,15 @@
       "owner": "verification",
       "status": "verified",
       "design_section": "Phase 5 compatibility",
-      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
-      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"
+      ],
       "blocking": true,
-      "notes": "Verifier tasks without evaluator retain truthful success/partial semantics."
+      "notes": "Verifier tasks without evaluator retain truthful success/partial semantics.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P5-HOLDOUT",
@@ -528,10 +813,15 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 5 acceptance",
-      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
-      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md"
+      ],
       "blocking": true,
-      "notes": "Web, API, CTF and benchmark adapter fixtures share the same kernel."
+      "notes": "Web, API, CTF and benchmark adapter fixtures share the same kernel.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P5-GATES",
@@ -539,10 +829,16 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 5; 12.16",
-      "tests": ["tests/unit/test_runtime_v3_task_adapters.py"],
-      "evidence": ["docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Phase 5 impact gate passes; clean-commit release regression is the final phase boundary check."
+      "notes": "Phase 5 impact gate passes; clean-commit release regression is the final phase boundary check.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-P6-RUN-API",
@@ -550,10 +846,15 @@
       "owner": "api",
       "status": "verified",
       "design_section": "Phase 6 read-only V3 API",
-      "tests": ["tests/unit/test_runtime_v3_api.py"],
-      "evidence": ["docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_api.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"
+      ],
       "blocking": true,
-      "notes": "Read-only run, timeline, evidence, artifact, report and list routes pass."
+      "notes": "Read-only run, timeline, evidence, artifact, report and list routes pass.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P6-COMPAT",
@@ -561,10 +862,16 @@
       "owner": "api",
       "status": "verified",
       "design_section": "Phase 6 compatibility facade",
-      "tests": ["tests/unit/test_runtime_v3_api.py", "tests/unit/test_runtime_v3_frontend_contract.py"],
-      "evidence": ["docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_api.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"
+      ],
       "blocking": true,
-      "notes": "Read-only V2 compatibility facade is deterministically projected from V3 events."
+      "notes": "Read-only V2 compatibility facade is deterministically projected from V3 events.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P6-FRONTEND",
@@ -572,10 +879,16 @@
       "owner": "frontend",
       "status": "verified",
       "design_section": "Phase 6 frontend boundary",
-      "tests": ["tests/unit/test_runtime_v3_frontend_contract.py"],
-      "evidence": ["apps/web/src/components/runtime-v3-run-panel.tsx", "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "apps/web/src/components/runtime-v3-run-panel.tsx",
+        "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"
+      ],
       "blocking": true,
-      "notes": "Task Center and Cockpit consume the shared RuntimeV3RunPanel and stable ViewModel."
+      "notes": "Task Center and Cockpit consume the shared RuntimeV3RunPanel and stable ViewModel.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P6-OLD-TASKS",
@@ -583,10 +896,15 @@
       "owner": "frontend",
       "status": "verified",
       "design_section": "Phase 6 compatibility",
-      "tests": ["tests/unit/test_runtime_v3_frontend_contract.py"],
-      "evidence": ["apps/web/src/components/runtime-v3-run-panel.tsx"],
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "apps/web/src/components/runtime-v3-run-panel.tsx"
+      ],
       "blocking": true,
-      "notes": "Tasks without runtime_v3_run_id keep the existing V2 read path."
+      "notes": "Tasks without runtime_v3_run_id keep the existing V2 read path.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P6-GATES",
@@ -594,10 +912,17 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 6; 12.16",
-      "tests": ["tests/unit/test_runtime_v3_api.py", "tests/unit/test_runtime_v3_frontend_contract.py"],
-      "evidence": ["docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_api.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Phase 6 impact gate passes; clean-commit release regression is the final boundary check."
+      "notes": "Phase 6 impact gate passes; clean-commit release regression is the final boundary check.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P7-HEADLESS",
@@ -605,10 +930,15 @@
       "owner": "runtime-cli",
       "status": "verified",
       "design_section": "Phase 7 command/challenge contract",
-      "tests": ["tests/unit/test_runtime_v3_headless.py"],
-      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_headless.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/18-phase-7-headless-cli.md"
+      ],
       "blocking": true,
-      "notes": "One challenge file completes through netsec run without Web services."
+      "notes": "One challenge file completes through netsec run without Web services.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P7-LIMITS",
@@ -616,10 +946,15 @@
       "owner": "runtime-cli",
       "status": "verified",
       "design_section": "Phase 7 exit codes/limits",
-      "tests": ["tests/unit/test_runtime_v3_headless.py"],
-      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_headless.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/18-phase-7-headless-cli.md"
+      ],
       "blocking": true,
-      "notes": "Step/wall time limits and 0/2/10/20 exit mappings are tested."
+      "notes": "Step/wall time limits and 0/2/10/20 exit mappings are tested.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P7-INJECTION",
@@ -627,10 +962,15 @@
       "owner": "runtime-cli",
       "status": "verified",
       "design_section": "Phase 7 challenge contract",
-      "tests": ["tests/unit/test_runtime_v3_headless.py"],
-      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_headless.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/18-phase-7-headless-cli.md"
+      ],
       "blocking": true,
-      "notes": "Secrets and MCP tool declarations inject only into ProviderBundle."
+      "notes": "Secrets and MCP tool declarations inject only into ProviderBundle.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P7-PACKAGE",
@@ -638,10 +978,16 @@
       "owner": "packaging",
       "status": "verified",
       "design_section": "Phase 7 modes/package",
-      "tests": ["tests/unit/test_runtime_v3_cli_packaging.py"],
-      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md", "pyproject.toml"],
+      "tests": [
+        "tests/unit/test_runtime_v3_cli_packaging.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/18-phase-7-headless-cli.md",
+        "pyproject.toml"
+      ],
       "blocking": true,
-      "notes": "netsec entrypoint and SQLite-only container asset pass packaging guards."
+      "notes": "netsec entrypoint and SQLite-only container asset pass packaging guards.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P7-FRONTEND",
@@ -649,10 +995,16 @@
       "owner": "runtime-cli",
       "status": "verified",
       "design_section": "Phase 7 frontend compatibility",
-      "tests": ["tests/unit/test_runtime_v3_headless.py"],
-      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md", "apps/web/src/components/runtime-v3-run-panel.tsx"],
+      "tests": [
+        "tests/unit/test_runtime_v3_headless.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/18-phase-7-headless-cli.md",
+        "apps/web/src/components/runtime-v3-run-panel.tsx"
+      ],
       "blocking": true,
-      "notes": "Headless SQLite/result/report are readable by the Phase 6 projector/API."
+      "notes": "Headless SQLite/result/report are readable by the Phase 6 projector/API.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P7-GATES",
@@ -660,10 +1012,17 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 7; 12.16",
-      "tests": ["tests/unit/test_runtime_v3_headless.py", "tests/unit/test_runtime_v3_cli_packaging.py"],
-      "evidence": ["docs/runtime-v3-contracts/18-phase-7-headless-cli.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_headless.py",
+        "tests/unit/test_runtime_v3_cli_packaging.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/18-phase-7-headless-cli.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Phase 7 impact gate passes; clean-commit release regression is the final boundary check."
+      "notes": "Phase 7 impact gate passes; clean-commit release regression is the final boundary check.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P8-DEFAULT",
@@ -671,10 +1030,17 @@
       "owner": "runtime-api",
       "status": "verified",
       "design_section": "Phase 8 V3 default",
-      "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_api.py", "tests/unit/test_control_plane_api.py"],
-      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_api.py",
+        "tests/unit/test_control_plane_api.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/19-phase-8-cutover.md"
+      ],
       "blocking": true,
-      "notes": "Web/API and Direct Host operator intake start RuntimeV3RunManager and link the primary runtime task with runtime_v3_run_id."
+      "notes": "Web/API and Direct Host operator intake start RuntimeV3RunManager and link the primary runtime task with runtime_v3_run_id.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P8-FRONTEND-PANEL",
@@ -682,10 +1048,17 @@
       "owner": "frontend",
       "status": "verified",
       "design_section": "Phase 8 frontend cutover",
-      "tests": ["tests/unit/test_runtime_v3_frontend_contract.py", "tests/unit/test_control_plane_api.py"],
-      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md", "apps/web/src/components/runtime-v3-run-panel.tsx"],
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/unit/test_control_plane_api.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/19-phase-8-cutover.md",
+        "apps/web/src/components/runtime-v3-run-panel.tsx"
+      ],
       "blocking": true,
-      "notes": "Task Center selects the linked V3 task and the shared panel renders stable projections; lifecycle controls are tracked separately as a production blocker."
+      "notes": "Task Center selects the linked V3 task and the shared panel renders stable projections; lifecycle controls are tracked separately as a production blocker.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P8-LEGACY-WRITE",
@@ -693,10 +1066,16 @@
       "owner": "runtime-api",
       "status": "verified",
       "design_section": "Phase 8 V2 read-only retirement",
-      "tests": ["tests/unit/test_runtime_v3_legacy_freeze.py", "tests/unit/test_agent_framework.py"],
-      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_legacy_freeze.py",
+        "tests/unit/test_agent_framework.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/19-phase-8-cutover.md"
+      ],
       "blocking": true,
-      "notes": "Product mode fails closed on graph run, Host prepare, legacy task creation, claim-next, scheduler, dispatch and worker-pool ticks; explicit migration mode is the only opt-in."
+      "notes": "Product mode fails closed on graph run, Host prepare, legacy task creation, claim-next, scheduler, dispatch and worker-pool ticks; explicit migration mode is the only opt-in.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P8-DSL",
@@ -704,10 +1083,15 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "Phase 8 legacy DSL retirement",
-      "tests": ["tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py"],
-      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
+      "tests": [
+        "tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/19-phase-8-cutover.md"
+      ],
       "blocking": true,
-      "notes": "All active V3 model, API and frontend paths are guarded against legacy debt/repair/proof DSL tokens; the source is retained only in explicit migration/replay mode."
+      "notes": "All active V3 model, API and frontend paths are guarded against legacy debt/repair/proof DSL tokens; the source is retained only in explicit migration/replay mode.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P8-ROUTING-HOLDOUT",
@@ -715,10 +1099,15 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 8 cross-domain routing fixture",
-      "tests": ["tests/unit/test_runtime_v3_cross_domain_holdout.py"],
-      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
-      "blocking": true,
-      "notes": "Fake-tool fixtures verify that one V3 manager routes web/API/whitebox/crypto/reverse/forensics/host task types through the same kernel. This is not evidence that the real domain tools work."
+      "tests": [
+        "tests/unit/test_runtime_v3_cross_domain_holdout.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/19-phase-8-cutover.md"
+      ],
+      "blocking": false,
+      "notes": "Fake-tool fixtures verify that one V3 manager routes web/API/whitebox/crypto/reverse/forensics/host task types through the same kernel. This is not evidence that the real domain tools work.",
+      "verification_scope": "adapter"
     },
     {
       "requirement_id": "V3-PROD-SCOPE",
@@ -726,10 +1115,16 @@
       "owner": "security",
       "status": "verified",
       "design_section": "12.1; 04-capability-and-environment; production scope authority",
-      "tests": ["tests/unit/test_runtime_v3_scope_api.py", "tests/unit/test_control_plane_api.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_scope_api.py",
+        "tests/unit/test_control_plane_api.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "Product V3 run creation is engagement/path owner checked and derives network scope from approved assets or the immutable scope snapshot; caller scope fields are rejected."
+      "notes": "Product V3 run creation is engagement/path owner checked and derives network scope from approved assets or the immutable scope snapshot; caller scope fields are rejected.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-TERMINAL",
@@ -737,10 +1132,19 @@
       "owner": "verification",
       "status": "verified",
       "design_section": "05-outcome-verification-evaluator; production terminal authority",
-      "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_task_adapters.py", "tests/unit/test_runtime_v3_adapter_config.py", "tests/unit/test_runtime_v3_contracts.py", "tests/unit/test_runtime_v3_kernel.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_task_adapters.py",
+        "tests/unit/test_runtime_v3_adapter_config.py",
+        "tests/unit/test_runtime_v3_contracts.py",
+        "tests/unit/test_runtime_v3_kernel.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "TaskSpec.allowed_actions is the single model/Kernel action surface and is derived per task type; adapter compilation carries operator context, environment and termination declarations into runtime checks. Product manager attaches proof/response and optional independent-oracle evaluators to the same kernel, rejects out-of-scope endpoints, and treats proof-sink 2xx as delivery rather than terminal success when an oracle is declared."
+      "notes": "TaskSpec.allowed_actions is the single model/Kernel action surface and is derived per task type; adapter compilation carries operator context, environment and termination declarations into runtime checks. Product manager attaches proof/response and optional independent-oracle evaluators to the same kernel, rejects out-of-scope endpoints, and treats proof-sink 2xx as delivery rather than terminal success when an oracle is declared.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-LIFECYCLE",
@@ -748,10 +1152,16 @@
       "owner": "runtime-api",
       "status": "verified",
       "design_section": "01-ownership-and-lifecycle; 03-events-checkpoint-recovery; product controls",
-      "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_api.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_api.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "Product API lacks V3 pause/resume/cancel and startup rehydration; daemon-thread execution cannot recover after restart."
+      "notes": "The product manager persists pause/resume/cancel intent, acquires a single-writer lease, rehydrates nonterminal runs and supervises interrupted execution through the same event store.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-LEASE",
@@ -759,10 +1169,16 @@
       "owner": "runtime-api",
       "status": "verified",
       "design_section": "03-events-checkpoint-recovery single-writer lease",
-      "tests": ["tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_event_store.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_event_store.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "EventStore leases exist but RuntimeV3RunManager never acquires or renews one."
+      "notes": "EventStore leases exist but RuntimeV3RunManager never acquires or renews one.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-METRICS",
@@ -770,10 +1186,18 @@
       "owner": "observability",
       "status": "verified",
       "design_section": "08-testing-and-release-gates; 12.17",
-      "tests": ["tests/unit/test_runtime_v3_viewmodel.py", "tests/unit/test_runtime_v3_kernel.py", "tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_metrics_gate.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_viewmodel.py",
+        "tests/unit/test_runtime_v3_kernel.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_metrics_gate.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "Planner, Judge, malformed-output and failed-run usage are durably projected with model identity, cache rate, cost, contract failures and duplicate accepted actions. A checked-in bootstrap release budget (90% cache, zero contract failures/duplicate actions) gates the first clean run; the accepted run must replace it with measured values."
+      "notes": "Planner, Judge, malformed-output and failed-run usage are durably projected with model identity, cache rate, cost, contract failures and duplicate accepted actions. A checked-in bootstrap release budget (90% cache, zero contract failures/duplicate actions) gates the first clean run; the accepted run must replace it with measured values.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-ENV",
@@ -781,10 +1205,17 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "04-capability-and-environment; execution environment abstraction",
-      "tests": ["tests/unit/test_runtime_v3_environment_config.py", "tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_domain_packs.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_environment_config.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_domain_packs.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "RunSpec persists the effective environment; config can select local/container/platform/remote-MCP/hybrid; approved MCP catalogs are registered into the product capability registry; MCP-only execution and pre-authorized approval audit are covered by product tests."
+      "notes": "RunSpec persists the effective environment; config can select local/container/platform/remote-MCP/hybrid; approved MCP catalogs are registered into the product capability registry; MCP-only execution and pre-authorized approval audit are covered by product tests.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-CAPABILITY",
@@ -792,10 +1223,19 @@
       "owner": "capability-runtime",
       "status": "verified",
       "design_section": "Phase 3 production capability packs; packaging",
-      "tests": ["tests/unit/test_runtime_v3_real_domain_holdout.py", "tests/unit/test_runtime_v3_domain_packs.py", "tests/unit/test_runtime_v3_providers.py", "tests/unit/test_runtime_v3_execution.py", "tests/unit/test_runtime_v3_cli_packaging.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_real_domain_holdout.py",
+        "tests/unit/test_runtime_v3_domain_packs.py",
+        "tests/unit/test_runtime_v3_providers.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_cli_packaging.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "Product execution now connects generic Kali CLI execution through local/container or strict remote SSH, actual Playwright browser inspection/interaction, approved MCP tools, web/API, source, crypto, binary, forensics and AD packs. The real seven-domain holdout passes and the portable image includes core CLI utilities plus optional Chromium."
+      "notes": "Product execution now connects generic Kali CLI execution through local/container or strict remote SSH, actual Playwright browser inspection/interaction, approved MCP tools, web/API, source, crypto, binary, forensics and AD packs. The real seven-domain holdout passes and the portable image includes core CLI utilities plus optional Chromium.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-APPROVAL",
@@ -803,10 +1243,16 @@
       "owner": "security",
       "status": "verified",
       "design_section": "07-frontend-run-viewmodel approval controls; 12.11",
-      "tests": ["tests/unit/test_runtime_v3_approval_lifecycle.py", "tests/unit/test_runtime_v3_execution.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_approval_lifecycle.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "Approvals lack scope hash and expiry, and pending approvals cannot be recovered through the product manager after restart."
+      "notes": "Approvals bind action hash, target, risk and scope hash, preserve the original expiry across decision and restart, reject expired/unknown decisions, and restore pending decisions from the durable event stream.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-FRONTEND-CONTROLS",
@@ -814,10 +1260,16 @@
       "owner": "frontend",
       "status": "verified",
       "design_section": "07-frontend-run-viewmodel controls",
-      "tests": ["tests/unit/test_runtime_v3_frontend_contract.py", "tests/unit/test_runtime_v3_api.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/unit/test_runtime_v3_api.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "V3 panel lacks pause/resume/cancel, approvals, evaluator feedback, SSE reconnect and planned-state polling coverage."
+      "notes": "The V3 panel renders approvals and evaluator feedback, exposes approval decisions and lifecycle controls, polls paused state for expiry changes, and reconnects the cursor-based streaming projection.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-BINDING",
@@ -825,10 +1277,16 @@
       "owner": "runtime-api",
       "status": "verified",
       "design_section": "Phase 8 atomic run/task identity binding",
-      "tests": ["tests/unit/test_runtime_v3_scope_api.py", "tests/unit/test_runtime_v3_frontend_contract.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_scope_api.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "Host UI uses one control-plane-owned engagement run endpoint; run and linked task identity are established before execution starts."
+      "notes": "Host UI uses one control-plane-owned engagement run endpoint; run and linked task identity are established before execution starts.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-ARTIFACT",
@@ -836,10 +1294,16 @@
       "owner": "api",
       "status": "verified",
       "design_section": "07-frontend-run-viewmodel artifact link",
-      "tests": ["tests/unit/test_runtime_v3_api.py", "tests/unit/test_runtime_v3_execution.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_api.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "The V3 API exposes a tenant-authorized run-bound artifact download and verifies the stored digest before returning content with nosniff/no-store headers."
+      "notes": "The V3 API exposes a tenant-authorized run-bound artifact download and verifies the stored digest before returning content with nosniff/no-store headers.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-EVENT-SCHEMA",
@@ -847,10 +1311,15 @@
       "owner": "runtime-architecture",
       "status": "verified",
       "design_section": "03-events-checkpoint-recovery RunEvent schema_version",
-      "tests": ["tests/unit/test_runtime_v3_event_store.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_event_store.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "RunEvent schema_version is not persisted in the runtime_v3_events row and rehydrates with the current default."
+      "notes": "RunEvent schema_version is persisted in runtime_v3_events, included in event hashing and restored from the durable row.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-PROD-JUDGE-AUDIT",
@@ -858,10 +1327,15 @@
       "owner": "verification",
       "status": "verified",
       "design_section": "05-outcome-verification-evaluator Judge auditability",
-      "tests": ["tests/unit/test_runtime_v3_execution.py"],
-      "evidence": ["docs/runtime-v3-contracts/20-production-readiness-audit.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md"
+      ],
       "blocking": true,
-      "notes": "Model Judge decisions now record model identity and a SHA-256 of the exact system/user prompt."
+      "notes": "Model Judge decisions now record model identity and a SHA-256 of the exact system/user prompt.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P8-HOLDOUT",
@@ -869,10 +1343,18 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 8 acceptance",
-      "tests": ["tests/unit/test_runtime_v3_real_domain_holdout.py", "tests/unit/test_runtime_v3_cross_domain_holdout.py", "tests/unit/test_runtime_v3_adapter_config.py", "tests/unit/test_runtime_v3_execution.py"],
-      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md"],
+      "tests": [
+        "tests/unit/test_runtime_v3_real_domain_holdout.py",
+        "tests/unit/test_runtime_v3_cross_domain_holdout.py",
+        "tests/unit/test_runtime_v3_adapter_config.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/19-phase-8-cutover.md"
+      ],
       "blocking": true,
-      "notes": "The same manager/kernel passes a real seven-domain handler/evidence holdout; the older fake-tool test is retained only as a routing fixture; a declarative adapter catalog and official evaluator compile through the product manager without core edits."
+      "notes": "The same manager/kernel passes a real seven-domain handler/evidence holdout; the older fake-tool test is retained only as a routing fixture; a declarative adapter catalog and official evaluator compile through the product manager without core edits.",
+      "verification_scope": "product"
     },
     {
       "requirement_id": "V3-P8-GATES",
@@ -880,10 +1362,18 @@
       "owner": "quality",
       "status": "verified",
       "design_section": "Phase 8 release gate",
-      "tests": ["tests/unit/test_runtime_v3_fast_gate.py", "tests/unit/test_runtime_v3_production_audit.py", "tests/unit/test_runtime_v3_requirement_ledger.py"],
-      "evidence": ["docs/runtime-v3-contracts/19-phase-8-cutover.md", "docs/gates/release-regression-baseline.json"],
+      "tests": [
+        "tests/unit/test_runtime_v3_fast_gate.py",
+        "tests/unit/test_runtime_v3_production_audit.py",
+        "tests/unit/test_runtime_v3_requirement_ledger.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/19-phase-8-cutover.md",
+        "docs/gates/release-regression-baseline.json"
+      ],
       "blocking": true,
-      "notes": "Exact clean commit 41b6935b7 passed the full release regression: 5027 unit tests, guards, deterministic replay, frontend typecheck/build and empty failure list. This ledger-only commit is re-certified by the same full gate before handoff; live acceptance remains a separate operator-authorized step."
+      "notes": "Release admission binds the exact clean commit to closure, requirement scope, runtime ownership, holdout, full regression and exact-package provenance. Live capability remains a separate operator-authorized acceptance step.",
+      "verification_scope": "product"
     }
   ]
 }

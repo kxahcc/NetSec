@@ -31,7 +31,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     enabled: Boolean(runId),
     retry: false,
     refetchInterval: (query) =>
-      ["planned", "running"].includes(String(query.state.data?.summary.status || ""))
+      ["planned", "running", "paused"].includes(String(query.state.data?.summary.status || ""))
         ? 2500
         : false,
     refetchIntervalInBackground: true,
@@ -60,6 +60,13 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       await queryClient.invalidateQueries({ queryKey: ["runtime-v3-run-view", runId] });
     },
   });
+  const approval = useMutation({
+    mutationFn: async ({ approvalId, approved }: { approvalId: string; approved: boolean }) =>
+      api.decideRuntimeV3Approval(runId, approvalId, approved),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["runtime-v3-run-view", runId] });
+    },
+  });
   if (!runId) return null;
   if (query.isLoading) {
     return <Card size="small" loading title="Runtime V3" />;
@@ -74,6 +81,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   const view = query.data;
   const isPaused = view.summary.status === "paused";
   const isActive = ["planned", "running"].includes(view.summary.status);
+  const pendingApprovals = view.approvals.filter((item) => item.status === "pending");
   const promptTokens = Number(view.summary.prompt_tokens || 0);
   const cachedTokens = Number(view.summary.cached_prompt_tokens || 0);
   const cacheRate = promptTokens ? Math.round((cachedTokens / promptTokens) * 1000) / 10 : 0;
@@ -160,6 +168,77 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       ),
     },
     {
+      key: "approvals",
+      label: `Approvals (${pendingApprovals.length})`,
+      children: view.approvals.length ? (
+        <List
+          size="small"
+          dataSource={view.approvals}
+          renderItem={(item) => (
+            <List.Item
+              actions={item.status === "pending" ? [
+                <Button
+                  key="approve"
+                  size="small"
+                  type="primary"
+                  loading={approval.isPending}
+                  onClick={() => approval.mutate({ approvalId: item.approval_id, approved: true })}
+                >
+                  Approve
+                </Button>,
+                <Button
+                  key="reject"
+                  size="small"
+                  danger
+                  loading={approval.isPending}
+                  onClick={() => approval.mutate({ approvalId: item.approval_id, approved: false })}
+                >
+                  Reject
+                </Button>,
+              ] : []}
+            >
+              <Space direction="vertical" size={2}>
+                <Space>
+                  <Tag color={item.status === "approved" ? "green" : item.status === "pending" ? "orange" : "red"}>
+                    {item.status}
+                  </Tag>
+                  <Text strong>{item.approval_id}</Text>
+                </Space>
+                <Text type="secondary">{item.risk || "risk unknown"} · {item.target || "target unavailable"}</Text>
+                <Text type="secondary">Action: {item.action_id || item.action_sha256.slice(0, 16)}</Text>
+                <Text type="secondary">Scope: {item.scope_hash || "unavailable"}</Text>
+                <Text type="secondary">Expires: {item.expires_at ? formatTimestamp(item.expires_at) : "no expiry"}</Text>
+              </Space>
+            </List.Item>
+          )}
+        />
+      ) : <Empty description="No approvals" />,
+    },
+    {
+      key: "evaluator",
+      label: `Evaluator (${view.evaluator_feedback.length})`,
+      children: view.evaluator_feedback.length ? (
+        <List
+          size="small"
+          dataSource={[...view.evaluator_feedback].reverse()}
+          renderItem={(item) => (
+            <List.Item>
+              <Space direction="vertical" size={2}>
+                <Space>
+                  <Tag color={item.status === "accepted" ? "green" : item.status === "rejected" ? "red" : "orange"}>
+                    {item.status}
+                  </Tag>
+                  <Text strong>{item.submission_id || `event ${item.sequence}`}</Text>
+                  {item.score !== null ? <Text type="secondary">Score: {item.score}</Text> : null}
+                </Space>
+                <Text>{item.message || "No evaluator message"}</Text>
+              </Space>
+            </List.Item>
+          )}
+        />
+      ) : <Empty description="No evaluator feedback" />,
+    },
+    {
       key: "artifacts",
       label: `Artifacts (${view.artifacts.length})`,
       children: view.artifacts.length ? (
@@ -225,6 +304,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       </Descriptions>
       <Paragraph type="secondary">{view.summary.objective}</Paragraph>
       {control.isError ? <Alert type="error" showIcon message={(control.error as Error).message} /> : null}
+      {approval.isError ? <Alert type="error" showIcon message={(approval.error as Error).message} /> : null}
       <Tabs items={tabs} />
     </Card>
   );

@@ -22,9 +22,15 @@ def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
     assert "pauseRuntimeV3Run" in panel
     assert "resumeRuntimeV3Run" in panel
     assert "cancelRuntimeV3Run" in panel
+    assert "decideRuntimeV3Approval" in panel
+    assert "view.approvals" in panel
+    assert "view.evaluator_feedback" in panel
     assert "view.findings" in panel
     assert "view.verdicts" in panel
-    assert '["planned", "running"]' in panel
+    assert '["planned", "running", "paused"]' in panel
+    types = (WEB / "types" / "runtime-v3.ts").read_text(encoding="utf-8")
+    assert "approvals: RuntimeV3Approval[]" in types
+    assert "evaluator_feedback: RuntimeV3EvaluatorFeedback[]" in types
     for forbidden in ("obligation_id", "coverage_debt", "settlement", "hypothesis_id"):
         assert forbidden not in panel.casefold()
 

@@ -340,6 +340,14 @@ class AgentKernel:
             }
             if stored_observation.payload.get("approval_id"):
                 approval_id = str(stored_observation.payload["approval_id"])
+                approval_action_id = next(
+                    (
+                        str(event.payload.get("action_id") or "")
+                        for event in reversed(existing_events)
+                        if event.event_type == RunEventType.ACTION_ACCEPTED
+                    ),
+                    "",
+                )
                 approval_status = str(
                     stored_observation.payload.get("approval_status", "pending")
                 )
@@ -355,6 +363,7 @@ class AgentKernel:
                         {
                             "approval_id": approval_id,
                             "approval_status": "pending",
+                            "action_id": approval_action_id,
                             "action_sha256": stored_observation.payload.get(
                                 "approval_action_hash", ""
                             ),
@@ -388,6 +397,12 @@ class AgentKernel:
                             "approval_id": approval_id,
                             "decision": "approved",
                             "source": approval_source,
+                            "scope_hash": stored_observation.payload.get(
+                                "approval_scope_hash", ""
+                            ),
+                            "expires_at": stored_observation.payload.get(
+                                "approval_expires_at", ""
+                            ),
                             "summary": "approved by pre-authorized execution policy",
                         },
                         actor="platform",
@@ -1039,6 +1054,11 @@ class AgentKernel:
         *,
         approved: bool,
     ):  # noqa: ANN201
+        if self.event_store is not None:
+            existing = self.event_store.events(run_id)
+            restore_approvals = getattr(self.tools, "restore_approvals", None)
+            if callable(restore_approvals):
+                restore_approvals(existing)
         decide = getattr(self.tools, "decide_approval", None)
         if not callable(decide):
             raise RuntimeError("tool runtime does not support approvals")
@@ -1049,6 +1069,12 @@ class AgentKernel:
             {
                 "approval_id": approval_id,
                 "decision": decision.status,
+                "scope_hash": decision.scope_hash,
+                "expires_at": (
+                    decision.expires_at.isoformat()
+                    if decision.expires_at is not None
+                    else ""
+                ),
                 "summary": f"operator {decision.status} approval",
             },
             actor="operator",

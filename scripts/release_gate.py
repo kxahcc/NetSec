@@ -36,11 +36,14 @@ SCHEMA_VERSION = "netsec.release_gate/1"
 LEDGER_SCHEMA = "netsec.release_closure_ledger/1"
 BASELINE_SCHEMA = "netsec.release_capability_baseline/1"
 DEFAULT_RUNTIME_BASELINE = Path("docs/gates/release-runtime-baseline.json")
+DEFAULT_REQUIREMENTS = Path("docs/runtime-v3-contracts/requirement-ledger.json")
 DEFAULT_HOLDOUT_REPORT = Path("artifacts/release-holdout-gate.json")
 DEFAULT_REGRESSION_REPORT = Path("artifacts/release-regression-gate.json")
 DEFAULT_REGRESSION_BASELINE = Path("docs/gates/release-regression-baseline.json")
 HOLDOUT_SCHEMA = "netsec.holdout_gate/1"
 REGRESSION_SCHEMA = "netsec.release_regression_gate/1"
+REQUIREMENT_SCHEMA = "netsec.runtime_v3_requirement_ledger/1"
+VERIFICATION_SCOPES = frozenset({"kernel", "adapter", "product", "live"})
 ALLOWED_STATUSES = frozenset(
     {
         "open_design",
@@ -229,6 +232,79 @@ def evaluate_closure_ledger(
         },
         "blocking_entries": blockers,
         "blocking_count": len(blockers),
+    }
+
+
+def evaluate_requirement_ledger(
+    requirements: Mapping[str, Any] | None,
+    *,
+    root: Path,
+) -> dict[str, Any]:
+    """Verify that design requirements cannot be closed by the wrong test scope."""
+
+    if not isinstance(requirements, Mapping):
+        return {
+            "passed": False,
+            "errors": ["requirement_ledger_missing"],
+            "blocking_requirements": [],
+        }
+    errors: list[str] = []
+    if str(requirements.get("schema_version") or "") != REQUIREMENT_SCHEMA:
+        errors.append("requirement_schema_mismatch")
+    phase_status = str(requirements.get("phase_status") or "")
+    if phase_status not in {"blocked", "passed"}:
+        errors.append("requirement_phase_status_invalid")
+    rows = _rows(requirements.get("requirements"))
+    if not rows:
+        errors.append("requirement_rows_empty")
+    seen: set[str] = set()
+    blockers: list[str] = []
+    for row in rows:
+        requirement_id = str(row.get("requirement_id") or "").strip()
+        status = str(row.get("status") or "").strip()
+        scope = str(row.get("verification_scope") or "").strip()
+        if not requirement_id:
+            errors.append("requirement_id_missing")
+        elif requirement_id in seen:
+            errors.append(f"requirement_id_duplicate:{requirement_id}")
+        seen.add(requirement_id)
+        if status != "verified" and bool(row.get("blocking")):
+            blockers.append(requirement_id)
+        if scope not in VERIFICATION_SCOPES:
+            errors.append(f"verification_scope_invalid:{requirement_id}")
+        if (
+            bool(row.get("blocking"))
+            and str(row.get("phase") or "").startswith("8")
+            and scope not in {"product", "live"}
+        ):
+            errors.append(
+                f"phase8_blocker_requires_product_or_live:{requirement_id}"
+            )
+        for test_path in _items(row.get("tests")):
+            if not _test_reference_exists(test_path, root=root):
+                errors.append(f"requirement_test_missing:{requirement_id}:{test_path}")
+        for evidence in _items(row.get("evidence")):
+            if not _relative_exists(evidence, root=root):
+                errors.append(
+                    f"requirement_evidence_missing:{requirement_id}:{evidence}"
+                )
+        if status == "verified" and not _items(row.get("tests")):
+            errors.append(f"verified_requirement_without_test:{requirement_id}")
+    phase_blockers = _items(requirements.get("phase_blockers"))
+    if phase_status == "passed" and (blockers or phase_blockers):
+        errors.append("phase_passed_with_unresolved_blockers")
+    return {
+        "schema_version": "netsec.runtime_v3_requirement_audit/1",
+        "passed": not errors,
+        "errors": errors,
+        "requirement_count": len(rows),
+        "blocking_requirements": blockers,
+        "scope_counts": {
+            scope: sum(
+                1 for row in rows if str(row.get("verification_scope") or "") == scope
+            )
+            for scope in sorted(VERIFICATION_SCOPES)
+        },
     }
 
 
@@ -450,6 +526,7 @@ def evaluate_holdout(
 def evaluate_release_gate(
     *,
     ledger: Mapping[str, Any],
+    requirements: Mapping[str, Any] | None,
     baseline: Mapping[str, Any],
     candidate: Mapping[str, Any] | None,
     maturity: Mapping[str, Any] | None,
@@ -465,6 +542,7 @@ def evaluate_release_gate(
     """Return a fail-closed release decision from already loaded evidence."""
 
     ledger_audit = evaluate_closure_ledger(ledger, root=root)
+    requirement_audit = evaluate_requirement_ledger(requirements, root=root)
     mode = "post_run" if accept_release else "pre_run"
     capability_floor = (
         evaluate_capability_floor(baseline, candidate or {}, root=root)
@@ -499,6 +577,7 @@ def evaluate_release_gate(
         "closure_ledger_valid": bool(ledger_audit.get("passed")),
         "no_blocking_closure_entries": int(ledger_audit.get("blocking_count") or 0)
         == 0,
+        "requirement_ledger_valid": bool(requirement_audit.get("passed")),
         "runtime_ownership": bool(runtime_ownership.get("passed")),
         "exact_build_provenance": bool(provenance_audit.get("passed")),
         "holdout_gate": bool(holdout_audit.get("passed")),
@@ -521,6 +600,7 @@ def evaluate_release_gate(
         "release_accepted": bool(passed and mode == "post_run"),
         "checks": checks,
         "closure_ledger": ledger_audit,
+        "requirement_ledger": requirement_audit,
         "capability_floor": capability_floor,
         "runtime_ownership": dict(runtime_ownership),
         "maturity_gate": dict(maturity or {}),
@@ -533,6 +613,7 @@ def evaluate_release_gate(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ledger", type=Path, required=True)
+    parser.add_argument("--requirements", type=Path, default=DEFAULT_REQUIREMENTS)
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--replay", type=Path)
@@ -609,6 +690,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     report = evaluate_release_gate(
         ledger=ledger,
+        requirements=(
+            _load(args.requirements) if args.requirements.exists() else None
+        ),
         baseline=baseline,
         candidate=_load(args.candidate) if args.candidate else None,
         maturity=maturity,

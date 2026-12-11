@@ -103,6 +103,25 @@ export interface RuntimeV3Artifact {
   download_uri: string;
 }
 
+export interface RuntimeV3Approval {
+  approval_id: string;
+  action_id: string;
+  action_sha256: string;
+  target: string;
+  risk: string;
+  scope_hash: string;
+  status: "not_required" | "pending" | "approved" | "rejected" | "expired";
+  expires_at: string | null;
+}
+
+export interface RuntimeV3EvaluatorFeedback {
+  status: "accepted" | "rejected" | "pending" | "unknown" | "unreachable";
+  message: string;
+  submission_id: string;
+  score: number | null;
+  sequence: number;
+}
+
 export interface RuntimeV3Report {
   report_id: string;
   status: "not_started" | "pending" | "final" | "failed";
@@ -125,6 +144,8 @@ export interface RuntimeV3RunViewModel {
   verdicts: RuntimeV3Verdict[];
   findings: RuntimeV3Finding[];
   artifacts: RuntimeV3Artifact[];
+  approvals: RuntimeV3Approval[];
+  evaluator_feedback: RuntimeV3EvaluatorFeedback[];
   report: RuntimeV3Report;
 }
 

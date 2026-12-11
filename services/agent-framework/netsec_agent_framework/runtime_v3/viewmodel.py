@@ -312,6 +312,8 @@ class RuntimeV3ViewModelProjector:
                     approval_id=str(event.payload.get("approval_id") or ""),
                     action_id=str(event.payload.get("action_id") or event.action_id),
                     action_sha256=str(event.payload.get("action_sha256") or ""),
+                    target=str(event.payload.get("target") or ""),
+                    risk=str(event.payload.get("risk") or ""),
                     scope_hash=str(event.payload.get("scope_hash") or ""),
                     expires_at=(
                         datetime.fromisoformat(raw_expires_at)
@@ -335,6 +337,16 @@ class RuntimeV3ViewModelProjector:
                             )
                         }
                     )
+
+        for approval_id, approval in tuple(approvals.items()):
+            if (
+                approval.status == "pending"
+                and approval.expires_at is not None
+                and approval.expires_at <= datetime.now(approval.expires_at.tzinfo)
+            ):
+                approvals[approval_id] = approval.model_copy(
+                    update={"status": "expired"}
+                )
 
         ledger.restore_from_events(events)
         evidence = {

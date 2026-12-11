@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -365,6 +366,37 @@ def test_approval_decision_is_projected_without_internal_ledger_types(
 
     assert view.approvals[0].approval_id == "approval-1"
     assert view.approvals[0].status == "approved"
+
+
+def test_pending_approval_expires_in_the_projection(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "run-1",
+        TaskSpec(task_id="task-1", objective="Expire a bounded action."),
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.APPROVAL_REQUESTED,
+        {
+            "approval_id": "approval-expired",
+            "action_id": "action-1",
+            "action_sha256": "a" * 64,
+            "target": "https://target.test",
+            "risk": "high",
+            "scope_hash": "b" * 64,
+            "expires_at": (
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat(),
+        },
+        idempotency_key="approval-request",
+    )
+
+    approval = RuntimeV3ViewModelProjector().project("run-1", store).approvals[0]
+
+    assert approval.status == "expired"
+    assert approval.action_id == "action-1"
+    assert approval.target == "https://target.test"
+    assert approval.risk == "high"
 
 
 def test_summary_aggregates_all_model_usage_and_runtime_quality_metrics(

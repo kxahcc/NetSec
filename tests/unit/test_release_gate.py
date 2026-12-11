@@ -18,6 +18,7 @@ from release_gate import (  # noqa: E402
     evaluate_holdout,
     evaluate_capability_floor,
     evaluate_closure_ledger,
+    evaluate_requirement_ledger,
     evaluate_release_gate,
 )
 from runtime_ownership_audit import evaluate_runtime_ownership  # noqa: E402
@@ -63,6 +64,7 @@ def test_live_admission_depends_on_the_holdout_gate() -> None:
     }
     report = evaluate_release_gate(
         ledger=ledger,
+        requirements=_requirements(),
         baseline=baseline,
         candidate=None,
         maturity=None,
@@ -91,6 +93,7 @@ def test_live_admission_depends_on_full_regression_and_replay_evidence() -> None
     }
     report = evaluate_release_gate(
         ledger=ledger,
+        requirements=_requirements(),
         baseline=baseline,
         candidate=None,
         maturity=None,
@@ -109,6 +112,10 @@ def test_live_admission_depends_on_full_regression_and_replay_evidence() -> None
 
 def _load(relative: str) -> dict:
     return json.loads((ROOT / relative).read_text(encoding="utf-8"))
+
+
+def _requirements() -> dict:
+    return _load("docs/runtime-v3-contracts/requirement-ledger.json")
 
 
 def _entry(
@@ -270,6 +277,7 @@ def test_current_ledger_closes_r169_deterministic_blockers_and_keeps_empirical_w
     capability = evaluate_capability_floor(baseline, candidate, root=ROOT)
     report = evaluate_release_gate(
         ledger=ledger,
+        requirements=_requirements(),
         baseline=baseline,
         candidate=candidate,
         runtime_ownership={"passed": True},
@@ -285,6 +293,24 @@ def test_current_ledger_closes_r169_deterministic_blockers_and_keeps_empirical_w
     assert report["passed"] is True
     assert report["contracts_ready"] is True
     assert report["live_run_authorized"] is False
+
+
+def test_requirement_ledger_rejects_non_product_phase8_blockers() -> None:
+    requirements = _requirements()
+    approval = next(
+        row
+        for row in requirements["requirements"]
+        if row["requirement_id"] == "V3-PROD-APPROVAL"
+    )
+    approval["verification_scope"] = "kernel"
+
+    report = evaluate_requirement_ledger(requirements, root=ROOT)
+
+    assert report["passed"] is False
+    assert (
+        "phase8_blocker_requires_product_or_live:V3-PROD-APPROVAL"
+        in report["errors"]
+    )
 
 
 def test_closure_ledger_rejects_phantom_fail_first_test_nodes() -> None:
@@ -364,6 +390,7 @@ def test_release_gate_passes_contract_audit_but_not_live_without_provenance() ->
     )
     report = evaluate_release_gate(
         ledger=ledger,
+        requirements=_requirements(),
         baseline=_baseline(),
         candidate=_candidate(),
         runtime_ownership={"passed": True},
@@ -396,6 +423,7 @@ def test_post_run_acceptance_requires_closed_floor_and_clean_build() -> None:
 
     report = evaluate_release_gate(
         ledger=ledger,
+        requirements=_requirements(),
         baseline=_baseline(),
         candidate=_candidate(),
         runtime_ownership={"passed": True},
@@ -432,6 +460,7 @@ def test_clean_pre_run_does_not_require_post_run_capability_results() -> None:
 
     report = evaluate_release_gate(
         ledger=ledger,
+        requirements=_requirements(),
         baseline=_baseline(),
         candidate=None,
         runtime_ownership={"passed": True},

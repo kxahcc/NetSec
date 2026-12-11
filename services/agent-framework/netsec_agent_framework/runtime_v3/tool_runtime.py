@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from typing import Any
 
 from netsec_runtime_v3_contracts import (
@@ -222,13 +223,42 @@ class ToolRuntime:
         restore_capabilities = getattr(self.registry, "restore_from_observations", None)
         if callable(restore_capabilities):
             restore_capabilities(observations)
+        self.restore_approvals(events)
+
+    def restore_approvals(self, events: Sequence[RunEvent]) -> None:
+        requests: dict[str, RunEvent] = {}
+        decisions: dict[str, str] = {}
         for event in events:
-            if event.event_type != RunEventType.APPROVAL_DECIDED:
-                continue
             approval_id = str(event.payload.get("approval_id") or "")
-            decision = str(event.payload.get("decision") or "")
-            if approval_id and decision:
-                self.approvals.restore(approval_id, decision)
+            if not approval_id:
+                continue
+            if event.event_type == RunEventType.APPROVAL_REQUESTED:
+                requests[approval_id] = event
+            elif event.event_type == RunEventType.APPROVAL_DECIDED:
+                decisions[approval_id] = str(
+                    event.payload.get("decision") or "rejected"
+                )
+        for approval_id, event in requests.items():
+            raw_expiry = str(event.payload.get("expires_at") or "")
+            try:
+                expires_at = (
+                    datetime.fromisoformat(raw_expiry.replace("Z", "+00:00"))
+                    if raw_expiry
+                    else None
+                )
+            except ValueError:
+                expires_at = None
+            self.approvals.restore(
+                approval_id,
+                "pending",
+                action_hash=str(event.payload.get("action_sha256") or ""),
+                target=str(event.payload.get("target") or ""),
+                risk=str(event.payload.get("risk") or ""),
+                scope_hash=str(event.payload.get("scope_hash") or ""),
+                expires_at=expires_at,
+            )
+        for approval_id, decision in decisions.items():
+            self.approvals.restore(approval_id, decision)
 
     def execute_batch(
         self,
@@ -470,3 +500,6 @@ class ToolRuntimeAdapter:
         observations: Sequence[Observation],
     ) -> None:
         self.runtime.restore_state(events, observations)
+
+    def restore_approvals(self, events: Sequence[RunEvent]) -> None:
+        self.runtime.restore_approvals(events)

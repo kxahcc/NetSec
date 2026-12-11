@@ -287,17 +287,23 @@ def create_runtime_v3_router(
         if approval_decider is None:
             raise HTTPException(status_code=503, detail="approval authority is unavailable")
         try:
-            approval_decider(
+            result = approval_decider(
                 run_id,
                 approval_id,
                 approved=decision.approved,
             )
         except KeyError:
             raise HTTPException(status_code=404, detail="runtime v3 run not found") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        status = str(getattr(result, "status", "") or (
+            "approved" if decision.approved else "rejected"
+        ))
         return {
             "run_id": run_id,
             "approval_id": approval_id,
-            "approved": decision.approved,
+            "approved": status == "approved",
+            "status": status,
         }
 
     @router.get("/compat/runs/{run_id}")

@@ -5,6 +5,7 @@ param(
     [string]$CandidateMaturityOutput = "",
     [string]$ClosureLedger = "",
     [string]$CapabilityBaseline = "",
+    [string]$RequirementLedger = "docs/runtime-v3-contracts/requirement-ledger.json",
     [string]$RuntimeOwnershipManifest = "docs/gates/runtime-ownership.json",
     [string]$CandidateProvenance = "",
     [string]$RuntimeBaseline = "docs/gates/release-runtime-baseline.json",
@@ -97,6 +98,7 @@ if ($ClosureLedger -or $CapabilityBaseline -or $AdmitLiveRun) {
   $releaseArgs = @(
     "scripts/release_gate.py",
     "--ledger", $ClosureLedger,
+    "--requirements", $RequirementLedger,
     "--baseline", $CapabilityBaseline,
     "--runtime-ownership", $RuntimeOwnershipManifest,
     "--mode", $ReleaseMode

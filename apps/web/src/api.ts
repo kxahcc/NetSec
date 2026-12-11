@@ -1585,6 +1585,14 @@ export const api = {
     }),
   runtimeV3CompatibilityRun: (runId: string) =>
     requestJson(`/runtime-v3/compat/runs/${encodeURIComponent(runId)}`),
+  decideRuntimeV3Approval: (runId: string, approvalId: string, approved: boolean) =>
+    requestJson(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ approved }),
+      },
+    ),
   pauseRuntimeV3Run: (runId: string, body: unknown = { reason: "operator_request" }) =>
     requestJson(`/runtime-v3/runs/${encodeURIComponent(runId)}:pause`, {
       method: "POST",
