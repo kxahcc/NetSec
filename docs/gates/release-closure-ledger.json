@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-12T00:05:00+08:00",
+  "updated_at": "2026-12-12T02:20:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -2622,6 +2622,80 @@
       "status": "closed_by_replay",
       "owner": "quality",
       "notes": "The ledger now has explicit scopes for all requirements and is a release-gate check. The runtime architecture map records ownership and change placement so future fixes cannot silently choose the wrong verification layer."
+    },
+    {
+      "id": "objective-verifier-separated-from-claim-judge",
+      "title": "Judge acceptance cannot directly complete a normal task objective",
+      "category": "verification",
+      "invariant": "The Judge decides whether evidence supports one semantic claim. A separate objective verifier evaluates accepted canonical claims and evidence against OutcomeContract success conditions and required evidence kinds before normal success.",
+      "root_mechanism": "EvidenceBackedVerifier returned accepted whenever any accepted verdict existed. An unrelated accepted header claim could therefore complete a task whose objective required command execution or broader exploitation coverage.",
+      "evidence_runs": ["r124", "r145", "r164"],
+      "fix_commit": "295f863c0",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_v3_execution.py::test_finish_requires_an_accepted_semantic_claim",
+        "tests/unit/test_runtime_v3_execution.py::test_accepted_claim_does_not_implicitly_complete_an_unrelated_objective",
+        "tests/unit/test_runtime_v3_execution.py::test_objective_verifier_enforces_required_evidence_kinds"
+      ],
+      "replay_evidence": ["docs/history/runs/r205-objective-provider-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "verification",
+      "notes": "ModelBackedOutcomeVerifier passes only canonical accepted claims and evidence to an independent role. Verifier unavailability remains pending; it never becomes implicit success."
+    },
+    {
+      "id": "planner-judge-verifier-role-bindings",
+      "title": "Planner, Judge and objective verifier bindings are frozen independently",
+      "category": "model-runtime",
+      "invariant": "Run creation persists separate planner, judge and objective-verifier role bindings. Resume and production bundle creation use those exact bindings; fallback to planner binding is explicit only for legacy runs.",
+      "root_mechanism": "The production bundle previously used one provider/model object for planner and Judge, and no objective-verifier identity existed. Role records therefore overstated independence.",
+      "evidence_runs": ["r145", "r164"],
+      "fix_commit": "295f863c0",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_v3_execution.py::test_resume_uses_the_model_binding_frozen_at_run_creation"
+      ],
+      "replay_evidence": ["docs/runtime-v3-contracts/05-outcome-verification-evaluator.md", "docs/runtime-v3-contracts/21-runtime-architecture-map.md"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "runtime-api",
+      "notes": "Task metadata stores model_bindings for planner, judge and objective_verifier. Each production provider is constructed from its frozen role binding."
+    },
+    {
+      "id": "handler-aware-capability-provider-fallback",
+      "title": "Capability provider chains adapt to real handlers without unsafe mutation retries",
+      "category": "capability-runtime",
+      "invariant": "A provider is eligible only when both advertised by the environment and backed by a handler. Read-only timeout/transport failures may advance to the next provider; mutating capabilities never cross-provider retry after a possible effect.",
+      "root_mechanism": "Provider resolution selected the first environment-advertised provider even when no handler existed, and execution failures never consulted the rest of the chain. Environment configuration drift therefore surfaced as deterministic capability errors instead of graceful fallback.",
+      "evidence_runs": ["r164", "r181"],
+      "fix_commit": "295f863c0",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_v3_capabilities.py::test_provider_without_handler_is_skipped_in_the_chain",
+        "tests/unit/test_runtime_v3_capabilities.py::test_read_only_timeout_falls_back_and_crash_stays_visible",
+        "tests/unit/test_runtime_v3_capabilities.py::test_mutating_provider_failure_never_falls_back_after_possible_effect",
+        "tests/unit/test_runtime_v3_capabilities.py::test_observation_level_read_only_error_can_use_the_next_provider"
+      ],
+      "replay_evidence": ["docs/history/runs/r205-objective-provider-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "tool-runtime",
+      "notes": "Fallback attempts are recorded for multi-provider read-only execution. Mutation targets still require readback/cleanup after provider failure instead of being silently executed twice."
+    },
+    {
+      "id": "runtime-v3-physical-module-split",
+      "title": "Runtime composition, model protocol and verification roles have separate modules",
+      "category": "maintainability",
+      "invariant": "The execution manager must not own model protocol parsing, Judge/Verifier logic or declarative bundle helpers. Those concerns live in runtime_v3_model_runtime, runtime_v3_verification and runtime_v3_bundle with one-way dependencies.",
+      "root_mechanism": "runtime_v3_execution.py combined manager lifecycle with provider protocol, usage metering, Judge, Verifier and adapter helpers, making cross-concern regressions hard to isolate.",
+      "evidence_runs": ["r191", "r203"],
+      "fix_commit": "295f863c0",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_v3_plan_contract.py::test_phase8_and_architecture_map_use_scoped_release_evidence",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "replay_evidence": ["docs/runtime-v3-contracts/21-runtime-architecture-map.md"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "runtime-architecture",
+      "notes": "The manager now focuses on run lifecycle and composition. Model protocol, objective verification and bundle/adaptation helpers are independently testable modules."
     }
   ]
 }

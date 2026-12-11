@@ -3408,3 +3408,32 @@ capability 仍需单独运行认证。
 当前改动只关闭代码、投影、设计台账和 release admission 的确定性缺口。最终仍需在 docs/ledger
 clean commit 上重跑 full regression、holdout、exact package、same-package 和 admission；
 live capability 仍必须单独授权验证。
+
+### R205 Agent 语义、模型角色与环境适配收束（2026-12-12）
+
+本轮集中处理“系统能运行但 Agent 判定语义不成熟”的结构问题，不启动 live run：
+
+- Judge 只判断单条 claim 是否被 evidence 支持；新增 `ModelBackedOutcomeVerifier`，单独根据
+  task objective、OutcomeContract、success conditions、required evidence kinds 和 canonical
+  accepted claims 判断整个 objective 是否完成；
+- 任意一个 accepted finding 不再自动等价于普通任务成功；verifier 不可用时保持 pending；
+- 创建 run 时分别冻结 planner、judge、objective_verifier 三个模型角色绑定，生产 bundle 与
+  resume 都消费冻结绑定，不再默认让 Planner 和 Judge 共用同一 provider 实例；
+- capability provider chain 同时检查环境声明和实际 handler：无 handler 的 provider 会被跳过；
+  read-only 超时/transport failure 可切到下一 provider；mutating capability 失败后禁止跨
+  provider 重试，避免同一副作用被执行两次；
+- `runtime_v3_execution.py` 拆分出 `runtime_v3_bundle.py`、`runtime_v3_model_runtime.py` 和
+  `runtime_v3_verification.py`，manager 只保留产品生命周期与装配；
+- deterministic replay 新增“accepted claim 不能隐式完成 objective”和 “read-only provider
+  fallback”两个场景，floor 78 -> 80。
+
+本轮离线验证：
+
+- Runtime V3 影响范围门：`257 passed`；
+- deterministic replay：`80/80`；
+- Objective verifier/required evidence、独立角色绑定、provider fallback 和 mutation no-fallback
+  均有定向回归；
+- 前端 typecheck 通过。
+
+当前仍必须通过新 clean commit 的 full regression、holdout、exact package、same-package 和
+admission；真实 target/benchmark capability 仍需 live acceptance 认证。
