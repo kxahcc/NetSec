@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-09T23:30:00+08:00",
+  "updated_at": "2026-12-11T22:55:00+08:00",
   "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
@@ -2549,6 +2549,24 @@
       "status": "closed_by_replay",
       "owner": "benchmark-runtime",
       "notes": "JSON-path, HTTP-status and text-regex mappings are declarative adapter data. The Host core contains no benchmark identifier. The evaluator feedback is projected as the same observation class used by ordinary tool results."
+    },
+    {
+      "id": "ordered-terminal-report-lineage",
+      "title": "Terminal settlement compares the exact ordered report event lineage",
+      "category": "settlement",
+      "invariant": "The terminal event and its completed report must carry the same immutable ordered source-event sequence, including duplicate IDs. Reordering the sequence or losing a duplicate is a provenance mismatch and must fail projection.",
+      "root_mechanism": "The d8a0e9f57 snapshot guard converted ordered append-only event lineage to sets before comparison. Equal membership therefore masked order changes and duplicate loss, and the deterministic replay could only fail later while assembling the report.",
+      "evidence_runs": ["r164"],
+      "fix_commit": "6704876aa",
+      "fail_first_tests": [
+        "tests/unit/test_runtime_v3_viewmodel.py::test_terminal_rejects_reordered_report_source_lineage",
+        "tests/unit/test_runtime_v3_judge_integration.py::test_kernel_judges_natural_claim_and_reports_canonical_finding"
+      ],
+      "replay_evidence": ["docs/history/runs/r203-postfix-lineage-replay.json"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "report-runtime",
+      "notes": "The comparison is now tuple-exact and preserves order and multiplicity. The fix changes no Judge, exploration, tool-selection or settlement business rule. Clean-build replay records 77/77 scenarios with dirty=false."
     }
   ]
 }

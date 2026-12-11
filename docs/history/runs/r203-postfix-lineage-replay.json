@@ -1,0 +1,472 @@
+{
+  "schema_version": "netsec.deterministic_contract_replay/1",
+  "source_run": "r164",
+  "passed": true,
+  "scenario_count": 77,
+  "scenarios": [
+    {
+      "name": "scalar_query_parameters",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "proof_tail_scaling",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "transient_post_contract",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "observation_freshness_compaction",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "truncated_decision_recovery",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "leading_decision_object_recovery",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "terminal_state_persistence_guard",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "terminal_obligation_dedup_immutability",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "terminal_claim_revision_immutability",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "recovered_failed_host_run_terminalization",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "persisted_naive_lease_heartbeat",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "single_terminal_decision_checkpoint",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r184_settlement_expiry_truthful_partial",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "coverage_disposition_history",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "context_chunk_projection",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "append_only_context_until_ceiling",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "artifact_uri_separator_normalization",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "artifact_alias_ambiguity_requires_one_existing_file",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "rotating_token_restoration_identity",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "refuted_overclaim_preserves_narrow_opportunity",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "critical_mandatory_proof_deadline",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "judge_append_only_conversation",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "upload_parent_directory_fact",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "report_stage1_projection_is_maintenance",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "cross_turn_duplicate_filter",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "claim_finalization_deadline",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "claim_finalization_tail_is_boundary_scoped",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "claim_projection_transport_reconciliation",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "provider_response_boundary_is_one_shot",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "double_nested_dynamic_tool_wrapper",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "repeated_claim_failure_uses_exact_safe_draft",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "setup_identity_ignores_poc_login_bootstrap",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "directory_claim_does_not_consume_sibling_resource",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "observation_controls_are_not_tool_arguments",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "upload_artifact_readback_materializes_the_proof_lane",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "tested_404_opportunity_is_terminal",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r178_context_projection_stays_bounded",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "mutating_duplicate_is_suppressed",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "explicit_deferral_terminal_contract",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "acceptance_floor_single_source",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r186_csp_observation_has_executable_post_contract",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r186_directory_index_derives_parent_surface",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r187_brute_force_authentication_has_canonical_identity",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r187_repeated_claim_failure_applies_exact_safe_draft",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r187_settlement_projects_claim_ready_safe_drafts",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r187_cross_site_transaction_materializes_csrf_claim",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r187_auth_gated_surface_survives_login_for_retry",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r187_network_tool_batch_keeps_head_tail_within_budget",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r191_static_markdown_prose_is_not_mechanism_evidence",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r191_static_exposure_cannot_be_projected_as_sqli",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r191_upload_field_aliases_share_one_resource_finding",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r191_upload_readback_exposes_parent_namespace_for_discovery",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r191_stored_xss_form_names_align_to_the_observed_html_contract",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_refuted_exact_evidence_does_not_deadlock_partial_finish",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_namespace_priority_survives_later_blank_observation",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_credential_success_page_creates_brute_control",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_dom_query_xss_has_an_expect_contract",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_repeated_browser_misses_force_strategy_switch",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_encoded_reserved_syntax_triggers_immediate_reflexion",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_frontier_keeps_auth_and_brute_mechanisms_separate",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_mandatory_frontier_keeps_all_high_watermark_gaps",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_mandatory_proof_actions_are_mechanism_specific",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_exact_upload_absence_closes_failed_cleanup",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r192_context_snapshots_are_append_only_cache_anchors",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r194_proof_sink_delivery_creates_no_cleanup_debt",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r194_debt_id_alias_resolves_only_to_current_merged_debt",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r194_merged_finding_binds_every_canonical_accepted_verdict",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "benchmark_adapter_allows_semantic_work_without_model_dsl",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "objective_proof_delivery_review_finishes_immediately",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "objective_completion_keeps_cleanup_blocking",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "objective_contract_failure_cannot_complete_target_review",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "objective_contract_repair_teaches_exact_nested_shape",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "semantic_claim_uses_open_judge_revision_without_an_internal_id",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "narrow_observation_completes_adapter_objective",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r201_path_content_proof_schema_accepts_dynamic_mapping",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r201_reportless_controls_do_not_block_the_report_finding",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    },
+    {
+      "name": "r202_objective_waits_for_the_external_oracle_verdict",
+      "status": "passed",
+      "error_type": "",
+      "error": ""
+    }
+  ],
+  "commit": "6704876aa1e72abeaa35cd57ef8297813dd9e0f4",
+  "dirty": false
+}

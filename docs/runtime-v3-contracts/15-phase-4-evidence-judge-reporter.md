@@ -31,8 +31,8 @@ report schema.
 - the ViewModel exposes the complete `evidence -> claim -> verdict -> finding`
   chain from the same event snapshot used by the report;
 - terminal events and the completed report carry the same `source_revision`,
-  `source_sha256`, `report_sha256` and source event lineage, and a mismatch
-  fails projection;
+  `source_sha256`, `report_sha256` and ordered source-event lineage, including
+  duplicate IDs, and any mismatch fails projection;
 - evaluator rejection remains separate from Judge acceptance and cannot create
   successful terminal state.
 

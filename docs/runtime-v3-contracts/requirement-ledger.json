@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-11T00:05:00+08:00",
+  "updated_at": "2026-12-11T22:55:00+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -429,7 +429,7 @@
       "owner": "verification",
       "status": "verified",
       "design_section": "Phase 4; 12.8",
-      "tests": ["tests/unit/test_runtime_v3_judge_integration.py", "tests/unit/test_runtime_v3_evidence_ledger.py"],
+      "tests": ["tests/unit/test_runtime_v3_judge_integration.py", "tests/unit/test_runtime_v3_evidence_ledger.py", "tests/unit/test_runtime_v3_viewmodel.py"],
       "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
       "blocking": true,
       "notes": "Claims and Judge decisions are event-sourced and restored without model-owned IDs."
@@ -454,7 +454,7 @@
       "tests": ["tests/unit/test_runtime_v3_judge_integration.py", "tests/unit/test_runtime_v3_evidence_ledger.py"],
       "evidence": ["docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"],
       "blocking": true,
-      "notes": "Reports from a resumed Kernel retain canonical findings/evidence and full provenance."
+      "notes": "Reports from a resumed Kernel retain canonical findings/evidence and full provenance. Terminal settlement compares the ordered source-event sequence, so reordering or duplicate loss fails projection."
     },
     {
       "requirement_id": "V3-P4-EVALUATOR-SEPARATION",

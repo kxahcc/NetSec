@@ -3348,3 +3348,31 @@ R201 还暴露了一个更高层的边界错误：proof sink 的 2xx 和平台 p
 
 这项修复仍属于 V2 Host 的兼容收口，不代表新的 Runtime V3 已经完成。Runtime V3 会继续把
 oracle、submission schema、内部 evidence identity 和报告生命周期从模型公开合同中移出。
+
+### R203 终态报告血缘顺序回归（2026-12-11）
+
+本轮不是 live run，也没有改写任何历史结果。干净构建 `6704876aa` 的 release regression
+暴露出 Runtime V3 的一个确定性实现缺陷：
+
+- 终态 `run.finished` 保存的是 append-only source event 的有序血缘；
+- ViewModel 校验却把该序列和报告血缘转换成集合比较；
+- 因此相同事件的不同顺序、以及重复事件丢失，都可能被错误视为一致；
+- `deterministic_contract_replay` 随后在构建报告时发现项目不一致，导致 gate 失败。
+
+违反的不变量是：settlement、终态事件和报告必须绑定同一不可变快照及同一有序事件血缘。
+根因是 d8a0e9f57 在新增 snapshot 校验时使用了无序投影，而不是 event stream 的真实顺序。
+这项修复不改变漏洞判定、目标探索、工具选择、settlement 业务规则或能力 baseline。
+
+修复与 fail-first 证据：
+
+- terminal/report `source_event_ids` 改为有序、保留重复项的精确比较；
+- `test_terminal_rejects_reordered_report_source_lineage` 在元素集合相同但顺序不同时要求
+  projection 拒绝，旧实现会放行；
+- `test_kernel_judges_natural_claim_and_reports_canonical_finding` 改为断言精确顺序；
+- `r203-postfix-lineage-replay.json` 在 clean build `6704876aa` 上记录 deterministic replay
+  `77/77`、`dirty=false`；
+- Runtime V3 影响范围门禁：Ruff 通过，`212 passed`。
+
+当前只关闭确定性血缘缺陷，不授权 live run。下一道门仍必须是最终 docs/ledger clean commit
+上的 full unit、guard、deterministic replay、holdout 与 release admission 全绿；live
+capability 仍需单独运行认证。
