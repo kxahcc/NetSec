@@ -242,7 +242,7 @@
       "owner": "tool-runtime",
       "status": "verified",
       "design_section": "Phase 2; 12.10; 04-capability-and-environment.md",
-      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
+      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py", "tests/unit/test_runtime_v3_approval_lifecycle.py"],
       "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
       "blocking": true,
       "notes": "ToolRuntime consumes capability effect, scope, risk and provider resolution before execution."
@@ -300,7 +300,7 @@
       "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
       "evidence": ["docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"],
       "blocking": true,
-      "notes": "Mutation identity/state and baseline/rollback/readback completion are explicit."
+      "notes": "Mutation identity/state and baseline/rollback/readback completion are explicit; identical actions in different steps receive distinct mutation IDs so durable events cannot conflict."
     },
     {
       "requirement_id": "V3-P2-BATCH-ISOLATION",

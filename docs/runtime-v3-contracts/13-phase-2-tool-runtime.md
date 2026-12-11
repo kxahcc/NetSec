@@ -29,6 +29,9 @@ Required components:
 - `read_only`, `mutating` and `external_side_effect` come from the capability
   descriptor and cannot be downgraded by tool output;
 - mutating observations carry mutation identity and cleanup state;
+- mutation identity is scoped to run/step/action hash, so repeating the same
+  action in a later step is a new mutation occurrence and cannot collide with a
+  prior durable event key;
 - a mutation cannot be called clean without baseline, rollback and same-path
   readback observations;
 - oversized output is stored as an artifact and represented by a bounded

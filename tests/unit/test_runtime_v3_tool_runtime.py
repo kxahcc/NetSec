@@ -211,6 +211,14 @@ def test_mutation_requires_approval_and_has_cleanup_state(tmp_path: Path) -> Non
     assert second.cleanup_required is True
     assert second.payload["mutation_state"] == "cleanup_pending"
     mutation_id = str(second.payload["mutation_id"])
+    third = runtime.execute(
+        run_id="run-1",
+        step=2,
+        task=_task(),
+        capability_id="fixture.write",
+        arguments={"target": "https://target.test/write"},
+    )
+    assert third.payload["mutation_id"] != mutation_id
     record = runtime.complete_mutation(
         mutation_id,
         baseline_observation_id="obs-baseline",

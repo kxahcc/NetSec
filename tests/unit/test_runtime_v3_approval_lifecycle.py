@@ -60,7 +60,7 @@ class MutationTools:
     ) -> Observation:
         self.calls += 1
         return Observation(
-            observation_id=f"obs-mutate-{step}",
+            observation_id=f"obs-mutate-{self.calls - 1}",
             run_id=run_id,
             step=step,
             kind="mutation",
@@ -203,3 +203,29 @@ def test_preauthorized_environment_auto_approves_with_durable_audit(
     )
     assert decided.payload["decision"] == "approved"
     assert decided.payload["source"] == "platform_policy"
+
+
+def test_repeated_mutation_action_uses_step_scoped_ids_without_event_conflict(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "repeated-mutation.sqlite3")
+    result = _kernel(
+        _runtime(tmp_path, MutationTools(), auto_approve=True),
+        QueueModel(
+            [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
+                AgentAction(kind=ActionKind.ASK, question="Stop after mutations."),
+            ]
+        ),
+        store,
+    ).run(_task(), run_id="run-repeated-mutation")
+
+    assert result.status == RunStatus.PAUSED
+    mutation_ids = [
+        event.payload["mutation_id"]
+        for event in store.events("run-repeated-mutation")
+        if event.event_type == RunEventType.MUTATION_STARTED
+    ]
+    assert len(mutation_ids) == 2
+    assert len(set(mutation_ids)) == 2

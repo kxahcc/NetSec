@@ -176,7 +176,9 @@ class ToolRuntime:
             )
             observation = observation.model_copy(update={"payload": payload})
         if capability.effect_class != EffectClass.READ_ONLY:
-            mutation_id = f"mutation-{action_hash[:24]}"
+            mutation_id = "mutation-" + hashlib.sha256(
+                f"{run_id}|{step}|{action_hash}".encode("utf-8")
+            ).hexdigest()[:24]
             payload = dict(observation.payload)
             payload.update(
                 {
