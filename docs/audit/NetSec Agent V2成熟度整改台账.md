@@ -3620,3 +3620,18 @@ Worker/daemon 模块本体及其 ServerSettings 状态投影在后续原子步�
 本轮已删除 47 个 parser/execution 块：三个旧命令、全部 worker-pool 参数、全部 agent-worker
 参数、`--allow-legacy-execution` 和旧 control-plane URL。`settings_from_args` 不再从 parser
 读取 legacy execution/worker 字段；行为测试覆盖三个命令及 legacy switch 均由 argparse 拒绝。
+
+### R216 Legacy execution 配置开关删除（2026-12-12）
+
+CLI 删除后，`ServerSettings` 仍可通过 `NETSEC_ALLOW_LEGACY_EXECUTION=1` 打开迁移开关，并允许
+`agent_worker_mode=embedded|external`。这会让健康状态或外部配置声称旧 worker 仍可运行，即使
+对应命令和 API 已不存在。
+
+本轮删除 `allow_legacy_execution` 字段和 validator，将 `agent_worker_mode` 收窄为
+`Literal["disabled"] = "disabled"`。测试覆盖：
+
+- legacy execution 不再是 ServerSettings 字段；
+- `embedded`/`external` 配置在模型校验阶段被拒绝；
+- 默认设置与 parser 都不再暴露迁移开关。
+
+worker 预算/status 字段将在 app 的无路由执行 helper 与 daemon 生命周期一起删除时移除。

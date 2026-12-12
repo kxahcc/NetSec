@@ -18,8 +18,8 @@ from netsec_control_plane.cli import build_parser  # noqa: E402
 def test_product_default_freezes_legacy_execution(monkeypatch) -> None:
     monkeypatch.delenv("NETSEC_ALLOW_LEGACY_EXECUTION", raising=False)
     settings = ServerSettings()
-    assert settings.allow_legacy_execution is False
     assert settings.agent_worker_mode == "disabled"
+    assert not hasattr(settings, "allow_legacy_execution")
     cli = build_parser().parse_args([])
     assert not hasattr(cli, "allow_legacy_execution")
     assert not hasattr(cli, "agent_worker_mode")
@@ -41,7 +41,6 @@ def test_retired_worker_cli_entrypoints_are_rejected(argv) -> None:
 
 def test_legacy_graph_host_and_worker_routes_are_deleted() -> None:
     settings = ServerSettings(
-        allow_legacy_execution=False,
         agent_worker_mode="disabled",
     )
     app = create_app(store=InMemoryControlPlaneStore(), settings=settings)
@@ -53,15 +52,12 @@ def test_legacy_graph_host_and_worker_routes_are_deleted() -> None:
     assert "/action-requests/{action_request_id}:decide" not in paths
 
 
-def test_explicit_migration_mode_is_the_only_legacy_opt_in() -> None:
-    settings = ServerSettings(
-        allow_legacy_execution=True,
-        agent_worker_mode="embedded",
-    )
-    assert settings.allow_legacy_execution is True
-    assert settings.agent_worker_mode == "embedded"
+@pytest.mark.parametrize("worker_mode", ("embedded", "external"))
+def test_legacy_worker_mode_cannot_be_reenabled(worker_mode) -> None:
+    with pytest.raises(ValidationError):
+        ServerSettings(agent_worker_mode=worker_mode)
 
 
-def test_legacy_worker_cannot_be_enabled_without_migration_mode() -> None:
-    with pytest.raises(ValidationError, match="allow_legacy_execution"):
-        ServerSettings(agent_worker_mode="embedded", allow_legacy_execution=False)
+def test_legacy_execution_switch_is_not_a_server_setting() -> None:
+    with pytest.raises(ValidationError):
+        ServerSettings(allow_legacy_execution=True)

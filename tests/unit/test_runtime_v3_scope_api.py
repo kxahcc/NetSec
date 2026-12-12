@@ -24,7 +24,6 @@ def _client(tmp_path: Path, monkeypatch) -> TestClient:
         environ={},
     )
     settings = ServerSettings(
-        allow_legacy_execution=False,
         agent_worker_mode="disabled",
     )
     client = TestClient(
