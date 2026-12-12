@@ -3752,3 +3752,19 @@ Playbook execute 的前端请求全部移除；旧组件保留的入口为 inert
 前端合同测试同步改为检查 `RuntimeV3RunsPanel -> RuntimeV3RunPanel` 的稳定组合，并新增
 guard 禁止已退役 Agent Runtime/Framework/Actions/Graph、Host prepare/evidence-sync 和
 Playbook execute 路径回流。guard 数量因此保持冻结基线，而不是通过删测试降低门槛。
+
+### R224 退役入口 guard 与新证据投影对齐（2026-12-12）
+
+首次完整 release gate 在 unit、deterministic replay 和前端 typecheck/build 全部通过后，
+发现两条 guard 仍在断言已退役实现的内部写法：一条要求 Host recovery hook 继续清理旧
+`hostTargetLoopState`，另一条要求 Task Center 继续引用旧 `missionTargetSession`。
+
+本轮不删除 guard，也不降低 guard 基线，而是把约束改到新执行面：
+
+- Host recovery hook 必须完全惰性，不包含 `requestJson` 或旧状态请求；
+- Task Center 必须使用 `RuntimeV3RunsPanel`，且不得重新引用旧 mission session；
+- V3 run 列表必须直接投影 canonical `evidence_count`，不得用数组长度或 truthy fallback
+  覆盖零值。
+
+完整 guard 收集数为 173，高于冻结最低基线 171；新增约束继续阻止旧执行入口通过 UI
+历史读模型回流。
