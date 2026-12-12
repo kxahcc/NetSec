@@ -308,56 +308,41 @@ if (controlReasonOffenders.length) {
 }
 
 /**
- * A ``summary_code`` is an event's own narrative, published as a code for the console to
- * phrase.  Like the gap vocabulary, the set is the platform's own, so the console's table is
- * compared against what the control plane actually writes: a code with no phrase would reach
- * the operator as a raw token under their own event's heading.
+ * V2 ``summary_code`` payload writers are retired with the V2 execution surface. Runtime V3
+ * publishes typed ``RunEventType`` and ``TerminationReason`` values instead. The four V2
+ * labels remain in the console only so historical runs stay readable; they are closed and
+ * cannot silently grow back into a second model/platform vocabulary.
  */
-const runSummaryCodes = new Set();
-for (const [file, source] of controlPlaneSources) {
-  let cursor = source.indexOf('"summary_code"');
-  while (cursor >= 0) {
-    // Walk the value expression so a code written inside a conditional is read too, and stop
-    // at the comma that ends the field rather than at the next key's text.
-    let index = source.indexOf(":", cursor) + 1;
-    let depth = 0;
-    let literal = "";
-    let inString = false;
-    for (; index < source.length; index += 1) {
-      const char = source[index];
-      if (inString) {
-        if (char === "\\") index += 1;
-        else if (char === '"') {
-          if (/^[a-z0-9_]+$/.test(literal)) runSummaryCodes.add(literal);
-          literal = "";
-          inString = false;
-        } else literal += char;
-        continue;
-      }
-      if (char === '"') {
-        inString = true;
-        continue;
-      }
-      if (char === "(" || char === "[" || char === "{") depth += 1;
-      else if (char === ")" || char === "]" || char === "}") depth -= 1;
-      else if (char === "," && depth <= 0) break;
-      else if (char === "\n" && depth <= 0) break;
-    }
-    if (index >= source.length && !literal && !inString) break;
-    cursor = source.indexOf('"summary_code"', index + 1);
-  }
-}
-
+const RETIRED_RUN_SUMMARY_CODES = new Set([
+  "startup_context_assembling",
+  "startup_context_reused",
+  "startup_context_ready",
+  "startup_context_failed",
+]);
 const runSummaryLabels = tableKeys("const RUN_SUMMARY_LABELS");
-if (runSummaryCodes.size < 4) {
+if (runSummaryLabels.size !== RETIRED_RUN_SUMMARY_CODES.size) {
   failures.push(
-    `read only ${runSummaryCodes.size} summary code(s) from the control plane; this check would pass vacuously`,
+    `expected ${RETIRED_RUN_SUMMARY_CODES.size} retired V2 summary label(s), read ${runSummaryLabels.size}`,
   );
 }
-for (const code of runSummaryCodes) {
+for (const code of RETIRED_RUN_SUMMARY_CODES) {
   if (!runSummaryLabels.has(code)) {
     failures.push(
-      `RUN_SUMMARY_LABELS has no entry for the control plane's summary code "${code}"; it would reach the operator as a raw token`,
+      `RUN_SUMMARY_LABELS lost retired V2 summary code "${code}"; historical runs would lose their phrase`,
+    );
+  }
+}
+for (const code of runSummaryLabels) {
+  if (!RETIRED_RUN_SUMMARY_CODES.has(code)) {
+    failures.push(
+      `RUN_SUMMARY_LABELS added "${code}" without retiring the V2 summary-code boundary`,
+    );
+  }
+}
+for (const [file, source] of controlPlaneSources) {
+  if (source.includes('"summary_code":')) {
+    failures.push(
+      `${file} writes a V2 summary_code payload again; Runtime V3 must use typed RunEventType and TerminationReason`,
     );
   }
 }

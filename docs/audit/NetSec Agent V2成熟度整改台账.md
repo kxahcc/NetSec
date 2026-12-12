@@ -3551,3 +3551,22 @@ clean 前验证：
 当前仍未物理删除 `host_target_loop.py`、`host_target_worker.py`、`agent_worker_runner.py`、
 `runner_helpers.py` 等不可达模块本体。下一步是把 app 中这些模块的残留 helper/import 移除后，
 整批删除并执行 exact package 验证；在此之前不能宣称 V2 代码已完全清空。
+
+### R213 V2 执行面删除后的前端词表门收口（2026-12-12）
+
+R212 删除 V2 执行路由后，`check-run-vocabulary` 仍在要求控制面至少产出四个 V2
+`summary_code`。该检查不是在发现产品缺陷，而是在用已退役生产者制造必然的零值失败；若直接删除
+整段检查，又会失去“V2 词表不得回流”的约束。
+
+本轮按替换而非豁免处理：
+
+- `RUN_SUMMARY_LABELS` 保留四个 V2 历史代码及中英文标签，只用于读取既有历史运行；
+- 前端门改为校验退役集合恰好为四项，缺失或擅自增加都会失败；
+- 控制面任何模块重新写出 `"summary_code":` payload 都会失败，V3 必须使用类型化的
+  `RunEventType` / `TerminationReason`；
+- 新增 `test_v2_summary_code_payload_writers_stay_retired`，在 Python 架构测试中再次检查
+  V2 payload 生产者没有回归，避免 Node 门被静默删除后失去覆盖。
+
+这是删除 V2 执行面后的权威源迁移，不降低 locale、evidence type、worker state、host phase
+或其余平台词表覆盖要求。后续仍以 clean commit 上的完整 unit、guard、replay、holdout 和前端
+build 为准。

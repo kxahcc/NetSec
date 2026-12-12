@@ -69,3 +69,12 @@ def test_v3_product_has_no_legacy_worker_or_compat_execution_surface() -> None:
     assert "/compat/" not in route
     assert "runtime_v3_compat" not in route
 
+
+def test_v2_summary_code_payload_writers_stay_retired() -> None:
+    producers = [
+        path.name
+        for path in CONTROL.glob("*.py")
+        if '"summary_code":' in path.read_text(encoding="utf-8")
+    ]
+    assert producers == []
+
