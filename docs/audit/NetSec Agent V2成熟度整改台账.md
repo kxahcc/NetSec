@@ -3635,3 +3635,21 @@ CLI 删除后，`ServerSettings` 仍可通过 `NETSEC_ALLOW_LEGACY_EXECUTION=1` 
 - 默认设置与 parser 都不再暴露迁移开关。
 
 worker 预算/status 字段将在 app 的无路由执行 helper 与 daemon 生命周期一起删除时移除。
+
+### R217 App daemon 生命周期与错误运行时投影删除（2026-12-12）
+
+`create_app` 仍创建 `agent_worker_daemon = None`、在 lifespan 中检查 start/stop、写入
+`app.state`/runtime、生成 30-day system bearer，并在模型配置变化时调用 daemon budget sync。
+这些分支永远不可达，却让 app 和旧 worker 生命周期继续耦合；system status 还声称主运行时是
+`embedded_agent_worker_llm_tool_loop`。
+
+本轮删除全部 daemon 生命周期和 system bearer 注入，`_agent_worker_status_snapshot` 只返回稳定的
+`mode=disabled / status=retired` 观测形状。System status 改为如实投影：
+
+- `primary_runtime=runtime_v3_agent_kernel`
+- `graph_runtime=runtime_v3_event_sourced`
+- `normal_task_owner=runtime_v3_run_manager`
+- `worker_pool_role=retired`
+
+这修复的是状态真相：控制面不再声称旧 worker 是主导执行者，也不保留不可达的 daemon start/stop
+与 budget-sync 分支。daemon 模块本体和 worker budget fields 仍待后续物理删除。

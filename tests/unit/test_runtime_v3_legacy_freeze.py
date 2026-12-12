@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 
@@ -61,3 +62,14 @@ def test_legacy_worker_mode_cannot_be_reenabled(worker_mode) -> None:
 def test_legacy_execution_switch_is_not_a_server_setting() -> None:
     with pytest.raises(ValidationError):
         ServerSettings(allow_legacy_execution=True)
+
+
+def test_system_status_names_runtime_v3_as_the_only_execution_owner() -> None:
+    app = create_app(store=InMemoryControlPlaneStore())
+    client = TestClient(app)
+    payload = client.get("/system/status?refresh=true").json()
+    execution = payload["runtime"]["agent_execution"]
+    assert execution["primary_runtime"] == "runtime_v3_agent_kernel"
+    assert execution["normal_task_owner"] == "runtime_v3_run_manager"
+    assert execution["worker_pool_role"] == "retired"
+    assert payload["runtime"]["agent_worker"]["status"] == "retired"

@@ -381,17 +381,11 @@ def register_system_routes(
                 "langgraph_checkpoint_uri": _redacted_checkpoint_location(_langgraph_checkpoint_uri(active_settings)),
                 "agent_worker": agent_worker_status,
                 "agent_execution": {
-                    "primary_runtime": "embedded_agent_worker_llm_tool_loop"
-                    if active_settings.agent_worker_mode == "embedded"
-                    else (
-                        "external_agent_worker_llm_tool_loop"
-                        if active_settings.agent_worker_mode == "external"
-                        else "disabled"
-                    ),
-                    "graph_runtime": "langgraph",
-                    "normal_task_owner": "agent_worker_llm_tool_loop",
-                    "maintenance_dispatcher": "explicit_worker_kinds_only",
-                    "worker_pool_role": "maintenance_and_observability",
+                    "primary_runtime": "runtime_v3_agent_kernel",
+                    "graph_runtime": "runtime_v3_event_sourced",
+                    "normal_task_owner": "runtime_v3_run_manager",
+                    "maintenance_dispatcher": "runtime_v3_run_manager",
+                    "worker_pool_role": "retired",
                     "production_fallbacks": [],
                 },
                 "configuration": configuration_snapshot,

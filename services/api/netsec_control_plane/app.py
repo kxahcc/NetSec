@@ -10752,31 +10752,23 @@ def cached_operator_intake_plan(
         return plan
 
 
-def _agent_worker_status_snapshot(*, active_model_config_store, active_settings, agent_worker_daemon) -> dict[str, Any]:
-    status = (
-        agent_worker_daemon.snapshot()
-        if agent_worker_daemon is not None
-        else {
-            "mode": active_settings.agent_worker_mode,
-            "status": (
-                "externally_managed"
-                if active_settings.agent_worker_mode == "external"
-                else ("not_started" if active_settings.agent_worker_mode == "embedded" else "disabled")
-            ),
-            "online": active_settings.agent_worker_mode == "external",
-            # Stable observability contract even when the embedded daemon
-            # is not running: consumers can rely on these keys existing.
-            "poll_count": 0,
-            "active_run_count": 0,
-            "active_lane_count": 0,
-            "free_slots": 0,
-            "has_ready": False,
-            "claimed_task_ids": (),
-            "overdue_worker_ids": (),
-            "last_error": "",
-            "last_poll_at": "",
-        }
-    )
+def _agent_worker_status_snapshot(*, active_model_config_store) -> dict[str, Any]:
+    status = {
+        "mode": "disabled",
+        "status": "retired",
+        "online": False,
+        # Runtime V3 does not run the legacy daemon. Keep a stable observability
+        # shape for older status clients without pretending a worker is active.
+        "poll_count": 0,
+        "active_run_count": 0,
+        "active_lane_count": 0,
+        "free_slots": 0,
+        "has_ready": False,
+        "claimed_task_ids": (),
+        "overdue_worker_ids": (),
+        "last_error": "",
+        "last_poll_at": "",
+    }
     parsed_model_secrets = active_model_config_store.secret_environment()
     model_provider_status = active_model_config_store.get_status()
     status.update(
@@ -19823,7 +19815,6 @@ def create_app(
             return None
         return max(0, effective_budget - int(uncached_tokens))
 
-    agent_worker_daemon = None
     interaction_store = InteractionStore()
     http_exchange_store = HttpExchangeStore()
     interaction_server = (
@@ -19858,8 +19849,6 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI):
-        if runtime.agent_worker_daemon is not None:
-            runtime.agent_worker_daemon.start()
         if runtime.interaction_server is not None:
             runtime.interaction_server.start()
         if runtime.ldap_interaction_server is not None:
@@ -19919,9 +19908,6 @@ def create_app(
                 runtime.interaction_server.stop()
             if runtime.knowledge_maintenance_daemon is not None:
                 runtime.knowledge_maintenance_daemon.stop()
-            if runtime.agent_worker_daemon is not None:
-                runtime.agent_worker_daemon.stop()
-
     app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
@@ -19931,7 +19917,7 @@ def create_app(
     # auth_enabled=False keeps the legacy single-admin mode (tests, dev).
     # The admin user is bootstrapped on first startup.
     # ------------------------------------------------------------------
-    from .auth_users import AuthConfig, AuthTokenService
+    from .auth_users import AuthConfig
     from .auth_backend import AuthBackend, auth_exempt_path
     from .auth_router import create_auth_router
     from .auth_store import InMemoryUserStore, SqlUserStore, generate_auth_secret
@@ -20089,35 +20075,6 @@ def create_app(
             finally:
                 reset_skill_user_overlay(overlay_token)
 
-    # Internal services (embedded worker daemon, maintenance loops) call the
-    # control plane over HTTP and therefore need a long-lived system principal.
-    # A JWT for the bootstrap admin keeps a single audit identity and avoids a
-    # second user row; the 30-day TTL is intentionally longer than access TTL.
-    system_bearer_token: str | None = None
-    if active_settings.auth_enabled:
-        system_principal = active_auth_backend.store.get_user_by_username(active_settings.admin_username)
-        if system_principal is None:
-            system_principal = active_auth_backend.ensure_admin(
-                username=active_settings.admin_username,
-                password=None,
-                dev_default_allowed=(
-                    active_settings.dev_default_admin_password
-                    and active_settings.host in {"127.0.0.1", "localhost", "::1"}
-                ),
-                admin_password_env=active_settings.admin_password_env,
-            )
-        system_bearer_token = "Bearer " + AuthTokenService(
-            auth_secret,
-            access_ttl_seconds=30 * 24 * 3600,
-        ).issue_access(system_principal)
-    if system_bearer_token is not None and agent_worker_daemon is not None:
-        from dataclasses import replace as _dc_replace
-
-        agent_worker_daemon.config = _dc_replace(
-            agent_worker_daemon.config,
-            auth_bearer_token=system_bearer_token,
-        )
-
     # Planning may involve an LLM call. Keep the exact plan shown in the Web
     # confirmation card briefly so commit does not spend a second model call
     # for the same request. The cache is intentionally process-local and
@@ -20189,7 +20146,6 @@ def create_app(
     app.state.api_contract_store = active_api_contract_store
     app.state.proxy_session_store = active_proxy_session_store
     app.state.host_run_scheduler = active_host_scheduler
-    app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
     # Cancelling or restoring a project: the decision is an event, and cancelling also stops
     # every conversation of that project (one reusable pause rule, not a second copy).
@@ -21127,7 +21083,6 @@ def create_app(
     runtime.active_hook_registry = active_hook_registry
     runtime.active_notification_outbox = active_notification_outbox
     runtime.active_notification_registry = active_notification_registry
-    runtime.agent_worker_daemon = agent_worker_daemon
     runtime.interaction_server = interaction_server
     runtime.ldap_interaction_server = ldap_interaction_server
     runtime.dns_interaction_server = dns_interaction_server
@@ -21355,7 +21310,7 @@ def create_app(
     )
     register_system_routes(
         app,
-        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store, active_settings=active_settings, agent_worker_daemon=agent_worker_daemon),
+        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store),
         active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_knowledge_embedding_provider=active_knowledge_embedding_provider,
         active_knowledge_registry=active_knowledge_registry,
@@ -21385,17 +21340,11 @@ def create_app(
         knowledge_catalog_view_cache=knowledge_catalog_view_cache,
     )
 
-    def _sync_agent_worker_model_budgets(status: Any) -> None:
-        from .route_model_provider import apply_model_budgets_to_daemon
-
-        apply_model_budgets_to_daemon(agent_worker_daemon, status)
-
     register_model_provider_routes(
         app,
         _resolve_model_owner=partial(_resolve_model_owner, active_auth_backend=active_auth_backend, active_settings=active_settings),
         _snapshot_config_before_change=partial(_snapshot_config_before_change, active_config_snapshot_store=active_config_snapshot_store),
         active_model_config_store=active_model_config_store,
-        _on_model_provider_changed=_sync_agent_worker_model_budgets,
     )
 
     register_reports_routes(
@@ -22051,7 +22000,7 @@ def create_app(
     )
     register_platform_routes(
         app,
-        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store, active_settings=active_settings, agent_worker_daemon=agent_worker_daemon),
+        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store),
         _apply_operator_intake_amendment=partial(_apply_operator_intake_amendment, runtime=runtime),
         _audit_governance=_audit_governance,
         _require_admin=_require_admin,
