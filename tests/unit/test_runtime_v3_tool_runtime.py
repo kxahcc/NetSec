@@ -20,6 +20,9 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     ToolRuntimeAdapter,
     build_domain_pack_registry,
 )
+from netsec_agent_framework.runtime_v3.capabilities import (  # noqa: E402
+    resolve_effect_class,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
     ActionKind,
@@ -238,6 +241,17 @@ def test_http_effect_is_resolved_from_the_actual_method(tmp_path: Path) -> None:
         capability_id="web.http.request",
         arguments={"url": "https://target.test/item", "method": "CUSTOM"},
     )
+    invalid_cleanup = runtime.execute(
+        run_id="run-http-effect",
+        step=3,
+        task=task,
+        capability_id="web.http.request",
+        arguments={
+            "url": "https://target.test/item",
+            "method": "GET",
+            "cleanup_for": "mutation-invalid",
+        },
+    )
 
     assert read.side_effect_possible is False
     assert read.cleanup_required is False
@@ -246,7 +260,157 @@ def test_http_effect_is_resolved_from_the_actual_method(tmp_path: Path) -> None:
     assert write.payload["effect_class"] == "external_side_effect"
     assert unknown.side_effect_possible is True
     assert unknown.cleanup_required is True
+    assert invalid_cleanup.status == "error"
+    assert "compensating action" in invalid_cleanup.summary
     assert methods == ["GET", "POST", "CUSTOM"]
+
+
+def test_process_effect_uses_the_executable_basename(tmp_path: Path) -> None:
+    registry = build_domain_pack_registry(workspace=tmp_path)
+    task = TaskSpec(
+        task_id="task-process-effect",
+        objective="Classify process effects.",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    capability = next(
+        item
+        for item in registry.capabilities_for_task(task)
+        if item.capability_id == "exec.process.run"
+    )
+
+    assert (
+        resolve_effect_class(capability, {"argv": ["nmap", "-sV", "target"]})
+        == EffectClass.READ_ONLY
+    )
+    assert (
+        resolve_effect_class(capability, {"argv": ["/usr/bin/nmap", "target"]})
+        == EffectClass.READ_ONLY
+    )
+    assert (
+        resolve_effect_class(capability, {"argv": ["python3", "exploit.py"]})
+        == EffectClass.EXTERNAL_SIDE_EFFECT
+    )
+    assert (
+        resolve_effect_class(capability, {"argv": ["custom-binary", "target"]})
+        == EffectClass.EXTERNAL_SIDE_EFFECT
+    )
+
+
+def test_session_operation_without_url_is_bound_to_the_task_scope(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    def handler(arguments, task, provider):
+        del task, provider
+        calls.append(str(arguments["operation"]))
+        return {
+            "kind": "browser",
+            "status": "ok",
+            "summary": "browser operation completed",
+        }
+
+    capability = CapabilityDescriptor(
+        capability_id="web.browser.interact",
+        domains=("web", "browser"),
+        description="Operate an existing scoped browser session.",
+        input_schema={"operation": {"type": "string", "required": True}},
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        scope_type="network",
+        metadata={"session_scoped": True},
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {CapabilityProviderKind.PYTHON_RUNTIME: handler},
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    observation = runtime.execute(
+        run_id="run-session-scope",
+        step=0,
+        task=_task().model_copy(update={"capability_packs": ("web",)}),
+        capability_id="web.browser.interact",
+        arguments={"operation": "fill", "session_id": "session-1"},
+    )
+
+    assert observation.status == "ok"
+    assert observation.target == "https://target.test"
+    assert calls == ["fill"]
+
+
+def test_browser_fill_is_local_but_click_requires_side_effect_cleanup(
+    tmp_path: Path,
+) -> None:
+    class Driver:
+        def execute(self, operation, arguments):
+            del arguments
+            return {
+                "status": "ok",
+                "summary": operation,
+                "target": "https://target.test",
+                "artifact_bytes": b"",
+            }
+
+        def close_all(self):
+            return
+
+    registry = build_domain_pack_registry(
+        workspace=tmp_path,
+        browser_driver=Driver(),
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-browser-effect",
+        objective="Classify browser interaction effects.",
+        task_type="web",
+        target="https://target.test",
+        capability_packs=("web-api",),
+    )
+    filled = runtime.execute(
+        run_id="run-browser-effect",
+        step=0,
+        task=task,
+        capability_id="web.browser.interact",
+        arguments={
+            "operation": "fill",
+            "session_id": "browser-1",
+            "selector": "#name",
+            "value": "value",
+        },
+    )
+    clicked = runtime.execute(
+        run_id="run-browser-effect",
+        step=1,
+        task=task,
+        capability_id="web.browser.interact",
+        arguments={
+            "operation": "click",
+            "session_id": "browser-1",
+            "selector": "#submit",
+        },
+    )
+
+    assert filled.side_effect_possible is False
+    assert clicked.side_effect_possible is True
+    assert clicked.cleanup_required is True
 
 
 def test_mutation_cleanup_requires_ordered_bound_observations(tmp_path: Path) -> None:

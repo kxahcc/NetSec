@@ -126,3 +126,70 @@ def test_v3_equivalent_targets_exist_in_the_runtime_catalog() -> None:
     }
 
     assert referenced <= available
+
+
+def test_mutable_inputs_have_explicit_effect_and_cleanup_contracts() -> None:
+    registry = ToolRegistry.from_file(ROOT / "configs" / "tool-registry.yaml")
+    bridge = ReviewedToolBridge(
+        registry=registry,
+        workspace=ROOT / "runtime" / "tmp" / "tool-migration-audit",
+    )
+    runtime_registry = build_domain_pack_registry(
+        workspace=ROOT / "runtime" / "tmp" / "tool-migration-audit",
+        browser_driver=FixtureBrowser(),
+        extra_packs=bridge.packs(),
+    )
+    task = TaskSpec(
+        task_id="task-mutable-effects",
+        objective="Audit mutable capability contracts.",
+        task_type="general",
+        capability_packs=(
+            "web-api",
+            "exec-whitebox",
+            "crypto",
+            "binary-re",
+            "forensics",
+            "host-ad",
+            "reviewed-network",
+            "reviewed-web",
+            "reviewed-offense",
+            "reviewed-credentials",
+            "reviewed-host",
+            "reviewed-platform",
+            "reviewed-analysis",
+        ),
+    )
+    capabilities = runtime_registry.capabilities_for_task(task)
+
+    for capability in capabilities:
+        if "method" in capability.input_schema:
+            assert capability.metadata.get("effect_policy"), capability.capability_id
+        if capability.capability_id in {"exec.process.run", "host.process.run"}:
+            assert capability.metadata.get("effect_policy"), capability.capability_id
+            assert capability.supports_cleanup is True
+        if (
+            capability.capability_id.startswith("web.browser.")
+            and capability.effect_class.value != "read_only"
+        ):
+            assert capability.supports_cleanup is True
+
+
+def test_provider_mediated_tools_reference_declared_environment_providers() -> None:
+    payload = _migration_rows()
+    profiles = yaml.safe_load(
+        (ROOT / "configs" / "runtime-v3-environment-profiles.yaml").read_text(
+            encoding="utf-8-sig"
+        )
+    )
+    declared = {
+        provider
+        for profile in dict(profiles.get("profiles") or {}).values()
+        for provider in profile.get("available_providers", ())
+    }
+    referenced = {
+        provider
+        for row in dict(payload.get("provider_mediated") or {}).values()
+        for provider in row.get("providers", ())
+    }
+
+    assert referenced <= declared

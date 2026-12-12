@@ -13,8 +13,12 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from agent.core.models import ToolOutput, ToolSpec  # noqa: E402
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from netsec_agent_framework.runtime_v3 import build_domain_pack_registry  # noqa: E402
+from netsec_agent_framework.runtime_v3.capabilities import (  # noqa: E402
+    resolve_effect_class,
+)
 from netsec_control_plane.runtime_v3_tool_bridge import ReviewedToolBridge  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    EffectClass,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     TaskSpec,
@@ -109,4 +113,44 @@ def test_default_reviewed_tool_registry_builds_domain_packs(tmp_path: Path) -> N
     assert "native.ffuf_content_discovery" in capability_ids
     assert "native.metasploit_module_run" in capability_ids
     assert "native.netexec_protocol_enum" in capability_ids
+
+
+def test_reviewed_http_and_command_effects_are_action_scoped(tmp_path: Path) -> None:
+    tool = ToolSpec(
+        id="fixture_http_probe",
+        binary="internal",
+        category="web_validation",
+        phases=("web_validation",),
+        risk_level="low",
+        timeout_seconds=10,
+        input_schema={"url": "url", "method": "enum_get_head_options_post_put_patch_delete"},
+        notes="Fixture reviewed HTTP probe.",
+    )
+    bridge = ReviewedToolBridge(
+        registry=ToolRegistry([tool]),
+        workspace=tmp_path / "workspace",
+        executor_factory=lambda _tool, _task: FakeExecutor(),
+    )
+    http_capability = bridge.packs()[0].definition.capabilities[0]
+
+    assert resolve_effect_class(http_capability, {"method": "GET"}) == EffectClass.READ_ONLY
+    assert (
+        resolve_effect_class(http_capability, {"method": "POST"})
+        == EffectClass.EXTERNAL_SIDE_EFFECT
+    )
+    assert http_capability.supports_cleanup is True
+    assert "cleanup_for" in http_capability.input_schema
+
+    default_bridge = ReviewedToolBridge.from_file(
+        ROOT / "configs" / "tool-registry.yaml",
+        workspace=tmp_path / "workspace-default",
+    )
+    capabilities = {
+        capability.capability_id: capability
+        for pack in default_bridge.packs()
+        for capability in pack.definition.capabilities
+    }
+    shell = capabilities["native.local_shell_command"]
+    assert shell.effect_class == EffectClass.EXTERNAL_SIDE_EFFECT
+    assert shell.supports_cleanup is True
 

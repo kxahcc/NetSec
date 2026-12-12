@@ -48,6 +48,10 @@ benchmark branch:
   `reason`, not duplicated as a provider argument;
 - support detection uses the public `ToolExecutor.supported_tool_ids` contract;
   an injected test executor is not filtered by private builder internals.
+- reviewed HTTP adapters receive the same method-driven effect policy as native
+  V3 HTTP capabilities; reviewed command, browser-execution, credential,
+  notification and exploit adapters are external side effects even when the
+  legacy ToolSpec omitted `mutates_target_state`.
 
 Reviewed tools are grouped into declarative network, web, offense, credentials,
 host, platform and analysis packs. Adding another reviewed registry entry does

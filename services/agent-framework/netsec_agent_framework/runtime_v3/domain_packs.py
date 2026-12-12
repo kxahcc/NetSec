@@ -27,6 +27,60 @@ from .providers import (
 )
 
 
+PROCESS_READ_ONLY_BINARIES = (
+    "amass",
+    "arp-scan",
+    "binwalk",
+    "cat",
+    "dnsx",
+    "exiftool",
+    "feroxbuster",
+    "ffuf",
+    "file",
+    "fping",
+    "gobuster",
+    "grep",
+    "head",
+    "httpx",
+    "john",
+    "jq",
+    "katana",
+    "masscan",
+    "naabu",
+    "nikto",
+    "nmap",
+    "nuclei",
+    "objdump",
+    "openssl",
+    "readelf",
+    "rg",
+    "rustscan",
+    "searchsploit",
+    "sha1sum",
+    "sha256sum",
+    "strings",
+    "subfinder",
+    "tlsx",
+    "wc",
+    "wafw00f",
+    "whatweb",
+    "xxd",
+    "yq",
+)
+
+PROCESS_EFFECT_POLICY = {
+    "argument": "argv",
+    "argument_mode": "first_token_basename",
+    "default_effect": "external_side_effect",
+    "rules": [
+        {
+            "values": list(PROCESS_READ_ONLY_BINARIES),
+            "effect_class": "read_only",
+        }
+    ],
+}
+
+
 def _read_bytes(arguments: Mapping[str, Any]) -> bytes:
     body = arguments.get("data")
     if body is not None:
@@ -292,7 +346,18 @@ def build_domain_pack_registry(
         del provider
         key = f"{task.task_id}:{str(arguments.get('session_id') or 'default')}"
         with http_sessions_lock:
-            cookies = dict(http_sessions.get(key) or {})
+            stored = http_sessions.get(key)
+            if stored is None:
+                return {
+                    "kind": "http_session_error",
+                    "status": "error",
+                    "summary": (
+                        f"HTTP session {key} is unavailable; create it before "
+                        "sending requests after pause, resume or restart"
+                    ),
+                    "payload": {"session_id": key, "session_missing": True},
+                }
+            cookies = dict(stored)
         headers = {
             str(name): str(value)
             for name, value in dict(arguments.get("headers") or {}).items()
@@ -337,10 +402,69 @@ def build_domain_pack_registry(
             },
         }
 
-    def evaluate_browser(arguments, task, provider):
-        if browser is None:
-            raise RuntimeError("browser capability is unavailable")
-        return browser({**dict(arguments), "operation": "evaluate"}, task, provider)
+    def create_http_session(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Mapping[str, Any]:
+        del provider
+        key = f"{task.task_id}:{str(arguments.get('session_id') or 'default')}"
+        with http_sessions_lock:
+            existed = key in http_sessions
+            http_sessions.setdefault(key, {})
+        return {
+            "kind": "http_session",
+            "status": "ok",
+            "summary": f"HTTP session {'reused' if existed else 'created'}: {key}",
+            "payload": {"session_id": key, "created": not existed},
+        }
+
+    def browser_capability(
+        allowed_operations: frozenset[str],
+        *,
+        forced_operation: str = "",
+    ):
+        def handler(arguments, task, provider):
+            if browser is None:
+                raise RuntimeError("browser capability is unavailable")
+            operation = forced_operation or str(arguments.get("operation") or "inspect")
+            if operation not in allowed_operations:
+                return {
+                    "kind": "browser_capability_error",
+                    "status": "error",
+                    "summary": (
+                        f"browser operation {operation} is not allowed by this "
+                        "capability"
+                    ),
+                    "payload": {"operation": operation},
+                }
+            return browser({**dict(arguments), "operation": operation}, task, provider)
+
+        return handler
+
+    inspect_browser = browser_capability(
+        frozenset(
+            {
+                "create",
+                "navigate",
+                "goto",
+                "inspect",
+                "dom",
+                "content",
+                "screenshot",
+                "wait",
+                "close",
+                "list",
+            }
+        )
+    )
+    interact_browser = browser_capability(
+        frozenset({"click", "fill", "press", "wait"})
+    )
+    evaluate_browser = browser_capability(
+        frozenset({"evaluate"}),
+        forced_operation="evaluate",
+    )
 
     def cleanup_browser() -> None:
         close_all = getattr(browser_driver, "close_all", None)
@@ -496,6 +620,12 @@ def build_domain_pack_registry(
             },
         ),
         _descriptor(
+            "web.http.session.create",
+            ("web", "http", "session", "auth"),
+            "Create an explicit HTTP cookie session. Sessions are process resources and must be recreated after pause, resume or restart.",
+            input_schema={"session_id": {"type": "string", "required": True}},
+        ),
+        _descriptor(
             "web.http.session.request",
             ("web", "http", "session", "auth"),
             "Perform an HTTP request with persistent per-session cookies. Write methods require approval and mutation cleanup.",
@@ -523,10 +653,11 @@ def build_domain_pack_registry(
                 scope_type="network",
                 metadata={
                     "target_free_operations": ["create", "close", "list"],
+                    "session_scoped": True,
                 },
                 input_schema={
                     "operation": {"type": "string", "required": False},
-                    "session_id": {"type": "string", "required": False},
+                    "session_id": {"type": "string", "required": True},
                     "url": {"type": "string", "required": False},
                     "selector": {"type": "string", "required": False},
                 },
@@ -539,6 +670,7 @@ def build_domain_pack_registry(
                 effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                 risk="high",
                 supports_cleanup=True,
+                metadata={"session_scoped": True},
                 input_schema={
                     "session_id": {"type": "string", "required": True},
                     "expression": {"type": "string", "required": True},
@@ -553,9 +685,22 @@ def build_domain_pack_registry(
                 effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                 risk="high",
                 supports_cleanup=True,
+                metadata={
+                    "session_scoped": True,
+                    "effect_policy": {
+                        "argument": "operation",
+                        "default_effect": "external_side_effect",
+                        "rules": [
+                            {
+                                "values": ["fill", "wait"],
+                                "effect_class": "read_only",
+                            }
+                        ],
+                    },
+                },
                 input_schema={
                     "operation": {"type": "string", "required": True},
-                    "session_id": {"type": "string", "required": False},
+                    "session_id": {"type": "string", "required": True},
                     "url": {"type": "string", "required": False},
                     "selector": {"type": "string", "required": False},
                     "value": {"type": "string", "required": False},
@@ -581,19 +726,22 @@ def build_domain_pack_registry(
                 "api.http.request": {
                     CapabilityProviderKind.PYTHON_RUNTIME: web_http,
                 },
+                "web.http.session.create": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: create_http_session,
+                },
                 "web.http.session.request": {
                     CapabilityProviderKind.PYTHON_RUNTIME: http_session_handler,
                 },
                 **(
                     {
                         "web.browser.inspect": {
-                            CapabilityProviderKind.PYTHON_RUNTIME: browser,
+                            CapabilityProviderKind.PYTHON_RUNTIME: inspect_browser,
                         },
                         "web.browser.evaluate": {
                             CapabilityProviderKind.PYTHON_RUNTIME: evaluate_browser,
                         },
                         "web.browser.interact": {
-                            CapabilityProviderKind.PYTHON_RUNTIME: browser,
+                            CapabilityProviderKind.PYTHON_RUNTIME: interact_browser,
                         }
                     }
                     if browser is not None
@@ -614,10 +762,13 @@ def build_domain_pack_registry(
                         "Run any installed security CLI through the configured execution environment, including nmap, ffuf, sqlmap, nuclei, curl, openssl, readelf, objdump, r2, gdb, binwalk and Python.",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
+                        supports_cleanup=True,
+                        metadata={"effect_policy": PROCESS_EFFECT_POLICY},
                         input_schema={
                             "argv": {"type": "array", "required": True},
                             "cwd": {"type": "string", "required": False},
                             "timeout": {"type": "number", "required": False},
+                            "cleanup_for": {"type": "string", "required": False},
                         },
                     ),
                     _descriptor(
@@ -651,6 +802,7 @@ def build_domain_pack_registry(
                         input_schema={
                             "session_id": {"type": "string", "required": False},
                             "command": {"type": "string", "required": True},
+                            "cleanup_for": {"type": "string", "required": False},
                         },
                     ),
                     _descriptor(
@@ -810,10 +962,13 @@ def build_domain_pack_registry(
                         "Run a bounded host or remote-Kali process through the configured execution environment.",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
+                        supports_cleanup=True,
+                        metadata={"effect_policy": PROCESS_EFFECT_POLICY},
                         input_schema={
                             "argv": {"type": "array", "required": True},
                             "cwd": {"type": "string", "required": False},
                             "timeout": {"type": "number", "required": False},
+                            "cleanup_for": {"type": "string", "required": False},
                         },
                     ),
                     *(

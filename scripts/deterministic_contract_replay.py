@@ -3936,6 +3936,29 @@ def replay() -> dict[str, Any]:
             resolve_effect_class(capability, {"method": "CUSTOM"})
             == EffectClass.EXTERNAL_SIDE_EFFECT
         )
+        with tempfile.TemporaryDirectory() as raw_dir:
+            process_registry = build_domain_pack_registry(
+                workspace=Path(raw_dir)
+            )
+            process_task = TaskSpec(
+                task_id="task-r207-process",
+                objective="Classify process effects.",
+                task_type="general",
+                capability_packs=("exec-whitebox",),
+            )
+            process = next(
+                item
+                for item in process_registry.capabilities_for_task(process_task)
+                if item.capability_id == "exec.process.run"
+            )
+        assert (
+            resolve_effect_class(process, {"argv": ["nmap", "target"]})
+            == EffectClass.READ_ONLY
+        )
+        assert (
+            resolve_effect_class(process, {"argv": ["python3", "probe.py"]})
+            == EffectClass.EXTERNAL_SIDE_EFFECT
+        )
 
     scenarios.append(
         _scenario(

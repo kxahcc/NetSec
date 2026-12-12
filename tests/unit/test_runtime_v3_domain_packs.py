@@ -179,9 +179,17 @@ def test_http_session_preserves_cookies_and_is_cleared_on_cleanup(
         environment_id="local",
         kind=ExecutionEnvironmentKind.LOCAL_VM,
     )
-    login = registry.execute(
+    created = registry.execute(
         run_id="run-http-session",
         step=0,
+        task=task,
+        environment=environment,
+        capability_id="web.http.session.create",
+        arguments={"session_id": "auth"},
+    )
+    login = registry.execute(
+        run_id="run-http-session",
+        step=1,
         task=task,
         environment=environment,
         capability_id="web.http.session.request",
@@ -194,19 +202,6 @@ def test_http_session_preserves_cookies_and_is_cleared_on_cleanup(
     )
     authenticated = registry.execute(
         run_id="run-http-session",
-        step=1,
-        task=task,
-        environment=environment,
-        capability_id="web.http.session.request",
-        arguments={
-            "session_id": "auth",
-            "url": "https://target.test/private",
-            "method": "GET",
-        },
-    )
-    registry.cleanup_runtime()
-    registry.execute(
-        run_id="run-http-session",
         step=2,
         task=task,
         environment=environment,
@@ -217,10 +212,26 @@ def test_http_session_preserves_cookies_and_is_cleared_on_cleanup(
             "method": "GET",
         },
     )
+    registry.cleanup_runtime()
+    missing = registry.execute(
+        run_id="run-http-session",
+        step=3,
+        task=task,
+        environment=environment,
+        capability_id="web.http.session.request",
+        arguments={
+            "session_id": "auth",
+            "url": "https://target.test/private",
+            "method": "GET",
+        },
+    )
 
+    assert created.payload["created"] is True
     assert login.payload["cookie_names"] == ["PHPSESSID"]
     assert authenticated.status == "ok"
-    assert seen_cookies == ["", "PHPSESSID=abc123", ""]
+    assert missing.status == "error"
+    assert missing.payload["session_missing"] is True
+    assert seen_cookies == ["", "PHPSESSID=abc123"]
 
 
 def test_api_pack_uses_same_kernel(tmp_path: Path) -> None:
@@ -462,7 +473,7 @@ def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
             return {
                 "status": "ok",
                 "summary": "browser inspected",
-                "target": arguments["url"],
+                "target": arguments.get("url") or "https://target.test",
                 "artifact_bytes": b"png",
             }
 
@@ -487,12 +498,45 @@ def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
             kind=ExecutionEnvironmentKind.LOCAL_VM,
         ),
         capability_id="web.browser.inspect",
-        arguments={"operation": "navigate", "url": "https://target.test"},
+        arguments={
+            "operation": "navigate",
+            "session_id": "browser-1",
+            "url": "https://target.test",
+        },
+    )
+    blocked = registry.execute(
+        run_id="run-browser",
+        step=1,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        capability_id="web.browser.inspect",
+        arguments={
+            "operation": "evaluate",
+            "session_id": "default",
+            "expression": "document.cookie",
+        },
+    )
+    evaluated = registry.execute(
+        run_id="run-browser",
+        step=2,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        capability_id="web.browser.evaluate",
+        arguments={"session_id": "default", "expression": "document.title"},
     )
 
     assert observation.status == "ok"
     assert observation.summary == "browser inspected"
-    assert calls == ["navigate"]
+    assert blocked.status == "error"
+    assert "not allowed" in blocked.summary
+    assert evaluated.status == "ok"
+    assert calls == ["navigate", "evaluate"]
 
 
 def test_remote_mcp_tool_is_data_driven_and_runs_in_mcp_only_environment(

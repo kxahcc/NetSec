@@ -23,6 +23,62 @@ from netsec_runtime_v3_contracts import (
 
 ExecutorFactory = Callable[[ToolSpec, Any], ToolExecutor]
 
+REVIEWED_MUTATING_TOOL_IDS = frozenset(
+    {
+        "activemq_openwire_command_probe",
+        "browser_verify",
+        "evil_winrm_connect_check",
+        "file_edit_patch",
+        "hydra_configured_credential_check",
+        "hydra_wordlist_brute",
+        "impacket_psexec",
+        "kali_bash_exec",
+        "local_file_write_artifact",
+        "local_shell_command",
+        "metasploit_exploit",
+        "metasploit_module_run",
+        "metasploit_session_action",
+        "notify_send",
+        "phpggc_generate",
+        "poc_sandbox_run",
+        "proxy_request",
+        "python_probe_runner",
+        "target_shell_command",
+        "webshell_probe",
+        "xfreerdp_connect_check",
+        "ysoserial_generate",
+    }
+)
+
+
+def _reviewed_effect(tool: ToolSpec) -> EffectClass:
+    if (
+        tool.mutates_target_state
+        or tool.requires_human_gate
+        or tool.risk_level == "critical"
+        or tool.id in REVIEWED_MUTATING_TOOL_IDS
+    ):
+        return EffectClass.EXTERNAL_SIDE_EFFECT
+    return EffectClass.READ_ONLY
+
+
+def _reviewed_effect_policy(tool: ToolSpec) -> dict[str, Any]:
+    if "method" not in tool.input_schema:
+        return {}
+    return {
+        "effect_policy": {
+            "argument": "method",
+            "default_argument": "GET",
+            "default_effect": "external_side_effect",
+            "rules": [
+                {
+                    "values": ["GET", "HEAD", "OPTIONS"],
+                    "effect_class": "read_only",
+                }
+            ],
+        }
+    }
+
 
 def _domain_pack_for_category(category: str) -> str:
     category = category.casefold()
@@ -221,19 +277,26 @@ class ReviewedToolBridge:
                 continue
             pack_id = _domain_pack_for_category(tool.category)
             capability_id = f"native.{tool.id}"[:160]
+            input_schema = _semantic_input_schema(tool)
+            effect_class = _reviewed_effect(tool)
+            effect_metadata = _reviewed_effect_policy(tool)
+            supports_cleanup = bool(effect_metadata) or (
+                effect_class != EffectClass.READ_ONLY
+            )
+            if supports_cleanup:
+                input_schema["cleanup_for"] = {
+                    "type": "string",
+                    "required": False,
+                }
             descriptor = CapabilityDescriptor(
                 capability_id=capability_id,
                 domains=tuple(dict.fromkeys((tool.category, pack_id))),
                 description=(tool.notes or f"Reviewed {tool.category} adapter: {tool.id}")[:2000],
-                input_schema=_semantic_input_schema(tool),
-                effect_class=(
-                    EffectClass.EXTERNAL_SIDE_EFFECT
-                    if tool.mutates_target_state
-                    else EffectClass.READ_ONLY
-                ),
+                input_schema=input_schema,
+                effect_class=effect_class,
                 requires_scope=_scope_type(tool) != "none",
                 scope_type=_scope_type(tool),
-                supports_cleanup=False,
+                supports_cleanup=supports_cleanup,
                 provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
                 risk=tool.risk_level if tool.risk_level in {"low", "medium", "high", "critical"} else "medium",
                 timeout_seconds=tool.timeout_seconds,
@@ -243,6 +306,7 @@ class ReviewedToolBridge:
                     "reviewed_tool_id": tool.id,
                     "output_parser": str(tool.output_parser or ""),
                     "evidence_shapes": list(tool.evidence_shapes),
+                    **effect_metadata,
                 },
             )
             grouped[pack_id].append((tool, descriptor))

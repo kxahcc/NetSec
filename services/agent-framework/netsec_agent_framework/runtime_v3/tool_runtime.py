@@ -126,6 +126,14 @@ class ToolRuntime:
         ).hexdigest()
         effect_class = resolve_effect_class(capability, arguments)
         cleanup_for = str(arguments.get("cleanup_for") or "").strip()
+        if cleanup_for and effect_class == EffectClass.READ_ONLY:
+            return self._error(
+                run_id,
+                step,
+                capability_id,
+                ActionErrorCode.INVALID_ARGUMENT,
+                "cleanup_for is only valid on a side-effecting compensating action",
+            )
         if cleanup_for:
             mutation = self._mutations.get(cleanup_for)
             if mutation is None:
@@ -135,6 +143,14 @@ class ToolRuntime:
                     capability_id,
                     ActionErrorCode.INVALID_ARGUMENT,
                     f"unknown cleanup mutation: {cleanup_for}",
+                )
+            if mutation.state not in {"cleanup_pending", "applied"}:
+                return self._error(
+                    run_id,
+                    step,
+                    capability_id,
+                    ActionErrorCode.INVALID_ARGUMENT,
+                    f"mutation is not awaiting cleanup: {cleanup_for}",
                 )
             if mutation.target and mutation.target != policy.normalized_target:
                 return self._error(
@@ -676,6 +692,8 @@ class ToolRuntime:
             value = arguments.get(key)
             if value:
                 return str(value)
+        if capability.metadata.get("session_scoped") and arguments.get("session_id"):
+            return task.target
         target_free_operations = capability.metadata.get(
             "target_free_operations"
         )

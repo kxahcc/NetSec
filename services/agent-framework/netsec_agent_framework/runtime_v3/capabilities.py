@@ -51,11 +51,18 @@ def resolve_effect_class(
     if not argument_name:
         return default
     value = arguments.get(argument_name)
-    normalized = (
-        str(value).strip().upper()
-        if value is not None
-        else str(raw.get("default_argument") or "").strip().upper()
-    )
+    if (
+        raw.get("argument_mode") == "first_token_basename"
+        and isinstance(value, (list, tuple))
+        and value
+    ):
+        normalized = str(value[0]).replace("\\", "/").rsplit("/", 1)[-1].upper()
+    else:
+        normalized = (
+            str(value).strip().upper()
+            if value is not None
+            else str(raw.get("default_argument") or "").strip().upper()
+        )
     rules = raw.get("rules")
     if not isinstance(rules, (list, tuple)):
         return default

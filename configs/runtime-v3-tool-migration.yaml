@@ -53,7 +53,7 @@ v3_equivalent:
   http_replay_workflow:
     capabilities: [web.http.request]
   http_state_change_workflow:
-    capabilities: [web.http.session.request, mutation.verify_cleanup]
+    capabilities: [web.http.session.create, web.http.session.request, mutation.verify_cleanup]
   payload_generate:
     capabilities: [exec.process.run]
   secret_scan_run:
@@ -61,32 +61,32 @@ v3_equivalent:
   tcp_send_raw:
     capabilities: [exec.process.run]
   web_login_form:
-    capabilities: [web.http.session.request]
+    capabilities: [web.http.session.create, web.http.session.request]
 
 provider_mediated:
   canary_create:
-    providers: [mcp]
+    providers: [remote_mcp]
   canary_list:
-    providers: [mcp]
+    providers: [remote_mcp]
   canary_observe:
-    providers: [mcp]
+    providers: [remote_mcp]
   interaction_poll:
-    providers: [mcp]
+    providers: [remote_mcp]
   interaction_start:
-    providers: [mcp]
+    providers: [remote_mcp]
   proxy_session_start:
-    providers: [mcp, native_process]
+    providers: [remote_mcp, native_process]
   proxy_session_status:
-    providers: [mcp, native_process]
+    providers: [remote_mcp, native_process]
   proxy_session_stop:
-    providers: [mcp, native_process]
+    providers: [remote_mcp, native_process]
   zap_active_scan:
-    providers: [mcp]
+    providers: [remote_mcp]
   zap_findings:
-    providers: [mcp]
+    providers: [remote_mcp]
   zap_scan_status:
-    providers: [mcp]
+    providers: [remote_mcp]
   zap_spider:
-    providers: [mcp]
+    providers: [remote_mcp]
   zap_status:
-    providers: [mcp]
+    providers: [remote_mcp]
