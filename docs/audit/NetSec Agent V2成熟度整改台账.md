@@ -3468,3 +3468,22 @@ admission；真实 target/benchmark capability 仍需 live acceptance 认证。
 
 当前仍不授权 live run。下一步必须在 clean commit 上重跑 deterministic replay、holdout、
 full regression、exact package 和 same-package；真实能力与缓存命中仍需独立 live acceptance。
+
+### R210 V3 旧工具桥、显式会话与兼容投影删除（2026-12-12）
+
+本轮不再把旧实现包装成“兼容层”，而是直接删除三条错误执行路径：
+
+- 删除 `runtime_v3_tool_bridge.py`、`runtime-v3-tool-migration.yaml` 及对应测试。V3 不再把
+  V2 `ToolSpec` 和 `native.*` tool registry 二次包装成模型 capability；这消除了第二套工具目录，
+  也阻止 V2 parser、cleanup 和 workflow 字段借 bridge 回流；
+- 删除 V3 内显式 HTTP/process session helper。HTTP 只有 task-scoped cookie jar，Shell 只有
+  task-scoped PTY；模型侧和内部均不再提供 `session.create/run/list/close` 式工作流接口；
+- 删除 `/runtime-v3/compat/runs`、前端 `RuntimeV3CompatibilityView` 与 API 方法。V3 只发布
+  自己的 ViewModel，不再为旧前端口径维护第二投影。
+
+同时新增架构守卫：旧 bridge 文件或 migration ledger 重新出现、生产 composition 再引用
+`reviewed-*` packs、或 `/compat/` 路由回流，都会失败。holdout 改为直接验证 V3 domain pack、
+kernel、真实 domain handler 和无 legacy DSL 守卫，不再要求运行旧 Host loop 测试。
+
+当前 local branch 的 deterministic replay 已从 89 个 V2 混合场景降为 87 个，旧 bridge 场景
+被删除而不是伪造替代结果。本段记录的是删除阶段，full clean release regression 仍需在提交后重跑。

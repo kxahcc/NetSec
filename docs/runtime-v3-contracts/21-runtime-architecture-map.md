@@ -45,7 +45,6 @@ terminal state or mutate event payloads directly.
 | `services/api/.../runtime_v3_bundle.py` | Declarative bundle data, task pack mapping, MCP naming and adapter scope/contract validation | Active run lifecycle or model reasoning |
 | `services/api/.../runtime_v3_execution.py` | Product manager: provider/tool composition, lifecycle and recovery | Kernel invariants or benchmark literals |
 | `services/api/.../runtime_v3_environment.py` | Environment profile loading and provider/pack catalog | Task-specific reasoning or active pack selection |
-| `services/api/.../runtime_v3_tool_bridge.py` | Reviewed V2 ToolSpec to V3 capability-pack adaptation | Kernel policy, evidence acceptance or benchmark logic |
 | `services/api/.../route_runtime_v3.py` | Auth, request/response transport, stable API shape | Lifecycle inference or direct state mutation |
 | `apps/web/.../runtime-v3-*` | Stable ViewModel display and operator controls | Internal debt/settlement/repair DSL |
 
@@ -86,7 +85,7 @@ scope binding.
 | --- | --- |
 | New benchmark/CTF submission schema | task adapter/config |
 | New tool family or provider | capability pack/tool provider |
-| Reviewed ToolSpec disposition | `runtime-v3-tool-migration.yaml`, never a kernel branch |
+| New native tool family | declarative capability descriptor plus provider handler; never a V2 ToolSpec bridge |
 | New terminal rule shared by all tasks | core contract + kernel tests + replay |
 | New product lifecycle/recovery behavior | control-plane manager |
 | New proof/evidence display | ViewModel, API and UI |

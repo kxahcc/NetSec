@@ -26,7 +26,11 @@ def test_default_environment_is_loaded_from_the_runtime_config() -> None:
     assert environment.supports_browser is True
     assert environment.limits["detect_capabilities"] is True
     assert environment.limits["allow_provider_fallback"] is True
-    assert "reviewed-web" in environment.limits["allowed_packs"]
+    assert "web-api" in environment.limits["allowed_packs"]
+    assert all(
+        not str(item).startswith("reviewed-")
+        for item in environment.limits["allowed_packs"]
+    )
     assert environment.limits["available_providers"] == [
         "internal_service",
         "native_process",

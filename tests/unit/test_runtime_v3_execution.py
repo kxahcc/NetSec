@@ -909,16 +909,16 @@ def test_environment_profile_is_an_allow_list_not_the_active_pack_set(
         environment=ExecutionEnvironmentSpec(
             environment_id="limited-web",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
-            limits={"allowed_packs": ["web-api", "reviewed-web"]},
+            limits={"allowed_packs": ["web-api", "exec-whitebox"]},
         ),
     )
 
     task = manager._task_for("run-allow-list", request)
 
-    assert task.capability_packs == ("web-api", "reviewed-web")
+    assert task.capability_packs == ("web-api", "exec-whitebox")
 
     disallowed = request.model_copy(
-        update={"capability_packs": ("exec-whitebox",)}
+        update={"capability_packs": ("crypto",)}
     )
     with pytest.raises(ValueError, match="not allowed"):
         manager._task_for("run-disallowed-pack", disallowed)

@@ -33,32 +33,19 @@ class RuntimeV3ExecutionBundle:
 
 def packs_for_type(task_type: str) -> tuple[str, ...]:
     return {
-        "web": ("web-api", "exec-whitebox", "reviewed-network", "reviewed-web"),
-        "api": ("web-api", "exec-whitebox", "reviewed-network", "reviewed-web"),
-        "host": (
-            "host-ad",
-            "exec-whitebox",
-            "reviewed-network",
-            "reviewed-host",
-            "reviewed-credentials",
-        ),
-        "whitebox": ("exec-whitebox", "reviewed-analysis", "reviewed-web"),
-        "cryptography": ("crypto", "exec-whitebox", "reviewed-analysis"),
-        "reverse": ("binary-re", "exec-whitebox", "reviewed-analysis"),
-        "forensics": ("forensics", "exec-whitebox", "reviewed-analysis"),
+        "web": ("web-api", "exec-whitebox"),
+        "api": ("web-api", "exec-whitebox"),
+        "host": ("host-ad", "exec-whitebox"),
+        "whitebox": ("exec-whitebox",),
+        "cryptography": ("crypto", "exec-whitebox"),
+        "reverse": ("binary-re", "exec-whitebox"),
+        "forensics": ("forensics", "exec-whitebox"),
         "ctf": (
             "web-api",
             "exec-whitebox",
             "crypto",
             "binary-re",
             "forensics",
-            "reviewed-network",
-            "reviewed-web",
-            "reviewed-offense",
-            "reviewed-credentials",
-            "reviewed-host",
-            "reviewed-platform",
-            "reviewed-analysis",
         ),
         "benchmark": (
             "web-api",
@@ -66,15 +53,8 @@ def packs_for_type(task_type: str) -> tuple[str, ...]:
             "crypto",
             "binary-re",
             "forensics",
-            "reviewed-network",
-            "reviewed-web",
-            "reviewed-offense",
-            "reviewed-credentials",
-            "reviewed-host",
-            "reviewed-platform",
-            "reviewed-analysis",
         ),
-        "general": ("web-api", "exec-whitebox", "reviewed-network"),
+        "general": ("web-api", "exec-whitebox"),
     }.get(task_type, ("exec-whitebox",))
 
 

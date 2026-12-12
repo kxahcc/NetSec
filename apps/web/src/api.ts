@@ -1583,8 +1583,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  runtimeV3CompatibilityRun: (runId: string) =>
-    requestJson(`/runtime-v3/compat/runs/${encodeURIComponent(runId)}`),
   decideRuntimeV3Approval: (runId: string, approvalId: string, approved: boolean) =>
     requestJson(
       `/runtime-v3/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,

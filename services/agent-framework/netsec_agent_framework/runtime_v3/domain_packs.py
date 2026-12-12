@@ -136,33 +136,6 @@ def _read_bytes(arguments: Mapping[str, Any]) -> bytes:
     return path.read_bytes()
 
 
-def _http_handler(transport=None) -> Callable[..., Mapping[str, Any]]:
-    adapter = HttpAdapter(transport=transport)
-
-    def handler(arguments: Mapping[str, Any], task: Any, provider: CapabilityProviderKind):
-        response = adapter.request(
-            str(arguments.get("method") or "GET").upper(),
-            str(arguments["url"]),
-            headers=dict(arguments.get("headers") or {}),
-            body=(str(arguments["body"]).encode("utf-8") if "body" in arguments else None),
-            timeout=float(arguments.get("timeout") or 30),
-        )
-        return {
-            "kind": "http_response",
-            "status": "ok" if response.ok else "error",
-            "target": str(arguments["url"]),
-            "summary": f"HTTP {response.status}",
-            "payload": {
-                "status": response.status,
-                "headers": response.headers,
-                "body": response.body,
-                "url": response.url,
-            },
-        }
-
-    return handler
-
-
 def _browser_handler(driver=None):
     if driver is None:
         return None
@@ -394,14 +367,8 @@ def build_domain_pack_registry(
         default_port = 443 if scheme == "https" else 80
         return f"{scheme}://{(parsed.hostname or '').casefold()}:{parsed.port or default_port}"
 
-    def http_session_key(task: TaskSpec, arguments: Mapping[str, Any]) -> str:
-        requested = str(arguments.get("session_id") or "default")
-        prefix = f"{task.task_id}:"
-        return requested if requested.startswith(prefix) else prefix + requested
-
-    def logical_session_id(task: TaskSpec, arguments: Mapping[str, Any]) -> str:
-        requested = str(arguments.get("session_id") or "default")
-        return requested.removeprefix(f"{task.task_id}:")
+    def http_session_key(task: TaskSpec) -> str:
+        return f"{task.task_id}:default"
 
     def http_session_handler(
         arguments: Mapping[str, Any],
@@ -409,7 +376,7 @@ def build_domain_pack_registry(
         provider: CapabilityProviderKind,
     ) -> Mapping[str, Any]:
         del provider
-        key = http_session_key(task, arguments)
+        key = http_session_key(task)
         with http_sessions_lock:
             stored = http_sessions.get(key)
             if stored is None:
@@ -439,7 +406,6 @@ def build_domain_pack_registry(
             body=(str(arguments["body"]).encode("utf-8") if "body" in arguments else None),
             timeout=float(arguments.get("timeout") or 30),
         )
-        requested_session_id = logical_session_id(task, arguments)
         raw_set_cookie = next(
             (
                 value
@@ -470,37 +436,15 @@ def build_domain_pack_registry(
             "kind": "http_response",
             "status": "ok" if response.ok else "error",
             "target": str(arguments["url"]),
-            "summary": f"HTTP {response.status} session={requested_session_id}",
+            "summary": f"HTTP {response.status}",
             "payload": {
                 "status": response.status,
                 "headers": safe_headers,
                 "body": response.body,
                 "url": response.url,
-                "session_id": requested_session_id,
                 "origin": origin,
                 "cookie_names": sorted(cookies),
             },
-        }
-
-    def create_http_session(
-        arguments: Mapping[str, Any],
-        task: TaskSpec,
-        provider: CapabilityProviderKind,
-    ) -> Mapping[str, Any]:
-        del provider
-        key = http_session_key(task, arguments)
-        requested_session_id = logical_session_id(task, arguments)
-        with http_sessions_lock:
-            existed = key in http_sessions
-            http_sessions.setdefault(key, {})
-        return {
-            "kind": "http_session",
-            "status": "ok",
-            "summary": (
-                f"HTTP session {'reused' if existed else 'created'}: "
-                f"{requested_session_id}"
-            ),
-            "payload": {"session_id": requested_session_id, "created": not existed},
         }
 
     def implicit_http_handler(
@@ -509,14 +453,11 @@ def build_domain_pack_registry(
         provider: CapabilityProviderKind,
     ) -> Mapping[str, Any]:
         forwarded = {
-            **{
-                str(key): value
-                for key, value in arguments.items()
-                if str(key) not in {"session", "session_id", "cleanup_for"}
-            },
-            "session_id": "default",
+            str(key): value
+            for key, value in arguments.items()
+            if str(key) not in {"session", "session_id", "cleanup_for"}
         }
-        key = http_session_key(task, forwarded)
+        key = http_session_key(task)
         with http_sessions_lock:
             http_sessions.setdefault(key, {})
         result = dict(http_session_handler(forwarded, task, provider))
@@ -599,110 +540,6 @@ def build_domain_pack_registry(
         )
     process_sessions: dict[str, PersistentShellSession] = {}
     process_sessions_lock = RLock()
-
-    def process_session_key(task: TaskSpec, arguments: Mapping[str, Any]) -> str:
-        requested = str(arguments.get("session_id") or "default")
-        prefix = f"{task.task_id}:"
-        return requested if requested.startswith(prefix) else prefix + requested
-
-    def logical_process_id(task: TaskSpec, arguments: Mapping[str, Any]) -> str:
-        requested = str(arguments.get("session_id") or "default")
-        return requested.removeprefix(f"{task.task_id}:")
-
-    def create_process_session(
-        arguments: Mapping[str, Any],
-        task: TaskSpec,
-        provider: CapabilityProviderKind,
-    ) -> Mapping[str, Any]:
-        del provider
-        key = process_session_key(task, arguments)
-        logical_id = logical_process_id(task, arguments)
-        with process_sessions_lock:
-            session = process_sessions.get(key)
-            if session is None:
-                session = PersistentShellSession(
-                    argv=tuple(
-                        str(item) for item in arguments.get("argv") or ()
-                    )
-                    or None,
-                    cwd=str(arguments.get("cwd") or workspace),
-                    env={
-                        str(name): str(value)
-                        for name, value in dict(arguments.get("env") or {}).items()
-                    },
-                    timeout_seconds=float(arguments.get("timeout") or 120),
-                ).start()
-                process_sessions[key] = session
-        return {
-            "kind": "process_session",
-            "status": "ok",
-            "summary": f"process session started: {logical_id}",
-            "payload": {"session_id": logical_id},
-        }
-
-    def run_process_session(
-        arguments: Mapping[str, Any],
-        task: TaskSpec,
-        provider: CapabilityProviderKind,
-    ) -> Mapping[str, Any]:
-        del provider
-        key = process_session_key(task, arguments)
-        logical_id = logical_process_id(task, arguments)
-        with process_sessions_lock:
-            session = process_sessions.get(key)
-        if session is None:
-            return {
-                "kind": "process_session_result",
-                "status": "error",
-                "summary": f"process session not found: {logical_id}",
-                "payload": {"session_id": logical_id, "session_missing": True},
-            }
-        output = session.run_line(str(arguments["command"]))
-        return {
-            "kind": "process_session_result",
-            "status": "ok",
-            "summary": output[:500],
-            "payload": {"session_id": logical_id, "stdout": output},
-        }
-
-    def list_process_sessions(
-        arguments: Mapping[str, Any],
-        task: TaskSpec,
-        provider: CapabilityProviderKind,
-    ) -> Mapping[str, Any]:
-        del arguments, provider
-        prefix = f"{task.task_id}:"
-        with process_sessions_lock:
-            ids = sorted(
-                item.removeprefix(prefix)
-                for item in process_sessions
-                if item.startswith(prefix)
-            )
-        return {
-            "kind": "process_sessions",
-            "status": "ok",
-            "summary": f"{len(ids)} process session(s)",
-            "payload": {"sessions": ids},
-        }
-
-    def close_process_session(
-        arguments: Mapping[str, Any],
-        task: TaskSpec,
-        provider: CapabilityProviderKind,
-    ) -> Mapping[str, Any]:
-        del provider
-        key = process_session_key(task, arguments)
-        logical_id = logical_process_id(task, arguments)
-        with process_sessions_lock:
-            session = process_sessions.pop(key, None)
-        if session is not None:
-            session.close()
-        return {
-            "kind": "process_session",
-            "status": "ok" if session is not None else "unknown",
-            "summary": f"process session closed: {logical_id}",
-            "payload": {"session_id": logical_id},
-        }
 
     def cleanup_process_sessions() -> None:
         with process_sessions_lock:

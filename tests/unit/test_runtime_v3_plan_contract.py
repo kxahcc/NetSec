@@ -159,9 +159,9 @@ def test_phase6_contract_is_read_only_and_old_task_compatible() -> None:
     )
 
     assert "Authority: root `最终改进方案.md`, Phase 6" in text
-    assert "V2 compatibility facade" in text
+    assert "compatibility projection has been deleted" in text
     assert "runtime_v3_run_id" in text
-    assert "Default execution remains V2" in text
+    assert "New execution is V3-only" in text
     assert "17-phase-6-api-frontend-migration.md" in index
 
 

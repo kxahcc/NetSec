@@ -47,17 +47,15 @@ def test_host_workspace_starts_and_renders_runtime_v3_without_legacy_debt_ui() -
     assert "launched.task_id" in host_actions
 
 
-def test_compatibility_facade_is_v3_projected_and_immutable() -> None:
+def test_v2_compatibility_facade_is_deleted() -> None:
     route = (
         ROOT / "services" / "api" / "netsec_control_plane" / "route_runtime_v3.py"
     ).read_text(encoding="utf-8")
 
-    assert "netsec.runtime_v3_compat/1" in route
     assert "RuntimeV3ViewModelProjector" in route
-    # Phase 8 promotes V3 to the only new-run authority. Mutation endpoints may
-    # start/approve V3 work, but the V2 compatibility facade remains projection-only.
     assert '@router.post("/runs"' in route
     assert '@router.post("/runs/{run_id}/approvals/{approval_id}"' in route
-    assert '@router.post("/compat' not in route
+    assert "/compat/" not in route
+    assert "runtime_v3_compat" not in route
     assert "@router.put" not in route
     assert "@router.delete" not in route

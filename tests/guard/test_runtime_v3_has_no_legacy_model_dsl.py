@@ -41,3 +41,71 @@ def test_runtime_v3_sources_do_not_reintroduce_legacy_model_dsl() -> None:
                 violations.append((str(path.relative_to(ROOT)), token))
 
     assert violations == []
+
+
+def test_runtime_v3_has_no_v2_tool_catalog_bridge() -> None:
+    assert not (
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "runtime_v3_tool_bridge.py"
+    ).exists()
+    assert not (ROOT / "configs" / "runtime-v3-tool-migration.yaml").exists()
+
+    production_paths = (
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "runtime_v3_execution.py",
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "runtime_v3_bundle.py",
+        ROOT
+        / "configs"
+        / "runtime-v3-environment-profiles.yaml",
+    )
+    forbidden = (
+        "runtime_v3_tool_bridge",
+        "runtime-v3-tool-migration",
+        "reviewed_tool_packs",
+        "reviewed-network",
+        "reviewed-web",
+        "reviewed-offense",
+        "reviewed-credentials",
+        "reviewed-host",
+        "reviewed-platform",
+        "reviewed-analysis",
+    )
+    violations = {
+        token
+        for path in production_paths
+        for token in forbidden
+        if token in path.read_text(encoding="utf-8")
+    }
+    assert violations == set()
+
+
+def test_runtime_v3_has_no_explicit_session_workflow_api() -> None:
+    domain_packs = (
+        ROOT
+        / "services"
+        / "agent-framework"
+        / "netsec_agent_framework"
+        / "runtime_v3"
+        / "domain_packs.py"
+    ).read_text(encoding="utf-8")
+
+    for token in (
+        "exec.session.",
+        "web.http.session.",
+        "create_http_session",
+        "create_process_session",
+        "run_process_session",
+        "list_process_sessions",
+        "close_process_session",
+    ):
+        assert token not in domain_packs

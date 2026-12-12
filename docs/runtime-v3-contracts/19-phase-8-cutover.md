@@ -19,10 +19,10 @@ Judge and report chain. It does not maintain a second execution database.
 
 ## Compatibility boundary
 
-The V2 compatibility facade remains a read-only projection of V3 events. Existing
-runs remain visible. The Phase 6 guard that previously prohibited every POST in
-`route_runtime_v3.py` is intentionally narrowed: only explicit V3 run/approval
-mutations are allowed; `/compat` remains immutable.
+The transitional V2 compatibility facade and its frontend type/API method have
+been deleted. `/runtime-v3` now has one ViewModel authority and no second
+`runtime_v3_compat` projection. Only explicit V3 run and approval mutations are
+allowed.
 
 ## Cutover closure
 

@@ -10,11 +10,11 @@ The control plane exposes:
 - cursor-based timeline;
 - evidence;
 - artifacts;
-- report;
-- V2 compatibility projection.
+- report.
 
-The V2 compatibility facade is computed from V3 events. It is not a second
-authority and cannot write V3 state.
+The former V2 compatibility projection has been deleted. It was unused by the
+active frontend and preserved a second presentation contract that could drift
+from `RuntimeV3RunViewModel`.
 
 ## Frontend boundary
 
@@ -23,11 +23,11 @@ Task Center and Cockpit consume one `RuntimeV3RunPanel` fed by
 artifacts and report. It does not import obligation, debt, settlement or
 hypothesis contracts.
 
-Tasks without `metadata.runtime_v3_run_id` remain on the existing V2 read path.
-This preserves old task viewing while avoiding dual execution authority.
+New execution is V3-only. Historical runs may remain as read-only migration
+data, but no active frontend or API may use them to define the V3 model surface.
+Active product tasks are linked by `metadata.runtime_v3_run_id`.
 
 ## Exit gate
 
-Phase 6 is `passed` only when V3 API/facade tests, frontend typecheck/build,
-cross-version compatibility guards and the clean-commit release regression pass.
-Default execution remains V2 until Phase 8.
+Phase 6 is `passed` only when V3 API tests, frontend typecheck/build,
+no-compatibility guards and the clean-commit release regression pass.

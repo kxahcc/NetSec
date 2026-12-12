@@ -10,7 +10,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import yaml
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -123,7 +122,6 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     build_domain_pack_registry,
 )
 from netsec_agent_framework.runtime_v3.capabilities import resolve_effect_class  # noqa: E402
-from netsec_control_plane.runtime_v3_tool_bridge import ReviewedToolBridge  # noqa: E402
 from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
     ModelBackedOutcomeVerifier,
 )
@@ -142,8 +140,6 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     RunEventType,
     TaskSpec,
 )
-from agent.core.models import ToolOutput, ToolSpec  # noqa: E402
-from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolGatewayResult,
     durable_mutation_signal,
@@ -3639,73 +3635,6 @@ def replay() -> dict[str, Any]:
         )
     )
 
-    def r206_reviewed_tool_specs_become_v3_capabilities() -> None:
-        calls: list[dict[str, Any]] = []
-
-        class Executor:
-            def execute(self, tool, decision):
-                calls.append(dict(decision.tool_call.arguments))
-                return ToolOutput(
-                    tool_id=tool.id,
-                    command=("fixture",),
-                    status="ok",
-                    returncode=0,
-                    stdout="reviewed-ok",
-                    stderr="",
-                    started_at="start",
-                    ended_at="end",
-                    summary="reviewed tool completed",
-                )
-
-        tool = ToolSpec(
-            id="fixture_web_probe",
-            binary="internal",
-            category="web_validation",
-            phases=("web_validation",),
-            risk_level="low",
-            timeout_seconds=10,
-            input_schema={"url": "url"},
-            notes="Fixture reviewed web probe.",
-        )
-        with tempfile.TemporaryDirectory() as raw_dir:
-            workspace = Path(raw_dir) / "workspace"
-            bridge = ReviewedToolBridge(
-                registry=ToolRegistry([tool]),
-                workspace=workspace,
-                executor_factory=lambda _tool, _task: Executor(),
-            )
-            registry = build_domain_pack_registry(
-                workspace=workspace,
-                extra_packs=bridge.packs(),
-            )
-            task = TaskSpec(
-                task_id="task-r206-bridge",
-                objective="Use a reviewed web adapter.",
-                task_type="web",
-                target="https://target.test",
-                capability_packs=("reviewed-web",),
-            )
-            observation = registry.execute(
-                run_id="run-r206-bridge",
-                step=0,
-                task=task,
-                environment=ExecutionEnvironmentSpec(
-                    environment_id="local-r206",
-                    kind=ExecutionEnvironmentKind.LOCAL_VM,
-                ),
-                capability_id="native.fixture_web_probe",
-                arguments={"url": "https://target.test", "reason": "probe"},
-            )
-        assert observation.status == "ok"
-        assert calls == [{"url": "https://target.test"}]
-
-    scenarios.append(
-        _scenario(
-            "r206_reviewed_tool_specs_become_v3_capabilities",
-            r206_reviewed_tool_specs_become_v3_capabilities,
-        )
-    )
-
     def r206_browser_session_crosses_steps_and_cleans_up() -> None:
         class Driver:
             def __init__(self) -> None:
@@ -3981,40 +3910,6 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r207_missing_browser_session_fails_closed",
             r207_missing_browser_session_fails_closed,
-        )
-    )
-
-    def r207_reviewed_tool_registry_is_fully_classified() -> None:
-        registry = ToolRegistry.from_file(ROOT / "configs" / "tool-registry.yaml")
-        all_ids = {
-            tool.id for tool in registry.list(include_hidden=False)
-        }
-        bridge = ReviewedToolBridge(
-            registry=registry,
-            workspace=ROOT / "runtime" / "tmp" / "tool-migration-replay",
-        )
-        bridged = {
-            capability.capability_id.removeprefix("native.")
-            for pack in bridge.packs()
-            for capability in pack.definition.capabilities
-        }
-        payload = yaml.safe_load(
-            (ROOT / "configs" / "runtime-v3-tool-migration.yaml").read_text(
-                encoding="utf-8-sig"
-            )
-        )
-        platform_internal = set(payload.get("platform_internal") or ())
-        equivalents = set(dict(payload.get("v3_equivalent") or {}))
-        provider_mediated = set(dict(payload.get("provider_mediated") or {}))
-        classified = bridged | platform_internal | equivalents | provider_mediated
-        assert classified == all_ids
-        assert len(all_ids) == 158
-        assert len(classified) == len(all_ids)
-
-    scenarios.append(
-        _scenario(
-            "r207_reviewed_tool_registry_is_fully_classified",
-            r207_reviewed_tool_registry_is_fully_classified,
         )
     )
 

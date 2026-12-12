@@ -19,14 +19,12 @@ def test_holdout_gate_covers_generic_effect_and_anti_overfit_guards() -> None:
     assert "tests/unit/test_runtime_ratchet_gate.py" in tests
     assert "tests/unit/test_release_regression_gate.py" in tests
     assert any("state_change_workflow_uses_readback" in path for path in tests)
-    assert any("mixed_batch_suppresses" in path for path in tests)
-    assert any("claim_ready_evidence_gets_a_bounded_finalization_tail" in path for path in tests)
-    assert any("claim_finalization_tail_is_reserved_for_the_stop_boundary" in path for path in tests)
-    assert any("claim_ready_projection_cannot_ignore_a_post_only_xss_lane" in path for path in tests)
-    assert any("accepted_class_surface" in path for path in tests)
-    assert any("r171_duplicate_counterfactual" in path for path in tests)
+    assert "tests/unit/test_runtime_v3_domain_packs.py" in tests
+    assert "tests/unit/test_runtime_v3_kernel.py" in tests
+    assert "tests/unit/test_runtime_v3_real_domain_holdout.py" in tests
+    assert "tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py" in tests
+    assert not any("host_target_agent_loop" in path for path in tests)
     assert any("upload_workflow_probes_parent_directory" in path for path in tests)
-    assert any("allows_same_turn_unknown_hypothesis" in path for path in tests)
     assert "tests/guard/test_body_text_does_not_decide.py" in tests
     assert "tests/guard/test_expected_findings_are_evaluation_only.py" in tests
     assert "tests/guard/test_generic_runtime_debt_does_not_regress.py" in tests

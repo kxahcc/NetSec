@@ -26,53 +26,33 @@ Pack order:
 - the next model context exposes the new capability IDs;
 - no target name, benchmark name, fixed URL or payload can trigger activation.
 
-## Environment catalog and reviewed ToolSpec bridge
+## Environment catalog and native capability boundary
 
 An environment profile supplies `allowed_packs`, not the active task set. Task
 type and adapter pack selection are intersected with that ceiling. Dynamic
 activation and restoration are restricted to the same ceiling. The catalog does
 not enlarge the stable prompt prefix or expose inactive tools to the model.
 
-`services/api/netsec_control_plane/runtime_v3_tool_bridge.py` converts reviewed
-`configs/tool-registry.yaml` entries into ordinary V3 capability descriptors and
-packs under `native.<tool_id>` IDs. This is a capability-layer adapter, not a
-benchmark branch:
+Runtime V3 has exactly one capability catalog. The former V2 ToolSpec bridge,
+`native.*` aliases and the migration disposition ledger were deleted because
+they created a second model-visible tool system and repeatedly pulled V2 parser,
+cleanup and workflow state back into V3.
 
-- a reviewed ToolSpec contributes its semantic input schema, risk, timeout,
-  binary metadata, parser and evidence shapes;
-- command-template or reviewed native builders execute through the existing
-  reviewed `ToolExecutor`;
-- V3 still owns scope, policy, approval, effect classification, artifacts,
-  evidence and terminal state;
-- the V2 audit-only `reason` envelope field is represented by the V3 action's
-  `reason`, not duplicated as a provider argument;
-- support detection uses the public `ToolExecutor.supported_tool_ids` contract;
-  an injected test executor is not filtered by private builder internals.
-- reviewed HTTP adapters receive the same method-driven effect policy as native
-  V3 HTTP capabilities; reviewed command, browser-execution, credential,
-  notification and exploit adapters are external side effects even when the
-  legacy ToolSpec omitted `mutates_target_state`.
+Professional local tools are reached through `shell.exec` and discovered from
+the stable command catalog plus their normal `--help` output. Reusable programmatic
+tool families are declared directly as V3 capability descriptors with provider
+handlers. Remote tools enter only through configured MCP adapters. V2 ToolSpecs
+are not imported by V3 and cannot become model-facing capabilities by adding a
+migration entry.
 
-Reviewed tools are grouped into declarative network, web, offense, credentials,
-host, platform and analysis packs. Adding another reviewed registry entry does
-not require changing the kernel.
+Adding a native capability requires:
 
-## Reviewed-tool disposition ledger
+- a V3 capability descriptor with a real input schema;
+- an environment/provider handler;
+- policy and effect classification owned by V3;
+- a domain task that uses the same AgentKernel and ToolRuntime.
 
-`configs/runtime-v3-tool-migration.yaml` classifies every reviewed ToolSpec that
-is not directly bridged. The allowed dispositions are:
-
-- `bridged` - executable through `ReviewedToolBridge`;
-- `platform_internal` - lifecycle, graph, contract, knowledge or governance
-  action that must not appear as a target-security capability;
-- `v3_equivalent` - represented by one or more first-class V3 capabilities;
-- `provider_mediated` - available through an explicitly configured MCP or
-  process provider.
-
-The migration test requires every registry ID to have exactly one disposition
-and verifies that every `v3_equivalent` target exists in the runtime catalog.
-Adding or removing a ToolSpec without updating the disposition fails the holdout
-gate.
+No V2 registry classification or YAML migration ledger is required or allowed.
 
 ## Domain acceptance
 

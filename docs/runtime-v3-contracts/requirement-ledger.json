@@ -1534,21 +1534,21 @@
       "verification_scope": "kernel"
     },
     {
-      "requirement_id": "V3-P3-TOOLSPEC-BRIDGE",
+      "requirement_id": "V3-P3-SINGLE-TOOL-CATALOG",
       "phase": "3",
-      "owner": "runtime-api",
+      "owner": "tool-runtime",
       "status": "verified",
-      "design_section": "14-phase-3-capability-packs; reviewed V2 ToolSpec bridge",
+      "design_section": "14-phase-3-capability-packs; one native capability catalog",
       "tests": [
-        "tests/unit/test_runtime_v3_tool_bridge.py",
-        "tests/unit/test_runtime_v3_execution.py"
+        "tests/unit/test_runtime_v3_domain_packs.py",
+        "tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
-        "services/api/netsec_control_plane/runtime_v3_tool_bridge.py"
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
       ],
       "blocking": true,
-      "notes": "Reviewed tool-registry entries become semantic native.* V3 capabilities and pack handlers; V3 retains scope/policy/evidence authority and the V2 reason envelope is not duplicated as a provider argument.",
+      "notes": "Runtime V3 has one model-visible tool catalog. The V2 ToolSpec bridge and migration ledger are deleted; local professional tools use shell.exec plus normal help discovery, and reusable native families require direct V3 capability descriptors.",
       "verification_scope": "product"
     },
     {
@@ -1600,15 +1600,15 @@
       "verification_scope": "kernel"
     },
     {
-      "requirement_id": "V3-P3-TOOL-MIGRATION-LEDGER",
+      "requirement_id": "V3-P3-LEGACY-BRIDGE-ABSENT",
       "phase": "3",
       "owner": "runtime-api",
       "status": "verified",
-      "design_section": "14-phase-3-capability-packs; complete ToolSpec disposition",
-      "tests": ["tests/unit/test_runtime_v3_tool_migration.py"],
-      "evidence": ["configs/runtime-v3-tool-migration.yaml"],
+      "design_section": "14-phase-3-capability-packs; V2 bridge deletion",
+      "tests": ["tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py"],
+      "evidence": ["services/api/netsec_control_plane/runtime_v3_execution.py"],
       "blocking": true,
-      "notes": "All 158 reviewed ToolSpec IDs have exactly one bridged, platform-internal, V3-equivalent or provider-mediated disposition; every V3 equivalent resolves to a real runtime capability.",
+      "notes": "Runtime V3 production composition cannot import ReviewedToolBridge, reviewed-* packs or runtime-v3-tool-migration.yaml. A deleted V2 catalog cannot be reintroduced as a model-facing second tool system.",
       "verification_scope": "product"
     }
   ]

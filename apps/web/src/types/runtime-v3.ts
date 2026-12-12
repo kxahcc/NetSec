@@ -22,7 +22,6 @@ export interface RuntimeV3RunSummary {
   report_status: "not_started" | "pending" | "final" | "failed";
   revision: number;
 }
-
 export interface RuntimeV3TimelineEvent {
   sequence: number;
   event_type: string;
@@ -146,19 +145,5 @@ export interface RuntimeV3RunViewModel {
   artifacts: RuntimeV3Artifact[];
   approvals: RuntimeV3Approval[];
   evaluator_feedback: RuntimeV3EvaluatorFeedback[];
-  report: RuntimeV3Report;
-}
-
-export interface RuntimeV3CompatibilityView {
-  schema_version: "netsec.runtime_v3_compat/1";
-  run_id: string;
-  status: RuntimeV3RunSummary["status"];
-  summary: RuntimeV3RunSummary;
-  timeline: RuntimeV3TimelineEvent[];
-  evidence: RuntimeV3Evidence[];
-  claims: RuntimeV3Claim[];
-  verdicts: RuntimeV3Verdict[];
-  findings: RuntimeV3Finding[];
-  artifacts: RuntimeV3Artifact[];
   report: RuntimeV3Report;
 }

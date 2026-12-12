@@ -97,7 +97,7 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert "host_target_loop.py" in script
     assert "configs/runtime-v3.defaults.yaml" in script
     assert "configs/runtime-v3-environment-profiles.yaml" in script
-    assert "configs/runtime-v3-tool-migration.yaml" in script
+    assert "configs/runtime-v3-tool-migration.yaml" not in script
     assert "configs/runtime-v3-adapters.yaml" in script
     assert "configs/runtime-v3-metrics-baseline.json" in script
     assert "bootstrap-knowledge-stack.sh" in script

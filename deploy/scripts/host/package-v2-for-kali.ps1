@@ -47,7 +47,6 @@ try {
         "configs/runtime.defaults.yaml",
         "configs/runtime-v3.defaults.yaml",
         "configs/runtime-v3-environment-profiles.yaml",
-        "configs/runtime-v3-tool-migration.yaml",
         "configs/runtime-v3-adapters.yaml",
         "configs/runtime-v3-metrics-baseline.json",
         "configs/tool-registry.yaml",

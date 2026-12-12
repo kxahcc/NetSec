@@ -141,7 +141,7 @@ def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     assert runs.json()[0]["run_id"] == "run-1"
 
 
-def test_compatibility_facade_projects_v3_without_internal_ledger(tmp_path: Path) -> None:
+def test_v2_compatibility_facade_is_not_registered(tmp_path: Path) -> None:
     store = _store(tmp_path / "v3.sqlite3")
     app = FastAPI()
     app.include_router(create_runtime_v3_router(store))
@@ -150,13 +150,7 @@ def test_compatibility_facade_projects_v3_without_internal_ledger(tmp_path: Path
     response = client.get("/runtime-v3/compat/runs/run-1")
     engagement = client.get("/runtime-v3/engagements/eng-1/host-runs/run-1")
 
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["schema_version"] == "netsec.runtime_v3_compat/1"
-    assert payload["status"] == "succeeded"
-    assert payload["report"]["status"] == "final"
-    assert "debt" not in response.text
-    assert "settlement" not in response.text
+    assert response.status_code == 404
     assert engagement.status_code == 200
     assert engagement.json()["engagement_id"] == "eng-1"
 

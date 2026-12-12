@@ -306,26 +306,6 @@ def create_runtime_v3_router(
             "status": status,
         }
 
-    @router.get("/compat/runs/{run_id}")
-    def get_v2_compatibility_projection(
-        run_id: str,
-        http_request: Request,
-    ) -> dict[str, Any]:
-        projected = view(run_id, http_request)
-        return {
-            "schema_version": "netsec.runtime_v3_compat/1",
-            "run_id": run_id,
-            "status": projected.summary.status.value,
-            "summary": projected.summary.model_dump(mode="json"),
-            "timeline": [item.model_dump(mode="json") for item in projected.timeline],
-            "evidence": [item.model_dump(mode="json") for item in projected.evidence],
-            "claims": [item.model_dump(mode="json") for item in projected.claims],
-            "verdicts": [item.model_dump(mode="json") for item in projected.verdicts],
-            "findings": [item.model_dump(mode="json") for item in projected.findings],
-            "artifacts": [item.model_dump(mode="json") for item in projected.artifacts],
-            "report": projected.report.model_dump(mode="json"),
-        }
-
     @router.get("/engagements/{engagement_id}/host-runs/{run_id}")
     def get_engagement_runtime_v3_run(
         engagement_id: str,

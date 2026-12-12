@@ -55,7 +55,6 @@ from .runtime_v3_bundle import (
     validate_adapter_task_contract as _validate_adapter_task_contract,
 )
 from .runtime_v3_model_runtime import OpenAICompatibleModelCall
-from .runtime_v3_tool_bridge import ReviewedToolBridge
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
 
 
@@ -153,7 +152,6 @@ class RuntimeV3RunManager:
         mcp_config_store: Any | None = None,
         mcp_tool_caller: Any | None = None,
         adapter_registry: AdapterRegistry | None = None,
-        reviewed_tool_registry_path: str | Path | None = None,
     ) -> None:
         self.store = store
         self.artifact_directory = Path(artifact_directory)
@@ -165,26 +163,6 @@ class RuntimeV3RunManager:
         self.mcp_config_store = mcp_config_store
         self.mcp_tool_caller = mcp_tool_caller
         self.adapter_registry = adapter_registry or AdapterRegistry()
-        self.reviewed_tool_bridge: ReviewedToolBridge | None = None
-        self.reviewed_tool_bridge_error = ""
-        self.reviewed_tool_packs: tuple[Any, ...] = ()
-        registry_path = Path(
-            reviewed_tool_registry_path
-            or Path(__file__).resolve().parents[3]
-            / "configs"
-            / "tool-registry.yaml"
-        )
-        if registry_path.exists():
-            try:
-                self.reviewed_tool_bridge = ReviewedToolBridge.from_file(
-                    registry_path,
-                    workspace=self.workspace_directory,
-                )
-                self.reviewed_tool_packs = self.reviewed_tool_bridge.packs()
-            except Exception as exc:  # noqa: BLE001 - fail closed at run creation
-                self.reviewed_tool_bridge_error = (
-                    f"reviewed tool registry unavailable: {type(exc).__name__}: {exc}"
-                )
         self._threads: dict[str, threading.Thread] = {}
         self._runtimes: dict[str, ToolRuntime] = {}
         self._kernels: dict[str, AgentKernel] = {}
@@ -730,14 +708,11 @@ class RuntimeV3RunManager:
         self.workspace_directory.mkdir(parents=True, exist_ok=True)
         self.artifact_directory.mkdir(parents=True, exist_ok=True)
         environment = self._environment_for_task(task=task, request=request)
-        if self.reviewed_tool_bridge_error:
-            raise RuntimeError(self.reviewed_tool_bridge_error)
         registry = build_domain_pack_registry(
             workspace=self.workspace_directory,
             mcp_tools=self._mcp_tools(),
             process_runner=self._process_runner_for(environment),
             browser_driver=self._browser_driver_for(environment),
-            extra_packs=self.reviewed_tool_packs,
             allowed_pack_ids=_allowed_pack_ids(environment),
         )
         scope_targets = tuple(

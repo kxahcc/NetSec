@@ -14,13 +14,6 @@ profiles:
       - binary-re
       - forensics
       - host-ad
-      - reviewed-network
-      - reviewed-web
-      - reviewed-offense
-      - reviewed-credentials
-      - reviewed-host
-      - reviewed-platform
-      - reviewed-analysis
     available_providers: [internal_service, native_process, python_runtime]
   container-portable:
     kind: container
@@ -35,9 +28,6 @@ profiles:
       - crypto
       - binary-re
       - forensics
-      - reviewed-network
-      - reviewed-web
-      - reviewed-analysis
     available_providers: [internal_service, container_process, python_runtime]
   competition-sandbox:
     kind: platform_sandbox
