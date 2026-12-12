@@ -10,7 +10,7 @@ run is never settled early.
 
 from __future__ import annotations
 
-from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+from netsec_legacy_v2_runtime.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
 
 def _daemon() -> AgentWorkerDaemon:
@@ -75,7 +75,7 @@ def test_a_quiet_terminal_board_settles_even_after_a_restart() -> None:
         {"task_id": "t2", "status": "cancelled", "updated_at": "2026-09-21T10:00:00Z"},
     )
     # The quiet reading comes from the rows' own timestamps, so pin them to an old instant.
-    import netsec_control_plane.agent_worker_daemon as daemon_module
+    import netsec_legacy_v2_runtime.agent_worker_daemon as daemon_module
 
     original = daemon_module._rows_latest_activity
     daemon_module._rows_latest_activity = lambda _rows: old

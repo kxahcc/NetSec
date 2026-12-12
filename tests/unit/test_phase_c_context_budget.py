@@ -7,11 +7,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.runner_helpers import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import (  # noqa: E402
     _compact_message_history_for_budget,
     _compact_message_history_preserving_durable_prefix,
 )
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     _direct_model_tools,
     _estimate_llm_input_tokens,
     _estimate_llm_request_tokens,
@@ -280,7 +280,7 @@ def test_g12_direct_tool_catalog_is_deterministic() -> None:
 
 
 def test_g21_token_estimate_within_15_percent_for_ascii() -> None:
-    from netsec_control_plane.agent_worker_runner import _estimate_llm_request_tokens
+    from netsec_legacy_v2_runtime.agent_worker_runner import _estimate_llm_request_tokens
 
     sample = [{"role": "user", "content": "Repeat this exact message: " + "word " * 500}]
     estimate = _estimate_llm_request_tokens(sample, [], max_output_tokens=2000)

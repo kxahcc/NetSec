@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import agent_runtime as runtime_module  # noqa: E402
-from netsec_control_plane import agent_worker_daemon as daemon_module  # noqa: E402
+from netsec_legacy_v2_runtime import agent_worker_daemon as daemon_module  # noqa: E402
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeContextWindow,
     AgentRuntimeTaskLeaseRequest,
@@ -30,7 +30,7 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeTaskReleaseRequest,
     sweep_expired_task_leases,
 )
-from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_daemon import (  # noqa: E402
     AgentWorkerDaemon,
     AgentWorkerDaemonConfig,
 )

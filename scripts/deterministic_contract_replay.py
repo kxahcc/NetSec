@@ -144,7 +144,7 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolGatewayResult,
     durable_mutation_signal,
 )
-from netsec_control_plane import agent_worker_runner  # noqa: E402
+from netsec_legacy_v2_runtime import agent_worker_runner  # noqa: E402
 from netsec_control_plane.class_vocabulary import class_alias  # noqa: E402
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeContextWindow,
@@ -158,7 +158,7 @@ from netsec_control_plane.execution_authority import AgentExecutionAuthority  # 
 from netsec_control_plane.host_target_state_contract import (  # noqa: E402
     validate_host_target_state_transition,
 )
-from netsec_control_plane.host_target_worker import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_worker import (  # noqa: E402
     _HOST_TARGET_TOOL_CONTRACT_HINTS,
     _canonical_provider_result,
     _decision_from_provider_result,
@@ -168,7 +168,7 @@ from netsec_control_plane.host_target_worker import (  # noqa: E402
     _record_judge_conversation_turn,
     _provider_response_diagnostics,
 )
-from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_tool_mixins import (  # noqa: E402
     _canonicalize_form_body_field_names,
     _normalize_query_parameter_map,
     _state_change_snapshot_identity,

@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from netsec_control_plane.agent_worker_daemon import (
+from netsec_legacy_v2_runtime.agent_worker_daemon import (
     AgentWorkerDaemon,
     AgentWorkerDaemonConfig,
     _ADVANCE_CIRCUIT_COOLDOWN_SECONDS,

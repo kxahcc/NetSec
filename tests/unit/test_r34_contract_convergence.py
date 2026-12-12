@@ -29,7 +29,7 @@ from netsec_control_plane.obligation_projection import (  # noqa: E402
 )
 from netsec_control_plane.reporting import _writer_coverage_readings  # noqa: E402
 from netsec_control_plane.recovery import _llm_usage  # noqa: E402
-from netsec_control_plane.runner_helpers import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import (  # noqa: E402
     _knowledge_tool_usage_metadata,
 )
 import netsec_control_plane.app as control_plane_app  # noqa: E402

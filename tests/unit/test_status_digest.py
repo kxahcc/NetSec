@@ -113,7 +113,7 @@ def test_an_empty_stream_still_produces_the_six_keys() -> None:
 
 
 def test_the_digest_reaches_the_prompt_through_the_shared_reader() -> None:
-    from netsec_control_plane.runner_helpers import _initial_messages_parts
+    from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_parts
 
     envelope = {
         "objective": "Continue the node.",

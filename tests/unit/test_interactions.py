@@ -19,7 +19,7 @@ from netsec_control_plane.interactions import (  # noqa: E402
     InteractionServer,
     InteractionStore,
 )
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     AgentWorkerRunnerConfig,
     _TaskToolRuntime,
 )

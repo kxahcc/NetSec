@@ -12,7 +12,7 @@ from netsec_control_plane.app_helpers import (
     _build_agent_knowledge_query,
     _work_order_classes_from_events,
 )
-from netsec_control_plane.runner_helpers import _knowledge_gateway_request
+from netsec_legacy_v2_runtime.runner_helpers import _knowledge_gateway_request
 from netsec_control_plane.app_models import AgentContextRequest
 from netsec_v2_contracts import AgentEvent  # noqa: E402
 

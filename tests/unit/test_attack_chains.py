@@ -166,7 +166,7 @@ def test_materialize_is_idempotent_and_skips_single_host_paths() -> None:
 
 
 def test_agent_runner_dispatches_attack_chain_tools_via_nested_tool_call() -> None:
-    from netsec_control_plane.agent_worker_runner import (
+    from netsec_legacy_v2_runtime.agent_worker_runner import (
         AgentWorkerRunnerConfig,
         _TaskToolRuntime,
     )

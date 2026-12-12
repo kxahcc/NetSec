@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     _bound_persisted_turns,
     _evidence_alias_for_envelope,
     _initial_evidence_artifacts_and_reads,
@@ -19,7 +19,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _transcript_context_ceiling,
     _toolenv_aliases_for_evidence_ids,
 )
-from netsec_control_plane.runner_helpers import _estimate_llm_request_tokens  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _estimate_llm_request_tokens  # noqa: E402
 
 
 def _run_agent_task() -> dict:

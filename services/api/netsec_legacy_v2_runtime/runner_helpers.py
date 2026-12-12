@@ -45,7 +45,7 @@ from netsec_web_intel_agent.web_surface import (
     is_web_context_candidate_finding,
 )
 
-from .agent_task_contract import (
+from netsec_control_plane.agent_task_contract import (
     TARGET_PHASE_MODEL_CALLS_KEY,
     TARGET_PHASE_UNCACHED_TOKENS_KEY,
     is_target_agent_task,
@@ -53,7 +53,7 @@ from .agent_task_contract import (
     phase_usage_totals,
     target_task_phase,
 )
-from .claim_registry import (
+from netsec_control_plane.claim_registry import (
     PROOF_CHANNEL_BINDING_KEYS,
     PROOF_OBJECT_KEYS,
     judge_decision_channel_id,
@@ -61,25 +61,25 @@ from .claim_registry import (
     judge_decision_missing,
     ref_token,
 )
-from .external_policy import load_tool_policy
-from .evidence_standard import render_evidence_skeleton
-from .class_vocabulary import (
+from netsec_control_plane.external_policy import load_tool_policy
+from netsec_control_plane.evidence_standard import render_evidence_skeleton
+from netsec_control_plane.class_vocabulary import (
     class_alias,
     dedupe_family,
     is_known_class,
     is_novel_proof_class,
     is_vulnerability_class,
 )
-from .context_planner import _required_tool_ids
-from .objective_scope import CATEGORY_TOKENS, ObjectiveScope
-from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
-from .proof_lanes import (
+from netsec_control_plane.context_planner import _required_tool_ids
+from netsec_control_plane.objective_scope import CATEGORY_TOKENS, ObjectiveScope
+from netsec_control_plane.probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
+from netsec_control_plane.proof_lanes import (
     PROOF_DEPTH_REQUIREMENTS,
     proof_lane_plan,
     proof_lane_stage_plan,
 )
-from .route_health import ROUTE_HEALTH_REGISTRY
-from .tool_capabilities import RESIDENT_TOOL_CAP
+from netsec_control_plane.route_health import ROUTE_HEALTH_REGISTRY
+from netsec_control_plane.tool_capabilities import RESIDENT_TOOL_CAP
 
 __all__ = [
     'AGENT_GRAPH_TOOL_IDS',

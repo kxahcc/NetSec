@@ -15,7 +15,7 @@ for sub in (
     sys.path.insert(0, str(ROOT / sub))
 
 from netsec_control_plane import agent_runtime  # noqa: E402
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     _observed_urls_from_tool_output,
 )
 from netsec_control_plane.app import (  # noqa: E402

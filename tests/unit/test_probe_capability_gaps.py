@@ -8,7 +8,7 @@ may depend on a target's own wording.
 """
 import re
 
-from netsec_control_plane.agent_worker_runner import _proof_channel_module_key
+from netsec_legacy_v2_runtime.agent_worker_runner import _proof_channel_module_key
 from netsec_control_plane.app_helpers import _observed_path_module
 from netsec_control_plane.probe_specs import CLASS_PROBE_SPECS
 
@@ -70,14 +70,14 @@ def test_platform_probe_specs_carry_no_method_text():
 
 
 def test_setup_unauth_not_misclassified_as_auth():
-    from netsec_control_plane.agent_worker_runner import _proof_channel_module_key
+    from netsec_legacy_v2_runtime.agent_worker_runner import _proof_channel_module_key
     assert _proof_channel_module_key("setup_unauth") == "setup_unauth"
 
 
 def test_no_mangled_guidance_question_marks():
     for path in (
         "services/api/netsec_control_plane/app.py",
-        "services/api/netsec_control_plane/agent_worker_runner.py",
+        "services/api/netsec_legacy_v2_runtime/agent_worker_runner.py",
     ):
         text = open(path, encoding="utf-8-sig").read()
         assert not re.search(r"[?]{6,}", text), path

@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.runner_helpers import _node_output_contract  # noqa: E402
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _node_output_contract  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     _apply_browser_session_to_tool_call,
     _browser_session_cookie_for_target,
     _contract_retry_plan,
@@ -22,7 +22,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _TaskToolRuntime,
     _unwrap_nested_resource_read,
 )
-from netsec_control_plane.runner_tool_mixins import _BrowserSessionToolMixin  # noqa: E402
+from netsec_legacy_v2_runtime.runner_tool_mixins import _BrowserSessionToolMixin  # noqa: E402
 
 
 def test_command_primitive_contract_tells_the_model_to_reuse_sessions() -> None:

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane.app_helpers import _runtime_dispatch_next_action  # noqa: E402
-from netsec_control_plane.runner_helpers import _default_next_action  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _default_next_action  # noqa: E402
 
 CODE = re.compile(r"^[a-z][a-z0-9_]*$")
 PROSE = re.compile(r"[A-Za-z][A-Za-z'-]*(?:\s+[A-Za-z][A-Za-z'-]*){3,}")

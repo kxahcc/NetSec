@@ -81,7 +81,7 @@ def test_payload_candidate_admission_standard_rejects_noise(tmp_path, monkeypatc
 
 def test_worker_extracts_confirmed_payloads_and_control_plane_learns(tmp_path, monkeypatch) -> None:
     import json as _json
-    from netsec_control_plane.agent_worker_runner import _structured_refs_from_response
+    from netsec_legacy_v2_runtime.agent_worker_runner import _structured_refs_from_response
     from netsec_control_plane.payload_generator import _read_learned_payloads, auto_learn_payload_candidates
 
     monkeypatch.setenv("NETSEC_PAYLOAD_LEARNED_PATH", str(tmp_path / "payload-learned.json"))

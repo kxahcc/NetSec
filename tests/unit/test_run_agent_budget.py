@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.runner_helpers import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import (  # noqa: E402
     DEFAULT_PER_CLAIM_TOOL_CALLS,
     MAX_TARGET_PHASE_MODEL_CALLS,
     MAX_TARGET_PHASE_UNCACHED_TOKENS,
@@ -332,7 +332,7 @@ def test_explicit_node_recovery_is_bounded_to_three_extra_calls() -> None:
 
 
 def test_explicit_recovery_contract_failure_stays_ready() -> None:
-    from netsec_control_plane.agent_worker_runner import (
+    from netsec_legacy_v2_runtime.agent_worker_runner import (
         _should_ready_explicit_recovery_contract_retry,
     )
 

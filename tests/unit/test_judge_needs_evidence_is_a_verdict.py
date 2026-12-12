@@ -8,7 +8,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_control_plane.runner_helpers import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import (  # noqa: E402
     _normalize_final_agent_response,
 )
 

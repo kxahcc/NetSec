@@ -46,8 +46,8 @@ _IDENTIFIER = re.compile(
 #: is an observation handed to the model (or to a machine reader), not prose for a person.
 TRIAGED: dict[str, str] = {
     "services/api/netsec_control_plane/route_engagements_web_traffic.py:summary intruder {completed.run_id} insertion_point={request.insertion_point}": "model",
-    "services/api/netsec_control_plane/runner_tool_mixins.py:summary Browser session created: {response.get('session_id')}": "model",
-    "services/api/netsec_control_plane/runner_tool_mixins.py:summary Browser session {session_id} marked challenge-solved.": "model",
+    "services/api/netsec_legacy_v2_runtime/runner_tool_mixins.py:summary Browser session created: {response.get('session_id')}": "model",
+    "services/api/netsec_legacy_v2_runtime/runner_tool_mixins.py:summary Browser session {session_id} marked challenge-solved.": "model",
     "services/api/netsec_control_plane/host_scheduler.py:next_action inspect_host_run_recovery:{run_id}": "machine_code",
 }
 _BUCKETS = frozenset({"model", "machine_code"})

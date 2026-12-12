@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemonConfig  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_daemon import AgentWorkerDaemonConfig  # noqa: E402
 from netsec_control_plane.route_model_provider import (  # noqa: E402
     apply_model_budgets_to_daemon,
     register_model_provider_routes,

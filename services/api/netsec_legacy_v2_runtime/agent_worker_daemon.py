@@ -21,11 +21,11 @@ from .agent_worker_runner import (
     _TaskExecutionTrace,
     run_agent_worker_runner,
 )
-from .agent_runtime_config import load_agent_runtime_limits
-from .agent_interrupts import signal_agent_task_interrupt
-from .agent_runtime import _current_utc_time
-from .agent_task_contract import is_retired_execution_task
-from .runtime_status import release_process_memory
+from netsec_control_plane.agent_runtime_config import load_agent_runtime_limits
+from netsec_control_plane.agent_interrupts import signal_agent_task_interrupt
+from netsec_control_plane.agent_runtime import _current_utc_time
+from netsec_control_plane.agent_task_contract import is_retired_execution_task
+from netsec_control_plane.runtime_status import release_process_memory
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 

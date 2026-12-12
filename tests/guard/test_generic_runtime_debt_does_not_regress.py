@@ -15,7 +15,7 @@ def test_provider_history_and_token_windows_use_langchain() -> None:
     host_loop = _source(
         "services/agent-framework/netsec_agent_framework/host_target_loop.py"
     )
-    runner_helpers = _source("services/api/netsec_control_plane/runner_helpers.py")
+    runner_helpers = _source("services/api/netsec_legacy_v2_runtime/runner_helpers.py")
 
     assert "trim_message_window" in host_loop
     assert "message_token_count" in host_loop
@@ -114,7 +114,7 @@ def test_category_fanout_runtime_is_physically_retired() -> None:
 
 def test_retired_tool_ids_never_silently_resolve() -> None:
     registry = _source("agent/core/tool_registry.py")
-    helpers = _source("services/api/netsec_control_plane/runner_helpers.py")
+    helpers = _source("services/api/netsec_legacy_v2_runtime/runner_helpers.py")
     assert "LEGACY_TOOL_ID_ALIASES" not in registry
     assert "LEGACY_TOOL_ID_ALIASES" not in helpers
     assert 'stripped = normalized[3:]' not in registry
@@ -146,7 +146,7 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
     assert "http_status_code:" in contracts
     assert "def tool_observation_status(" in envelope
     assert '"observation_status": str(' in _source(
-        "services/api/netsec_control_plane/runner_helpers.py"
+        "services/api/netsec_legacy_v2_runtime/runner_helpers.py"
     )
     assert "def tool_result_observed(" in host_loop
     assert "_declared_proof_channel_endpoints(state)" in host_loop
@@ -156,7 +156,7 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
         "services/agent-framework/netsec_agent_framework/agent_execution.py"
     )
     assert "proof_channels=proof_channels" in _source(
-        "services/api/netsec_control_plane/runner_helpers.py"
+        "services/api/netsec_legacy_v2_runtime/runner_helpers.py"
     )
     assert "def _is_declared_proof_channel_target(" in _source(
         "agent/core/policy.py"
@@ -172,7 +172,7 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
 
 
 def test_retired_host_stage_tasks_can_never_generate_worker_demand() -> None:
-    daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
+    daemon = _source("services/api/netsec_legacy_v2_runtime/agent_worker_daemon.py")
 
     assert "if is_retired_execution_task(task):" in daemon
     assert 'elif metadata.get("host_stage_node") and run_id:' not in daemon
@@ -181,7 +181,7 @@ def test_retired_host_stage_tasks_can_never_generate_worker_demand() -> None:
 
 def test_generic_parallel_tool_batching_uses_langgraph_tool_node() -> None:
     helper = _source("services/agent-framework/netsec_agent_framework/sdk_tool_execution.py")
-    worker = _source("services/api/netsec_control_plane/agent_worker_runner.py")
+    worker = _source("services/api/netsec_legacy_v2_runtime/agent_worker_runner.py")
     host_adapter = _source(
         "services/agent-framework/netsec_agent_framework/host_target_adapters.py"
     )
@@ -219,7 +219,7 @@ def test_proof_tail_reads_canonical_judge_evidence_not_a_retired_promotion_key()
 
 
 def test_worker_pool_http_retry_uses_tenacity() -> None:
-    runner = _source("services/api/netsec_control_plane/worker_pool_runner.py")
+    runner = _source("services/api/netsec_legacy_v2_runtime/worker_pool_runner.py")
     requirements = _source("requirements.txt")
 
     assert "Retrying" in runner
@@ -229,7 +229,7 @@ def test_worker_pool_http_retry_uses_tenacity() -> None:
 
 
 def test_scheduler_does_not_mint_retry_tasks() -> None:
-    daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
+    daemon = _source("services/api/netsec_legacy_v2_runtime/agent_worker_daemon.py")
 
     assert "_auto_retry_repairable_tasks" not in daemon
     assert ":retry" not in daemon
@@ -287,8 +287,8 @@ def test_channel_journal_is_attempt_history_not_a_verdict_authority() -> None:
     route = _source(
         "services/api/netsec_control_plane/route_engagements_channel_journal.py"
     )
-    runner = _source("services/api/netsec_control_plane/agent_worker_runner.py")
-    helpers = _source("services/api/netsec_control_plane/runner_helpers.py")
+    runner = _source("services/api/netsec_legacy_v2_runtime/agent_worker_runner.py")
+    helpers = _source("services/api/netsec_legacy_v2_runtime/runner_helpers.py")
     graph_routes = _source(
         "services/api/netsec_control_plane/route_engagements_misc.py"
     )
@@ -325,11 +325,11 @@ def test_legacy_agent_runtime_source_is_retired() -> None:
 
 
 def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
-    daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
+    daemon = _source("services/api/netsec_legacy_v2_runtime/agent_worker_daemon.py")
     app = _source("services/api/netsec_control_plane/app.py")
     bridge = _source("services/api/netsec_control_plane/agent_framework_bridge.py")
     runtime = _source("services/api/netsec_control_plane/agent_runtime.py")
-    runner = _source("services/api/netsec_control_plane/agent_worker_runner.py")
+    runner = _source("services/api/netsec_legacy_v2_runtime/agent_worker_runner.py")
     target_session = _source("services/api/netsec_control_plane/host_target_session.py")
     framework_api = _source("services/agent-framework/netsec_agent_framework/__init__.py")
 

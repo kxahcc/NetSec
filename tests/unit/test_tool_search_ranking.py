@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_tool_mixins import (  # noqa: E402
     _rank_tool_search_candidates,
     _tool_search_empty_result_guidance,
 )

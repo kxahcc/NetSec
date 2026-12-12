@@ -14,7 +14,7 @@ import json
 from netsec_control_plane.app import _host_target_obligations_for_target
 from netsec_control_plane.app_helpers import _work_order_channel_class
 from netsec_agent_framework.agent_execution import _host_node_task_prompt
-from netsec_control_plane.runner_helpers import _node_output_contract
+from netsec_legacy_v2_runtime.runner_helpers import _node_output_contract
 
 
 class _Key:

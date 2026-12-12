@@ -3768,3 +3768,25 @@ Playbook execute 路径回流。guard 数量因此保持冻结基线，而不是
 
 完整 guard 收集数为 173，高于冻结最低基线 171；新增约束继续阻止旧执行入口通过 UI
 历史读模型回流。
+
+### R225 V2 控制面执行链迁出产品包（2026-12-13）
+
+历史 replay 仍需要旧 worker 逻辑，但这些模块继续放在 `netsec_control_plane` 会让产品包
+物理包含已退役执行代码，也无法用打包边界证明 V2 不可执行。
+
+本轮将 6 个模块迁入显式历史命名空间 `netsec_legacy_v2_runtime`：
+
+- `agent_worker_daemon.py`
+- `agent_worker_runner.py`
+- `host_target_worker.py`
+- `runner_helpers.py`
+- `runner_tool_mixins.py`
+- `worker_pool_runner.py`
+
+该历史包不在 `pyproject.toml` 的 product packages 中，因此 wheel/发布包不会携带。测试、
+replay 和 inspection guard 改为显式 `netsec_legacy_v2_runtime` 导入；产品
+`netsec_control_plane` 不再包含这些文件。新增架构门同时检查旧文件不能回到产品路径、
+历史文件必须存在、产品包不能导入历史命名空间且打包清单不能收录它。
+
+定向验证：迁移后的 6 个模块可独立导入/compile，Ruff 通过，94 条相关 unit/guard
+合同通过；87 条 deterministic replay 场景全部通过，脚本仅因工作树未提交返回 dirty。

@@ -42,29 +42,29 @@ from netsec_agent_framework.tool_gateway import (
     ToolRuntimeCallableGateway,
 )
 
-from .host_target_adapters import build_control_plane_claim_judge
-from .browser_sessions import (
+from netsec_control_plane.host_target_adapters import build_control_plane_claim_judge
+from netsec_control_plane.browser_sessions import (
     arguments_request_explicit_anonymous,
     authenticated_session_is_fresh,
 )
-from .coverage_guidance import coverage_gap_guidance
-from .costing import estimate_llm_cost
-from .judgement_ledger import (
+from netsec_control_plane.coverage_guidance import coverage_gap_guidance
+from netsec_control_plane.costing import estimate_llm_cost
+from netsec_control_plane.judgement_ledger import (
     accepted_evidence_shapes_for_class,
     canonicalize_judgement_item,
 )
 from .runner_helpers import _prompt_prefix_diagnostics, prompt_segment_names
-from .runtime_status import (
+from netsec_control_plane.runtime_status import (
     build_runtime_metadata,
     process_memory_snapshot,
     release_process_memory,
 )
-from .shape_vocabulary import (
+from netsec_control_plane.shape_vocabulary import (
     CUSTOM_SHAPE_PLACEHOLDER,
     EVIDENCE_SHAPE_NAMES,
     custom_shape_name,
 )
-from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
+from netsec_control_plane.surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
 
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
 _HOST_TARGET_PROOF_TURN_FLOOR = 96

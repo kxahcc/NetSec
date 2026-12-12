@@ -17,9 +17,9 @@ from netsec_control_plane.applicability import (
     record_from_item,
     summarize_applicability,
 )
-from netsec_control_plane.agent_worker_runner import _note_unreviewed_applicability
+from netsec_legacy_v2_runtime.agent_worker_runner import _note_unreviewed_applicability
 from netsec_control_plane.judgement_ledger import ledger_from_events, summarize
-from netsec_control_plane.runner_helpers import _normalized_applicability_records
+from netsec_legacy_v2_runtime.runner_helpers import _normalized_applicability_records
 
 UNITS = [
     {"endpoint": "http://h/item", "method": "GET", "location": "query", "name": "id"},
@@ -416,7 +416,7 @@ def test_the_platform_records_what_it_loaded_even_without_a_model_contract() -> 
     "no model participation" stays visible through ``decided_by``.
     """
 
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     out = _normalize_final_agent_response(
         {"status": "completed", "summary": "did the work"},
@@ -467,7 +467,7 @@ def test_a_turn_that_ignores_the_asked_applicability_units_leaves_a_named_gap() 
     it) already publishes.
     """
 
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     gaps = {
         "request": "请为每个输入单元给出 applicability_records",
@@ -527,7 +527,7 @@ def test_the_applicability_ask_is_part_of_the_turn_s_output_contract() -> None:
     contract never named, so the model kept answering the contract it was given.
     Whatever the platform enforces has to be in the contract it sends."""
 
-    from netsec_control_plane.runner_helpers import _initial_messages_parts
+    from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_parts
 
     gaps = {
         "request": "请为每个输入单元给出 applicability_records",
@@ -561,7 +561,7 @@ def test_the_applicability_ask_is_part_of_the_turn_s_output_contract() -> None:
 
 
 def test_a_target_without_unreviewed_units_is_not_asked() -> None:
-    from netsec_control_plane.runner_helpers import _initial_messages_parts
+    from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_parts
 
     task = {
         "worker_kind": "web_surface",

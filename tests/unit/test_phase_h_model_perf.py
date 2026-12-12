@@ -30,7 +30,7 @@ from netsec_control_plane import (  # noqa: E402
     InMemoryControlPlaneStore,
     create_app,
 )
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     AgentWorkerRunnerConfig,
     _build_task_provider,
     _initial_messages,
@@ -52,7 +52,7 @@ from netsec_control_plane.provider_capabilities import (  # noqa: E402
 )
 from netsec_control_plane.route_health import RouteHealthRegistry  # noqa: E402
 from netsec_control_plane.span_tree import build_span_tree, filter_span_tree  # noqa: E402
-from netsec_control_plane.worker_pool_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.worker_pool_runner import (  # noqa: E402
     UrlLibJsonHttpClient,
     _backoff_delay,
     _retryable_http_error,
@@ -60,7 +60,7 @@ from netsec_control_plane.worker_pool_runner import (  # noqa: E402
 
 
 def test_g50_backoff_delay_is_exponential_and_jittered(monkeypatch) -> None:
-    monkeypatch.setattr("netsec_control_plane.worker_pool_runner.random.uniform", lambda _a, _b: 1.0)
+    monkeypatch.setattr("netsec_legacy_v2_runtime.worker_pool_runner.random.uniform", lambda _a, _b: 1.0)
     assert _backoff_delay(1, base=0.5, cap=8.0) == 0.5
     assert _backoff_delay(2, base=0.5, cap=8.0) == 1.0
     assert _backoff_delay(3, base=0.5, cap=8.0) == 2.0
@@ -87,11 +87,11 @@ def test_g50_http_client_retries_transient_errors_then_succeeds(monkeypatch) -> 
         return SimpleNamespace(status_code=200, content=b'{"ok": true}')
 
     monkeypatch.setattr(
-        "netsec_control_plane.worker_pool_runner.cancellable_http_request",
+        "netsec_legacy_v2_runtime.worker_pool_runner.cancellable_http_request",
         fake_request,
     )
-    monkeypatch.setattr("netsec_control_plane.worker_pool_runner.time.sleep", lambda _seconds: None)
-    monkeypatch.setattr("netsec_control_plane.worker_pool_runner.random.uniform", lambda _a, _b: 1.0)
+    monkeypatch.setattr("netsec_legacy_v2_runtime.worker_pool_runner.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("netsec_legacy_v2_runtime.worker_pool_runner.random.uniform", lambda _a, _b: 1.0)
     client = UrlLibJsonHttpClient("http://control:8000", max_retries=3)
     assert client.get_json("/health") == {"ok": True}
     assert calls["count"] == 3
@@ -114,11 +114,11 @@ def test_http_client_honours_retry_after_with_a_mature_retry_policy(monkeypatch)
         return SimpleNamespace(status_code=200, content=b'{"ok": true}')
 
     monkeypatch.setattr(
-        "netsec_control_plane.worker_pool_runner.cancellable_http_request",
+        "netsec_legacy_v2_runtime.worker_pool_runner.cancellable_http_request",
         fake_request,
     )
     monkeypatch.setattr(
-        "netsec_control_plane.worker_pool_runner.time.sleep",
+        "netsec_legacy_v2_runtime.worker_pool_runner.time.sleep",
         delays.append,
     )
 
@@ -131,10 +131,10 @@ def test_g50_http_client_does_not_retry_client_errors(monkeypatch) -> None:
         raise HTTPError(str(kwargs["url"]), 422, "Unprocessable", {}, None)
 
     monkeypatch.setattr(
-        "netsec_control_plane.worker_pool_runner.cancellable_http_request",
+        "netsec_legacy_v2_runtime.worker_pool_runner.cancellable_http_request",
         fake_request,
     )
-    monkeypatch.setattr("netsec_control_plane.worker_pool_runner.random.uniform", lambda _a, _b: 1.0)
+    monkeypatch.setattr("netsec_legacy_v2_runtime.worker_pool_runner.random.uniform", lambda _a, _b: 1.0)
     client = UrlLibJsonHttpClient("http://control:8000", max_retries=3)
     try:
         client.get_json("/bad")

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.runner_helpers import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import (  # noqa: E402
     _FinalResponseState,
     _final_contract_present,
     _normalize_model_deferred_status,

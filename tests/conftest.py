@@ -157,7 +157,7 @@ def _suite_does_not_use_a_model_provider(request, monkeypatch) -> None:
 
     for target in (
         "netsec_control_plane.app.build_provider",
-        "netsec_control_plane.agent_worker_runner.build_provider",
+        "netsec_legacy_v2_runtime.agent_worker_runner.build_provider",
         "agent.llm.factory.build_provider",
     ):
         monkeypatch.setattr(target, _forbid_provider, raising=False)

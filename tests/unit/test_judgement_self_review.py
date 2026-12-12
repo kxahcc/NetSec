@@ -198,7 +198,7 @@ def test_observation_rows_do_not_require_a_counter_hypothesis() -> None:
 
 
 def test_the_judge_contract_asks_for_the_counter_hypothesis() -> None:
-    from netsec_control_plane.runner_helpers import _node_output_contract
+    from netsec_legacy_v2_runtime.runner_helpers import _node_output_contract
 
     def _contract(node_id: str, worker_kind: str = "host_pentest") -> dict:
         return _node_output_contract(
@@ -225,7 +225,7 @@ def test_the_judge_contract_asks_for_the_counter_hypothesis() -> None:
 
 
 def test_the_re_ask_names_the_rows_and_the_question() -> None:
-    from netsec_control_plane.agent_worker_runner import (
+    from netsec_legacy_v2_runtime.agent_worker_runner import (
         _contract_retry_plan,
         _note_rows_without_self_review,
     )

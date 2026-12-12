@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
-from netsec_control_plane.runner_tool_mixins import _GovernanceToolMixin  # noqa: E402
+from netsec_legacy_v2_runtime.runner_tool_mixins import _GovernanceToolMixin  # noqa: E402
 from netsec_control_plane.roe import (  # noqa: E402
     RoECreateRequest,
     RoEStore,

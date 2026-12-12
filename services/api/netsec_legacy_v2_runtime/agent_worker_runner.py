@@ -21,8 +21,8 @@ from tenacity import Retrying, retry_if_exception, stop_after_attempt
 
 from agent.core.common import safe_int
 
-from .gate_policy import BudgetPolicy
-from .browser_sessions import (
+from netsec_control_plane.gate_policy import BudgetPolicy
+from netsec_control_plane.browser_sessions import (
     arguments_request_explicit_anonymous,
     authenticated_session_is_fresh,
 )
@@ -59,12 +59,12 @@ from netsec_agent_framework.tool_gateway import (
 from netsec_agent_framework.host_target_loop import open_obligation_ids
 from netsec_agent_framework.sdk_tool_execution import execute_call_batch_with_tool_node
 
-from .agent_interrupts import (
+from netsec_control_plane.agent_interrupts import (
     agent_task_interrupt_pending,
     agent_task_interrupt_requested,
     clear_agent_task_interrupt,
 )
-from .evidence_replay import (
+from netsec_control_plane.evidence_replay import (
     artifact_index_from_envelopes,
     artifact_index_from_records,
     evidence_ids_read,
@@ -74,10 +74,10 @@ from .evidence_replay import (
     verify_judgements,
     verify_verdicts,
 )
-from .judgement_self_review import apply_self_review_gate, merge_self_review_reports
-from .degradation import degradation_strategy_for
-from .provider_capabilities import probe_provider_capabilities
-from .tool_capabilities import (
+from netsec_control_plane.judgement_self_review import apply_self_review_gate, merge_self_review_reports
+from netsec_control_plane.degradation import degradation_strategy_for
+from netsec_control_plane.provider_capabilities import probe_provider_capabilities
+from netsec_control_plane.tool_capabilities import (
     RESIDENT_TOOL_CAP,
     build_agent_tool_catalog,
     stable_tool_catalog_enabled,
@@ -89,7 +89,7 @@ from .host_target_worker import (
     run_host_target_session,
 )
 from .runner_tool_mixins import _Stage1PrioritisationToolMixin, _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CanaryToolMixin, _RunHistoryToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
-from .agent_task_contract import (
+from netsec_control_plane.agent_task_contract import (
     TARGET_PHASE_MODEL_CALLS_KEY,
     TARGET_PHASE_UNCACHED_TOKENS_KEY,
     phase_usage_key,
@@ -229,7 +229,7 @@ from .runner_helpers import (  # noqa: F401  (re-exported for other modules/test
     _tool_id_lookup_candidates,
     _uncovered_attack_channels,
 )
-from .objective_scope import ObjectiveScope
+from netsec_control_plane.objective_scope import ObjectiveScope
 
 
 class JsonHttpClient(Protocol):

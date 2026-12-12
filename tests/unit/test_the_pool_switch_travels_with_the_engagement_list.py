@@ -15,7 +15,7 @@ with one indexed query.  Three pins, each of which fails without its fix:
 
 from __future__ import annotations
 
-from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+from netsec_legacy_v2_runtime.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from netsec_control_plane.app_helpers import _engagement_worker_pool_switch
 from netsec_control_plane.app_models import WorkerPoolSwitch
 

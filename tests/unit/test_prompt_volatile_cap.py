@@ -6,7 +6,7 @@ the cap must bound it **without** touching the keys the node contract needs.
 
 from __future__ import annotations
 
-from netsec_control_plane.runner_helpers import (
+from netsec_legacy_v2_runtime.runner_helpers import (
     _DYNAMIC_KEY_MAX_CHARS,
     _VOLATILE_NON_CONTRACT_BUDGET_CHARS,
     _dynamic_block_size,
@@ -158,7 +158,7 @@ def test_the_assembled_node_contract_is_never_stubbed() -> None:
 
     import json
 
-    from netsec_control_plane.runner_helpers import (
+    from netsec_legacy_v2_runtime.runner_helpers import (
         _CONTRACT_CRITICAL_DYNAMIC_KEYS,
         _initial_messages_parts,
     )
@@ -348,7 +348,7 @@ def test_l3_input_plan_and_channel_ids_are_not_output_contract() -> None:
 
 
 def test_exact_l3_input_ids_survive_volatile_trimming() -> None:
-    from netsec_control_plane.runner_helpers import trim_oversized_dynamic_block
+    from netsec_legacy_v2_runtime.runner_helpers import trim_oversized_dynamic_block
 
     trimmed, omitted = trim_oversized_dynamic_block(
         {
@@ -369,7 +369,7 @@ def test_exact_l3_input_ids_survive_volatile_trimming() -> None:
 def test_the_assembled_payload_publishes_inputs_beside_the_contract() -> None:
     """The model still sees the inputs -- under their own name, not the contract's."""
 
-    from netsec_control_plane.runner_helpers import _initial_messages_user_payload
+    from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_user_payload
 
     envelope, task = _judge_task_with_records()
     payload = _initial_messages_user_payload(
@@ -403,7 +403,7 @@ def test_guidance_is_not_part_of_the_output_contract() -> None:
     surface batch the contract is now 6,727 characters instead of 16,454.
     """
 
-    from netsec_control_plane.runner_helpers import (
+    from netsec_legacy_v2_runtime.runner_helpers import (
         TOOL_SELECTION_HINTS,
         _node_output_contract,
     )
@@ -429,7 +429,7 @@ def test_guidance_is_not_part_of_the_output_contract() -> None:
 
 
 def test_the_model_still_receives_the_guidance() -> None:
-    from netsec_control_plane.runner_helpers import (
+    from netsec_legacy_v2_runtime.runner_helpers import (
         TOOL_SELECTION_HINTS,
         _initial_messages_user_payload,
     )
@@ -457,7 +457,7 @@ def test_the_guidance_is_summarised_before_the_tasks_own_inputs() -> None:
     keep the advice, which is exactly backwards.
     """
 
-    from netsec_control_plane.runner_helpers import (
+    from netsec_legacy_v2_runtime.runner_helpers import (
         _DYNAMIC_KEY_MAX_CHARS,
         _TRIMMABLE_FIRST_KEYS,
     )
@@ -575,7 +575,7 @@ def test_the_tool_routing_advice_survives_the_volatile_budget() -> None:
 
     import json
 
-    from netsec_control_plane.runner_helpers import TOOL_SELECTION_HINTS
+    from netsec_legacy_v2_runtime.runner_helpers import TOOL_SELECTION_HINTS
 
     size = len(json.dumps(TOOL_SELECTION_HINTS, ensure_ascii=False))
 

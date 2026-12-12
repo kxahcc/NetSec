@@ -16,9 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from agent.core.tool_call import provider_tool_function_name  # noqa: E402
 from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, NATIVE_KNOWLEDGE_TOOL_IDS  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _direct_model_tools  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _normalize_model_deferred_status  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _run_agent_node_model_hint  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import _direct_model_tools  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import _normalize_model_deferred_status  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import _run_agent_node_model_hint  # noqa: E402
 from netsec_control_plane.context_planner import _required_tool_ids  # noqa: E402
 
 HOST_PHASES = (
@@ -267,7 +267,7 @@ def test_defer_with_structured_output_invalid_stays_deferred_for_contract_retry(
 
 
 def test_run_agent_budget_blocker_enforces_run_level_token_budget() -> None:
-    from netsec_control_plane.agent_worker_runner import _run_agent_budget_blocker
+    from netsec_legacy_v2_runtime.agent_worker_runner import _run_agent_budget_blocker
 
     base_meta = {"per_run_token_budget": 1_500_000}
     run_agent = {

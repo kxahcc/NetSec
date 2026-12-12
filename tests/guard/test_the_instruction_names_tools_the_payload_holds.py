@@ -34,9 +34,9 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_control_plane import tool_capabilities as capabilities  # noqa: E402
 from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS  # noqa: E402
-from netsec_control_plane.agent_worker_runner import native_tool_runtime_model_tools  # noqa: E402
-from netsec_control_plane.runner_helpers import _direct_model_tools  # noqa: E402
-from netsec_control_plane import host_target_worker  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import native_tool_runtime_model_tools  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _direct_model_tools  # noqa: E402
+from netsec_legacy_v2_runtime import host_target_worker  # noqa: E402
 
 TOOLS_PATH = ROOT / "configs" / "tool-registry.yaml"
 RUNNER_ROLES = ("host_pentest", "web_asset_intelligence", "supervisor")

@@ -44,7 +44,7 @@ markers = [
 # bootstrap noise and a real finding could hide in it.
 "services/api/netsec_control_plane/app_helpers.py" = ["E402"]
 "services/api/netsec_control_plane/route_*.py" = ["F405"]
-"services/api/netsec_control_plane/agent_worker_runner.py" = ["F405"]
-"services/api/netsec_control_plane/runner_tool_mixins.py" = ["F405"]
+"services/api/netsec_legacy_v2_runtime/agent_worker_runner.py" = ["F405"]
+"services/api/netsec_legacy_v2_runtime/runner_tool_mixins.py" = ["F405"]
 "services/api/netsec_control_plane/cli.py" = ["E402"]
 "services/api/netsec_control_plane/server.py" = ["E402"]

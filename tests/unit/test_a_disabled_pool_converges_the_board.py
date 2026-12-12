@@ -15,7 +15,7 @@ Two pins, each of which fails without its fix:
 
 from __future__ import annotations
 
-from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+from netsec_legacy_v2_runtime.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
 
 class _DisabledPoolClient:

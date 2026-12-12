@@ -195,7 +195,7 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             # The active implementation is the persistent Host target loop
             # composed by the control-plane worker, not the retired legacy
             # CLI/workbench path.
-            netsec_service="netsec_control_plane.host_target_worker",
+            netsec_service="netsec_legacy_v2_runtime.host_target_worker",
             owns_tools=True,
             owns_attack_tools=True,
             state_reads=("current_obligation_id", "obligation_ledger", "budget"),

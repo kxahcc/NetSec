@@ -25,12 +25,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     _direct_tool_names,
     _run_stable_bootstrap_catalog,
 )
-from netsec_control_plane.runner_helpers import _direct_model_tools  # noqa: E402
-from netsec_control_plane.runner_tool_mixins import _tool_index_row  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _direct_model_tools  # noqa: E402
+from netsec_legacy_v2_runtime.runner_tool_mixins import _tool_index_row  # noqa: E402
 from netsec_control_plane.tool_capabilities import (  # noqa: E402
     RESIDENT_TOOL_CAP,
     build_agent_tool_catalog,
@@ -254,7 +254,7 @@ def test_the_guidance_does_not_route_classes_to_registered_tools() -> None:
 
     import yaml
 
-    from netsec_control_plane.runner_helpers import TOOL_SELECTION_HINTS
+    from netsec_legacy_v2_runtime.runner_helpers import TOOL_SELECTION_HINTS
 
     document = yaml.safe_load(
         (ROOT / "configs" / "tool-registry.yaml").read_text(encoding="utf-8")

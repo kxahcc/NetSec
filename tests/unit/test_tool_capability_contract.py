@@ -15,7 +15,7 @@ from netsec_control_plane.host_target_adapters import (  # noqa: E402
     build_control_plane_tool_adapter,
     build_host_target_prompt_assembler,
 )
-from netsec_control_plane.runner_tool_mixins import _tool_index_row  # noqa: E402
+from netsec_legacy_v2_runtime.runner_tool_mixins import _tool_index_row  # noqa: E402
 from netsec_control_plane.tool_capabilities import (  # noqa: E402
     _builtin_capability_contract,
     build_agent_tool_catalog,

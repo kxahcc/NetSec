@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
-from netsec_control_plane.agent_worker_runner import _parallel_tool_batch_eligible  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import _parallel_tool_batch_eligible  # noqa: E402
 
 
 def _call(tool_id: str) -> dict[str, object]:

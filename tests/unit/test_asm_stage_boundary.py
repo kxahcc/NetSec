@@ -84,7 +84,7 @@ def test_worker_stage_boundary_reads_the_role_from_the_task() -> None:
 
     import inspect
 
-    from netsec_control_plane.agent_worker_runner import _TaskToolRuntime
+    from netsec_legacy_v2_runtime.agent_worker_runner import _TaskToolRuntime
 
     source = inspect.getsource(_TaskToolRuntime._stage_boundary)
     code_lines = [

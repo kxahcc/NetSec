@@ -141,7 +141,7 @@ def test_the_ledger_records_the_attribution_and_derives_the_readings() -> None:
 
 
 def test_claim_nodes_are_asked_for_the_attribution_and_others_are_not() -> None:
-    from netsec_control_plane.runner_helpers import SOURCE_USAGE_NODES, _node_output_contract
+    from netsec_legacy_v2_runtime.runner_helpers import SOURCE_USAGE_NODES, _node_output_contract
 
     def _contract(node_id: str, worker_kind: str = "host_pentest") -> dict:
         return _node_output_contract(
@@ -165,7 +165,7 @@ def test_claim_nodes_are_asked_for_the_attribution_and_others_are_not() -> None:
 
 
 def test_the_prompt_asks_for_on_demand_retrieval() -> None:
-    from netsec_control_plane.runner_helpers import _initial_messages_parts
+    from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_parts
 
     envelope = {
         "objective": "Prove the work order.",

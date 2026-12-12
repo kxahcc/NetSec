@@ -45,7 +45,7 @@ def test_the_skeleton_asks_the_four_questions_and_names_the_shapes() -> None:
 
 
 def test_every_node_contract_carries_the_skeleton() -> None:
-    from netsec_control_plane.runner_helpers import _node_output_contract
+    from netsec_legacy_v2_runtime.runner_helpers import _node_output_contract
 
     for node_id, worker_kind in (
         ("l4_control_validation", "host_pentest"),
@@ -62,7 +62,7 @@ def test_every_node_contract_carries_the_skeleton() -> None:
 
 
 def test_the_skeleton_reaches_the_assembled_prompt() -> None:
-    from netsec_control_plane.runner_helpers import _initial_messages_parts
+    from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_parts
 
     envelope = {
         "objective": "Prove the work order.",
@@ -88,7 +88,7 @@ def test_the_skeleton_reaches_the_assembled_prompt() -> None:
 def test_the_threshold_table_stays_on_the_judging_side() -> None:
     """The class -> required-depth table must not travel into a worker prompt."""
 
-    from netsec_control_plane.runner_helpers import _initial_messages_parts
+    from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_parts
 
     envelope = {
         "objective": "Prove the work order.",

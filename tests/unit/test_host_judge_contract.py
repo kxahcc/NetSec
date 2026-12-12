@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.runner_helpers import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import (  # noqa: E402
     _l3_coverage_problems,
     _normalize_evidence_judgement_schema,
     _node_output_contract,
@@ -163,7 +163,7 @@ def test_the_judge_receives_one_row_per_pending_channel() -> None:
 
 
 def test_missing_judgement_queue_rows_are_a_contract_retry() -> None:
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     queue = [
         {"channel_id": "channel-1", "category": "sqli"},
@@ -301,7 +301,7 @@ def test_l3_contract_requires_exact_input_evidence_ids() -> None:
 
 
 def test_stage1_judge_counts_are_derived_when_the_model_omits_the_summary() -> None:
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     parsed = {
         "status": "completed",
@@ -333,7 +333,7 @@ def test_stage1_judge_counts_are_derived_when_the_model_omits_the_summary() -> N
 
 
 def test_host_judge_count_mismatch_covers_both_judgement_dialects() -> None:
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     parsed = {
         "status": "completed",
@@ -388,7 +388,7 @@ def test_host_judge_count_mismatch_covers_both_judgement_dialects() -> None:
 
 
 def test_judge_count_retry_names_the_structured_field() -> None:
-    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+    from netsec_legacy_v2_runtime.agent_worker_runner import _contract_retry_plan
 
     class _Config:
         max_total_turns_per_task = 48
@@ -517,7 +517,7 @@ def test_the_judge_inputs_reach_the_prompt_the_model_sees() -> None:
 
     import json
 
-    from netsec_control_plane.runner_helpers import _initial_messages_parts
+    from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_parts
 
     envelope = {
         "schema_version": "netsec.agent_node_execution_envelope/1",
@@ -565,7 +565,7 @@ def test_the_judge_is_asked_for_the_shape_and_the_sensitivity_basis() -> None:
 
     import json
 
-    from netsec_control_plane.runner_helpers import _initial_messages_parts
+    from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_parts
 
     envelope = {
         "schema_version": "netsec.agent_node_execution_envelope/1",
@@ -607,7 +607,7 @@ def test_the_applicability_ask_never_defers_a_turn() -> None:
     appears in the blockers: "no applicability records" is counted, not enforced.
     """
 
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     guidance = {
         "request": "judge every unit",
@@ -656,7 +656,7 @@ def test_the_applicability_ask_never_defers_a_turn() -> None:
 def test_a_judge_turn_without_any_judgement_is_deferred() -> None:
     """r20's judge turn completed with no verdict at all -- that is a contract failure."""
 
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     envelope = {
         "agent_role": "host_pentest",
@@ -714,7 +714,7 @@ def test_a_judgement_row_without_a_class_is_re_asked_once() -> None:
     a deferred judge node is what leaves a run parked with nobody driving it.
     """
 
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     envelope = {
         "agent_role": "host_pentest",
@@ -775,7 +775,7 @@ def test_a_confirmed_row_without_a_shape_is_re_asked_inside_the_same_run() -> No
     deferred judge node is what parks a run with nobody driving it).
     """
 
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     envelope = {
         "agent_role": "host_pentest",
@@ -844,7 +844,7 @@ def test_a_confirmed_row_without_a_shape_is_re_asked_inside_the_same_run() -> No
 def test_the_shape_gap_retry_names_the_rows_and_allows_tools() -> None:
     """The re-ask has to be answerable: it names the shapes and can open artifacts."""
 
-    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+    from netsec_legacy_v2_runtime.agent_worker_runner import _contract_retry_plan
 
     class _Config:
         max_total_turns_per_task = 48
@@ -874,7 +874,7 @@ def test_the_shape_gap_retry_names_the_rows_and_allows_tools() -> None:
 
 
 def test_the_class_gap_retry_names_the_rows() -> None:
-    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+    from netsec_legacy_v2_runtime.agent_worker_runner import _contract_retry_plan
 
     class _Config:
         max_total_turns_per_task = 48
@@ -918,7 +918,7 @@ def _judged_row(**row: object) -> dict:
 
 
 def _normalize_row(row: dict) -> dict:
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     return _normalize_final_agent_response(
         {
@@ -997,7 +997,7 @@ def test_an_accepted_row_must_carry_the_fields_only_the_model_can_write() -> Non
 def test_the_content_field_retry_is_a_worked_example_not_a_platform_answer() -> None:
     """The retry hands the model the shape of an answer (few-shot), never the content."""
 
-    from netsec_control_plane.agent_worker_runner import (  # noqa: PLC0415
+    from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: PLC0415
         _judge_content_field_hints,
     )
 
@@ -1093,7 +1093,7 @@ def test_a_class_the_table_cannot_place_is_asked_back_with_our_names() -> None:
     # plus the rule that keeps it allowed.
     brand_new = _normalize_row(_judged_row(**{"class": "snmp_weak_community"}))
     assert "judge_row_unknown_class:c-1" in _blockers_of(brand_new)
-    from netsec_control_plane.agent_worker_runner import _judge_content_field_hints  # noqa: PLC0415
+    from netsec_legacy_v2_runtime.agent_worker_runner import _judge_content_field_hints  # noqa: PLC0415
 
     hints = _judge_content_field_hints(["judge_row_unknown_class:c-1"])
     assert "cross_site_scripting" not in hints and "command_injection" in hints

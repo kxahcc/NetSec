@@ -75,11 +75,11 @@ TRIAGED: dict[str, str] = {
     "services/api/netsec_control_plane/agent_framework_bridge.py:://": "parse",
     "services/api/netsec_control_plane/app_helpers.py:://": "parse",
     "services/api/netsec_control_plane/app_helpers.py:...": "parse",
-    "services/api/netsec_control_plane/runner_helpers.py:://": "parse",
+    "services/api/netsec_legacy_v2_runtime/runner_helpers.py:://": "parse",
     # proof-shape vocabulary and the platform's own contract blocker token
-    "services/api/netsec_control_plane/runner_helpers.py:callback": "parse",
-    "services/api/netsec_control_plane/runner_helpers.py:oob": "parse",
-    "services/api/netsec_control_plane/runner_helpers.py:stage1_prioritisation_missing": "parse",
+    "services/api/netsec_legacy_v2_runtime/runner_helpers.py:callback": "parse",
+    "services/api/netsec_legacy_v2_runtime/runner_helpers.py:oob": "parse",
+    "services/api/netsec_legacy_v2_runtime/runner_helpers.py:stage1_prioritisation_missing": "parse",
     # the operator's own lab profile: which bounded probe to seed for a named module
     "services/api/netsec_control_plane/benchmark_oracle.py:key": "oracle",
     "services/api/netsec_control_plane/benchmark_oracle.py:method not allowed": "parse",
@@ -96,7 +96,7 @@ TRIAGED: dict[str, str] = {
     "services/api/netsec_control_plane/reporting.py: observation": "parse",
     "services/api/netsec_control_plane/roe.py:://": "parse",
     "services/api/netsec_control_plane/route_knowledge.py:html": "parse",
-    "services/api/netsec_control_plane/runner_tool_mixins.py:unknown agent": "parse",
+    "services/api/netsec_legacy_v2_runtime/runner_tool_mixins.py:unknown agent": "parse",
     # HTML detection selects which parser receives a copy of the response.  The
     # parser extracts endpoints and controls; the literal is not a verdict.
     "services/api/netsec_control_plane/surface_discovery.py:<form": "parse",

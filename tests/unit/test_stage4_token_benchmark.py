@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.agent_worker_runner import _estimate_text_tokens  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import _estimate_text_tokens  # noqa: E402
 
 CORPUS = {
     "english_nl": (

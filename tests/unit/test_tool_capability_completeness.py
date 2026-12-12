@@ -23,8 +23,8 @@ for sub in (
 ):
     sys.path.insert(0, str(ROOT / sub))
 
-from netsec_control_plane.runner_helpers import _initial_messages_system  # noqa: E402
-from netsec_control_plane.runner_helpers import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _initial_messages_system  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import (  # noqa: E402
     _PARALLEL_TOOL_MAX_WORKERS,
     _parallel_tool_batch_eligible,
 )

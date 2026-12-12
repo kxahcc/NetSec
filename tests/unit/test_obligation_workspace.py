@@ -23,7 +23,7 @@ from netsec_control_plane.obligation_workspace import (  # noqa: E402
     build_obligation_workspace,
     render_obligation_workspace,
 )
-from netsec_control_plane.runner_helpers import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import (  # noqa: E402
     prompt_payload_segment,
 )
 

@@ -21,7 +21,7 @@ for candidate in (ROOT / "packages" / "contracts", ROOT / "services" / "api"):
     if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
 
-from netsec_control_plane.agent_worker_daemon import _row_structurally_finished  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_daemon import _row_structurally_finished  # noqa: E402
 from netsec_control_plane.app_helpers import _latest_graph_run_status  # noqa: E402
 
 

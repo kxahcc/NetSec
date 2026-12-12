@@ -19,7 +19,7 @@ from netsec_control_plane.operator_intake import (  # noqa: E402
     build_operator_intake_plan,
     plan_operator_intake_amendment,
 )
-from netsec_control_plane.runner_helpers import l2_required_categories  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import l2_required_categories  # noqa: E402
 from netsec_agent_framework.intake_router import _deterministic_route  # noqa: E402
 from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402

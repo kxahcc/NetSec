@@ -93,7 +93,7 @@ def test_turns_of_different_tasks_are_not_mixed() -> None:
 
 
 def _plan(task_metadata: dict, blockers: tuple[str, ...]) -> dict | None:
-    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+    from netsec_legacy_v2_runtime.agent_worker_runner import _contract_retry_plan
 
     cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
     return _contract_retry_plan(
@@ -149,7 +149,7 @@ def test_a_turn_that_only_repeats_itself_and_learns_nothing_is_a_stall() -> None
     ``loop_iteration_count=0``: the model was never handed anything to reflect on.
     """
 
-    from netsec_control_plane.agent_worker_runner import (
+    from netsec_legacy_v2_runtime.agent_worker_runner import (
         _turn_repeated_without_new_evidence,
     )
 
@@ -177,7 +177,7 @@ def test_a_turn_that_only_repeats_itself_and_learns_nothing_is_a_stall() -> None
 def test_a_stall_is_named_no_progress_and_gets_the_bounded_re_ask() -> None:
     """The attribution the reading counts, and the correction that unblocks it."""
 
-    from netsec_control_plane.agent_worker_runner import (
+    from netsec_legacy_v2_runtime.agent_worker_runner import (
         _contract_retry_plan,
         _note_repeated_call_without_new_evidence,
     )
@@ -217,8 +217,8 @@ def test_a_stall_is_named_no_progress_and_gets_the_bounded_re_ask() -> None:
 def test_successful_no_progress_label_is_normalized_not_retried() -> None:
     """A model saying "completed, no blocker" is not a stall."""
 
-    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
-    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+    from netsec_legacy_v2_runtime.agent_worker_runner import _contract_retry_plan
+    from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response
 
     normalized = _normalize_final_agent_response(
         {
@@ -258,7 +258,7 @@ def test_successful_no_progress_label_is_normalized_not_retried() -> None:
 def test_a_specific_failure_is_not_overwritten_by_the_stall_note() -> None:
     """"You missed a required field" is more useful than "you stalled"."""
 
-    from netsec_control_plane.agent_worker_runner import (
+    from netsec_legacy_v2_runtime.agent_worker_runner import (
         _note_repeated_call_without_new_evidence,
     )
 
@@ -280,7 +280,7 @@ def test_a_specific_failure_is_not_overwritten_by_the_stall_note() -> None:
 def test_a_non_recoverable_failure_is_not_re_asked() -> None:
     """Only a shape problem or a stall is worth another turn."""
 
-    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+    from netsec_legacy_v2_runtime.agent_worker_runner import _contract_retry_plan
 
     cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
     plan = _contract_retry_plan(

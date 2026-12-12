@@ -20,8 +20,8 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework.agent_execution import _rank_native_tools_for_worker  # noqa: E402
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
-from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig  # noqa: E402
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     AGENT_GRAPH_TOOL_IDS,
     ATTACK_CHAIN_TOOL_IDS,
     INTERACTION_TOOL_IDS,

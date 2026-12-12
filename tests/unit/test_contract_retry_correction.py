@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     _contract_previous_response_excerpt,
     _contract_retry_plan,
     _claim_source_tools,
@@ -213,7 +213,7 @@ def test_priority_correction_is_not_hidden_by_source_attribution() -> None:
 
 
 def test_priority_repair_instruction_requires_the_tool_before_final() -> None:
-    from netsec_control_plane.runner_helpers import _contract_repair_tool_instruction
+    from netsec_legacy_v2_runtime.runner_helpers import _contract_repair_tool_instruction
 
     instruction = _contract_repair_tool_instruction(
         {"contract_missing": "stage1_prioritisation_missing"}
@@ -257,7 +257,7 @@ def test_the_excerpt_is_bounded_and_names_the_keys_first() -> None:
 
 
 def test_the_next_prompt_renders_the_correction() -> None:
-    from netsec_control_plane.runner_helpers import _contract_correction_block
+    from netsec_legacy_v2_runtime.runner_helpers import _contract_correction_block
 
     task = {
         "metadata": {

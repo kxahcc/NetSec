@@ -41,11 +41,11 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolGateway,
     ToolRuntimeCallableGateway,
 )
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     AgentWorkerRunnerConfig,
     _TaskToolRuntime,
 )
-from netsec_control_plane.worker_pool_runner import UrlLibJsonHttpClient  # noqa: E402
+from netsec_legacy_v2_runtime.worker_pool_runner import UrlLibJsonHttpClient  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:

@@ -43,7 +43,7 @@ def test_web_surface_tools_use_correct_json_flags() -> None:
 
 def test_host_nodes_do_not_auto_spawn_subagents() -> None:
     app = _read("services/api/netsec_control_plane/app.py")
-    daemon = _read("services/api/netsec_control_plane/agent_worker_daemon.py")
+    daemon = _read("services/api/netsec_legacy_v2_runtime/agent_worker_daemon.py")
     assert "spawn_subagent_fanout(" not in app
     assert "_dispatch_subagent_fanout(" not in daemon
     assert "agent_spawn" in app or "agent_spawn" in _read(
@@ -110,7 +110,7 @@ def test_target_loop_terminal_state_is_projected_exactly() -> None:
 
 
 def test_worker_plan_prioritizes_host_run_agent() -> None:
-    daemon = _read("services/api/netsec_control_plane/agent_worker_daemon.py")
+    daemon = _read("services/api/netsec_legacy_v2_runtime/agent_worker_daemon.py")
     assert 'base_capacity = max(0, max_parallel - active_lane_count - len(active_run_ids))' in daemon
     assert 'max_workers=max(4, max_parallel + 2)' in daemon
     assert 'metadata.get("target_agent_task")' in daemon
@@ -118,13 +118,13 @@ def test_worker_plan_prioritizes_host_run_agent() -> None:
 
 
 def test_service_handler_turn_cap_is_bounded() -> None:
-    runner = _read("services/api/netsec_control_plane/agent_worker_runner.py")
+    runner = _read("services/api/netsec_legacy_v2_runtime/agent_worker_runner.py")
     assert 'is_persistent_run_agent(task)' in runner
     assert 'auto_continue_count >= 1' in runner
 
 
 def test_transient_llm_retry_is_bounded() -> None:
-    runner = _read("services/api/netsec_control_plane/agent_worker_runner.py")
+    runner = _read("services/api/netsec_legacy_v2_runtime/agent_worker_runner.py")
     assert 'model_call_transient_retry_count' in runner
     assert 'transient_retry_count < 5' in runner
     assert '"model_call_transient_retry_count": transient_retry_count + 1' in runner

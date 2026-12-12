@@ -9,7 +9,7 @@ for sub in ("packages/contracts", "services/api"):
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.app import _input_evidence_context_from_refs  # noqa: E402
-from netsec_control_plane.runner_helpers import _judge_input_records  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _judge_input_records  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     EvidenceReference,
     EvidenceStage,

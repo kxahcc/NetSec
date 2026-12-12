@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.runner_tool_mixins import _ToolInspectionMixin
+from netsec_legacy_v2_runtime.runner_tool_mixins import _ToolInspectionMixin
 
 
 class _FakeSession:

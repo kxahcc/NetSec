@@ -14,6 +14,15 @@ from netsec_control_plane.runtime_v3_bundle import default_capability_packs  # n
 
 RUNTIME = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3"
 CONTROL = ROOT / "services" / "api" / "netsec_control_plane"
+LEGACY_CONTROL = ROOT / "services" / "api" / "netsec_legacy_v2_runtime"
+RETIRED_CONTROL_EXECUTION_FILES = (
+    "agent_worker_daemon.py",
+    "agent_worker_runner.py",
+    "host_target_worker.py",
+    "runner_helpers.py",
+    "runner_tool_mixins.py",
+    "worker_pool_runner.py",
+)
 
 
 def _imports(path: Path) -> set[str]:
@@ -44,10 +53,10 @@ def test_kernel_does_not_import_legacy_host_worker_or_benchmark_modules() -> Non
     forbidden = {
         "netsec_agent_framework.host_target_loop",
         "netsec_agent_framework.host_target_context",
-        "netsec_control_plane.agent_worker_runner",
-        "netsec_control_plane.host_target_worker",
-        "netsec_control_plane.runner_helpers",
-        "netsec_control_plane.runner_tool_mixins",
+        "netsec_legacy_v2_runtime.agent_worker_runner",
+        "netsec_legacy_v2_runtime.host_target_worker",
+        "netsec_legacy_v2_runtime.runner_helpers",
+        "netsec_legacy_v2_runtime.runner_tool_mixins",
     }
     assert imports.isdisjoint(forbidden)
 
@@ -70,6 +79,22 @@ def test_v3_product_has_no_legacy_worker_or_compat_execution_surface() -> None:
     assert "runtime_v3_compat" not in route
 
 
+def test_legacy_control_execution_is_outside_the_product_package() -> None:
+    assert [name for name in RETIRED_CONTROL_EXECUTION_FILES if (CONTROL / name).exists()] == []
+    assert [name for name in RETIRED_CONTROL_EXECUTION_FILES if not (LEGACY_CONTROL / name).exists()] == []
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"netsec_legacy_v2_runtime"' not in pyproject
+
+    violations: list[tuple[str, str]] = []
+    for path in CONTROL.glob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        for module in RETIRED_CONTROL_EXECUTION_FILES:
+            stem = module.removesuffix(".py")
+            if f"netsec_legacy_v2_runtime.{stem}" in source or f"from .{stem}" in source:
+                violations.append((path.name, stem))
+    assert violations == []
+
+
 def test_v2_summary_code_payload_writers_stay_retired() -> None:
     producers = [
         path.name
@@ -81,7 +106,7 @@ def test_v2_summary_code_payload_writers_stay_retired() -> None:
 
 def test_model_provider_routes_do_not_import_the_legacy_worker_runner() -> None:
     imports = _imports(CONTROL / "route_model_provider.py")
-    assert "netsec_control_plane.agent_worker_runner" not in imports
+    assert "netsec_legacy_v2_runtime.agent_worker_runner" not in imports
     assert ".agent_worker_runner" not in imports
 
 

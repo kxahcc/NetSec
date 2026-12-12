@@ -32,7 +32,7 @@ from netsec_control_plane.evidence_replay import (  # noqa: E402
     verify_judgements,
     verify_verdicts,
 )
-from netsec_control_plane.agent_worker_runner import _gate_judge_acceptances  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import _gate_judge_acceptances  # noqa: E402
 from netsec_control_plane.judgement_ledger import ledger_from_events, summarize  # noqa: E402
 
 ENG = "eng_verdict_replay"

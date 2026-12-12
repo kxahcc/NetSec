@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.channel_journal import normalize_evidence_ref_ids  # noqa: E402
 from netsec_control_plane.evidence_replay import _judgement_evidence_ids  # noqa: E402
-from netsec_control_plane.runner_helpers import _normalize_evidence_judgement_schema  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _normalize_evidence_judgement_schema  # noqa: E402
 
 
 def test_evidence_objects_and_ids_normalize_to_ids() -> None:

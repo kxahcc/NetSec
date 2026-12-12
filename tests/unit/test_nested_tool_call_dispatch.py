@@ -16,7 +16,7 @@ from __future__ import annotations
 
 
 def _runtime(client) -> object:
-    from netsec_control_plane.agent_worker_runner import AgentWorkerRunnerConfig, _TaskToolRuntime
+    from netsec_legacy_v2_runtime.agent_worker_runner import AgentWorkerRunnerConfig, _TaskToolRuntime
 
     return _TaskToolRuntime(
         client=client,

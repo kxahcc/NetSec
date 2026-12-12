@@ -18,12 +18,12 @@ Three pins, each of which fails without its fix:
 from __future__ import annotations
 
 from netsec_control_plane.agent_interrupts import agent_task_interrupt_requested
-from netsec_control_plane.agent_worker_daemon import (
+from netsec_legacy_v2_runtime.agent_worker_daemon import (
     AgentWorkerDaemon,
     AgentWorkerDaemonConfig,
     _budget_interrupt_reason,
 )
-from netsec_control_plane.agent_worker_runner import (
+from netsec_legacy_v2_runtime.agent_worker_runner import (
     _ENGAGEMENT_BUDGET_INTERRUPT_CATEGORIES,
     engagement_budget_interrupt,
 )

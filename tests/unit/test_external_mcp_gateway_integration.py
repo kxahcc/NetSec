@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     _AgentWorkerStreamInterrupted,
     AgentWorkerRunnerConfig,
     _TaskToolRuntime,
@@ -262,7 +262,7 @@ def test_native_tool_gateway_receives_task_interrupt_cancellation(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    import netsec_control_plane.agent_worker_runner as runner_module
+    import netsec_legacy_v2_runtime.agent_worker_runner as runner_module
 
     runtime, _client = _runtime(tmp_path, [])
     captured: dict[str, Any] = {}
@@ -441,7 +441,7 @@ def test_agent_worker_stops_before_tool_when_interrupt_lands_after_model(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    import netsec_control_plane.agent_worker_runner as runner_module
+    import netsec_legacy_v2_runtime.agent_worker_runner as runner_module
 
     runtime, _client = _runtime(tmp_path, [])
 
@@ -478,7 +478,7 @@ def test_agent_worker_does_not_mint_evidence_when_interrupt_lands_during_tool(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    import netsec_control_plane.agent_worker_runner as runner_module
+    import netsec_legacy_v2_runtime.agent_worker_runner as runner_module
 
     runtime, _client = _runtime(tmp_path, [])
     interrupt_state = {"pending": False}

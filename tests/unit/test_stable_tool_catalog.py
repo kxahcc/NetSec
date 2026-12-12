@@ -242,7 +242,7 @@ def test_runtime_defaults_ship_the_switch_on() -> None:
 def test_direct_payload_ignores_node_worker_kind_when_catalog_is_pinned() -> None:
     """A judge node must not shrink the run's cached direct-tool payload."""
 
-    from netsec_control_plane.runner_helpers import _direct_model_tools
+    from netsec_legacy_v2_runtime.runner_helpers import _direct_model_tools
 
     catalog = build_agent_tool_catalog(
         agent_role="host_pentest",
@@ -274,7 +274,7 @@ def test_stable_bootstrap_reads_the_operator_mcp_store(tmp_path: Path) -> None:
     every approved external MCP tool even though the operator enabled it.
     """
 
-    from netsec_control_plane.agent_worker_runner import _run_stable_bootstrap_catalog
+    from netsec_legacy_v2_runtime.agent_worker_runner import _run_stable_bootstrap_catalog
 
     mcp_path = tmp_path / "mcp-connectors.yaml"
     mcp_path.write_text(
@@ -314,7 +314,7 @@ def test_stable_bootstrap_reads_the_operator_mcp_store(tmp_path: Path) -> None:
     assert catalog["metrics"]["external_mcp_tool_count"] == 40
     assert catalog["metrics"]["approved_external_mcp_tool_count"] == 40
 
-    from netsec_control_plane.runner_helpers import _direct_model_tools
+    from netsec_legacy_v2_runtime.runner_helpers import _direct_model_tools
 
     direct_names = {
         str((tool.get("function") or {}).get("name") or "")

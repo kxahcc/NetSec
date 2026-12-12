@@ -19,8 +19,8 @@ from urllib.parse import (
 from agent.core.common import safe_int
 from agent.core.path_contracts import invalid_cookie_jar_paths
 from netsec_agent_framework.tool_gateway import ExternalMCPToolGateway
-from .agent_graph import AgentGraphSnapshot, render_graph_text
-from .browser_sessions import authenticated_session_is_fresh
+from netsec_control_plane.agent_graph import AgentGraphSnapshot, render_graph_text
+from netsec_control_plane.browser_sessions import authenticated_session_is_fresh
 from .runner_helpers import (
     _agent_graph_current_agent_id,
     _apply_replay_modifications,

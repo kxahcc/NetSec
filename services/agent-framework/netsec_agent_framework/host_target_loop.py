@@ -13262,7 +13262,7 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                     title="Agent plans, observes, hypothesizes and chooses capabilities",
                     kind="host_pentest_worker",
                     agent_role="host_pentest",
-                    netsec_service="netsec_control_plane.host_target_worker",
+                    netsec_service="netsec_legacy_v2_runtime.host_target_worker",
                     owns_tools=True,
                     owns_attack_tools=True,
                     state_reads=(

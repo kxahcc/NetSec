@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane import InMemoryControlPlaneStore, create_app  # noqa: E402
-from netsec_control_plane.runner_helpers import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import (  # noqa: E402
     _enforce_stage1_prioritisation_step,
 )
 from netsec_control_plane.stage1_prioritisation import evaluate_prioritisation  # noqa: E402

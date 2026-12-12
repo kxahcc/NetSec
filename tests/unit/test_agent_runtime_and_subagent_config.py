@@ -12,7 +12,7 @@ from netsec_control_plane.agent_runtime_config import (  # noqa: E402
     AgentRuntimeConfigUpdate,
     LocalAgentRuntimeConfigStore,
 )
-import netsec_control_plane.agent_worker_daemon as agent_worker_daemon  # noqa: E402
+import netsec_legacy_v2_runtime.agent_worker_daemon as agent_worker_daemon  # noqa: E402
 from netsec_control_plane.agent_runtime import _fork_session_id  # noqa: E402
 from netsec_control_plane.subagent_profile_config import (  # noqa: E402
     LocalSubagentProfileConfigStore,

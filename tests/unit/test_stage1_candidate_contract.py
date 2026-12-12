@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 for sub in ("packages/contracts", "services/web-intel-agent", "services/api"):
     sys.path.insert(0, str(ROOT / sub))
 
-from netsec_control_plane.runner_helpers import _normalize_final_agent_response  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response  # noqa: E402
 
 
 def _normalize(parsed: dict, *, worker_kind: str = "web_surface") -> dict:

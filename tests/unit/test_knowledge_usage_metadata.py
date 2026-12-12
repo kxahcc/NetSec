@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.runner_helpers import _knowledge_tool_usage_metadata  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _knowledge_tool_usage_metadata  # noqa: E402
 
 
 def _hits(*source_ids: str) -> list[dict]:

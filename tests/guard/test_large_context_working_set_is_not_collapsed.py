@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _HOST_TRANSCRIPT_COMPACT_TO_RATIO,
 )
-from netsec_control_plane import host_target_worker  # noqa: E402
+from netsec_legacy_v2_runtime import host_target_worker  # noqa: E402
 
 
 def test_large_context_profiles_keep_cache_safe_transcript_watermarks() -> None:

@@ -115,6 +115,6 @@ def test_no_acceptance_path_reads_the_marker_table() -> None:
         "services/api/netsec_control_plane/probe_specs.py",
         "services/api/netsec_control_plane/probe_spec_registry.py",
         "services/api/netsec_control_plane/capability_probe_executor.py",
-        "services/api/netsec_control_plane/runner_helpers.py",
+        "services/api/netsec_legacy_v2_runtime/runner_helpers.py",
     }
     assert readers <= allowed, f"unexpected reader of verdict_markers: {readers - allowed}"

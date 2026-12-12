@@ -114,7 +114,7 @@ def evaluate_runtime_ownership(
         module
         for module, text in sources.items()
         if "HostTargetLoopRunner(" in text
-        and module != "services/api/netsec_control_plane/host_target_worker.py"
+        and module != "services/api/netsec_legacy_v2_runtime/host_target_worker.py"
     ]
     if runner_constructors:
         failures.append({"kind": "host_runner_constructed_outside_owner", "modules": runner_constructors})

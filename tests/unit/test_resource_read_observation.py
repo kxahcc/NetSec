@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages/contracts"))
 sys.path.insert(0, str(ROOT / "services/api"))
 
-from netsec_control_plane.runner_helpers import _synthetic_finding  # noqa: E402
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_legacy_v2_runtime.runner_helpers import _synthetic_finding  # noqa: E402
+from netsec_legacy_v2_runtime.agent_worker_runner import (  # noqa: E402
     _TaskToolRuntime,
 )
 from netsec_control_plane.resource_reader import (  # noqa: E402
