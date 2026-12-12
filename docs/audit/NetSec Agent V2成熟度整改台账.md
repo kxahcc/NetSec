@@ -3810,6 +3810,11 @@ API 也仍能进入旧 Host 快照分支。
 - framework lazy exports 不再发布旧 target-loop builder；
 - ownership manifest、release closure evidence、benchmark/prompt guards 全部改为显式指向
   `netsec_legacy_v2_runtime`。
+- 45 个已无 Runtime V3 producer 的 task code 和 45 个历史 next-action sentence 分别迁入
+  `task-messages-legacy.ts` / `LEGACY_NEXT_ACTION_SENTENCE_KEYS`；当前产品表只保留真实生产的
+  code，renderer 合并历史表继续支持旧 run 展示；
+- `run-vocabulary` 的 loop-note 校验把 legacy source 作为历史 producer 读取，不再要求产品
+  source 重新写出已退役文案。
 
 产品 `netsec_control_plane` 与 `netsec_agent_framework` 已无旧 Host execution/read-projection
 模块，也不再 import legacy 命名空间。该包仍不在 `pyproject.toml` product packages 中。

@@ -44,10 +44,6 @@ UPDATE_PRODUCERS = (
         "_cancel_superseded_stage1_tasks",
     ),
     (
-        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_worker_daemon.py",
-        "_watch_undrivable_closure_tasks",
-    ),
-    (
         REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py",
         "_task_specs_for_graph_node",
     ),
@@ -424,64 +420,6 @@ def test_the_guard_is_not_vacuous() -> None:
     # ...and the prose detector really does flag the shape this replaced.
     assert PROSE.search("Schedule this task when dependencies, scope and budget are ready.")
 
-#: The sentences the field still receives through ``_localized(envelope, zh, en)``.
-#:
-#: Those sites hand the call to ``next_action``, so the call site shows a name and the sentence
-#: hides inside it -- the reason a scan for prose literals reported this field clean while a
-#: quarter of its writers still narrated.  The set is closed in both directions: a new sentence
-#: fails, and a sentence that stops being written must be deleted, so converting a site is
-#: visible in this file.
-RUN_LANGUAGE_NEXT_ACTIONS = frozenset(
-    {
-        "Approve a higher run budget in the conversation, or close the run with a report from current findings.",
-        "Approve or reject the pending tool action in the Agent conversation.",
-        "Ask the model for an explicit verdict on those refs (reading the evidence first), then decide promotion.",
-        "Attach bounded probe tool evidence and attempted alternatives per refuted channel, or state the next tool/params/session/method change for unresolved channels, then retry.",
-        "Bind exact callback/readback/before-after evidence, then ask Evidence Judge to re-evaluate.",
-        "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate.",
-        "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available.",
-        "Continue the LLM tool loop with compact observations.",
-        "Emit a verdict for every channel: confirmed (proof ref + bound evidence), refuted (refuted_refs + negative evidence), or downgrade_to_evidence_only:<channel-id>:reason=<why>; do not skip any channel.",
-        "Emit one judgement per pending channel: channel_id (or channel), class, status (accepted/needs_evidence/refuted/inconclusive), evidence (target-bound ids), and one reason. When the evidence is thin, say needs_evidence and name what is missing.",
-        "Emit only the attack_paths JSON contract (path_id/title/chain/validation_sequence).",
-        "Emit only the validation_results JSON contract (verdict/evidence_ref_ids).",
-        "Enter steering guidance in the conversation and continue; it will be included in the next Worker context.",
-        "Later nodes continue from the bootstrapped candidate assets.",
-        "Later nodes continue validation from the recorded candidate findings without operator intervention.",
-        "Later nodes continue validation from the registered attack channels without operator intervention.",
-        "Later nodes may continue validation from the recorded surface facts and candidate findings.",
-        "Later nodes may supplement ownership conclusions when evidence is sufficient.",
-        "Narrow the task context or explicitly raise the role's per-task token budget before retrying.",
-        "Narrow the task context or raise the per-task budget before retrying.",
-        "Narrow the tool scope, use shorter timeouts, or split the work into smaller tasks before continuing.",
-        "Node completed as degraded; proceed to evidence judge and reporting. Unproven L4/L5 items are recorded truthfully in the report.",
-        "Raise this project's budget and continue the session, or narrow the work.",
-        "Reflect with L3 evidence, Knowledge/Skill context and emit explicit PoC/tool/helper strategy refs.",
-        "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
-        "Rename skill_draft.name with the distilled- prefix and retry.",
-        "Respawn a more focused subagent or raise its TTL budget to continue.",
-        "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract.",
-        "Retry the independent review with explicit evidence trace, redaction and generalization checks.",
-        "Review the mode_change_request rationale and scope; approve to switch manual_review/open_mode and continue, or reject so the Agent uses a lower-risk alternative.",
-        "Review the model output format or raise the output budget before retrying.",
-        "Review the recorded tool observations and failure cause; adjust steering and continue, raise the task turn budget, or create a focused retry branch.",
-        "Review the renewed tool gate or retry after restoring the durable task state.",
-        "Route to Host repair reflection with the Evidence Judge downgrade/needs-evidence feedback and bind exact target-side evidence before retrying promotion.",
-        "The Agent automatically continues this node with existing observations.",
-        "The next claim retries with a contract-correction instruction; escalation happens when the **same failure repeats** (no progress) or the backstop of {} attempts / the total turn budget is reached.",
-        "Continue in the conversation or adjust steering and retry.",
-        "Process the inbox messages and continue the current objective.",
-        "The task is cancelled; create a new task/branch to continue.",
-        "The task failed; respawn a more focused subagent or raise its budget to continue.",
-        "The next claim continues this task from the retained observations.",
-        "Worker stopped; the task is retained for recovery.",
-        "The next segment disables tools and only emits the node output contract.",
-        "The task is woken automatically when a message arrives; the Agent will process its inbox and continue.",
-        "refuted must cite a bounded probe tool evidence_ref plus attempted_alternatives; unresolved must carry repair_actions.",
-    }
-)
-
-
 def _english_arms(node: ast.AST) -> set[str]:
     """Every sentence the English arm of ``_localized(envelope, zh, en)`` can be.
 
@@ -580,21 +518,21 @@ SENTENCE_TABLE = REPO_ROOT / "apps" / "web" / "src" / "product" / "next-action-s
 NO_WORDS = "{}"
 
 
-def _console_sentence_keys() -> set[str]:
+def _console_sentence_keys() -> tuple[set[str], set[str]]:
     source = SENTENCE_TABLE.read_text(encoding="utf-8")
-    # Only the first export: the second one holds the sentences older runs recorded, which no
-    # producer writes any more -- reading it here would make every one of them look stale.
-    source = source[: source.index("LEGACY_NEXT_ACTION_SENTENCE_KEYS")]
-    return {
-        match.group(1).replace('\\"', '"')
-        for match in re.finditer(r'^\s*"((?:\\.|[^"\\])+)"\s*:', source, re.M)
-    }
+    current, legacy = source.split("export const LEGACY_NEXT_ACTION_SENTENCE_KEYS", 1)
+
+    def keys(block: str) -> set[str]:
+        return {
+            match.group(1).replace('\\"', '"')
+            for match in re.finditer(r'^\s*"((?:\\.|[^"\\])+)"\s*:', block, re.M)
+        }
+
+    return keys(current), keys(legacy)
 
 
 def test_every_run_language_sentence_has_a_console_phrase() -> None:
-    """The producers keep their sentence (the model reads the field back); the console owes the
-    operator the words.  A sentence with no phrase would be shown as raw English under a Chinese
-    heading, which is the thing this whole line of work is removing."""
+    """Current producers and historical records each keep only their own sentence table."""
 
     found = {
         " ".join(sentence.split()).lower()
@@ -602,38 +540,32 @@ def test_every_run_language_sentence_has_a_console_phrase() -> None:
         for sentence in _run_language_sentences(path)
         if sentence.strip() != NO_WORDS
     }
-    table = _console_sentence_keys()
-    assert len(table) >= 30, f"read only {len(table)} sentence(s) from the console table"
-    missing = sorted(found - table)
+    current, legacy = _console_sentence_keys()
+    assert len(legacy) >= 30, f"read only {len(legacy)} historical sentence(s)"
+    missing = sorted(found - legacy)
     assert missing == [], (
         "these sentences reach the operator with no phrase in the console's table: "
         + " | ".join(missing)
     )
-    stale = sorted(table - found)
+    stale = sorted(current - found)
     assert stale == [], (
         "the console's table names sentences no producer writes any more: " + " | ".join(stale)
     )
 
 
 def test_no_new_run_language_sentence_reaches_the_field() -> None:
-    """A platform sentence in the run's own language is still a sentence the console must read.
-
-    The console cannot tell it apart from the model's own next step, so it either guesses (the
-    substring table this work is removing) or shows English under a Chinese heading.  Publishing
-    a code is what lets the console say the words in the operator's language; the sentences below
-    are the sites that have not been converted yet, and the list can only shrink.
-    """
+    """Runtime V3's product surface publishes codes, never platform-authored sentences."""
 
     found: set[str] = set()
     for path in _producer_files():
         found |= _run_language_sentences(path)
-    assert len(RUN_LANGUAGE_NEXT_ACTIONS) >= 20, "the recorded set is empty; the guard is vacuous"
-    unexpected = sorted(found - RUN_LANGUAGE_NEXT_ACTIONS)
+    current, _legacy = _console_sentence_keys()
+    unexpected = sorted(found - current)
     assert unexpected == [], (
         "these sentences reach a task's next step through _localized; publish a code instead: "
         + " | ".join(unexpected)
     )
-    cleared = sorted(RUN_LANGUAGE_NEXT_ACTIONS - found)
+    cleared = sorted(current - found)
     assert cleared == [], (
         "these sentences are no longer written, so drop them from RUN_LANGUAGE_NEXT_ACTIONS: "
         + " | ".join(cleared)

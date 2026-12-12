@@ -45,6 +45,7 @@ const en = localeKeys("export const GENERATED_EN", "");
 
 const repoRoot = path.resolve(webRoot, "..", "..");
 const controlPlane = path.join(repoRoot, "services", "api", "netsec_control_plane");
+const legacyRuntime = path.join(repoRoot, "services", "api", "netsec_legacy_v2_runtime");
 
 /** The keys of one `const NAME: Record<string, string> = { ... };` table. */
 function tableKeys(marker) {
@@ -395,9 +396,11 @@ if (loopNotes.length < 2) {
   );
 }
 for (const note of loopNotes) {
-  const known = [...controlPlaneSources.values()].some((source) =>
-    source.toLowerCase().includes(note.toLowerCase()),
-  );
+  const legacySources = fs.readdirSync(legacyRuntime)
+    .filter((file) => file.endsWith(".py"))
+    .map((file) => fs.readFileSync(path.join(legacyRuntime, file), "utf8"));
+  const known = [...controlPlaneSources.values(), ...legacySources]
+    .some((source) => source.toLowerCase().includes(note.toLowerCase()));
   if (!known) {
     failures.push(
       `PLATFORM_LOOP_NOTES names "${note}", which no control-plane source writes any more; the check is stale`,

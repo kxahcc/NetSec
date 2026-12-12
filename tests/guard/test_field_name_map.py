@@ -22,24 +22,29 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(REPO_ROOT / "packages" / "contracts"))
 
 from netsec_legacy_v2_runtime.runner_helpers import LANDED_METADATA_KEYS  # noqa: E402
 
-CONTROL_PLANE = REPO_ROOT / "services" / "api" / "netsec_control_plane"
+CONTROL_PLANES = (
+    REPO_ROOT / "services" / "api" / "netsec_control_plane",
+    REPO_ROOT / "services" / "api" / "netsec_legacy_v2_runtime",
+)
 
 
 def _assigned_metadata_keys() -> set[str]:
     keys: set[str] = set()
-    for path in CONTROL_PLANE.glob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        keys.update(re.findall(r'metadata\["([a-z0-9_]+)"\]\s*=', text))
-        # Assignments that go through the map are invisible to a literal scan --
-        # resolve them, or the guard fails on the very refactor it asks for.
-        for asked in re.findall(r'metadata\[landed_metadata_key\("([a-z0-9_]+)"\)\]\s*=', text):
-            landed = LANDED_METADATA_KEYS.get(asked)
-            if landed:
-                keys.add(landed)
+    for control_plane in CONTROL_PLANES:
+        for path in control_plane.glob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            keys.update(re.findall(r'metadata\["([a-z0-9_]+)"\]\s*=', text))
+            # Assignments that go through the map are invisible to a literal scan --
+            # resolve them, or the guard fails on the very refactor it asks for.
+            for asked in re.findall(r'metadata\[landed_metadata_key\("([a-z0-9_]+)"\)\]\s*=', text):
+                landed = LANDED_METADATA_KEYS.get(asked)
+                if landed:
+                    keys.add(landed)
     return keys
 
 
@@ -61,7 +66,7 @@ def test_the_map_is_consumed_not_just_documented() -> None:
     normalizer resolves at least one model field *through* the map.)
     """
 
-    runner = (CONTROL_PLANE / "runner_helpers.py").read_text(encoding="utf-8")
+    runner = (CONTROL_PLANES[1] / "runner_helpers.py").read_text(encoding="utf-8")
     uses = runner.count("LANDED_METADATA_KEYS")
     assert uses >= 2, (
         "LANDED_METADATA_KEYS must be defined and used by the response "

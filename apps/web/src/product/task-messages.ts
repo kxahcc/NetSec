@@ -10,6 +10,8 @@
  * Codes shared with the project flow (`product/flow-messages.ts`) are not repeated here: the
  * console merges both tables into the one next-action vocabulary it renders.
  */
+import { LEGACY_TASK_NEXT_ACTION_CODE_KEYS } from "./task-messages-legacy";
+
 const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   await_dependencies_and_budget: "task.next.awaitDependencies",
   route_engagement_through_stages: "task.next.routeThroughStages",
@@ -40,8 +42,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   report_writer_superseded: "task.next.reportWriterSuperseded",
   // The runtime board closes rows the run never reached; this is the code the
   // sweep writes, and it had no phrase, so the console printed the raw token.
-  superseded_before_execution: "task.next.supersededBeforeExecution",
-  worker_pool_driver_blocked: "task.next.workerPoolDriverBlocked",
   // The framework bridge's own worker lanes (ledger C.150 domain D1).
   correlate_attack_paths: "task.next.correlateAttackPaths",
   load_host_skills: "task.next.loadHostSkills",
@@ -49,24 +49,8 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   draft_skill_for_review: "task.next.draftSkillForReview",
   // What a Host node's execution handler asks for when it downgrades coverage (ledger C.150, D1).
   platform_auto_retry: "task.next.platformAutoRetry",
-  retry_after_transient_model_error: "task.next.retryAfterTransientModelError",
-  resume_after_provider_recovery: "task.next.resumeAfterProviderRecovery",
-  retry_after_tool_registry_repair: "task.next.retryAfterToolRegistryRepair",
-  repair_model_provider_configuration: "task.next.repairModelProviderConfiguration",
-  emit_work_order_or_no_surface_for_every_core_class: "task.next.emitWorkOrderOrNoSurfaceForEveryCoreClass",
-  emit_one_work_order_per_handed_off_channel: "task.next.emitOneWorkOrderPerHandedOffChannel",
-  copy_hypothesis_contract_into_every_work_order: "task.next.copyHypothesisContractIntoEveryWorkOrder",
-  copy_proof_lane_id_into_every_candidate: "task.next.copyProofLaneIdIntoEveryCandidate",
-  copy_proof_lane_id_into_every_judgement: "task.next.copyProofLaneIdIntoEveryJudgement",
-  copy_proof_lane_id_into_every_poc_strategy: "task.next.copyProofLaneIdIntoEveryPocStrategy",
-  copy_proof_lane_id_into_every_proof_ref: "task.next.copyProofLaneIdIntoEveryProofRef",
   eval_report_not_accepted: "task.next.evalReportNotAccepted",
   host_run_terminal_task_closed: "task.next.hostRunTerminalTaskClosed",
-  engagement_settled_task_closed: "task.next.engagementSettledTaskClosed",
-  investigate_tool_filtering_cache: "task.next.investigateToolFilteringCache",
-  continue_with_refreshed_tool_schemas: "task.next.continueWithRefreshedToolSchemas",
-  emit_final_json_contract: "task.next.emitFinalJsonContract",
-  enable_native_tool_execution: "task.next.enableNativeToolExecution",
   no_work_look_for_more_surface: "task.next.noWorkLookForMoreSurface",
   work_selected_obligation: "task.next.workSelectedObligation",
   adjust_maintenance_filters: "task.next.adjustMaintenanceFilters",
@@ -74,7 +58,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   tick_worker_or_inspect_reports: "task.next.tickWorkerOrInspectReports",
   run_new_dispatch: "task.next.runNewDispatch",
   tick_pool_after_materialize: "task.next.tickPoolAfterMaterialize",
-  run_cve_lookup_for_versions: "task.next.runCveLookupForVersions",
   claim_task_and_return_facts: "task.next.claimTaskAndReturnFacts",
   use_memory_to_avoid_repeats: "task.next.useMemoryToAvoidRepeats",
   use_cited_hits_for_reasoning: "task.next.useCitedHitsForReasoning",
@@ -104,18 +87,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   // What a dispatch decision or a worker's own default asks for next.
   resolve_operator_gate: "task.next.resolveOperatorGate",
   review_deferred_lanes_and_retry: "task.next.reviewDeferredLanesAndRetry",
-  continue_routing_or_judge_evidence: "task.next.continueRoutingOrJudgeEvidence",
-  await_operator_decision: "task.next.awaitOperatorDecision",
   use_agent_worker_or_diagnostics: "task.next.useAgentWorkerOrDiagnostics",
-  run_reflection_for_hypotheses: "task.next.runReflectionForHypotheses",
-  bind_candidate_url_and_context: "task.next.bindCandidateUrlAndContext",
-  emit_missing_channel_verdicts: "task.next.emitMissingChannelVerdicts",
-  emit_l3_verdict_for_every_channel: "task.next.emitL3VerdictForEveryChannel",
-  continue_host_target_loop_or_record_gap: "task.next.continueHostTargetLoopOrRecordGap",
-  narrow_node_inputs_or_record_gap: "task.next.narrowNodeInputsOrRecordGap",
-  raise_output_budget_and_retry: "task.next.raiseOutputBudgetAndRetry",
-  rewrite_proof_refs_with_bindings: "task.next.rewriteProofRefsWithBindings",
-  enumerate_authenticated_surface: "task.next.enumerateAuthenticatedSurface",
   direct_report_writer_running: "task.next.directReportWriterRunning",
   enable_worker_pool: "task.next.enableWorkerPool",
   resume_pool_after_blockers: "task.next.resumePoolAfterBlockers",
@@ -128,22 +100,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   switch_risk_mode_before_command_primitive: "task.next.switchRiskModeBeforeCommandPrimitive",
   // The persistent Host target session.  One logical target owns one task while it moves
   // through evidence collection, gates, subagents and close-out.
-  review_host_target_gate: "task.next.reviewHostTargetGate",
-  wait_for_subagent_result: "task.next.waitForSubagentResult",
-  host_target_loop_finished: "task.next.hostTargetLoopFinished",
-  host_target_loop_budget_exhausted: "task.next.hostTargetLoopBudgetExhausted",
-  host_run_cancelled: "task.next.hostRunCancelled",
-  do_not_duplicate_host_runner: "task.next.duplicateHostRunnerSkipped",
-  discard_late_worker_write: "task.next.discardLateWorkerWrite",
-  inspect_host_target_loop_failure: "task.next.inspectHostTargetLoopFailure",
-  inspect_host_target_contract_exhaustion: "task.next.inspectHostTargetContractExhaustion",
   // Codes on the evidence path that previously reached the console as raw tokens.
-  continue_host_proof_loop: "task.next.continueHostProofLoop",
-  continue_with_evidence_only_finding: "task.next.continueWithEvidenceOnlyFinding",
-  establish_or_refute_auth_session_before_access_completion: "task.next.establishOrRefuteAuthSessionBeforeAccessCompletion",
-  call_stage1_prioritisation_with_mapped_items: "task.next.callStage1PrioritisationWithMappedItems",
-  remove_out_of_scope_work_orders: "task.next.removeOutOfScopeWorkOrders",
-  repair_l2_hypothesis_contract: "task.next.repairL2HypothesisContract",
   report_writer_completed: "task.next.reportWriterCompleted",
   report_writer_completed_superseded_by_newer_success: "task.next.reportWriterCompletedSuperseded",
   retry_report_writer_after_process_interruption: "task.next.retryReportWriterAfterProcessInterruption",
@@ -153,4 +110,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
 };
 
 /** The task records' next-step codes, for the shared next-action vocabulary. */
-export const TASK_NEXT_ACTION_CODE_KEYS = TASK_NEXT_ACTION_KEYS;
+export const TASK_NEXT_ACTION_CODE_KEYS = {
+  ...LEGACY_TASK_NEXT_ACTION_CODE_KEYS,
+  ...TASK_NEXT_ACTION_KEYS,
+};
