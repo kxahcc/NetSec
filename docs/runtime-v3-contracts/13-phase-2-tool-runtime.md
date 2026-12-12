@@ -57,23 +57,6 @@ Browser and shell state are run resources, not one-shot adapter calls.
   cleanup hooks so browser processes and persistent shells cannot outlive the
   run.
 
-## Persistent resources
-
-Browser and shell state are run resources, not one-shot adapter calls.
-
-- `PlaywrightBrowserDriver` serializes every Playwright operation on one worker
-  thread and keeps one browser context/page per `session_id`;
-- browser `create`, `navigate`, `inspect`, `evaluate`, `fill`, `click`, `press`,
-  `wait`, `screenshot`, `close` and `list` operate on that persistent session;
-- `exec.session.create`, `exec.session.run`, `exec.session.list` and
-  `exec.session.close` preserve shell environment and working directory across
-  kernel steps;
-- browser `create`, `close` and `list` without a target are bound to the task's
-  authorized target for policy evaluation but perform no network request;
-- terminal close, cancellation and manager `finally` paths call registered
-  cleanup hooks so browser processes and persistent shells cannot outlive the
-  run.
-
 ## Error and retry semantics
 
 Timeout, transport, policy, scope and process-crash errors remain structured
