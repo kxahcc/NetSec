@@ -3748,3 +3748,7 @@ worker pool 的历史只读类型仍暂时保留给旧记录；它们不再产�
 Playbook execute 的前端请求全部移除；旧组件保留的入口为 inert 状态，不发网络请求。实际执行、暂停、
 恢复、取消和审批统一由 Runtime V3 run 面板负责。前端 requestJson 与真实 FastAPI 路由对账结果
 为 `missing=0`，测试中的 retired-prefix 豁免已删除：未来任何未实现前端请求都会直接阻断。
+
+前端合同测试同步改为检查 `RuntimeV3RunsPanel -> RuntimeV3RunPanel` 的稳定组合，并新增
+guard 禁止已退役 Agent Runtime/Framework/Actions/Graph、Host prepare/evidence-sync 和
+Playbook execute 路径回流。guard 数量因此保持冻结基线，而不是通过删测试降低门槛。

@@ -42,6 +42,21 @@ def test_worker_pool_preflight_control_module_stays_deleted() -> None:
     assert all(not (control / name).exists() for name in RETIRED_CONTROL_FILES)
 
 
+def test_frontend_cannot_call_retired_agent_runtime_execution_paths() -> None:
+    api = (ROOT / "apps" / "web" / "src" / "api.ts").read_text(encoding="utf-8")
+    without_config = api.replace("/agent-runtime-config", "")
+    for forbidden in (
+        "/agent-runtime",
+        "/agent-framework",
+        "/agent-actions",
+        "/agent-graph",
+        "/host-runs:prepare",
+        "/host-runs/evidence-syncs",
+        "/playbooks/${encodeURIComponent(playbookId)}:run",
+    ):
+        assert forbidden not in without_config
+
+
 def test_legacy_worker_cli_entrypoints_cannot_return() -> None:
     source = (
         ROOT / "services" / "api" / "netsec_control_plane" / "cli.py"

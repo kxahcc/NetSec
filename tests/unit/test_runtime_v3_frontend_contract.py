@@ -9,6 +9,7 @@ WEB = ROOT / "apps" / "web" / "src"
 
 def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
     panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(encoding="utf-8")
+    runs_panel = (WEB / "components" / "runtime-v3-runs-panel.tsx").read_text(encoding="utf-8")
     task_center = (WEB / "features" / "tasks" / "TaskCenterPage.tsx").read_text(
         encoding="utf-8"
     )
@@ -16,8 +17,10 @@ def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
         encoding="utf-8"
     )
 
-    assert "RuntimeV3RunPanel" in task_center
-    assert "RuntimeV3RunPanel" in cockpit
+    assert "RuntimeV3RunsPanel" in task_center
+    assert "RuntimeV3RunsPanel" in cockpit
+    assert "RuntimeV3RunPanel" in runs_panel
+    assert "runtimeV3Runs" in runs_panel
     assert "runtime_v3_run_id" in panel
     assert "pauseRuntimeV3Run" in panel
     assert "resumeRuntimeV3Run" in panel
