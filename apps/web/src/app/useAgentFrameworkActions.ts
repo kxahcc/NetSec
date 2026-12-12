@@ -1,96 +1,10 @@
-import { api } from "../api";
-import { optionalInt, splitListText } from "../app-support";
-import type {
-  EngagementAgentFrameworkStateResponse,
-  EngagementAgentGraphRunResponse,
-} from "../types";
-import { compact } from "../ui-format";
+type AsyncAction = (..._args: unknown[]) => Promise<void>;
 
-export interface AgentFrameworkRunForm {
-  explicitGoal: string;
-  maxNodes: string;
-  approvedInterruptIds: string;
-  branchId: string;
-  requireLangGraph: boolean;
-}
-
-export interface UseAgentFrameworkActionsInput {
-  currentEngagementId: string;
-  form: AgentFrameworkRunForm;
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
-  setLastAgentFrameworkRun: (payload: EngagementAgentGraphRunResponse | null) => void;
-  setAgentFrameworkState: (payload: EngagementAgentFrameworkStateResponse | null) => void;
-  setAgentFrameworkNotice: (message: string) => void;
-  refreshEngagement: (
-    engagementId?: string,
-    options?: { silent?: boolean; includeEvents?: boolean },
-  ) => Promise<void>;
-}
-
-export function useAgentFrameworkActions({
-  currentEngagementId,
-  form,
-  L,
-  setLastAgentFrameworkRun,
-  setAgentFrameworkState,
-  setAgentFrameworkNotice,
-  refreshEngagement,
-}: UseAgentFrameworkActionsInput) {
-  function requireEngagement() {
-    if (!currentEngagementId) {
-      throw new Error("Create or select an engagement first.");
-    }
-    return currentEngagementId;
-  }
-
-  async function dryRunAgentFrameworkGraph() {
-    const engagementId = requireEngagement();
-    const payload = (await api.dryRunEngagementAgentFrameworkGraph(engagementId, {
-      explicit_goal: form.explicitGoal.trim(),
-      max_nodes: optionalInt(form.maxNodes) ?? 12,
-      approved_interrupt_ids: splitListText(form.approvedInterruptIds),
-      branch_id: form.branchId.trim(),
-      require_langgraph: form.requireLangGraph,
-      actor_id: "operator",
-      reason: "web console requested engagement-backed Agent graph dry-run",
-    })) as EngagementAgentGraphRunResponse;
-    setLastAgentFrameworkRun(payload);
-    setAgentFrameworkState(payload.state);
-    setAgentFrameworkNotice(
-      L("generated.graphDryRunNotice", {
-        value1: compact(payload.graph_run.final_state.next_action, 120),
-      }),
-    );
-    await refreshEngagement(engagementId, { silent: true });
-  }
-
-  async function runAgentFrameworkGraph() {
-    const engagementId = requireEngagement();
-    const payload = (await api.runEngagementAgentFrameworkGraph(engagementId, {
-      explicit_goal: form.explicitGoal.trim(),
-      max_nodes: optionalInt(form.maxNodes) ?? 12,
-      approved_interrupt_ids: splitListText(form.approvedInterruptIds),
-      branch_id: form.branchId.trim(),
-      require_langgraph: true,
-      handler_mode: "production_plan",
-      actor_id: "operator",
-      reason: "web console requested engagement-backed Agent graph production-plan run",
-    })) as EngagementAgentGraphRunResponse;
-    setLastAgentFrameworkRun(payload);
-    setAgentFrameworkState(payload.state);
-    setAgentFrameworkNotice(
-      L("generated.productionGraph", {
-        value3: compact(
-          payload.graph_run.final_state.next_action,
-          120,
-        ),
-      }),
-    );
-    await refreshEngagement(engagementId, { silent: true });
-  }
-
+/** V2 LangGraph execution is retired; Runtime V3 runs are started through the V3 API. */
+export function useAgentFrameworkActions(_input: unknown) {
+  const disabled: AsyncAction = async () => undefined;
   return {
-    dryRunAgentFrameworkGraph,
-    runAgentFrameworkGraph,
+    dryRunAgentFrameworkGraph: disabled,
+    runAgentFrameworkGraph: disabled,
   };
 }

@@ -934,25 +934,6 @@ export function DeepTestPage({
                 <Tag color="blue" title={playbook.playbook_id}>
                   {playbookDisplayName(playbook.playbook_id, playbook.name, L)}
                 </Tag>
-                <Button
-                  size="small"
-                  onClick={() =>
-                    runAction(async () => {
-                      await api.runPlaybook(playbook.playbook_id, {
-                        engagement_id: engagementId,
-                        context: { url: engagementId },
-                        actor_id: "operator",
-                      });
-                      setGovernanceMessage(
-                        L("deepTest.playbookStarted", {
-                          name: playbookDisplayName(playbook.playbook_id, playbook.name, L),
-                        }),
-                      );
-                    }, L("generated.deepTestRunPlaybook"))
-                  }
-                >
-                  {L("generated.deepTestRunPlaybook")}
-                </Button>
               </Space>
             ))}
           </Space>

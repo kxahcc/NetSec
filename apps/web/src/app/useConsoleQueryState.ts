@@ -5,6 +5,7 @@ import { netsecQueryKeys } from "../product/query-keys";
 import type { WorkspaceId } from "../product/workspaces";
 import type {
   AgentActionCandidateListResponse,
+  AgentActionCandidate,
   ActionRequest,
   AgentConversationListResponse,
   AgentRuntimeDispatchJobListResponse,
@@ -17,6 +18,7 @@ import type {
   ConversationMemorySnapshot,
   EngagementAgentFrameworkStateResponse,
   EngagementAgentGraphRunHistoryResponse,
+  EngagementAgentGraphRunHistoryRecord,
   EngagementSkillSelectionResponse,
   EngagementSummary,
   EventListResponse,
@@ -24,6 +26,7 @@ import type {
   FlowStateResponse,
   HealthStatus,
   HostRunEvidenceSyncListResponse,
+  HostRunEvidenceSyncRecord,
   HostRunRecord,
   KnowledgeCatalogEntry,
   KnowledgeIndexRunListResponse,
@@ -242,70 +245,10 @@ export function useConsoleQueryState({
     () => api.evidence(scopedEngagementId) as Promise<{ evidence_refs: EvidenceReference[] }>,
     hasEngagement && (isCockpit || isHost || isReports),
   );
-  const frameworkState = useSafeQuery(
-    engagement.frameworkState(scopedEngagementId),
-    () => api.engagementAgentFrameworkState(scopedEngagementId) as Promise<EngagementAgentFrameworkStateResponse>,
-    hasEngagement && (isCockpit || isRuntime),
-  );
-  const frameworkRuns = useSafeQuery(
-    engagement.frameworkRuns(scopedEngagementId),
-    () => api.engagementAgentFrameworkRuns(scopedEngagementId) as Promise<EngagementAgentGraphRunHistoryResponse>,
-    hasEngagement && (isCockpit || isRuntime),
-  );
-  const runtime = useSafeQuery(
-    engagement.runtime(scopedEngagementId),
-    () => api.agentRuntime(scopedEngagementId, true) as Promise<AgentRuntimeSnapshot>,
-    hasEngagement && (isCockpit || isRuntime),
-  );
-  // Project switching can temporarily retain the prior project's selected
-  // Runtime session. Validate it against the newly loaded engagement before
-  // constructing a cockpit request; otherwise the API correctly returns 400
-  // for a conversation id that belongs to another project.
-  const runtimeSessions = runtime.data?.sessions || [];
-  const scopedRuntimeSessionId = runtimeSessions.some(
-    (session) => session.session_id === selectedRuntimeSessionId,
-  )
-    ? selectedRuntimeSessionId
-    : "";
-  const scopedRuntimeSessionTaskId = scopedRuntimeSessionId
-    && (runtime.data?.tasks || []).some(
-      (task) => task.task_id === selectedRuntimeSessionTaskId,
-    )
-    ? selectedRuntimeSessionTaskId
-    : "";
-  const runtimeSessionCockpit = useSafeQuery(
-    engagement.runtimeSessionCockpit(
-      scopedEngagementId,
-      scopedRuntimeSessionId,
-      scopedRuntimeSessionTaskId,
-    ),
-    () =>
-      api.agentRuntimeSessionCockpit(
-        scopedEngagementId,
-        scopedRuntimeSessionId,
-        scopedRuntimeSessionTaskId,
-      ) as Promise<AgentRuntimeSessionCockpitResponse>,
-    hasEngagement && Boolean(scopedRuntimeSessionId) && (isCockpit || isRuntime),
-  );
-  const runtimeDispatchJobs = useSafeQuery(
-    engagement.runtimeDispatchJobs(scopedEngagementId),
-    () => api.agentRuntimeDispatchJobs(scopedEngagementId) as Promise<AgentRuntimeDispatchJobListResponse>,
-    hasEngagement && isRuntime,
-  );
   const memory = useSafeQuery(
     engagement.conversationMemory(scopedEngagementId),
     () => api.conversationMemory(scopedEngagementId) as Promise<ConversationMemorySnapshot>,
     hasEngagement && isCockpit,
-  );
-  const hostEvidenceSyncs = useSafeQuery(
-    engagement.hostEvidenceSyncs(scopedEngagementId),
-    () => api.hostEvidenceSyncs(scopedEngagementId) as Promise<HostRunEvidenceSyncListResponse>,
-    hasEngagement && isHost,
-  );
-  const hostRuns = useSafeQuery(
-    engagement.hostRuns(scopedEngagementId),
-    () => api.hostRuns(scopedEngagementId) as Promise<{ host_runs: HostRunRecord[] }>,
-    hasEngagement && (isAssets || isHost || isReports),
   );
   // Full event lists are heavy for large projects (hundreds of KB to MBs).
   // The cockpit needs them live; the reports audit tab fetches its own bounded
@@ -319,11 +262,6 @@ export function useConsoleQueryState({
         eventTypes: VISIBLE_ACTIVITY_EVENT_TYPES,
       }) as Promise<EventListResponse>,
     hasEngagement && isCockpit,
-  );
-  const agentActions = useSafeQuery(
-    engagement.agentActions(scopedEngagementId),
-    () => api.agentActions(scopedEngagementId) as Promise<AgentActionCandidateListResponse>,
-    hasEngagement && (isCockpit || isHost),
   );
   const report = useSafeQuery(
     engagement.report(scopedEngagementId, responseLanguage),
@@ -430,17 +368,17 @@ export function useConsoleQueryState({
     webAssessment: blankConversationIntent ? null : pickNullable(webAssessment.data, null),
     assetGraph: blankConversationIntent ? null : pickNullable(assetGraph.data, null),
     evidenceRefs: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(evidence.data, [], (value) => value?.evidence_refs || []),
-    agentFrameworkState: blankConversationIntent ? null : pickNullable(frameworkState.data, null),
-    agentFrameworkRuns: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(frameworkRuns.data, [], (value) => value?.runs || []),
-    agentRuntime: blankConversationIntent ? null : pickNullable(runtime.data, null),
-    runtimeSessionCockpit: blankConversationIntent ? null : pickNullable(runtimeSessionCockpit.data, null),
-    runtimeDispatchJobs: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(runtimeDispatchJobs.data, [], (value) => value?.jobs || []),
+    agentFrameworkState: null as EngagementAgentFrameworkStateResponse | null,
+    agentFrameworkRuns: [] as EngagementAgentGraphRunHistoryRecord[],
+    agentRuntime: null as AgentRuntimeSnapshot | null,
+    runtimeSessionCockpit: null as AgentRuntimeSessionCockpitResponse | null,
+    runtimeDispatchJobs: [] as AgentRuntimeDispatchJobListResponse[],
     conversationMemory: blankConversationIntent ? null : pickNullable(memory.data, null),
-    hostEvidenceSyncs: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(hostEvidenceSyncs.data, [], (value) => value?.syncs || []),
-    hostRuns: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(hostRuns.data, [], (value) => value?.host_runs || []),
+    hostEvidenceSyncs: [] as HostRunEvidenceSyncRecord[],
+    hostRuns: [] as HostRunRecord[],
     events: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(events.data, [], (value) => value?.events || []),
-    agentActions: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(agentActions.data, [], (value) => value?.candidates || []),
-    agentActionMetrics: blankConversationIntent ? EMPTY_QUERY_METRICS : pickNullable(agentActions.data, null)?.metrics || EMPTY_QUERY_METRICS,
+    agentActions: [] as AgentActionCandidate[],
+    agentActionMetrics: EMPTY_QUERY_METRICS,
     engagementReport: blankConversationIntent ? null : pickNullable(report.data, null),
     operatorIntakeHistory: blankConversationIntent ? null : pickNullable(operatorIntake.data, null),
     operatorIntakePlan: blankConversationIntent ? null : pickNullable(operatorIntake.data, null)?.latest_plan || null,

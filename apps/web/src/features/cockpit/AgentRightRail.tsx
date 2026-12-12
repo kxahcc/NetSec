@@ -20,7 +20,6 @@ import type {
 } from "../../types";
 import { ContextConnectorsCard } from "./ContextConnectorsCard";
 import { CurrentTaskCard } from "./CurrentTaskCard";
-import { AgentGraphPanel } from "./AgentGraphPanel";
 import { HttpExchangePanel } from "./HttpExchangePanel";
 import { AgentRepairPanel } from "./AgentRepairPanel";
 import { HumanGatePanel } from "./HumanGatePanel";
@@ -235,10 +234,6 @@ export function AgentRightRail({
           onContinue={onContinue}
           onFork={onFork}
         />
-      ) : null}
-
-      {taskCreated ? (
-        <AgentGraphPanel engagementId={currentEngagementId} live={liveExecution} />
       ) : null}
 
       {/* The HTTP trail is a property of the engagement, not of the composer

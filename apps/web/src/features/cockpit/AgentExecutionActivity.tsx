@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Alert, Descriptions, Space, Timeline, Typography } from "antd";
 
-import { api } from "../../api";
 import { Badge } from "../../components/ui";
 import {
   cleanText,
@@ -336,76 +335,10 @@ export function AgentExecutionActivity({
 }
 
 export function useLiveModelStream(
-  task: AgentRuntimeTask | null,
-  events: AgentEvent[],
+  _task: AgentRuntimeTask | null,
+  _events: AgentEvent[],
 ): { active: boolean; text: string } {
-  const [text, setText] = useState("");
-  const [active, setActive] = useState(false);
-  const cursorRef = useRef(0);
-  const textRef = useRef("");
-  const executionRef = useRef("");
-  const pollIntervalMs = 700;
-
-  const modelEvents = events.filter((event) => event.event_type.startsWith("agent_runtime.model_call_"));
-  const lastModelEvent = modelEvents[modelEvents.length - 1] || null;
-  const streaming = Boolean(
-    lastModelEvent &&
-      ["agent_runtime.model_call_started", "agent_runtime.model_call_queued"].includes(lastModelEvent.event_type),
-  );
-  const executionId = String(lastModelEvent?.payload?.execution_id || "");
-
-  useEffect(() => {
-    if (!task || !streaming) {
-      cursorRef.current = 0;
-      textRef.current = "";
-      setText("");
-      setActive(false);
-      return;
-    }
-    if (executionRef.current !== executionId) {
-      executionRef.current = executionId;
-      cursorRef.current = 0;
-      textRef.current = "";
-      setText("");
-    }
-    setActive(true);
-    let cancelled = false;
-    let finished = false;
-    let handle = 0;
-    const tick = async () => {
-      if (cancelled) return;
-      if (window.document.hidden) return;
-      try {
-        const tail = await api.modelStreamTail(task.engagement_id, task.task_id, executionId, cursorRef.current);
-        if (cancelled) return;
-        if (tail.done) {
-          finished = true;
-          setActive(false);
-          if (handle) window.clearInterval(handle);
-          return;
-        }
-        if (tail.seq > cursorRef.current) {
-          cursorRef.current = tail.seq;
-          if (tail.text) {
-            textRef.current += tail.text;
-            setText(textRef.current);
-          }
-        }
-      } catch {
-        // Transient stream fetch failures must not disturb the cockpit.
-      }
-    };
-    handle = window.setInterval(() => {
-      if (!finished) void tick();
-    }, pollIntervalMs);
-    void tick();
-    return () => {
-      cancelled = true;
-      window.clearInterval(handle);
-    };
-  }, [task?.task_id, streaming, executionId, lastModelEvent?.event_id]);
-
-  return { active, text };
+  return { active: false, text: "" };
 }
 
 function activityColor(event: AgentEvent): string {

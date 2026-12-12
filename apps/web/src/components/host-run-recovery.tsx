@@ -46,7 +46,6 @@ export interface HostRunRecoveryPanelProps {
   syncHostRunEvidence: (runId?: string) => Promise<unknown>;
   selectedHostRun: HostRunRecord | null;
   selectedHostRunId: string;
-  cancelHostRun: (runId: string, terminateProcess?: boolean) => Promise<void>;
   TERMINAL_HOST_RUN_STATUSES: ReadonlySet<string>;
   recoveryNotice: string;
   runAction: RunAction;
@@ -160,7 +159,6 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
     syncHostRunEvidence,
     selectedHostRun,
     selectedHostRunId,
-    cancelHostRun,
     TERMINAL_HOST_RUN_STATUSES,
     recoveryNotice,
     runAction,
@@ -334,15 +332,6 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                     disabled={!selectedHostRun?.log_artifact_uri}
                   >
                     {L("generated.syncEvidence")}
-                  </Button>
-                  <Button
-                    danger
-                    onClick={() =>
-                      selectedHostRunId && runAction(() => cancelHostRun(selectedHostRunId), L("generated.cancelHostRunFailed"))
-                    }
-                    disabled={!selectedHostRun || TERMINAL_HOST_RUN_STATUSES.has(selectedHostRun.status)}
-                  >
-                    {L("generated.cancelRun")}
                   </Button>
                 </Space>
                 <p className="muted">{L("generated.useLatestToResumeFromTheMostRecentCheckpointOrPickOne")}</p>

@@ -106,3 +106,11 @@ def test_scope_create_and_start_dispatches_runtime_v3_after_identity_creation() 
     start = scope_page.index("api.startRuntimeV3EngagementRun", create)
     assert start > create
 
+
+def test_frontend_has_no_retired_agent_runtime_execution_calls() -> None:
+    source = (ROOT / "apps" / "web" / "src" / "api.ts").read_text(encoding="utf-8")
+    assert "/agent-runtime" not in source.replace("/agent-runtime-config", "")
+    assert "/agent-framework" not in source
+    assert "/agent-actions" not in source
+    assert "/agent-graph" not in source
+

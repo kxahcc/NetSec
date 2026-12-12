@@ -14,7 +14,6 @@ import type { useConsoleRemoteState } from "./useConsoleRemoteState";
 import { useEngagementWorkflowActions } from "./useEngagementWorkflowActions";
 import { useHostRecoveryActions } from "./useHostRecoveryActions";
 import { useKnowledgeActions } from "./useKnowledgeActions";
-import { useRuntimeActions } from "./useRuntimeActions";
 import type { useRunAction } from "./useRunAction";
 import { useSettingsActions } from "./useSettingsActions";
 import { useSkillActions } from "./useSkillActions";
@@ -118,45 +117,6 @@ export function useConsoleActionBundles({
     refreshEngagement,
   });
 
-  const runtimeActions = useRuntimeActions({
-    currentEngagementId: localState.currentEngagementId,
-    selectedAssetIds: remoteState.selectedAssetIds,
-    selectedHostRunId: localState.selectedHostRunId,
-    selectedRuntimeTaskId: localState.selectedRuntimeTaskId,
-    selectedConversationId: localState.selectedConversationId,
-    selectedRuntimeTask: derivedState.selectedRuntimeTask,
-    selectedRuntimeSessionId: localState.selectedRuntimeSessionId,
-    selectedRuntimeSession: derivedState.selectedRuntimeSession,
-    selectedRuntimeSessionTaskId: derivedState.selectedRuntimeSessionTaskId,
-    flowCurrentPhase: remoteState.flowState?.current_phase || null,
-    runtimeCurrentPhase: remoteState.agentRuntime?.current_phase || null,
-    runtimeTaskDraft: localState.runtimeTaskDraft,
-    runtimeTaskUpdate: localState.runtimeTaskUpdate,
-    runtimeLeaseForm: localState.runtimeLeaseForm,
-    runtimeWorkerReportForm: localState.runtimeWorkerReportForm,
-    runtimePlanForm: localState.runtimePlanForm,
-    runtimeClaimForm: localState.runtimeClaimForm,
-    runtimeSchedulerForm: localState.runtimeSchedulerForm,
-    runtimeDispatchForm: localState.runtimeDispatchForm,
-    runtimeSessionForm: localState.runtimeSessionForm,
-    L,
-    setNotice: localState.setNotice,
-    setRuntimeNotice: localState.setRuntimeNotice,
-    setRecoveryNotice: localState.setRecoveryNotice,
-    setAgentRuntime: remoteState.setAgentRuntime,
-    setSelectedRuntimeTaskId: localState.setSelectedRuntimeTaskId,
-    setSelectedConversationId: localState.setSelectedConversationId,
-    setSelectedRuntimeSessionId: localState.setSelectedRuntimeSessionId,
-    setRuntimeTaskDraft: localState.setRuntimeTaskDraft,
-    setRuntimeTaskUpdate: localState.setRuntimeTaskUpdate,
-    setRuntimeLeaseForm: localState.setRuntimeLeaseForm,
-    setLastRuntimeDispatch: remoteState.setLastRuntimeDispatch,
-    setLastRuntimeDispatchLoop: remoteState.setLastRuntimeDispatchLoop,
-    setLastRuntimeTaskExecutionEnvelope: remoteState.setLastRuntimeTaskExecutionEnvelope,
-    setLastRuntimeTaskToolLoop: remoteState.setLastRuntimeTaskToolLoop,
-    refreshEngagement: refreshEngagementInBackground,
-  });
-
   const knowledgeActions = useKnowledgeActions({
     L,
     queryClient,
@@ -204,9 +164,6 @@ export function useConsoleActionBundles({
     setHostRunRecovery: remoteState.setHostRunRecovery,
     setSelectedHostEvidenceSyncDetail: remoteState.setSelectedHostEvidenceSyncDetail,
     setSelectedHostEvidenceSyncId: localState.setSelectedHostEvidenceSyncId,
-    setAgentRuntime: remoteState.setAgentRuntime,
-    setSelectedRuntimeTaskId: localState.setSelectedRuntimeTaskId,
-    focusRuntimeTask: runtimeActions.focusRuntimeTask,
     loadHostRunRecovery: hostRecoveryActions.loadHostRunRecovery,
     afterMutation: engagementWorkflowActions.afterMutation,
   });
@@ -299,7 +256,6 @@ export function useConsoleActionBundles({
     ...hostRecoveryActions,
     ...engagementWorkflowActions,
     ...agentFrameworkActions,
-    ...runtimeActions,
     ...knowledgeActions,
     ...skillActions,
     ...agentActionQueueActions,
@@ -312,7 +268,6 @@ export function useConsoleActionBundles({
     hostRecoveryActions,
     engagementWorkflowActions,
     agentFrameworkActions,
-    runtimeActions,
     knowledgeActions,
     skillActions,
     agentActionQueueActions,

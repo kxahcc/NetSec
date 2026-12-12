@@ -16,20 +16,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api";
 import type { ComponentProps } from "react";
 
-import { GraphRuntimeTraceCard } from "../../components/graph-runtime-trace-card";
 import { statusLabel } from "../../components/agent-conversation-labels";
 import { useAuth } from "../auth/auth-context";
-import { SessionCockpitCard } from "../../components/session-cockpit";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import {
-  RuntimeV3RunPanel,
-  runtimeV3RunIdForTask,
-} from "../../components/runtime-v3-run-panel";
+  RuntimeV3RunsPanel,
+} from "../../components/runtime-v3-runs-panel";
 import { Badge, Empty, Panel } from "../../components/ui";
 import type {
   ActionRequest,
-  AgentRuntimeSession,
-  AgentRuntimeSessionCockpitResponse,
   AgentRuntimeTask,
   EngagementAgentGraphRunHistoryRecord,
   EngagementSummary,
@@ -40,7 +35,6 @@ import type {
 import { compact, runtimeTaskTone } from "../../ui-format";
 import { formatTime, phaseLabel } from "./task-center-support";
 import type { RunAction, WorkspaceTarget } from "./task-center-support";
-import { getSessionControlCapabilities, hasLiveTaskExecution } from "../cockpit/session-control-capabilities";
 import {
   conversationRecordProductTitle,
   missionProductObjective,
@@ -57,7 +51,6 @@ import {
 import { netsecQueryKeys } from "../../product/query-keys";
 
 const { Text, Title } = Typography;
-type SessionCockpitCardProps = ComponentProps<typeof SessionCockpitCard>;
 
 interface TaskCenterPageProps {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -68,7 +61,6 @@ interface TaskCenterPageProps {
   selectedMissionId: string;
   selectedConversationId: string;
   actionRequests: ActionRequest[];
-  selectedRuntimeSession: AgentRuntimeSession | null;
   selectedRuntimeTask: AgentRuntimeTask | null;
   agentGraphRuns: EngagementAgentGraphRunHistoryRecord[];
   latestAgentGraphRun: EngagementAgentGraphRunHistoryRecord | null;
@@ -82,21 +74,12 @@ interface TaskCenterPageProps {
   onSelectConversation: (conversation: ConversationRecord) => Promise<unknown> | unknown;
   onOpenWorkspace: (workspace: WorkspaceTarget) => void;
   onOpenReport: (mission: Mission) => Promise<unknown> | unknown;
-  onPauseSession: () => Promise<unknown> | unknown;
-  onContinueSession: () => Promise<unknown> | unknown;
-  onForkSession: (taskId?: string) => Promise<unknown> | unknown;
-  /** Pause or continue one mission's own session (the card never guesses which). */
-  onControlMissionSession: (
-    mission: Mission,
-    action: "pause" | "continue",
-  ) => Promise<unknown> | unknown;
   /** Cancel or restore the whole project (its conversations stop and stay stopped). */
   onControlProjectLifecycle: (
     engagementId: string,
     action: "cancel" | "restore",
   ) => Promise<unknown> | unknown;
   runAction: RunAction;
-  sessionCockpitProps: SessionCockpitCardProps;
   /** False until the project catalog has answered at least once; avoids
    *  rendering an authoritative-looking empty state during a control-plane
    *  restart or the first load. */
@@ -115,7 +98,6 @@ export function TaskCenterPage({
   selectedMissionId,
   selectedConversationId,
   actionRequests,
-  selectedRuntimeSession,
   selectedRuntimeTask,
   agentGraphRuns,
   latestAgentGraphRun,
@@ -129,13 +111,8 @@ export function TaskCenterPage({
   onSelectConversation,
   onOpenWorkspace,
   onOpenReport,
-  onPauseSession,
-  onContinueSession,
-  onForkSession,
-  onControlMissionSession,
   onControlProjectLifecycle,
   runAction,
-  sessionCockpitProps,
   engagementCatalogLoaded = true,
   missionsLoaded = true,
 }: TaskCenterPageProps) {
@@ -255,26 +232,6 @@ export function TaskCenterPage({
     .forEach((conversation, index) => branchOrdinalById.set(conversation.conversation_id, index + 1));
   const runningCount = missions.filter((item) => item.status === "running").length;
   const waitingCount = missions.filter((item) => item.status === "waiting_user").length;
-  const currentOperations = new Set(
-    sessionCockpitProps.cockpit?.available_operations.filter((item) => item.enabled).map((item) => item.operation_id) || [],
-  );
-  const cockpitTasks = sessionCockpitProps.cockpit
-    ? [sessionCockpitProps.cockpit.focus_task.task, ...sessionCockpitProps.cockpit.child_tasks]
-    : [];
-  const hasLiveExecution = cockpitTasks.some((task) =>
-    hasLiveTaskExecution(
-      task,
-      task.task_id === sessionCockpitProps.cockpit?.focus_task.task.task_id
-        ? sessionCockpitProps.cockpit.focus_task.has_active_lease
-        : false,
-    ),
-  );
-  const baseControls = getSessionControlCapabilities(selectedRuntimeSession, [...currentOperations]);
-  const controls = {
-    ...baseControls,
-    canContinue: baseControls.canContinue && !hasLiveExecution,
-  };
-
   function openProject(engagement: EngagementSummary, workspace: WorkspaceTarget) {
     void runAction(async () => {
       onSelectEngagement(engagement.engagement_id);
@@ -610,11 +567,7 @@ export function TaskCenterPage({
                           ? 1
                           : 0;
                       const resultWorkspace: WorkspaceTarget = mission.mission_type === "host_pentest" ? "host" : "assets";
-                      const missionTargetSession = selected ? sessionCockpitProps.cockpit?.target_session : null;
-                      const missionEvidenceCount = missionTargetSession?.host_run_id
-                        && mission.host_run_ids.includes(missionTargetSession.host_run_id)
-                        ? (missionTargetSession.evidence_count ?? missionTargetSession.evidence.length)
-                        : displayMission.evidence_refs.length;
+                      const missionEvidenceCount = displayMission.evidence_refs.length;
                       return (
                         <div className="mission-list-item" role="listitem" key={mission.mission_id}>
                           <Card className={`mission-card ${selected ? "selected" : ""}`} size="small">
@@ -674,43 +627,6 @@ export function TaskCenterPage({
                                 <Button icon={<EditOutlined />} onClick={() => handleRenameMission(mission)}>
                                   {L("generated.renameConversation")}
                                 </Button>
-                                {(() => {
-                                  // The card pauses or continues *its own* session -- the same
-                                  // action as the right-rail control and the composer button.
-                                  // A finished mission has nothing to pause, so the control stays
-                                  // visible and disabled rather than disappearing.
-                                  const status = String(mission.status || "").toLowerCase();
-                                  const pausable = ["running", "waiting_user"].includes(status);
-                                  // A cancelled project pauses every conversation and holds them
-                                  // there: the operator restores the project first.  Leaving this
-                                  // button live would only produce a rejected request, so it keeps
-                                  // the action it would perform ("resume") and explains why it
-                                  // cannot run right now.
-                                  const resumable = status === "paused";
-                                  const blockedByProjectCancel = resumable && Boolean(activeProject.cancelled);
-                                  return (
-                                    <Tooltip title={blockedByProjectCancel ? L("generated.projectCancelledResumeBlocked") : undefined}>
-                                      <Button
-                                        icon={resumable ? <PlayCircleOutlined /> : <PauseOutlined />}
-                                        disabled={(!pausable && !resumable) || blockedByProjectCancel}
-                                        onClick={() =>
-                                          runAction(
-                                            () =>
-                                              onControlMissionSession(
-                                                mission,
-                                                resumable ? "continue" : "pause",
-                                              ),
-                                            resumable
-                                              ? L("generated.continueMissionFailed")
-                                              : L("generated.pauseMissionFailed"),
-                                          )
-                                        }
-                                      >
-                                        {resumable ? L("generated.resume") : L("generated.pause")}
-                                      </Button>
-                                    </Tooltip>
-                                  );
-                                })()}
                                 <Button icon={<InboxOutlined />} onClick={() => handleArchiveMission(mission)}>
                                   {L("generated.archiveConversation")}
                                 </Button>
@@ -758,12 +674,7 @@ export function TaskCenterPage({
                   <Button type="primary" icon={<MessageOutlined />} onClick={onOpenCockpit}>
                     {L("generated.reviewHumanGate")}
                   </Button>
-                ) : controls.canContinue ? (
-                  <Button type="primary" icon={<PlayCircleOutlined />} onClick={() => runAction(onContinueSession, L("generated.continueMissionFailed"))}>{L("generated.continue.e52f972c")}</Button>
-                ) : (
-                  <Button icon={<PauseOutlined />} disabled={!controls.canPause} onClick={() => runAction(onPauseSession, L("generated.pauseMissionFailed"))}>{L("generated.pause")}</Button>
-                )}
-                <Button icon={<BranchesOutlined />} disabled={!controls.canFork} onClick={() => runAction(() => onForkSession(selectedRuntimeSession?.root_task_id), L("generated.forkMissionFailed"))}>{L("generated.forkCheckpoint")}</Button>
+                ) : null}
               </Space>
             </Flex>
 
@@ -796,17 +707,7 @@ export function TaskCenterPage({
         </Panel>
       ) : null}
 
-      {isAdmin ? (
-      <AdvancedSection
-        title={L("generated.developerDiagnostics")}
-        description={`${L("runtime.diagnostics.intro")} ${L("generated.inspectRawLanggraphCheckpointsRuntimeSchedulingAndSessionRecoveryState")}`}
-        className="span-12 runtime-advanced-section"
-      >
-        <GraphRuntimeTraceCard L={L} latestRun={latestAgentGraphRun} runs={agentGraphRuns} onOpenGates={onOpenCockpit} />
-        <SessionCockpitCard {...sessionCockpitProps} />
-      </AdvancedSection>
-      ) : null}
-      <RuntimeV3RunPanel runId={runtimeV3RunIdForTask(selectedRuntimeTask)} />
+      <RuntimeV3RunsPanel />
     </>
   );
 }

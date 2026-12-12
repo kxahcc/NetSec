@@ -3731,3 +3731,20 @@ V2 worker-pool API 已退役，但前端仍保留 service-preflight 卡片、wor
 - execution-authority guard 断言该 control module 不能重新出现。
 
 worker pool 的历史只读类型仍暂时保留给旧记录；它们不再产生任何可执行请求。
+
+### R223 Task Center / Cockpit 的 Runtime V3 run 列表（2026-12-12）
+
+页面此前只能通过旧 `AgentRuntimeTask.metadata.runtime_v3_run_id` 找到 V3 run；旧 task 查询移除后，
+新 run 在 UI 中没有稳定入口。新增 `RuntimeV3RunsPanel`：
+
+- 直接读取 `GET /runtime-v3/runs`；
+- 显示 objective、status、task type、turn/evidence 数和 terminal reason；
+- 选择任一 run 后复用 `RuntimeV3RunPanel` 的 timeline/evidence/approval/report 投影；
+- Task Center 与 Agent Cockpit 均接入该列表，不再依赖旧 AgentRuntimeTask 才能查看 V3。
+
+下一步删除旧 agent-runtime 查询与操作按钮，使前端不再请求已不存在的执行 API。
+
+该下一步已完成：Agent Runtime、Agent Framework、Agent Graph、Agent Actions、Host run 恢复和
+Playbook execute 的前端请求全部移除；旧组件保留的入口为 inert 状态，不发网络请求。实际执行、暂停、
+恢复、取消和审批统一由 Runtime V3 run 面板负责。前端 requestJson 与真实 FastAPI 路由对账结果
+为 `missing=0`，测试中的 retired-prefix 豁免已删除：未来任何未实现前端请求都会直接阻断。

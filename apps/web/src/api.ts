@@ -475,7 +475,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  agentFramework: () => requestJson("/agent-framework"),
   channelJournal: (engagementId: string, missionId = "") =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal${
       missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""
@@ -606,20 +605,6 @@ export const api = {
       `/engagements/${encodeURIComponent(engagementId)}/learning/${encodeURIComponent(recommendationId)}:ignore`,
       { method: "POST" },
     ),
-  engagementAgentFrameworkState: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-framework/state`),
-  engagementAgentFrameworkRuns: (engagementId: string, limit = 20) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-framework/runs?limit=${encodeURIComponent(String(limit))}`),
-  dryRunEngagementAgentFrameworkGraph: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-framework/graph:dry-run`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  runEngagementAgentFrameworkGraph: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-framework/graph:run`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   updateModelProvider: (body: unknown) =>
     requestJson("/model-provider", {
       method: "PUT",
@@ -802,25 +787,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  agentRuntime: (engagementId: string, lightweight = false) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime${lightweight ? "?lightweight=1" : ""}`,
-    ),
-  agentGraph: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-graph`),
-  agentGraphAgentEvents: (engagementId: string, agentId: string, limit = 30) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/agent-graph/agents/${encodeURIComponent(agentId)}/events?limit=${encodeURIComponent(String(limit))}`,
-    ),
   httpExchanges: (engagementId: string, limit = 50) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/http-exchanges?limit=${encodeURIComponent(String(limit))}`),
-  agentRuntimeDispatchJobs: (engagementId: string, limit = 50) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/dispatch-jobs?limit=${encodeURIComponent(String(limit))}`),
-  materializeAgentRuntimePlan: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:materialize-plan`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   conversationMemory: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/conversation-memory`),
   queryConversationMemory: (engagementId: string, body: unknown) =>
@@ -830,136 +798,6 @@ export const api = {
     }),
   annotateConversationMemory: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/conversation-memory:annotate`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  createAgentRuntimeTask: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  claimNextAgentRuntimeTask: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks:claim-next`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  tickAgentRuntimeScheduler: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:scheduler-tick`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  dispatchAgentRuntimeTasks: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:dispatch`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  dispatchAgentRuntimeLoop: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:dispatch-loop`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  updateAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:update`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  leaseAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:lease`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  heartbeatAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:heartbeat`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  releaseAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:release`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  cancelAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:cancel`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  reportAgentRuntimeWorkerResult: (engagementId: string, taskId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:worker-report`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  retryAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:retry`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  modelStreamTail: (engagementId: string, taskId: string, executionId: string, after: number) =>
-    requestJson<{
-      execution_id: string;
-      turn_index: number;
-      after: number;
-      seq: number;
-      text: string;
-      done: boolean;
-    }>(
-      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}/model-stream` +
-        `?execution_id=${encodeURIComponent(executionId)}&after=${after}`,
-    ),
-  agentRuntimeTaskExecutionEnvelope: (engagementId: string, taskId: string, actorId = "web_console") =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(
-        taskId,
-      )}/execution-envelope?actor_id=${encodeURIComponent(actorId)}`,
-    ),
-  agentRuntimeTaskToolLoop: (engagementId: string, taskId: string, limit = 50) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(
-        taskId,
-      )}/tool-loop?limit=${encodeURIComponent(String(limit))}`,
-    ),
-  agentRuntimeSessionCockpit: (engagementId: string, sessionId: string, taskId = "", includeSnapshot = false) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(
-        sessionId,
-      )}/cockpit?${new URLSearchParams({
-        ...(taskId ? { task_id: taskId } : {}),
-        ...(includeSnapshot ? { include_snapshot: "true" } : {}),
-      }).toString()}`,
-    ),
-  pauseAgentRuntimeSession: (engagementId: string, sessionId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}:pause`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  continueAgentRuntimeSession: (engagementId: string, sessionId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}:continue`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  forkAgentRuntimeSession: (engagementId: string, sessionId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}:fork`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  forkConversation: (conversationId: string, body: unknown) =>
-    requestJson(`/conversations/${encodeURIComponent(conversationId)}:fork`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  archiveAgentRuntimeSession: (
-    engagementId: string,
-    sessionId: string,
-    actorId = "operator",
-    reason = "archive conversation from Web UI",
-  ) => {
-    const params = new URLSearchParams({ actor_id: actorId, reason });
-    return requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}?${params.toString()}`,
-      { method: "DELETE" },
-    );
-  },
-  reapExpiredAgentRuntimeLeases: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:reap-expired-leases`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -1078,38 +916,7 @@ export const api = {
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return apiWebSocketUrl(`/engagements/${encodeURIComponent(engagementId)}/events:ws${suffix}`);
   },
-  agentActions: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions`),
-  approveAgentAction: (engagementId: string, actionId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}:approve`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  rejectAgentAction: (engagementId: string, actionId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}:reject`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  completeAgentAction: (engagementId: string, actionId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}:complete`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  previewAgentActionRetry: (engagementId: string, actionId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}/retry-preview`),
-  retryAgentAction: (engagementId: string, actionId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}:retry`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   evidence: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/evidence`),
-  hostEvidenceSyncs: (engagementId: string, runId?: string) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/host-runs/evidence-syncs${
-        runId ? `?run_id=${encodeURIComponent(runId)}` : ""
-      }`,
-    ),
-  hostEvidenceSyncDetail: (engagementId: string, syncId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/evidence-syncs/${encodeURIComponent(syncId)}`),
   reportConfig: () => requestJson("/settings/report-config") as Promise<{ language: "zh-CN" | "en-US" }>,
   updateReportConfig: (body: { language: "zh-CN" | "en-US" }) =>
     requestJson("/settings/report-config", { method: "PUT", body: JSON.stringify(body) }) as Promise<{ language: "zh-CN" | "en-US" }>,
@@ -1187,14 +994,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
   previewHandoff: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/handoffs:preview`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  prepareHostRuns: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs:prepare`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -1286,11 +1087,6 @@ export const api = {
   modelDiscovery: () => requestJson("/model-discovery"),
   modelPricing: () => requestJson("/model-pricing"),
   playbooks: () => requestJson("/playbooks"),
-  runPlaybook: (playbookId: string, body: unknown) =>
-    requestJson(`/playbooks/${encodeURIComponent(playbookId)}:run`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   playbookRuns: (playbookId: string) =>
     requestJson(`/playbooks/${encodeURIComponent(playbookId)}/runs`),
   regression: () => requestJson("/regression"),
@@ -1306,23 +1102,6 @@ export const api = {
       `/engagements/${encodeURIComponent(engagementId)}/test-identities/${encodeURIComponent(identityId)}:revoke?actor_id=operator`,
       { method: "POST" },
     ),
-  cancelHostRun: (engagementId: string, runId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:cancel`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  syncHostRunEvidence: (engagementId: string, runId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:sync-evidence`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  prepareResumeHostRun: (engagementId: string, runId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:prepare-resume`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  hostRunRecovery: (engagementId: string, runId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/recovery`),
   knowledgeSearch: (body: unknown) =>
     requestJson("/knowledge:search", {
       method: "POST",
@@ -1545,6 +1324,8 @@ export const api = {
     }),
   runtimeV3Run: (runId: string) =>
     requestJson(`/runtime-v3/runs/${encodeURIComponent(runId)}`),
+  runtimeV3Runs: (limit = 100) =>
+    requestJson(`/runtime-v3/runs?limit=${encodeURIComponent(String(limit))}`),
   startRuntimeV3EngagementRun: (engagementId: string, body: unknown) =>
     requestJson(`/runtime-v3/engagements/${encodeURIComponent(engagementId)}/runs`, {
       method: "POST",

@@ -17,7 +17,6 @@ import type { useEngagementWorkflowActions } from "./useEngagementWorkflowAction
 import type { useEngagementEventFeed } from "./useEngagementEventFeed";
 import type { useHostRecoveryActions } from "./useHostRecoveryActions";
 import type { useKnowledgeActions } from "./useKnowledgeActions";
-import type { useRuntimeActions } from "./useRuntimeActions";
 import type { useSettingsActions } from "./useSettingsActions";
 import type { useSkillActions } from "./useSkillActions";
 import {
@@ -58,7 +57,6 @@ type ConsoleLabels = ReturnType<typeof useConsoleLabels>;
 type EngagementWorkflowActions = ReturnType<typeof useEngagementWorkflowActions>;
 type HostRecoveryActions = ReturnType<typeof useHostRecoveryActions>;
 type AgentFrameworkActions = ReturnType<typeof useAgentFrameworkActions>;
-type RuntimeActions = ReturnType<typeof useRuntimeActions>;
 type KnowledgeActions = ReturnType<typeof useKnowledgeActions>;
 type SkillActions = ReturnType<typeof useSkillActions>;
 type AgentActionQueueActions = ReturnType<typeof useAgentActionQueueActions>;
@@ -74,7 +72,6 @@ export type ConsoleWorkspaceElementsContext = ConsoleLocalState &
   EngagementWorkflowActions &
   HostRecoveryActions &
   AgentFrameworkActions &
-  RuntimeActions &
   KnowledgeActions &
   SkillActions &
   AgentActionQueueActions &
@@ -306,10 +303,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
               })
             : ctx.setNotice(t("notice.intake"))
         }
-        onLoadCockpit={() => runAction(() => ctx.loadSelectedRuntimeSessionCockpit(), L("generated.loadSessionFailed"))}
-        onLoadEnvelope={(taskId) =>
-          taskId && runAction(() => ctx.loadRuntimeTaskExecutionEnvelope(taskId), L("generated.loadExecutionSummaryFailed"))
-        }
+        onLoadCockpit={() => undefined}
+        onLoadEnvelope={() => undefined}
         onDecideActionRequest={(request, decision) =>
           runAction(() => ctx.decideActionRequest(request, decision), L("generated.humanReviewFailed"))
         }
@@ -321,7 +316,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
                 openWorkspace("host");
                 return;
               }
-              await ctx.retryRuntimeTaskFromAction(action);
+              ctx.setNotice(L("error.retryAgentAction"));
             },
             action.action_type === "inspect_host_runtime"
               ? L("agent.repair.openHostEvidenceFailed")
@@ -329,19 +324,11 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           )
         }
         onRejectAgentAction={(action) =>
-          runAction(() => ctx.decideAgentAction(action, "reject"), L("error.rejectAgentAction"))
+          ctx.setNotice(L("error.rejectAgentAction"))
         }
-        onPause={() => runAction(() => ctx.controlSelectedRuntimeSession("pause"), L("generated.pauseSessionFailed"))}
-        onContinue={(message) =>
-          runAction(
-            () => ctx.controlSelectedRuntimeSession("continue", "", message || ""),
-            {
-              loading: L("cockpit.action.continuing"),
-              failure: L("generated.continueTaskFailed"),
-            },
-          )
-        }
-        onFork={(taskId) => runAction(() => ctx.controlSelectedRuntimeSession("fork", taskId), L("generated.forkSessionFailed"))}
+        onPause={() => undefined}
+        onContinue={() => undefined}
+        onFork={() => undefined}
         onAdjustTargets={() => {
           const plan = ctx.operatorIntakePlan;
           const targets = plan?.targets.map((target) => target.value) || ctx.intakeForm.explicitTargets;
@@ -403,7 +390,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         agentGraphRuns={ctx.agentFrameworkRuns}
         latestAgentGraphRun={ctx.agentFrameworkRuns[0] || null}
         selectedRuntimeTask={ctx.selectedRuntimeTask}
-        selectedRuntimeSession={ctx.selectedRuntimeSession}
         projectFilter={ctx.taskCenterProjectFilter}
         onProjectFilterChange={ctx.setTaskCenterProjectFilter}
         onSelectEngagement={ctx.selectEngagementInPlace}
@@ -420,26 +406,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenReport={async (mission) => {
           await ctx.selectMission(mission);
           openWorkspace("reports");
-        }}
-        onPauseSession={() => ctx.controlSelectedRuntimeSession("pause")}
-        onContinueSession={() => ctx.controlSelectedRuntimeSession("continue")}
-        onForkSession={(taskId) => ctx.controlSelectedRuntimeSession("fork", taskId)}
-        // A mission card pauses or continues *its own* session: the id is resolved here,
-        // where the runtime snapshot lives, so the card never has to know the id format
-        // and the action can never land on whichever session happens to be selected.
-        onControlMissionSession={(mission, action) => {
-          const conversationId = String(mission.primary_conversation_id || "");
-          const session = (ctx.agentRuntime?.sessions || []).find(
-            (item) =>
-              item.conversation_id === conversationId ||
-              item.session_id === conversationId,
-          );
-          if (!session) {
-            return Promise.reject(
-              new Error(`no runtime session is bound to mission ${mission.mission_id}`),
-            );
-          }
-          return ctx.controlSelectedRuntimeSession(action, "", "", session.session_id);
         }}
         // The project the operator is looking at is not always the project the console has
         // selected (the task center filters the catalog by project), so acting on the
@@ -467,19 +433,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           )
         }
         runAction={runAction}
-        sessionCockpitProps={{
-          cockpit: ctx.runtimeSessionCockpit,
-          selectedRuntimeSession: ctx.selectedRuntimeSession,
-          selectedRuntimeSessionId: ctx.selectedRuntimeSessionId,
-          setNotice: ctx.setRuntimeNotice,
-          runAction,
-          loadSelectedRuntimeSessionCockpit: ctx.loadSelectedRuntimeSessionCockpit,
-          setSelectedRuntimeTaskId: ctx.setSelectedRuntimeTaskId,
-          focusRuntimeTask: ctx.focusRuntimeTask,
-          onOpenWorkspace: openWorkspace,
-          loadRuntimeTaskExecutionEnvelope: ctx.loadRuntimeTaskExecutionEnvelope,
-          controlSelectedRuntimeSession: ctx.controlSelectedRuntimeSession,
-        }}
       />
     ),
     assets: (
@@ -653,7 +606,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           syncHostRunEvidence: ctx.syncHostRunEvidence,
           selectedHostRun: ctx.selectedHostRun,
           selectedHostRunId: ctx.selectedHostRunId,
-          cancelHostRun: ctx.cancelHostRun,
           TERMINAL_HOST_RUN_STATUSES,
           recoveryNotice: ctx.recoveryNotice,
           runAction,

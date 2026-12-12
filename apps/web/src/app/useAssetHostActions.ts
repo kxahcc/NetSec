@@ -298,24 +298,6 @@ export function useAssetHostActions({
     notifySuccess(L("generated.hostRunsPrepared"));
   }
 
-  async function cancelHostRun(runId: string, terminateProcess = true) {
-    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
-    const payload = (await api.cancelHostRun(currentEngagementId, runId, {
-      actor_id: "operator",
-      reason: "operator cancelled Host run from Web console",
-      terminate_process: terminateProcess,
-    })) as HostRunCancelResponse;
-    setHostRuns((current) => current.map((run) => (run.run_id === payload.host_run.run_id ? payload.host_run : run)));
-    if (selectedHostRunId === payload.host_run.run_id) {
-      setHostRunRecovery(null);
-      setHostTargetLoopState(null);
-      setRecoveryNotice(
-        L("generated.cancelledHostRunRefreshRecoveryOnceEvidenceSyncSettles", { value1: payload.host_run.run_id }),
-      );
-    }
-    await afterMutation(L("generated.cancelledHostRun", { value1: runId }));
-  }
-
   return {
     ingestCandidateAsset,
     approveSelectedAssets,
@@ -328,6 +310,5 @@ export function useAssetHostActions({
     runWebSurfaceProbe,
     previewHandoff,
     prepareHostRuns,
-    cancelHostRun,
   };
 }
