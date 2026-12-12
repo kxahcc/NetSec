@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 
@@ -37,6 +36,7 @@ def test_legacy_graph_host_and_worker_routes_are_deleted() -> None:
     assert not any(path.startswith("/engagements/") and "agent-framework" in path for path in paths)
     assert not any(path.startswith("/engagements/") and "host-runs" in path for path in paths)
     assert not any(path.startswith("/engagements/") and "agent-runtime" in path for path in paths)
+    assert "/action-requests/{action_request_id}:decide" not in paths
 
 
 def test_explicit_migration_mode_is_the_only_legacy_opt_in() -> None:

@@ -59,7 +59,7 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # deliberate V3 product capability backed by digest readback and tenant checks,
 # so the route drift alarm moves with it. The cursor-reconnect SSE projection is
 # the second deliberate Phase 6 capability.
-_EXPECTED_ROUTE_COUNT = 361
+_EXPECTED_ROUTE_COUNT = 360
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -82,7 +82,6 @@ _CRITICAL_PATHS = (
     "/runtime-v3/runs/{run_id}/stream",
     "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources",
     "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources:list",
-    "/action-requests/{action_request_id}:decide",
     # F80: the only way a login wall gets a session the crawler can reuse.
     "/engagements/{engagement_id}/web-login:attempt",
     # The disposal view's one source: the recorded obligation ledger.

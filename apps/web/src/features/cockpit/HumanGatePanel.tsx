@@ -22,7 +22,14 @@ export function HumanGatePanel({
   onDecide: (request: ActionRequest, decision: ActionRequestDecision) => Promise<void> | void;
 }) {
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
-  const pending = actionRequests.filter((item) => ["proposed", "waiting_user", "failed"].includes(item.status));
+  // Runtime V3 approvals have their own run-scoped endpoint. The legacy
+  // action-request decision route is retired, so this panel only presents the
+  // control-plane Skill publication gate that still has a dedicated handler.
+  const pending = actionRequests.filter(
+    (item) =>
+      item.gate_type === "skill_publication" &&
+      ["proposed", "waiting_user", "failed"].includes(item.status),
+  );
   const submitDecision = useCallback(
     async (request: ActionRequest, decision: ActionRequestDecision) => {
       setPendingActionId(request.action_request_id);
@@ -115,14 +122,16 @@ export function HumanGatePanel({
                   >
                     {presentation.rejectLabel}
                   </Button>
-                  <Button
-                    size="small"
-                    disabled={actionPending}
-                    icon={<StopOutlined />}
-                    onClick={() => void submitDecision(request, "cancel")}
-                  >
-                    {presentation.cancelLabel}
-                  </Button>
+                  {request.gate_type !== "skill_publication" ? (
+                    <Button
+                      size="small"
+                      disabled={actionPending}
+                      icon={<StopOutlined />}
+                      onClick={() => void submitDecision(request, "cancel")}
+                    >
+                      {presentation.cancelLabel}
+                    </Button>
+                  ) : null}
                 </Space>
                 {request.gate_type === "tool_execution" && argumentsPreview && typeof argumentsPreview === "object" ? (
                   <Collapse

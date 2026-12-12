@@ -343,11 +343,15 @@ export function useEngagementWorkflowActions({
     reason = "",
     resumePayload: Record<string, unknown> = {},
   ) {
-    const payload = (await api.decideActionRequest(actionRequest.action_request_id, {
+    if (actionRequest.gate_type !== "skill_publication" || decision === "cancel") {
+      throw new Error(L("generated.humanReviewFailed"));
+    }
+    const skillName = String(actionRequest.resume_payload.skill_name || "").trim();
+    if (!skillName) throw new Error(L("generated.humanReviewFailed"));
+    const payload = (await api.reviewSkillDraft(skillName, {
       decision,
       actor_id: "operator",
-      reason: reason || `Operator selected ${decision} in the Agent Cockpit.`,
-      resume_payload: resumePayload,
+      notes: reason || `Operator selected ${decision} in the Agent Cockpit.`,
     })) as ActionRequestDecisionResponse;
 
     // A decision has already been durably accepted by the control plane at
@@ -370,15 +374,9 @@ export function useEngagementWorkflowActions({
       payload.execution_error
         ? L("generated.theDecisionWasRecordedButAgentResumeFailedRetryFromTheHuman", { value1: payload.execution_error })
         : decision === "approve"
-          ? L("generated.actionApprovedTheAgentResumedFromItsCheckpoint")
-          : decision === "reject"
-            ? L("generated.actionRejectedTheAgentWillRetainEvidenceAndReplan")
-            : L("generated.actionRequestCancelled"),
+          ? L("run.skillDraft.approved")
+          : L("run.skillDraft.rejected"),
     );
-
-    if (decision === "approve" && !payload.execution_error && actionRequest.gate_type === "target_selection") {
-      void openPreparedHostConversation(actionRequest);
-    }
     return payload;
   }
 

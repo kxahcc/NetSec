@@ -34,6 +34,8 @@ def test_product_app_has_one_execution_authority() -> None:
         "agent-runtime:scheduler-tick",
         "agent-runtime:dispatch",
         "agent-runtime:dispatch-loop",
+        '@app.post("/action-requests/{action_request_id}:decide")',
+        "_require_legacy_execution",
     ):
         assert forbidden not in source
     assert "register_runtime_v3_routes" in source
@@ -66,3 +68,16 @@ def test_app_imports_do_not_reintroduce_deleted_route_modules() -> None:
         }
         for module in modules
     )
+
+
+def test_create_app_does_not_route_into_the_retired_action_decision_loop() -> None:
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    create_app = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "create_app"
+    )
+    referenced = {
+        node.id for node in ast.walk(create_app) if isinstance(node, ast.Name)
+    }
+    assert "_decide_action_request" not in referenced

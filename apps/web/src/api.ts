@@ -727,11 +727,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  decideActionRequest: (actionRequestId: string, body: unknown) =>
-    requestJson(`/action-requests/${encodeURIComponent(actionRequestId)}:decide`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   agentConversations: (includeArchived = false, lightweight = true) =>
     requestJson(
       `/agent-conversations?include_archived=${includeArchived ? "true" : "false"}${

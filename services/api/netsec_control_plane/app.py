@@ -23,7 +23,7 @@ from uuid import uuid4
 from types import SimpleNamespace
 from functools import partial
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -18820,6 +18820,146 @@ def _append_action_request_decision_events(selected: Any, selected_engagement_id
     return decision_event, execution_started_event
 
 
+def _decide_skill_publication_request(
+    action_request_id: str,
+    request: ActionRequestDecisionRequest,
+    *,
+    runtime: Any,
+) -> dict[str, object]:
+    """Apply a Skill publication gate without entering the retired execution graph."""
+
+    (
+        selected,
+        selected_engagement_id,
+        _selected_projection,
+        _checkpoint_id,
+        _source_thread_id,
+        _source_checkpoint_namespace,
+        graph_kind,
+    ) = _load_action_request_decision_context(action_request_id, request, runtime=runtime)
+    if graph_kind != "skill_publication" or selected.gate_type != "skill_publication":
+        raise ContractViolation("Skill publication endpoint received a non-publication action request")
+
+    decision_event, execution_started_event = _append_action_request_decision_events(
+        selected,
+        selected_engagement_id,
+        request,
+        runtime=runtime,
+    )
+    execution_error = ""
+    resumed = False
+    try:
+        skill_name = str(selected.resume_payload.get("skill_name") or "").strip()
+        if not skill_name:
+            raise ContractViolation("Skill publication gate is missing its immutable draft reference")
+        if request.decision.value == "approve":
+            skill, approved_path = runtime.active_skill_draft_store.approve_draft(
+                skill_name,
+                actor_id=request.actor_id,
+                notes=request.reason or "Approved through the Skill publication Human Gate.",
+                qualification=_engagement_skill_qualification(
+                    selected_engagement_id,
+                    runtime=runtime,
+                ),
+            )
+            runtime.active_skill_registry.set_enabled(skill.name, True)
+            emit_control_plane_event(
+                runtime.active_store,
+                selected_engagement_id,
+                event_type="skill.approved",
+                actor=request.actor_id,
+                mission_id=selected.mission_id,
+                conversation_id=selected.conversation_id,
+                graph_run_id=selected.graph_run_id,
+                payload={
+                    "skill_name": skill.name,
+                    "skill_version": skill.version,
+                    "approved_path": str(approved_path),
+                    "action_request_id": selected.action_request_id,
+                },
+            )
+            completion_payload = {
+                "action_request_id": selected.action_request_id,
+                "graph_status": "skill_published",
+                "skill_name": skill.name,
+                "skill_version": skill.version,
+                "approved_path": str(approved_path),
+            }
+            resumed = True
+        else:
+            skill, rejected_path = runtime.active_skill_draft_store.reject_draft(
+                skill_name,
+                actor_id=request.actor_id,
+                notes=request.reason or "Rejected through the Skill publication Human Gate.",
+            )
+            emit_control_plane_event(
+                runtime.active_store,
+                selected_engagement_id,
+                event_type="skill.rejected",
+                actor=request.actor_id,
+                mission_id=selected.mission_id,
+                conversation_id=selected.conversation_id,
+                graph_run_id=selected.graph_run_id,
+                payload={
+                    "skill_name": skill.name,
+                    "skill_version": skill.version,
+                    "rejected_path": str(rejected_path),
+                    "action_request_id": selected.action_request_id,
+                },
+            )
+            completion_payload = {
+                "action_request_id": selected.action_request_id,
+                "graph_status": "skill_rejected",
+                "skill_name": skill.name,
+                "skill_version": skill.version,
+                "rejected_path": str(rejected_path),
+            }
+        emit_control_plane_event(
+            runtime.active_store,
+            selected_engagement_id,
+            event_type="action_request.completed",
+            actor="agent_runtime",
+            run_id=selected.host_run_id,
+            mission_id=selected.mission_id,
+            conversation_id=selected.conversation_id,
+            graph_run_id=selected.graph_run_id,
+            payload=completion_payload,
+        )
+    except Exception as exc:  # noqa: BLE001 - preserve the decision audit and report the failure.
+        execution_error = str(exc) or exc.__class__.__name__
+        emit_control_plane_event(
+            runtime.active_store,
+            selected_engagement_id,
+            event_type="action_request.execution_failed",
+            actor="agent_runtime",
+            run_id=selected.host_run_id,
+            mission_id=selected.mission_id,
+            conversation_id=selected.conversation_id,
+            graph_run_id=selected.graph_run_id,
+            payload={
+                "action_request_id": selected.action_request_id,
+                "error": execution_error,
+                "error_type": exc.__class__.__name__,
+                "retryable": True,
+                "attempt": selected.execution_attempts + 1,
+            },
+        )
+
+    updated_projection = current_mission_projection(selected_engagement_id, runtime=runtime)
+    updated = next(
+        item for item in updated_projection.action_requests if item.action_request_id == action_request_id
+    )
+    return {
+        "action_request": updated.model_dump(mode="json"),
+        "decision_event": decision_event.model_dump(mode="json"),
+        "execution_started_event": execution_started_event.model_dump(mode="json"),
+        "graph_resumed": resumed,
+        "execution_error": execution_error,
+        "graph_run": None,
+        "host_graph_run": None,
+    }
+
+
 def _decide_action_request(
     action_request_id: str,
     request: ActionRequestDecisionRequest,
@@ -19784,24 +19924,6 @@ def create_app(
 
     app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
-
-    def _require_legacy_execution() -> None:
-        if not active_settings.allow_legacy_execution:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "V2 execution is frozen in product mode; start new work through "
-                    "POST /runtime-v3/runs"
-                ),
-            )
-
-    @app.post("/action-requests/{action_request_id}:decide")
-    def decide_action_request(
-        action_request_id: str,
-        request: ActionRequestDecisionRequest = Body(...),
-    ) -> dict[str, object]:
-        return _decide_action_request(action_request_id, request, runtime=runtime)
-
 
     # ------------------------------------------------------------------
     # Authentication & multi-tenant isolation (stage A: auth foundation).
@@ -21203,7 +21325,7 @@ def create_app(
         active_skill_registry=active_skill_registry,
         active_store=active_store,
         current_mission_projection=partial(current_mission_projection, runtime=runtime),
-        decide_action_request=decide_action_request,
+        decide_action_request=partial(_decide_skill_publication_request, runtime=runtime),
     )
     register_conversations_routes(
         app,

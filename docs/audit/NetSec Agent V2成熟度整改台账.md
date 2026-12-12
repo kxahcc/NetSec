@@ -3570,3 +3570,33 @@ R212 删除 V2 执行路由后，`check-run-vocabulary` 仍在要求控制面至
 这是删除 V2 执行面后的权威源迁移，不降低 locale、evidence type、worker state、host phase
 或其余平台词表覆盖要求。后续仍以 clean commit 上的完整 unit、guard、replay、holdout 和前端
 build 为准。
+
+### R214 最后一处直接 V2 决策入口删除（2026-12-12）
+
+R212 删除独立旧路由模块后，`app.py` 仍在 `create_app()` 内直接注册
+`POST /action-requests/{action_request_id}:decide`。该入口会调用旧 Host action-request 决策链，
+因此“V3 是唯一新执行入口”在路由表层面仍不成立。
+
+本轮删除该 route 及只服务它的 `_require_legacy_execution` 开关，并在执行权威守卫中断言：
+
+- action-request decision route 不得重新注册；
+- 不允许以“legacy execution frozen”开关保留可重新启用的 V2 路由；
+- `create_app()` 的真实路由表不包含该路径。
+
+这不是禁用或返回 409，而是让入口从产品路由表物理消失。旧 Host 决策 helper 的物理删除仍需在
+其调用方、CLI 和残余测试依赖一并搬迁后完成。
+
+复核进一步发现 Skill draft review 仍通过通用的 `_decide_action_request` 回调进入旧 LangGraph
+恢复链。Skill 发布本身属于控制面生命周期操作，不需要恢复旧的 Host 执行图，因此新增
+`_decide_skill_publication_request` 作为专用路径：它继续写入 creation/decision/execution/
+completion 审计事件，并执行 draft approve/reject，但不再加载 checkpoint、恢复 graph 或进入
+agent_tool / host_start / host_target_loop 分支。`create_app` 的 Skill route 只绑定该专用函数，
+守卫同时用 AST 证明它不再引用 `_decide_action_request`。
+
+前端无调用且已不在关键清单中的旧 action-request decision route 删除后，`create_app` 路由数由
+361 降为 360。前端也删除 `/action-requests/{id}:decide` 调用；Human Gate 只显示仍有专用处理器的
+`skill_publication`，其他 V3 approval 继续走 run-scoped approvals API。`resume_payload` 不再
+被写入 Skill review 请求，避免把旧图恢复参数偷渡回控制面。
+
+新增三个行为回归：approve 只批准并启用 Skill、reject 只拒绝、非 publication action request
+直接 fail closed；三条路径都断言 `graph_run=null`/`host_graph_run=null`，且审计事件仍完整。
