@@ -47,8 +47,10 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
+    CapabilityPreflightItem,
     CapabilityProviderKind,
     Claim,
+    ContextWorkboard,
     EvidenceRef,
     EffectClass,
     ExecutionEnvironmentKind,
@@ -376,6 +378,15 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
                 objective="Keep the stable task prefix identical.",
                 task_type="benchmark",
                 latest_observations=({"summary": f"step-{step}"},),
+                workboard=ContextWorkboard(
+                    capability_health=(
+                        CapabilityPreflightItem(
+                            capability_id="fixture.missing",
+                            status="unavailable",
+                            reason="required binary is not installed",
+                        ),
+                    )
+                ),
             ),
             (
                 CapabilityDescriptor(
@@ -388,6 +399,8 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
     assert calls[0]["messages"][0] == calls[1]["messages"][0]
     assert calls[0]["messages"][1] != calls[1]["messages"][1]
     assert "stable task prefix" not in calls[0]["messages"][1]["content"]
+    assert '"capability_health"' in calls[0]["messages"][1]["content"]
+    assert "fixture.missing" in calls[0]["messages"][1]["content"]
 
 
 def test_model_call_uses_an_append_only_history_prefix() -> None:
@@ -742,6 +755,40 @@ def test_product_runtime_honors_the_run_environment_and_persists_it(
     assert resumed_request.environment == environment.model_copy(
         update={"workspace": str((tmp_path / "workspace").resolve())}
     )
+    manager.store.close()
+
+
+def test_environment_profile_is_an_allow_list_not_the_active_pack_set(
+    tmp_path: Path,
+) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Inspect the authorized web target.",
+        target="https://target.test",
+        task_type="web",
+        scope_targets=("https://target.test",),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="limited-web",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            limits={"allowed_packs": ["web-api", "reviewed-web"]},
+        ),
+    )
+
+    task = manager._task_for("run-allow-list", request)
+
+    assert task.capability_packs == ("web-api", "reviewed-web")
+
+    disallowed = request.model_copy(
+        update={"capability_packs": ("exec-whitebox",)}
+    )
+    with pytest.raises(ValueError, match="not allowed"):
+        manager._task_for("run-disallowed-pack", disallowed)
     manager.store.close()
 
 

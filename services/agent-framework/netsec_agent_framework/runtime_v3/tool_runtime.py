@@ -225,6 +225,17 @@ class ToolRuntime:
             restore_capabilities(observations)
         self.restore_approvals(events)
 
+    def cleanup_runtime(self) -> None:
+        cleanup = getattr(self.registry, "cleanup_runtime", None)
+        if callable(cleanup):
+            cleanup()
+
+    def preflight(self, task: TaskSpec):
+        preflight = getattr(self.registry, "preflight", None)
+        if callable(preflight):
+            return tuple(preflight(task, self.environment))
+        return ()
+
     def restore_approvals(self, events: Sequence[RunEvent]) -> None:
         requests: dict[str, RunEvent] = {}
         decisions: dict[str, str] = {}
@@ -424,6 +435,16 @@ class ToolRuntime:
             value = arguments.get(key)
             if value:
                 return str(value)
+        target_free_operations = capability.metadata.get(
+            "target_free_operations"
+        )
+        operation = str(arguments.get("operation") or "")
+        if (
+            operation
+            and isinstance(target_free_operations, (list, tuple, set))
+            and operation in {str(item) for item in target_free_operations}
+        ):
+            return task.target
         if capability.requires_scope and capability.scope_type != "none":
             return ""
         return task.target
@@ -484,7 +505,16 @@ class ToolRuntimeAdapter:
         self,
         task: TaskSpec,
     ) -> tuple[CapabilityDescriptor, ...]:
-        return self.runtime.registry.capabilities_for_task(task)
+        capabilities = self.runtime.registry.capabilities_for_task(task)
+        health = {
+            item.capability_id: item for item in self.runtime.preflight(task)
+        }
+        return tuple(
+            item
+            for item in capabilities
+            if health.get(item.capability_id) is None
+            or health[item.capability_id].status != "unavailable"
+        )
 
     def decide_approval(
         self,
@@ -503,3 +533,9 @@ class ToolRuntimeAdapter:
 
     def restore_approvals(self, events: Sequence[RunEvent]) -> None:
         self.runtime.restore_approvals(events)
+
+    def cleanup_runtime(self) -> None:
+        self.runtime.cleanup_runtime()
+
+    def preflight_for_task(self, task: TaskSpec):
+        return self.runtime.preflight(task)

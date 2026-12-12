@@ -8,6 +8,7 @@ from typing import Sequence
 
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
+    CapabilityPreflightItem,
     ContextWorkboard,
     EvaluatorFeedback,
     ModelVisibleContext,
@@ -83,6 +84,7 @@ class RuntimeV3ContextBuilder:
         task: TaskSpec,
         observations: Sequence[Observation],
         capabilities: Sequence[CapabilityDescriptor],
+        capability_preflight: Sequence[CapabilityPreflightItem] = (),
         latest_evaluator_feedback: EvaluatorFeedback | None = None,
         pending_mutation_ids: Sequence[str] = (),
     ) -> ModelVisibleContext:
@@ -149,7 +151,12 @@ class RuntimeV3ContextBuilder:
         capability_guidance = (
             ("No capability provider is available for the active task.",)
             if not capabilities
-            else ()
+            else tuple(
+                f"{item.capability_id}: {item.status}"
+                + (f" ({item.reason})" if item.reason else "")
+                for item in capability_preflight
+                if item.status != "available"
+            )
         )
         return ModelVisibleContext(
             run_id=run_id,
@@ -206,6 +213,7 @@ class RuntimeV3ContextBuilder:
                     and latest_evaluator_feedback.status == "pending"
                     else ()
                 ),
+                capability_health=tuple(capability_preflight),
             ),
             guidance=capability_guidance,
         )

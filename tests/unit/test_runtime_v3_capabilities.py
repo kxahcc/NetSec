@@ -136,6 +136,58 @@ def test_missing_capability_becomes_observation_not_exception() -> None:
     assert observation.error_code == ActionErrorCode.CAPABILITY_UNAVAILABLE
 
 
+def test_preflight_filters_missing_binary_and_preserves_remote_uncertainty() -> None:
+    missing_binary = CapabilityDescriptor(
+        capability_id="fixture.missing",
+        domains=("fixture",),
+        description="Requires an unavailable fixture binary.",
+        provider_chain=(
+            CapabilityProviderKind.PYTHON_RUNTIME,
+            CapabilityProviderKind.REMOTE_MCP,
+        ),
+        metadata={"binary": "definitely-missing-runtime-v3-binary"},
+    )
+    available = CapabilityDescriptor(
+        capability_id="fixture.python",
+        domains=("fixture",),
+        description="Uses the Python runtime.",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        metadata={"binary": "python"},
+    )
+    registry = CapabilityRegistry(
+        (missing_binary, available),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: {},
+            CapabilityProviderKind.REMOTE_MCP: lambda arguments, task, provider: {},
+        },
+    )
+    task = _task(capability_packs=("fixture",))
+
+    local = {
+        item.capability_id: item
+        for item in registry.preflight(
+            task,
+            _environment(ExecutionEnvironmentKind.LOCAL_VM),
+        )
+    }
+    remote = {
+        item.capability_id: item
+        for item in registry.preflight(
+            task,
+            ExecutionEnvironmentSpec(
+                environment_id="remote",
+                kind=ExecutionEnvironmentKind.REMOTE_MCP,
+                limits={"available_providers": ["remote_mcp"]},
+            ),
+        )
+    }
+
+    assert local["fixture.missing"].status == "unavailable"
+    assert "not installed" in local["fixture.missing"].reason
+    assert local["fixture.python"].status == "available"
+    assert remote["fixture.missing"].status == "unverified"
+
+
 def test_read_only_timeout_falls_back_and_crash_stays_visible() -> None:
     registry = _registry()
     environment = _environment(ExecutionEnvironmentKind.LOCAL_VM)

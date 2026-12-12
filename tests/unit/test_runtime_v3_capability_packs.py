@@ -127,3 +127,53 @@ def test_dynamic_pack_activation_is_restorable_from_observations() -> None:
     )
 
     assert resumed.active_pack_ids == ("fixture-pack",)
+
+
+def test_environment_allow_list_separates_catalog_from_active_packs() -> None:
+    fixture = _pack_definition()
+    blocked = CapabilityPackDefinition(
+        pack_id="blocked-pack",
+        domains=("blocked",),
+        description="Must remain outside an environment allow-list.",
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="blocked.read",
+                domains=("blocked",),
+                description="Blocked fixture capability.",
+                provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            ),
+        ),
+    )
+    def handler(arguments, task, provider):
+        del arguments, task, provider
+        return {
+            "kind": "fixture",
+            "status": "ok",
+            "summary": "fixture",
+        }
+    registry = CapabilityPackRegistry(
+        (
+            CapabilityPack(fixture, {CapabilityProviderKind.PYTHON_RUNTIME: handler}),
+            CapabilityPack(blocked, {CapabilityProviderKind.PYTHON_RUNTIME: handler}),
+        ),
+        allowed_pack_ids=("fixture-pack",),
+    )
+    task = TaskSpec(
+        task_id="task-pack-allow-list",
+        objective="Read only the allowed fixture.",
+        task_type="general",
+        capability_packs=("fixture-pack", "blocked-pack"),
+    )
+
+    assert registry.allowed_pack_ids == ("fixture-pack",)
+    assert [item.pack_id for item in registry.search("blocked")] == []
+    assert [item.capability_id for item in registry.capabilities_for_task(task)] == [
+        "capability.search",
+        "fixture.read",
+    ]
+    try:
+        registry.activate_pack("blocked-pack")
+    except ValueError as exc:
+        assert "not allowed" in str(exc)
+    else:
+        raise AssertionError("disallowed pack activation must fail closed")

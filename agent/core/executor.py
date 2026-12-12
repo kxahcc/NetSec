@@ -277,6 +277,11 @@ class ToolExecutor:
             "activemq_openwire_command_probe": _build_activemq_openwire_command_probe,
         }
 
+    @property
+    def supported_tool_ids(self) -> frozenset[str]:
+        """Return reviewed native tool IDs handled without command templates."""
+        return frozenset(self._builders)
+
     def execute(self, tool: ToolSpec, decision: PolicyDecision) -> ToolOutput:
         if not decision.approved:
             output = _blocked_output(tool, decision.tool_call, "; ".join(decision.reasons))

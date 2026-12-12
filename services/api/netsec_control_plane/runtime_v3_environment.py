@@ -15,6 +15,7 @@ from netsec_runtime_v3_contracts import (
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3.defaults.yaml"
+DEFAULT_PROFILES = ROOT / "configs" / "runtime-v3-environment-profiles.yaml"
 
 
 def load_execution_environment(
@@ -29,6 +30,26 @@ def load_execution_environment(
     runtime = payload.get("runtime") if isinstance(payload, Mapping) else None
     raw = runtime.get("environment") if isinstance(runtime, Mapping) else None
     raw = dict(raw) if isinstance(raw, Mapping) else {}
+    profile_name = str(raw.get("profile") or "").strip()
+    if profile_name:
+        profiles_path = Path(
+            os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES")
+            or config_path.parent / DEFAULT_PROFILES.name
+        )
+        profile_payload = (
+            yaml.safe_load(profiles_path.read_text(encoding="utf-8-sig")) or {}
+            if profiles_path.exists()
+            else {}
+        )
+        profiles = (
+            profile_payload.get("profiles")
+            if isinstance(profile_payload, Mapping)
+            else {}
+        )
+        profile = profiles.get(profile_name) if isinstance(profiles, Mapping) else None
+        if not isinstance(profile, Mapping):
+            raise ValueError(f"unknown runtime environment profile: {profile_name}")
+        raw = {**dict(profile), **raw}
     kind_value = str(raw.get("kind") or "local_vm").strip().lower()
     try:
         kind = ExecutionEnvironmentKind(kind_value)
@@ -47,6 +68,18 @@ def load_execution_environment(
         limits["available_providers"] = [
             str(item).strip().lower()
             for item in available
+            if str(item).strip()
+        ]
+    allowed_packs = raw.get("allowed_packs")
+    if allowed_packs is None:
+        # Compatibility for existing deployment configs. Profiles use the
+        # explicit ``allowed_packs`` name so an allow-list is never confused
+        # with the active pack set for a task.
+        allowed_packs = raw.get("capability_packs")
+    if isinstance(allowed_packs, (list, tuple, set)):
+        limits["allowed_packs"] = [
+            str(item).strip()
+            for item in allowed_packs
             if str(item).strip()
         ]
     return ExecutionEnvironmentSpec(

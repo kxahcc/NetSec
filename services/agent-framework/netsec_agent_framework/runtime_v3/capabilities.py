@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -8,6 +9,7 @@ from netsec_runtime_v3_contracts import (
     AgentAction,
     CapabilityDescriptor,
     CapabilityProviderKind,
+    CapabilityPreflightItem,
     CapabilityResolution,
     EffectClass,
     ExecutionEnvironmentKind,
@@ -71,6 +73,76 @@ class CapabilityRegistry:
         self._capability_handlers: dict[
             tuple[str, CapabilityProviderKind], CapabilityHandler
         ] = {}
+        self._cleanup_hooks: list[Callable[[], None]] = []
+
+    def register_cleanup(self, hook: Callable[[], None]) -> None:
+        self._cleanup_hooks.append(hook)
+
+    def cleanup_runtime(self) -> None:
+        for hook in tuple(self._cleanup_hooks):
+            try:
+                hook()
+            except Exception:  # noqa: BLE001 - cleanup must close every resource
+                continue
+
+    def preflight(
+        self,
+        task: TaskSpec,
+        environment: ExecutionEnvironmentSpec,
+    ) -> tuple[CapabilityPreflightItem, ...]:
+        items: list[CapabilityPreflightItem] = []
+        advertised = _advertised_providers(environment)
+        remote_only = bool(advertised) and advertised.issubset(
+            {
+                CapabilityProviderKind.REMOTE_MCP.value,
+                CapabilityProviderKind.PLATFORM_API.value,
+                CapabilityProviderKind.INTERNAL_SERVICE.value,
+            }
+        )
+        for capability in self.capabilities_for_task(task):
+            candidates = self._provider_candidates(capability, environment)
+            if not candidates:
+                items.append(
+                    CapabilityPreflightItem(
+                        capability_id=capability.capability_id,
+                        status="unavailable",
+                        reason="no environment provider has a registered handler",
+                    )
+                )
+                continue
+            provider = candidates[0][0]
+            binary = str(capability.metadata.get("binary") or "").strip()
+            if binary and not remote_only and binary not in {
+                "internal",
+                "netsec-control-plane",
+                "netsec-web-traffic",
+            }:
+                executable = shutil.which(binary)
+                if executable is None:
+                    items.append(
+                        CapabilityPreflightItem(
+                            capability_id=capability.capability_id,
+                            status="unavailable",
+                            selected_provider=provider,
+                            reason=f"required binary is not installed: {binary}",
+                            binary=binary,
+                        )
+                    )
+                    continue
+            items.append(
+                CapabilityPreflightItem(
+                    capability_id=capability.capability_id,
+                    status="unverified" if remote_only and binary else "available",
+                    selected_provider=provider,
+                    reason=(
+                        "binary availability is verified by the remote provider"
+                        if remote_only and binary
+                        else ""
+                    ),
+                    binary=binary,
+                )
+            )
+        return tuple(items)
 
     def register_handler(
         self,

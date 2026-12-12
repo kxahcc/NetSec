@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -112,9 +113,13 @@ from netsec_agent_framework.runtime_v3.approvals import (  # noqa: E402
     InMemoryApprovalGate,
 )
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    CapabilityPack,
+    CapabilityPackRegistry,
     CapabilityRegistry,
     EvidenceLedger,
+    build_domain_pack_registry,
 )
+from netsec_control_plane.runtime_v3_tool_bridge import ReviewedToolBridge  # noqa: E402
 from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
     ModelBackedOutcomeVerifier,
 )
@@ -122,6 +127,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
+    CapabilityPackDefinition,
     CapabilityProviderKind,
     EffectClass,
     EvidenceRef,
@@ -131,6 +137,8 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     Observation,
     TaskSpec,
 )
+from agent.core.models import ToolOutput, ToolSpec  # noqa: E402
+from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolGatewayResult,
     durable_mutation_signal,
@@ -3569,6 +3577,329 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r205_read_only_capability_falls_back_after_provider_timeout",
             r205_read_only_capability_falls_back_after_provider_timeout,
+        )
+    )
+
+    def r206_environment_catalog_keeps_packs_lazy() -> None:
+        def definition(pack_id: str, capability_id: str) -> CapabilityPackDefinition:
+            return CapabilityPackDefinition(
+                pack_id=pack_id,
+                domains=(pack_id,),
+                description=f"Fixture pack {pack_id}.",
+                capabilities=(
+                    CapabilityDescriptor(
+                        capability_id=capability_id,
+                        domains=(pack_id,),
+                        description=f"Fixture capability {capability_id}.",
+                        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+                    ),
+                ),
+            )
+
+        def handler(arguments, task, provider):
+            del arguments, task, provider
+            return {"kind": "fixture", "status": "ok", "summary": "fixture"}
+
+        registry = CapabilityPackRegistry(
+            (
+                CapabilityPack(
+                    definition("allowed-pack", "allowed.read"),
+                    {CapabilityProviderKind.PYTHON_RUNTIME: handler},
+                ),
+                CapabilityPack(
+                    definition("blocked-pack", "blocked.read"),
+                    {CapabilityProviderKind.PYTHON_RUNTIME: handler},
+                ),
+            ),
+            allowed_pack_ids=("allowed-pack",),
+        )
+        task = TaskSpec(
+            task_id="task-r206-catalog",
+            objective="Use only allowed capabilities.",
+            task_type="general",
+            capability_packs=("allowed-pack", "blocked-pack"),
+        )
+        selected = {
+            item.capability_id for item in registry.capabilities_for_task(task)
+        }
+        assert registry.allowed_pack_ids == ("allowed-pack",)
+        assert "allowed.read" in selected
+        assert "blocked.read" not in selected
+        assert registry.search("blocked") == ()
+
+    scenarios.append(
+        _scenario(
+            "r206_environment_catalog_keeps_packs_lazy",
+            r206_environment_catalog_keeps_packs_lazy,
+        )
+    )
+
+    def r206_reviewed_tool_specs_become_v3_capabilities() -> None:
+        calls: list[dict[str, Any]] = []
+
+        class Executor:
+            def execute(self, tool, decision):
+                calls.append(dict(decision.tool_call.arguments))
+                return ToolOutput(
+                    tool_id=tool.id,
+                    command=("fixture",),
+                    status="ok",
+                    returncode=0,
+                    stdout="reviewed-ok",
+                    stderr="",
+                    started_at="start",
+                    ended_at="end",
+                    summary="reviewed tool completed",
+                )
+
+        tool = ToolSpec(
+            id="fixture_web_probe",
+            binary="internal",
+            category="web_validation",
+            phases=("web_validation",),
+            risk_level="low",
+            timeout_seconds=10,
+            input_schema={"url": "url"},
+            notes="Fixture reviewed web probe.",
+        )
+        with tempfile.TemporaryDirectory() as raw_dir:
+            workspace = Path(raw_dir) / "workspace"
+            bridge = ReviewedToolBridge(
+                registry=ToolRegistry([tool]),
+                workspace=workspace,
+                executor_factory=lambda _tool, _task: Executor(),
+            )
+            registry = build_domain_pack_registry(
+                workspace=workspace,
+                extra_packs=bridge.packs(),
+            )
+            task = TaskSpec(
+                task_id="task-r206-bridge",
+                objective="Use a reviewed web adapter.",
+                task_type="web",
+                target="https://target.test",
+                capability_packs=("reviewed-web",),
+            )
+            observation = registry.execute(
+                run_id="run-r206-bridge",
+                step=0,
+                task=task,
+                environment=ExecutionEnvironmentSpec(
+                    environment_id="local-r206",
+                    kind=ExecutionEnvironmentKind.LOCAL_VM,
+                ),
+                capability_id="native.fixture_web_probe",
+                arguments={"url": "https://target.test", "reason": "probe"},
+            )
+        assert observation.status == "ok"
+        assert calls == [{"url": "https://target.test"}]
+
+    scenarios.append(
+        _scenario(
+            "r206_reviewed_tool_specs_become_v3_capabilities",
+            r206_reviewed_tool_specs_become_v3_capabilities,
+        )
+    )
+
+    def r206_browser_session_crosses_steps_and_cleans_up() -> None:
+        class Driver:
+            def __init__(self) -> None:
+                self.values: dict[str, str] = {}
+                self.close_all_called = False
+
+            def execute(self, operation, arguments):
+                session_id = str(arguments.get("session_id") or "default")
+                if operation == "create":
+                    self.values[session_id] = "first"
+                    value = self.values[session_id]
+                elif operation == "fill":
+                    self.values[session_id] = str(arguments.get("value") or "")
+                    value = self.values[session_id]
+                elif operation == "evaluate":
+                    value = self.values.get(session_id, "")
+                else:
+                    value = ""
+                return {
+                    "status": "ok",
+                    "summary": f"browser {operation}",
+                    "target": str(arguments.get("url") or "https://target.test"),
+                    "artifact_bytes": value.encode("utf-8"),
+                    "payload": {"session_id": session_id},
+                }
+
+            def close_all(self) -> None:
+                self.close_all_called = True
+                self.values.clear()
+
+        with tempfile.TemporaryDirectory() as raw_dir:
+            driver = Driver()
+            registry = build_domain_pack_registry(
+                workspace=Path(raw_dir),
+                browser_driver=driver,
+            )
+            task = TaskSpec(
+                task_id="task-r206-browser",
+                objective="Keep browser state.",
+                task_type="web",
+                target="https://target.test",
+                capability_packs=("web-api",),
+            )
+            environment = ExecutionEnvironmentSpec(
+                environment_id="local-r206",
+                kind=ExecutionEnvironmentKind.LOCAL_VM,
+            )
+            registry.execute(
+                run_id="run-r206-browser",
+                step=0,
+                task=task,
+                environment=environment,
+                capability_id="web.browser.inspect",
+                arguments={"operation": "create", "session_id": "s1"},
+            )
+            registry.execute(
+                run_id="run-r206-browser",
+                step=1,
+                task=task,
+                environment=environment,
+                capability_id="web.browser.interact",
+                arguments={
+                    "operation": "fill",
+                    "session_id": "s1",
+                    "selector": "#value",
+                    "value": "second",
+                },
+            )
+            observed = registry.execute(
+                run_id="run-r206-browser",
+                step=2,
+                task=task,
+                environment=environment,
+                capability_id="web.browser.inspect",
+                arguments={
+                    "operation": "evaluate",
+                    "session_id": "s1",
+                    "expression": "document.body.innerText",
+                },
+            )
+            registry.cleanup_runtime()
+        assert observed.payload["body"] == b"second"
+        assert driver.close_all_called is True
+
+    scenarios.append(
+        _scenario(
+            "r206_browser_session_crosses_steps_and_cleans_up",
+            r206_browser_session_crosses_steps_and_cleans_up,
+        )
+    )
+
+    def r206_persistent_shell_preserves_state_and_cleans_up() -> None:
+        with tempfile.TemporaryDirectory() as raw_dir:
+            workspace = Path(raw_dir)
+            registry = build_domain_pack_registry(workspace=workspace)
+            task = TaskSpec(
+                task_id="task-r206-shell",
+                objective="Keep shell state.",
+                task_type="general",
+                capability_packs=("exec-whitebox",),
+            )
+            environment = ExecutionEnvironmentSpec(
+                environment_id="local-r206",
+                kind=ExecutionEnvironmentKind.LOCAL_VM,
+            )
+            registry.execute(
+                run_id="run-r206-shell",
+                step=0,
+                task=task,
+                environment=environment,
+                capability_id="exec.session.create",
+                arguments={"cwd": str(workspace)},
+            )
+            set_command = (
+                "set NVS_RUNTIME=ok" if os.name == "nt" else "export NVS_RUNTIME=ok"
+            )
+            read_command = (
+                "echo %NVS_RUNTIME%" if os.name == "nt" else "echo $NVS_RUNTIME"
+            )
+            registry.execute(
+                run_id="run-r206-shell",
+                step=1,
+                task=task,
+                environment=environment,
+                capability_id="exec.session.run",
+                arguments={"command": set_command},
+            )
+            observed = registry.execute(
+                run_id="run-r206-shell",
+                step=2,
+                task=task,
+                environment=environment,
+                capability_id="exec.session.run",
+                arguments={"command": read_command},
+            )
+            registry.cleanup_runtime()
+            listed = registry.execute(
+                run_id="run-r206-shell",
+                step=3,
+                task=task,
+                environment=environment,
+                capability_id="exec.session.list",
+                arguments={},
+            )
+        assert "ok" in observed.payload["stdout"]
+        assert listed.payload["sessions"] == []
+
+    scenarios.append(
+        _scenario(
+            "r206_persistent_shell_preserves_state_and_cleans_up",
+            r206_persistent_shell_preserves_state_and_cleans_up,
+        )
+    )
+
+    def r206_preflight_distinguishes_local_missing_from_remote_unverified() -> None:
+        missing = CapabilityDescriptor(
+            capability_id="fixture.missing",
+            domains=("fixture",),
+            description="Requires a missing local binary.",
+            provider_chain=(
+                CapabilityProviderKind.PYTHON_RUNTIME,
+                CapabilityProviderKind.REMOTE_MCP,
+            ),
+            metadata={"binary": "r206-definitely-missing-binary"},
+        )
+        registry = CapabilityRegistry(
+            (missing,),
+            {
+                CapabilityProviderKind.PYTHON_RUNTIME: lambda a, t, p: {},
+                CapabilityProviderKind.REMOTE_MCP: lambda a, t, p: {},
+            },
+        )
+        task = TaskSpec(
+            task_id="task-r206-preflight",
+            objective="Check capability health.",
+            capability_packs=("fixture",),
+        )
+        local = registry.preflight(
+            task,
+            ExecutionEnvironmentSpec(
+                environment_id="local-r206",
+                kind=ExecutionEnvironmentKind.LOCAL_VM,
+            ),
+        )[0]
+        remote = registry.preflight(
+            task,
+            ExecutionEnvironmentSpec(
+                environment_id="remote-r206",
+                kind=ExecutionEnvironmentKind.REMOTE_MCP,
+                limits={"available_providers": ["remote_mcp"]},
+            ),
+        )[0]
+        assert local.status == "unavailable"
+        assert remote.status == "unverified"
+
+    scenarios.append(
+        _scenario(
+            "r206_preflight_distinguishes_local_missing_from_remote_unverified",
+            r206_preflight_distinguishes_local_missing_from_remote_unverified,
         )
     )
 

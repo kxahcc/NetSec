@@ -33,6 +33,8 @@ terminal state or mutate event payloads directly.
 | `runtime_v3/kernel.py` | Model/action loop, checkpoint integration, terminal publication | Provider selection, HTTP auth, UI state |
 | `runtime_v3/event_store.py` | Durable ordered events, snapshots, leases | Vulnerability inference or model prompts |
 | `runtime_v3/tool_runtime.py` | Scope, policy, approval gate, effects, artifacts, evidence capture | Choosing tools or accepting claims |
+| `runtime_v3/capability_packs.py` | Allowed/active pack catalog, search/activation and cleanup hooks | Benchmark policy or model preference |
+| `runtime_v3/domain_packs.py` | Declarative domain capabilities and persistent session handlers | Kernel lifecycle or durable truth |
 | `runtime_v3/approvals.py` | Action-bound approval identity, expiry and durable decision semantics | Target exploration |
 | `runtime_v3/evidence.py` | Evidence/claim/verdict/finding canonical chain | Shell, HTTP or browser execution |
 | `runtime_v3/context.py` | Stable prompt prefix and append-only model workboard | Durable truth or report authority |
@@ -42,6 +44,8 @@ terminal state or mutate event payloads directly.
 | `services/api/.../runtime_v3_verification.py` | Claim Judge and Outcome Verifier roles | Tool execution or terminal publication |
 | `services/api/.../runtime_v3_bundle.py` | Declarative bundle data, task pack mapping, MCP naming and adapter scope/contract validation | Active run lifecycle or model reasoning |
 | `services/api/.../runtime_v3_execution.py` | Product manager: provider/tool composition, lifecycle and recovery | Kernel invariants or benchmark literals |
+| `services/api/.../runtime_v3_environment.py` | Environment profile loading and provider/pack catalog | Task-specific reasoning or active pack selection |
+| `services/api/.../runtime_v3_tool_bridge.py` | Reviewed V2 ToolSpec to V3 capability-pack adaptation | Kernel policy, evidence acceptance or benchmark logic |
 | `services/api/.../route_runtime_v3.py` | Auth, request/response transport, stable API shape | Lifecycle inference or direct state mutation |
 | `apps/web/.../runtime-v3-*` | Stable ViewModel display and operator controls | Internal debt/settlement/repair DSL |
 
@@ -111,4 +115,11 @@ is skipped. Read-only capabilities may fall back to the next provider after a
 timeout, transport failure or explicitly fallback-safe observation. Mutating
 capabilities never fall back after a possible effect; they return an explicit
 transport/effect error for readback and cleanup.
+
+Environment profile `allowed_packs` is a catalog ceiling. The task adapter or
+task-type default selects active packs; dynamic search can activate only packs
+inside the ceiling. Preflight then removes locally unavailable capabilities and
+projects the reason into the workboard. Persistent browser and shell resources
+are registered as pack cleanup hooks and are closed on terminal, cancel and
+manager-exit paths.
 

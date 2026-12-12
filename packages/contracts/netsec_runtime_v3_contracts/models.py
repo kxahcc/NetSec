@@ -259,6 +259,7 @@ class CapabilityDescriptor(V3Model):
     risk: Literal["low", "medium", "high", "critical"] = "low"
     timeout_seconds: int = Field(default=120, ge=1, le=86400)
     cost_class: Literal["free", "local", "metered"] = "local"
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class CapabilityPackDefinition(V3Model):
@@ -274,6 +275,14 @@ class CapabilitySearchResult(V3Model):
     description: str
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
     score: int = 0
+
+
+class CapabilityPreflightItem(V3Model):
+    capability_id: str
+    status: Literal["available", "unavailable", "unverified"] = "unavailable"
+    selected_provider: CapabilityProviderKind | None = None
+    reason: str = ""
+    binary: str = ""
 
 
 class TaskSpec(V3Model):
@@ -656,6 +665,9 @@ class ContextWorkboard(V3Model):
     cleanup_pending: tuple[str, ...] = Field(default_factory=tuple)
     capability_guidance: tuple[str, ...] = Field(default_factory=tuple)
     pending_feedback: tuple[str, ...] = Field(default_factory=tuple)
+    capability_health: tuple[CapabilityPreflightItem, ...] = Field(
+        default_factory=tuple
+    )
 
 
 class ModelVisibleContext(V3Model):

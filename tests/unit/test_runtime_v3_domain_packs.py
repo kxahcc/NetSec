@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import sys
 from pathlib import Path
 from typing import Any, Mapping
@@ -310,6 +311,64 @@ def test_exec_pack_honors_the_injected_execution_environment_runner(
     assert observation.status == "ok"
     assert observation.payload["stdout"] == "remote-environment-ok"
     assert runner.calls == [(["nmap", "-sV", "10.0.0.1"], None)]
+
+
+def test_persistent_shell_capability_preserves_state_and_cleans_up(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    task = TaskSpec(
+        task_id="task-session",
+        objective="Keep shell state across steps.",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+    )
+    created = registry.execute(
+        run_id="run-session",
+        step=0,
+        task=task,
+        environment=environment,
+        capability_id="exec.session.create",
+        arguments={"cwd": str(workspace)},
+    )
+    set_command = "set NVS_RUNTIME=ok" if os.name == "nt" else "export NVS_RUNTIME=ok"
+    read_command = "echo %NVS_RUNTIME%" if os.name == "nt" else "echo $NVS_RUNTIME"
+    registry.execute(
+        run_id="run-session",
+        step=1,
+        task=task,
+        environment=environment,
+        capability_id="exec.session.run",
+        arguments={"command": set_command},
+    )
+    observed = registry.execute(
+        run_id="run-session",
+        step=2,
+        task=task,
+        environment=environment,
+        capability_id="exec.session.run",
+        arguments={"command": read_command},
+    )
+
+    assert created.status == "ok"
+    assert observed.status == "ok"
+    assert "ok" in observed.payload["stdout"]
+    registry.cleanup_runtime()
+    listed = registry.execute(
+        run_id="run-session",
+        step=3,
+        task=task,
+        environment=environment,
+        capability_id="exec.session.list",
+        arguments={},
+    )
+    assert listed.payload["sessions"] == []
 
 
 def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:

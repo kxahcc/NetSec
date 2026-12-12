@@ -3,6 +3,7 @@ schema_version: netsec.runtime_v3_defaults/1
 runtime:
   mode: local
   environment:
+    profile: kali-full
     kind: local_vm
     detect_capabilities: true
     allow_provider_fallback: true

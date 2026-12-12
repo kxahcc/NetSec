@@ -117,8 +117,10 @@ class OpenAICompatibleModelCall:
         stable_context["guidance"] = context_payload.get("guidance", [])
         workboard = context_payload.get("workboard")
         cleanup_pending = []
+        capability_health = []
         if isinstance(workboard, dict):
             cleanup_pending = list(workboard.get("cleanup_pending") or [])
+            capability_health = list(workboard.get("capability_health") or [])
         stable_payload = {
             "task": stable_context,
             "capabilities": capability_rows,
@@ -142,6 +144,7 @@ class OpenAICompatibleModelCall:
                         "latest_evaluator_feedback"
                     ),
                     "cleanup_pending": cleanup_pending,
+                    "capability_health": capability_health,
                 },
             },
             ensure_ascii=False,

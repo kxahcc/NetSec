@@ -75,6 +75,53 @@ def test_persistent_shell_runs_multiple_commands_without_restart() -> None:
     assert "two" in second
 
 
+def test_playwright_browser_session_preserves_page_state_between_calls() -> None:
+    driver = PlaywrightBrowserDriver()
+    try:
+        try:
+            created = driver.execute(
+                "create",
+                {
+                    "session_id": "session-1",
+                    "url": (
+                        "data:text/html,<title>state</title>"
+                        "<body><input id=value value=first></body>"
+                    ),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - optional browser binary
+            driver.close_all()
+            pytest.skip(f"playwright browser unavailable: {type(exc).__name__}: {exc}")
+        first = driver.execute(
+            "evaluate",
+            {
+                "session_id": "session-1",
+                "expression": 'document.querySelector("#value").value',
+            },
+        )
+        driver.execute(
+            "fill",
+            {
+                "session_id": "session-1",
+                "selector": "#value",
+                "value": "second",
+            },
+        )
+        second = driver.execute(
+            "evaluate",
+            {
+                "session_id": "session-1",
+                "expression": 'document.querySelector("#value").value',
+            },
+        )
+    finally:
+        driver.close_all()
+
+    assert created["session_id"] == "session-1"
+    assert first["artifact_bytes"] == b"first"
+    assert second["artifact_bytes"] == b"second"
+
+
 def test_ssh_process_runner_uses_strict_host_and_argument_escaping() -> None:
     captured: list[tuple[list[str], str | None]] = []
 

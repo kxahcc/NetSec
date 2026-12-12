@@ -15,16 +15,19 @@ PYTHON_ROOTS = ("agent/", "services/", "packages/", "scripts/")
 RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         (
+            "agent/core/executor.py",
             "packages/contracts/netsec_runtime_v3_contracts/",
             "services/agent-framework/netsec_agent_framework/runtime_v3/",
             "services/agent-framework/netsec_agent_framework/__init__.py",
             "services/api/netsec_control_plane/runtime_v3_execution.py",
             "services/api/netsec_control_plane/runtime_v3_bundle.py",
             "services/api/netsec_control_plane/runtime_v3_model_runtime.py",
+            "services/api/netsec_control_plane/runtime_v3_tool_bridge.py",
             "services/api/netsec_control_plane/runtime_v3_verification.py",
             "services/api/netsec_control_plane/runtime_v3_adapters.py",
             "services/api/netsec_control_plane/runtime_v3_environment.py",
             "configs/runtime-v3.defaults.yaml",
+            "configs/runtime-v3-environment-profiles.yaml",
             "configs/runtime-v3-adapters.yaml",
             "configs/runtime-v3-metrics-baseline.json",
         ),

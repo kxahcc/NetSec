@@ -26,6 +26,12 @@ def test_default_environment_is_loaded_from_the_runtime_config() -> None:
     assert environment.supports_browser is True
     assert environment.limits["detect_capabilities"] is True
     assert environment.limits["allow_provider_fallback"] is True
+    assert "reviewed-web" in environment.limits["allowed_packs"]
+    assert environment.limits["available_providers"] == [
+        "internal_service",
+        "native_process",
+        "python_runtime",
+    ]
 
 
 def test_explicit_environment_configuration_changes_environment_not_core_code(
@@ -66,3 +72,29 @@ def test_unknown_environment_kind_fails_closed(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="unsupported runtime environment"):
         load_execution_environment(config)
+
+
+def test_named_environment_profile_controls_providers_and_packs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES",
+        str(ROOT / "configs" / "runtime-v3-environment-profiles.yaml"),
+    )
+    config = tmp_path / "mcp.yaml"
+    config.write_text(
+        "runtime:\n  environment:\n    profile: mcp-only\n",
+        encoding="utf-8",
+    )
+
+    environment = load_execution_environment(config)
+
+    assert environment.kind == ExecutionEnvironmentKind.REMOTE_MCP
+    assert environment.supports_shell is False
+    assert environment.supports_browser is False
+    assert environment.limits["allowed_packs"] == ["mcp"]
+    assert environment.limits["available_providers"] == [
+        "internal_service",
+        "remote_mcp",
+    ]

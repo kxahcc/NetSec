@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-12T01:23:22.4300107+08:00",
+  "updated_at": "2026-12-12T10:30:00+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -1458,6 +1458,98 @@
       "blocking": true,
       "notes": "Execution manager, bundle/adaptation helpers, model runtime and verification roles are separate files with one-way dependencies.",
       "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P2-SESSIONFUL-BROWSER",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "13-phase-2-tool-runtime; persistent browser resources",
+      "tests": [
+        "tests/unit/test_runtime_v3_providers.py",
+        "tests/unit/test_runtime_v3_tool_runtime.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py"
+      ],
+      "blocking": true,
+      "notes": "One serialized Playwright context/page persists per session ID across steps; target-free close/list remain scope-bound; close_all is a registered terminal cleanup hook.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P2-SESSIONFUL-SHELL",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "13-phase-2-tool-runtime; persistent shell resources",
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py",
+        "tests/unit/test_runtime_v3_providers.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
+      ],
+      "blocking": true,
+      "notes": "exec.session.create/run/list/close preserve cwd and environment across kernel steps and close every remaining session at runtime cleanup.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P2-CAPABILITY-PREFLIGHT",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "04-capability-and-environment; provider and binary preflight",
+      "tests": [
+        "tests/unit/test_runtime_v3_capabilities.py",
+        "tests/unit/test_runtime_v3_context.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/04-capability-and-environment.md",
+        "configs/runtime-v3-environment-profiles.yaml"
+      ],
+      "blocking": true,
+      "notes": "Preflight checks advertised providers, registered handlers and local binaries; unavailable rows are filtered from model capabilities and projected through workboard/guidance/current state, while remote binaries remain unverified.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P3-ENV-PACK-CATALOG",
+      "phase": "3",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "14-phase-3-capability-packs; allowed catalog versus active packs",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_packs.py",
+        "tests/unit/test_runtime_v3_environment_config.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "configs/runtime-v3-environment-profiles.yaml"
+      ],
+      "blocking": true,
+      "notes": "Environment allowed_packs is a fail-closed catalog ceiling; task/adapter selection controls active packs and dynamic search/restoration cannot escape the ceiling.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-TOOLSPEC-BRIDGE",
+      "phase": "3",
+      "owner": "runtime-api",
+      "status": "verified",
+      "design_section": "14-phase-3-capability-packs; reviewed V2 ToolSpec bridge",
+      "tests": [
+        "tests/unit/test_runtime_v3_tool_bridge.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "services/api/netsec_control_plane/runtime_v3_tool_bridge.py"
+      ],
+      "blocking": true,
+      "notes": "Reviewed tool-registry entries become semantic native.* V3 capabilities and pack handlers; V3 retains scope/policy/evidence authority and the V2 reason envelope is not duplicated as a provider argument.",
+      "verification_scope": "product"
     }
   ]
 }

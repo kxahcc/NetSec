@@ -1,0 +1,60 @@
+schema_version: netsec.runtime_v3_environment_profiles/1
+profiles:
+  kali-full:
+    kind: local_vm
+    supports_shell: true
+    supports_browser: true
+    supports_binary_execution: true
+    supports_long_running_process: true
+    supports_persistent_workspace: true
+    allowed_packs:
+      - web-api
+      - exec-whitebox
+      - crypto
+      - binary-re
+      - forensics
+      - host-ad
+      - reviewed-network
+      - reviewed-web
+      - reviewed-offense
+      - reviewed-credentials
+      - reviewed-host
+      - reviewed-platform
+      - reviewed-analysis
+    available_providers: [internal_service, native_process, python_runtime]
+  container-portable:
+    kind: container
+    supports_shell: true
+    supports_browser: false
+    supports_binary_execution: true
+    supports_long_running_process: true
+    supports_persistent_workspace: true
+    allowed_packs:
+      - web-api
+      - exec-whitebox
+      - crypto
+      - binary-re
+      - forensics
+      - reviewed-network
+      - reviewed-web
+      - reviewed-analysis
+    available_providers: [internal_service, container_process, python_runtime]
+  competition-sandbox:
+    kind: platform_sandbox
+    supports_shell: false
+    supports_browser: false
+    supports_binary_execution: false
+    supports_long_running_process: false
+    supports_persistent_workspace: false
+    allowed_packs: [web-api, crypto, mcp]
+    available_providers: [internal_service, platform_api, remote_mcp]
+  mcp-only:
+    kind: remote_mcp
+    supports_shell: false
+    supports_browser: false
+    supports_binary_execution: false
+    supports_long_running_process: false
+    supports_persistent_workspace: false
+    allowed_packs: [mcp]
+    available_providers: [internal_service, remote_mcp]
+

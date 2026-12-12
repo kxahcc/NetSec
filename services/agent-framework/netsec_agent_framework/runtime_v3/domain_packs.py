@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 from typing import Any, Callable, Mapping
 
 from netsec_runtime_v3_contracts import (
@@ -13,10 +14,16 @@ from netsec_runtime_v3_contracts import (
     CapabilityPackDefinition,
     CapabilityProviderKind,
     EffectClass,
+    TaskSpec,
 )
 
 from .capability_packs import CapabilityPack, CapabilityPackRegistry
-from .providers import BrowserAdapter, HttpAdapter, LocalProcessRunner
+from .providers import (
+    BrowserAdapter,
+    HttpAdapter,
+    LocalProcessRunner,
+    PersistentShellSession,
+)
 
 
 def _read_bytes(arguments: Mapping[str, Any]) -> bytes:
@@ -60,9 +67,13 @@ def _browser_handler(driver=None):
     adapter = BrowserAdapter(driver)
 
     def handler(arguments: Mapping[str, Any], task: Any, provider: CapabilityProviderKind):
+        del provider
         result = adapter.execute(
             str(arguments.get("operation") or "navigate"),
-            dict(arguments),
+            {
+                **dict(arguments),
+                "_task_id": str(getattr(task, "task_id", "default")),
+            },
         )
         return {
             "kind": "browser",
@@ -70,7 +81,10 @@ def _browser_handler(driver=None):
             "target": result.target,
             "summary": result.summary,
             "artifact_refs": (result.artifact,) if result.artifact else (),
-            "payload": {"body": result.artifact_bytes},
+            "payload": {
+                **result.payload,
+                "body": result.artifact_bytes,
+            },
         }
 
     return handler
@@ -200,6 +214,7 @@ def _descriptor(
     effect: EffectClass = EffectClass.READ_ONLY,
     risk: str = "low",
     supports_cleanup: bool = False,
+    metadata: Mapping[str, Any] | None = None,
 ) -> CapabilityDescriptor:
     return CapabilityDescriptor(
         capability_id=capability_id,
@@ -210,6 +225,7 @@ def _descriptor(
         effect_class=effect,
         risk=risk,
         supports_cleanup=supports_cleanup,
+        metadata=dict(metadata or {}),
         provider_chain=(
             CapabilityProviderKind.PYTHON_RUNTIME,
             CapabilityProviderKind.NATIVE_PROCESS,
@@ -257,10 +273,18 @@ def build_domain_pack_registry(
     directory_query=None,
     mcp_tools=(),
     process_runner=None,
+    extra_packs: tuple[CapabilityPack, ...] = (),
+    allowed_pack_ids: tuple[str, ...] | None = None,
 ) -> CapabilityPackRegistry:
     web_http = _http_handler(http_transport)
     browser = _browser_handler(browser_driver)
     directory = _directory_handler(directory_query)
+
+    def cleanup_browser() -> None:
+        close_all = getattr(browser_driver, "close_all", None)
+        if callable(close_all):
+            close_all()
+
     def process(arguments, task, provider):
         return _process_handler(
             arguments,
@@ -268,6 +292,107 @@ def build_domain_pack_registry(
             provider,
             runner=process_runner,
         )
+    process_sessions: dict[str, PersistentShellSession] = {}
+    process_sessions_lock = RLock()
+
+    def process_session_key(task: TaskSpec, arguments: Mapping[str, Any]) -> str:
+        return f"{task.task_id}:{str(arguments.get('session_id') or 'default')}"
+
+    def create_process_session(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Mapping[str, Any]:
+        del provider
+        key = process_session_key(task, arguments)
+        with process_sessions_lock:
+            session = process_sessions.get(key)
+            if session is None:
+                session = PersistentShellSession(
+                    argv=tuple(
+                        str(item) for item in arguments.get("argv") or ()
+                    )
+                    or None,
+                    cwd=str(arguments.get("cwd") or workspace),
+                    env={
+                        str(name): str(value)
+                        for name, value in dict(arguments.get("env") or {}).items()
+                    },
+                    timeout_seconds=float(arguments.get("timeout") or 120),
+                ).start()
+                process_sessions[key] = session
+        return {
+            "kind": "process_session",
+            "status": "ok",
+            "summary": f"process session started: {key}",
+            "payload": {"session_id": key},
+        }
+
+    def run_process_session(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Mapping[str, Any]:
+        del provider
+        key = process_session_key(task, arguments)
+        with process_sessions_lock:
+            session = process_sessions.get(key)
+        if session is None:
+            return {
+                "kind": "process_session_result",
+                "status": "error",
+                "summary": f"process session not found: {key}",
+                "payload": {"session_id": key},
+            }
+        output = session.run_line(str(arguments["command"]))
+        return {
+            "kind": "process_session_result",
+            "status": "ok",
+            "summary": output[:500],
+            "payload": {"session_id": key, "stdout": output},
+        }
+
+    def list_process_sessions(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Mapping[str, Any]:
+        del arguments, provider
+        prefix = f"{task.task_id}:"
+        with process_sessions_lock:
+            ids = sorted(item for item in process_sessions if item.startswith(prefix))
+        return {
+            "kind": "process_sessions",
+            "status": "ok",
+            "summary": f"{len(ids)} process session(s)",
+            "payload": {"sessions": ids},
+        }
+
+    def close_process_session(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Mapping[str, Any]:
+        del provider
+        key = process_session_key(task, arguments)
+        with process_sessions_lock:
+            session = process_sessions.pop(key, None)
+        if session is not None:
+            session.close()
+        return {
+            "kind": "process_session",
+            "status": "ok" if session is not None else "unknown",
+            "summary": f"process session closed: {key}",
+            "payload": {"session_id": key},
+        }
+
+    def cleanup_process_sessions() -> None:
+        with process_sessions_lock:
+            sessions = tuple(process_sessions.values())
+            process_sessions.clear()
+        for session in sessions:
+            session.close()
+
     web_caps = (
         _descriptor(
             "web.http.request",
@@ -301,26 +426,34 @@ def build_domain_pack_registry(
             _descriptor(
                 "web.browser.inspect",
                 ("web", "browser"),
-                "Inspect a web page in a browser.",
+                "Create, navigate or inspect a persistent browser session.",
                 scope_type="network",
+                metadata={
+                    "target_free_operations": ["create", "close", "list"],
+                },
                 input_schema={
                     "operation": {"type": "string", "required": False},
-                    "url": {"type": "string", "required": True},
+                    "session_id": {"type": "string", "required": False},
+                    "url": {"type": "string", "required": False},
+                    "selector": {"type": "string", "required": False},
+                    "expression": {"type": "string", "required": False},
                 },
             ),
             _descriptor(
                 "web.browser.interact",
                 ("web", "browser"),
-                "Interact with an authorized web page, including click, fill, evaluate and screenshot.",
+                "Interact with a persistent browser session using click, fill, press or wait.",
                 scope_type="network",
                 effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                 risk="high",
                 input_schema={
                     "operation": {"type": "string", "required": True},
-                    "url": {"type": "string", "required": True},
+                    "session_id": {"type": "string", "required": False},
+                    "url": {"type": "string", "required": False},
                     "selector": {"type": "string", "required": False},
                     "value": {"type": "string", "required": False},
                     "expression": {"type": "string", "required": False},
+                    "key": {"type": "string", "required": False},
                 },
             ),
         )
@@ -353,6 +486,7 @@ def build_domain_pack_registry(
                     else {}
                 ),
             },
+            cleanup=cleanup_browser if browser is not None else None,
         ),
         CapabilityPack(
             CapabilityPackDefinition(
@@ -381,6 +515,46 @@ def build_domain_pack_registry(
                             "path": {"type": "string", "required": True},
                         },
                     ),
+                    _descriptor(
+                        "exec.session.create",
+                        ("exec", "session"),
+                        "Create a persistent local shell session.",
+                        input_schema={
+                            "session_id": {"type": "string", "required": False},
+                            "argv": {"type": "array", "required": False},
+                            "cwd": {"type": "string", "required": False},
+                            "env": {"type": "object", "required": False},
+                            "timeout": {"type": "number", "required": False},
+                        },
+                    ),
+                    _descriptor(
+                        "exec.session.run",
+                        ("exec", "session"),
+                        "Run a command in an existing persistent shell session.",
+                        effect=EffectClass.EXTERNAL_SIDE_EFFECT,
+                        risk="high",
+                        supports_cleanup=True,
+                        input_schema={
+                            "session_id": {"type": "string", "required": False},
+                            "command": {"type": "string", "required": True},
+                        },
+                    ),
+                    _descriptor(
+                        "exec.session.list",
+                        ("exec", "session"),
+                        "List persistent shell sessions for the task.",
+                        input_schema={
+                            "session_id": {"type": "string", "required": False},
+                        },
+                    ),
+                    _descriptor(
+                        "exec.session.close",
+                        ("exec", "session"),
+                        "Close a persistent shell session.",
+                        input_schema={
+                            "session_id": {"type": "string", "required": False},
+                        },
+                    ),
                 ),
             ),
             {},
@@ -392,7 +566,20 @@ def build_domain_pack_registry(
                 "whitebox.file.read": {
                     CapabilityProviderKind.PYTHON_RUNTIME: _file_read_handler,
                 },
+                "exec.session.create": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: create_process_session,
+                },
+                "exec.session.run": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: run_process_session,
+                },
+                "exec.session.list": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: list_process_sessions,
+                },
+                "exec.session.close": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: close_process_session,
+                },
             },
+            cleanup=cleanup_process_sessions,
         ),
         CapabilityPack(
             CapabilityPackDefinition(
@@ -548,4 +735,9 @@ def build_domain_pack_registry(
             },
         ),
     ]
-    return CapabilityPackRegistry(packs, initial_pack_ids=())
+    packs.extend(extra_packs)
+    return CapabilityPackRegistry(
+        packs,
+        initial_pack_ids=(),
+        allowed_pack_ids=allowed_pack_ids,
+    )

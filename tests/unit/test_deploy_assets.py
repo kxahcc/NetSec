@@ -95,6 +95,10 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert '"NetSec Agent V2*.md"' in script
     assert '$requiredPaths += @($requiredDocPaths)' in script
     assert "host_target_loop.py" in script
+    assert "configs/runtime-v3.defaults.yaml" in script
+    assert "configs/runtime-v3-environment-profiles.yaml" in script
+    assert "configs/runtime-v3-adapters.yaml" in script
+    assert "configs/runtime-v3-metrics-baseline.json" in script
     assert "bootstrap-knowledge-stack.sh" in script
     assert "bootstrap-mcp-connectors.sh" in script
     assert "run-mcp-connector.sh" in script

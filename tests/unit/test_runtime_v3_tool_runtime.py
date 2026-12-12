@@ -182,6 +182,56 @@ def test_scope_denial_prevents_provider_execution(tmp_path: Path) -> None:
     assert calls == []
 
 
+def test_session_management_operation_is_bound_to_the_task_scope(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    def handler(arguments, task, provider):
+        del task, provider
+        calls.append(str(arguments["operation"]))
+        return {
+            "kind": "browser_session",
+            "status": "ok",
+            "summary": "session closed",
+        }
+
+    capability = CapabilityDescriptor(
+        capability_id="web.browser.inspect",
+        domains=("web", "browser"),
+        description="Manage a persistent browser session.",
+        input_schema={"operation": {"type": "string", "required": True}},
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        scope_type="network",
+        metadata={"target_free_operations": ["close", "list"]},
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {CapabilityProviderKind.PYTHON_RUNTIME: handler},
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    observation = runtime.execute(
+        run_id="run-session-scope",
+        step=0,
+        task=_task().model_copy(update={"capability_packs": ("web",)}),
+        capability_id="web.browser.inspect",
+        arguments={"operation": "close", "session_id": "session-1"},
+    )
+
+    assert observation.status == "ok"
+    assert observation.target == "https://target.test"
+    assert calls == ["close"]
+
+
 def test_large_output_is_truncated_at_artifact_boundary(tmp_path: Path) -> None:
     runtime = _runtime(tmp_path, [], capture_limit=16)
     observation = runtime.execute(

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from threading import RLock
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
@@ -24,6 +24,7 @@ class CapabilityPack:
     capability_handlers: Mapping[
         str, Mapping[CapabilityProviderKind, CapabilityHandler]
     ] = field(default_factory=dict)
+    cleanup: Callable[[], None] | None = None
 
 
 class CapabilityPackRegistry(CapabilityRegistry):
@@ -36,11 +37,20 @@ class CapabilityPackRegistry(CapabilityRegistry):
         core_capabilities: Sequence[CapabilityDescriptor] = (),
         core_handlers: Mapping[CapabilityProviderKind, CapabilityHandler] | None = None,
         initial_pack_ids: Sequence[str] = (),
+        allowed_pack_ids: Sequence[str] | None = None,
     ) -> None:
         self._packs = {pack.definition.pack_id: pack for pack in packs}
+        installed_pack_ids = set(self._packs)
+        self._allowed_pack_ids = (
+            frozenset(str(item) for item in allowed_pack_ids) & installed_pack_ids
+            if allowed_pack_ids is not None
+            else frozenset(installed_pack_ids)
+        )
         self._core_capabilities = tuple(core_capabilities)
         self._core_handlers = dict(core_handlers or {})
-        self._active_pack_ids = set(initial_pack_ids)
+        self._active_pack_ids = {
+            str(item) for item in initial_pack_ids
+        } & set(self._allowed_pack_ids)
         self._lock = RLock()
         search = CapabilityDescriptor(
             capability_id="capability.search",
@@ -58,6 +68,8 @@ class CapabilityPackRegistry(CapabilityRegistry):
         )
         super().__init__(capabilities, self._core_handlers)
         for pack in packs:
+            if pack.cleanup is not None:
+                self.register_cleanup(pack.cleanup)
             for capability in pack.definition.capabilities:
                 handlers = {
                     **pack.handlers,
@@ -80,10 +92,16 @@ class CapabilityPackRegistry(CapabilityRegistry):
         with self._lock:
             return tuple(sorted(self._active_pack_ids))
 
+    @property
+    def allowed_pack_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._allowed_pack_ids))
+
     def activate_pack(self, pack_id: str) -> CapabilityPack:
         pack = self._packs.get(pack_id)
         if pack is None:
             raise KeyError(pack_id)
+        if pack_id not in self._allowed_pack_ids:
+            raise ValueError(f"capability pack is not allowed: {pack_id}")
         with self._lock:
             self._active_pack_ids.add(pack_id)
         return pack
@@ -95,7 +113,7 @@ class CapabilityPackRegistry(CapabilityRegistry):
                 if not isinstance(raw, (list, tuple)):
                     continue
                 for pack_id in raw:
-                    if str(pack_id) in self._packs:
+                    if str(pack_id) in self._allowed_pack_ids:
                         self._active_pack_ids.add(str(pack_id))
 
     def search(self, query: str, *, limit: int = 5) -> tuple[CapabilitySearchResult, ...]:
@@ -105,7 +123,8 @@ class CapabilityPackRegistry(CapabilityRegistry):
             if len(item) >= 2
         }
         results: list[CapabilitySearchResult] = []
-        for pack in self._packs.values():
+        for pack_id in sorted(self._allowed_pack_ids):
+            pack = self._packs[pack_id]
             definition = pack.definition
             haystack = " ".join(
                 (
@@ -136,8 +155,8 @@ class CapabilityPackRegistry(CapabilityRegistry):
         with self._lock:
             active = set(self._active_pack_ids)
         if task.capability_packs:
-            requested = set(task.capability_packs)
-            active.update(requested & set(self._packs))
+            requested = {str(item) for item in task.capability_packs}
+            active.update(requested & set(self._allowed_pack_ids))
         selected: list[CapabilityDescriptor] = [
             item for item in self._capabilities.values() if item.domains == ("core",)
         ]

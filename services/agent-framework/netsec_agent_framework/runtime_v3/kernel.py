@@ -12,6 +12,7 @@ from netsec_runtime_v3_contracts import (
     AgentStep,
     AgentAction,
     CapabilityDescriptor,
+    CapabilityPreflightItem,
     EffectClass,
     EvidenceRef,
     EvaluatorFeedback,
@@ -176,6 +177,7 @@ class AgentKernel:
         observations: Sequence[Observation],
         capabilities: Sequence[CapabilityDescriptor],
         latest_evaluator: EvaluatorFeedback | None,
+        capability_preflight: Sequence[CapabilityPreflightItem] = (),
         pending_mutation_ids: Sequence[str] = (),
     ) -> ModelVisibleContext:
         return self.context_builder.build(
@@ -184,6 +186,7 @@ class AgentKernel:
             task=task,
             observations=observations,
             capabilities=capabilities,
+            capability_preflight=capability_preflight,
             latest_evaluator_feedback=latest_evaluator,
             pending_mutation_ids=pending_mutation_ids,
         )
@@ -651,6 +654,9 @@ class AgentKernel:
                     "mutation_state": checkpoint.mutation_state,
                 },
             )
+        cleanup_runtime = getattr(self.tools, "cleanup_runtime", None)
+        if callable(cleanup_runtime):
+            cleanup_runtime()
         return KernelResult(
             run_id=run_id,
             status=status,
@@ -1294,6 +1300,10 @@ class AgentKernel:
                         latest_evaluator=latest_evaluator,
                     )
             capabilities = self._capabilities_for_task(task)
+            preflight_source = getattr(self.tools, "preflight_for_task", None)
+            capability_preflight = (
+                tuple(preflight_source(task)) if callable(preflight_source) else ()
+            )
             context = self._context(
                 task,
                 run_id,
@@ -1301,7 +1311,10 @@ class AgentKernel:
                 observations,
                 capabilities,
                 latest_evaluator,
-                tuple(self._mutation_state(observations).get("pending", {})),
+                capability_preflight=capability_preflight,
+                pending_mutation_ids=tuple(
+                    self._mutation_state(observations).get("pending", {})
+                ),
             )
             action: AgentAction | None = None
             for attempt in range(self.provider_retry_limit + 1):

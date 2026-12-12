@@ -12,6 +12,8 @@ from netsec_agent_framework.runtime_v3 import RuntimeV3ContextBuilder  # noqa: E
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ArtifactRef,
     CapabilityDescriptor,
+    CapabilityPreflightItem,
+    CapabilityProviderKind,
     EvidenceRef,
     Observation,
     TaskSpec,
@@ -135,3 +137,32 @@ def test_context_exposes_bounded_output_and_artifact_pointer() -> None:
     assert context.history[0]["output_excerpt"] == "HTTP 200\nproof-marker"
     assert context.history[0]["evidence_ids"] == ("evidence-1",)
     assert context.history[0]["artifact_ids"] == ("artifact-1",)
+
+
+def test_context_exposes_capability_health_without_hiding_unavailable_work() -> None:
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-1",
+        step=0,
+        task=TaskSpec(task_id="task-1", objective="Inspect target."),
+        observations=(),
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="native.nmap_scan",
+                domains=("discovery",),
+                description="Nmap scan",
+            ),
+        ),
+        capability_preflight=(
+            CapabilityPreflightItem(
+                capability_id="native.nmap_scan",
+                status="unavailable",
+                selected_provider=CapabilityProviderKind.PYTHON_RUNTIME,
+                reason="required binary is not installed: nmap",
+                binary="nmap",
+            ),
+        ),
+    )
+
+    assert context.workboard.capability_health[0].status == "unavailable"
+    assert "native.nmap_scan: unavailable" in context.guidance[0]
+    assert "nmap" in context.guidance[0]

@@ -8,7 +8,7 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -334,6 +334,7 @@ class BrowserResult:
     artifact: ArtifactRef | None = None
     artifact_bytes: bytes = b""
     target: str = ""
+    payload: dict[str, Any] = field(default_factory=dict)
 
 
 class BrowserAdapter:
@@ -353,29 +354,36 @@ class BrowserAdapter:
             artifact=artifact,
             artifact_bytes=bytes(raw.get("artifact_bytes") or b""),
             target=str(raw.get("target") or arguments.get("url") or ""),
+            payload=dict(raw.get("payload") or {}),
         )
 
 
 class PlaywrightBrowserDriver:
-    """Small Playwright port; optional browser binaries fail as observations."""
+    """Serialized Playwright sessions with cross-step cookie/page state."""
 
     def __init__(self, *, headless: bool = True, timeout_ms: int = 30_000) -> None:
         self.headless = bool(headless)
         self.timeout_ms = int(timeout_ms)
+        self._executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="runtime-v3-browser",
+        )
+        self._playwright: Any = None
+        self._sessions: dict[str, dict[str, Any]] = {}
+        self._closed = False
 
     def execute(
         self,
         operation: str,
         arguments: Mapping[str, Any],
     ) -> Mapping[str, Any]:
-        if os.name == "nt":
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                return executor.submit(
-                    self._execute_sync,
-                    operation,
-                    arguments,
-                ).result()
-        return self._execute_sync(operation, arguments)
+        if self._closed:
+            raise RuntimeError("browser driver is closed")
+        return self._executor.submit(
+            self._execute_sync,
+            operation,
+            arguments,
+        ).result()
 
     def _execute_sync(
         self,
@@ -386,43 +394,126 @@ class PlaywrightBrowserDriver:
             import asyncio
 
             asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-        from playwright.sync_api import sync_playwright
+        session_id = str(
+            arguments.get("session_id")
+            or arguments.get("_task_id")
+            or "default"
+        )
+        if operation == "close":
+            existed = self.close_session(session_id)
+            return {
+                "status": "ok" if existed else "unknown",
+                "summary": f"browser session {session_id} closed",
+                "target": "",
+                "session_id": session_id,
+                "artifact_bytes": b"",
+            }
+        if operation == "list":
+            return {
+                "status": "ok",
+                "summary": f"{len(self._sessions)} browser session(s)",
+                "target": "",
+                "session_id": session_id,
+                "artifact_bytes": b"",
+                "payload": {"sessions": sorted(self._sessions)},
+            }
+        if self._playwright is None:
+            from playwright.sync_api import sync_playwright
 
+            self._playwright = sync_playwright().start()
+        session = self._sessions.get(session_id)
+        if session is None:
+            browser = self._playwright.chromium.launch(headless=self.headless)
+            context = browser.new_context()
+            page = context.new_page()
+            page.set_default_timeout(self.timeout_ms)
+            session = {
+                "browser": browser,
+                "context": context,
+                "page": page,
+            }
+            self._sessions[session_id] = session
+        page = session["page"]
         url = str(arguments.get("url") or "about:blank")
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=self.headless)
-            try:
-                page = browser.new_page()
-                page.set_default_timeout(self.timeout_ms)
-                if operation not in {"screenshot"} or url != "about:blank":
-                    page.goto(url, wait_until="domcontentloaded")
-                artifact_bytes = b""
-                if operation in {"navigate", "goto", "inspect", "dom"}:
-                    artifact_bytes = page.content().encode("utf-8")
-                elif operation == "screenshot":
-                    artifact_bytes = page.screenshot(full_page=True)
-                elif operation == "content":
-                    artifact_bytes = page.content().encode("utf-8")
-                elif operation == "evaluate":
-                    artifact_bytes = str(
-                        page.evaluate(str(arguments.get("expression") or "document.body.innerText"))
-                    ).encode("utf-8")
-                elif operation == "click":
-                    page.locator(str(arguments.get("selector") or "body")).click()
-                elif operation == "fill":
-                    page.locator(str(arguments.get("selector") or "body")).fill(
-                        str(arguments.get("value") or "")
-                    )
-                else:
-                    raise ValueError(f"unsupported browser operation: {operation}")
-                return {
-                    "status": "ok",
-                    "summary": f"browser {operation}: {page.url}",
-                    "target": page.url,
-                    "artifact_bytes": artifact_bytes,
-                }
-            finally:
-                browser.close()
+        if operation in {
+            "create",
+            "navigate",
+            "goto",
+            "inspect",
+            "dom",
+            "content",
+        } and url:
+            page.goto(url, wait_until="domcontentloaded")
+        artifact_bytes = b""
+        payload: dict[str, Any] = {}
+        if operation in {"create", "navigate", "goto", "inspect", "dom", "content"}:
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation == "screenshot":
+            artifact_bytes = page.screenshot(full_page=True)
+        elif operation == "evaluate":
+            artifact_bytes = str(
+                page.evaluate(
+                    str(arguments.get("expression") or "document.body.innerText")
+                )
+            ).encode("utf-8")
+        elif operation == "click":
+            page.locator(str(arguments.get("selector") or "body")).click()
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation == "fill":
+            page.locator(str(arguments.get("selector") or "body")).fill(
+                str(arguments.get("value") or "")
+            )
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation == "press":
+            page.locator(str(arguments.get("selector") or "body")).press(
+                str(arguments.get("key") or "Enter")
+            )
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation == "wait":
+            selector = str(arguments.get("selector") or "")
+            if selector:
+                page.wait_for_selector(selector)
+            else:
+                page.wait_for_load_state("networkidle")
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation not in {"create", "navigate", "goto"}:
+            raise ValueError(f"unsupported browser operation: {operation}")
+        payload["cookies"] = session["context"].cookies()
+        payload["session_id"] = session_id
+        return {
+            "status": "ok",
+            "summary": f"browser {operation}: {page.url}",
+            "target": page.url,
+            "session_id": session_id,
+            "artifact_bytes": artifact_bytes,
+            "payload": payload,
+        }
+
+    def close_session(self, session_id: str) -> bool:
+        session = self._sessions.pop(session_id, None)
+        if session is None:
+            return False
+        try:
+            session["context"].close()
+        finally:
+            session["browser"].close()
+        return True
+
+    def close_all(self) -> None:
+        if self._closed:
+            return
+        try:
+            self._executor.submit(self._close_all_sync).result(timeout=10)
+        finally:
+            self._closed = True
+            self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def _close_all_sync(self) -> None:
+        for session_id in tuple(self._sessions):
+            self.close_session(session_id)
+        if self._playwright is not None:
+            self._playwright.stop()
+            self._playwright = None
 
 
 class McpClientPort(Protocol):
