@@ -14,6 +14,7 @@ from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 from netsec_agent_framework.runtime_v3 import CapabilityPack
 from netsec_runtime_v3_contracts import (
+    PLATFORM_ONLY_MODEL_FIELDS,
     CapabilityDescriptor,
     CapabilityPackDefinition,
     CapabilityProviderKind,
@@ -173,15 +174,7 @@ def _semantic_input_schema(tool: ToolSpec) -> dict[str, Any]:
         for name, field in properties.items()
         if isinstance(field, Mapping)
         and str(name).casefold()
-        not in {
-            "reason",
-            "cleanup_for",
-            "mutation_id",
-            "session_id",
-            "obligation_id",
-            "claim_repair",
-            "settlement",
-        }
+        not in {"reason", *PLATFORM_ONLY_MODEL_FIELDS}
     }
 
 
@@ -331,15 +324,7 @@ class ReviewedToolBridge:
                         str(key): value
                         for key, value in arguments.items()
                         if str(key).casefold()
-                        not in {
-                            "reason",
-                            "cleanup_for",
-                            "mutation_id",
-                            "session_id",
-                            "obligation_id",
-                            "claim_repair",
-                            "settlement",
-                        }
+                        not in {"reason", *PLATFORM_ONLY_MODEL_FIELDS}
                     }
                     executor = self._executor_for(_tool, task)
                     decision = PolicyDecision(

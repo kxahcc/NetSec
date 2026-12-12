@@ -25,6 +25,7 @@ from netsec_runtime_v3_contracts import (
     TaskSpec,
     TerminationReason,
     ToolInvocation,
+    platform_only_fields,
 )
 
 from .ports import (
@@ -1981,20 +1982,7 @@ class AgentKernel:
                 continue
 
             if action.kind == ActionKind.TOOL:
-                platform_only_arguments = sorted(
-                    str(key)
-                    for key in action.arguments
-                    if str(key).casefold()
-                    in {
-                        "cleanup_for",
-                        "mutation_id",
-                        "session_id",
-                        "obligation_id",
-                        "claim_repair",
-                        "settlement",
-                        "evidence_refs",
-                    }
-                )
+                platform_only_arguments = platform_only_fields(action.arguments)
                 if platform_only_arguments:
                     observation = Observation(
                         observation_id=f"obs-{run_id}-{step}-internal-argument",

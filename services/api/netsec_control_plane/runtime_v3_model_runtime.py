@@ -12,7 +12,12 @@ from netsec_agent_framework.runtime_v3 import (
     validate_action_registry,
 )
 from netsec_agent_framework.runtime_v3.errors import ModelProtocolError
-from netsec_runtime_v3_contracts import CapabilityDescriptor, ModelVisibleContext
+from netsec_runtime_v3_contracts import (
+    PLATFORM_ONLY_MODEL_FIELDS,
+    CapabilityDescriptor,
+    ModelVisibleContext,
+    platform_only_fields,
+)
 
 from .costing import estimate_llm_cost
 
@@ -97,28 +102,10 @@ def _normalize_model_action(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def _validate_model_action_surface(value: Mapping[str, Any]) -> None:
-    forbidden = {
-        "session_id",
-        "cleanup_for",
-        "mutation_id",
-        "obligation_id",
-        "claim_repair",
-        "settlement",
-        "coverage_debt",
-        "proof_debt",
-    }
-    present = sorted(
-        key for key in value if str(key).casefold() in forbidden
-    )
+    present = list(platform_only_fields(value))
     arguments = value.get("arguments")
     if isinstance(arguments, Mapping):
-        present.extend(
-            sorted(
-                str(key)
-                for key in arguments
-                if str(key).casefold() in forbidden
-            )
-        )
+        present.extend(platform_only_fields(arguments))
     if present:
         raise ModelProtocolError(
             "model action contains platform-only fields: "
@@ -149,20 +136,10 @@ def _professional_tool_catalog(
 
 
 def _model_input_schema(input_schema: Mapping[str, Any]) -> dict[str, Any]:
-    hidden = {
-        "cleanup_for",
-        "mutation_id",
-        "session_id",
-        "session",
-        "obligation_id",
-        "claim_repair",
-        "settlement",
-        "evidence_refs",
-    }
     return {
         str(name): dict(field)
         for name, field in input_schema.items()
-        if str(name).casefold() not in hidden
+        if str(name).casefold() not in PLATFORM_ONLY_MODEL_FIELDS
         and isinstance(field, Mapping)
     }
 

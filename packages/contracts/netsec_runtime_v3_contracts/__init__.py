@@ -63,6 +63,7 @@ from .models import (
     Verdict,
     VerdictView,
 )
+from .model_surface import PLATFORM_ONLY_MODEL_FIELDS, platform_only_fields
 
 __all__ = [
     "ActionErrorCode",
@@ -126,5 +127,7 @@ __all__ = [
     "VerificationResult",
     "Verdict",
     "VerdictView",
+    "PLATFORM_ONLY_MODEL_FIELDS",
+    "platform_only_fields",
 ]
 
