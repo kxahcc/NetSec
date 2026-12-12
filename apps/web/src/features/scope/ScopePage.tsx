@@ -261,6 +261,15 @@ export function ScopePage({
         // authored in it from the first worker turn.
         response_language: responseLanguage,
       })) as EngagementSummary;
+      const objective = createObjectives.trim()
+        || `Assess the authorized targets for ${projectName.trim()} and produce evidence-backed findings.`;
+      await api.startRuntimeV3EngagementRun(payload.engagement_id, {
+        objective,
+        task_type: benchmarkMode ? "benchmark" : "web",
+        title: projectName.trim(),
+        actor_id: "operator",
+        metadata: { source: "scope_create_and_start" },
+      });
       await selectExistingEngagement(payload.engagement_id);
     } catch (error) {
       setCreateError(error instanceof Error ? error.message : String(error));

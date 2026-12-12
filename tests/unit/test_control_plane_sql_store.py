@@ -20,11 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane import EngagementCreateRequest, ServerSettings, SqlControlPlaneStore, create_app  # noqa: E402
 import netsec_control_plane.store as store_module  # noqa: E402
-from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
-from agent.storage.evidence import EvidenceStore  # noqa: E402
 from netsec_control_plane.agent_runtime import AgentRuntimeTaskLease  # noqa: E402
-from agent.storage.session import SessionStore  # noqa: E402
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetStatus,
@@ -674,7 +671,6 @@ def test_control_plane_api_uses_sql_store_when_database_url_is_configured() -> N
         assert events_response.status_code == 200
         assert [event["event_type"] for event in events_response.json()["events"]] == [
             "engagement.created",
-            "agent_runtime.worker_pool_configured",
             "assets.ingested",
             "assets.approved",
         ]
@@ -715,7 +711,6 @@ def test_control_plane_api_persists_passive_discovery_results_with_sql_store() -
         assert [asset["value"] for asset in assets_response.json()["assets"]] == ["example.test"]
         assert [event["event_type"] for event in events_response.json()["events"]] == [
             "engagement.created",
-            "agent_runtime.worker_pool_configured",
             "passive_discovery.completed",
             "assets.ingested",
         ]

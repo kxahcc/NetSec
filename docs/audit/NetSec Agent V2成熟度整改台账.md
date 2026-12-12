@@ -3694,3 +3694,22 @@ worker dispatch、Host handoff、runtime cockpit、global graph continuation 和
 16 个已无生产者的前端 task next-action 文案。本轮删除前两类对退役实现的源码字符串断言，并
 从 `task-messages.ts` 删除失去 producer 的 16 个 orphan code。剩余 graph-role、console-role、
 runtime-role 一致性检查继续保留。
+
+### R221 剩余产品入口与旧 LangGraph 解耦（2026-12-12）
+
+静态审计发现 `create_engagement(root_urls=...)`、passive-discovery 后台线程和 web-surface probe
+仍会调用 `_execute_engagement_agent_graph`。这意味着即使 V2 执行路由已删除，普通产品操作仍能
+启动旧 LangGraph 旁路；R212 的“单一执行权威”尚未真正成立。
+
+本轮按职责拆分：
+
+- `POST /engagements` 只创建 Engagement、RoE 和授权根 URL asset，不再自动启用 V2 worker pool，
+  也不在 backend 隐式启动 Stage 1；
+- Scope 页“创建并开始测试”在创建成功后显式调用
+  `POST /runtime-v3/engagements/{id}/runs`，由冻结的 engagement scope 生成 V3 目标；
+- passive-discovery 与 web-surface probe 只返回自身的确定性发现/探测结果，不再后台续跑旧图；
+- `register_engagement_misc_routes` 删除两个 graph-continuation callback，避免 route 层重新接线。
+
+新增架构断言：engagement misc 不得引用 `_continue_engagement_graph`、
+`_continue_graph_after_passive_discovery` 或 `_execute_engagement_agent_graph`。旧 helper 随后按
+调用图闭包删除，而不是继续以“best-effort”名义保留旁路。

@@ -76,7 +76,6 @@ from .tool_capabilities import (
 )
 
 from .app_helpers import (
-    _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS,
     _active_quotas_for_engagement,
     _append_web_repair_action_candidates,
     _assessment_for_stage2_handoff,
@@ -92,8 +91,6 @@ from .app_helpers import (
     _host_target_tool_call_count,
     _langgraph_checkpoint_uri,
     _operator_intake_history_response,
-    _passive_discovery_bootstrap_lock,
-    _passive_discovery_graph_continue_last,
     _purge_engagement_checkpoints,
     _record_web_surface_probe_assessment,
     _skill_summary,
@@ -111,7 +108,6 @@ from .app_models import (
     AgentProposalEvaluationRequest,
     AgentProposalEvaluationResponse,
     AgentRuntimeDispatchRequest,
-    AgentRuntimeWorkerPoolPolicy,
     AssetIngestionResponse,
     EngagementDeleteResponse,
     EngagementListResponse,
@@ -343,8 +339,6 @@ def register_engagement_misc_routes(
     *,
     JSONResponse: Any,
     _auto_cve_enrich_web_assessment: Any,
-    _continue_engagement_graph: Any,
-    _continue_graph_after_passive_discovery: Any,
     _distill_skill_draft_from_web_assessment: Any,
     _enqueue_report_writer: Any,
     _run_report_writer: Any,
@@ -1031,32 +1025,6 @@ def register_engagement_misc_routes(
             )
         except Exception as exc:  # noqa: BLE001 - scope creation must not fail because RoE persistence did.
             print(f"[engagement] RoE persistence failed for {record.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
-        if not record.demo_mode:
-            # Production engagements run automatically: the embedded daemon
-            # polls this policy and would otherwise stay disabled forever.
-            # Demo engagements keep the historical disabled/paused default.
-            policy = AgentRuntimeWorkerPoolPolicy(
-                enabled=True,
-                paused=False,
-                auto_reap_expired_leases=True,
-                max_rounds=3,
-                stop_on_no_claims=True,
-                stop_on_blocker=True,
-                stop_on_waiting_user=True,
-                stop_on_deferred=True,
-                tick_interval_seconds=10,
-                notes="Auto-enabled production worker pool at engagement creation.",
-            )
-            emit_control_plane_event(active_store,
-                record.engagement_id,
-                event_type="agent_runtime.worker_pool_configured",
-                actor="operator",
-                payload={
-                    "schema_version": "netsec.agent_runtime_worker_pool/1",
-                    "policy": policy.model_dump(mode="json"),
-                    "reason": "auto-enable production worker pool for non-demo engagement",
-                },
-            )
         if body.root_urls:
             _seed_one_click_root_urls(record.engagement_id, body.root_urls)
         return EngagementResponse(
@@ -1779,21 +1747,6 @@ def register_engagement_misc_routes(
             request,
             active_store=active_store,
         )
-        if response.ingestion is not None and response.ingestion.assets and not request.profile.dry_run:
-            # New candidates just landed; nudge the authoritative graph so it
-            # re-evaluates discovery/approval and continues probing instead of
-            # waiting for a worker-triggered pass.
-            now = time.monotonic()
-            with _passive_discovery_bootstrap_lock:
-                last_continue = _passive_discovery_graph_continue_last.get(engagement_id, 0.0)
-                if now - last_continue >= _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS:
-                    _passive_discovery_graph_continue_last[engagement_id] = now
-                    threading.Thread(
-                        target=lambda: _continue_graph_after_passive_discovery(
-                            engagement_id, request.actor_id
-                        ),
-                        daemon=True,
-                    ).start()
         return response
     @app.post("/engagements/{engagement_id}/web-surface:probe", response_model=WebSurfaceProbeResponse)
     def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
@@ -1885,17 +1838,6 @@ def register_engagement_misc_routes(
                 daemon=True,
             ).start()
         _try_sync_asset_graph_neo4j(engagement_id)
-        if not request.profile.dry_run and getattr(probe_run, "assessed_asset_ids", ()):
-            threading.Thread(
-                target=_continue_engagement_graph,
-                args=(
-                    engagement_id,
-                    request.actor_id,
-                    "continue authoritative graph after operator Web surface probe",
-                ),
-                name=f"graph-continue-{str(engagement_id)[-10:]}",
-                daemon=True,
-            ).start()
         return WebSurfaceProbeResponse(
             engagement_id=engagement_id,
             run=probe_run,

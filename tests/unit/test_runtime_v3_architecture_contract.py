@@ -84,3 +84,25 @@ def test_model_provider_routes_do_not_import_the_legacy_worker_runner() -> None:
     assert "netsec_control_plane.agent_worker_runner" not in imports
     assert ".agent_worker_runner" not in imports
 
+
+def test_engagement_routes_do_not_restart_the_retired_langgraph() -> None:
+    source = (CONTROL / "route_engagements_misc.py").read_text(encoding="utf-8")
+    for retired in (
+        "_continue_engagement_graph",
+        "_continue_graph_after_passive_discovery",
+        "_execute_engagement_agent_graph",
+    ):
+        assert retired not in source
+
+
+def test_scope_create_and_start_dispatches_runtime_v3_after_identity_creation() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    scope_page = (
+        ROOT / "apps" / "web" / "src" / "features" / "scope" / "ScopePage.tsx"
+    ).read_text(encoding="utf-8")
+    assert "def _execute_engagement_agent_graph(" not in app_source
+    assert "run_agent_worker_runner(" not in app_source
+    create = scope_page.index("api.createEngagement")
+    start = scope_page.index("api.startRuntimeV3EngagementRun", create)
+    assert start > create
+

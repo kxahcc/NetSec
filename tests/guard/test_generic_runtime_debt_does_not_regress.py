@@ -345,21 +345,10 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     assert "_sync_host_stage_run_agent" not in app
     assert "_materialize_host_stage_runtime_tasks" not in app
     assert "from netsec_agent_framework.legacy_host_stage_graph import" not in app
-    assert "def _materialize_host_target_runtime_task(" in app
-    assert '"source": "host_target_loop_bootstrap"' in app
-    assert '"target_agent_task": True' in app
-    assert '"target_phase":' in app
-    target_start = app.index("def _materialize_host_target_runtime_task(")
-    target_end = app.index("def _materialize_asm_depth_runtime_task(", target_start)
-    target_materializer = app[target_start:target_end]
-    assert "host_stage_run_agent" not in target_materializer
-    assert "host_stage_node" not in target_materializer
-    assert "HostPentestStageState" not in target_materializer
     assert not (ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "host_stage_graph.py").exists()
     assert not (ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "legacy_host_stage_graph.py").exists()
     assert "HostPentestStageState" not in framework_api
     assert "build_host_pentest_graph_spec" not in framework_api
-    assert "build_host_target_agent_loop_graph_spec().graph_id" in app
     assert not (
         ROOT
         / "services"
@@ -381,8 +370,6 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     assert "_WEB_BRANCH_NODES" not in runtime
     assert "_HOST_PROBE_NODES" not in runtime
     assert "_web_branch_pending(" not in runtime
-    assert "expected_task_id = host_target_task_id(" in app
-    assert '"duplicate_host_target_bootstrap"' in app
     target_graph = _source(
         "services/agent-framework/netsec_agent_framework/host_target_loop.py"
     )
