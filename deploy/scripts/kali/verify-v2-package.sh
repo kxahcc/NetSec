@@ -155,11 +155,7 @@ for script in \
   "$ROOT_DIR/deploy/scripts/kali/bootstrap-mcp-connectors.sh" \
   "$ROOT_DIR/deploy/scripts/kali/run-mcp-connector.sh" \
   "$ROOT_DIR/deploy/scripts/kali/import-cyberstrike-knowledge.sh" \
-  "$ROOT_DIR/deploy/scripts/kali/check-tooling.sh" \
-  "$ROOT_DIR/deploy/scripts/kali/run-agent-worker-service.sh" \
-  "$ROOT_DIR/deploy/scripts/kali/run-worker-pool-service.sh" \
-  "$ROOT_DIR/deploy/scripts/kali/install-agent-worker-user-service.sh" \
-  "$ROOT_DIR/deploy/scripts/kali/install-worker-pool-user-service.sh"; do
+  "$ROOT_DIR/deploy/scripts/kali/check-tooling.sh"; do
   if [[ -f "$script" ]]; then
     bash -n "$script"
   fi

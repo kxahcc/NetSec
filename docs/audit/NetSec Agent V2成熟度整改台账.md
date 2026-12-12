@@ -3662,3 +3662,16 @@ provider 路由静态依赖整套 V2 runner。Registry 实际定义在独立的 
 
 新增架构测试禁止 `route_model_provider` 再 import legacy worker runner。该变更不改变 route
 health 的 schema 或观测行为，只消除错误的依赖方向。
+
+### R219 Legacy worker 部署资产删除（2026-12-12）
+
+CLI 命令删除后，发布包和 Kali 部署脚本仍包含 worker systemd unit、service wrapper、安装脚本与
+preflight 脚本。这些资产会安装并启动已经不存在的 CLI，造成部署层假可用性。
+
+本轮物理删除 7 个资产：两个 systemd unit、两个 service wrapper、两个用户服务安装脚本和一个
+worker-pool checker。同步从 `deploy/README.md`、Kali package required paths、
+`verify-v2-package.sh` 和部署测试中移除引用，并用 execution-authority guard 断言这些文件不能
+重新出现在发布包中。
+
+旧 `test_control_plane_cli.py` 中只验证 worker runner/preflight 的测试随之退役；保留并继续执行
+服务启动、认证、数据库、runtime config、model provider 和 knowledge embedding 的 CLI 测试。

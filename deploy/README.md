@@ -13,8 +13,6 @@ The product starts from immutable defaults in `configs/runtime.defaults.yaml`. W
 | `scripts/kali/import-cyberstrike-knowledge.sh` | Idempotently queue the prepared CyberStrike MITRE/NIST bundles through the product Knowledge ingestion API |
 | `scripts/kali/check-tooling.sh` | Inspect native Kali tool availability in text or JSON form |
 | `scripts/kali/verify-v2-package.sh` | Verify an optional tracked-source release package before bootstrap |
-| `scripts/kali/install-agent-worker-user-service.sh` | Install an external Agent Worker user service when the embedded single-node worker is not desired |
-| `scripts/kali/install-worker-pool-user-service.sh` | Install the maintenance Worker Pool user service |
 | `scripts/host/prepare-v2-kali-release.ps1` | Windows compile/test/Web build/package preflight |
 | `scripts/host/package-v2-for-kali.ps1` | Optional clean-HEAD archive with manifest, SBOM and SHA256 sidecars |
 

@@ -14,11 +14,26 @@ DELETED_ROUTES = (
     "route_engagements_agent_graph.py",
     "route_engagements_agent_actions.py",
 )
+RETIRED_DEPLOYMENTS = (
+    "netsec-v2-agent-worker@.service",
+    "netsec-v2-worker-pool@.service",
+    "run-agent-worker-service.sh",
+    "run-worker-pool-service.sh",
+    "install-agent-worker-user-service.sh",
+    "install-worker-pool-user-service.sh",
+    "check-worker-pool-service.sh",
+)
 
 
 def test_legacy_execution_route_modules_are_physically_deleted() -> None:
     control = ROOT / "services" / "api" / "netsec_control_plane"
     assert [name for name in DELETED_ROUTES if (control / name).exists()] == []
+
+
+def test_legacy_worker_deployment_assets_are_physically_deleted() -> None:
+    deploy = ROOT / "deploy"
+    discovered = {path.name for path in deploy.rglob("*") if path.is_file()}
+    assert discovered.isdisjoint(RETIRED_DEPLOYMENTS)
 
 
 def test_product_app_has_one_execution_authority() -> None:
