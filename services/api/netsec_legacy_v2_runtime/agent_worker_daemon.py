@@ -13,7 +13,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from agent.core.common import safe_int, utc_now_iso
-from netsec_agent_framework.host_target_loop import host_target_runner_active
+from netsec_legacy_v2_runtime.host_target_loop import host_target_runner_active
 from .agent_worker_runner import (
     MAX_CONTRACT_AUTO_RETRIES,
     AgentWorkerExecutionError,
@@ -2976,7 +2976,7 @@ class AgentWorkerDaemon:
         rows = view.get("obligations") if isinstance(view, Mapping) else None
         if not isinstance(rows, list):
             return 0
-        from .obligations import MISSING_NO_DRIVER_AT_RETIREMENT  # noqa: PLC0415
+        from netsec_control_plane.obligations import MISSING_NO_DRIVER_AT_RETIREMENT  # noqa: PLC0415
 
         written = 0
         for row in rows:

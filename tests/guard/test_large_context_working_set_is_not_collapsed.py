@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_agent_framework.host_target_loop import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     _HOST_TRANSCRIPT_COMPACT_TO_RATIO,
 )
 from netsec_legacy_v2_runtime import host_target_worker  # noqa: E402

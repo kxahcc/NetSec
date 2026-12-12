@@ -106,23 +106,23 @@ TRIAGED: dict[str, str] = {
     "services/api/netsec_control_plane/surface_discovery.py:set-cookie:": "parse",
     # ``.git/HEAD`` is a defined repository file format; matching its ref line
     # identifies the artifact format, not a verdict inferred from prose.
-    "services/agent-framework/netsec_agent_framework/host_target_loop.py:ref: refs/heads/": "parse",
+    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:ref: refs/heads/": "parse",
     # A passwd marker promotes a candidate for Judge review; it does not accept
     # the path-traversal claim on its own.
-    "services/agent-framework/netsec_agent_framework/host_target_loop.py:root:x:0:0:": "input",
+    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:root:x:0:0:": "input",
     # A setup/installer title plus a non-login form is structural parsing used
     # only to create a claim-ready evidence opportunity. It neither selects a
     # vulnerability class verdict nor accepts the disclosure; the independent
     # Judge still decides the claim scope.
-    "services/agent-framework/netsec_agent_framework/host_target_loop.py:<form": "input",
+    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:<form": "input",
     # ``baseline_transport_status`` is a field emitted by the platform's own
     # transaction record. Reading whether that field is present is contract
     # parsing, not a conclusion drawn from target-controlled prose.
-    "services/agent-framework/netsec_agent_framework/host_target_loop.py:baseline_transport_status": "parse",
+    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:baseline_transport_status": "parse",
     # These are the platform's own claim-contract blocker tokens. The match
     # chooses a repair instruction; it does not infer a target verdict.
-    "services/agent-framework/netsec_agent_framework/host_target_loop.py:submit_claims requires at least one clai": "parse",
-    "services/agent-framework/netsec_agent_framework/host_target_loop.py:submit_claims_requires_non_empty_claim_s": "parse",
+    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:submit_claims requires at least one clai": "parse",
+    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:submit_claims_requires_non_empty_claim_s": "parse",
     # ``source -> landed artifact`` is a platform-owned endpoint identity
     # format. Splitting it parses the binding; it concludes nothing about the
     # target from body prose.

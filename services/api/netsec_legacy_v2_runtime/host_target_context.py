@@ -38,10 +38,10 @@ from .host_target_loop import (
     unreviewed_visited_endpoints,
     unvisited_surface_endpoints,
 )
-from .host_coverage_contract import proof_lane_contract
-from .host_domain_contract import effect_kind_for_claim
-from .domain_ledger import build_canonical_domain_ledger
-from .subject_identity import subject_key
+from netsec_agent_framework.host_coverage_contract import proof_lane_contract
+from netsec_agent_framework.host_domain_contract import effect_kind_for_claim
+from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
+from netsec_agent_framework.subject_identity import subject_key
 
 
 _SYSTEM_POLICY = (

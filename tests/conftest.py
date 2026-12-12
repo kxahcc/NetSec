@@ -7,8 +7,14 @@ import socket
 import sys
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
+
+
+_SERVICES_API = str(Path(__file__).resolve().parent.parent / "services" / "api")
+if _SERVICES_API not in sys.path:
+    sys.path.insert(0, _SERVICES_API)
 
 
 # The legacy engine is frozen for product execution. The historical engine's

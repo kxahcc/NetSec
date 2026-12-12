@@ -17,9 +17,9 @@ from typing import Any, Protocol, TypedDict
 
 from agent.core.tool_call import parse_tool_arguments_lenient
 
-from .checkpoints import durable_checkpointer
-from .execution_core import LangGraphExecutionCore
-from .sdk_tool_execution import execute_call_batch_with_tool_node
+from netsec_agent_framework.checkpoints import durable_checkpointer
+from netsec_agent_framework.execution_core import LangGraphExecutionCore
+from netsec_agent_framework.sdk_tool_execution import execute_call_batch_with_tool_node
 from .host_target_loop import (
     _MAX_TOOL_CALLS_PER_TURN,
     _canonical_endpoint,
@@ -31,8 +31,8 @@ from .host_target_loop import (
     open_evidence_opportunities,
     tool_result_summary,
 )
-from .tool_evidence_contract import normalize_tool_typed_evidence_facts
-from .tool_gateway import (
+from netsec_agent_framework.tool_evidence_contract import normalize_tool_typed_evidence_facts
+from netsec_agent_framework.tool_gateway import (
     ExecutionCancellation,
     ExecutionCancelledError,
     ToolGateway,

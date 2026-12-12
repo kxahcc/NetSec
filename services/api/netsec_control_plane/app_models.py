@@ -91,7 +91,6 @@ from .context_planner import AgentContextPackPlan
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
 )
-from .host_target_projection import HostTargetSessionProjection
 
 from .localization import ResponseLanguage
 
@@ -1216,7 +1215,6 @@ class AgentRuntimeSessionCockpitResponse(BaseModel):
     child_tasks: tuple[AgentRuntimeTask, ...] = Field(default_factory=tuple)
     latest_tool_loop: AgentToolLoopTurnRecord | None = None
     latest_observation_feedback: AgentRuntimeSessionCockpitObservationFeedback | None = None
-    target_session: HostTargetSessionProjection | None = None
     worker_pool: AgentRuntimeSessionCockpitWorkerPoolSummary
     runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...] = Field(default_factory=tuple)
     actions: tuple[AgentActionCandidate, ...] = Field(default_factory=tuple)

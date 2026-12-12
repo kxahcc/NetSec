@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.host_target_loop import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     settlement_reading,
     validate_agent_decision_turn,

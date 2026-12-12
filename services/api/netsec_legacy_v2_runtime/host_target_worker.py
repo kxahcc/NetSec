@@ -24,12 +24,12 @@ from agent.core.tool_call import (
     tool_call_function_name,
 )
 from agent.core.redaction import redact_secrets
-from netsec_agent_framework.host_target_adapters import HostToolGatewayAdapter
-from netsec_agent_framework.host_target_context import (
+from netsec_legacy_v2_runtime.host_target_adapters import HostToolGatewayAdapter
+from netsec_legacy_v2_runtime.host_target_context import (
     HostTargetPromptAssembler,
     HostTargetPromptModelAdapter,
 )
-from netsec_agent_framework.host_target_loop import (
+from netsec_legacy_v2_runtime.host_target_loop import (
     HostTargetLoopResult,
     HostTargetLoopRunner,
     HostTargetLoopState,
@@ -42,7 +42,7 @@ from netsec_agent_framework.tool_gateway import (
     ToolRuntimeCallableGateway,
 )
 
-from netsec_control_plane.host_target_adapters import build_control_plane_claim_judge
+from netsec_legacy_v2_runtime.host_target_composition import build_control_plane_claim_judge
 from netsec_control_plane.browser_sessions import (
     arguments_request_explicit_anonymous,
     authenticated_session_is_fresh,

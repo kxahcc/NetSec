@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_agent_framework.domain_ledger import (  # noqa: E402
     build_canonical_domain_ledger,
 )
-from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import HostTargetLoopState  # noqa: E402
 
 
 DEFAULT_BASELINES = (

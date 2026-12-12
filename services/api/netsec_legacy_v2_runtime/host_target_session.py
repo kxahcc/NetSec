@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
-from netsec_agent_framework.host_target_loop import (
+from netsec_legacy_v2_runtime.host_target_loop import (
     HostTargetLoopState,
     ensure_hypothesis_obligations,
     host_tool_reuse_key,
@@ -24,9 +24,9 @@ from netsec_agent_framework.host_domain_contract import (
 from agent.core.redaction import redact_secrets
 from netsec_v2_contracts import ContractViolation
 
-from .class_vocabulary import OBSERVATION_CATEGORIES, class_alias
-from .objective_scope import ObjectiveScope
-from .agent_task_contract import host_target_task_id
+from netsec_control_plane.class_vocabulary import OBSERVATION_CATEGORIES, class_alias
+from netsec_control_plane.objective_scope import ObjectiveScope
+from netsec_control_plane.agent_task_contract import host_target_task_id
 from .host_report_snapshot import (
     build_host_report_snapshot,
     compact_host_report_projection,

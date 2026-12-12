@@ -38,30 +38,30 @@ from netsec_v2_contracts.input_semantics import (
 )
 from pydantic import BaseModel, Field
 
-from .graph_consistency import ensure_graph_spec_valid
-from .host_coverage_contract import (
+from netsec_agent_framework.graph_consistency import ensure_graph_spec_valid
+from netsec_agent_framework.host_coverage_contract import (
     infer_mechanism_requirements,
     proof_lane_contract,
     surface_frontier_priority,
 )
-from .host_domain_contract import (
+from netsec_agent_framework.host_domain_contract import (
     CompletionPolicy,
     TargetGraph,
     derive_target_graph,
     effect_kind_for_claim,
 )
-from .host_preflight import HostPreflightError, build_host_preflight_report
-from .proof_plan import browser_action_template, enrich_opportunity_with_proof_plan
-from .subject_identity import subject_key, subject_tokens
-from .sdk_message_window import message_token_count, trim_message_window
-from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
-from .state import (
+from netsec_agent_framework.host_preflight import HostPreflightError, build_host_preflight_report
+from netsec_agent_framework.proof_plan import browser_action_template, enrich_opportunity_with_proof_plan
+from netsec_agent_framework.subject_identity import subject_key, subject_tokens
+from netsec_agent_framework.sdk_message_window import message_token_count, trim_message_window
+from netsec_agent_framework.models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
+from netsec_agent_framework.state import (
     default_checkpoint_policy,
     default_human_interrupts,
     default_state_lanes,
 )
-from .tool_gateway import ExecutionCancellation, ExecutionCancelledError
-from .tool_gateway import durable_mutation_signal
+from netsec_agent_framework.tool_gateway import ExecutionCancellation, ExecutionCancelledError
+from netsec_agent_framework.tool_gateway import durable_mutation_signal
 
 
 INITIALIZE = "initialize"
@@ -8104,7 +8104,7 @@ def _record_evidence_opportunities(
     them to a hypothesis or explicitly disposes of the observation.
     """
 
-    from .domain_ledger import is_resource_level_claim_class
+    from netsec_agent_framework.domain_ledger import is_resource_level_claim_class
 
     existing = {
         str(row.get("opportunity_id") or ""): dict(row)
@@ -8512,7 +8512,7 @@ def open_evidence_opportunities(
 ) -> list[dict[str, Any]]:
     """Strong evidence awaiting model attribution or explicit disposition."""
 
-    from .domain_ledger import canonical_evidence_opportunities
+    from netsec_agent_framework.domain_ledger import canonical_evidence_opportunities
 
     rows = []
     canonical_rows = [dict(row) for row in canonical_evidence_opportunities(state)]
@@ -10304,7 +10304,7 @@ def _hypothesis_semantic_identity(
         or hypothesis.get("category")
     )
     raw_parameter = hypothesis.get("parameter") or hypothesis.get("param")
-    from .domain_ledger import is_resource_level_claim_class
+    from netsec_agent_framework.domain_ledger import is_resource_level_claim_class
 
     parameter = (
         ""
@@ -10425,7 +10425,7 @@ def _claims_share_surface(
     right_class = canonical_class_name(
         right.get("claim_class") or right.get("class") or right.get("category")
     )
-    from .domain_ledger import is_resource_level_claim_class
+    from netsec_agent_framework.domain_ledger import is_resource_level_claim_class
 
     left_raw_parameter = left.get("parameter") or left.get("param")
     right_raw_parameter = right.get("parameter") or right.get("param")
@@ -12363,7 +12363,7 @@ def objective_contract_outcome(
             "proof_delivered": False,
         }
     if ledger is None:
-        from .domain_ledger import build_canonical_domain_ledger
+        from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
         ledger = build_canonical_domain_ledger(state)
     targets = {
         endpoint
@@ -16097,7 +16097,7 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     # All three debt projections must agree on one canonical reducer. Building
     # the domain ledger three times in the same checkpoint also repeated the
     # same normalization work on a dense target state.
-    from .domain_ledger import build_canonical_domain_ledger
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
     canonical_state = state.model_copy(deep=True)
     _normalize_model_coverage_requirements(canonical_state)
@@ -18781,7 +18781,7 @@ def unresolved_surface_reviews(
 ) -> list[dict[str, Any]]:
     """Nonterminal surface reviews projected by the canonical ledger."""
 
-    from .domain_ledger import build_canonical_domain_ledger
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
     if ledger is None:
         canonical_state = state.model_copy(deep=True)
@@ -18966,7 +18966,7 @@ def coverage_resolution_reading(
     work units.
     """
 
-    from .domain_ledger import build_canonical_domain_ledger
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
     if ledger is None:
         canonical_state = state.model_copy(deep=True)
@@ -19421,7 +19421,7 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         "unresolved_coverage_requirements": derived_requirements[:64],
         "unresolved_coverage_requirement_count": len(derived_requirements),
     }
-    from .domain_ledger import build_canonical_domain_ledger
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
     canonical_ledger = build_canonical_domain_ledger(state)
     canonical_summary = canonical_ledger.coverage_summary()
@@ -19701,7 +19701,7 @@ def _normalize_explicit_deferrals(
 ) -> list[dict[str, Any]]:
     """Fail closed on fabricated or policy-ineligible coverage deferrals."""
 
-    from .domain_ledger import build_canonical_domain_ledger
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
     debts = {
         str(debt.debt_id): debt
@@ -19978,7 +19978,7 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
                     "objective_contract_open:"
                     + str(objective_outcome.get("status") or "open")
                 )
-    from .domain_ledger import build_canonical_domain_ledger
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
     # Exclude the target-review obligation itself so its temporary ``testing``
     # state cannot make the canonical ledger report its own proof debt. Every
@@ -20084,7 +20084,7 @@ def unreviewed_applicability_units(
 ) -> list[dict[str, Any]]:
     """Input-review debt projected by the canonical domain ledger."""
 
-    from .domain_ledger import build_canonical_domain_ledger
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
     if ledger is None:
         canonical_state = state.model_copy(deep=True)
@@ -20139,7 +20139,7 @@ def unvisited_surface_endpoints(
 ) -> list[dict[str, Any]]:
     """Rank endpoint-visit debt projected by the canonical domain ledger."""
 
-    from .domain_ledger import build_canonical_domain_ledger
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
     ledger = ledger or build_canonical_domain_ledger(state.model_copy(deep=True))
     wanted = {
@@ -20226,7 +20226,7 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
 
     canonical_state = state.model_copy(deep=True)
     _synchronize_coverage_guidance(canonical_state)
-    from .domain_ledger import build_canonical_domain_ledger
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 
     domain_ledger = build_canonical_domain_ledger(canonical_state)
     objective_outcome = objective_contract_outcome(

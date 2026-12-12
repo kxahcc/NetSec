@@ -44,7 +44,7 @@ FORBIDDEN_HARNESS_TOKENS = (
 GENERIC_ENGINE_FILES = (
     ROOT / "services" / "api" / "netsec_control_plane" / "benchmark_oracle.py",
     ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
-    ROOT / "services" / "api" / "netsec_control_plane" / "runner_helpers.py",
+    ROOT / "services" / "api" / "netsec_legacy_v2_runtime" / "runner_helpers.py",
     ROOT / "services" / "api" / "netsec_control_plane" / "reporting.py",
 )
 FIXTURE_SPECIFIC_TOKENS = (

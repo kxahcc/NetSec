@@ -56,7 +56,7 @@ from netsec_agent_framework.tool_gateway import (
     ToolRuntimeCallableGateway,
     durable_mutation_signal,
 )
-from netsec_agent_framework.host_target_loop import open_obligation_ids
+from netsec_legacy_v2_runtime.host_target_loop import open_obligation_ids
 from netsec_agent_framework.sdk_tool_execution import execute_call_batch_with_tool_node
 
 from netsec_control_plane.agent_interrupts import (
@@ -8209,7 +8209,7 @@ def _judge_content_field_hints(blockers: Sequence[str]) -> str:
         )
     unknown_class_rows = named("judge_row_unknown_class:")
     if unknown_class_rows:
-        from .class_vocabulary import known_class_names
+        from netsec_control_plane.class_vocabulary import known_class_names
 
         vocabulary = ", ".join(known_class_names())
         clauses.append(
@@ -8231,7 +8231,7 @@ def _claim_source_tools(messages: Sequence[Any]) -> tuple[str, ...]:
     ledger cannot disagree about what counts as a source.
     """
 
-    from .claim_sources import source_kind_for_tool
+    from netsec_control_plane.claim_sources import source_kind_for_tool
 
     found: list[str] = []
     for message in messages or ():
@@ -8272,7 +8272,7 @@ def _declares_source_usage(normalized: dict[str, Any]) -> bool:
     if not entries:
         return False
     try:
-        from .claim_sources import normalize_source_usage
+        from netsec_control_plane.claim_sources import normalize_source_usage
 
         rows, _unknown = normalize_source_usage(entries)
     except Exception:  # noqa: BLE001 - attribution must never break the turn

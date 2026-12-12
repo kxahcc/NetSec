@@ -2167,7 +2167,7 @@ def _tool_loop_policy(node_id: str, *, owns_attack_tools: bool) -> dict[str, Any
                 "invent a value outside the list."
             ),
             "guard": model_route_guidance(node_id),
-            "enforced_by": "netsec_agent_framework.host_target_loop",
+            "enforced_by": "netsec_legacy_v2_runtime.host_target_loop",
         }
     return policy
 

@@ -13,7 +13,7 @@ from netsec_agent_framework.host_domain_contract import (  # noqa: E402
     TargetRelation,
 )
 from netsec_agent_framework.host_preflight import build_host_preflight_report  # noqa: E402
-from netsec_agent_framework.host_target_loop import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     _synchronize_target_graph,
 )

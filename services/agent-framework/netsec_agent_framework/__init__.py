@@ -90,10 +90,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AgentFrameworkStateLane": (".state", "AgentFrameworkStateLane"),
     "NetSecAgentGlobalState": (".state", "NetSecAgentGlobalState"),
     "canonical_graph_spec": (".graph_spec", "canonical_graph_spec"),
-    "build_host_target_agent_loop_graph_spec": (
-        ".host_target_loop",
-        "build_host_target_agent_loop_graph_spec",
-    ),
     "CanonicalDomainLedger": (".domain_ledger", "CanonicalDomainLedger"),
     "CoverageDebt": (".domain_ledger", "CoverageDebt"),
     "DomainEvidence": (".domain_ledger", "DomainEvidence"),

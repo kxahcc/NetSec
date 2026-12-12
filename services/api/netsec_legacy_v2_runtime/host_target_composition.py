@@ -9,15 +9,15 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from netsec_agent_framework.host_target_adapters import (
+from netsec_legacy_v2_runtime.host_target_adapters import (
     HostTargetAdapterContractError,
     HostClaimJudgeAdapter,
     HostClaimProvider,
     HostToolGatewayAdapter,
     HostTargetEventEmitter,
 )
-from netsec_agent_framework.host_target_context import HostTargetPromptAssembler
-from netsec_agent_framework.host_target_loop import HostTargetLoopState
+from netsec_legacy_v2_runtime.host_target_context import HostTargetPromptAssembler
+from netsec_legacy_v2_runtime.host_target_loop import HostTargetLoopState
 from netsec_agent_framework.tool_gateway import (
     ExecutionCancellation,
     ToolGateway,
@@ -27,11 +27,11 @@ from netsec_agent_framework.tool_gateway import (
 from agent.core.tool_registry import ToolRegistry
 from agent.core.provider_tool_schema import provider_tool_definition
 
-from .evidence_replay import verify_judgements
-from .event_emitter import emit_control_plane_event
-from .judgement_ledger import canonicalize_judgement_item
-from .judgement_self_review import apply_self_review_gate
-from .tool_capabilities import AgentToolCapabilityCatalog
+from netsec_control_plane.evidence_replay import verify_judgements
+from netsec_control_plane.event_emitter import emit_control_plane_event
+from netsec_control_plane.judgement_ledger import canonicalize_judgement_item
+from netsec_control_plane.judgement_self_review import apply_self_review_gate
+from netsec_control_plane.tool_capabilities import AgentToolCapabilityCatalog
 
 
 def build_host_target_event_emitter(

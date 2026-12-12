@@ -9,9 +9,9 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
-from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import HostTargetLoopState  # noqa: E402
 from netsec_agent_framework.tool_gateway import ToolGatewayResult  # noqa: E402
-from netsec_control_plane.host_target_adapters import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_composition import (  # noqa: E402
     build_control_plane_tool_adapter,
     build_host_target_prompt_assembler,
 )

@@ -3790,3 +3790,35 @@ replay 和 inspection guard 改为显式 `netsec_legacy_v2_runtime` 导入；产
 
 定向验证：迁移后的 6 个模块可独立导入/compile，Ruff 通过，94 条相关 unit/guard
 合同通过；87 条 deterministic replay 场景全部通过，脚本仅因工作树未提交返回 dirty。
+
+### R226 Host runtime 与历史只读投影迁出产品包（2026-12-13）
+
+仅迁出 worker 链仍不完整：产品包还通过 Host target loop、session、report snapshot、
+projection 和 adapter 保留旧 Host 执行/只读代码。Cockpit、channel read model 和 obligations
+API 也仍能进入旧 Host 快照分支。
+
+本轮完成：
+
+- 将 `host_target_loop.py`、`host_target_context.py`、`host_target_adapters.py` 从
+  `netsec_agent_framework` 迁入 `netsec_legacy_v2_runtime`；
+- 将 Host session、report snapshot、target projection 和 control-plane composition 一并迁入
+  历史命名空间，其中 composition 使用独立名称避免与 framework adapter 冲突；
+- Cockpit response 删除 `target_session` 字段；Cockpit/task view 只使用 V3 run/run view；
+- channel projection 只从 obligation event/attempt journal 构建，不再读取旧 Host session；
+- obligations API 删除旧 Host-session 特判分支，统一使用 event-backed obligation projection；
+- Host 专用 `host_target_obligation_projection` 从产品 `obligation_projection.py` 移入 legacy；
+- framework lazy exports 不再发布旧 target-loop builder；
+- ownership manifest、release closure evidence、benchmark/prompt guards 全部改为显式指向
+  `netsec_legacy_v2_runtime`。
+
+产品 `netsec_control_plane` 与 `netsec_agent_framework` 已无旧 Host execution/read-projection
+模块，也不再 import legacy 命名空间。该包仍不在 `pyproject.toml` product packages 中。
+
+验证：
+
+- 全量 unit：`3544 passed, 4 skipped`；
+- 旧 Host/投影定向合同：`115 passed`；
+- deterministic replay：87/87 scenarios passed；
+- `runtime_ownership_audit`：PASS，10 owners，0 failures；
+- `test_release_gate.py`：21 passed；
+- Ruff 与 `git diff --check`：PASS。

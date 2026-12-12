@@ -11,7 +11,7 @@ from netsec_agent_framework.host_coverage_contract import (  # noqa: E402
     proof_lane_contract,
     surface_frontier_priority,
 )
-from netsec_agent_framework.host_target_loop import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     settlement_reading,
     unvisited_surface_endpoints,

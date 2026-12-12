@@ -7,7 +7,7 @@ from typing import Any, Mapping
 from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_agent_framework.domain_ledger import CanonicalDomainLedger
-from netsec_agent_framework.host_target_loop import (
+from netsec_legacy_v2_runtime.host_target_loop import (
     HostTargetLoopState,
     _completion_debt_partition,
     _valid_explicit_deferral_for_debt,

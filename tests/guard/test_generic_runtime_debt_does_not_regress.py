@@ -13,7 +13,7 @@ def _source(path: str) -> str:
 
 def test_provider_history_and_token_windows_use_langchain() -> None:
     host_loop = _source(
-        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
     )
     runner_helpers = _source("services/api/netsec_legacy_v2_runtime/runner_helpers.py")
 
@@ -82,7 +82,7 @@ def test_provider_tool_schemas_have_one_sdk_conversion_source() -> None:
     registry = _source("agent/core/tool_registry.py")
     mcp = _source("agent/integrations/mcp.py")
     host_adapters = _source(
-        "services/api/netsec_control_plane/host_target_adapters.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_composition.py"
     )
 
     assert "convert_to_openai_tool" in helper
@@ -123,7 +123,7 @@ def test_retired_tool_ids_never_silently_resolve() -> None:
 
 def test_platform_does_not_promote_tool_output_into_vulnerability_hypotheses() -> None:
     host_loop = _source(
-        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
     )
 
     assert "def _promote_evidence_backed_hypotheses" not in host_loop
@@ -135,10 +135,10 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
     contracts = _source("packages/contracts/netsec_v2_contracts/models.py")
     envelope = _source("agent/core/tool_result_envelope.py")
     host_loop = _source(
-        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
     )
     adapters = _source(
-        "services/agent-framework/netsec_agent_framework/host_target_adapters.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_adapters.py"
     )
     app = _source("services/api/netsec_control_plane/app.py")
 
@@ -162,10 +162,10 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
         "agent/core/policy.py"
     )
     assert '"debt_id": field("debt_id")' in _source(
-        "services/agent-framework/netsec_agent_framework/host_target_context.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_context.py"
     )
     assert '"blocking_debt_ids"' in _source(
-        "services/agent-framework/netsec_agent_framework/host_target_context.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_context.py"
     )
     assert "def _report_writer_required_headings(" in app
     assert "required.insert(" not in app
@@ -183,7 +183,7 @@ def test_generic_parallel_tool_batching_uses_langgraph_tool_node() -> None:
     helper = _source("services/agent-framework/netsec_agent_framework/sdk_tool_execution.py")
     worker = _source("services/api/netsec_legacy_v2_runtime/agent_worker_runner.py")
     host_adapter = _source(
-        "services/agent-framework/netsec_agent_framework/host_target_adapters.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_adapters.py"
     )
 
     assert "ToolNode" in helper
@@ -195,7 +195,7 @@ def test_generic_parallel_tool_batching_uses_langgraph_tool_node() -> None:
 
 
 def test_host_reports_freeze_one_canonical_snapshot() -> None:
-    session = _source("services/api/netsec_control_plane/host_target_session.py")
+    session = _source("services/api/netsec_legacy_v2_runtime/host_target_session.py")
     reporting = _source("services/api/netsec_control_plane/reporting.py")
 
     assert "build_host_report_snapshot(state, domain_ledger)" in session
@@ -208,7 +208,7 @@ def test_host_reports_freeze_one_canonical_snapshot() -> None:
 
 def test_proof_tail_reads_canonical_judge_evidence_not_a_retired_promotion_key() -> None:
     host_loop = _source(
-        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
     )
 
     assert "last_evidence_promotion_turn" not in host_loop
@@ -298,11 +298,10 @@ def test_channel_journal_is_attempt_history_not_a_verdict_authority() -> None:
     assert "def obligation_channel_entries(" in journal
     assert "def set_verdict(" not in journal
     assert "obligation_ledger_from_events" in projection
-    assert 'merge_channel_entries(host_entries), "obligation_ledger"' in projection
-    assert (
-        'merge_channel_entries(merged, explicit_work_orders),\n'
-        '            "obligation_ledger",'
-    ) in projection
+    assert "host_target_projection" not in projection
+    assert "host_target_channel_entries_for_engagement" not in projection
+    assert "merge_channel_entries(obligations)" in projection
+    assert 'result = (merge_channel_entries(persisted), "legacy_attempt_history")' in projection
     assert "Channel journal cannot record a security verdict" in route
     assert "set_verdict(" not in _source(
         "services/api/netsec_control_plane/route_engagements_api_contracts.py"
@@ -330,7 +329,7 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     bridge = _source("services/api/netsec_control_plane/agent_framework_bridge.py")
     runtime = _source("services/api/netsec_control_plane/agent_runtime.py")
     runner = _source("services/api/netsec_legacy_v2_runtime/agent_worker_runner.py")
-    target_session = _source("services/api/netsec_control_plane/host_target_session.py")
+    target_session = _source("services/api/netsec_legacy_v2_runtime/host_target_session.py")
     framework_api = _source("services/agent-framework/netsec_agent_framework/__init__.py")
 
     assert "_is_retired_host_stage_task" not in daemon
@@ -371,7 +370,7 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     assert "_HOST_PROBE_NODES" not in runtime
     assert "_web_branch_pending(" not in runtime
     target_graph = _source(
-        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
     )
     target_actions_start = target_graph.index("node_id=TOOL_ACTIONS")
     target_actions_end = target_graph.index("AgentGraphNode(", target_actions_start + 1)

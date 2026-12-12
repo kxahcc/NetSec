@@ -18,10 +18,20 @@ LEGACY_CONTROL = ROOT / "services" / "api" / "netsec_legacy_v2_runtime"
 RETIRED_CONTROL_EXECUTION_FILES = (
     "agent_worker_daemon.py",
     "agent_worker_runner.py",
+    "host_report_snapshot.py",
+    "host_target_adapters.py",
+    "host_target_composition.py",
+    "host_target_projection.py",
+    "host_target_session.py",
     "host_target_worker.py",
     "runner_helpers.py",
     "runner_tool_mixins.py",
     "worker_pool_runner.py",
+)
+RETIRED_FRAMEWORK_EXECUTION_FILES = (
+    "host_target_adapters.py",
+    "host_target_context.py",
+    "host_target_loop.py",
 )
 
 
@@ -51,8 +61,8 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
 def test_kernel_does_not_import_legacy_host_worker_or_benchmark_modules() -> None:
     imports = _imports(RUNTIME / "kernel.py")
     forbidden = {
-        "netsec_agent_framework.host_target_loop",
-        "netsec_agent_framework.host_target_context",
+        "netsec_legacy_v2_runtime.host_target_loop",
+        "netsec_legacy_v2_runtime.host_target_context",
         "netsec_legacy_v2_runtime.agent_worker_runner",
         "netsec_legacy_v2_runtime.host_target_worker",
         "netsec_legacy_v2_runtime.runner_helpers",
@@ -81,7 +91,17 @@ def test_v3_product_has_no_legacy_worker_or_compat_execution_surface() -> None:
 
 def test_legacy_control_execution_is_outside_the_product_package() -> None:
     assert [name for name in RETIRED_CONTROL_EXECUTION_FILES if (CONTROL / name).exists()] == []
-    assert [name for name in RETIRED_CONTROL_EXECUTION_FILES if not (LEGACY_CONTROL / name).exists()] == []
+    framework = ROOT / "services" / "agent-framework" / "netsec_agent_framework"
+    assert [name for name in RETIRED_FRAMEWORK_EXECUTION_FILES if (framework / name).exists()] == []
+    legacy_files = (
+        tuple(name for name in RETIRED_CONTROL_EXECUTION_FILES if name != "host_target_adapters.py")
+        + RETIRED_FRAMEWORK_EXECUTION_FILES
+        + ("obligation_projection.py",)
+    )
+    assert [name for name in legacy_files if not (LEGACY_CONTROL / name).exists()] == []
+    assert "def host_target_obligation_projection" not in (
+        CONTROL / "obligation_projection.py"
+    ).read_text(encoding="utf-8")
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert '"netsec_legacy_v2_runtime"' not in pyproject
 

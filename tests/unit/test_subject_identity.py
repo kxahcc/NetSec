@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
 
-from netsec_agent_framework.host_target_loop import _semantic_parameter_key  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import _semantic_parameter_key  # noqa: E402
 from netsec_agent_framework.subject_identity import subject_key  # noqa: E402
 
 

@@ -21,7 +21,7 @@ SPEC.loader.exec_module(replay)
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 
-from netsec_agent_framework.host_target_loop import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     validate_agent_decision_turn,
 )

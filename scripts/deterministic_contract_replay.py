@@ -55,7 +55,7 @@ def _source_identity() -> tuple[str, bool]:
         source.get("working_tree_dirty", True)
     )
 
-from netsec_agent_framework.host_target_loop import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     FINISH,
     HostTargetLoopRunner,
     HostTargetLoopState,
@@ -102,8 +102,8 @@ from netsec_agent_framework.domain_ledger import (  # noqa: E402
     build_canonical_domain_ledger,
     canonical_evidence_opportunities,
 )
-from netsec_agent_framework.host_target_adapters import HostToolGatewayAdapter  # noqa: E402
-from netsec_agent_framework.host_target_context import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_adapters import HostToolGatewayAdapter  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_context import (  # noqa: E402
     HostTargetPromptAssembler,
     _bounded_turn_context,
     _current_turn_context,

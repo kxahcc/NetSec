@@ -8,7 +8,7 @@ from netsec_agent_framework.graph_consistency import (
     validate_state_contract,
 )
 from netsec_agent_framework.graph_spec import canonical_graph_spec
-from netsec_agent_framework.host_target_loop import (
+from netsec_legacy_v2_runtime.host_target_loop import (
     AGENT_TURN,
     FINISH,
     HUMAN_GATE,

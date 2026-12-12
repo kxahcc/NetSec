@@ -12,7 +12,6 @@ from .channel_journal import (
     merge_channel_entries,
     obligation_channel_entries,
 )
-from .host_target_projection import host_target_channel_entries_for_engagement
 from .obligation_runtime import events_of_mission, obligation_ledger_from_events
 
 
@@ -106,26 +105,12 @@ def canonical_channel_entries(
         if mission_id
         else all_events
     )
-    host_entries = tuple(
-        host_target_channel_entries_for_engagement(
-            store,
-            engagement_id,
-            mission_id=mission_id,
-        )
-    )
-    if mission_id and host_entries:
-        # A Host mission owns its own channel set. Do not mix Stage-1 facts from
-        # other missions into the Host graph.
-        result = (merge_channel_entries(host_entries), "obligation_ledger")
-        _cache_store(cache_key, result)
-        return result
-
     obligations = obligation_channel_entries(
         obligation_ledger_from_events(mission_events),
         engagement_id=engagement_id,
         attempt_history=persisted,
     )
-    merged = merge_channel_entries(obligations, host_entries)
+    merged = merge_channel_entries(obligations)
     if merged:
         canonical_ids = {entry.channel_id for entry in merged}
         # API-contract planning is an explicit operator/agent work order, not
@@ -144,11 +129,6 @@ def canonical_channel_entries(
         _cache_store(cache_key, result)
         return result
 
-    if mission_id:
-        host_ids = {entry.channel_id for entry in host_entries}
-        persisted = tuple(
-            entry for entry in persisted if entry.channel_id in host_ids
-        )
     result = (merge_channel_entries(persisted), "legacy_attempt_history")
     _cache_store(cache_key, result)
     return result

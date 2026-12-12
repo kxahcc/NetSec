@@ -1501,40 +1501,10 @@ def register_engagement_misc_routes(
 
         active_store.get_engagement(engagement_id)
         from .obligation_runtime import events_of_mission, obligation_ledger_from_events
-        from .obligation_projection import (
-            host_target_obligation_projection,
-            obligation_projection,
-        )
+        from .obligation_projection import obligation_projection
         from .recon_ratings import minimal_profile_from_assessment, summarize_recon_deliverable
 
         all_events = tuple(active_store.list_recent_events(engagement_id, limit=5000))
-        if mission_id:
-            host_run = next(
-                (
-                    run
-                    for run in active_store.list_host_runs(engagement_id)
-                    if str(getattr(run, "mission_id", "") or "") == mission_id
-                ),
-                None,
-            )
-            if host_run is not None:
-                from .host_target_projection import (
-                    build_host_target_session_projection,
-                )
-
-                session_projection = build_host_target_session_projection(
-                    engagement_id,
-                    host_run,
-                    all_events,
-                )
-                if session_projection.registered_obligation_count:
-                    return host_target_obligation_projection(
-                        session_projection,
-                        engagement_id=engagement_id,
-                        event_count=len(
-                            events_of_mission(all_events, mission_id)
-                        ),
-                    )
         events = events_of_mission(all_events, mission_id)
         ledger = obligation_ledger_from_events(events)
         scope = active_store.get_engagement(engagement_id).scope_snapshot

@@ -7,15 +7,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .judgement_ledger import (
+from netsec_control_plane.judgement_ledger import (
     JudgementLedger,
     JudgementRecord,
     ledger_for_events_cached,
 )
-from .host_phase import project_host_event_phase
+from netsec_control_plane.host_phase import project_host_event_phase
 from .host_target_session import latest_host_target_state
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
-from netsec_agent_framework.host_target_loop import (
+from netsec_legacy_v2_runtime.host_target_loop import (
     HostTargetLoopState,
     _synchronize_coverage_guidance,
     settlement_reading,
@@ -30,7 +30,7 @@ def host_target_channel_entries_for_engagement(
 ) -> tuple[Any, ...]:
     """Read-only channel rows derived from persistent Host target states."""
 
-    from .channel_journal import host_target_channel_entries
+    from netsec_control_plane.channel_journal import host_target_channel_entries
 
     entries: list[Any] = []
     for run in store.list_host_runs(engagement_id):
@@ -854,7 +854,7 @@ def _budget(
             cost += explicit_cost
         elif provider and model:
             try:
-                from .costing import estimate_llm_cost
+                from netsec_control_plane.costing import estimate_llm_cost
 
                 cost += estimate_llm_cost(
                     provider,

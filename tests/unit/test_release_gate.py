@@ -578,8 +578,8 @@ def test_runtime_ownership_audit_blocks_platform_target_and_claim_choice(tmp_pat
     loop = (
         tmp_path
         / "services"
-        / "agent-framework"
-        / "netsec_agent_framework"
+        / "api"
+        / "netsec_legacy_v2_runtime"
         / "host_target_loop.py"
     )
     helper = tmp_path / "services" / "api" / "netsec_control_plane" / "app_helpers.py"

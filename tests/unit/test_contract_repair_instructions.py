@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 
 def _source() -> str:
-    return (ROOT / "services" / "api" / "netsec_control_plane" / "agent_worker_runner.py").read_text(
+    return (ROOT / "services" / "api" / "netsec_legacy_v2_runtime" / "agent_worker_runner.py").read_text(
         encoding="utf-8"
     )
 

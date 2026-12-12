@@ -18,7 +18,7 @@ from netsec_agent_framework.domain_ledger import (  # noqa: E402
     _resource_finding_subject,
     _stable_id,
 )
-from netsec_agent_framework.host_target_loop import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     open_evidence_opportunities,
 )

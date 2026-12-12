@@ -20,7 +20,7 @@ def test_localized_calls_always_pass_three_arguments() -> None:
         Path(__file__).resolve().parents[2]
         / "services"
         / "api"
-        / "netsec_control_plane"
+        / "netsec_legacy_v2_runtime"
         / "agent_worker_runner.py"
     )
     tree = ast.parse(path.read_text(encoding="utf-8"))

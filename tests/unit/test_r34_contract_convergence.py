@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
 
-from netsec_agent_framework.host_target_loop import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     validate_agent_decision_turn,
 )
@@ -18,13 +18,13 @@ from netsec_control_plane.app_helpers import (  # noqa: E402
     _analytics_task_rows,
     _engagement_run_analytics_payload,
 )
-from netsec_control_plane.host_target_projection import (  # noqa: E402
+from netsec_legacy_v2_runtime.host_target_projection import (  # noqa: E402
     HostTargetObligationProjection,
     _budget,
     _merge_target_state_obligations,
 )
 from netsec_control_plane.input_coverage import build_input_coverage  # noqa: E402
-from netsec_control_plane.obligation_projection import (  # noqa: E402
+from netsec_legacy_v2_runtime.obligation_projection import (  # noqa: E402
     host_target_obligation_projection,
 )
 from netsec_control_plane.reporting import _writer_coverage_readings  # noqa: E402

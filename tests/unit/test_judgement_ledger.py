@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import json
 
-from netsec_agent_framework.host_target_loop import HostTargetLoopState
-from netsec_control_plane.host_target_session import host_target_event_payload
+from netsec_legacy_v2_runtime.host_target_loop import HostTargetLoopState
+from netsec_legacy_v2_runtime.host_target_session import host_target_event_payload
 from netsec_control_plane.judgement_ledger import (
     DEPTH_L3,
     DEPTH_L5,

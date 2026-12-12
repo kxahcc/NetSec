@@ -4933,7 +4933,7 @@ def _accepted_l3_finding_is_target_backed(
         "verified",
         "proven",
     }
-    from .class_vocabulary import is_vulnerability_class
+    from netsec_control_plane.class_vocabulary import is_vulnerability_class
 
     for row in _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements")):
         if str(row.get("information_source") or "observation").strip().lower() != "observation":
@@ -6541,7 +6541,7 @@ def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...])
         else:
             # A class signal only counts when it names a real vulnerability
             # class: "technology"/"waf"/"cdn" are surface facts, not findings.
-            from .judgement_ledger import is_vulnerability_class
+            from netsec_control_plane.judgement_ledger import is_vulnerability_class
 
             has_class_signal = any(
                 is_vulnerability_class(item.get(key)) or str(item.get(key) or "").upper().startswith("CWE-")
@@ -7468,7 +7468,7 @@ def _proof_identity_missing_fields(
         ),
         "",
     )
-    from .class_vocabulary import is_vulnerability_class
+    from netsec_control_plane.class_vocabulary import is_vulnerability_class
 
     canonical_proof_class = class_alias(proof_class)
     novel_proof_class = is_novel_proof_class(canonical_proof_class)
@@ -8344,7 +8344,7 @@ def _normalize_node_contract(
             # failures ending in "no judgement at all" and zero vulnerability
             # verdicts.  A CWE is required only for a row that claims a
             # vulnerability class, not for a row that records inventory.
-            from .class_vocabulary import is_vulnerability_class  # noqa: PLC0415
+            from netsec_control_plane.class_vocabulary import is_vulnerability_class  # noqa: PLC0415
 
             missing_cwe = tuple(
                 _judgement_row_label(row, index=index)
@@ -9672,7 +9672,7 @@ def _proof_channel_candidates(
 ) -> tuple[dict[str, Any], ...]:
     """Exclude observation-only rows that are not obligations to prove."""
 
-    from .app_helpers import _is_proof_lane_context_only
+    from netsec_control_plane.app_helpers import _is_proof_lane_context_only
 
     return tuple(
         channel
@@ -9955,7 +9955,7 @@ def _structured_refs_from_response(
                     or matching_channel.get("category")
                     or ""
                 ).strip()
-                from .class_vocabulary import is_vulnerability_class
+                from netsec_control_plane.class_vocabulary import is_vulnerability_class
 
                 if matching_channel and is_vulnerability_class(proof_class):
                     channel_ref = str(matching_channel.get("channel_id") or "").strip()

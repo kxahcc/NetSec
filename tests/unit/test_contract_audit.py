@@ -74,7 +74,7 @@ def test_host_stage_metadata_has_no_dead_skip_flags() -> None:
 
 
 def test_target_loop_preserves_stage1_attack_surfaces() -> None:
-    session = _read("services/api/netsec_control_plane/host_target_session.py")
+    session = _read("services/api/netsec_legacy_v2_runtime/host_target_session.py")
     assert "candidate_surfaces" in session
     assert '"hypotheses": state.hypotheses[-32:]' in session
     assert '"domain_ledger": domain_ledger.summary()' in session
@@ -95,7 +95,7 @@ def test_worker_pool_defaults_leave_capacity_for_host_run() -> None:
 
 
 def test_target_loop_has_bounded_repair_and_proof_tail() -> None:
-    loop = _read("services/agent-framework/netsec_agent_framework/host_target_loop.py")
+    loop = _read("services/api/netsec_legacy_v2_runtime/host_target_loop.py")
     assert "_PROOF_TAIL_TURNS" in loop
     assert "_MAX_PROOF_TAIL_SEGMENTS" in loop
     assert "claim_lane_evidence_missing" in loop
