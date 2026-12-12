@@ -2,29 +2,26 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from netsec_runtime_v3_contracts import ActionKind
+from netsec_runtime_v3_contracts import ActionKind, CapabilityDescriptor
 
 
 ACTION_PROTOCOLS: Mapping[ActionKind, dict[str, Any]] = {
     ActionKind.TOOL: {
         "kind": "tool",
-        "reason": "why this capability advances the objective",
-        "tool_id": "capability.id",
+        "tool": "real tool or capability name",
         "arguments": {},
     },
     ActionKind.OBSERVATION: {
         "kind": "observation",
-        "observation": "exact supported claim",
-        "evidence_refs": ["evidence-id"],
+        "observation": "natural-language fact supported by the observations",
     },
     ActionKind.SUBMIT_SOLUTION: {
         "kind": "submit_solution",
-        "reason": "why the official proof is ready",
         "solution": "official submission body required by the objective",
     },
     ActionKind.FINISH: {
         "kind": "finish",
-        "finish_reason": "why the objective is complete",
+        "message": "natural-language explanation of the terminal state",
     },
     ActionKind.ASK: {
         "kind": "ask",
@@ -50,3 +47,15 @@ def validate_action_registry() -> None:
         raise ValueError(
             "ActionKind is missing a protocol definition: " + ",".join(missing)
         )
+
+
+def model_visible_capabilities(
+    capabilities: Sequence[CapabilityDescriptor],
+) -> tuple[CapabilityDescriptor, ...]:
+    """Return only capabilities that may be named in the model contract."""
+
+    return tuple(
+        item
+        for item in capabilities
+        if item.metadata.get("model_hidden") is not True
+    )

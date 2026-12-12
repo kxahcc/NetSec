@@ -77,6 +77,7 @@ class CapabilityPackRegistry(CapabilityRegistry):
             requires_scope=False,
             scope_type="none",
             provider_chain=(CapabilityProviderKind.INTERNAL_SERVICE,),
+            metadata={"model_hidden": True},
         )
         capabilities = (search, mutation_verify, *core_capabilities) + tuple(
             capability
@@ -173,7 +174,12 @@ class CapabilityPackRegistry(CapabilityRegistry):
         results.sort(key=lambda item: (-item.score, item.pack_id))
         return tuple(results[:limit])
 
-    def capabilities_for_task(self, task: TaskSpec) -> tuple[CapabilityDescriptor, ...]:
+    def capabilities_for_task(
+        self,
+        task: TaskSpec,
+        *,
+        include_hidden: bool = False,
+    ) -> tuple[CapabilityDescriptor, ...]:
         with self._lock:
             active = set(self._active_pack_ids)
         if task.capability_packs:
@@ -190,11 +196,18 @@ class CapabilityPackRegistry(CapabilityRegistry):
         if task.capability_ids:
             wanted = set(task.capability_ids)
             selected = [item for item in selected if item.capability_id in wanted]
-        return tuple(
+        visible = tuple(
             {
                 item.capability_id: item
                 for item in selected
             }.values()
+        )
+        if include_hidden:
+            return visible
+        return tuple(
+            item
+            for item in visible
+            if item.metadata.get("model_hidden") is not True
         )
 
     def _search_handler(

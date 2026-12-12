@@ -58,12 +58,11 @@ def _evidence_model(capability_id: str, arguments: dict[str, object]):
                     arguments=arguments,
                 )
             if self.phase == 1:
-                evidence_id = context.workboard.evidence_ids[0]
+                assert context.latest_observations[-1]["has_evidence"] is True
                 self.phase = 2
                 return AgentAction(
                     kind=ActionKind.OBSERVATION,
                     observation="The domain fixture was observed through the real capability path.",
-                    evidence_refs=(evidence_id,),
                 )
             return AgentAction(kind=ActionKind.FINISH, finish_reason="domain evidence verified")
 

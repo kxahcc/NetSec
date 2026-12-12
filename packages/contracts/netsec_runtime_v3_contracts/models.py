@@ -660,6 +660,7 @@ class ToolInvocation(V3Model):
 class ContextWorkboard(V3Model):
     open_observation_count: int = Field(default=0, ge=0)
     latest_error: str = ""
+    restoration_required: bool = False
     observation_ids: tuple[str, ...] = Field(default_factory=tuple)
     evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
     cleanup_pending: tuple[str, ...] = Field(default_factory=tuple)
@@ -674,6 +675,7 @@ class ModelVisibleContext(V3Model):
     run_id: str
     step: int = Field(ge=0)
     objective: str
+    target: str = ""
     task_type: str = "general"
     allowed_actions: tuple[ActionKind, ...] = Field(
         default_factory=lambda: default_allowed_actions("general")

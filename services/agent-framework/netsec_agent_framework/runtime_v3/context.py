@@ -91,7 +91,6 @@ class RuntimeV3ContextBuilder:
         recent = tuple(observations[-self.recent_observation_limit :])
         history = tuple(
             {
-                "observation_id": item.observation_id,
                 "step": item.step,
                 "kind": item.kind,
                 "status": item.status,
@@ -109,37 +108,12 @@ class RuntimeV3ContextBuilder:
                     if item.trust_level == "capability"
                     else item.trust_level
                 ),
-                "evidence_ids": tuple(
-                    evidence.evidence_id for evidence in item.evidence_refs
-                ),
-                "artifact_ids": tuple(
-                    artifact.artifact_id for artifact in item.artifact_refs
-                ),
+                "has_evidence": bool(item.evidence_refs),
+                "has_artifact": bool(item.artifact_refs),
             }
             for item in observations
         )
         evidence_pointers: list[dict[str, str]] = []
-        for observation in recent:
-            for evidence in observation.evidence_refs:
-                evidence_pointers.append(
-                    {
-                        "evidence_id": evidence.evidence_id,
-                        "kind": evidence.kind,
-                        "summary": _redact(evidence.summary[: self.summary_chars]),
-                        "target": evidence.target,
-                        "observation_id": evidence.observation_id,
-                        "artifact_id": (
-                            evidence.artifact.artifact_id
-                            if evidence.artifact is not None
-                            else ""
-                        ),
-                        "trust_level": "target",
-                    }
-                )
-                if len(evidence_pointers) >= self.evidence_pointer_limit:
-                    break
-            if len(evidence_pointers) >= self.evidence_pointer_limit:
-                break
         latest_error = next(
             (
                 _redact(item.summary[: self.summary_chars])
@@ -162,16 +136,16 @@ class RuntimeV3ContextBuilder:
             capability_guidance = (
                 *capability_guidance,
                 (
-                    "Pending side effects: use the original mutation_id, perform "
-                    "a compensating action with cleanup_for, then read the same "
-                    "target and call mutation.verify_cleanup with baseline, "
-                    "rollback and readback observation ids."
+                    "A previous action may have changed target state. Assess the "
+                    "current state with ordinary tools, restore it if needed, then "
+                    "perform a fresh read to confirm the result."
                 ),
             )
         return ModelVisibleContext(
             run_id=run_id,
             step=step,
             objective=task.objective,
+            target=task.target,
             task_type=task.task_type,
             allowed_actions=task.allowed_actions,
             stable_prefix_sha256=_canonical_sha256(self.stable_prefix(task)),
@@ -188,9 +162,8 @@ class RuntimeV3ContextBuilder:
                             self.output_excerpt_chars,
                         )
                     ),
-                    "artifact_ids": tuple(
-                        artifact.artifact_id for artifact in item.artifact_refs
-                    ),
+                    "has_evidence": bool(item.evidence_refs),
+                    "has_artifact": bool(item.artifact_refs),
                     "target": item.target,
                     "trust_level": (
                         "target"
@@ -209,13 +182,7 @@ class RuntimeV3ContextBuilder:
             workboard=ContextWorkboard(
                 open_observation_count=len(recent),
                 latest_error=latest_error,
-                observation_ids=tuple(item.observation_id for item in recent),
-                evidence_ids=tuple(
-                    dict.fromkeys(
-                        str(item["evidence_id"]) for item in evidence_pointers
-                    )
-                ),
-                cleanup_pending=tuple(pending_mutation_ids),
+                restoration_required=bool(pending_mutation_ids),
                 capability_guidance=capability_guidance,
                 pending_feedback=(
                     (_redact(latest_evaluator_feedback.message),)

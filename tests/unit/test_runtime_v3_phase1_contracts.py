@@ -87,10 +87,12 @@ def test_context_workboard_carries_unresolved_facts_without_internal_dsl() -> No
 
     assert context.workboard.open_observation_count == 2
     assert context.workboard.latest_error == "provider timed out"
-    assert context.workboard.cleanup_pending == ("mutation-1",)
+    assert context.workboard.restoration_required is True
+    assert context.workboard.cleanup_pending == ()
     dumped = context.model_dump(mode="json")
     assert "obligation_id" not in dumped
     assert "repair_shape" not in dumped
+    assert "mutation-1" not in str(dumped)
 
 
 def test_provider_adapter_and_termination_evaluator_are_public_contracts() -> None:

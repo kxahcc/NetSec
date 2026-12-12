@@ -11,6 +11,7 @@ from .event_store import (
 )
 from .action_contract import (
     ACTION_PROTOCOLS,
+    model_visible_capabilities,
     model_action_protocols,
     validate_action_registry,
 )
@@ -53,6 +54,7 @@ from .ports import (
 __all__ = [
     "AgentKernel",
     "ACTION_PROTOCOLS",
+    "model_visible_capabilities",
     "model_action_protocols",
     "validate_action_registry",
     "AdapterEvaluator",

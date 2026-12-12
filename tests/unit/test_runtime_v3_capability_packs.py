@@ -70,8 +70,11 @@ def test_search_activates_a_pack_for_the_next_context() -> None:
 
     assert [item.capability_id for item in registry.capabilities_for_task(task)] == [
         "capability.search",
-        "mutation.verify_cleanup",
     ]
+    assert [
+        item.capability_id
+        for item in registry.capabilities_for_task(task, include_hidden=True)
+    ] == ["capability.search", "mutation.verify_cleanup"]
     observation = registry.execute(
         run_id="run-1",
         step=0,
@@ -170,7 +173,6 @@ def test_environment_allow_list_separates_catalog_from_active_packs() -> None:
     assert [item.pack_id for item in registry.search("blocked")] == []
     assert [item.capability_id for item in registry.capabilities_for_task(task)] == [
         "capability.search",
-        "mutation.verify_cleanup",
         "fixture.read",
     ]
     try:

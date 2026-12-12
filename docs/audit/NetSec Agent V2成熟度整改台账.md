@@ -3437,3 +3437,34 @@ live capability 仍必须单独授权验证。
 
 当前仍必须通过新 clean commit 的 full regression、holdout、exact package、same-package 和
 admission；真实 target/benchmark capability 仍需 live acceptance 认证。
+
+### R209 Agent 接口去 DSL、隐式会话与专业工具发现（2026-12-12）
+
+本轮处理 R208 暴露的接口所有权错误，不启动 live run：
+
+- 模型公开 action 收敛为 `tool`、自然语言 `observation`、`submit_solution`、`finish` 和
+  `ask`；模型契约不再广告 evidence/artifact/session/mutation/obligation/approval/
+  settlement/claim-repair 字段；
+- 模型输出中的平台专用字段在 action 归一化阶段和 Kernel tool 边界双重 fail closed，
+  不允许模型重新引入 Harness 私有 DSL；
+- HTTP Cookie jar、Browser page 和 persistent shell 均改为 task-scoped 隐式会话，句柄不再
+  返回模型；平台在 observation 投影中移除 session/evidence/artifact 内部 ID；
+- `shell.exec` 接收原始 command 并返回真实 stdout/stderr，不解析或改写模型命令；稳定
+  system prefix 增加专业 CLI 目录，模型可通过正常 `--help`/`-h` 发现 nmap、ffuf、sqlmap、
+  nuclei、r2、john、tshark、impacket 等工具；
+- 普通外部副作用只记录 mutation，不再自动制造无法由模型关闭的 cleanup debt；只有 capability
+  显式声明 `requires_cleanup=true` 才进入阻塞清理合同。自然 claim 由平台从最近 target-bound
+  evidence 自动组成 Judge evidence bundle；
+- planner prompt 改为 stable system prefix + append-only observation messages + current-state
+  tail，禁止滑动窗口每轮重写历史；离线 token 回归要求 prefix reuse 不低于 90%。
+
+本轮离线验证：
+
+- Runtime V3 影响范围门：`301 passed`；
+- deterministic replay：`89/89` 场景通过；因工作树尚未提交，脚本按设计报告
+  `dirty=true` 并拒绝给出 clean release PASS；
+- holdout gate：`103 passed`，同样只因 `dirty=true` 被 release 绑定层拒绝；
+- Ruff、Python compileall、`git diff --check` 通过。
+
+当前仍不授权 live run。下一步必须在 clean commit 上重跑 deterministic replay、holdout、
+full regression、exact package 和 same-package；真实能力与缓存命中仍需独立 live acceptance。

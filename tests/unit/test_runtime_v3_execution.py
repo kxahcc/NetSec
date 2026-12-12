@@ -274,7 +274,8 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
     assert action == {"kind": "finish", "finish_reason": "done"}
     assert calls
     assert "submit_solution" in calls[0]["messages"][0]["content"]
-    assert '"capabilities"' in calls[0]["messages"][0]["content"]
+    assert '"tools"' in calls[0]["messages"][0]["content"]
+    assert '"professional_commands"' in calls[0]["messages"][0]["content"]
     assert '"objective"' in calls[0]["messages"][0]["content"]
     assert '"objective"' not in calls[0]["messages"][1]["content"]
     assert {
@@ -378,6 +379,7 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
                 objective="Keep the stable task prefix identical.",
                 task_type="benchmark",
                 latest_observations=({"summary": f"step-{step}"},),
+                guidance=(f"dynamic guidance {step}",),
                 workboard=ContextWorkboard(
                     capability_health=(
                         CapabilityPreflightItem(
@@ -398,9 +400,141 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
 
     assert calls[0]["messages"][0] == calls[1]["messages"][0]
     assert calls[0]["messages"][1] != calls[1]["messages"][1]
+    assert "dynamic guidance" not in calls[0]["messages"][0]["content"]
+    assert "dynamic guidance 1" in calls[0]["messages"][1]["content"]
+    assert "dynamic guidance 2" in calls[1]["messages"][1]["content"]
     assert "stable task prefix" not in calls[0]["messages"][1]["content"]
-    assert '"capability_health"' in calls[0]["messages"][1]["content"]
+    assert '"unavailable_tools"' in calls[0]["messages"][1]["content"]
     assert "fixture.missing" in calls[0]["messages"][1]["content"]
+
+
+def test_model_prompt_exposes_professional_tools_without_private_dsl() -> None:
+    calls: list[list[dict[str, str]]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del kwargs
+            calls.append(messages)
+            return SimpleNamespace(
+                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+                usage={},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    call(
+        ModelVisibleContext(
+            run_id="run-tool-catalog",
+            step=1,
+            objective="Assess the target.",
+            target="https://target.test",
+            task_type="web",
+        ),
+        (
+            CapabilityDescriptor(
+                capability_id="shell.exec",
+                description="Run a raw shell command.",
+                input_schema={
+                    "command": {"type": "string", "required": True},
+                    "session_id": {"type": "string", "required": False},
+                    "cleanup_for": {"type": "string", "required": False},
+                },
+                metadata={
+                    "tool_catalog": (
+                        {
+                            "name": "nmap",
+                            "domain": "network",
+                            "usage": "use nmap --help",
+                        },
+                    )
+                },
+            ),
+        ),
+    )
+
+    prompt = str(calls[0])
+    assert "nmap --help" in prompt
+    assert '"tool": "real tool or capability name"' in prompt
+    for internal in (
+        "session_id",
+        "cleanup_for",
+        "mutation_id",
+        "obligation_id",
+        "claim_repair",
+        "evidence_refs",
+    ):
+        assert internal not in prompt
+
+
+def test_model_tool_and_finish_aliases_are_normalized() -> None:
+    responses = iter(
+        (
+            '{"kind":"tool","tool":"shell.exec","arguments":{"command":"id"}}',
+            '{"kind":"finish","message":"done"}',
+        )
+    )
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            return SimpleNamespace(message={"content": next(responses)}, usage={})
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    context = ModelVisibleContext(
+        run_id="run-alias",
+        step=1,
+        objective="Run a command.",
+        task_type="general",
+    )
+
+    tool = call(context, ())
+    finish = call(context, ())
+
+    assert tool == {
+        "kind": "tool",
+        "tool_id": "shell.exec",
+        "arguments": {"command": "id"},
+    }
+    assert finish == {"kind": "finish", "finish_reason": "done"}
+
+
+def test_model_cannot_reintroduce_platform_dsl_fields() -> None:
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            return SimpleNamespace(
+                message={
+                    "content": (
+                        '{"kind":"tool","tool":"shell.exec",'
+                        '"arguments":{"command":"id","session_id":"private"}}'
+                    )
+                },
+                usage={},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+
+    with pytest.raises(ModelProtocolError, match="session_id"):
+        call(
+            ModelVisibleContext(
+                run_id="run-dsl-reject",
+                step=1,
+                objective="Run a command.",
+                task_type="general",
+            ),
+            (),
+        )
 
 
 def test_model_call_uses_an_append_only_history_prefix() -> None:
@@ -443,8 +577,7 @@ def test_model_call_uses_an_append_only_history_prefix() -> None:
         )
 
     prompts = [
-        str(call_row["messages"][0]["content"])
-        + str(call_row["messages"][1]["content"])
+        "".join(str(message["content"]) for message in call_row["messages"])
         for call_row in calls
     ]
     encoding = tiktoken.get_encoding("cl100k_base")

@@ -66,6 +66,7 @@ def _capabilities() -> tuple[CapabilityDescriptor, ...]:
             scope_type="network",
             effect_class=EffectClass.MUTATING,
             supports_cleanup=True,
+            metadata={"requires_cleanup": True},
             risk="high",
         ),
     )
@@ -256,10 +257,11 @@ def test_http_effect_is_resolved_from_the_actual_method(tmp_path: Path) -> None:
     assert read.side_effect_possible is False
     assert read.cleanup_required is False
     assert write.side_effect_possible is True
-    assert write.cleanup_required is True
+    assert write.cleanup_required is False
     assert write.payload["effect_class"] == "external_side_effect"
+    assert write.payload["mutation_state"] == "applied"
     assert unknown.side_effect_possible is True
-    assert unknown.cleanup_required is True
+    assert unknown.cleanup_required is False
     assert invalid_cleanup.status == "error"
     assert "compensating action" in invalid_cleanup.summary
     assert methods == ["GET", "POST", "CUSTOM"]
@@ -329,7 +331,7 @@ def test_session_operation_without_url_is_bound_to_the_task_scope(
         input_schema={"operation": {"type": "string", "required": True}},
         provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
         scope_type="network",
-        metadata={"session_scoped": True},
+        metadata={"implicit_session": True},
     )
     registry = CapabilityRegistry(
         (capability,),
@@ -350,7 +352,7 @@ def test_session_operation_without_url_is_bound_to_the_task_scope(
         step=0,
         task=_task().model_copy(update={"capability_packs": ("web",)}),
         capability_id="web.browser.interact",
-        arguments={"operation": "fill", "session_id": "session-1"},
+        arguments={"operation": "fill"},
     )
 
     assert observation.status == "ok"
@@ -402,7 +404,6 @@ def test_browser_fill_is_local_but_click_requires_side_effect_cleanup(
         capability_id="web.browser.interact",
         arguments={
             "operation": "fill",
-            "session_id": "browser-1",
             "selector": "#name",
             "value": "value",
         },
@@ -414,14 +415,13 @@ def test_browser_fill_is_local_but_click_requires_side_effect_cleanup(
         capability_id="web.browser.interact",
         arguments={
             "operation": "click",
-            "session_id": "browser-1",
             "selector": "#submit",
         },
     )
 
     assert filled.side_effect_possible is False
     assert clicked.side_effect_possible is True
-    assert clicked.cleanup_required is True
+    assert clicked.cleanup_required is False
 
 
 def test_mutation_cleanup_requires_ordered_bound_observations(tmp_path: Path) -> None:

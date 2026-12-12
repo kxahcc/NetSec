@@ -119,6 +119,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     CapabilityRegistry,
     EvidenceLedger,
     PlaywrightBrowserDriver,
+    RuntimeV3SQLiteStore,
     build_domain_pack_registry,
 )
 from netsec_agent_framework.runtime_v3.capabilities import resolve_effect_class  # noqa: E402
@@ -138,6 +139,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ExecutionEnvironmentSpec,
     JudgeDecision,
     Observation,
+    RunEventType,
     TaskSpec,
 )
 from agent.core.models import ToolOutput, ToolSpec  # noqa: E402
@@ -3757,7 +3759,7 @@ def replay() -> dict[str, Any]:
                 task=task,
                 environment=environment,
                 capability_id="web.browser.inspect",
-                arguments={"operation": "create", "session_id": "s1"},
+                arguments={"operation": "create"},
             )
             registry.execute(
                 run_id="run-r206-browser",
@@ -3767,7 +3769,6 @@ def replay() -> dict[str, Any]:
                 capability_id="web.browser.interact",
                 arguments={
                     "operation": "fill",
-                    "session_id": "s1",
                     "selector": "#value",
                     "value": "second",
                 },
@@ -3780,7 +3781,6 @@ def replay() -> dict[str, Any]:
                 capability_id="web.browser.evaluate",
                 arguments={
                     "operation": "evaluate",
-                    "session_id": "s1",
                     "expression": "document.body.innerText",
                 },
             )
@@ -3809,14 +3809,6 @@ def replay() -> dict[str, Any]:
                 environment_id="local-r206",
                 kind=ExecutionEnvironmentKind.LOCAL_VM,
             )
-            registry.execute(
-                run_id="run-r206-shell",
-                step=0,
-                task=task,
-                environment=environment,
-                capability_id="exec.session.create",
-                arguments={"cwd": str(workspace)},
-            )
             set_command = (
                 "set NVS_RUNTIME=ok" if os.name == "nt" else "export NVS_RUNTIME=ok"
             )
@@ -3825,31 +3817,33 @@ def replay() -> dict[str, Any]:
             )
             registry.execute(
                 run_id="run-r206-shell",
-                step=1,
+                step=0,
                 task=task,
                 environment=environment,
-                capability_id="exec.session.run",
+                capability_id="shell.exec",
                 arguments={"command": set_command},
             )
             observed = registry.execute(
                 run_id="run-r206-shell",
-                step=2,
+                step=1,
                 task=task,
                 environment=environment,
-                capability_id="exec.session.run",
+                capability_id="shell.exec",
                 arguments={"command": read_command},
             )
             registry.cleanup_runtime()
-            listed = registry.execute(
+            after_cleanup = registry.execute(
                 run_id="run-r206-shell",
-                step=3,
+                step=2,
                 task=task,
                 environment=environment,
-                capability_id="exec.session.list",
-                arguments={},
+                capability_id="shell.exec",
+                arguments={"command": read_command},
             )
+            registry.cleanup_runtime()
         assert "ok" in observed.payload["stdout"]
-        assert listed.payload["sessions"] == []
+        assert "session_id" not in observed.payload
+        assert "ok" not in after_cleanup.payload["stdout"]
 
     scenarios.append(
         _scenario(
@@ -4021,6 +4015,48 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r207_reviewed_tool_registry_is_fully_classified",
             r207_reviewed_tool_registry_is_fully_classified,
+        )
+    )
+
+    def r208_same_artifact_content_supports_multiple_observations() -> None:
+        with tempfile.TemporaryDirectory() as raw_dir:
+            store = RuntimeV3SQLiteStore(Path(raw_dir) / "runtime.sqlite3")
+            store.create_run(
+                "run-r208-artifact",
+                TaskSpec(
+                    task_id="task-r208-artifact",
+                    objective="Bind shared artifact content.",
+                ),
+            )
+            artifact = {
+                "artifact_id": "artifact-same",
+                "uri": "artifact://same",
+                "sha256": "a" * 64,
+                "media_type": "text/plain",
+                "size": 2,
+                "summary": "same",
+            }
+            for observation_id in ("obs-a", "obs-b"):
+                store.append_event(
+                    "run-r208-artifact",
+                    RunEventType.ARTIFACT_CREATED,
+                    {"artifact": artifact, "observation_id": observation_id},
+                    actor="platform",
+                    idempotency_key=f"artifact:{observation_id}:artifact-same",
+                )
+            events = [
+                event
+                for event in store.events("run-r208-artifact")
+                if event.event_type == RunEventType.ARTIFACT_CREATED
+            ]
+            store.close()
+        assert len(events) == 2
+        assert len({event.idempotency_key for event in events}) == 2
+
+    scenarios.append(
+        _scenario(
+            "r208_same_artifact_content_supports_multiple_observations",
+            r208_same_artifact_content_supports_multiple_observations,
         )
     )
 

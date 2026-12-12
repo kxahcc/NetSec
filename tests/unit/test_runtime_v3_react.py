@@ -61,7 +61,8 @@ class ReflectingModel:
                 tool_id="fixture.read",
                 arguments={"mode": "safe"},
             )
-        assert context.evidence_pointers[0]["evidence_id"] == "evidence-1"
+        assert context.latest_observations[-1]["has_evidence"] is True
+        assert context.evidence_pointers == ()
         return AgentAction(kind=ActionKind.FINISH, finish_reason="evidence observed")
 
 

@@ -80,6 +80,54 @@ PROCESS_EFFECT_POLICY = {
 }
 
 
+PROFESSIONAL_TOOL_CATALOG = (
+    {"name": "nmap", "domain": "network", "usage": "service and port discovery; use nmap --help"},
+    {"name": "masscan", "domain": "network", "usage": "high-speed port discovery; use masscan --help"},
+    {"name": "rustscan", "domain": "network", "usage": "fast port discovery; use rustscan --help"},
+    {"name": "naabu", "domain": "network", "usage": "port scanning; use naabu -h"},
+    {"name": "amass", "domain": "network", "usage": "attack-surface discovery; use amass -h"},
+    {"name": "subfinder", "domain": "network", "usage": "subdomain discovery; use subfinder -h"},
+    {"name": "dnsx", "domain": "network", "usage": "DNS probing; use dnsx -h"},
+    {"name": "httpx", "domain": "network", "usage": "HTTP probing; use httpx -h"},
+    {"name": "curl", "domain": "web", "usage": "raw HTTP client; use curl --help or curl --manual"},
+    {"name": "wget", "domain": "web", "usage": "HTTP/file retrieval; use wget --help"},
+    {"name": "ffuf", "domain": "web", "usage": "content and parameter fuzzing; use ffuf -h"},
+    {"name": "feroxbuster", "domain": "web", "usage": "recursive content discovery; use feroxbuster --help"},
+    {"name": "gobuster", "domain": "web", "usage": "directory, DNS and vhost discovery; use gobuster help"},
+    {"name": "whatweb", "domain": "web", "usage": "web technology fingerprinting; use whatweb --help"},
+    {"name": "wafw00f", "domain": "web", "usage": "WAF fingerprinting; use wafw00f -h"},
+    {"name": "nikto", "domain": "web", "usage": "web server checks; use nikto -Help"},
+    {"name": "sqlmap", "domain": "web", "usage": "SQL-injection testing; use sqlmap -h"},
+    {"name": "dalfox", "domain": "web", "usage": "XSS testing; use dalfox --help"},
+    {"name": "arjun", "domain": "web", "usage": "HTTP parameter discovery; use arjun -h"},
+    {"name": "katana", "domain": "web", "usage": "crawling and endpoint discovery; use katana -h"},
+    {"name": "nuclei", "domain": "web", "usage": "template-based validation; use nuclei -h"},
+    {"name": "openssl", "domain": "crypto", "usage": "TLS, certificates and cryptographic transforms; use openssl help"},
+    {"name": "python3", "domain": "compute", "usage": "scripts, protocol clients, exploit and crypto computation"},
+    {"name": "z3", "domain": "crypto", "usage": "SMT solving; use the Python z3 module or z3 --help"},
+    {"name": "sage", "domain": "crypto", "usage": "advanced mathematics when installed; use sage --help"},
+    {"name": "hashcat", "domain": "crypto", "usage": "offline password recovery; use hashcat --help"},
+    {"name": "john", "domain": "crypto", "usage": "offline password cracking; use john --help"},
+    {"name": "file", "domain": "binary", "usage": "file type identification; use file --help"},
+    {"name": "strings", "domain": "binary", "usage": "extract printable strings; use strings --help"},
+    {"name": "readelf", "domain": "binary", "usage": "ELF inspection; use readelf --help"},
+    {"name": "objdump", "domain": "binary", "usage": "binary disassembly; use objdump --help"},
+    {"name": "r2", "domain": "reverse", "usage": "radare2 binary analysis; use r2 -h"},
+    {"name": "gdb", "domain": "reverse", "usage": "debugging and dynamic analysis; use gdb --help"},
+    {"name": "checksec", "domain": "binary", "usage": "binary mitigation inspection; use checksec --help"},
+    {"name": "ROPgadget", "domain": "reverse", "usage": "gadget discovery; use ROPgadget --help"},
+    {"name": "binwalk", "domain": "forensics", "usage": "firmware and embedded-file analysis; use binwalk --help"},
+    {"name": "exiftool", "domain": "forensics", "usage": "metadata inspection; use exiftool -h"},
+    {"name": "tshark", "domain": "forensics", "usage": "packet capture analysis; use tshark -h"},
+    {"name": "tcpdump", "domain": "forensics", "usage": "packet capture; use tcpdump --help"},
+    {"name": "foremost", "domain": "forensics", "usage": "file carving; use foremost -h"},
+    {"name": "nxc", "domain": "host", "usage": "SMB/LDAP/WinRM protocol checks; use nxc --help"},
+    {"name": "impacket", "domain": "host", "usage": "Windows protocol tooling via installed impacket examples"},
+    {"name": "smbclient", "domain": "host", "usage": "SMB access; use smbclient --help"},
+    {"name": "evil-winrm", "domain": "host", "usage": "WinRM shell when authorized; use evil-winrm -h"},
+)
+
+
 def _read_bytes(arguments: Mapping[str, Any]) -> bytes:
     body = arguments.get("data")
     if body is not None:
@@ -136,7 +184,11 @@ def _browser_handler(driver=None):
             "summary": result.summary,
             "artifact_refs": (result.artifact,) if result.artifact else (),
             "payload": {
-                **result.payload,
+                **{
+                    str(key): value
+                    for key, value in result.payload.items()
+                    if str(key) != "session_id"
+                },
                 "body": result.artifact_bytes,
             },
         }
@@ -330,7 +382,6 @@ def build_domain_pack_registry(
     extra_packs: tuple[CapabilityPack, ...] = (),
     allowed_pack_ids: tuple[str, ...] | None = None,
 ) -> CapabilityPackRegistry:
-    web_http = _http_handler(http_transport)
     web_http_adapter = HttpAdapter(transport=http_transport)
     browser = _browser_handler(browser_driver)
     directory = _directory_handler(directory_query)
@@ -343,13 +394,22 @@ def build_domain_pack_registry(
         default_port = 443 if scheme == "https" else 80
         return f"{scheme}://{(parsed.hostname or '').casefold()}:{parsed.port or default_port}"
 
+    def http_session_key(task: TaskSpec, arguments: Mapping[str, Any]) -> str:
+        requested = str(arguments.get("session_id") or "default")
+        prefix = f"{task.task_id}:"
+        return requested if requested.startswith(prefix) else prefix + requested
+
+    def logical_session_id(task: TaskSpec, arguments: Mapping[str, Any]) -> str:
+        requested = str(arguments.get("session_id") or "default")
+        return requested.removeprefix(f"{task.task_id}:")
+
     def http_session_handler(
         arguments: Mapping[str, Any],
         task: TaskSpec,
         provider: CapabilityProviderKind,
     ) -> Mapping[str, Any]:
         del provider
-        key = f"{task.task_id}:{str(arguments.get('session_id') or 'default')}"
+        key = http_session_key(task, arguments)
         with http_sessions_lock:
             stored = http_sessions.get(key)
             if stored is None:
@@ -379,6 +439,7 @@ def build_domain_pack_registry(
             body=(str(arguments["body"]).encode("utf-8") if "body" in arguments else None),
             timeout=float(arguments.get("timeout") or 30),
         )
+        requested_session_id = logical_session_id(task, arguments)
         raw_set_cookie = next(
             (
                 value
@@ -409,13 +470,13 @@ def build_domain_pack_registry(
             "kind": "http_response",
             "status": "ok" if response.ok else "error",
             "target": str(arguments["url"]),
-            "summary": f"HTTP {response.status} session={key}",
+            "summary": f"HTTP {response.status} session={requested_session_id}",
             "payload": {
                 "status": response.status,
                 "headers": safe_headers,
                 "body": response.body,
                 "url": response.url,
-                "session_id": key,
+                "session_id": requested_session_id,
                 "origin": origin,
                 "cookie_names": sorted(cookies),
             },
@@ -427,16 +488,45 @@ def build_domain_pack_registry(
         provider: CapabilityProviderKind,
     ) -> Mapping[str, Any]:
         del provider
-        key = f"{task.task_id}:{str(arguments.get('session_id') or 'default')}"
+        key = http_session_key(task, arguments)
+        requested_session_id = logical_session_id(task, arguments)
         with http_sessions_lock:
             existed = key in http_sessions
             http_sessions.setdefault(key, {})
         return {
             "kind": "http_session",
             "status": "ok",
-            "summary": f"HTTP session {'reused' if existed else 'created'}: {key}",
-            "payload": {"session_id": key, "created": not existed},
+            "summary": (
+                f"HTTP session {'reused' if existed else 'created'}: "
+                f"{requested_session_id}"
+            ),
+            "payload": {"session_id": requested_session_id, "created": not existed},
         }
+
+    def implicit_http_handler(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Mapping[str, Any]:
+        forwarded = {
+            **{
+                str(key): value
+                for key, value in arguments.items()
+                if str(key) not in {"session", "session_id", "cleanup_for"}
+            },
+            "session_id": "default",
+        }
+        key = http_session_key(task, forwarded)
+        with http_sessions_lock:
+            http_sessions.setdefault(key, {})
+        result = dict(http_session_handler(forwarded, task, provider))
+        payload = dict(result.get("payload") or {})
+        payload.pop("session_id", None)
+        result["payload"] = payload
+        result["summary"] = (
+            f"HTTP {payload.get('status')}" if payload.get("status") else "HTTP request"
+        )
+        return result
 
     def browser_capability(
         allowed_operations: frozenset[str],
@@ -457,7 +547,12 @@ def build_domain_pack_registry(
                     ),
                     "payload": {"operation": operation},
                 }
-            return browser({**dict(arguments), "operation": operation}, task, provider)
+            forwarded = {
+                str(key): value
+                for key, value in arguments.items()
+                if str(key) != "session_id"
+            }
+            return browser({**forwarded, "operation": operation}, task, provider)
 
         return handler
 
@@ -506,7 +601,13 @@ def build_domain_pack_registry(
     process_sessions_lock = RLock()
 
     def process_session_key(task: TaskSpec, arguments: Mapping[str, Any]) -> str:
-        return f"{task.task_id}:{str(arguments.get('session_id') or 'default')}"
+        requested = str(arguments.get("session_id") or "default")
+        prefix = f"{task.task_id}:"
+        return requested if requested.startswith(prefix) else prefix + requested
+
+    def logical_process_id(task: TaskSpec, arguments: Mapping[str, Any]) -> str:
+        requested = str(arguments.get("session_id") or "default")
+        return requested.removeprefix(f"{task.task_id}:")
 
     def create_process_session(
         arguments: Mapping[str, Any],
@@ -515,6 +616,7 @@ def build_domain_pack_registry(
     ) -> Mapping[str, Any]:
         del provider
         key = process_session_key(task, arguments)
+        logical_id = logical_process_id(task, arguments)
         with process_sessions_lock:
             session = process_sessions.get(key)
             if session is None:
@@ -534,8 +636,8 @@ def build_domain_pack_registry(
         return {
             "kind": "process_session",
             "status": "ok",
-            "summary": f"process session started: {key}",
-            "payload": {"session_id": key},
+            "summary": f"process session started: {logical_id}",
+            "payload": {"session_id": logical_id},
         }
 
     def run_process_session(
@@ -545,21 +647,22 @@ def build_domain_pack_registry(
     ) -> Mapping[str, Any]:
         del provider
         key = process_session_key(task, arguments)
+        logical_id = logical_process_id(task, arguments)
         with process_sessions_lock:
             session = process_sessions.get(key)
         if session is None:
             return {
                 "kind": "process_session_result",
                 "status": "error",
-                "summary": f"process session not found: {key}",
-                "payload": {"session_id": key},
+                "summary": f"process session not found: {logical_id}",
+                "payload": {"session_id": logical_id, "session_missing": True},
             }
         output = session.run_line(str(arguments["command"]))
         return {
             "kind": "process_session_result",
             "status": "ok",
             "summary": output[:500],
-            "payload": {"session_id": key, "stdout": output},
+            "payload": {"session_id": logical_id, "stdout": output},
         }
 
     def list_process_sessions(
@@ -570,7 +673,11 @@ def build_domain_pack_registry(
         del arguments, provider
         prefix = f"{task.task_id}:"
         with process_sessions_lock:
-            ids = sorted(item for item in process_sessions if item.startswith(prefix))
+            ids = sorted(
+                item.removeprefix(prefix)
+                for item in process_sessions
+                if item.startswith(prefix)
+            )
         return {
             "kind": "process_sessions",
             "status": "ok",
@@ -585,6 +692,7 @@ def build_domain_pack_registry(
     ) -> Mapping[str, Any]:
         del provider
         key = process_session_key(task, arguments)
+        logical_id = logical_process_id(task, arguments)
         with process_sessions_lock:
             session = process_sessions.pop(key, None)
         if session is not None:
@@ -592,8 +700,8 @@ def build_domain_pack_registry(
         return {
             "kind": "process_session",
             "status": "ok" if session is not None else "unknown",
-            "summary": f"process session closed: {key}",
-            "payload": {"session_id": key},
+            "summary": f"process session closed: {logical_id}",
+            "payload": {"session_id": logical_id},
         }
 
     def cleanup_process_sessions() -> None:
@@ -602,6 +710,29 @@ def build_domain_pack_registry(
             process_sessions.clear()
         for session in sessions:
             session.close()
+
+    def shell_exec(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Mapping[str, Any]:
+        del provider
+        key = f"{task.task_id}:default"
+        with process_sessions_lock:
+            session = process_sessions.get(key)
+            if session is None:
+                session = PersistentShellSession(
+                    cwd=str(workspace),
+                    timeout_seconds=float(arguments.get("timeout") or 300),
+                ).start()
+                process_sessions[key] = session
+        output = session.run_line(str(arguments["command"]))
+        return {
+            "kind": "shell_result",
+            "status": "ok",
+            "summary": output[:500],
+            "payload": {"stdout": output},
+        }
 
     web_caps = (
         _descriptor(
@@ -618,7 +749,6 @@ def build_domain_pack_registry(
                 "headers": {"type": "object", "required": False},
                 "body": {"type": "string", "required": False},
                 "timeout": {"type": "number", "required": False},
-                "cleanup_for": {"type": "string", "required": False},
             },
         ),
         _descriptor(
@@ -635,31 +765,6 @@ def build_domain_pack_registry(
                 "headers": {"type": "object", "required": False},
                 "body": {"type": "string", "required": False},
                 "timeout": {"type": "number", "required": False},
-                "cleanup_for": {"type": "string", "required": False},
-            },
-        ),
-        _descriptor(
-            "web.http.session.create",
-            ("web", "http", "session", "auth"),
-            "Create an explicit HTTP cookie session. Sessions are process resources and must be recreated after pause, resume or restart.",
-            input_schema={"session_id": {"type": "string", "required": True}},
-        ),
-        _descriptor(
-            "web.http.session.request",
-            ("web", "http", "session", "auth"),
-            "Perform an HTTP request with persistent per-session cookies. Write methods require approval and mutation cleanup.",
-            scope_type="network",
-            risk="medium",
-            supports_cleanup=True,
-            metadata={"effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]}},
-            input_schema={
-                "session_id": {"type": "string", "required": True},
-                "url": {"type": "string", "required": True},
-                "method": {"type": "string", "required": False},
-                "headers": {"type": "object", "required": False},
-                "body": {"type": "string", "required": False},
-                "timeout": {"type": "number", "required": False},
-                "cleanup_for": {"type": "string", "required": False},
             },
         ),
     )
@@ -672,11 +777,10 @@ def build_domain_pack_registry(
                 scope_type="network",
                 metadata={
                     "target_free_operations": ["create", "close", "list"],
-                    "session_scoped": True,
+                    "implicit_session": True,
                 },
                 input_schema={
                     "operation": {"type": "string", "required": False},
-                    "session_id": {"type": "string", "required": True},
                     "url": {"type": "string", "required": False},
                     "selector": {"type": "string", "required": False},
                 },
@@ -689,11 +793,9 @@ def build_domain_pack_registry(
                 effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                 risk="high",
                 supports_cleanup=True,
-                metadata={"session_scoped": True},
+                metadata={"implicit_session": True},
                 input_schema={
-                    "session_id": {"type": "string", "required": True},
                     "expression": {"type": "string", "required": True},
-                    "cleanup_for": {"type": "string", "required": False},
                 },
             ),
             _descriptor(
@@ -705,7 +807,7 @@ def build_domain_pack_registry(
                 risk="high",
                 supports_cleanup=True,
                 metadata={
-                    "session_scoped": True,
+                    "implicit_session": True,
                     "effect_policy": {
                         "argument": "operation",
                         "default_effect": "external_side_effect",
@@ -719,13 +821,11 @@ def build_domain_pack_registry(
                 },
                 input_schema={
                     "operation": {"type": "string", "required": True},
-                    "session_id": {"type": "string", "required": True},
                     "url": {"type": "string", "required": False},
                     "selector": {"type": "string", "required": False},
                     "value": {"type": "string", "required": False},
                     "expression": {"type": "string", "required": False},
                     "key": {"type": "string", "required": False},
-                    "cleanup_for": {"type": "string", "required": False},
                 },
             ),
         )
@@ -740,16 +840,10 @@ def build_domain_pack_registry(
             {},
             capability_handlers={
                 "web.http.request": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: web_http,
+                    CapabilityProviderKind.PYTHON_RUNTIME: implicit_http_handler,
                 },
                 "api.http.request": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: web_http,
-                },
-                "web.http.session.create": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: create_http_session,
-                },
-                "web.http.session.request": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: http_session_handler,
+                    CapabilityProviderKind.PYTHON_RUNTIME: implicit_http_handler,
                 },
                 **(
                     {
@@ -776,18 +870,31 @@ def build_domain_pack_registry(
                 description="Generic process execution and workspace source audit.",
                 capabilities=(
                     _descriptor(
+                        "shell.exec",
+                        ("shell", "exec"),
+                        "Execute a shell command in the task-scoped Kali workspace. The platform returns raw output and does not parse or rewrite the command.",
+                        risk="medium",
+                        metadata={"tool_catalog": PROFESSIONAL_TOOL_CATALOG},
+                        input_schema={
+                            "command": {"type": "string", "required": True},
+                            "timeout": {"type": "number", "required": False},
+                        },
+                    ),
+                    _descriptor(
                         "exec.process.run",
                         ("exec",),
                         "Run any installed security CLI through the configured execution environment, including nmap, ffuf, sqlmap, nuclei, curl, openssl, readelf, objdump, r2, gdb, binwalk and Python.",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
                         supports_cleanup=True,
-                        metadata={"effect_policy": PROCESS_EFFECT_POLICY},
+                        metadata={
+                            "effect_policy": PROCESS_EFFECT_POLICY,
+                            "tool_catalog": PROFESSIONAL_TOOL_CATALOG,
+                        },
                         input_schema={
                             "argv": {"type": "array", "required": True},
                             "cwd": {"type": "string", "required": False},
                             "timeout": {"type": "number", "required": False},
-                            "cleanup_for": {"type": "string", "required": False},
                         },
                     ),
                     _descriptor(
@@ -799,69 +906,19 @@ def build_domain_pack_registry(
                             "path": {"type": "string", "required": True},
                         },
                     ),
-                    _descriptor(
-                        "exec.session.create",
-                        ("exec", "session"),
-                        "Create a persistent local shell session.",
-                        input_schema={
-                            "session_id": {"type": "string", "required": False},
-                            "argv": {"type": "array", "required": False},
-                            "cwd": {"type": "string", "required": False},
-                            "env": {"type": "object", "required": False},
-                            "timeout": {"type": "number", "required": False},
-                        },
-                    ),
-                    _descriptor(
-                        "exec.session.run",
-                        ("exec", "session"),
-                        "Run a command in an existing persistent shell session.",
-                        effect=EffectClass.EXTERNAL_SIDE_EFFECT,
-                        risk="high",
-                        supports_cleanup=True,
-                        input_schema={
-                            "session_id": {"type": "string", "required": False},
-                            "command": {"type": "string", "required": True},
-                            "cleanup_for": {"type": "string", "required": False},
-                        },
-                    ),
-                    _descriptor(
-                        "exec.session.list",
-                        ("exec", "session"),
-                        "List persistent shell sessions for the task.",
-                        input_schema={
-                            "session_id": {"type": "string", "required": False},
-                        },
-                    ),
-                    _descriptor(
-                        "exec.session.close",
-                        ("exec", "session"),
-                        "Close a persistent shell session.",
-                        input_schema={
-                            "session_id": {"type": "string", "required": False},
-                        },
-                    ),
                 ),
             ),
             {},
             capability_handlers={
+                    "shell.exec": {
+                        CapabilityProviderKind.PYTHON_RUNTIME: shell_exec,
+                    },
                 "exec.process.run": {
                     CapabilityProviderKind.PYTHON_RUNTIME: process,
                     CapabilityProviderKind.NATIVE_PROCESS: process,
                 },
                 "whitebox.file.read": {
                     CapabilityProviderKind.PYTHON_RUNTIME: _file_read_handler,
-                },
-                "exec.session.create": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: create_process_session,
-                },
-                "exec.session.run": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: run_process_session,
-                },
-                "exec.session.list": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: list_process_sessions,
-                },
-                "exec.session.close": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: close_process_session,
                 },
             },
             cleanup=cleanup_process_sessions,
@@ -987,7 +1044,6 @@ def build_domain_pack_registry(
                             "argv": {"type": "array", "required": True},
                             "cwd": {"type": "string", "required": False},
                             "timeout": {"type": "number", "required": False},
-                            "cleanup_for": {"type": "string", "required": False},
                         },
                     ),
                     *(

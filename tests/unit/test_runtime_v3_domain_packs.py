@@ -49,7 +49,7 @@ class DiscoveryModel:
     ) -> AgentAction:
         active = {item.capability_id for item in capabilities}
         if self.phase == 0:
-            assert active == {"capability.search", "mutation.verify_cleanup"}
+            assert active == {"capability.search"}
             self.phase = 1
             return AgentAction(
                 kind=ActionKind.TOOL,
@@ -179,22 +179,13 @@ def test_http_session_preserves_cookies_and_is_cleared_on_cleanup(
         environment_id="local",
         kind=ExecutionEnvironmentKind.LOCAL_VM,
     )
-    created = registry.execute(
+    login = registry.execute(
         run_id="run-http-session",
         step=0,
         task=task,
         environment=environment,
-        capability_id="web.http.session.create",
-        arguments={"session_id": "auth"},
-    )
-    login = registry.execute(
-        run_id="run-http-session",
-        step=1,
-        task=task,
-        environment=environment,
-        capability_id="web.http.session.request",
+        capability_id="web.http.request",
         arguments={
-            "session_id": "auth",
             "url": "https://target.test/login",
             "method": "POST",
             "body": "user=admin",
@@ -202,49 +193,46 @@ def test_http_session_preserves_cookies_and_is_cleared_on_cleanup(
     )
     authenticated = registry.execute(
         run_id="run-http-session",
-        step=2,
+        step=1,
         task=task,
         environment=environment,
-        capability_id="web.http.session.request",
+        capability_id="web.http.request",
         arguments={
-            "session_id": "auth",
             "url": "https://target.test/private",
             "method": "GET",
         },
     )
     cross_origin = registry.execute(
         run_id="run-http-session",
-        step=3,
+        step=2,
         task=task,
         environment=environment,
-        capability_id="web.http.session.request",
+        capability_id="web.http.request",
         arguments={
-            "session_id": "auth",
             "url": "https://other.test/private",
             "method": "GET",
         },
     )
     registry.cleanup_runtime()
-    missing = registry.execute(
+    reset = registry.execute(
         run_id="run-http-session",
-        step=4,
+        step=3,
         task=task,
         environment=environment,
-        capability_id="web.http.session.request",
+        capability_id="web.http.request",
         arguments={
-            "session_id": "auth",
             "url": "https://target.test/private",
             "method": "GET",
         },
     )
 
-    assert created.payload["created"] is True
     assert login.payload["cookie_names"] == ["PHPSESSID"]
     assert authenticated.status == "ok"
     assert cross_origin.payload["cookie_names"] == []
-    assert missing.status == "error"
-    assert missing.payload["session_missing"] is True
-    assert seen_cookies == ["", "PHPSESSID=abc123", ""]
+    assert reset.status == "ok"
+    assert reset.payload["cookie_names"] == []
+    assert "session_id" not in login.payload
+    assert seen_cookies == ["", "PHPSESSID=abc123", "", ""]
 
 
 def test_api_pack_uses_same_kernel(tmp_path: Path) -> None:
@@ -372,6 +360,77 @@ def test_exec_pack_routes_to_process_handler(tmp_path: Path) -> None:
     assert "exec-ok" in observation.payload["stdout"]
 
 
+def test_shell_exec_runs_model_commands_without_session_dsl(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    task = TaskSpec(
+        task_id="task-shell-exec",
+        objective="Run a raw shell command.",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+    )
+    first = registry.execute(
+        run_id="run-shell-exec",
+        step=0,
+        task=task,
+        environment=environment,
+        capability_id="shell.exec",
+        arguments={"command": "echo shell-first"},
+    )
+    second = registry.execute(
+        run_id="run-shell-exec",
+        step=1,
+        task=task,
+        environment=environment,
+        capability_id="shell.exec",
+        arguments={"command": "echo shell-second"},
+    )
+
+    assert first.status == "ok"
+    assert second.status == "ok"
+    assert "shell-first" in first.payload["stdout"]
+    assert "shell-second" in second.payload["stdout"]
+
+
+def test_model_capability_schemas_and_catalog_are_dsl_free(tmp_path: Path) -> None:
+    registry = build_domain_pack_registry(workspace=tmp_path)
+    task = TaskSpec(
+        task_id="task-catalog",
+        objective="Use professional tools.",
+        task_type="general",
+        capability_packs=("web-api", "exec-whitebox"),
+    )
+    capabilities = {
+        item.capability_id: item
+        for item in registry.capabilities_for_task(task)
+    }
+    shell = capabilities["shell.exec"]
+
+    assert "nmap" in {
+        str(item["name"]) for item in shell.metadata["tool_catalog"]
+    }
+    for capability in capabilities.values():
+        keys = {str(key).casefold() for key in capability.input_schema}
+        assert not keys & {
+            "session_id",
+            "session",
+            "cleanup_for",
+            "mutation_id",
+            "obligation_id",
+            "claim_repair",
+            "settlement",
+        }
+    assert "web.http.session.create" not in capabilities
+    assert "exec.session.create" not in capabilities
+
+
 def test_exec_pack_honors_the_injected_execution_environment_runner(
     tmp_path: Path,
 ) -> None:
@@ -419,7 +478,7 @@ def test_exec_pack_honors_the_injected_execution_environment_runner(
     assert runner.calls == [(["nmap", "-sV", "10.0.0.1"], None)]
 
 
-def test_persistent_shell_capability_preserves_state_and_cleans_up(
+def test_shell_exec_preserves_state_without_a_model_visible_session(
     tmp_path: Path,
 ) -> None:
     workspace = tmp_path / "workspace"
@@ -435,46 +494,40 @@ def test_persistent_shell_capability_preserves_state_and_cleans_up(
         environment_id="local",
         kind=ExecutionEnvironmentKind.LOCAL_VM,
     )
-    created = registry.execute(
-        run_id="run-session",
-        step=0,
-        task=task,
-        environment=environment,
-        capability_id="exec.session.create",
-        arguments={"cwd": str(workspace)},
-    )
     set_command = "set NVS_RUNTIME=ok" if os.name == "nt" else "export NVS_RUNTIME=ok"
     read_command = "echo %NVS_RUNTIME%" if os.name == "nt" else "echo $NVS_RUNTIME"
     registry.execute(
         run_id="run-session",
-        step=1,
+        step=0,
         task=task,
         environment=environment,
-        capability_id="exec.session.run",
+        capability_id="shell.exec",
         arguments={"command": set_command},
     )
     observed = registry.execute(
         run_id="run-session",
-        step=2,
+        step=1,
         task=task,
         environment=environment,
-        capability_id="exec.session.run",
+        capability_id="shell.exec",
         arguments={"command": read_command},
     )
 
-    assert created.status == "ok"
     assert observed.status == "ok"
     assert "ok" in observed.payload["stdout"]
+    assert "session_id" not in observed.payload
     registry.cleanup_runtime()
-    listed = registry.execute(
+    after_cleanup = registry.execute(
         run_id="run-session",
-        step=3,
+        step=2,
         task=task,
         environment=environment,
-        capability_id="exec.session.list",
-        arguments={},
+        capability_id="shell.exec",
+        arguments={"command": read_command},
     )
-    assert listed.payload["sessions"] == []
+    assert after_cleanup.status == "ok"
+    assert "ok" not in after_cleanup.payload["stdout"]
+    registry.cleanup_runtime()
 
 
 def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
@@ -513,7 +566,6 @@ def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
         capability_id="web.browser.inspect",
         arguments={
             "operation": "navigate",
-            "session_id": "browser-1",
             "url": "https://target.test",
         },
     )
@@ -528,7 +580,6 @@ def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
         capability_id="web.browser.inspect",
         arguments={
             "operation": "evaluate",
-            "session_id": "default",
             "expression": "document.cookie",
         },
     )
@@ -541,7 +592,7 @@ def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
             kind=ExecutionEnvironmentKind.LOCAL_VM,
         ),
         capability_id="web.browser.evaluate",
-        arguments={"session_id": "default", "expression": "document.title"},
+        arguments={"expression": "document.title"},
     )
 
     assert observation.status == "ok"
@@ -549,6 +600,8 @@ def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
     assert blocked.status == "error"
     assert "not allowed" in blocked.summary
     assert evaluated.status == "ok"
+    assert "session_id" not in observation.payload
+    assert "session_id" not in evaluated.payload
     assert calls == ["navigate", "evaluate"]
 
 

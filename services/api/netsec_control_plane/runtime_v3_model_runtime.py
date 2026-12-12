@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from netsec_agent_framework.runtime_v3 import (
+    model_visible_capabilities,
     model_action_protocols,
     validate_action_registry,
 )
@@ -57,6 +58,126 @@ def parse_json_object(text: str) -> dict[str, Any]:
     return value
 
 
+def _model_history_projection(history: object) -> list[dict[str, Any]]:
+    if not isinstance(history, (list, tuple)):
+        return []
+    projected: list[dict[str, Any]] = []
+    for index, raw in enumerate(history, start=1):
+        if not isinstance(raw, Mapping):
+            continue
+        projected.append(
+            {
+                "turn": raw.get("step", index),
+                "kind": str(raw.get("kind") or ""),
+                "status": str(raw.get("status") or ""),
+                "error": str(raw.get("error_code") or ""),
+                "summary": str(raw.get("summary") or "")[:800],
+                "output": str(raw.get("output_excerpt") or "")[:800],
+                "target": str(raw.get("target") or ""),
+            }
+        )
+    return projected
+
+
+def _normalize_model_action(value: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(value)
+    if "tool_id" not in normalized:
+        tool = normalized.pop("tool", None) or normalized.pop("name", None)
+        if tool is not None:
+            normalized["tool_id"] = str(tool)
+    if "finish_reason" not in normalized:
+        message = normalized.pop("message", None)
+        if message is not None:
+            normalized["finish_reason"] = str(message)
+    if "observation" not in normalized:
+        claim = normalized.pop("claim", None)
+        if claim is not None:
+            normalized["observation"] = str(claim)
+    return normalized
+
+
+def _validate_model_action_surface(value: Mapping[str, Any]) -> None:
+    forbidden = {
+        "session_id",
+        "cleanup_for",
+        "mutation_id",
+        "obligation_id",
+        "claim_repair",
+        "settlement",
+        "coverage_debt",
+        "proof_debt",
+    }
+    present = sorted(
+        key for key in value if str(key).casefold() in forbidden
+    )
+    arguments = value.get("arguments")
+    if isinstance(arguments, Mapping):
+        present.extend(
+            sorted(
+                str(key)
+                for key in arguments
+                if str(key).casefold() in forbidden
+            )
+        )
+    if present:
+        raise ModelProtocolError(
+            "model action contains platform-only fields: "
+            + ",".join(sorted(set(present)))
+        )
+
+
+def _professional_tool_catalog(
+    capabilities: tuple[CapabilityDescriptor, ...],
+) -> list[dict[str, str]]:
+    catalog: dict[str, dict[str, str]] = {}
+    for capability in capabilities:
+        raw = capability.metadata.get("tool_catalog")
+        if not isinstance(raw, (list, tuple)):
+            continue
+        for item in raw:
+            if not isinstance(item, Mapping):
+                continue
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            catalog[name] = {
+                "name": name,
+                "domain": str(item.get("domain") or ""),
+                "usage": str(item.get("usage") or ""),
+            }
+    return [catalog[name] for name in sorted(catalog)]
+
+
+def _model_input_schema(input_schema: Mapping[str, Any]) -> dict[str, Any]:
+    hidden = {
+        "cleanup_for",
+        "mutation_id",
+        "session_id",
+        "session",
+        "obligation_id",
+        "claim_repair",
+        "settlement",
+        "evidence_refs",
+    }
+    return {
+        str(name): dict(field)
+        for name, field in input_schema.items()
+        if str(name).casefold() not in hidden
+        and isinstance(field, Mapping)
+    }
+
+
+def _evaluator_feedback_projection(feedback: Any) -> dict[str, Any] | None:
+    if feedback is None:
+        return None
+    raw = feedback.model_dump(mode="json")
+    return {
+        key: raw[key]
+        for key in ("status", "message", "score")
+        if key in raw
+    }
+
+
 class OpenAICompatibleModelCall:
     def __init__(
         self,
@@ -78,6 +199,7 @@ class OpenAICompatibleModelCall:
         capabilities: tuple[CapabilityDescriptor, ...],
     ) -> dict[str, Any]:
         validate_action_registry()
+        capabilities = model_visible_capabilities(capabilities)
         protocols = model_action_protocols(context.allowed_actions)
         evaluator_instruction = ""
         if any(item.get("kind") == "submit_solution" for item in protocols):
@@ -88,74 +210,81 @@ class OpenAICompatibleModelCall:
             )
         capability_rows = [
             {
-                "id": item.capability_id,
+                "name": item.capability_id,
                 "description": item.description,
-                "input_schema": item.input_schema,
-                "effect_class": item.effect_class.value,
-                "effect_policy": dict(item.metadata.get("effect_policy") or {}),
-                "scope_type": item.scope_type,
-                "risk": item.risk,
+                "arguments": _model_input_schema(item.input_schema),
             }
             for item in capabilities
         ]
         context_payload = context.model_dump(mode="json")
-        history_payload = context_payload.pop("history", [])
+        history_payload = _model_history_projection(
+            context_payload.pop("history", [])
+        )
         context_payload.pop("latest_observations", None)
         context_payload.pop("evidence_pointers", None)
-        stable_context = {
-            key: context_payload.pop(key)
-            for key in (
-                "run_id",
-                "objective",
-                "task_type",
-                "allowed_actions",
-                "stable_prefix_sha256",
-                "available_capability_groups",
-                "active_capabilities",
-            )
-            if key in context_payload
-        }
-        stable_context["guidance"] = context_payload.get("guidance", [])
+        guidance = list(context_payload.get("guidance") or [])
         workboard = context_payload.get("workboard")
-        cleanup_pending = []
-        capability_health = []
+        capability_health: list[dict[str, Any]] = []
+        restoration_required = False
         if isinstance(workboard, dict):
-            cleanup_pending = list(workboard.get("cleanup_pending") or [])
-            capability_health = list(workboard.get("capability_health") or [])
+            restoration_required = bool(workboard.get("restoration_required"))
+            capability_health = [
+                {
+                    "name": str(item.get("capability_id") or ""),
+                    "status": str(item.get("status") or ""),
+                    "reason": str(item.get("reason") or ""),
+                }
+                for item in workboard.get("capability_health") or ()
+                if isinstance(item, Mapping)
+                and item.get("capability_id") != "mutation.verify_cleanup"
+            ]
         stable_payload = {
-            "task": stable_context,
-            "capabilities": capability_rows,
-            "action_protocols": protocols,
+            "objective": context.objective,
+            "target": context.target,
+            "task_type": context.task_type,
+            "tools": capability_rows,
+            "professional_commands": _professional_tool_catalog(capabilities),
+            "action_shapes": protocols,
             "evaluator_instruction": evaluator_instruction,
         }
         system = (
-            "You are the security action planner. Explore the authorized target and "
-            "use only the listed capabilities. Every finding claim must cite evidence "
-            "ids that already appear in the supplied context. Do not invent evidence. "
-            "Return exactly one JSON action object and no markdown. Stable task and "
-            "capability contract:\n"
+            "You are an autonomous security agent. Work from the objective, target, "
+            "real tool catalog, prior observations and evaluator feedback. Choose tools "
+            "and arguments yourself; the platform executes them without teaching you "
+            "private workflow state. Professional CLI tools listed below are discovered "
+            "through their normal help output and invoked through shell.exec or a native "
+            "tool. Use only authorized targets. Do not invent tool results. Return "
+            "exactly one JSON action object and no markdown. Stable task and tool "
+            "catalog:\n"
             + json.dumps(stable_payload, ensure_ascii=False, sort_keys=True)
         )
-        user = json.dumps(
+        messages: list[dict[str, str]] = [{"role": "system", "content": system}]
+        for row in history_payload:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Observation: "
+                    + json.dumps(row, ensure_ascii=False, sort_keys=True),
+                }
+            )
+        current_state = {
+            "turn": context_payload.get("step", 0),
+            "evaluator_feedback": _evaluator_feedback_projection(
+                context_payload.get("latest_evaluator_feedback")
+            ),
+            "restoration_required": restoration_required,
+            "unavailable_tools": capability_health,
+            "guidance": guidance,
+        }
+        messages.append(
             {
-                "history": history_payload,
-                "current_state": {
-                    "step": context_payload.get("step", 0),
-                    "latest_evaluator_feedback": context_payload.get(
-                        "latest_evaluator_feedback"
-                    ),
-                    "cleanup_pending": cleanup_pending,
-                    "capability_health": capability_health,
-                },
-            },
-            ensure_ascii=False,
-            sort_keys=False,
+                "role": "user",
+                "content": "Current state: "
+                + json.dumps(current_state, ensure_ascii=False, sort_keys=True),
+            }
         )
         result = self.provider.chat(
-            [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
+            messages,
             temperature=0.1,
             response_format={"type": "json_object"},
         )
@@ -166,7 +295,9 @@ class OpenAICompatibleModelCall:
             cost_estimator=self.cost_estimator,
         )
         content = (result.message or {}).get("content") or ""
-        return parse_json_object(str(content))
+        action = _normalize_model_action(parse_json_object(str(content)))
+        _validate_model_action_surface(action)
+        return action
 
 
 def metered_usage(

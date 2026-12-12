@@ -227,23 +227,37 @@ class CapabilityRegistry:
     ) -> None:
         self._capability_handlers[(capability_id, provider)] = handler
 
-    def capabilities_for_task(self, task: TaskSpec) -> tuple[CapabilityDescriptor, ...]:
+    def capabilities_for_task(
+        self,
+        task: TaskSpec,
+        *,
+        include_hidden: bool = False,
+    ) -> tuple[CapabilityDescriptor, ...]:
+        selected: tuple[CapabilityDescriptor, ...]
         if task.capability_ids:
             wanted = set(task.capability_ids)
-            return tuple(
+            selected = tuple(
                 item
                 for capability_id, item in self._capabilities.items()
                 if capability_id in wanted
             )
-        if task.capability_packs:
+        elif task.capability_packs:
             packs = {item.casefold() for item in task.capability_packs}
-            return tuple(
+            selected = tuple(
                 item
                 for item in self._capabilities.values()
                 if not item.domains
                 or bool({domain.casefold() for domain in item.domains} & packs)
             )
-        return tuple(self._capabilities.values())
+        else:
+            selected = tuple(self._capabilities.values())
+        if include_hidden:
+            return selected
+        return tuple(
+            item
+            for item in selected
+            if item.metadata.get("model_hidden") is not True
+        )
 
     def resolve(
         self,

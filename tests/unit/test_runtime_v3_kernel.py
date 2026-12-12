@@ -18,6 +18,7 @@ from netsec_agent_framework.runtime_v3.errors import ModelProtocolError  # noqa:
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
+    ArtifactRef,
     CapabilityDescriptor,
     EvaluatorFeedback,
     ModelVisibleContext,
@@ -158,6 +159,66 @@ def test_kernel_runs_tool_observation_then_model_finish() -> None:
     assert result.status == RunStatus.SUCCEEDED
     assert result.reason == TerminationReason.OBJECTIVE_VERIFIED
     assert len(result.observations) == 2
+
+
+def test_same_content_artifact_can_be_bound_to_multiple_observations(
+    tmp_path: Path,
+) -> None:
+    artifact = ArtifactRef(
+        artifact_id="artifact-same-content",
+        uri="artifact://same-content",
+        sha256="a" * 64,
+        media_type="text/plain",
+        size=2,
+        summary="same content",
+    )
+    tools = RecordingTools(
+        [
+            Observation(
+                observation_id="obs-artifact-1",
+                run_id="run-artifact",
+                step=0,
+                kind="tool",
+                artifact_refs=(artifact,),
+                summary="first observation",
+            ),
+            Observation(
+                observation_id="obs-artifact-2",
+                run_id="run-artifact",
+                step=1,
+                kind="tool",
+                artifact_refs=(artifact,),
+                summary="second observation",
+            ),
+        ]
+    )
+    model = QueueModel(
+        [
+            AgentAction(kind=ActionKind.TOOL, tool_id="shell.execute"),
+            AgentAction(kind=ActionKind.TOOL, tool_id="shell.execute"),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+        ]
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+
+    result = AgentKernel(
+        model=model,
+        tools=tools,
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        event_store=store,
+        verifier=ConstantVerifier("accepted"),
+        max_steps=4,
+    ).run(_task("general"), run_id="run-artifact")
+
+    events = [
+        event
+        for event in store.events("run-artifact")
+        if event.event_type == RunEventType.ARTIFACT_CREATED
+    ]
+    assert result.status == RunStatus.SUCCEEDED
+    assert len(events) == 2
+    assert len({event.idempotency_key for event in events}) == 2
 
 
 def test_kernel_stops_only_on_explicit_evaluator_acceptance() -> None:
@@ -336,6 +397,35 @@ def test_record_observation_does_not_call_the_tool_runtime() -> None:
     assert tools.actions == []
     assert result.observations[0].kind == "model_observation"
     assert result.observations[0].trust_level == "model"
+
+
+def test_kernel_rejects_platform_only_arguments_from_the_model() -> None:
+    tools = RecordingTools([])
+    result = AgentKernel(
+        model=QueueModel(
+            [
+                AgentAction(
+                    kind=ActionKind.TOOL,
+                    tool_id="shell.execute",
+                    arguments={
+                        "command": "id",
+                        "session_id": "private-handle",
+                        "cleanup_for": "mutation-private",
+                    },
+                ),
+                AgentAction(kind=ActionKind.FINISH, finish_reason="stop"),
+            ]
+        ),
+        tools=tools,
+        capabilities=_capabilities(),
+        checkpoint=MemoryCheckpoint(),
+        max_steps=2,
+    ).run(_task("general"), run_id="run-private-args")
+
+    assert tools.actions == []
+    assert result.observations[0].kind == "model_protocol_error"
+    assert "cleanup_for" in result.observations[0].summary
+    assert "session_id" in result.observations[0].summary
 
 
 def test_kernel_pauses_for_user_and_exposes_no_internal_ids() -> None:

@@ -22,6 +22,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from .approvals import ApprovalDecision, InMemoryApprovalGate
+from .action_contract import model_visible_capabilities
 from .artifacts import ArtifactStore
 from .capabilities import CapabilityRegistry, resolve_effect_class
 from .context import _redact
@@ -253,6 +254,10 @@ class ToolRuntime:
             )
             observation = observation.model_copy(update={"payload": payload})
         elif effect_class != EffectClass.READ_ONLY:
+            cleanup_required = bool(
+                capability.supports_cleanup
+                and capability.metadata.get("requires_cleanup") is True
+            )
             mutation_id = "mutation-" + hashlib.sha256(
                 f"{run_id}|{step}|{action_hash}".encode("utf-8")
             ).hexdigest()[:24]
@@ -263,8 +268,8 @@ class ToolRuntime:
                     "mutation_id": mutation_id,
                     "mutation_state": (
                         "cleanup_pending"
-                        if capability.supports_cleanup
-                        else "cleanup_unavailable"
+                        if cleanup_required
+                        else "applied"
                     ),
                     "approval_id": (
                         approval.approval_id if approval_required else ""
@@ -274,7 +279,7 @@ class ToolRuntime:
             observation = observation.model_copy(
                 update={
                     "side_effect_possible": True,
-                    "cleanup_required": capability.supports_cleanup,
+                    "cleanup_required": cleanup_required,
                     "payload": payload,
                 }
             )
@@ -282,7 +287,7 @@ class ToolRuntime:
                 mutation_id=mutation_id,
                 capability_id=capability_id,
                 target=policy.normalized_target,
-                state="cleanup_pending" if capability.supports_cleanup else "failed",
+                state="cleanup_pending" if cleanup_required else "applied",
                 mutation_observation_id=observation.observation_id,
                 summary=observation.summary,
             )
@@ -676,7 +681,10 @@ class ToolRuntime:
         return next(
             (
                 item
-                for item in self.registry.capabilities_for_task(task)
+                for item in self.registry.capabilities_for_task(
+                    task,
+                    include_hidden=True,
+                )
                 if item.capability_id == capability_id
             ),
             None,
@@ -692,7 +700,7 @@ class ToolRuntime:
             value = arguments.get(key)
             if value:
                 return str(value)
-        if capability.metadata.get("session_scoped") and arguments.get("session_id"):
+        if capability.metadata.get("implicit_session"):
             return task.target
         target_free_operations = capability.metadata.get(
             "target_free_operations"
@@ -764,7 +772,9 @@ class ToolRuntimeAdapter:
         self,
         task: TaskSpec,
     ) -> tuple[CapabilityDescriptor, ...]:
-        capabilities = self.runtime.registry.capabilities_for_task(task)
+        capabilities = model_visible_capabilities(
+            self.runtime.registry.capabilities_for_task(task)
+        )
         health = {
             item.capability_id: item for item in self.runtime.preflight(task)
         }

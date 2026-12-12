@@ -239,7 +239,7 @@ class AgentKernel:
             ):
                 pending.pop(cleanup_for, None)
                 continue
-            if not (observation.cleanup_required or observation.side_effect_possible):
+            if not observation.cleanup_required:
                 continue
             mutation_id = mutation_id or observation.observation_id
             pending[mutation_id] = {
@@ -248,6 +248,26 @@ class AgentKernel:
                 "capability_id": observation.source_capability,
             }
         return {"pending": pending}
+
+    @staticmethod
+    def _claim_evidence_refs(
+        observations: Sequence[Observation],
+        *,
+        limit: int = 16,
+    ) -> tuple[str, ...]:
+        selected: list[str] = []
+        seen: set[str] = set()
+        for observation in reversed(observations):
+            if observation.kind in {"verdict", "model_observation", "claim_error"}:
+                continue
+            for evidence in reversed(observation.evidence_refs):
+                if evidence.evidence_id in seen:
+                    continue
+                seen.add(evidence.evidence_id)
+                selected.append(evidence.evidence_id)
+                if len(selected) >= limit:
+                    return tuple(reversed(selected))
+        return tuple(reversed(selected))
 
     def _checkpoint(
         self,
@@ -420,7 +440,9 @@ class AgentKernel:
                         "observation_id": observation.observation_id,
                     },
                     actor="platform",
-                    idempotency_key=f"artifact:{artifact.artifact_id}",
+                    idempotency_key=(
+                        f"artifact:{observation.observation_id}:{artifact.artifact_id}"
+                    ),
                 )
             for evidence in stored_observation.evidence_refs:
                 if evidence.evidence_id in bound_evidence_ids:
@@ -1825,17 +1847,21 @@ class AgentKernel:
                 continue
 
             if action.kind == ActionKind.OBSERVATION:
+                claim_evidence_refs = (
+                    action.evidence_refs
+                    or self._claim_evidence_refs(observations)
+                )
                 if (
                     self.judge is not None
                     and self.evidence_ledger is not None
-                    and action.evidence_refs
+                    and claim_evidence_refs
                 ):
                     try:
                         claim = self.evidence_ledger.submit_claim(
                             run_id=run_id,
                             step=step,
                             summary=action.observation,
-                            evidence_refs=action.evidence_refs,
+                            evidence_refs=claim_evidence_refs,
                         )
                         self._append_event(
                             run_id,
@@ -1955,6 +1981,45 @@ class AgentKernel:
                 continue
 
             if action.kind == ActionKind.TOOL:
+                platform_only_arguments = sorted(
+                    str(key)
+                    for key in action.arguments
+                    if str(key).casefold()
+                    in {
+                        "cleanup_for",
+                        "mutation_id",
+                        "session_id",
+                        "obligation_id",
+                        "claim_repair",
+                        "settlement",
+                        "evidence_refs",
+                    }
+                )
+                if platform_only_arguments:
+                    observation = Observation(
+                        observation_id=f"obs-{run_id}-{step}-internal-argument",
+                        run_id=run_id,
+                        step=step,
+                        kind="model_protocol_error",
+                        status="blocked",
+                        error_code=ActionErrorCode.INVALID_ARGUMENT,
+                        source_capability=action.tool_id,
+                        trust_level="platform",
+                        summary=(
+                            "tool arguments contain platform-only fields: "
+                            + ",".join(platform_only_arguments)
+                        ),
+                    )
+                    observations.append(observation)
+                    self._record_observation(
+                        run_id,
+                        step,
+                        observation,
+                        next_step=step + 1,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                    )
+                    continue
                 if rejected:
                     observation = Observation(
                         observation_id=f"obs-{run_id}-{step}-capability",

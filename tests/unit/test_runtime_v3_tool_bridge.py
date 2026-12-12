@@ -139,7 +139,7 @@ def test_reviewed_http_and_command_effects_are_action_scoped(tmp_path: Path) -> 
         == EffectClass.EXTERNAL_SIDE_EFFECT
     )
     assert http_capability.supports_cleanup is True
-    assert "cleanup_for" in http_capability.input_schema
+    assert "cleanup_for" not in http_capability.input_schema
 
     default_bridge = ReviewedToolBridge.from_file(
         ROOT / "configs" / "tool-registry.yaml",

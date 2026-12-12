@@ -29,6 +29,7 @@ from netsec_agent_framework.runtime_v3 import (
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
+    model_visible_capabilities,
 )
 from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentKind,
@@ -773,7 +774,9 @@ class RuntimeV3RunManager:
                 max_attempts=2,
             ),
             tools=ToolRuntimeAdapter(runtime),
-            capabilities=registry.capabilities_for_task(task),
+            capabilities=model_visible_capabilities(
+                registry.capabilities_for_task(task)
+            ),
             verifier=ModelBackedOutcomeVerifier(
                 ledger,
                 verifier_provider,

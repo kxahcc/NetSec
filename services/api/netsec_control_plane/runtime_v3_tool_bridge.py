@@ -172,7 +172,16 @@ def _semantic_input_schema(tool: ToolSpec) -> dict[str, Any]:
         }
         for name, field in properties.items()
         if isinstance(field, Mapping)
-        and str(name) != "reason"
+        and str(name).casefold()
+        not in {
+            "reason",
+            "cleanup_for",
+            "mutation_id",
+            "session_id",
+            "obligation_id",
+            "claim_repair",
+            "settlement",
+        }
     }
 
 
@@ -283,11 +292,6 @@ class ReviewedToolBridge:
             supports_cleanup = bool(effect_metadata) or (
                 effect_class != EffectClass.READ_ONLY
             )
-            if supports_cleanup:
-                input_schema["cleanup_for"] = {
-                    "type": "string",
-                    "required": False,
-                }
             descriptor = CapabilityDescriptor(
                 capability_id=capability_id,
                 domains=tuple(dict.fromkeys((tool.category, pack_id))),
@@ -326,7 +330,16 @@ class ReviewedToolBridge:
                     call_arguments = {
                         str(key): value
                         for key, value in arguments.items()
-                        if str(key) != "reason"
+                        if str(key).casefold()
+                        not in {
+                            "reason",
+                            "cleanup_for",
+                            "mutation_id",
+                            "session_id",
+                            "obligation_id",
+                            "claim_repair",
+                            "settlement",
+                        }
                     }
                     executor = self._executor_for(_tool, task)
                     decision = PolicyDecision(
