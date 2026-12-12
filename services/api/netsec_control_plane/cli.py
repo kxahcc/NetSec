@@ -20,9 +20,6 @@ from .auth_users import AuthConfig, validate_password
 from .auth_store import SqlUserStore
 from .sql_store import SqlControlPlaneStore as _ResetSqlStore
 from .system_config import LocalSystemConfigStore
-from .agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner
-from .worker_pool_runner import WorkerPoolRunnerConfig, run_worker_pool_runner
-from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run_worker_pool_service_preflight
 
 
 def reset_admin_password(settings: ServerSettings, *, new_password: str | None = None) -> int:
@@ -219,197 +216,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Subdomain fixture for --run-flow-eval. May be passed multiple times.",
     )
     parser.add_argument(
-        "--worker-pool-run",
-        metavar="ENGAGEMENT_ID",
-        help="Run an external safe worker-pool runner for an existing engagement instead of starting the server.",
-    )
-    parser.add_argument(
-        "--agent-worker-run",
-        metavar="ENGAGEMENT_ID",
-        help="Run a production-shaped LLM tool-loop worker for an existing engagement instead of starting the server.",
-    )
-    parser.add_argument(
-        "--worker-pool-preflight",
-        metavar="ENGAGEMENT_ID",
-        help="Run a read-only Kali worker-pool service preflight for an existing engagement and exit.",
-    )
-    parser.add_argument(
-        "--control-plane-url",
-        default=os.getenv("NETSEC_V2_CONTROL_PLANE_URL", "http://127.0.0.1:8000"),
-        help="Control-plane URL used by --worker-pool-run.",
-    )
-    parser.add_argument(
-        "--worker-pool-actor-id",
-        default=os.getenv("NETSEC_V2_WORKER_POOL_ACTOR_ID", "worker_pool_runner"),
-        help="Actor id recorded in worker-pool tick events.",
-    )
-    parser.add_argument(
-        "--worker-pool-runner-id",
-        default=os.getenv("NETSEC_V2_WORKER_POOL_RUNNER_ID", ""),
-        help="Stable runner id shown in the Web worker-pool runner status panel. Defaults to hostname-pid.",
-    )
-    parser.add_argument(
-        "--worker-pool-force-tick",
-        action="store_true",
-        help="Force a worker-pool tick even if the policy is disabled or paused.",
-    )
-    parser.add_argument(
-        "--worker-pool-max-ticks",
-        type=int,
-        default=int(os.getenv("NETSEC_V2_WORKER_POOL_MAX_TICKS", "1")),
-        help="Maximum runner ticks. Use 0 for continuous mode.",
-    )
-    parser.add_argument(
-        "--worker-pool-interval",
-        type=float,
-        default=float(os.getenv("NETSEC_V2_WORKER_POOL_INTERVAL", "10")),
-        help="Seconds between runner ticks in loop mode.",
-    )
-    parser.add_argument(
-        "--worker-pool-continue-on-skip",
-        action="store_true",
-        help="Continue polling even when a tick is skipped because the pool is disabled or paused.",
-    )
-    parser.add_argument(
-        "--worker-pool-disable-heartbeat",
-        action="store_true",
-        help="Disable worker-pool runner heartbeat events. Useful only for compatibility/debugging.",
-    )
-    parser.add_argument(
-        "--worker-pool-preflight-repo",
-        default=os.getenv("NETSEC_V2_REPO", ""),
-        help="Repository root used by --worker-pool-preflight. Defaults to the current directory.",
-    )
-    parser.add_argument(
-        "--worker-pool-preflight-home",
-        default=os.getenv("NETSEC_V2_PREFLIGHT_HOME", ""),
-        help="Home directory used to check user-level systemd/env files. Defaults to the current user's home.",
-    )
-    parser.add_argument(
-        "--worker-pool-preflight-python",
-        default=os.getenv("NETSEC_V2_PYTHON", ""),
-        help="Python executable expected to run the worker service. Defaults to <repo>/.venv/bin/python.",
-    )
-    parser.add_argument(
-        "--worker-pool-require-online-runner",
-        action="store_true",
-        help="Treat missing online runner heartbeat as blocked during --worker-pool-preflight.",
-    )
-    parser.add_argument(
-        "--worker-pool-skip-systemd-check",
-        action="store_true",
-        help="Skip systemctl --user status during --worker-pool-preflight.",
-    )
-    parser.add_argument(
-        "--worker-pool-reason",
-        default=os.getenv("NETSEC_V2_WORKER_POOL_REASON", "external worker-pool runner tick"),
-        help="Reason written to worker-pool tick events.",
-    )
-    parser.add_argument(
-        "--agent-worker-max-tasks",
-        type=int,
-        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_TASKS", "1")),
-        help="Maximum Agent runtime tasks to claim. Use 0 for continuous mode.",
-    )
-    parser.add_argument(
-        "--agent-worker-max-parallel",
-        type=int,
-        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_PARALLEL", "4")),
-        help="Maximum parallel Agent worker threads per engagement (concurrent subagents).",
-    )
-    parser.add_argument(
-        "--agent-worker-actor-id",
-        default=os.getenv("NETSEC_V2_AGENT_WORKER_ACTOR_ID", "agent_worker_runner"),
-        help="Actor id recorded in Agent worker claim/tool-loop/heartbeat events.",
-    )
-    parser.add_argument(
-        "--agent-worker-runner-id",
-        default=os.getenv("NETSEC_V2_AGENT_WORKER_RUNNER_ID", ""),
-        help="Stable Agent worker runner id shown in the Web runner status panel. Defaults to hostname-pid.",
-    )
-    parser.add_argument(
-        "--agent-worker-max-turns",
-        type=int,
-        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_TURNS", "16")),
-        help="Maximum LLM tool-loop turns per claimed task.",
-    )
-    parser.add_argument(
-        "--agent-worker-max-total-turns",
-        type=int,
-        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_TOTAL_TURNS", "360")),
-        help="Maximum LLM tool-loop turns a task may consume across automatic continuation segments.",
-    )
-    parser.add_argument(
-        "--agent-worker-max-uncached-tokens",
-        type=int,
-        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_UNCACHED_TOKENS", "1000000")),
-        help="Engagement-wide hard budget on prompt_cache_miss + completion tokens. 0 disables the cap.",
-    )
-    parser.add_argument(
-        "--agent-worker-max-cost-usd",
-        type=float,
-        default=float(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_COST_USD", "0")),
-        help="Engagement-wide hard budget on estimated USD model cost. 0 disables the cap.",
-    )
-    parser.add_argument(
-        "--agent-worker-interval",
-        type=float,
-        default=float(os.getenv("NETSEC_V2_AGENT_WORKER_INTERVAL", "0")),
-        help="Seconds between claimed tasks in continuous Agent worker mode.",
-    )
-    parser.add_argument(
-        "--agent-worker-role",
-        action="append",
-        default=[],
-        choices=(
-            "supervisor",
-            "web_asset_intelligence",
-            "host_pentest",
-            "knowledge",
-            "skill_distiller",
-            "skill_reviewer",
-            "evidence_judge",
-            "report_writer",
-        ),
-        help="Restrict the Agent worker to one or more runtime roles. May be passed multiple times.",
-    )
-    parser.add_argument(
-        "--agent-worker-kind",
-        action="append",
-        default=[],
-        help="Restrict the Agent worker to one or more worker kinds, for example host_pentest.",
-    )
-    parser.add_argument(
-        "--agent-worker-host-run-id",
-        default=os.getenv("NETSEC_V2_AGENT_WORKER_HOST_RUN_ID"),
-        help="Restrict the Agent worker to tasks for one Host run.",
-    )
-    parser.add_argument(
-        "--agent-worker-real-llm",
-        action="store_true",
-        help="Use the configured provider instead of the deterministic dry-run LLM.",
-    )
-    agent_worker_execute_tools_default = os.getenv("NETSEC_V2_AGENT_WORKER_EXECUTE_TOOLS", "1").strip().lower() not in {
-        "0",
-        "false",
-        "no",
-        "off",
-    }
-    parser.add_argument(
-        "--agent-worker-execute-tools",
-        action=argparse.BooleanOptionalAction,
-        default=agent_worker_execute_tools_default,
-        help=(
-            "Allow native Tool Runtime adapters to execute. Defaults to enabled for the product runtime; "
-            "use --no-agent-worker-execute-tools or NETSEC_V2_AGENT_WORKER_EXECUTE_TOOLS=0 for dry development."
-        ),
-    )
-    parser.add_argument(
-        "--agent-worker-no-model-dry-run-fallback",
-        action="store_true",
-        help="Fail the task when the configured model provider is unavailable instead of falling back to dry-run LLM.",
-    )
-    parser.add_argument(
         "--interaction-callback-host",
         default=os.getenv("NETSEC_V2_INTERACTION_CALLBACK_HOST", "127.0.0.1"),
         help="Bind address for the OOB interaction/callback listener (0.0.0.0 when lab targets are on other hosts).",
@@ -442,68 +248,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=int(os.getenv("NETSEC_V2_INTERACTION_CALLBACK_DNS_PORT", "53")),
         help="UDP port for the DNS OOB callback listener (default 53).",
     )
-    parser.add_argument(
-        "--agent-worker-no-auto-reap",
-        action="store_true",
-        help="Disable automatic pre-claim expired lease reaping for this Agent worker runner.",
-    )
-    parser.add_argument(
-        "--agent-worker-recorded-llm",
-        default=os.getenv("NETSEC_V2_AGENT_WORKER_RECORDED_LLM", ""),
-        help=(
-            "Path to a recorded LLM replay fixture. This exercises the production Agent worker tool-loop "
-            "without calling a live model provider."
-        ),
-    )
-    parser.add_argument(
-        "--agent-worker-recorded-llm-relaxed",
-        action="store_true",
-        help="Allow recorded replay to skip non-matching fixture turns instead of failing fast.",
-    )
-    parser.add_argument(
-        "--agent-worker-secret-path",
-        default=os.getenv("NETSEC_V2_MODEL_SECRET_PATH", "runtime/secrets/model-provider.env"),
-        help="Dotenv file containing model API keys written by the local Web/config flow.",
-    )
-    parser.add_argument(
-        "--agent-worker-reason",
-        default=os.getenv("NETSEC_V2_AGENT_WORKER_REASON", "external Agent worker tool-loop"),
-        help="Reason written to Agent worker claim/tool-loop/heartbeat events.",
-    )
-    parser.add_argument(
-        "--agent-worker-mode",
-        choices=("embedded", "external", "disabled"),
-        default=os.getenv(
-            "NETSEC_V2_AGENT_WORKER_MODE",
-            (
-                "embedded"
-                if os.getenv("NETSEC_ALLOW_LEGACY_EXECUTION") == "1"
-                else "disabled"
-            ),
-        ),
-        help="Legacy Agent worker lifecycle. Disabled unless explicit V2 migration mode is enabled.",
-    )
-    parser.add_argument(
-        "--allow-legacy-execution",
-        action="store_true",
-        default=os.getenv("NETSEC_ALLOW_LEGACY_EXECUTION") == "1",
-        help="Explicit V2 migration/replay mode; new product work still defaults to Runtime V3.",
-    )
-    parser.add_argument(
-        "--agent-worker-execution-mode",
-        choices=("execution", "projection"),
-        default=os.getenv("NETSEC_V2_AGENT_WORKER_EXECUTION_MODE", "execution"),
-        help=(
-            "Embedded daemon authority. Execution keeps the current worker handshake; "
-            "projection observes without claiming work or advancing graphs."
-        ),
-    )
-    parser.add_argument(
-        "--agent-worker-poll-interval",
-        type=float,
-        default=float(os.getenv("NETSEC_V2_AGENT_WORKER_POLL_INTERVAL", "10")),
-        help="Seconds between embedded Agent worker scheduling passes.",
-    )
     return parser
 
 
@@ -532,7 +276,6 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         dev_default_admin_password=args.dev_default_admin_password,
         database_url=args.database_url or system_config_store.effective_database_url(saved_system_config),
         langgraph_checkpoint_uri=args.langgraph_checkpoint_uri,
-        allow_legacy_execution=args.allow_legacy_execution,
         runtime_config_path=args.runtime_config,
         tools_path=args.tools_path,
         model_defaults=model_defaults,
@@ -555,16 +298,6 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         knowledge_search_index=saved_system_config.search_index,
         knowledge_graph=saved_system_config.knowledge_graph,
         knowledge_object_storage=saved_system_config.object_storage,
-        agent_worker_mode=args.agent_worker_mode,
-        agent_worker_execution_mode=args.agent_worker_execution_mode,
-        agent_worker_poll_interval_seconds=args.agent_worker_poll_interval,
-        agent_worker_max_tasks_per_engagement=args.agent_worker_max_tasks,
-        agent_worker_max_parallel_tasks_per_engagement=args.agent_worker_max_parallel,
-        agent_worker_max_turns_per_task=args.agent_worker_max_turns,
-        agent_worker_max_total_turns_per_task=args.agent_worker_max_total_turns,
-        agent_worker_max_uncached_tokens_per_engagement=args.agent_worker_max_uncached_tokens,
-        agent_worker_max_cost_per_engagement_usd=args.agent_worker_max_cost_usd,
-        agent_worker_execute_tools=args.agent_worker_execute_tools,
         interaction_callback_host=args.interaction_callback_host,
         interaction_callback_port=args.interaction_callback_port,
         interaction_callback_public_url=args.interaction_callback_public_url,
@@ -590,84 +323,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result.model_dump(mode="json"), ensure_ascii=False, indent=2))
         return 0 if result.status == "passed" else 1
 
-    if args.worker_pool_run:
-        try:
-            summary = run_worker_pool_runner(
-                WorkerPoolRunnerConfig(
-                    control_plane_url=args.control_plane_url,
-                    engagement_id=args.worker_pool_run,
-                    actor_id=args.worker_pool_actor_id,
-                    runner_id=args.worker_pool_runner_id,
-                    force=args.worker_pool_force_tick,
-                    interval_seconds=args.worker_pool_interval,
-                    max_ticks=args.worker_pool_max_ticks,
-                    stop_on_skipped=not args.worker_pool_continue_on_skip,
-                    heartbeat_enabled=not args.worker_pool_disable_heartbeat,
-                    reason=args.worker_pool_reason,
-                )
-            )
-        except Exception as exc:
-            print(f"Worker-pool runner failed: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
-        return 130 if getattr(summary, "interrupted", False) else 0
 
-    if args.worker_pool_preflight:
-        try:
-            summary = run_worker_pool_service_preflight(
-                WorkerPoolServicePreflightConfig(
-                    control_plane_url=args.control_plane_url,
-                    engagement_id=args.worker_pool_preflight,
-                    repo_root=Path(args.worker_pool_preflight_repo or Path.cwd()),
-                    home_dir=Path(args.worker_pool_preflight_home).expanduser()
-                    if args.worker_pool_preflight_home
-                    else Path.home(),
-                    python_bin=Path(args.worker_pool_preflight_python).expanduser()
-                    if args.worker_pool_preflight_python
-                    else None,
-                    require_online_runner=args.worker_pool_require_online_runner,
-                    check_systemd=not args.worker_pool_skip_systemd_check,
-                )
-            )
-        except Exception as exc:
-            print(f"Worker-pool service preflight failed: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
-        return 1 if summary.overall_status == "blocked" else 0
 
-    if args.agent_worker_run:
-        try:
-            summary = run_agent_worker_runner(
-                AgentWorkerRunnerConfig(
-                    control_plane_url=args.control_plane_url,
-                    engagement_id=args.agent_worker_run,
-                    actor_id=args.agent_worker_actor_id or args.worker_pool_actor_id,
-                    runner_id=args.agent_worker_runner_id or args.worker_pool_runner_id,
-                    config_path=args.runtime_config,
-                    tools_path=args.tools_path,
-                    model_secret_path=args.agent_worker_secret_path,
-                    max_tasks=args.agent_worker_max_tasks,
-                    max_turns_per_task=args.agent_worker_max_turns,
-                    max_total_turns_per_task=args.agent_worker_max_total_turns,
-                    interval_seconds=args.agent_worker_interval,
-                    execute_tools=args.agent_worker_execute_tools,
-                    dry_run_llm=not args.agent_worker_real_llm and not bool(args.agent_worker_recorded_llm),
-                    allow_model_dry_run_fallback=not args.agent_worker_no_model_dry_run_fallback,
-                    recorded_llm_path=args.agent_worker_recorded_llm,
-                    recorded_llm_strict=not args.agent_worker_recorded_llm_relaxed,
-                    agent_roles=tuple(args.agent_worker_role or ()),
-                    worker_kinds=tuple(args.agent_worker_kind or ()),
-                    host_run_id=args.agent_worker_host_run_id,
-                    auto_reap_expired_leases=not args.agent_worker_no_auto_reap,
-                    heartbeat_enabled=not args.worker_pool_disable_heartbeat,
-                    reason=args.agent_worker_reason or args.worker_pool_reason,
-                )
-            )
-        except Exception as exc:
-            print(f"Agent worker failed: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
-        return 130 if getattr(summary, "interrupted", False) else 0
 
     settings = settings_from_args(args)
     try:

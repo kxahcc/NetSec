@@ -3600,3 +3600,23 @@ agent_tool / host_start / host_target_loop 分支。`create_app` 的 Skill route
 
 新增三个行为回归：approve 只批准并启用 Skill、reject 只拒绝、非 publication action request
 直接 fail closed；三条路径都断言 `graph_run=null`/`host_graph_run=null`，且审计事件仍完整。
+
+### R215 旧 Worker CLI 执行入口退役（2026-12-12）
+
+控制面 API 删除 Worker/Agent Runtime 执行路由后，CLI 仍暴露 `--worker-pool-run`、
+`--agent-worker-run`、`--worker-pool-preflight` 以及一整套 worker budget/runner 参数。这些参数会
+启动依赖已删除 API 的旧 runner，属于“命令存在但产品能力已经不存在”的失效表面。
+
+本轮先删除 CLI 执行入口本身：
+
+- 移除旧 worker-pool、Agent worker、worker preflight 命令及其专属参数；
+- 移除 CLI 对 `agent_worker_runner`、`worker_pool_runner` 和 worker preflight 模块的 import；
+- 保留服务启动、认证初始化、模型/provider 配置、flow-eval 和产品配置参数；
+- parser 回归必须证明旧命令被 argparse 拒绝，而不是隐藏后继续落入兼容分支。
+
+Worker/daemon 模块本体及其 ServerSettings 状态投影在后续原子步骤删除；在此之前不得把
+“CLI 不再暴露”误写成“V2 worker 代码已经物理清空”。
+
+本轮已删除 47 个 parser/execution 块：三个旧命令、全部 worker-pool 参数、全部 agent-worker
+参数、`--allow-legacy-execution` 和旧 control-plane URL。`settings_from_args` 不再从 parser
+读取 legacy execution/worker 字段；行为测试覆盖三个命令及 legacy switch 均由 argparse 拒绝。

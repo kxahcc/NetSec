@@ -21,8 +21,22 @@ def test_product_default_freezes_legacy_execution(monkeypatch) -> None:
     assert settings.allow_legacy_execution is False
     assert settings.agent_worker_mode == "disabled"
     cli = build_parser().parse_args([])
-    assert cli.allow_legacy_execution is False
-    assert cli.agent_worker_mode == "disabled"
+    assert not hasattr(cli, "allow_legacy_execution")
+    assert not hasattr(cli, "agent_worker_mode")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    (
+        ["--agent-worker-run", "eng-1"],
+        ["--worker-pool-run", "eng-1"],
+        ["--worker-pool-preflight", "eng-1"],
+        ["--allow-legacy-execution"],
+    ),
+)
+def test_retired_worker_cli_entrypoints_are_rejected(argv) -> None:
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(argv)
 
 
 def test_legacy_graph_host_and_worker_routes_are_deleted() -> None:
