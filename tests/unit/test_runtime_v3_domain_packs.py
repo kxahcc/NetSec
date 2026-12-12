@@ -49,7 +49,7 @@ class DiscoveryModel:
     ) -> AgentAction:
         active = {item.capability_id for item in capabilities}
         if self.phase == 0:
-            assert active == {"capability.search"}
+            assert active == {"capability.search", "mutation.verify_cleanup"}
             self.phase = 1
             return AgentAction(
                 kind=ActionKind.TOOL,
@@ -141,6 +141,88 @@ def test_web_pack_uses_same_kernel(tmp_path: Path) -> None:
     assert registry.active_pack_ids == ("web-api",)
 
 
+def test_http_session_preserves_cookies_and_is_cleared_on_cleanup(
+    tmp_path: Path,
+) -> None:
+    seen_cookies: list[str] = []
+
+    def transport(method: str, url: str, **kwargs: Any):
+        headers = dict(kwargs.get("headers") or {})
+        cookie = str(headers.get("Cookie") or "")
+        seen_cookies.append(cookie)
+        response_headers = (
+            {"Set-Cookie": "PHPSESSID=abc123; Path=/"}
+            if method == "POST"
+            else {}
+        )
+        return {
+            "status": 200,
+            "headers": response_headers,
+            "body": b"session-ok",
+            "url": url,
+        }
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        http_transport=transport,
+    )
+    task = TaskSpec(
+        task_id="task-http-session",
+        objective="Preserve an authenticated HTTP session.",
+        task_type="web",
+        target="https://target.test",
+        capability_packs=("web-api",),
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+    )
+    login = registry.execute(
+        run_id="run-http-session",
+        step=0,
+        task=task,
+        environment=environment,
+        capability_id="web.http.session.request",
+        arguments={
+            "session_id": "auth",
+            "url": "https://target.test/login",
+            "method": "POST",
+            "body": "user=admin",
+        },
+    )
+    authenticated = registry.execute(
+        run_id="run-http-session",
+        step=1,
+        task=task,
+        environment=environment,
+        capability_id="web.http.session.request",
+        arguments={
+            "session_id": "auth",
+            "url": "https://target.test/private",
+            "method": "GET",
+        },
+    )
+    registry.cleanup_runtime()
+    registry.execute(
+        run_id="run-http-session",
+        step=2,
+        task=task,
+        environment=environment,
+        capability_id="web.http.session.request",
+        arguments={
+            "session_id": "auth",
+            "url": "https://target.test/private",
+            "method": "GET",
+        },
+    )
+
+    assert login.payload["cookie_names"] == ["PHPSESSID"]
+    assert authenticated.status == "ok"
+    assert seen_cookies == ["", "PHPSESSID=abc123", ""]
+
+
 def test_api_pack_uses_same_kernel(tmp_path: Path) -> None:
     def transport(method: str, url: str, **kwargs: Any):
         return {"status": 204, "headers": {}, "body": b"", "url": url}
@@ -149,7 +231,7 @@ def test_api_pack_uses_same_kernel(tmp_path: Path) -> None:
         tmp_path,
         query="api endpoint request",
         capability_id="api.http.request",
-        arguments={"method": "POST", "url": "https://target.test/api"},
+        arguments={"method": "GET", "url": "https://target.test/api"},
         http_transport=transport,
     )
 

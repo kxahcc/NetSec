@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from http.cookies import SimpleCookie
 from pathlib import Path
 from threading import RLock
 from typing import Any, Callable, Mapping
@@ -277,13 +278,79 @@ def build_domain_pack_registry(
     allowed_pack_ids: tuple[str, ...] | None = None,
 ) -> CapabilityPackRegistry:
     web_http = _http_handler(http_transport)
+    web_http_adapter = HttpAdapter(transport=http_transport)
     browser = _browser_handler(browser_driver)
     directory = _directory_handler(directory_query)
+    http_sessions: dict[str, dict[str, str]] = {}
+    http_sessions_lock = RLock()
+
+    def http_session_handler(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Mapping[str, Any]:
+        del provider
+        key = f"{task.task_id}:{str(arguments.get('session_id') or 'default')}"
+        with http_sessions_lock:
+            cookies = dict(http_sessions.get(key) or {})
+        headers = {
+            str(name): str(value)
+            for name, value in dict(arguments.get("headers") or {}).items()
+        }
+        if cookies and not any(name.casefold() == "cookie" for name in headers):
+            headers["Cookie"] = "; ".join(
+                f"{name}={value}" for name, value in sorted(cookies.items())
+            )
+        response = web_http_adapter.request(
+            str(arguments.get("method") or "GET").upper(),
+            str(arguments["url"]),
+            headers=headers,
+            body=(str(arguments["body"]).encode("utf-8") if "body" in arguments else None),
+            timeout=float(arguments.get("timeout") or 30),
+        )
+        for raw_cookie in response.headers.get("Set-Cookie", "").split("\n"):
+            if not raw_cookie.strip():
+                continue
+            parsed = SimpleCookie()
+            parsed.load(raw_cookie)
+            for name, morsel in parsed.items():
+                cookies[name] = morsel.value
+        with http_sessions_lock:
+            http_sessions[key] = cookies
+        safe_headers = {
+            name: value
+            for name, value in response.headers.items()
+            if name.casefold() not in {"cookie", "set-cookie"}
+        }
+        return {
+            "kind": "http_response",
+            "status": "ok" if response.ok else "error",
+            "target": str(arguments["url"]),
+            "summary": f"HTTP {response.status} session={key}",
+            "payload": {
+                "status": response.status,
+                "headers": safe_headers,
+                "body": response.body,
+                "url": response.url,
+                "session_id": key,
+                "cookie_names": sorted(cookies),
+            },
+        }
+
+    def evaluate_browser(arguments, task, provider):
+        if browser is None:
+            raise RuntimeError("browser capability is unavailable")
+        return browser({**dict(arguments), "operation": "evaluate"}, task, provider)
 
     def cleanup_browser() -> None:
         close_all = getattr(browser_driver, "close_all", None)
         if callable(close_all):
             close_all()
+
+    def cleanup_web_runtime() -> None:
+        cleanup_browser()
+        with http_sessions_lock:
+            http_sessions.clear()
 
     def process(arguments, task, provider):
         return _process_handler(
@@ -397,27 +464,53 @@ def build_domain_pack_registry(
         _descriptor(
             "web.http.request",
             ("web", "http"),
-            "Perform an HTTP web request.",
+            "Perform an HTTP web request. Write methods require approval and mutation cleanup.",
             scope_type="network",
+            risk="medium",
+            supports_cleanup=True,
+            metadata={"effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]}},
             input_schema={
                 "url": {"type": "string", "required": True},
                 "method": {"type": "string", "required": False},
                 "headers": {"type": "object", "required": False},
                 "body": {"type": "string", "required": False},
                 "timeout": {"type": "number", "required": False},
+                "cleanup_for": {"type": "string", "required": False},
             },
         ),
         _descriptor(
             "api.http.request",
             ("api", "http"),
-            "Call an HTTP API endpoint.",
+            "Call an HTTP API endpoint. Write methods require approval and mutation cleanup.",
             scope_type="network",
+            risk="medium",
+            supports_cleanup=True,
+            metadata={"effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]}},
             input_schema={
                 "url": {"type": "string", "required": True},
                 "method": {"type": "string", "required": False},
                 "headers": {"type": "object", "required": False},
                 "body": {"type": "string", "required": False},
                 "timeout": {"type": "number", "required": False},
+                "cleanup_for": {"type": "string", "required": False},
+            },
+        ),
+        _descriptor(
+            "web.http.session.request",
+            ("web", "http", "session", "auth"),
+            "Perform an HTTP request with persistent per-session cookies. Write methods require approval and mutation cleanup.",
+            scope_type="network",
+            risk="medium",
+            supports_cleanup=True,
+            metadata={"effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]}},
+            input_schema={
+                "session_id": {"type": "string", "required": True},
+                "url": {"type": "string", "required": True},
+                "method": {"type": "string", "required": False},
+                "headers": {"type": "object", "required": False},
+                "body": {"type": "string", "required": False},
+                "timeout": {"type": "number", "required": False},
+                "cleanup_for": {"type": "string", "required": False},
             },
         ),
     )
@@ -436,7 +529,20 @@ def build_domain_pack_registry(
                     "session_id": {"type": "string", "required": False},
                     "url": {"type": "string", "required": False},
                     "selector": {"type": "string", "required": False},
-                    "expression": {"type": "string", "required": False},
+                },
+            ),
+            _descriptor(
+                "web.browser.evaluate",
+                ("web", "browser"),
+                "Execute JavaScript in an existing browser session. Arbitrary JavaScript may cause target side effects, so approval and cleanup proof are required.",
+                scope_type="network",
+                effect=EffectClass.EXTERNAL_SIDE_EFFECT,
+                risk="high",
+                supports_cleanup=True,
+                input_schema={
+                    "session_id": {"type": "string", "required": True},
+                    "expression": {"type": "string", "required": True},
+                    "cleanup_for": {"type": "string", "required": False},
                 },
             ),
             _descriptor(
@@ -446,6 +552,7 @@ def build_domain_pack_registry(
                 scope_type="network",
                 effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                 risk="high",
+                supports_cleanup=True,
                 input_schema={
                     "operation": {"type": "string", "required": True},
                     "session_id": {"type": "string", "required": False},
@@ -454,6 +561,7 @@ def build_domain_pack_registry(
                     "value": {"type": "string", "required": False},
                     "expression": {"type": "string", "required": False},
                     "key": {"type": "string", "required": False},
+                    "cleanup_for": {"type": "string", "required": False},
                 },
             ),
         )
@@ -473,10 +581,16 @@ def build_domain_pack_registry(
                 "api.http.request": {
                     CapabilityProviderKind.PYTHON_RUNTIME: web_http,
                 },
+                "web.http.session.request": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: http_session_handler,
+                },
                 **(
                     {
                         "web.browser.inspect": {
                             CapabilityProviderKind.PYTHON_RUNTIME: browser,
+                        },
+                        "web.browser.evaluate": {
+                            CapabilityProviderKind.PYTHON_RUNTIME: evaluate_browser,
                         },
                         "web.browser.interact": {
                             CapabilityProviderKind.PYTHON_RUNTIME: browser,
@@ -486,7 +600,7 @@ def build_domain_pack_registry(
                     else {}
                 ),
             },
-            cleanup=cleanup_browser if browser is not None else None,
+            cleanup=cleanup_web_runtime,
         ),
         CapabilityPack(
             CapabilityPackDefinition(

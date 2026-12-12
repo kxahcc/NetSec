@@ -51,11 +51,28 @@ Browser and shell state are run resources, not one-shot adapter calls.
 - `exec.session.create`, `exec.session.run`, `exec.session.list` and
   `exec.session.close` preserve shell environment and working directory across
   kernel steps;
+- `web.http.session.request` preserves per-task `session_id` cookies across
+  HTTP steps without exposing cookie values as evidence;
 - browser `create`, `close` and `list` without a target are bound to the task's
   authorized target for policy evaluation but perform no network request;
 - terminal close, cancellation and manager `finally` paths call registered
   cleanup hooks so browser processes and persistent shells cannot outlive the
   run.
+
+Session handles are process resources, not durable proof. Pause/resume and
+restart close them. A later browser operation must explicitly `create` a new
+session when the old handle is absent; evaluate/fill/click against an unknown
+session fails closed instead of silently creating an `about:blank` page.
+
+Effect classification is resolved for the exact action arguments. HTTP
+`GET/HEAD/OPTIONS` are read-only; write methods and unknown methods are external
+side effects and require mutation cleanup. Arbitrary browser JavaScript is a
+separate `web.browser.evaluate` capability with external-side-effect semantics.
+
+Mutations can be closed only through `mutation.verify_cleanup` with baseline,
+mutating, compensating-action and post-cleanup readback observations in strict
+order, bound to the same target. A cleanup action names `cleanup_for`; it does
+not create a second independent mutation debt.
 
 ## Error and retry semantics
 

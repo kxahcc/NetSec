@@ -53,6 +53,23 @@ Reviewed tools are grouped into declarative network, web, offense, credentials,
 host, platform and analysis packs. Adding another reviewed registry entry does
 not require changing the kernel.
 
+## Reviewed-tool disposition ledger
+
+`configs/runtime-v3-tool-migration.yaml` classifies every reviewed ToolSpec that
+is not directly bridged. The allowed dispositions are:
+
+- `bridged` - executable through `ReviewedToolBridge`;
+- `platform_internal` - lifecycle, graph, contract, knowledge or governance
+  action that must not appear as a target-security capability;
+- `v3_equivalent` - represented by one or more first-class V3 capabilities;
+- `provider_mediated` - available through an explicitly configured MCP or
+  process provider.
+
+The migration test requires every registry ID to have exactly one disposition
+and verifies that every `v3_equivalent` target exists in the runtime catalog.
+Adding or removing a ToolSpec without updating the disposition fails the holdout
+gate.
+
 ## Domain acceptance
 
 Each domain has an independent toy task using the same AgentKernel and

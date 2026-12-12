@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-12T10:30:00+08:00",
+  "updated_at": "2026-12-12T14:30:00+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -1549,6 +1549,66 @@
       ],
       "blocking": true,
       "notes": "Reviewed tool-registry entries become semantic native.* V3 capabilities and pack handlers; V3 retains scope/policy/evidence authority and the V2 reason envelope is not duplicated as a provider argument.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P2-ACTION-EFFECT-POLICY",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "04-capability-and-environment; action-scoped effect policy",
+      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
+      "evidence": ["services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py"],
+      "blocking": true,
+      "notes": "HTTP effects resolve from the actual method; GET/HEAD/OPTIONS are read-only, while write and unknown methods are external side effects.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P2-HTTP-AUTH-SESSION",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "13-phase-2-tool-runtime; persistent HTTP cookies",
+      "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
+      "evidence": ["services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"],
+      "blocking": true,
+      "notes": "web.http.session.request preserves per-task session cookies, never emits cookie values as evidence, and clears sessions on runtime cleanup.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P2-SESSION-RESUME-FAIL-CLOSED",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "13-phase-2-tool-runtime; process resources are not durable proof",
+      "tests": ["tests/unit/test_runtime_v3_providers.py"],
+      "evidence": ["services/agent-framework/netsec_agent_framework/runtime_v3/providers.py"],
+      "blocking": true,
+      "notes": "Unknown browser sessions fail closed after pause/resume/restart; evaluate/fill/click cannot silently recreate an about:blank page.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P2-MUTATION-CLEANUP-VERIFY",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "13-phase-2-tool-runtime; ordered mutation cleanup proof",
+      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
+      "evidence": ["services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py"],
+      "blocking": true,
+      "notes": "mutation.verify_cleanup requires distinct, ordered, same-target baseline, mutation, compensating-action and post-cleanup readback observations; cleanup_for prevents nested mutation debt.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-TOOL-MIGRATION-LEDGER",
+      "phase": "3",
+      "owner": "runtime-api",
+      "status": "verified",
+      "design_section": "14-phase-3-capability-packs; complete ToolSpec disposition",
+      "tests": ["tests/unit/test_runtime_v3_tool_migration.py"],
+      "evidence": ["configs/runtime-v3-tool-migration.yaml"],
+      "blocking": true,
+      "notes": "All 158 reviewed ToolSpec IDs have exactly one bridged, platform-internal, V3-equivalent or provider-mediated disposition; every V3 equivalent resolves to a real runtime capability.",
       "verification_scope": "product"
     }
   ]

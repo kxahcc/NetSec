@@ -158,6 +158,16 @@ class RuntimeV3ContextBuilder:
                 if item.status != "available"
             )
         )
+        if pending_mutation_ids:
+            capability_guidance = (
+                *capability_guidance,
+                (
+                    "Pending side effects: use the original mutation_id, perform "
+                    "a compensating action with cleanup_for, then read the same "
+                    "target and call mutation.verify_cleanup with baseline, "
+                    "rollback and readback observation ids."
+                ),
+            )
         return ModelVisibleContext(
             run_id=run_id,
             step=step,

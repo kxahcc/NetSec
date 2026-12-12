@@ -424,11 +424,30 @@ class PlaywrightBrowserDriver:
                 "artifact_bytes": b"",
                 "payload": {"sessions": sorted(self._sessions)},
             }
+        url = str(arguments.get("url") or "")
+        session = self._sessions.get(session_id)
+        if session is None and not (
+            operation == "create"
+            or (
+                url
+                and operation in {"navigate", "goto", "inspect", "dom", "content"}
+            )
+        ):
+            return {
+                "status": "error",
+                "summary": (
+                    f"browser session {session_id} is unavailable; recreate it "
+                    "before interacting after pause, resume or restart"
+                ),
+                "target": "",
+                "session_id": session_id,
+                "artifact_bytes": b"",
+                "payload": {"session_id": session_id, "session_missing": True},
+            }
         if self._playwright is None:
             from playwright.sync_api import sync_playwright
 
             self._playwright = sync_playwright().start()
-        session = self._sessions.get(session_id)
         if session is None:
             browser = self._playwright.chromium.launch(headless=self.headless)
             context = browser.new_context()
@@ -441,7 +460,7 @@ class PlaywrightBrowserDriver:
             }
             self._sessions[session_id] = session
         page = session["page"]
-        url = str(arguments.get("url") or "about:blank")
+        navigation_url = url or "about:blank"
         if operation in {
             "create",
             "navigate",
@@ -450,7 +469,7 @@ class PlaywrightBrowserDriver:
             "dom",
             "content",
         } and url:
-            page.goto(url, wait_until="domcontentloaded")
+            page.goto(navigation_url, wait_until="domcontentloaded")
         artifact_bytes = b""
         payload: dict[str, Any] = {}
         if operation in {"create", "navigate", "goto", "inspect", "dom", "content"}:

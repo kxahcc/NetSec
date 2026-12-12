@@ -61,7 +61,24 @@ class CapabilityPackRegistry(CapabilityRegistry):
             scope_type="none",
             provider_chain=(CapabilityProviderKind.INTERNAL_SERVICE,),
         )
-        capabilities = (search, *core_capabilities) + tuple(
+        mutation_verify = CapabilityDescriptor(
+            capability_id="mutation.verify_cleanup",
+            domains=("core", "mutation"),
+            description=(
+                "Verify a mutation was restored using baseline, compensating "
+                "action and same-target post-cleanup readback observations."
+            ),
+            input_schema={
+                "mutation_id": {"type": "string", "required": True},
+                "baseline_observation_id": {"type": "string", "required": True},
+                "rollback_observation_id": {"type": "string", "required": True},
+                "readback_observation_id": {"type": "string", "required": True},
+            },
+            requires_scope=False,
+            scope_type="none",
+            provider_chain=(CapabilityProviderKind.INTERNAL_SERVICE,),
+        )
+        capabilities = (search, mutation_verify, *core_capabilities) + tuple(
             capability
             for pack in packs
             for capability in pack.definition.capabilities
@@ -85,6 +102,11 @@ class CapabilityPackRegistry(CapabilityRegistry):
             "capability.search",
             CapabilityProviderKind.INTERNAL_SERVICE,
             self._search_handler,
+        )
+        self.register_handler(
+            "mutation.verify_cleanup",
+            CapabilityProviderKind.INTERNAL_SERVICE,
+            self._mutation_cleanup_handler,
         )
 
     @property
@@ -158,7 +180,7 @@ class CapabilityPackRegistry(CapabilityRegistry):
             requested = {str(item) for item in task.capability_packs}
             active.update(requested & set(self._allowed_pack_ids))
         selected: list[CapabilityDescriptor] = [
-            item for item in self._capabilities.values() if item.domains == ("core",)
+            item for item in self._capabilities.values() if "core" in item.domains
         ]
         selected.extend(self._core_capabilities)
         for pack_id in sorted(active):
@@ -196,4 +218,17 @@ class CapabilityPackRegistry(CapabilityRegistry):
                 "results": [item.model_dump(mode="json") for item in results],
                 "activated_packs": activated,
             },
+        }
+
+    @staticmethod
+    def _mutation_cleanup_handler(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Observation | Mapping[str, Any]:
+        del arguments, task, provider
+        return {
+            "kind": "mutation_cleanup_error",
+            "status": "blocked",
+            "summary": "mutation cleanup verification requires ToolRuntime",
         }

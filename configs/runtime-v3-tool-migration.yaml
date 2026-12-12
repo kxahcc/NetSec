@@ -1,0 +1,92 @@
+schema_version: netsec.runtime_v3_tool_migration/1
+
+# Every reviewed ToolSpec must have exactly one disposition. The bridge itself
+# supplies ``bridged`` entries by capability ID; this file classifies the rest.
+platform_internal:
+  - action_classify
+  - action_mark_executed
+  - action_register
+  - action_rollback
+  - agent_finish
+  - agent_send_message
+  - agent_spawn
+  - agent_stop
+  - agent_view_graph
+  - agent_wait
+  - api_contract_import
+  - api_contract_list
+  - api_contract_plan
+  - attack_chain_advance
+  - attack_chain_rollback
+  - attack_chain_view
+  - knowledge_get_chunk
+  - knowledge_get_document_metadata
+  - knowledge_get_section
+  - knowledge_graph_expand
+  - knowledge_verify_citation
+  - poc_contract_create
+  - poc_contract_list
+  - poc_contract_verify
+  - roe_check
+  - run_history_search
+  - spa_snapshot_list
+  - spa_snapshot_record
+  - stage1_prioritisation
+  - test_identity_read
+  - test_identity_register
+
+v3_equivalent:
+  browser_session_create:
+    capabilities: [web.browser.inspect, web.browser.interact]
+  browser_session_list:
+    capabilities: [web.browser.inspect]
+  browser_session_mark_solved:
+    capabilities: [web.browser.inspect, web.browser.evaluate]
+  browser_session_observe:
+    capabilities: [web.browser.inspect, web.browser.evaluate]
+  cve_lookup:
+    capabilities: [native.searchsploit_lookup]
+  http_intruder:
+    capabilities: [web.http.request]
+  http_replay:
+    capabilities: [web.http.request]
+  http_replay_workflow:
+    capabilities: [web.http.request]
+  http_state_change_workflow:
+    capabilities: [web.http.session.request, mutation.verify_cleanup]
+  payload_generate:
+    capabilities: [exec.process.run]
+  secret_scan_run:
+    capabilities: [exec.process.run]
+  tcp_send_raw:
+    capabilities: [exec.process.run]
+  web_login_form:
+    capabilities: [web.http.session.request]
+
+provider_mediated:
+  canary_create:
+    providers: [mcp]
+  canary_list:
+    providers: [mcp]
+  canary_observe:
+    providers: [mcp]
+  interaction_poll:
+    providers: [mcp]
+  interaction_start:
+    providers: [mcp]
+  proxy_session_start:
+    providers: [mcp, native_process]
+  proxy_session_status:
+    providers: [mcp, native_process]
+  proxy_session_stop:
+    providers: [mcp, native_process]
+  zap_active_scan:
+    providers: [mcp]
+  zap_findings:
+    providers: [mcp]
+  zap_scan_status:
+    providers: [mcp]
+  zap_spider:
+    providers: [mcp]
+  zap_status:
+    providers: [mcp]

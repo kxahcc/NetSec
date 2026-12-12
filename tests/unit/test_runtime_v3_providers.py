@@ -141,6 +141,24 @@ def test_playwright_browser_session_preserves_page_state_between_calls() -> None
     assert second["artifact_bytes"] == b"second"
 
 
+def test_playwright_browser_missing_session_fails_closed_before_launch() -> None:
+    driver = PlaywrightBrowserDriver()
+    try:
+        result = driver.execute(
+            "evaluate",
+            {
+                "session_id": "lost-after-resume",
+                "expression": "document.body.innerText",
+            },
+        )
+    finally:
+        driver.close_all()
+
+    assert result["status"] == "error"
+    assert result["payload"]["session_missing"] is True
+    assert "recreate" in result["summary"]
+
+
 def test_ssh_process_runner_uses_strict_host_and_argument_escaping() -> None:
     captured: list[tuple[list[str], str | None]] = []
 

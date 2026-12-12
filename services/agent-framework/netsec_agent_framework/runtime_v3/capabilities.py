@@ -25,6 +25,58 @@ CapabilityHandler = Callable[
 ]
 
 
+def resolve_effect_class(
+    capability: CapabilityDescriptor,
+    arguments: Mapping[str, Any],
+) -> EffectClass:
+    """Resolve the platform effect for this exact action.
+
+    A capability may keep a conservative static default while declaring an
+    argument-driven effect policy for operations such as HTTP methods. Invalid
+    policy data fails closed as ``external_side_effect`` so a malformed rule can
+    never downgrade a write to read-only.
+    """
+
+    raw = capability.metadata.get("effect_policy")
+    if raw is None:
+        return capability.effect_class
+    if not isinstance(raw, Mapping):
+        return EffectClass.EXTERNAL_SIDE_EFFECT
+    argument_name = str(raw.get("argument") or "").strip()
+    default_raw = str(raw.get("default_effect") or capability.effect_class.value)
+    try:
+        default = EffectClass(default_raw)
+    except ValueError:
+        return EffectClass.EXTERNAL_SIDE_EFFECT
+    if not argument_name:
+        return default
+    value = arguments.get(argument_name)
+    normalized = (
+        str(value).strip().upper()
+        if value is not None
+        else str(raw.get("default_argument") or "").strip().upper()
+    )
+    rules = raw.get("rules")
+    if not isinstance(rules, (list, tuple)):
+        return default
+    for rule in rules:
+        if not isinstance(rule, Mapping):
+            continue
+        values = rule.get("values")
+        if not isinstance(values, (list, tuple, set)):
+            continue
+        normalized_values = {
+            str(item).strip().upper() for item in values if str(item).strip()
+        }
+        if normalized not in normalized_values:
+            continue
+        try:
+            return EffectClass(str(rule.get("effect_class") or ""))
+        except ValueError:
+            return EffectClass.EXTERNAL_SIDE_EFFECT
+    return default
+
+
 def _advertised_providers(environment: ExecutionEnvironmentSpec) -> set[str]:
     configured = environment.limits.get("available_providers")
     if isinstance(configured, (list, tuple, set)):
@@ -239,7 +291,10 @@ class CapabilityRegistry:
                 "capability is not enabled for this task",
             )
         capability = self._capabilities[capability_id]
-        effect_is_read_only = capability.effect_class == EffectClass.READ_ONLY
+        effect_is_read_only = (
+            resolve_effect_class(capability, arguments)
+            == EffectClass.READ_ONLY
+        )
         candidates = self._provider_candidates(capability, environment)
         if not candidates:
             return self._error_observation(

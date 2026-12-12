@@ -37,6 +37,11 @@ Missing providers produce a capability-unavailable observation. Tool bootstrap
 occurs outside the solve loop. Packaging is system-first and does not copy the
 complete development Kali.
 
+Static `effect_class` is the safe default. A capability may declare an
+argument-driven `effect_policy`; for example, HTTP safe methods are read-only
+while write or unknown methods are external side effects. Invalid effect policy
+data fails closed as `external_side_effect`.
+
 ## Environment profiles
 
 `configs/runtime-v3-environment-profiles.yaml` defines named deployment

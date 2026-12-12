@@ -166,3 +166,19 @@ def test_context_exposes_capability_health_without_hiding_unavailable_work() -> 
     assert context.workboard.capability_health[0].status == "unavailable"
     assert "native.nmap_scan: unavailable" in context.guidance[0]
     assert "nmap" in context.guidance[0]
+
+
+def test_context_guides_model_through_pending_mutation_cleanup() -> None:
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-cleanup",
+        step=2,
+        task=TaskSpec(task_id="task-cleanup", objective="Restore the target."),
+        observations=(),
+        capabilities=(),
+        pending_mutation_ids=("mutation-1",),
+    )
+
+    assert any(
+        "mutation.verify_cleanup" in item and "cleanup_for" in item
+        for item in context.guidance
+    )

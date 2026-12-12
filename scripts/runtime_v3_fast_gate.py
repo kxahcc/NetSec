@@ -28,6 +28,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/api/netsec_control_plane/runtime_v3_environment.py",
             "configs/runtime-v3.defaults.yaml",
             "configs/runtime-v3-environment-profiles.yaml",
+            "configs/runtime-v3-tool-migration.yaml",
             "configs/runtime-v3-adapters.yaml",
             "configs/runtime-v3-metrics-baseline.json",
         ),
@@ -64,6 +65,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_adapter_config.py",
             "tests/unit/test_runtime_v3_environment_config.py",
             "tests/unit/test_runtime_v3_metrics_gate.py",
+            "tests/unit/test_runtime_v3_tool_migration.py",
         ),
     ),
     (
@@ -108,6 +110,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "scripts/release_gate.py",
             "scripts/release_regression_gate.py",
             "scripts/deterministic_contract_replay.py",
+            "scripts/holdout_gate.py",
         ),
         (
             "tests/unit/test_release_gate.py",

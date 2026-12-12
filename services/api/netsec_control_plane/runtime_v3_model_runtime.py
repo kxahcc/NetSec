@@ -92,6 +92,7 @@ class OpenAICompatibleModelCall:
                 "description": item.description,
                 "input_schema": item.input_schema,
                 "effect_class": item.effect_class.value,
+                "effect_policy": dict(item.metadata.get("effect_policy") or {}),
                 "scope_type": item.scope_type,
                 "risk": item.risk,
             }

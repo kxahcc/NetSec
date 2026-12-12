@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import yaml
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -117,8 +118,10 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     CapabilityPackRegistry,
     CapabilityRegistry,
     EvidenceLedger,
+    PlaywrightBrowserDriver,
     build_domain_pack_registry,
 )
+from netsec_agent_framework.runtime_v3.capabilities import resolve_effect_class  # noqa: E402
 from netsec_control_plane.runtime_v3_tool_bridge import ReviewedToolBridge  # noqa: E402
 from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
     ModelBackedOutcomeVerifier,
@@ -3774,7 +3777,7 @@ def replay() -> dict[str, Any]:
                 step=2,
                 task=task,
                 environment=environment,
-                capability_id="web.browser.inspect",
+                capability_id="web.browser.evaluate",
                 arguments={
                     "operation": "evaluate",
                     "session_id": "s1",
@@ -3900,6 +3903,101 @@ def replay() -> dict[str, Any]:
         _scenario(
             "r206_preflight_distinguishes_local_missing_from_remote_unverified",
             r206_preflight_distinguishes_local_missing_from_remote_unverified,
+        )
+    )
+
+    def r207_http_effect_is_resolved_from_the_method() -> None:
+        capability = CapabilityDescriptor(
+            capability_id="web.http.request",
+            domains=("web", "http"),
+            description="HTTP request with method-driven effect.",
+            provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            metadata={
+                "effect_policy": {
+                    "argument": "method",
+                    "default_argument": "GET",
+                    "default_effect": "external_side_effect",
+                    "rules": [
+                        {
+                            "values": ["GET", "HEAD", "OPTIONS"],
+                            "effect_class": "read_only",
+                        }
+                    ],
+                }
+            },
+        )
+        assert resolve_effect_class(capability, {}) == EffectClass.READ_ONLY
+        assert resolve_effect_class(capability, {"method": "GET"}) == EffectClass.READ_ONLY
+        assert (
+            resolve_effect_class(capability, {"method": "POST"})
+            == EffectClass.EXTERNAL_SIDE_EFFECT
+        )
+        assert (
+            resolve_effect_class(capability, {"method": "CUSTOM"})
+            == EffectClass.EXTERNAL_SIDE_EFFECT
+        )
+
+    scenarios.append(
+        _scenario(
+            "r207_http_effect_is_resolved_from_the_method",
+            r207_http_effect_is_resolved_from_the_method,
+        )
+    )
+
+    def r207_missing_browser_session_fails_closed() -> None:
+        driver = PlaywrightBrowserDriver()
+        try:
+            result = driver.execute(
+                "evaluate",
+                {
+                    "session_id": "lost-after-resume",
+                    "expression": "document.body.innerText",
+                },
+            )
+        finally:
+            driver.close_all()
+        assert result["status"] == "error"
+        assert result["payload"]["session_missing"] is True
+        assert "recreate" in result["summary"]
+
+    scenarios.append(
+        _scenario(
+            "r207_missing_browser_session_fails_closed",
+            r207_missing_browser_session_fails_closed,
+        )
+    )
+
+    def r207_reviewed_tool_registry_is_fully_classified() -> None:
+        registry = ToolRegistry.from_file(ROOT / "configs" / "tool-registry.yaml")
+        all_ids = {
+            tool.id for tool in registry.list(include_hidden=False)
+        }
+        bridge = ReviewedToolBridge(
+            registry=registry,
+            workspace=ROOT / "runtime" / "tmp" / "tool-migration-replay",
+        )
+        bridged = {
+            capability.capability_id.removeprefix("native.")
+            for pack in bridge.packs()
+            for capability in pack.definition.capabilities
+        }
+        payload = yaml.safe_load(
+            (ROOT / "configs" / "runtime-v3-tool-migration.yaml").read_text(
+                encoding="utf-8-sig"
+            )
+        )
+        platform_internal = set(payload.get("platform_internal") or ())
+        equivalents = set(dict(payload.get("v3_equivalent") or {}))
+        provider_mediated = set(dict(payload.get("provider_mediated") or {}))
+        classified = bridged | platform_internal | equivalents | provider_mediated
+        assert classified == all_ids
+        assert len(all_ids) == 158
+        assert len(classified) == len(all_ids)
+
+    scenarios.append(
+        _scenario(
+            "r207_reviewed_tool_registry_is_fully_classified",
+            r207_reviewed_tool_registry_is_fully_classified,
         )
     )
 

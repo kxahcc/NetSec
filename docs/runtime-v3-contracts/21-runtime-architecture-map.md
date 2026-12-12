@@ -86,6 +86,7 @@ scope binding.
 | --- | --- |
 | New benchmark/CTF submission schema | task adapter/config |
 | New tool family or provider | capability pack/tool provider |
+| Reviewed ToolSpec disposition | `runtime-v3-tool-migration.yaml`, never a kernel branch |
 | New terminal rule shared by all tasks | core contract + kernel tests + replay |
 | New product lifecycle/recovery behavior | control-plane manager |
 | New proof/evidence display | ViewModel, API and UI |

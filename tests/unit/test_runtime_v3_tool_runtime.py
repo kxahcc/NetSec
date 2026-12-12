@@ -18,6 +18,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     ScopeEnvelope,
     ToolRuntime,
     ToolRuntimeAdapter,
+    build_domain_pack_registry,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
@@ -180,6 +181,175 @@ def test_scope_denial_prevents_provider_execution(tmp_path: Path) -> None:
 
     assert observation.error_code == ActionErrorCode.SCOPE_DENIED
     assert calls == []
+
+
+def test_http_effect_is_resolved_from_the_actual_method(tmp_path: Path) -> None:
+    methods: list[str] = []
+
+    def transport(method, url, **kwargs):
+        del kwargs
+        methods.append(method)
+        return {"status": 200, "headers": {}, "body": b"ok", "url": url}
+
+    registry = build_domain_pack_registry(
+        workspace=tmp_path,
+        http_transport=transport,
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-http-effect",
+        objective="Exercise method-aware effects.",
+        task_type="web",
+        target="https://target.test",
+        capability_packs=("web-api",),
+    )
+
+    read = runtime.execute(
+        run_id="run-http-effect",
+        step=0,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": "https://target.test/item", "method": "GET"},
+    )
+    write = runtime.execute(
+        run_id="run-http-effect",
+        step=1,
+        task=task,
+        capability_id="web.http.request",
+        arguments={
+            "url": "https://target.test/item",
+            "method": "POST",
+            "body": "value=1",
+        },
+    )
+    unknown = runtime.execute(
+        run_id="run-http-effect",
+        step=2,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": "https://target.test/item", "method": "CUSTOM"},
+    )
+
+    assert read.side_effect_possible is False
+    assert read.cleanup_required is False
+    assert write.side_effect_possible is True
+    assert write.cleanup_required is True
+    assert write.payload["effect_class"] == "external_side_effect"
+    assert unknown.side_effect_possible is True
+    assert unknown.cleanup_required is True
+    assert methods == ["GET", "POST", "CUSTOM"]
+
+
+def test_mutation_cleanup_requires_ordered_bound_observations(tmp_path: Path) -> None:
+    marker = ["present"]
+
+    def transport(method, url, **kwargs):
+        if method == "POST" and "restore=1" in str(kwargs.get("body") or ""):
+            marker[0] = "absent"
+        return {
+            "status": 200,
+            "headers": {},
+            "body": marker[0].encode("ascii"),
+            "url": url,
+        }
+
+    registry = build_domain_pack_registry(
+        workspace=tmp_path,
+        http_transport=transport,
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test/item",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-cleanup",
+        objective="Restore a mutation.",
+        task_type="web",
+        target="https://target.test/item",
+        capability_packs=("web-api",),
+    )
+    baseline = runtime.execute(
+        run_id="run-cleanup",
+        step=0,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": task.target, "method": "GET"},
+    )
+    changed = runtime.execute(
+        run_id="run-cleanup",
+        step=1,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": task.target, "method": "POST", "body": "value=1"},
+    )
+    mutation_id = str(changed.payload["mutation_id"])
+    rollback = runtime.execute(
+        run_id="run-cleanup",
+        step=2,
+        task=task,
+        capability_id="web.http.request",
+        arguments={
+            "url": task.target,
+            "method": "POST",
+            "body": "restore=1",
+            "cleanup_for": mutation_id,
+        },
+    )
+    readback = runtime.execute(
+        run_id="run-cleanup",
+        step=3,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": task.target, "method": "GET"},
+    )
+    invalid = runtime.execute(
+        run_id="run-cleanup",
+        step=4,
+        task=task,
+        capability_id="mutation.verify_cleanup",
+        arguments={
+            "mutation_id": mutation_id,
+            "baseline_observation_id": rollback.observation_id,
+            "rollback_observation_id": baseline.observation_id,
+            "readback_observation_id": readback.observation_id,
+        },
+    )
+    verified = runtime.execute(
+        run_id="run-cleanup",
+        step=5,
+        task=task,
+        capability_id="mutation.verify_cleanup",
+        arguments={
+            "mutation_id": mutation_id,
+            "baseline_observation_id": baseline.observation_id,
+            "rollback_observation_id": rollback.observation_id,
+            "readback_observation_id": readback.observation_id,
+        },
+    )
+
+    assert rollback.payload["cleanup_for"] == mutation_id
+    assert invalid.status == "error"
+    assert "ordered" in invalid.summary
+    assert verified.status == "ok", verified.summary
+    assert AgentKernel._mutation_state(
+        (baseline, changed, rollback, readback, verified)
+    ) == {"pending": {}}
+    assert verified.payload["cleanup_verified"] is True
 
 
 def test_session_management_operation_is_bound_to_the_task_scope(

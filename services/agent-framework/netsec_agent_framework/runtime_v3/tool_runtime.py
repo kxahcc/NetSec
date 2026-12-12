@@ -23,7 +23,7 @@ from netsec_runtime_v3_contracts import (
 
 from .approvals import ApprovalDecision, InMemoryApprovalGate
 from .artifacts import ArtifactStore
-from .capabilities import CapabilityRegistry
+from .capabilities import CapabilityRegistry, resolve_effect_class
 from .context import _redact
 from .scope import PolicyEngine
 
@@ -58,8 +58,36 @@ class ToolRuntime:
         self.approvals = approvals or InMemoryApprovalGate()
         self.artifact_capture_limit = artifact_capture_limit
         self._mutations: dict[str, MutationRecord] = {}
+        self._observations: dict[str, Observation] = {}
 
     def execute(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        task: TaskSpec,
+        capability_id: str,
+        arguments: Mapping[str, Any],
+    ) -> Observation:
+        if capability_id == "mutation.verify_cleanup":
+            observation = self._verify_mutation_cleanup(
+                run_id=run_id,
+                step=step,
+                task=task,
+                arguments=arguments,
+            )
+        else:
+            observation = self._execute(
+                run_id=run_id,
+                step=step,
+                task=task,
+                capability_id=capability_id,
+                arguments=arguments,
+            )
+        self._observations[observation.observation_id] = observation
+        return observation
+
+    def _execute(
         self,
         *,
         run_id: str,
@@ -96,8 +124,28 @@ class ToolRuntime:
                 }
             ).encode("utf-8")
         ).hexdigest()
+        effect_class = resolve_effect_class(capability, arguments)
+        cleanup_for = str(arguments.get("cleanup_for") or "").strip()
+        if cleanup_for:
+            mutation = self._mutations.get(cleanup_for)
+            if mutation is None:
+                return self._error(
+                    run_id,
+                    step,
+                    capability_id,
+                    ActionErrorCode.INVALID_ARGUMENT,
+                    f"unknown cleanup mutation: {cleanup_for}",
+                )
+            if mutation.target and mutation.target != policy.normalized_target:
+                return self._error(
+                    run_id,
+                    step,
+                    capability_id,
+                    ActionErrorCode.SCOPE_DENIED,
+                    "cleanup action target does not match the mutation target",
+                )
         approval_required = (
-            capability.effect_class != EffectClass.READ_ONLY
+            effect_class != EffectClass.READ_ONLY
             or capability.risk in {"high", "critical"}
         )
         approval: ApprovalDecision | None = None
@@ -176,14 +224,26 @@ class ToolRuntime:
                 }
             )
             observation = observation.model_copy(update={"payload": payload})
-        if capability.effect_class != EffectClass.READ_ONLY:
+        if effect_class != EffectClass.READ_ONLY and cleanup_for:
+            payload = dict(observation.payload)
+            payload.update(
+                {
+                    "effect_class": effect_class.value,
+                    "cleanup_for": cleanup_for,
+                    "approval_id": (
+                        approval.approval_id if approval_required else ""
+                    ),
+                }
+            )
+            observation = observation.model_copy(update={"payload": payload})
+        elif effect_class != EffectClass.READ_ONLY:
             mutation_id = "mutation-" + hashlib.sha256(
                 f"{run_id}|{step}|{action_hash}".encode("utf-8")
             ).hexdigest()[:24]
             payload = dict(observation.payload)
             payload.update(
                 {
-                    "effect_class": capability.effect_class.value,
+                    "effect_class": effect_class.value,
                     "mutation_id": mutation_id,
                     "mutation_state": (
                         "cleanup_pending"
@@ -220,6 +280,10 @@ class ToolRuntime:
         events: Sequence[RunEvent],
         observations: Sequence[Observation],
     ) -> None:
+        self._observations.update(
+            {item.observation_id: item for item in observations}
+        )
+        self._restore_mutations(observations)
         restore_capabilities = getattr(self.registry, "restore_from_observations", None)
         if callable(restore_capabilities):
             restore_capabilities(observations)
@@ -270,6 +334,37 @@ class ToolRuntime:
             )
         for approval_id, decision in decisions.items():
             self.approvals.restore(approval_id, decision)
+
+    def _restore_mutations(self, observations: Sequence[Observation]) -> None:
+        for observation in observations:
+            payload = observation.payload
+            mutation_id = str(payload.get("mutation_id") or "")
+            if not mutation_id:
+                continue
+            state_raw = str(payload.get("mutation_state") or "cleanup_pending")
+            state = (
+                state_raw
+                if state_raw
+                in {"planned", "applied", "cleanup_pending", "cleanup_verified", "failed"}
+                else "cleanup_pending"
+            )
+            self._mutations[mutation_id] = MutationRecord(
+                mutation_id=mutation_id,
+                capability_id=observation.source_capability,
+                target=observation.target,
+                state=state,
+                baseline_observation_id=str(
+                    payload.get("baseline_observation_id") or ""
+                ),
+                mutation_observation_id=observation.observation_id,
+                rollback_observation_id=str(
+                    payload.get("rollback_observation_id") or ""
+                ),
+                readback_observation_id=str(
+                    payload.get("readback_observation_id") or ""
+                ),
+                summary=observation.summary,
+            )
 
     def execute_batch(
         self,
@@ -329,6 +424,152 @@ class ToolRuntime:
         )
         self._mutations[mutation_id] = updated
         return updated
+
+    def _verify_mutation_cleanup(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        task: TaskSpec,
+        arguments: Mapping[str, Any],
+    ) -> Observation:
+        capability = self._capability(task, "mutation.verify_cleanup")
+        if capability is None:
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.CAPABILITY_UNAVAILABLE,
+                "mutation cleanup verification is not enabled",
+            )
+        required = (
+            "mutation_id",
+            "baseline_observation_id",
+            "rollback_observation_id",
+            "readback_observation_id",
+        )
+        missing = tuple(name for name in required if not str(arguments.get(name) or ""))
+        if missing:
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "missing cleanup evidence: " + ",".join(missing),
+            )
+        mutation_id = str(arguments["mutation_id"])
+        mutation = self._mutations.get(mutation_id)
+        if mutation is None:
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                f"unknown mutation: {mutation_id}",
+            )
+        ids = tuple(str(arguments[name]) for name in required[1:])
+        if len(set(ids)) != len(ids):
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "baseline, rollback and readback must be distinct observations",
+            )
+        referenced = tuple(self._observations.get(item) for item in ids)
+        if any(item is None for item in referenced):
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "cleanup proof references an unknown observation",
+            )
+        baseline, rollback, readback = (
+            item for item in referenced if item is not None
+        )
+        mutation_observation = self._observations.get(
+            mutation.mutation_observation_id
+        )
+        if mutation_observation is None:
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "mutation observation is unavailable",
+            )
+        if not (
+            baseline.step < mutation_observation.step
+            < rollback.step
+            <= readback.step
+        ):
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "cleanup evidence is not ordered baseline -> mutation -> rollback -> readback",
+            )
+        if str(rollback.payload.get("cleanup_for") or "") != mutation_id:
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "rollback observation is not bound to this mutation",
+            )
+        targets = {
+            baseline.target,
+            mutation.target,
+            rollback.target,
+            readback.target,
+        }
+        if "" in targets or len(targets) != 1:
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "cleanup evidence targets do not match the mutation target",
+            )
+        if any(
+            item.status in {"error", "blocked", "unknown"}
+            for item in (baseline, mutation_observation, rollback, readback)
+        ):
+            return self._error(
+                run_id,
+                step,
+                "mutation.verify_cleanup",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "cleanup evidence contains a failed observation",
+            )
+        self.complete_mutation(
+            mutation_id,
+            baseline_observation_id=baseline.observation_id,
+            rollback_observation_id=rollback.observation_id,
+            readback_observation_id=readback.observation_id,
+        )
+        return Observation(
+            observation_id=f"obs-{run_id}-{step}-mutation-cleanup-verified",
+            run_id=run_id,
+            step=step,
+            kind="mutation_cleanup_verified",
+            status="ok",
+            source_capability="mutation.verify_cleanup",
+            trust_level="platform",
+            target=mutation.target,
+            summary="mutation cleanup verified by ordered platform observations",
+            payload={
+                "mutation_id": mutation_id,
+                "cleanup_for": mutation_id,
+                "cleanup_verified": True,
+                "baseline_observation_id": baseline.observation_id,
+                "rollback_observation_id": rollback.observation_id,
+                "readback_observation_id": readback.observation_id,
+                "mutation_state": "cleanup_verified",
+            },
+        )
 
     def _capture_artifact(
         self,
