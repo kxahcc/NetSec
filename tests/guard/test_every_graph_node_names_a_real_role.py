@@ -28,8 +28,6 @@ sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
 RUNTIME_PY = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_runtime.py"
 CONSOLE_ROLES_TS = REPO_ROOT / "apps" / "web" / "src" / "product" / "model-agent-roles.ts"
 RUNTIME_TS = REPO_ROOT / "apps" / "web" / "src" / "types" / "runtime.ts"
-CLI_PY = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "cli.py"
-
 #: Roles that are not model routes: a subagent runs on its parent's profile.
 _NON_ROUTABLE_ROLES = frozenset({"subagent"})
 
@@ -64,16 +62,6 @@ def _console_role_type() -> set[str]:
         if roles:
             return roles
     raise AssertionError("the console's task-create type no longer declares a role union")
-
-
-def _cli_roles() -> set[str]:
-    source = CLI_PY.read_text(encoding="utf-8")
-    start = source.find('"--agent-worker-role"')
-    assert start >= 0, "the worker CLI has no --agent-worker-role option"
-    choices = source.find("choices=(", start)
-    end = source.find("),", choices)
-    assert choices >= 0 and end >= 0, "the worker role choices are not statically readable"
-    return set(re.findall(r'"([a-z_]+)"', source[choices:end]))
 
 
 def _declared_roles() -> dict[str, str]:
@@ -142,12 +130,6 @@ def test_the_console_types_the_task_create_role_the_way_the_runtime_defines_it()
     """The union on the request type must accept every role the runtime accepts."""
 
     assert sorted(_backend_roles() - _console_role_type()) == []
-
-
-def test_the_worker_cli_accepts_every_routable_role() -> None:
-    expected = _backend_roles() - _NON_ROUTABLE_ROLES
-    assert sorted(expected - _cli_roles()) == []
-    assert sorted(_cli_roles() - expected) == []
 
 
 def test_the_scan_is_not_vacuous() -> None:

@@ -36,6 +36,19 @@ def test_legacy_worker_deployment_assets_are_physically_deleted() -> None:
     assert discovered.isdisjoint(RETIRED_DEPLOYMENTS)
 
 
+def test_legacy_worker_cli_entrypoints_cannot_return() -> None:
+    source = (
+        ROOT / "services" / "api" / "netsec_control_plane" / "cli.py"
+    ).read_text(encoding="utf-8")
+    for option in (
+        "--agent-worker-run",
+        "--worker-pool-run",
+        "--worker-pool-preflight",
+        "--allow-legacy-execution",
+    ):
+        assert option not in source
+
+
 def test_product_app_has_one_execution_authority() -> None:
     source = APP.read_text(encoding="utf-8")
     for forbidden in (

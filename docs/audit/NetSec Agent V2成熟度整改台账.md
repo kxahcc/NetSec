@@ -3675,3 +3675,22 @@ worker-pool checker。同步从 `deploy/README.md`、Kali package required paths
 
 旧 `test_control_plane_cli.py` 中只验证 worker runner/preflight 的测试随之退役；保留并继续执行
 服务启动、认证、数据库、runtime config、model provider 和 knowledge embedding 的 CLI 测试。
+
+### R220 App 无引用死执行函数首批物理删除（2026-12-12）
+
+按 `create_app()` 的生产调用图与仓库现存 import/attribute/string 引用共同计算，`app.py` 中有
+72 个顶层函数既不从产品入口可达，也不被任何保留代码或测试引用，共约 5,416 行。它们主要是旧
+worker dispatch、Host handoff、runtime cockpit、global graph continuation 和 worker report
+处理函数。
+
+本轮按调用图闭包机械删除这一批函数；任何被保留测试显式 import 的 helper 都留在本批之外，避免
+“删代码顺便删覆盖”。删除后仍以 Ruff F401/F821、compileall、全量 unit/guard/replay 和前端构建
+继续暴露尚未清掉的 import、动态引用或测试缺口。
+
+这是一批物理删除，不是 disable、409、feature flag 或兼容 shell。剩余外部引用 helper 将在各自
+产品归属明确后迁移或随对应 V2 测试一起退役。
+
+首批删除后的全量 guard 暴露 4 条旧权威断言：worker CLI role、两个 app Host helper 名称，以及
+16 个已无生产者的前端 task next-action 文案。本轮删除前两类对退役实现的源码字符串断言，并
+从 `task-messages.ts` 删除失去 producer 的 16 个 orphan code。剩余 graph-role、console-role、
+runtime-role 一致性检查继续保留。
