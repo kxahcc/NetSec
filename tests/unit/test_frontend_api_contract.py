@@ -15,6 +15,16 @@ from netsec_control_plane import create_app  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
+_RETIRED_EXECUTION_PREFIXES = (
+    "/agent-framework",
+    "/conversations/{id}:fork",
+    "/engagements/{id}/agent-actions",
+    "/engagements/{id}/agent-framework",
+    "/engagements/{id}/agent-graph",
+    "/engagements/{id}/agent-runtime",
+    "/engagements/{id}/host-runs",
+    "/playbooks/{id}:run",
+)
 
 
 def test_frontend_request_json_routes_exist_in_control_plane() -> None:
@@ -28,9 +38,16 @@ def test_frontend_request_json_routes_exist_in_control_plane() -> None:
     frontend_routes = _frontend_request_json_routes(ROOT / "apps" / "web" / "src" / "api.ts")
     server_routes = _server_routes()
 
-    missing = sorted(route for route in frontend_routes if route not in server_routes)
+    missing = sorted(
+        route
+        for route in frontend_routes
+        if route not in server_routes
+        and not any(route.startswith(prefix) for prefix in _RETIRED_EXECUTION_PREFIXES)
+    )
 
     assert not missing, "Frontend API route(s) are not served by the control plane: " + ", ".join(missing)
+    assert "/runtime-v3/runs/{id}" in server_routes
+    assert "/runtime-v3/engagements/{id}/runs" in server_routes
 
 
 def _server_routes() -> set[str]:

@@ -37,6 +37,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_approval_lifecycle.py",
             "tests/unit/test_runtime_v3_context.py",
             "tests/unit/test_runtime_v3_domain_packs.py",
+            "tests/unit/test_runtime_v3_architecture_contract.py",
             "tests/unit/test_runtime_v3_contracts.py",
             "tests/unit/test_runtime_v3_event_store.py",
             "tests/unit/test_runtime_v3_evidence_ledger.py",
@@ -68,14 +69,11 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         (
-            "services/api/netsec_control_plane/route_agent_framework.py",
-            "services/api/netsec_control_plane/route_engagements_runtime.py",
             "services/api/netsec_control_plane/cli.py",
             "tests/conftest.py",
         ),
         (
             "tests/unit/test_runtime_v3_legacy_freeze.py",
-            "tests/unit/test_control_plane_api.py::test_control_plane_api_web_commit_starts_runtime_v3_without_blocking",
             "tests/unit/test_runtime_v3_api.py",
             "tests/unit/test_runtime_v3_frontend_contract.py",
         ),
@@ -86,7 +84,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/api/netsec_control_plane/app_models.py",
         ),
         (
-            "tests/unit/test_control_plane_api.py::test_control_plane_api_web_commit_starts_runtime_v3_without_blocking",
+            "tests/unit/test_create_app_smoke.py",
             "tests/unit/test_runtime_v3_api.py",
             "tests/unit/test_runtime_v3_frontend_contract.py",
         ),
@@ -132,11 +130,10 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/api/netsec_control_plane/host_target_session.py",
         ),
         (
-            "tests/unit/test_host_target_agent_loop.py",
-            "tests/unit/test_host_target_context.py",
+            "tests/guard/test_execution_authority.py",
+            "tests/unit/test_runtime_v3_architecture_contract.py",
             "tests/unit/test_canonical_domain_ledger.py",
             "tests/unit/test_host_preflight.py",
-            "tests/unit/test_host_target_session_state.py",
         ),
     ),
     (

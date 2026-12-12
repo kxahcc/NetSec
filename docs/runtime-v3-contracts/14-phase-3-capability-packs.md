@@ -19,7 +19,8 @@ Pack order:
 
 ## Discovery contract
 
-- a run starts with only core capabilities plus explicitly preloaded packs;
+- task type is an evaluation/report classification and never chooses the tool catalog;
+- every V3 run starts with the same installed domain-pack catalog allowed by its environment;
 - `capability.search` is a normal semantic tool action;
 - search matches pack/domain/capability descriptions against an observed gap;
 - the selected pack becomes active for subsequent kernel steps;
@@ -60,6 +61,12 @@ Each domain has an independent toy task using the same AgentKernel and
 ToolRuntime. New domains are introduced by pack metadata and adapters only.
 Their raw outputs remain untrusted observations and pass through the same
 artifact/evidence, scope, approval and cleanup boundaries as core tools.
+
+Cross-domain regression is executable in
+`tests/unit/test_runtime_v3_real_domain_holdout.py`: web, API, white-box,
+cryptography, reverse, forensics and host tasks all run through the same
+AgentKernel, ToolRuntime, evidence ledger, Judge and report chain. Capability
+selection is supplied as data; task type does not add a kernel branch.
 
 ## Exit gate
 

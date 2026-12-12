@@ -26,6 +26,37 @@
     "post_run_requires_full_regression": true,
     "post_run_requires_anti_overfit_gate": true
   },
+  "retired_components": [
+    {
+      "id": "v2-host-execution-surface",
+      "removed_source_paths": [
+        "services/api/netsec_control_plane/route_agent_framework.py",
+        "services/api/netsec_control_plane/route_workers.py",
+        "services/api/netsec_control_plane/route_engagements_runtime.py",
+        "services/api/netsec_control_plane/route_engagements_hosts.py",
+        "services/api/netsec_control_plane/route_engagements_agent_graph.py",
+        "services/api/netsec_control_plane/route_engagements_agent_actions.py",
+        "services/api/netsec_control_plane/runtime_v3_tool_bridge.py"
+      ],
+      "retired_test_prefixes": [
+        "tests/unit/test_agent_framework.py",
+        "tests/unit/test_agent_framework_execution.py",
+        "tests/unit/test_agent_worker_daemon.py",
+        "tests/unit/test_control_plane_api.py",
+        "tests/unit/test_non_dvwa_holdout.py",
+        "tests/unit/test_host_run_scheduler.py",
+        "tests/unit/test_host_target_",
+        "tests/unit/test_phase_g_tool_depth.py",
+        "tests/unit/test_missions_lightweight_route.py::test_host_cancellation_invalidates_all_task_catalogs"
+      ],
+      "replacement_tests": [
+        "tests/guard/test_execution_authority.py::test_legacy_execution_route_modules_are_physically_deleted",
+        "tests/unit/test_runtime_v3_architecture_contract.py::test_v3_product_has_no_legacy_worker_or_compat_execution_surface",
+        "tests/unit/test_runtime_v3_real_domain_holdout.py"
+      ],
+      "reason": "The V2 execution route family and its private tests are deleted. Historical closure claims are retained as history, while current authority is proven by the V3-only route and cross-domain architecture tests."
+    }
+  ],
   "entries": [
     {
       "id": "state-single-writer",

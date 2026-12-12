@@ -31,31 +31,8 @@ class RuntimeV3ExecutionBundle:
     evaluator: Any = None
 
 
-def packs_for_type(task_type: str) -> tuple[str, ...]:
-    return {
-        "web": ("web-api", "exec-whitebox"),
-        "api": ("web-api", "exec-whitebox"),
-        "host": ("host-ad", "exec-whitebox"),
-        "whitebox": ("exec-whitebox",),
-        "cryptography": ("crypto", "exec-whitebox"),
-        "reverse": ("binary-re", "exec-whitebox"),
-        "forensics": ("forensics", "exec-whitebox"),
-        "ctf": (
-            "web-api",
-            "exec-whitebox",
-            "crypto",
-            "binary-re",
-            "forensics",
-        ),
-        "benchmark": (
-            "web-api",
-            "exec-whitebox",
-            "crypto",
-            "binary-re",
-            "forensics",
-        ),
-        "general": ("web-api", "exec-whitebox"),
-    }.get(task_type, ("exec-whitebox",))
+def default_capability_packs() -> tuple[str, ...]:
+    return ("web-api", "exec-whitebox", "crypto", "binary-re", "forensics", "host-ad")
 
 
 def spec_safe(value: str) -> str:

@@ -50,7 +50,7 @@ from .runtime_v3_bundle import (
     mcp_capability_id as _mcp_capability_id,
     mcp_effect_class as _mcp_effect_class,
     mcp_scope_type as _mcp_scope_type,
-    packs_for_type as _packs_for_type,
+    default_capability_packs as _default_capability_packs,
     spec_safe as _spec_safe,
     validate_adapter_task_contract as _validate_adapter_task_contract,
 )
@@ -610,7 +610,7 @@ class RuntimeV3RunManager:
         requested_packs = (
             request.capability_packs
             or task.capability_packs
-            or _packs_for_type(request.task_type)
+            or _default_capability_packs()
         )
         allowed_packs = _allowed_pack_ids(environment)
         explicitly_configured = bool(

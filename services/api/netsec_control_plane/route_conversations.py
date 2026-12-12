@@ -15,8 +15,6 @@ from .missions import (
 
 from typing import Any
 from .app_models import (
-    AgentRuntimeSessionControlRequest,
-    AgentRuntimeSessionMutationResponse,
     ConversationRestoreResponse,
 )
 
@@ -29,7 +27,6 @@ def register_conversations_routes(
     conversations_view_cache: Any,
     current_mission_projection: Any,
     current_mission_projection_with_events: Any,
-    fork_engagement_agent_runtime_session: Any,
     locate_conversation: Any,
     missions_view_cache: Any,
 ) -> None:
@@ -232,58 +229,3 @@ def register_conversations_routes(
             action_requests=requests,
             pending_count=sum(1 for item in requests if item.status.value in {"proposed", "waiting_user", "failed"}),
         )
-    @app.post(
-        "/conversations/{conversation_id}:fork",
-        response_model=AgentRuntimeSessionMutationResponse,
-    )
-    def fork_product_conversation(
-        conversation_id: str,
-        request: AgentRuntimeSessionControlRequest,
-    ) -> AgentRuntimeSessionMutationResponse:
-        """Fork a user-visible conversation from its durable graph checkpoint.
-
-        Runtime worker tasks have their own retry/resume branching API.  This
-        product endpoint deliberately resolves Conversation -> Graph Run ->
-        durable checkpoint first so a Web UI fork cannot silently degrade into
-        a copy of an internal task.
-        """
-
-        try:
-            engagement_id, conversation, projection = locate_conversation(conversation_id)
-        except ValueError as exc:
-            # An unknown conversation is "not found", not a server defect.  This is the call
-            # the fork route actually makes; the first patch landed on the archive route's
-            # copy of the same line, so the 500 survived a deploy and a restart.
-            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
-        graph_run = next(
-            (
-                item
-                for item in projection.graph_runs
-                if item.conversation_id == conversation_id
-                and item.graph_run_id == (conversation.active_graph_run_id or item.graph_run_id)
-            ),
-            None,
-        )
-        if graph_run is None:
-            raise ContractViolation(f"conversation {conversation_id} has no LangGraph run to fork")
-        if graph_run.backend != "langgraph" or not graph_run.checkpoint_durable:
-            raise ContractViolation(
-                f"conversation {conversation_id} does not have a durable LangGraph checkpoint; "
-                "install/configure the SQLite or PostgreSQL LangGraph checkpointer before forking"
-            )
-        checkpoint_id = request.checkpoint_id or graph_run.checkpoint_id or ""
-        if not checkpoint_id:
-            raise ContractViolation(f"conversation {conversation_id} has no durable checkpoint to fork")
-        if not conversation.runtime_session_id:
-            raise ContractViolation(f"conversation {conversation_id} has no runtime session to branch")
-        result = fork_engagement_agent_runtime_session(
-            engagement_id,
-            conversation.runtime_session_id,
-            request.model_copy(update={"checkpoint_id": checkpoint_id}),
-        )
-        # A fork adds a conversation to the product catalogs; the list caches
-        # are fixed-key TTL caches, so the new branch must invalidate them or
-        # the operator keeps seeing the pre-fork sidebar.
-        conversations_view_cache.invalidate()
-        missions_view_cache.invalidate()
-        return result

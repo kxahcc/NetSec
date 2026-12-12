@@ -13,9 +13,6 @@ from netsec_v2_contracts import (
 from .agent_framework_bridge import (
     EngagementAgentGraphRunResponse,
 )
-from .agent_runtime import (
-    AgentRuntimePlanRequest,
-)
 from .missions import record_primary_lane_creation
 from .gate_policy import may_auto_approve_candidates
 from .interactions import (
@@ -99,13 +96,9 @@ def register_platform_routes(
     _agent_worker_status_snapshot: Any,
     _apply_operator_intake_amendment: Any,
     _audit_governance: Any,
-    _cancel_host_runtime_tasks: Any,
-    _complete_host_runtime_start_coordination_tasks: Any,
-    _execute_engagement_agent_graph: Any,
     _require_admin: Any,
     _tenant_owner_from_request: Any,
     active_config_snapshot_store: Any,
-    active_host_scheduler: Any,
     active_knowledge_catalog_store: Any,
     active_mcp_connector_store: Any,
     active_model_config_store: Any,
@@ -114,13 +107,11 @@ def register_platform_routes(
     active_skill_registry: Any,
     active_store: Any,
     cached_operator_intake_plan: Any,
-    current_engagement_agent_runtime: Any,
     current_mission_projection: Any,
     dns_interaction_server: Any,
     interaction_server: Any,
     interaction_store: Any,
     ldap_interaction_server: Any,
-    materialize_engagement_agent_runtime_plan: Any,
     model_stream_lock: Any,
     model_stream_store: Any,
     start_runtime_v3_run: Any,
@@ -402,17 +393,6 @@ def register_platform_routes(
                 "warnings": list(plan.warnings),
             },
         )
-        runtime_plan = materialize_engagement_agent_runtime_plan(
-            record.engagement_id,
-            AgentRuntimePlanRequest(
-                actor_id=request.actor_id,
-                include_supervisor=True,
-                include_completed=False,
-                worker_kinds=("supervisor",),
-                max_tasks=1,
-                reason="create the product Mission/Conversation root before authoritative graph launch",
-            ),
-        )
         conversation_id = runtime_conversation_id(record.engagement_id, "supervisor")
         if request.skill_refs:
             emit_control_plane_event(active_store,
@@ -489,11 +469,7 @@ def register_platform_routes(
                 if direct_target_asset_ids or plan.start_phase == "host_pentest_direct_review"
                 else "web"
             )
-            existing_task_id = (
-                runtime_plan.created_task_ids[0]
-                if len(runtime_plan.created_task_ids) == 1
-                else ""
-            )
+            existing_task_id = ""
             try:
                 launched = start_runtime_v3_run(
                     engagement_id=record.engagement_id,
@@ -550,7 +526,7 @@ def register_platform_routes(
             flow_state=flow_state,
             event=event,
             run_initial_discovery_requested=request.run_initial_discovery,
-            runtime_plan=runtime_plan,
+            runtime_plan=None,
             graph_execution=graph_execution,
             agent_worker=agent_worker,
             confirmed_seed_asset_ids=confirmed_seed_asset_ids,

@@ -109,33 +109,18 @@ def test_g54_worker_registry_heartbeat_leader_and_suggestion() -> None:
     assert registry.heartbeat("w1") is not None
 
 
-def test_g55_playbook_defaults_and_run_via_api(tmp_path) -> None:
+def test_g55_playbook_defaults_are_read_only() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(create_app(store=store))
     engagement_id = "eng-playbook"
     client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
     playbooks = client.get("/playbooks").json()["playbooks"]
     assert any(item["playbook_id"] == "web-login-validation" for item in playbooks)
-    run = client.post(
-        f"/engagements/{engagement_id}/agent-runtime/tasks",
-        json={
-            "agent_role": "web_asset_intelligence",
-            "worker_kind": "web_surface",
-            "title": "seed",
-            "objective": "seed task",
-            "priority": 1,
-            "actor_id": "operator",
-        },
-    )
-    assert run.status_code == 200
     response = client.post(
         "/playbooks/web-login-validation:run",
         json={"engagement_id": engagement_id, "context": {"url": "http://127.0.0.1:8080/app"}, "actor_id": "operator"},
     )
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["step_count"] == 3
-    assert len(payload["created_tasks"]) == 3
+    assert response.status_code == 405
 
 
 def test_g56_regression_suite_loads_and_summarizes() -> None:
@@ -299,9 +284,6 @@ def test_phase_i_api_smoke(tmp_path) -> None:
     schedule = client.put("/schedules/s-test", json={"cron": "0 3 * * 0", "action": "rescan"})
     assert schedule.status_code == 200
     assert client.post("/schedules:check").status_code == 200
-    worker = client.post("/workers:register", json={"worker_id": "w1", "host": "h1"})
-    assert worker.status_code == 200
-    assert client.get("/workers:leader").json()["leader"]["worker_id"] == "w1"
     secret = client.put("/secrets/TEST_KEY", json={"value": "v1"})
     assert secret.status_code == 200
     assert "TEST_KEY" in client.get("/secrets").json()["secrets"]
@@ -559,18 +541,6 @@ def test_g49_analytics_model_day_and_cache_breakdown() -> None:
     client = TestClient(create_app(store=store))
     engagement_id = "eng-analytics-breakdown"
     client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
-    for index in range(2):
-        client.post(
-            f"/engagements/{engagement_id}/agent-runtime/tasks",
-            json={
-                "agent_role": "web_asset_intelligence",
-                "worker_kind": "web_surface",
-                "title": f"task-{index}",
-                "objective": "analytics",
-                "priority": 1,
-                "actor_id": "operator",
-            },
-        )
     store.append_event(
         engagement_id,
         event_type="agent_runtime.model_call_completed",

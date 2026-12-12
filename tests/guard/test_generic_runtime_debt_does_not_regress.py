@@ -98,12 +98,16 @@ def test_category_fanout_runtime_is_physically_retired() -> None:
     assert not (
         ROOT / "services" / "api" / "netsec_control_plane" / "subagent_parallel.py"
     ).exists()
-    host_routes = _source(
-        "services/api/netsec_control_plane/route_engagements_hosts.py"
-    )
     app = _source("services/api/netsec_control_plane/app.py")
     config = _source("configs/runtime.defaults.yaml")
-    assert "subagent-fanout:plan" not in host_routes
+    assert not (
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "route_engagements_hosts.py"
+    ).exists()
+    assert "subagent-fanout:plan" not in app
     assert "SubagentFanoutPolicy" not in app
     assert "subagent_fanout_" not in config
 
@@ -375,7 +379,6 @@ def test_legacy_agent_runtime_source_is_retired() -> None:
 def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
     app = _source("services/api/netsec_control_plane/app.py")
-    route = _source("services/api/netsec_control_plane/route_agent_framework.py")
     bridge = _source("services/api/netsec_control_plane/agent_framework_bridge.py")
     runtime = _source("services/api/netsec_control_plane/agent_runtime.py")
     runner = _source("services/api/netsec_control_plane/agent_worker_runner.py")
@@ -409,10 +412,13 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     assert "HostPentestStageState" not in framework_api
     assert "build_host_pentest_graph_spec" not in framework_api
     assert "build_host_target_agent_loop_graph_spec().graph_id" in app
-    assert "_materialize_host_stage_runtime_tasks(" not in route
-    assert "_run_host_stage_framework(" not in route
-    assert "_sync_host_stage_run_agent(" not in route
-    assert "legacy_host_stage_graph" not in route
+    assert not (
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "route_agent_framework.py"
+    ).exists()
     assert '"host_stage_run_agent": True' not in bridge
     assert "Coordinate Host Pentest proof-loop" not in bridge
     assert 'if task.metadata.get("host_stage_run_agent")' not in runtime
@@ -441,18 +447,22 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
 
 def test_product_framework_contract_publishes_the_target_loop_only() -> None:
     app = _source("services/api/netsec_control_plane/app.py")
-    route = _source("services/api/netsec_control_plane/route_agent_framework.py")
     web_api = _source("apps/web/src/api.ts")
     web_framework_types = _source("apps/web/src/types/framework.ts")
     graph_spec = _source("services/agent-framework/netsec_agent_framework/graph_spec.py")
 
-    assert "host_graph=build_host_target_agent_loop_graph_spec()" in route
-    assert "host_graph=build_host_pentest_graph_spec()" not in route
+    assert not (
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "route_agent_framework.py"
+    ).exists()
     assert "build_netsec_v2_migration_plan" not in graph_spec
     assert "migration_plan" not in web_api
-    assert "/agent-framework/host-target-graph" in web_api
+    assert "/agent-framework/host-target-graph" not in web_api
     assert 'requestJson("/agent-framework/host-graph")' not in web_api
-    assert "/target-loop/state" in web_api
+    assert "/target-loop/state" not in web_api
     assert "hostStageFrameworkState" not in web_api
     assert "materializeHostStageFrameworkTasks" not in web_api
     assert "runHostStageFramework" not in web_api
@@ -476,11 +486,17 @@ def test_product_auth_status_and_web_bundle_budget_have_single_owners() -> None:
 
 def test_execution_authority_does_not_keep_the_legacy_task_board_name() -> None:
     authority = _source("services/api/netsec_control_plane/execution_authority.py")
-    runtime_routes = _source("services/api/netsec_control_plane/route_engagements_runtime.py")
+    runtime_routes_path = (
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "route_engagements_runtime.py"
+    )
 
     assert "class AgentExecutionAuthority" in authority
     assert "TaskBoardExecutionAuthority" not in authority
-    assert "TaskBoardExecutionAuthority" not in runtime_routes
+    assert not runtime_routes_path.exists()
 
 
 def test_model_agent_roles_have_one_frontend_source_of_truth() -> None:

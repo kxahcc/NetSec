@@ -90,7 +90,6 @@ from netsec_knowledge_service import (
     build_langchain_query_rewriter,
     reranker_from_config,
 )
-from .engagement_lifecycle import engagement_cancelled
 from netsec_v2_contracts import (
     ActionRequest,
     ActionRequestStatus,
@@ -161,14 +160,12 @@ from .asm_depth import (
     select_asm_run_agent_tasks,
 )
 from .agent_interrupts import signal_agent_task_interrupt
-from .agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from .agent_framework_bridge import (
     EngagementAgentGraphRunRequest,
     EngagementAgentGraphRunResponse,
     run_engagement_agent_graph,
 )
 from .agent_runtime import (
-    AgentRuntimePlanRequest,
     AgentRuntimeSession,
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
@@ -177,7 +174,6 @@ from .agent_runtime import (
     AgentRuntimeWorkerReportRequest,
     build_agent_runtime_snapshot,
     build_runtime_explicit_tasks,
-    engagement_is_settled,
     task_from_create_request,
     task_with_release,
     sweep_expired_task_leases,
@@ -201,7 +197,6 @@ from .attack_chains import (
     AttackChainAdvanceRequest,
     advance_attack_chain as advance_attack_chain_execution,
     materialize_attack_chains,
-    orchestrate_attack_chains,
 )
 from .coverage_guidance import coverage_gap_guidance
 from .conversation_memory import (
@@ -432,7 +427,6 @@ from .app_helpers import (
     _build_llm_obligation_experiment_from_model_config,
     _build_llm_obligation_verdict_from_model_config,
     _build_llm_intake_router_from_model_config,
-    _build_stage2_handoffs,
     _collect_runtime_dispatch_jobs,
     _collect_worker_pool_runners,
     _compact_event_text,
@@ -441,10 +435,8 @@ from .app_helpers import (
     _dedupe_preserve_order,
     _derive_asset_web_coverage,
     _dicts_from_any,
-    _engagement_claim_lock,
     _engagement_skill_selection,
     _evidence_refs_from_payload,
-    _host_agent_context_file_fingerprint,
     _host_runs_signature,
     _host_target_label,
     _host_target_tool_result_resource_refs,
@@ -479,9 +471,6 @@ from .app_helpers import (
     _record_web_surface_probe_assessment,
     _require_configured_model_role,
     _require_knowledge_document_service,
-    _runtime_dispatch_decision,
-    _runtime_dispatch_loop_decision,
-    _runtime_dispatch_worker_kinds,
     _runtime_secret_fingerprint,
     _runtime_task_knowledge_enabled,
     _select_events_after_cursor,
@@ -510,10 +499,7 @@ from .app_models import (
     AgentContextResponse,
     AgentRuntimeDispatchDecision,
     AgentRuntimeDispatchExecution,
-    AgentRuntimeDispatchLoopRequest,
-    AgentRuntimeDispatchLoopResponse,
     AgentRuntimeDispatchRequest,
-    AgentRuntimeDispatchResponse,
     AgentRuntimeDispatchTaskResult,
     AgentRuntimeSessionCockpitContextConnectors,
     AgentRuntimeSessionCockpitFocusTask,
@@ -533,7 +519,6 @@ from .app_models import (
     EngagementSkillSelectionRequest,
     EngagementSkillSelectionResponse,
     HandoffPreviewRequest,
-    HostRunPrepareResponse,
     PassiveDiscoveryRequest,
     SkillDraftDistillationResponse,
     WebSurfaceProbeRequest,
@@ -569,26 +554,16 @@ from .mcp_secrets import mirror_secret_store
 # the block is gone and `netsec_control_plane.app` no longer advertises
 # app_helpers' private surface as its own.
 # ---------------------------------------------------------------------------
-from .gate_timeout import apply_gate_timeout_policy
 from .gate_policy import normalize_risk_mode
 from .agent_actions import (
     append_runtime_worker_report_action_candidates,
 )
 from .agent_worker_runner import MAX_CONTRACT_AUTO_RETRIES
 from .agent_runtime import (
-    AgentRuntimeMutationResponse,
-    AgentRuntimeSchedulerAssignment,
-    AgentRuntimeSchedulerTickRequest,
-    AgentRuntimeSchedulerTickResponse,
-    AgentRuntimeTaskLeaseRequest,
     AgentRuntimeTaskLease,
     AgentRuntimeTaskRetryRequest,
     AgentRuntimeWorkerReportResponse,
-    claimable_task_for_scheduler_tick,
-    materializable_tasks_from_snapshot,
     task_from_retry_request,
-    task_created_ids_from_events,
-    task_with_lease,
 )
 from .route_secrets import register_secrets_routes
 from .route_settings import register_settings_routes
@@ -608,22 +583,15 @@ from .route_cve_intel import register_cve_intel_routes
 from .route_evidence_learning import register_evidence_learning_routes
 from .route_probe_specs import register_probe_specs_routes
 from .route_payloads_learned import register_payloads_learned_routes
-from .route_agent_framework import register_agent_framework_routes
 from .route_subagent_profiles import register_subagent_profiles_routes
 from .route_playbooks import register_playbooks_routes
 from .route_project_memory import register_project_memory_routes
 from .route_agent_runtime_config import register_agent_runtime_config_routes
 from .route_operator_intake import register_operator_intake_routes
 from .route_web_intel import register_web_intel_routes
-from .route_workers import register_workers_routes
 from .route_regression import register_regression_routes
 from .route_agent_conversations import register_agent_conversations_routes
-from .route_engagements_runtime import register_engagement_agent_runtime_routes
-from .route_engagements_runtime import pause_session_core
 from .route_engagement_lifecycle import register_engagement_lifecycle_routes
-from .route_engagements_hosts import register_engagement_host_routes
-from .route_engagements_agent_graph import register_engagement_agent_graph_routes
-from .route_engagements_agent_actions import register_engagement_agent_actions_routes
 from .route_engagements_attack_chains import register_engagement_attack_chain_routes
 from .route_engagements_web_traffic import register_engagement_web_traffic_routes
 from .route_engagements_conversation_memory import register_engagement_conversation_memory_routes
@@ -645,8 +613,6 @@ from .route_engagements_reports import register_engagement_report_routes
 from .route_engagements_zap_proxy import register_engagement_zap_proxy_routes
 from .route_engagements_misc import register_engagement_misc_routes, _run_passive_discovery_core
 from .route_platform import register_platform_routes
-from netsec_v2_contracts import PentestHandoff
-from .agent_runtime import AgentRuntimePlanResponse
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -19660,7 +19626,6 @@ def create_app(
     _MODEL_STREAM_KEY_LIMIT = 200
 
 
-    daemon_host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
     # The Web "role model settings" page may override the global engagement
     # budget; a value >0 there is authoritative over the server/env default.
     try:
@@ -19718,30 +19683,7 @@ def create_app(
             return None
         return max(0, effective_budget - int(uncached_tokens))
 
-    agent_worker_daemon = (
-        AgentWorkerDaemon(
-            AgentWorkerDaemonConfig(
-                control_plane_url=f"http://{daemon_host}:{active_settings.port}",
-                poll_interval_seconds=active_settings.agent_worker_poll_interval_seconds,
-                max_tasks_per_engagement=active_settings.agent_worker_max_tasks_per_engagement,
-                max_parallel_tasks_per_engagement=active_settings.agent_worker_max_parallel_tasks_per_engagement,
-                max_turns_per_task=active_settings.agent_worker_max_turns_per_task,
-                max_total_turns_per_task=active_settings.agent_worker_max_total_turns_per_task,
-                max_uncached_tokens_per_engagement=_effective_uncached_budget,
-                max_cost_per_engagement_usd=_effective_cost_budget,
-                max_tool_calls_per_engagement=_effective_tool_budget,
-                agent_runtime_config_path=active_settings.agent_runtime_config_path,
-                config_path=active_settings.runtime_config_path,
-                tools_path=active_settings.tools_path,
-                mcp_servers_path=active_mcp_connector_store.catalog_path(),
-                model_secret_path=str(active_model_config_store.secret_path),
-                execute_tools=active_settings.agent_worker_execute_tools,
-                execution_mode=active_settings.agent_worker_execution_mode,
-            )
-        )
-        if enable_background_services and active_settings.agent_worker_mode == "embedded"
-        else None
-    )
+    agent_worker_daemon = None
     interaction_store = InteractionStore()
     http_exchange_store = HttpExchangeStore()
     interaction_server = (
@@ -19860,1034 +19802,6 @@ def create_app(
     ) -> dict[str, object]:
         return _decide_action_request(action_request_id, request, runtime=runtime)
 
-    @app.post("/engagements/{engagement_id}/host-runs:prepare", response_model=HostRunPrepareResponse)
-    def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
-        _require_legacy_execution()
-        built = _build_stage2_handoffs(runtime.active_store, engagement_id, request, model_config_store=runtime.active_model_config_store)
-        engagement = runtime.active_store.get_engagement(engagement_id)
-        scope_risk_mode = getattr(engagement.scope_snapshot, "risk_mode", None)
-        if request.risk_mode is not None:
-            risk_mode_value = str(
-                getattr(request.risk_mode, "value", "") or request.risk_mode or ""
-            )
-        else:
-            risk_mode_value = str(
-                getattr(scope_risk_mode, "value", "") or scope_risk_mode or ""
-            )
-        # G7: auto-start Stage 2 when the operator asks for it or the risk
-        # mode explicitly allows unattended progression.  Human gates for
-        # high-risk tool actions remain untouched.
-        start_runtime = (
-            request.auto_start_stage2
-            if request.auto_start_stage2 is not None
-            else risk_mode_value == "open_mode"
-        )
-        host_runs: list[HostRunRecord] = []
-        resolved_handoffs: list[PentestHandoff] = []
-        context_files: list[str] = []
-        context_fingerprints: list[str] = []
-        reusable_runs = {
-            run.handoff.target.asset_id: run
-            for run in runtime.active_store.list_host_runs(engagement_id)
-            if run.status.value in {"prepared", "running"}
-        }
-        reused_run_ids: list[str] = []
-        direct_host_entry = _latest_intake_is_direct_host(runtime.active_store.list_events(engagement_id))
-        intake_conversation_id = runtime_conversation_id(engagement_id, "supervisor")
-        for handoff_index, handoff in enumerate(built.handoffs):
-            existing = reusable_runs.get(handoff.target.asset_id)
-            if existing is not None:
-                _ensure_host_mission_control_records(existing, actor_id=request.actor_id, active_store=runtime.active_store)
-                _inherit_host_mission_context(existing, actor_id=request.actor_id, active_store=runtime.active_store)
-                existing = _initialize_prepared_host_graph(
-                    existing,
-                    actor_id=request.actor_id,
-                    reason="initialize_prepared_host_mission_graph",
-                    start_runtime=start_runtime, runtime=runtime
-                )
-                context_file = runtime.active_host_scheduler.context_envelope_path(existing.run_id)
-                host_runs.append(existing)
-                resolved_handoffs.append(existing.handoff)
-                context_files.append(str(context_file))
-                context_fingerprints.append(_host_agent_context_file_fingerprint(context_file))
-                reused_run_ids.append(existing.run_id)
-                continue
-            context_file = runtime.active_host_scheduler.context_envelope_path(handoff.run_isolation.run_namespace)
-            # A concrete IP/service intake is already an authorized Stage 2
-            # mission.  Promote the conversation the operator is currently in
-            # to the first Host Mission instead of creating a hidden planning
-            # conversation and making the user jump to a second one.  Further
-            # targets remain isolated Host conversations.
-            host_conversation_id = (
-                intake_conversation_id
-                if direct_host_entry and handoff_index == 0
-                else runtime_conversation_id(
-                    engagement_id,
-                    "host_pentest",
-                    handoff.run_isolation.run_namespace,
-                )
-            )
-            record = runtime.active_store.create_host_run(
-                HostRunRecord(
-                    run_id=handoff.run_isolation.run_namespace,
-                    engagement_id=engagement_id,
-                    mission_id=host_mission_id(engagement_id, handoff.run_isolation.run_namespace),
-                    conversation_id=host_conversation_id,
-                    graph_run_id=graph_run_id_for(host_conversation_id),
-                    handoff=handoff,
-                    execution_backend="langgraph_agent_worker",
-                    graph_entrypoint="host_target_loop",
-                    execution_requested=False,
-                ),
-                actor=request.actor_id,
-            )
-            _ensure_host_mission_control_records(record, actor_id=request.actor_id, active_store=runtime.active_store)
-            _inherit_host_mission_context(record, actor_id=request.actor_id, active_store=runtime.active_store)
-            host_runs.append(record)
-            resolved_handoffs.append(handoff)
-            context_files.append(str(context_file))
-            context_fingerprints.append("")
-            record = _initialize_prepared_host_graph(
-                record,
-                actor_id=request.actor_id,
-                reason="initialize_host_mission_graph",
-                start_runtime=start_runtime, runtime=runtime
-            )
-            host_runs[-1] = record
-            context_fingerprints[-1] = _host_agent_context_file_fingerprint(context_file)
-        summary_mission_id = (
-            host_runs[0].mission_id if direct_host_entry and host_runs else stage1_mission_id(engagement_id)
-        )
-        summary_conversation_id = (
-            host_runs[0].conversation_id
-            if direct_host_entry and host_runs
-            else runtime_conversation_id(engagement_id, "supervisor")
-        )
-        summary_graph_run_id = (
-            host_runs[0].graph_run_id
-            if direct_host_entry and host_runs
-            else graph_run_id_for(summary_conversation_id)
-        )
-        event = emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="host_runs.prepared",
-            actor=request.actor_id,
-            mission_id=summary_mission_id,
-            conversation_id=summary_conversation_id,
-            graph_run_id=summary_graph_run_id,
-            payload={
-                "run_ids": [record.run_id for record in host_runs],
-                "handoff_ids": [record.handoff.handoff_id for record in host_runs],
-                "execution_requested": start_runtime,
-                "execution_backend": "langgraph_agent_worker",
-                "model_provider": built.model_provider.model_dump(mode="json"),
-                "agent_context_files": context_files,
-                "agent_context_fingerprints": context_fingerprints,
-                "reused_run_ids": reused_run_ids,
-                "host_missions": [
-                    {
-                        "mission_id": record.mission_id,
-                        "conversation_id": record.conversation_id,
-                        "graph_run_id": record.graph_run_id,
-                        "host_run_id": record.run_id,
-                        "target": _host_target_label(record),
-                    }
-                    for record in host_runs
-                ],
-            },
-        )
-        _cancel_superseded_stage1_tasks(
-            engagement_id,
-            active_model_config_store=runtime.active_model_config_store,
-            active_store=runtime.active_store,
-        )
-        return HostRunPrepareResponse(
-            engagement_id=engagement_id,
-            target_selection=built.target_selection,
-            package=built.package,
-            handoffs=tuple(resolved_handoffs),
-            execution_plans=tuple(
-                plan
-                for plan in built.execution_plans
-                if plan.run_id in {record.run_id for record in host_runs}
-            ),
-            model_provider=built.model_provider,
-            host_runs=tuple(host_runs),
-            event=event,
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:materialize-plan",
-        response_model=AgentRuntimePlanResponse,
-    )
-    def materialize_engagement_agent_runtime_plan(
-        engagement_id: str,
-        request: AgentRuntimePlanRequest,
-    ) -> AgentRuntimePlanResponse:
-        events_before = runtime.active_store.list_events(engagement_id)
-        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-        plan_id = f"runtime_plan_{uuid4().hex}"
-        assessment = runtime.active_store.get_web_assessment(engagement_id)
-        evidence_refs = tuple(
-            dict.fromkeys(
-                ref.evidence_id
-                for ref in collect_evidence_refs(
-                    assessment_refs=assessment.evidence_refs if assessment else (),
-                    host_events=events_before,
-                )
-                if ref.evidence_id
-            )
-        )
-        tasks, skipped_task_ids = materializable_tasks_from_snapshot(
-            snapshot,
-            request,
-            existing_task_ids=task_created_ids_from_events(events_before),
-            plan_id=plan_id,
-            evidence_refs=evidence_refs,
-        )
-        created_events: list[AgentEvent] = []
-        for task in tasks:
-            created_events.append(
-                emit_control_plane_event(runtime.active_store,
-                    engagement_id,
-                    event_type="agent_runtime.task_created",
-                    actor=request.actor_id,
-                    run_id=task.host_run_id,
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or task.session_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "task": task.model_dump(mode="json"),
-                        "runtime_plan_id": plan_id,
-                        "source": "runtime_worker_plan",
-                        "session_id": task.session_id,
-                    },
-                )
-            )
-        plan_event = emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="agent_runtime.plan_materialized",
-            actor=request.actor_id,
-            mission_id=stage1_mission_id(engagement_id),
-            conversation_id=runtime_conversation_id(engagement_id, "supervisor"),
-            graph_run_id=graph_run_id_for(runtime_conversation_id(engagement_id, "supervisor")),
-            payload={
-                "plan_id": plan_id,
-                "reason": request.reason,
-                "created_task_ids": [task.task_id for task in tasks],
-                "skipped_task_ids": list(skipped_task_ids),
-                "include_supervisor": request.include_supervisor,
-                "include_completed": request.include_completed,
-                "worker_kinds": list(request.worker_kinds),
-            },
-        )
-        return AgentRuntimePlanResponse(
-            engagement_id=engagement_id,
-            plan_id=plan_id,
-            created_task_ids=tuple(task.task_id for task in tasks),
-            skipped_task_ids=skipped_task_ids,
-            events=(*created_events, plan_event),
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:fork",
-        response_model=AgentRuntimeSessionMutationResponse,
-    )
-    def fork_engagement_agent_runtime_session(
-        engagement_id: str,
-        session_id: str,
-        request: AgentRuntimeSessionControlRequest,
-    ) -> AgentRuntimeSessionMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-        session = _runtime_session_by_id(snapshot, session_id)
-        source = _runtime_session_fork_source_task(
-            snapshot,
-            session,
-            source_task_id=request.source_task_id,
-        )
-        if source.metadata.get("host_target_loop") and source.host_run_id:
-            return _fork_host_target_session(
-                engagement_id=engagement_id,
-                session=session,
-                request=request,
-                source=source,
-                runtime=runtime,
-                current_runtime=current_engagement_agent_runtime,
-            )
-        projection = current_mission_projection(engagement_id, runtime=runtime)
-        conversation_id = session.conversation_id or session.session_id
-        source_graph_run = next(
-            (
-                item
-                for item in projection.graph_runs
-                if item.conversation_id == conversation_id
-                and (not session.graph_run_id or item.graph_run_id == session.graph_run_id)
-            ),
-            None,
-        )
-        if source_graph_run is None:
-            raise ContractViolation(
-                f"runtime session {session_id} is an internal worker session without a product LangGraph run; "
-                "branch the worker task with the task retry/resume API instead"
-            )
-        fork_checkpoint_id = request.checkpoint_id or source_graph_run.checkpoint_id or ""
-        if not fork_checkpoint_id:
-            raise ValueError(f"conversation {conversation_id} has no durable checkpoint to fork")
-        forked_task = task_from_retry_request(
-            source,
-            AgentRuntimeTaskRetryRequest(
-                branch_mode="fork",
-                status="ready",
-                title=f"Fork: {source.title}",
-                objective=source.objective,
-                next_action=request.reason
-                or "operator_forked_runtime_session",
-                reason=request.reason or f"fork runtime session {session.session_id}",
-                actor_id=request.actor_id,
-                metadata={
-                    **request.metadata,
-                    "session_control_action": "fork",
-                    "source_session_id": session.session_id,
-                    "requested_source_task_id": request.source_task_id,
-                    "source_graph_run_id": source_graph_run.graph_run_id,
-                    "source_thread_id": source_graph_run.thread_id,
-                    "source_checkpoint_namespace": source_graph_run.checkpoint_namespace,
-                    "fork_checkpoint_id": fork_checkpoint_id,
-                },
-            ),
-            engagement_id=engagement_id,
-        )
-        fork_thread_id = graph_thread_id_for(forked_task.conversation_id)
-        fork_graph_events: list[AgentEvent] = []
-        materialized_checkpoint_id = fork_checkpoint_id
-        fork_graph_backend = "source_checkpoint"
-        fork_graph_status = "ready"
-        if session.agent_role == "host_pentest" and session.host_run_id:
-            raise ContractViolation(
-                "legacy_host_stage_graph_retired: legacy Host graph forks are retired"
-            )
-        forked_task = forked_task.model_copy(
-            update={
-                "metadata": {
-                    **forked_task.metadata,
-                    "source_graph_run_id": source_graph_run.graph_run_id,
-                    "source_thread_id": source_graph_run.thread_id,
-                    "new_thread_id": fork_thread_id,
-                    "fork_checkpoint_id": fork_checkpoint_id,
-                    "materialized_checkpoint_id": materialized_checkpoint_id,
-                    "fork_graph_backend": fork_graph_backend,
-                    "fork_graph_status": fork_graph_status,
-                }
-            }
-        )
-        # Context attachments belong to one Conversation branch.  A fork starts
-        # with an immutable snapshot of the source branch and then evolves
-        # independently; reading the Mission primary selection here would make
-        # later branch edits leak across conversations.
-        source_events = runtime.active_store.list_events(engagement_id)
-        inherited_skill_refs, source_skill_event = _engagement_skill_selection(
-            source_events,
-            mission_id=forked_task.mission_id,
-            conversation_id=conversation_id,
-        )
-        if source_skill_event is not None:
-            fork_graph_events.append(
-                emit_control_plane_event(runtime.active_store,
-                    engagement_id,
-                    event_type="agent_context.skills_selected",
-                    actor=request.actor_id,
-                    run_id=forked_task.host_run_id,
-                    mission_id=forked_task.mission_id,
-                    conversation_id=forked_task.conversation_id,
-                    graph_run_id=forked_task.graph_run_id,
-                    payload={
-                        "schema_version": "netsec.mission_skill_selection/1",
-                        "mission_id": forked_task.mission_id,
-                        "conversation_id": forked_task.conversation_id,
-                        "skill_refs": list(inherited_skill_refs),
-                        "loaded_skill_refs": list(inherited_skill_refs),
-                        "inherited_from_conversation_id": conversation_id,
-                        "inherited_from_event_id": source_skill_event.event_id,
-                        "reason": request.reason or "Inherited Skill selection at Conversation fork.",
-                    },
-                )
-            )
-        inherited_knowledge_refs, source_knowledge_event = _mission_knowledge_selection(
-            source_events,
-            mission_id=forked_task.mission_id,
-            conversation_id=conversation_id,
-        )
-        if source_knowledge_event is not None:
-            fork_graph_events.append(
-                emit_control_plane_event(runtime.active_store,
-                    engagement_id,
-                    event_type="agent_context.knowledge_selected",
-                    actor=request.actor_id,
-                    run_id=forked_task.host_run_id,
-                    mission_id=forked_task.mission_id,
-                    conversation_id=forked_task.conversation_id,
-                    graph_run_id=forked_task.graph_run_id,
-                    payload={
-                        "schema_version": "netsec.mission_knowledge_selection/1",
-                        "mission_id": forked_task.mission_id,
-                        "conversation_id": forked_task.conversation_id,
-                        "knowledge_refs": list(inherited_knowledge_refs),
-                        "inherited_from_conversation_id": conversation_id,
-                        "inherited_from_event_id": source_knowledge_event.event_id,
-                        "reason": request.reason or "Inherited Knowledge selection at Conversation fork.",
-                    },
-                )
-            )
-        events = [
-            *fork_graph_events,
-            emit_control_plane_event(runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.task_created",
-                actor=request.actor_id,
-                run_id=forked_task.host_run_id,
-                mission_id=forked_task.mission_id,
-                conversation_id=forked_task.conversation_id,
-                graph_run_id=forked_task.graph_run_id,
-                payload={"task": forked_task.model_dump(mode="json")},
-            ),
-            emit_control_plane_event(runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.session_forked",
-                actor=request.actor_id,
-                run_id=session.host_run_id,
-                mission_id=forked_task.mission_id,
-                conversation_id=forked_task.conversation_id,
-                graph_run_id=forked_task.graph_run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_session_control/1",
-                    "session_id": forked_task.session_id,
-                    "source_session_id": session.session_id,
-                    "source_task_id": source.task_id,
-                    "requested_source_task_id": request.source_task_id,
-                    "forked_task_id": forked_task.task_id,
-                    "branch_id": forked_task.branch_id,
-                    "source_graph_run_id": source_graph_run.graph_run_id,
-                    "source_thread_id": source_graph_run.thread_id,
-                    "new_thread_id": fork_thread_id,
-                    "fork_checkpoint_id": fork_checkpoint_id,
-                    "materialized_checkpoint_id": materialized_checkpoint_id,
-                    "reason": request.reason,
-                    "metadata": request.metadata,
-                },
-            ),
-        ]
-        worker_pool_status = _apply_session_worker_pool_control(
-            engagement_id,
-            control=request.worker_pool_control,
-            actor_id=request.actor_id,
-            reason=request.reason or f"operator forked session {session.session_id}",
-            events=events, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
-        )
-        updated_snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-        return AgentRuntimeSessionMutationResponse(
-            engagement_id=engagement_id,
-            session=_runtime_session_by_id(updated_snapshot, forked_task.session_id),
-            affected_task_ids=(forked_task.task_id,),
-            events=tuple(events),
-            worker_pool_status=worker_pool_status,
-            snapshot=updated_snapshot,
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:scheduler-tick",
-        response_model=AgentRuntimeSchedulerTickResponse,
-    )
-    def tick_engagement_agent_runtime_scheduler(
-        engagement_id: str,
-        request: AgentRuntimeSchedulerTickRequest,
-    ) -> AgentRuntimeSchedulerTickResponse:
-        _require_legacy_execution()
-        runtime.active_store.get_engagement(engagement_id)
-        tick_id = f"runtime_tick_{uuid4().hex}"
-        materialized_task_ids: list[str] = []
-        skipped_task_ids: list[str] = []
-        events: list[AgentEvent] = []
-        gate_events = apply_gate_timeout_policy(
-            current_mission_projection(engagement_id, runtime=runtime).action_requests,
-            runtime.active_store.list_events(engagement_id),
-        )
-        for gate_event in gate_events:
-            events.append(
-                emit_control_plane_event(runtime.active_store,
-                    engagement_id,
-                    event_type=str(gate_event["event_type"]),
-                    actor=str(gate_event["actor"]),
-                    run_id=gate_event.get("run_id"),
-                    mission_id=gate_event.get("mission_id"),
-                    conversation_id=gate_event.get("conversation_id"),
-                    graph_run_id=gate_event.get("graph_run_id"),
-                    payload=gate_event["payload"],
-                )
-            )
-            if (
-                str(gate_event.get("event_type") or "") == "action_request.decided"
-                and str(gate_event.get("payload") or {}).get("decision") == "reject"
-            ):
-                _release_gate_blocked_tasks(
-                    engagement_id,
-                    str((gate_event.get("payload") or {}).get("action_request_id") or ""), active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
-                )
-        if request.ensure_plan_materialized:
-            events_before = runtime.active_store.list_events(engagement_id)
-            snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-            plan_request = AgentRuntimePlanRequest(
-                actor_id=request.actor_id,
-                include_supervisor=request.include_supervisor,
-                include_completed=request.include_completed,
-                worker_kinds=request.worker_kinds,
-                max_tasks=min(64, max(request.max_claims, request.max_active_leases)),
-                reason=f"{request.reason}; ensure worker plan before scheduler tick",
-            )
-            tasks, materialize_skipped = materializable_tasks_from_snapshot(
-                snapshot,
-                plan_request,
-                existing_task_ids=task_created_ids_from_events(events_before),
-                plan_id=f"{tick_id}_plan",
-            )
-            skipped_task_ids.extend(materialize_skipped)
-            for task in tasks:
-                materialized_task_ids.append(task.task_id)
-                events.append(
-                    emit_control_plane_event(runtime.active_store,
-                        engagement_id,
-                        event_type="agent_runtime.task_created",
-                        actor=request.actor_id,
-                        run_id=task.host_run_id,
-                        payload={
-                            "task": task.model_dump(mode="json"),
-                            "runtime_plan_id": f"{tick_id}_plan",
-                            "source": "runtime_scheduler_tick",
-                        },
-                    )
-                )
-            if tasks:
-                events.append(
-                    emit_control_plane_event(runtime.active_store,
-                        engagement_id,
-                        event_type="agent_runtime.plan_materialized",
-                        actor=request.actor_id,
-                        payload={
-                            "plan_id": f"{tick_id}_plan",
-                            "reason": plan_request.reason,
-                            "created_task_ids": [task.task_id for task in tasks],
-                            "skipped_task_ids": list(materialize_skipped),
-                            "include_supervisor": request.include_supervisor,
-                            "include_completed": request.include_completed,
-                            "worker_kinds": list(request.worker_kinds),
-                            "scheduler_tick_id": tick_id,
-                        },
-                    )
-                )
-        assignments: list[AgentRuntimeSchedulerAssignment] = []
-        claim_reason = "scheduler tick completed"
-        if request.allow_claims:
-            with _engagement_claim_lock(engagement_id, store=active_store):
-                for index in range(request.max_claims):
-                    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-                    task, claim_skipped, claim_reason = claimable_task_for_scheduler_tick(snapshot, request)
-                    skipped_task_ids.extend(claim_skipped)
-                    if task is None:
-                        break
-                    worker_id = f"{request.worker_id_prefix}-{task.worker_kind}-{index + 1}"
-                    holder_id = f"{request.holder_prefix}-{task.worker_kind}-{index + 1}"
-                    leased_task = task_with_lease(
-                        task,
-                        AgentRuntimeTaskLeaseRequest(
-                            worker_id=worker_id,
-                            holder_id=holder_id,
-                            ttl_seconds=request.ttl_seconds,
-                            actor_id=request.actor_id,
-                            note=request.reason,
-                        ),
-                    )
-                    event = emit_control_plane_event(runtime.active_store,
-                        engagement_id,
-                        event_type="agent_runtime.task_leased",
-                        actor=request.actor_id,
-                        run_id=leased_task.host_run_id,
-                        payload={
-                            "task_id": task.task_id,
-                            "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
-                            "worker_id": worker_id,
-                            "holder_id": holder_id,
-                            "note": request.reason,
-                            "claim_next": True,
-                            "scheduler_tick_id": tick_id,
-                            "claim_criteria": {
-                                "agent_roles": list(request.agent_roles),
-                                "worker_kinds": list(request.worker_kinds),
-                                "target_asset_ids": list(request.target_asset_ids),
-                                "host_run_id": request.host_run_id,
-                                "include_planned": request.include_planned,
-                                "include_waiting_user": request.include_waiting_user,
-                                "max_active_leases": request.max_active_leases,
-                                "per_role_limit": request.per_role_limit,
-                            },
-                        },
-                    )
-                    events.append(event)
-                    assignments.append(
-                        AgentRuntimeSchedulerAssignment(
-                            task_id=leased_task.task_id,
-                            agent_role=leased_task.agent_role,
-                            worker_kind=leased_task.worker_kind,
-                            holder_id=holder_id,
-                            worker_id=worker_id,
-                            lease_id=leased_task.lease.lease_id if leased_task.lease else "",
-                            target_asset_ids=leased_task.target_asset_ids,
-                            host_run_id=leased_task.host_run_id,
-                        )
-                    )
-        if not request.allow_claims:
-            claim_reason = "maintenance-only tick; claim-next owns production task claiming"
-        if assignments:
-            events.append(
-                emit_control_plane_event(runtime.active_store,
-                    engagement_id,
-                    event_type="agent_runtime.scheduler_tick",
-                    actor=request.actor_id,
-                    payload={
-                        "tick_id": tick_id,
-                        "reason": request.reason,
-                        "claim_owned_by": "claim-next" if not request.allow_claims else "scheduler_tick_explicit_maintenance",
-                        "materialized_task_ids": materialized_task_ids,
-                        "claimed_task_ids": [assignment.task_id for assignment in assignments],
-                        "skipped_task_ids": list(dict.fromkeys(skipped_task_ids)),
-                        "assignment_count": len(assignments),
-                        "max_claims": request.max_claims,
-                        "max_active_leases": request.max_active_leases,
-                    },
-                )
-            )
-        try:
-            chain_events = orchestrate_attack_chains(
-                runtime.active_store,
-                engagement_id,
-                actor_id="runtime_scheduler",
-            )
-            events.extend(chain_events)
-        except Exception:  # noqa: BLE001 - chain orchestration is best-effort per tick.
-            pass
-        for event in events:
-            _dispatch_governance(event, active_hook_registry=runtime.active_hook_registry, active_notification_outbox=runtime.active_notification_outbox, active_notification_registry=runtime.active_notification_registry, active_store=runtime.active_store)
-        _maybe_run_auto_retention(active_store=runtime.active_store, _retention_state=runtime._retention_state)
-        return AgentRuntimeSchedulerTickResponse(
-            engagement_id=engagement_id,
-            tick_id=tick_id,
-            materialized_task_ids=tuple(materialized_task_ids),
-            claimed_task_ids=tuple(assignment.task_id for assignment in assignments),
-            skipped_task_ids=tuple(dict.fromkeys(skipped_task_ids)),
-            assignments=tuple(assignments),
-            events=tuple(events),
-            reason=claim_reason,
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
-        response_model=AgentRuntimeWorkerReportResponse,
-    )
-    def report_engagement_agent_runtime_worker_result(
-        engagement_id: str,
-        task_id: str,
-        request: AgentRuntimeWorkerReportRequest,
-    ) -> AgentRuntimeWorkerReportResponse:
-        return _apply_worker_report(engagement_id, task_id, request, runtime=runtime)
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:dispatch",
-        response_model=AgentRuntimeDispatchResponse,
-    )
-    def dispatch_engagement_agent_runtime_tasks(
-        engagement_id: str,
-        request: AgentRuntimeDispatchRequest,
-    ) -> AgentRuntimeDispatchResponse:
-        _require_legacy_execution()
-        runtime.active_store.get_engagement(engagement_id)
-        dispatch_id = f"runtime_dispatch_{uuid4().hex}"
-        worker_kinds, filtered_worker_kinds = _runtime_dispatch_worker_kinds(request.worker_kinds)
-        if not request.worker_kinds:
-            decision = AgentRuntimeDispatchDecision(
-                severity="idle",
-                summary=(
-                    f"Dispatch {dispatch_id} did not run because no explicit maintenance worker kinds were requested. "
-                    "Normal production execution is owned by the Agent Worker LLM tool loop."
-                ),
-                next_action=(
-                    "use_agent_worker_or_diagnostics"
-                ),
-                stop_reason_hint="maintenance_worker_kinds_required",
-            )
-            skipped_event = emit_control_plane_event(runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.dispatch_skipped",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "reason": "no explicit maintenance worker kinds requested; production Agent Worker owns normal execution",
-                    "production_owner": "agent_worker_llm_tool_loop",
-                    "filtered_worker_kinds": [],
-                },
-            )
-            completed_event = emit_control_plane_event(runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.dispatch_completed",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "tick_id": "",
-                    "claimed_task_ids": [],
-                    "executed_task_ids": [],
-                    "skipped_task_ids": [],
-                    "dry_run": request.dry_run,
-                    "task_result_count": 0,
-                    "filtered_worker_kinds": [],
-                    "decision": decision.model_dump(mode="json"),
-                },
-            )
-            return AgentRuntimeDispatchResponse(
-                engagement_id=engagement_id,
-                dispatch_id=dispatch_id,
-                tick_id="",
-                decision=decision,
-                events=(skipped_event, completed_event),
-                metrics={
-                    "claimed_task_count": 0,
-                    "executed_task_count": 0,
-                    "skipped_task_count": 0,
-                    "filtered_worker_kind_count": 0,
-                    "problem_count": 0,
-                    "requires_user_attention": False,
-                    "dry_run": request.dry_run,
-                    "maintenance_worker_kinds_required": True,
-                },
-                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
-            )
-        if request.worker_kinds and not worker_kinds:
-            decision = _runtime_dispatch_decision(
-                dispatch_id=dispatch_id,
-                task_results=(),
-                claimed_task_ids=(),
-                skipped_task_ids=(),
-                filtered_worker_kinds=filtered_worker_kinds,
-                dry_run=request.dry_run,
-            )
-            skipped_event = emit_control_plane_event(runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.dispatch_skipped",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "reason": "control-plane fallback dispatcher only handles deterministic maintenance workers; production Agent Worker owns LLM tool-loop execution",
-                    "filtered_worker_kinds": list(filtered_worker_kinds),
-                },
-            )
-            completed_event = emit_control_plane_event(runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.dispatch_completed",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "tick_id": "",
-                    "claimed_task_ids": [],
-                    "executed_task_ids": [],
-                    "skipped_task_ids": [],
-                    "dry_run": request.dry_run,
-                    "task_result_count": 0,
-                    "filtered_worker_kinds": list(filtered_worker_kinds),
-                    "decision": decision.model_dump(mode="json"),
-                },
-            )
-            return AgentRuntimeDispatchResponse(
-                engagement_id=engagement_id,
-                dispatch_id=dispatch_id,
-                tick_id="",
-                decision=decision,
-                events=(skipped_event, completed_event),
-                metrics={
-                    "claimed_task_count": 0,
-                    "executed_task_count": 0,
-                    "skipped_task_count": 0,
-                    "filtered_worker_kind_count": len(filtered_worker_kinds),
-                    "problem_count": decision.problem_count,
-                    "requires_user_attention": decision.requires_user_attention,
-                    "dry_run": request.dry_run,
-                },
-                snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
-            )
-        tick = tick_engagement_agent_runtime_scheduler(
-            engagement_id,
-            AgentRuntimeSchedulerTickRequest(
-                actor_id=request.actor_id,
-                ensure_plan_materialized=request.ensure_plan_materialized,
-                include_supervisor=False,
-                include_completed=request.include_completed,
-                include_planned=request.include_planned,
-                include_waiting_user=request.include_waiting_user,
-                agent_roles=tuple(role for role in request.agent_roles if role != "host_pentest"),
-                worker_kinds=worker_kinds,
-                execution_owner="maintenance_dispatcher",
-                target_asset_ids=request.target_asset_ids,
-                host_run_id=request.host_run_id,
-                max_claims=request.max_tasks,
-                max_active_leases=request.max_active_leases,
-                per_role_limit=request.per_role_limit,
-                ttl_seconds=request.ttl_seconds,
-                holder_prefix=request.holder_prefix,
-                worker_id_prefix=request.worker_id_prefix,
-                reason=f"{request.reason}; dispatch_id={dispatch_id}",
-                # Explicit maintenance dispatcher: it only claims deterministic
-                # maintenance worker kinds (never production LLM tasks).
-                allow_claims=True,
-            ),
-        )
-        events: list[AgentEvent] = list(tick.events)
-        results: list[AgentRuntimeDispatchTaskResult] = []
-        executed_task_ids: list[str] = []
-        skipped_task_ids: list[str] = list(tick.skipped_task_ids)
-        if filtered_worker_kinds:
-            skipped_event = emit_control_plane_event(runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.dispatch_skipped",
-                actor=request.actor_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_dispatch/1",
-                    "dispatch_id": dispatch_id,
-                    "reason": "maintenance dispatcher only handles tasks explicitly owned by maintenance_dispatcher; production Agent Worker owns LLM tool-loop execution",
-                    "filtered_worker_kinds": list(filtered_worker_kinds),
-                },
-            )
-            events.append(skipped_event)
-        for assignment in tick.assignments:
-            task = _runtime_task_by_id(engagement_id, assignment.task_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-            result, result_events = _dispatch_single_runtime_task(
-                engagement_id=engagement_id,
-                task=task,
-                request=request,
-                dispatch_id=dispatch_id, runtime=runtime
-            )
-            results.append(result)
-            events.extend(result_events)
-            if not result.skipped_reason:
-                executed_task_ids.append(task.task_id)
-            else:
-                skipped_task_ids.append(task.task_id)
-        decision = _runtime_dispatch_decision(
-            dispatch_id=dispatch_id,
-            task_results=tuple(results),
-            claimed_task_ids=tick.claimed_task_ids,
-            skipped_task_ids=tuple(skipped_task_ids),
-            filtered_worker_kinds=filtered_worker_kinds,
-            dry_run=request.dry_run,
-        )
-        completed_event = emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="agent_runtime.dispatch_completed",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_dispatch/1",
-                "dispatch_id": dispatch_id,
-                "tick_id": tick.tick_id,
-                "claimed_task_ids": list(tick.claimed_task_ids),
-                "executed_task_ids": executed_task_ids,
-                "skipped_task_ids": skipped_task_ids,
-                "dry_run": request.dry_run,
-                "task_result_count": len(results),
-                "filtered_worker_kinds": list(filtered_worker_kinds),
-                "decision": decision.model_dump(mode="json"),
-            },
-        )
-        events.append(completed_event)
-        return AgentRuntimeDispatchResponse(
-            engagement_id=engagement_id,
-            dispatch_id=dispatch_id,
-            tick_id=tick.tick_id,
-            claimed_task_ids=tick.claimed_task_ids,
-            executed_task_ids=tuple(executed_task_ids),
-            skipped_task_ids=tuple(_dedupe_preserve_order(skipped_task_ids)),
-            task_results=tuple(results),
-            decision=decision,
-            events=tuple(events),
-            metrics={
-                "claimed_task_count": len(tick.claimed_task_ids),
-                "executed_task_count": len(executed_task_ids),
-                "skipped_task_count": len(set(skipped_task_ids)),
-                "filtered_worker_kind_count": len(filtered_worker_kinds),
-                "problem_count": decision.problem_count,
-                "requires_user_attention": decision.requires_user_attention,
-                "dry_run": request.dry_run,
-            },
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
-        )
-
-    @app.post(
-        "/engagements/{engagement_id}/agent-runtime:dispatch-loop",
-        response_model=AgentRuntimeDispatchLoopResponse,
-    )
-    def dispatch_engagement_agent_runtime_loop(
-        engagement_id: str,
-        request: AgentRuntimeDispatchLoopRequest,
-    ) -> AgentRuntimeDispatchLoopResponse:
-        _require_legacy_execution()
-        runtime.active_store.get_engagement(engagement_id)
-        loop_id = f"runtime_dispatch_loop_{uuid4().hex}"
-        dispatches: list[AgentRuntimeDispatchResponse] = []
-        events: list[AgentEvent] = []
-        stop_reason = "max_rounds_reached"
-        for round_index in range(request.max_rounds):
-            dispatch_request = request.dispatch.model_copy(
-                update={
-                    "actor_id": request.actor_id,
-                    "reason": f"{request.reason}; loop_id={loop_id}; round={round_index + 1}",
-                }
-            )
-            dispatch = dispatch_engagement_agent_runtime_tasks(engagement_id, dispatch_request)
-            dispatches.append(dispatch)
-            events.extend(dispatch.events)
-            result_statuses = {result.status for result in dispatch.task_results}
-            has_blocker = any(result.blockers for result in dispatch.task_results)
-            if request.stop_on_no_claims and not dispatch.claimed_task_ids:
-                stop_reason = dispatch.decision.stop_reason_hint or "no_claimable_safe_worker"
-                break
-            if request.stop_on_blocker and (has_blocker or result_statuses.intersection({"failed", "blocked"})):
-                stop_reason = "worker_blocker"
-                break
-            if request.stop_on_waiting_user and "waiting_user" in result_statuses:
-                stop_reason = "waiting_user"
-                break
-            if request.stop_on_deferred and "deferred" in result_statuses:
-                stop_reason = "deferred"
-                break
-        decision = _runtime_dispatch_loop_decision(
-            loop_id=loop_id,
-            stop_reason=stop_reason,
-            dispatches=tuple(dispatches),
-            dry_run=request.dispatch.dry_run,
-        )
-        loop_event = emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="agent_runtime.dispatch_loop_completed",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_dispatch_loop/1",
-                "loop_id": loop_id,
-                "stop_reason": stop_reason,
-                "dispatch_ids": [dispatch.dispatch_id for dispatch in dispatches],
-                "round_count": len(dispatches),
-                "claimed_task_count": sum(len(dispatch.claimed_task_ids) for dispatch in dispatches),
-                "executed_task_count": sum(len(dispatch.executed_task_ids) for dispatch in dispatches),
-                "dry_run": request.dispatch.dry_run,
-                "decision": decision.model_dump(mode="json"),
-            },
-        )
-        events.append(loop_event)
-        return AgentRuntimeDispatchLoopResponse(
-            engagement_id=engagement_id,
-            loop_id=loop_id,
-            stop_reason=stop_reason,
-            dispatches=tuple(dispatches),
-            decision=decision,
-            events=tuple(events),
-            metrics={
-                "round_count": len(dispatches),
-                "claimed_task_count": sum(len(dispatch.claimed_task_ids) for dispatch in dispatches),
-                "executed_task_count": sum(len(dispatch.executed_task_ids) for dispatch in dispatches),
-                "blocked_result_count": sum(
-                    1
-                    for dispatch in dispatches
-                    for result in dispatch.task_results
-                    if result.status in {"failed", "blocked"} or result.blockers
-                ),
-                "waiting_user_result_count": sum(
-                    1 for dispatch in dispatches for result in dispatch.task_results if result.status == "waiting_user"
-                ),
-                "deferred_result_count": sum(
-                    1 for dispatch in dispatches for result in dispatch.task_results if result.status == "deferred"
-                ),
-                "problem_count": decision.problem_count,
-                "requires_user_attention": decision.requires_user_attention,
-                "dry_run": request.dispatch.dry_run,
-            },
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
-        )
-
-    @app.post("/engagements/{engagement_id}/agent-runtime/tasks", response_model=AgentRuntimeMutationResponse)
-    def create_engagement_agent_runtime_task(
-        engagement_id: str,
-        request: AgentRuntimeTaskCreateRequest,
-    ) -> AgentRuntimeMutationResponse:
-        execution_owner = str(request.metadata.get("execution_owner") or "agent_worker")
-        if execution_owner != "runtime_v3":
-            _require_legacy_execution()
-        engagement = runtime.active_store.get_engagement(engagement_id)
-        if engagement_cancelled(runtime.active_store.list_events(engagement_id)):
-            raise ContractViolation(
-                "engagement_cancelled: this project is cancelled; restore it before "
-                "creating work"
-            )
-        # F66 (I-B): a task may not be bound to a Host run that is already
-        # terminal.  r21 minted 178 ``retry.report_writer.*`` tasks for a run
-        # that had been finished for ~12 hours because this path never asked.
-        if request.host_run_id:
-            runtime.active_host_scheduler.assert_accepts_new_tasks(
-                engagement_id, request.host_run_id
-            )
-        elif engagement_is_settled(runtime.active_store.list_events(engagement_id)):
-            # F66 (I-B, engagement scope): once the daemon settles a finished
-            # engagement, unbound work may not be minted again.  r21 grew from a
-            # clean settle to 169 open tasks this way (retries carry no
-            # host_run_id).  Re-enabling the pool is the explicit way back.
-            raise ContractViolation(
-                f"engagement {engagement_id} is settled: enable the worker pool "
-                "(or continue a session) before creating work"
-            )
-        flow_state = _build_flow_state(
-            engagement_id,
-            assets=runtime.active_store.list_assets(engagement_id),
-            assessment=runtime.active_store.get_web_assessment(engagement_id),
-            host_runs=runtime.active_store.list_host_runs(engagement_id),
-            model_provider=None,
-            events=runtime.active_store.list_events(engagement_id),
-        )
-        task = task_from_create_request(
-            engagement_id=engagement_id,
-            current_phase=flow_state.current_phase,
-            request=request,
-        )
-        snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-        session_has_active_task = any(
-            item.session_id == task.session_id
-            and item.lease is not None
-            and item.lease.status == "active"
-            for item in snapshot.tasks
-        )
-        task = task.model_copy(update={"status": "planned" if session_has_active_task else "ready"})
-        event = emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="agent_runtime.task_created",
-            actor=request.actor_id,
-            run_id=task.host_run_id,
-            mission_id=task.mission_id,
-            conversation_id=task.conversation_id,
-            graph_run_id=task.graph_run_id,
-            payload={"task": task.model_dump(mode="json")},
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement.engagement_id,
-            task=task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
-        )
 
     # ------------------------------------------------------------------
     # Authentication & multi-tenant isolation (stage A: auth foundation).
@@ -21160,15 +20074,6 @@ def create_app(
     register_engagement_lifecycle_routes(
         app,
         active_store=active_store,
-        active_host_scheduler=active_host_scheduler,
-        current_engagement_agent_runtime=partial(
-            current_engagement_agent_runtime,
-            active_store=active_store,
-            active_model_config_store=active_model_config_store,
-        ),
-        runtime_session_by_id=_runtime_session_by_id,
-        runtime_session_tasks=_runtime_session_tasks,
-        pause_session_core=pause_session_core,
         invalidate_engagements_view=engagements_view_cache.invalidate,
     )
 
@@ -22125,8 +21030,6 @@ def create_app(
     runtime.control_plane_worker_client = control_plane_worker_client
     runtime.control_plane_execution_enabled = control_plane_execution_enabled
     runtime.graph_continuation_lock = graph_continuation_lock
-    runtime.report_engagement_agent_runtime_worker_result = report_engagement_agent_runtime_worker_result
-    runtime.prepare_host_runs = prepare_host_runs
 
 
 
@@ -22146,7 +21049,6 @@ def create_app(
         _require_admin=_require_admin,
         active_schedule_registry=active_schedule_registry,
         active_store=active_store,
-        create_engagement_agent_runtime_task=create_engagement_agent_runtime_task,
     )
 
 
@@ -22317,7 +21219,6 @@ def create_app(
             engagements_view_cache=engagements_view_cache,
             daemon_engagements_view_cache=daemon_engagements_view_cache,
         ),
-        fork_engagement_agent_runtime_session=fork_engagement_agent_runtime_session,
         locate_conversation=partial(locate_conversation, runtime=runtime),
         missions_view_cache=missions_view_cache,
     )
@@ -22428,16 +21329,6 @@ def create_app(
         app,
         _require_admin=_require_admin,
     )
-    register_agent_framework_routes(
-        app,
-        _execute_engagement_agent_graph=partial(_execute_engagement_agent_graph, runtime=runtime),
-        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-        active_settings=active_settings,
-        active_store=active_store,
-        model_routing_enabled=bool(getattr(getattr(getattr(runtime, "active_app_config", None), "run", None), "model_routing", False)),
-        legacy_execution_enabled=active_settings.allow_legacy_execution,
-    )
-
     runtime_v3_engagement_starter_holder: dict[str, Any] = {}
     runtime_v3_store_holder: dict[str, Any] = {}
 
@@ -22819,7 +21710,6 @@ def create_app(
         app,
         active_playbook_registry=active_playbook_registry,
         active_store=active_store,
-        create_engagement_agent_runtime_task=create_engagement_agent_runtime_task,
     )
 
     register_project_memory_routes(
@@ -22848,11 +21738,6 @@ def create_app(
         app,
     )
 
-    register_workers_routes(
-        app,
-        active_worker_registry=active_worker_registry,
-    )
-
     register_regression_routes(
         app,
         _audit_governance=_audit_governance,
@@ -22867,118 +21752,6 @@ def create_app(
         conversations_view_cache=conversations_view_cache,
         current_mission_projection=partial(current_mission_projection, runtime=runtime),
     )
-    register_engagement_agent_runtime_routes(
-        app,
-        _MODEL_STREAM_ENTRY_LIMIT=_MODEL_STREAM_ENTRY_LIMIT,
-        _MODEL_STREAM_KEY_LIMIT=_MODEL_STREAM_KEY_LIMIT,
-        _WorkerPoolPreflightInProcessClient=_WorkerPoolPreflightInProcessClient,
-        _agent_tool_loop_turn_records=_agent_tool_loop_turn_records,
-        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store, active_settings=active_settings, agent_worker_daemon=agent_worker_daemon),
-        _apply_operator_intake_amendment=partial(_apply_operator_intake_amendment, runtime=runtime),
-        _apply_session_worker_pool_control=partial(_apply_session_worker_pool_control, active_model_config_store=active_model_config_store, active_store=active_store),
-        _bootstrap_passive_discovery=partial(_bootstrap_passive_discovery, runtime=runtime),
-        _bootstrap_web_surface_probe=partial(_bootstrap_web_surface_probe, runtime=runtime),
-        _build_runtime_task_agent_context=partial(_build_runtime_task_agent_context, runtime=runtime),
-        _cached_runtime_task_agent_execution_envelope=partial(_cached_runtime_task_agent_execution_envelope, runtime=runtime),
-        _compact_mapping_for_event=_compact_mapping_for_event,
-        _compact_tool_loop_message=_compact_tool_loop_message,
-        _dispatch_governance=partial(_dispatch_governance, active_hook_registry=active_hook_registry, active_notification_outbox=active_notification_outbox, active_notification_registry=active_notification_registry, active_store=active_store),
-        _dispatch_host_handoff_worker=partial(_dispatch_host_handoff_worker, runtime=runtime),
-        _dispatch_single_runtime_task=partial(_dispatch_single_runtime_task, runtime=runtime),
-        _engagement_uncached_remaining=_engagement_uncached_remaining,
-        _target_tool_loop_worker_report_projection=_target_tool_loop_worker_report_projection,
-        _maybe_run_auto_retention=partial(_maybe_run_auto_retention, active_store=active_store, _retention_state=_retention_state),
-        _model_stream_tail=partial(_model_stream_tail, model_stream_lock=model_stream_lock, model_stream_store=model_stream_store),
-        _process_skill_intelligence_report=partial(_process_skill_intelligence_report, runtime=runtime),
-        _process_web_agent_report=partial(_process_web_agent_report, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown),
-        _push_runtime_entity_graph_candidates=partial(_push_runtime_entity_graph_candidates, active_knowledge_sql_store=active_knowledge_sql_store),
-        _release_gate_blocked_tasks=partial(_release_gate_blocked_tasks, active_model_config_store=active_model_config_store, active_store=active_store),
-        _runtime_entities_from_report_metadata=_runtime_entities_from_report_metadata,
-        _runtime_reap_expired_leases_if_enabled=partial(_runtime_reap_expired_leases_if_enabled, active_model_config_store=active_model_config_store, active_store=active_store),
-        _runtime_session_by_id=_runtime_session_by_id,
-        _runtime_session_cockpit_response=partial(_runtime_session_cockpit_response, runtime=runtime),
-        _runtime_session_fork_source_task=_runtime_session_fork_source_task,
-        _runtime_session_tasks=_runtime_session_tasks,
-        _runtime_task_agent_execution_envelope=partial(_runtime_task_agent_execution_envelope, runtime=runtime),
-        _runtime_task_by_id=partial(_runtime_task_by_id, active_model_config_store=active_model_config_store, active_store=active_store),
-        _runtime_task_light_by_id=partial(_runtime_task_light_by_id, active_model_config_store=active_model_config_store, active_store=active_store, _runtime_task_light_cache=_runtime_task_light_cache),
-        _runtime_worker_pool_status=partial(_runtime_worker_pool_status, active_model_config_store=active_model_config_store, active_store=active_store),
-        _sync_subagent_graph_status_from_task=partial(_sync_subagent_graph_status_from_task, active_model_config_store=active_model_config_store, active_store=active_store),
-        _validate_worker_lease=_validate_worker_lease,
-        _validate_worker_report_lease=_validate_worker_report_lease,
-        active_canary_store=active_canary_store,
-        active_capability_telemetry_store=active_capability_telemetry_store,
-        active_channel_journal_store=active_channel_journal_store,
-        active_settings=active_settings,
-        active_skill_learning_store=active_skill_learning_store,
-        active_store=active_store,
-        current_engagement_agent_runtime=partial(current_engagement_agent_runtime, active_model_config_store=active_model_config_store, active_store=active_store),
-        current_mission_projection=partial(current_mission_projection, runtime=runtime),
-        dispatch_engagement_agent_runtime_loop=dispatch_engagement_agent_runtime_loop,
-        dispatch_engagement_agent_runtime_tasks=dispatch_engagement_agent_runtime_tasks,
-        execution_core_registry=execution_core_registry,
-        http_exchange_store=http_exchange_store,
-        model_stream_lock=model_stream_lock,
-        model_stream_store=model_stream_store,
-        report_engagement_agent_runtime_worker_result=report_engagement_agent_runtime_worker_result,
-        schedule_control_plane_worker_after_graph=partial(
-            _schedule_control_plane_worker_after_graph,
-            runtime=runtime,
-        ),
-        tick_engagement_agent_runtime_scheduler=tick_engagement_agent_runtime_scheduler,
-        tool_gate_consume_lock=tool_gate_consume_lock,
-    )
-    register_engagement_host_routes(
-        app,
-        _cancel_host_runtime_tasks=partial(_cancel_host_runtime_tasks, active_model_config_store=active_model_config_store, active_store=active_store),
-        _enqueue_report_writer=partial(_enqueue_report_writer, runtime=runtime),
-        _ensure_host_mission_control_records=partial(_ensure_host_mission_control_records, active_store=active_store),
-        _inherit_host_mission_context=_inherit_host_mission_context,
-        _initialize_prepared_host_graph=partial(_initialize_prepared_host_graph, runtime=runtime),
-        active_host_scheduler=active_host_scheduler,
-        active_knowledge_catalog_store=active_knowledge_catalog_store,
-        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-        active_knowledge_registry=active_knowledge_registry,
-        active_knowledge_sql_store=active_knowledge_sql_store,
-        active_mcp_connector_store=active_mcp_connector_store,
-        active_model_config_store=active_model_config_store,
-        active_settings=active_settings,
-        active_skill_registry=active_skill_registry,
-        active_store=active_store,
-        conversations_view_cache=conversations_view_cache,
-        daemon_engagements_view_cache=daemon_engagements_view_cache,
-        engagements_view_cache=engagements_view_cache,
-        execution_core_registry=execution_core_registry,
-        missions_view_cache=missions_view_cache,
-        store=store,
-    )
-
-    register_engagement_agent_graph_routes(
-        app,
-        _agent_inbox_text=_agent_inbox_text,
-        _deliver_agent_inbox=partial(_deliver_agent_inbox, active_model_config_store=active_model_config_store, active_store=active_store),
-        _task_conversation_id_for_agent=partial(_task_conversation_id_for_agent, active_model_config_store=active_model_config_store, active_store=active_store),
-        active_skill_registry=active_skill_registry,
-        active_store=active_store,
-        active_subagent_profile_config_store=active_subagent_profile_config_store,
-        current_engagement_agent_runtime=partial(current_engagement_agent_runtime, active_model_config_store=active_model_config_store, active_store=active_store),
-    )
-
-    register_engagement_agent_actions_routes(
-        app,
-        _distill_skill_draft_from_web_assessment=partial(_distill_skill_draft_from_web_assessment, runtime=runtime),
-        active_knowledge_catalog_store=active_knowledge_catalog_store,
-        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-        active_knowledge_registry=active_knowledge_registry,
-        active_knowledge_sql_store=active_knowledge_sql_store,
-        active_mcp_connector_store=active_mcp_connector_store,
-        active_model_config_store=active_model_config_store,
-        active_settings=active_settings,
-        active_skill_registry=active_skill_registry,
-        active_store=active_store,
-        current_engagement_agent_runtime=partial(current_engagement_agent_runtime, active_model_config_store=active_model_config_store, active_store=active_store),
-    )
-
     register_engagement_attack_chain_routes(
         app,
         active_host_scheduler=active_host_scheduler,
@@ -23159,13 +21932,9 @@ def create_app(
         _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store, active_settings=active_settings, agent_worker_daemon=agent_worker_daemon),
         _apply_operator_intake_amendment=partial(_apply_operator_intake_amendment, runtime=runtime),
         _audit_governance=_audit_governance,
-        _cancel_host_runtime_tasks=partial(_cancel_host_runtime_tasks, active_model_config_store=active_model_config_store, active_store=active_store),
-        _complete_host_runtime_start_coordination_tasks=partial(_complete_host_runtime_start_coordination_tasks, active_model_config_store=active_model_config_store, active_store=active_store),
-        _execute_engagement_agent_graph=partial(_execute_engagement_agent_graph, runtime=runtime),
         _require_admin=_require_admin,
         _tenant_owner_from_request=partial(_tenant_owner_from_request, active_auth_backend=active_auth_backend, active_settings=active_settings),
         active_config_snapshot_store=active_config_snapshot_store,
-        active_host_scheduler=active_host_scheduler,
         active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_mcp_connector_store=active_mcp_connector_store,
         active_model_config_store=active_model_config_store,
@@ -23174,13 +21943,11 @@ def create_app(
         active_skill_registry=active_skill_registry,
         active_store=active_store,
         cached_operator_intake_plan=partial(cached_operator_intake_plan, operator_intake_plan_cache=operator_intake_plan_cache, operator_intake_plan_cache_lock=operator_intake_plan_cache_lock),
-        current_engagement_agent_runtime=partial(current_engagement_agent_runtime, active_model_config_store=active_model_config_store, active_store=active_store),
         current_mission_projection=partial(current_mission_projection, runtime=runtime),
         dns_interaction_server=dns_interaction_server,
         interaction_server=interaction_server,
         interaction_store=interaction_store,
         ldap_interaction_server=ldap_interaction_server,
-        materialize_engagement_agent_runtime_plan=materialize_engagement_agent_runtime_plan,
         model_stream_lock=model_stream_lock,
         model_stream_store=model_stream_store,
         start_runtime_v3_run=_start_runtime_v3_run,

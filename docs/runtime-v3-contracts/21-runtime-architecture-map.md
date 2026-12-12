@@ -117,8 +117,8 @@ capabilities never fall back after a possible effect; they return an explicit
 transport/effect error for readback and cleanup.
 
 Environment profile `allowed_packs` is a catalog ceiling. The task adapter or
-task-type default selects active packs; dynamic search can activate only packs
-inside the ceiling. Preflight then removes locally unavailable capabilities and
+default runtime catalog defines active packs; task type is only an
+evaluation/report classification and cannot change the tool catalog. Dynamic search can activate only packs inside the ceiling. Preflight then removes locally unavailable capabilities and
 projects the reason into the workboard. Persistent browser and shell resources
 are registered as pack cleanup hooks and are closed on terminal, cancel and
 manager-exit paths.

@@ -6,15 +6,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_host_target_loop_is_cleared_before_recovery_requests() -> None:
+def test_deleted_host_target_loop_state_is_not_requested_by_the_frontend() -> None:
     source = (
         ROOT / "apps/web/src/app/useHostRecoveryActions.ts"
     ).read_text(encoding="utf-8")
 
-    clear = source.index("setHostTargetLoopState(null);")
-    request = source.index("const [payload, targetLoopPayload] = await Promise.all")
-    assert clear < request
-    assert "must not leave the previous snapshot" in source
+    assert "api.hostTargetLoopState" not in source
+    assert "targetLoopPayload" not in source
+    assert "setHostTargetLoopState(null);" in source
 
 
 def test_task_evidence_count_prefers_canonical_zero_instead_of_falling_through() -> None:

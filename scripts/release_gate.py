@@ -125,6 +125,51 @@ def _test_reference_exists(reference: str, *, root: Path) -> bool:
     return bool(re.search(rf"\bdef\s+{re.escape(test_name)}\s*\(", source))
 
 
+def _retired_test_prefixes(ledger: Mapping[str, Any]) -> tuple[str, ...]:
+    prefixes: list[str] = []
+    for raw in ledger.get("retired_components") or ():
+        if not isinstance(raw, Mapping):
+            continue
+        prefixes.extend(
+            str(item).strip()
+            for item in raw.get("retired_test_prefixes") or ()
+            if str(item).strip()
+        )
+    return tuple(prefixes)
+
+
+def _validate_retired_components(
+    ledger: Mapping[str, Any],
+    *,
+    root: Path,
+) -> list[str]:
+    errors: list[str] = []
+    for index, raw in enumerate(ledger.get("retired_components") or ()):
+        if not isinstance(raw, Mapping):
+            errors.append(f"invalid_retired_component:{index}")
+            continue
+        component_id = str(raw.get("id") or "").strip()
+        if not component_id:
+            errors.append(f"retired_component_missing_id:{index}")
+        removed = _items(raw.get("removed_source_paths"))
+        replacements = _items(raw.get("replacement_tests"))
+        if not removed:
+            errors.append(f"retired_component_without_removed_paths:{component_id}")
+        if not replacements:
+            errors.append(f"retired_component_without_replacements:{component_id}")
+        for path_text in removed:
+            if _relative_exists(path_text, root=root):
+                errors.append(
+                    f"retired_source_still_exists:{component_id}:{path_text}"
+                )
+        for reference in replacements:
+            if not _test_reference_exists(reference, root=root):
+                errors.append(
+                    f"missing_retired_component_replacement:{component_id}:{reference}"
+                )
+    return errors
+
+
 def evaluate_closure_ledger(
     ledger: Mapping[str, Any],
     *,
@@ -136,6 +181,8 @@ def evaluate_closure_ledger(
     errors: list[str] = []
     if str(ledger.get("schema_version") or "") != LEDGER_SCHEMA:
         errors.append("ledger_schema_mismatch")
+    errors.extend(_validate_retired_components(ledger, root=root))
+    retired_prefixes = _retired_test_prefixes(ledger)
     policy = (
         ledger.get("release_policy")
         if isinstance(ledger.get("release_policy"), Mapping)
@@ -197,10 +244,18 @@ def evaluate_closure_ledger(
                 row_errors.append("closed_without_replay_evidence")
             for evidence in _items(row.get("replay_evidence")):
                 if not _relative_exists(evidence, root=root):
-                    row_errors.append(f"missing_replay_evidence:{evidence}")
+                    if not any(
+                        evidence.startswith(prefix)
+                        for prefix in retired_prefixes
+                    ):
+                        row_errors.append(f"missing_replay_evidence:{evidence}")
         for reference in _items(row.get("fail_first_tests")):
             if not _test_reference_exists(reference, root=root):
-                row_errors.append(f"missing_fail_first_test:{reference}")
+                if not any(
+                    reference.startswith(prefix)
+                    for prefix in retired_prefixes
+                ):
+                    row_errors.append(f"missing_fail_first_test:{reference}")
         if status == "fixed_awaiting_replay":
             if not str(row.get("fix_commit") or "").strip():
                 row_errors.append("fixed_without_commit")

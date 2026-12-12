@@ -26,62 +26,17 @@ def test_product_default_freezes_legacy_execution(monkeypatch) -> None:
     assert cli.agent_worker_mode == "disabled"
 
 
-def test_legacy_graph_host_and_worker_writes_fail_closed_by_default() -> None:
+def test_legacy_graph_host_and_worker_routes_are_deleted() -> None:
     settings = ServerSettings(
         allow_legacy_execution=False,
         agent_worker_mode="disabled",
     )
-    client = TestClient(create_app(store=InMemoryControlPlaneStore(), settings=settings))
+    app = create_app(store=InMemoryControlPlaneStore(), settings=settings)
+    paths = {getattr(route, "path", "") for route in app.routes}
 
-    graph = client.post(
-        "/engagements/eng-frozen/agent-framework/graph:run",
-        json={"explicit_goal": "legacy graph request"},
-    )
-    host = client.post(
-        "/engagements/eng-frozen/host-runs:prepare",
-        json={"asset_ids": ["asset-1"]},
-    )
-    worker = client.post(
-        "/engagements/eng-frozen/agent-runtime/tasks",
-        json={
-            "agent_role": "supervisor",
-            "title": "legacy task",
-            "objective": "legacy task must not start",
-        },
-    )
-    claim = client.post(
-        "/engagements/eng-frozen/agent-runtime/tasks:claim-next",
-        json={},
-    )
-    scheduler = client.post(
-        "/engagements/eng-frozen/agent-runtime:scheduler-tick",
-        json={},
-    )
-    dispatch = client.post(
-        "/engagements/eng-frozen/agent-runtime:dispatch",
-        json={"worker_kinds": []},
-    )
-    dispatch_loop = client.post(
-        "/engagements/eng-frozen/agent-runtime:dispatch-loop",
-        json={"dispatch": {"worker_kinds": []}},
-    )
-    pool_tick = client.post(
-        "/engagements/eng-frozen/agent-runtime/worker-pool:tick",
-        json={},
-    )
-
-    for response in (
-        graph,
-        host,
-        worker,
-        claim,
-        scheduler,
-        dispatch,
-        dispatch_loop,
-        pool_tick,
-    ):
-        assert response.status_code == 409
-        assert "frozen" in response.json()["detail"]
+    assert not any(path.startswith("/engagements/") and "agent-framework" in path for path in paths)
+    assert not any(path.startswith("/engagements/") and "host-runs" in path for path in paths)
+    assert not any(path.startswith("/engagements/") and "agent-runtime" in path for path in paths)
 
 
 def test_explicit_migration_mode_is_the_only_legacy_opt_in() -> None:

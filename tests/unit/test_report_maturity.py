@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import sys
 from pathlib import Path
@@ -500,61 +500,6 @@ def test_process_stats_counts_tool_outcomes_not_lifecycle_events() -> None:
     assert by_stage["reporting"]["estimated_cost_usd"] >= 0.0
 
 
-def test_project_report_stage_rollup_keeps_no_body_when_the_writer_is_off(monkeypatch) -> None:
-    """The rollup readings reach the report; the body stays empty without a model.
-
-    ``NETSEC_REPORT_NARRATIVE=0`` means "do not ask the writer", so there is no body --
-    and, since 2026-09-20, no platform-authored substitute either: the draft is persisted
-    with an empty narrative and no markdown, which is the state the console already words
-    as "报告正文尚未生成" and the export repeats as "报告尚未生成".
-    """
-
-    monkeypatch.setenv("NETSEC_REPORT_NARRATIVE", "0")
-    client = TestClient(create_app())
-    eng_id = "eng-report-maturity-1"
-    _seed_engagement(client, eng_id)
-
-    live = client.get(f"/engagements/{eng_id}/report?view=live")
-    assert live.status_code == 200, live.text
-    payload = live.json()
-    sections = {section["section_id"]: section for section in payload["sections"]}
-    assert "stage_reports" in sections, list(sections)
-    assert sections["stage_reports"]["items"], "project report should roll up stage reports"
-    # F19: the "why did this run look like this" readings have to reach the report
-    # too, not only the side tools -- a reading nobody publishes is a reading the
-    # operator cannot use, and a *missing* zero is not the same as a measured zero.
-    metrics = payload["metrics"]
-    for key in (
-        "model_route_decision_count",
-        "model_proposal_recovered_count",
-        "platform_limitation_total",
-        "platform_limitation_counts",
-        "tool_failure_count",
-        "tool_failure_repaired_count",
-        "tool_failure_repeated_count",
-        "tool_failure_no_retry_count",
-        "tool_failure_repaired_ratio",
-        "tool_failure_by_class",
-        "tool_failure_class_mismatch_count",
-        "artifact_read_count",
-        "artifact_read_resolved_count",
-        "artifact_read_resolvable_ratio",
-        "artifact_read_by_form",
-        "dialect_rows_seen",
-        "dialect_rows_illegal",
-        "dialect_normalization_rate",
-    ):
-        assert key in metrics, key
-
-    draft = client.post(
-        f"/engagements/{eng_id}/reports:draft",
-        json={"actor_id": "operator", "response_language": "en-US", "note": "maturity"},
-    )
-    assert draft.status_code == 200, draft.text
-    draft_payload = draft.json()
-    assert draft_payload["lifecycle_status"] == "draft"
-    assert draft_payload["narrative"] == ""
-    assert draft_payload["markdown"] == ""
 
 
 
@@ -742,30 +687,6 @@ def test_judgement_section_does_not_rebuild_a_second_truth_from_events() -> None
     assert "Canonical verdicts: 1; accepted 0" in section.summary
 
 
-def test_host_mission_report_includes_web_assessment_context(monkeypatch) -> None:
-    monkeypatch.setenv("NETSEC_REPORT_NARRATIVE", "0")
-    client = TestClient(create_app())
-    eng_id = "eng-report-maturity-2"
-    _seed_engagement(client, eng_id)
-
-    missions = client.get("/missions").json()["missions"]
-    host_mission = next(
-        (
-            item
-            for item in missions
-            if item["engagement_id"] == eng_id and item["mission_type"] == "host_pentest"
-        ),
-        None,
-    )
-    assert host_mission is not None, "prepared host run should expose a Host mission"
-    live = client.get(f"/missions/{host_mission['mission_id']}/report?view=live")
-    assert live.status_code == 200, live.text
-    payload = live.json()
-    sections = {section["section_id"]: section for section in payload["sections"]}
-    assert "web_surface" in sections, list(sections)
-    assert "vulnerability_findings" in sections, list(sections)
-    assert any("www.example.test" in str(item) for item in sections["web_surface"]["items"])
-    assert payload["metrics"].get("model_provider") or payload["metrics"].get("model")
 
 def test_report_writer_context_uses_canonical_host_and_obligation_ledgers() -> None:
     from netsec_control_plane.reporting import build_report_writer_context

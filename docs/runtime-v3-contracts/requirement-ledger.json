@@ -1049,7 +1049,8 @@
       "tests": [
         "tests/unit/test_runtime_v3_execution.py",
         "tests/unit/test_runtime_v3_api.py",
-        "tests/unit/test_control_plane_api.py"
+    "tests/unit/test_create_app_smoke.py",
+    "tests/unit/test_runtime_v3_scope_api.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/19-phase-8-cutover.md"
@@ -1066,7 +1067,7 @@
       "design_section": "Phase 8 frontend cutover",
       "tests": [
         "tests/unit/test_runtime_v3_frontend_contract.py",
-        "tests/unit/test_control_plane_api.py"
+    "tests/unit/test_create_app_smoke.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/19-phase-8-cutover.md",
@@ -1084,13 +1085,13 @@
       "design_section": "Phase 8 V2 read-only retirement",
       "tests": [
         "tests/unit/test_runtime_v3_legacy_freeze.py",
-        "tests/unit/test_agent_framework.py"
+    "tests/unit/test_create_app_smoke.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/19-phase-8-cutover.md"
       ],
       "blocking": true,
-      "notes": "Product mode fails closed on graph run, Host prepare, legacy task creation, claim-next, scheduler, dispatch and worker-pool ticks; explicit migration mode is the only opt-in.",
+    "notes": "Legacy graph, Host, Agent Runtime, worker and compatibility route families are physically deleted; Runtime V3 is the only registered execution surface.",
       "verification_scope": "product"
     },
     {
@@ -1133,7 +1134,7 @@
       "design_section": "12.1; 04-capability-and-environment; production scope authority",
       "tests": [
         "tests/unit/test_runtime_v3_scope_api.py",
-        "tests/unit/test_control_plane_api.py"
+    "tests/unit/test_create_app_smoke.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/20-production-readiness-audit.md"

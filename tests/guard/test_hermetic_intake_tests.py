@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TEST_PATH = REPO_ROOT / "tests" / "unit" / "test_control_plane_api.py"
+TEST_PATH = REPO_ROOT / "tests" / "unit" / "test_the_primary_lane_start_is_recorded.py"
 
 
 def _uses_isolated_model_store(function: ast.FunctionDef) -> bool:

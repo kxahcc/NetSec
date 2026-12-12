@@ -3487,3 +3487,67 @@ kernel、真实 domain handler 和无 legacy DSL 守卫，不再要求运行旧 
 
 当前 local branch 的 deterministic replay 已从 89 个 V2 混合场景降为 87 个，旧 bridge 场景
 被删除而不是伪造替代结果。本段记录的是删除阶段，full clean release regression 仍需在提交后重跑。
+
+### R211 V2 执行路由与任务类型工具切换删除（2026-12-12）
+
+本轮继续在生产执行边界上删除旧系统：
+
+- `app.py` 不再注册 Graph、Host-run、Agent Runtime task/worker、agent graph/actions 和 worker
+  registry 路由；旧端点不再以 409 形态“保留但冻结”，而是从产品路由表消失；
+- 删除 `route_agent_framework.py`、`route_workers.py`、`route_engagements_runtime.py`、
+  `route_engagements_hosts.py`、`route_engagements_agent_graph.py` 和
+  `route_engagements_agent_actions.py`，本轮累计删除超过 8,000 行执行代码与旧测试；
+- 删除 V2 Host/Worker/Agent Runtime 专用测试，holdout 改由 V3 domain pack、真实 domain
+  handler、Kernel architecture 和 no-legacy-DSL 守卫承担；
+- `task_type` 不再切换 capability pack。所有 V3 任务共享同一套安装工具目录，task type 只
+  用于 outcome/evaluator/report 分类；
+- 新增 `test_runtime_v3_architecture_contract.py`，机械验证：task type 不选择工具目录、
+  Kernel 不导入 V2 Host/worker、核心 runtime 不含 benchmark/DVWA 特判、V3 产品不存在
+  compat/worker bridge；
+- frontend Host target-loop 请求已删除，旧 Host 页面状态不再调用已删端点。
+
+验证：
+
+- Unit：`3551 passed, 4 skipped`；
+- Guard：`171 passed`；
+- Runtime V3 范围门：`298 passed`；
+- 前端 typecheck：通过；
+- deterministic replay 基线调整为 87；
+- release unit floor 从 4770 调整为 3500，原因是数千条 V2 执行测试随对应产品面删除；
+  这不是跳过测试，V3 新增架构门与跨域测试继续作为阻断门。
+
+下一步仍是物理删除已不可达的 Host loop/worker/runner/context 模块本身，并把 app 中只服务
+这些模块的 helper 一并移除；在此之前不声称 V2 代码已完全清空。
+
+### R212 V2 执行路由表面物理删除与 V3 单一工具目录（2026-12-12）
+
+本轮不再保留“冻结后仍注册”的 V2 执行接口：
+
+- `create_app` 不再注册 Graph、Host-run、Agent Runtime task/worker、agent graph/actions、
+  worker registry 或 agent-framework 路由；
+- `route_agent_framework.py`、`route_workers.py`、`route_engagements_runtime.py`、
+  `route_engagements_hosts.py`、`route_engagements_agent_graph.py`、
+  `route_engagements_agent_actions.py` 物理删除，同时删除只验证这些旧执行面的测试；
+- Playbook 只保留目录和运行历史读取，`playbook:run` 与旧 runtime task 创建删除；
+- Conversation fork、Host target-loop state、worker 注册等前端/后端旧执行入口不再调用已
+  删除端点；
+- `packs_for_type()` 被删除，改为 `default_capability_packs()`。task type 只参与 outcome、
+  evaluator 和报告分类，不再切换模型工具目录；
+- 新增 `test_runtime_v3_architecture_contract.py`，验证 task type 不选择工具目录、Kernel
+  不导入 V2 Host/Worker、核心 runtime 无 DVWA/CVE/固定目标分支、V3 产品无 compat/bridge；
+- release closure ledger 增加显式 `retired_components`，只允许列明的 V2 测试引用退役，并且
+  必须存在 V3 替代测试；未列明路径仍 fail closed。
+
+clean 前验证：
+
+- Unit：`3551 passed, 4 skipped`；
+- Guard：`171 passed`；
+- Runtime V3：`298 passed`；
+- deterministic replay：`87/87`；
+- holdout：`125 passed`；
+- 前端 typecheck：通过；
+- `create_app` 路由数从 439 降至 361，旧执行路径不再注册。
+
+当前仍未物理删除 `host_target_loop.py`、`host_target_worker.py`、`agent_worker_runner.py`、
+`runner_helpers.py` 等不可达模块本体。下一步是把 app 中这些模块的残留 helper/import 移除后，
+整批删除并执行 exact package 验证；在此之前不能宣称 V2 代码已完全清空。

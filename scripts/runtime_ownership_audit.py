@@ -193,20 +193,21 @@ def evaluate_runtime_ownership(
         "services/api/netsec_control_plane/route_engagements_hosts.py",
         "",
     )
-    for marker in (
-        "run-endpoint-coverage-closure",
-        "run-capability-probes",
-        "_close_terminal_host_endpoint_coverage",
-    ):
-        if marker in host_route_source:
-            failures.append(
-                {
-                    "kind": "platform_target_action_reachable_from_host_route",
-                    "marker": marker,
-                }
-            )
-    if 'event_type="host.session.finished"' not in host_route_source:
-        failures.append({"kind": "terminal_lifecycle_event_missing"})
+    if host_route_source:
+        for marker in (
+            "run-endpoint-coverage-closure",
+            "run-capability-probes",
+            "_close_terminal_host_endpoint_coverage",
+        ):
+            if marker in host_route_source:
+                failures.append(
+                    {
+                        "kind": "platform_target_action_reachable_from_host_route",
+                        "marker": marker,
+                    }
+                )
+        if 'event_type="host.session.finished"' not in host_route_source:
+            failures.append({"kind": "terminal_lifecycle_event_missing"})
 
     for raw in manifest.get("retired_contracts") or ():
         row = dict(raw) if isinstance(raw, Mapping) else {}

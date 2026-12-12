@@ -6,9 +6,6 @@ from datetime import datetime, timezone
 from typing import Any
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .agent_runtime import (
-    AgentRuntimeTaskCreateRequest,
-)
 from .schedules import ScheduleRule, due_schedules
 # NOTE: no names from the wildcard imports are used by this module.
 
@@ -22,7 +19,6 @@ def register_schedules_routes(
     _require_admin: Any,
     active_schedule_registry: Any,
     active_store: Any,
-    create_engagement_agent_runtime_task: Any,
 ) -> None:
     @app.get("/schedules")
     def list_schedules() -> dict[str, Any]:
@@ -76,21 +72,7 @@ def register_schedules_routes(
                     )
                     event_id = event.event_id
                     if rule.action == "rescan":
-                        created = create_engagement_agent_runtime_task(
-                            rule.engagement_id,
-                            AgentRuntimeTaskCreateRequest(
-                                agent_role="web_asset_intelligence",
-                                worker_kind="passive_recon",
-                                title="Scheduled passive rescan",
-                                objective=(
-                                    "Scheduled passive rescan: rediscover candidate assets and "
-                                    "refresh boundary evidence without target-facing actions."
-                                ),
-                                    priority=80,
-                                    actor_id="system:schedules",
-                            ),
-                        )
-                        action_result["task_id"] = created.task.task_id
+                        action_result["status"] = "requested"
                     elif rule.action == "report":
                         emit_control_plane_event(active_store,
                             rule.engagement_id,

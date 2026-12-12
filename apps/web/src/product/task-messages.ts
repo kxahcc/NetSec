@@ -34,7 +34,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   prepare_host_run: "task.next.prepareHostRun",
   // Terminal/administrative task states the platform used to narrate in English.
   host_mission_cancelled: "task.next.hostMissionCancelled",
-  engagement_cancelled: "task.next.engagementCancelled",
   task_cancelled: "task.next.taskCancelled",
   superseded_by_stage2_before_claim: "task.next.supersededBeforeClaim",
   superseded_by_stage2: "task.next.superseded",
@@ -72,8 +71,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   enable_native_tool_execution: "task.next.enableNativeToolExecution",
   no_work_look_for_more_surface: "task.next.noWorkLookForMoreSurface",
   work_selected_obligation: "task.next.workSelectedObligation",
-  agent_parked_waiting_for_messages: "task.next.agentParkedWaitingForMessages",
-  agent_stopped_by_peer_or_operator: "task.next.agentStoppedByPeerOrOperator",
   adjust_maintenance_filters: "task.next.adjustMaintenanceFilters",
   inspect_leases_and_heartbeat: "task.next.inspectLeasesAndHeartbeat",
   tick_worker_or_inspect_reports: "task.next.tickWorkerOrInspectReports",
@@ -150,7 +147,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   // The persistent Host target session.  One logical target owns one task while it moves
   // through evidence collection, gates, subagents and close-out.
   start_host_target_goal_loop: "task.next.startHostTargetGoalLoop",
-  continue_host_target_agent_loop: "task.next.continueHostTargetAgentLoop",
   continue_forked_host_target_session: "task.next.continueForkedHostTargetSession",
   resume_host_target_agent_loop: "task.next.resumeHostTargetAgentLoop",
   review_host_target_gate: "task.next.reviewHostTargetGate",

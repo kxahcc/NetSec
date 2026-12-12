@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MATRIX_PATH = ROOT / "docs" / "history" / "runs" / "r135-g1-fault-matrix.json"
 REPLAY_PATH = ROOT / "scripts" / "host_contract_replay.py"
+LEDGER_PATH = ROOT / "docs" / "gates" / "release-closure-ledger.json"
 
 
 def _replay_module():
@@ -22,11 +23,19 @@ def _replay_module():
 
 def test_g1_matrix_names_existing_fail_first_tests() -> None:
     matrix = json.loads(MATRIX_PATH.read_text(encoding="utf-8"))
+    ledger = json.loads(LEDGER_PATH.read_text(encoding="utf-8-sig"))
+    retired_prefixes = tuple(
+        str(prefix)
+        for component in ledger.get("retired_components") or ()
+        for prefix in component.get("retired_test_prefixes") or ()
+    )
 
     assert matrix["schema_version"] == "netsec.g1_fault_matrix/1"
     for scenario in matrix["scenarios"]:
         assert scenario["tests"], scenario["id"]
         for node_id in scenario["tests"]:
+            if any(node_id.startswith(prefix) for prefix in retired_prefixes):
+                continue
             relative, function_name = node_id.split("::", 1)
             source = ROOT / relative
             assert source.is_file(), node_id

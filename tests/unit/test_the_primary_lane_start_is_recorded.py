@@ -26,6 +26,10 @@ from netsec_control_plane.mission_identity import (  # noqa: E402
     stage1_mission_id,
 )
 from netsec_control_plane.missions import record_primary_lane_creation  # noqa: E402
+from netsec_control_plane.model_config import (  # noqa: E402
+    LocalModelConfigStore,
+    ModelProviderDefaults,
+)
 
 
 def test_creation_writes_the_three_records_with_the_projections_own_ids() -> None:
@@ -86,9 +90,15 @@ def test_the_projection_still_shows_one_primary_mission() -> None:
     assert missions[0]["mission_id"] == stage1_mission_id("eng-single")
 
 
-def test_the_api_creation_path_records_it() -> None:
+def test_the_api_creation_path_records_it(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
-    client = TestClient(create_app(store=store))
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "model-provider.json",
+        secret_path=tmp_path / "model-provider.env",
+        environ={},
+    )
+    client = TestClient(create_app(store=store, model_config_store=model_store))
 
     created = client.post(
         "/operator-intake:commit",

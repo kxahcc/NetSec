@@ -68,13 +68,10 @@ def test_engagement_v3_run_uses_control_plane_scope_and_links_task(
     run_view = client.get(f"/runtime-v3/runs/{payload['run_id']}")
     assert run_view.status_code == 200, run_view.text
     assert run_view.json()["summary"]["run_id"] == payload["run_id"]
-    runtime = client.get("/engagements/eng-v3-scope/agent-runtime?lightweight=true")
-    assert runtime.status_code == 200
-    task = next(
-        item for item in runtime.json()["tasks"] if item["task_id"] == payload["task_id"]
-    )
-    assert task["metadata"]["runtime_v3_run_id"] == payload["run_id"]
-    assert task["metadata"]["execution_owner"] == "runtime_v3"
+    assert client.get(
+        "/engagements/eng-v3-scope/agent-runtime?lightweight=true"
+    ).status_code == 404
+    assert run_view.json()["summary"]["task_type"] == "web"
 
 
 def test_engagement_v3_run_rejects_caller_supplied_scope_fields(
