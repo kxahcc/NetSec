@@ -77,6 +77,22 @@ def resolve_effect_class(
         }
         if normalized not in normalized_values:
             continue
+        deny_tokens = rule.get("deny_tokens")
+        if (
+            isinstance(deny_tokens, (list, tuple, set))
+            and isinstance(value, (list, tuple))
+        ):
+            denied = tuple(
+                str(item).strip().upper()
+                for item in deny_tokens
+                if str(item).strip()
+            )
+            if any(
+                str(token).strip().upper().startswith(denied)
+                for token in value[1:]
+                if denied
+            ):
+                continue
         try:
             return EffectClass(str(rule.get("effect_class") or ""))
         except ValueError:

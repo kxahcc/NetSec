@@ -212,10 +212,22 @@ def test_http_session_preserves_cookies_and_is_cleared_on_cleanup(
             "method": "GET",
         },
     )
+    cross_origin = registry.execute(
+        run_id="run-http-session",
+        step=3,
+        task=task,
+        environment=environment,
+        capability_id="web.http.session.request",
+        arguments={
+            "session_id": "auth",
+            "url": "https://other.test/private",
+            "method": "GET",
+        },
+    )
     registry.cleanup_runtime()
     missing = registry.execute(
         run_id="run-http-session",
-        step=3,
+        step=4,
         task=task,
         environment=environment,
         capability_id="web.http.session.request",
@@ -229,9 +241,10 @@ def test_http_session_preserves_cookies_and_is_cleared_on_cleanup(
     assert created.payload["created"] is True
     assert login.payload["cookie_names"] == ["PHPSESSID"]
     assert authenticated.status == "ok"
+    assert cross_origin.payload["cookie_names"] == []
     assert missing.status == "error"
     assert missing.payload["session_missing"] is True
-    assert seen_cookies == ["", "PHPSESSID=abc123"]
+    assert seen_cookies == ["", "PHPSESSID=abc123", ""]
 
 
 def test_api_pack_uses_same_kernel(tmp_path: Path) -> None:

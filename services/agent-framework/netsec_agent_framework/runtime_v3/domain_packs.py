@@ -9,6 +9,7 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 from threading import RLock
 from typing import Any, Callable, Mapping
+from urllib.parse import urlsplit
 
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
@@ -35,7 +36,6 @@ PROCESS_READ_ONLY_BINARIES = (
     "dnsx",
     "exiftool",
     "feroxbuster",
-    "ffuf",
     "file",
     "fping",
     "gobuster",
@@ -47,9 +47,7 @@ PROCESS_READ_ONLY_BINARIES = (
     "katana",
     "masscan",
     "naabu",
-    "nikto",
     "nmap",
-    "nuclei",
     "objdump",
     "openssl",
     "readelf",
@@ -76,6 +74,7 @@ PROCESS_EFFECT_POLICY = {
         {
             "values": list(PROCESS_READ_ONLY_BINARIES),
             "effect_class": "read_only",
+            "deny_tokens": ["--SCRIPT", "-SC"],
         }
     ],
 }
@@ -335,8 +334,14 @@ def build_domain_pack_registry(
     web_http_adapter = HttpAdapter(transport=http_transport)
     browser = _browser_handler(browser_driver)
     directory = _directory_handler(directory_query)
-    http_sessions: dict[str, dict[str, str]] = {}
+    http_sessions: dict[str, dict[str, dict[str, str]]] = {}
     http_sessions_lock = RLock()
+
+    def http_origin(url: str) -> str:
+        parsed = urlsplit(url)
+        scheme = (parsed.scheme or "http").casefold()
+        default_port = 443 if scheme == "https" else 80
+        return f"{scheme}://{(parsed.hostname or '').casefold()}:{parsed.port or default_port}"
 
     def http_session_handler(
         arguments: Mapping[str, Any],
@@ -357,7 +362,8 @@ def build_domain_pack_registry(
                     ),
                     "payload": {"session_id": key, "session_missing": True},
                 }
-            cookies = dict(stored)
+            origin = http_origin(str(arguments["url"]))
+            cookies = dict(stored.get(origin) or {})
         headers = {
             str(name): str(value)
             for name, value in dict(arguments.get("headers") or {}).items()
@@ -373,15 +379,27 @@ def build_domain_pack_registry(
             body=(str(arguments["body"]).encode("utf-8") if "body" in arguments else None),
             timeout=float(arguments.get("timeout") or 30),
         )
-        for raw_cookie in response.headers.get("Set-Cookie", "").split("\n"):
+        raw_set_cookie = next(
+            (
+                value
+                for name, value in response.headers.items()
+                if name.casefold() == "set-cookie"
+            ),
+            "",
+        )
+        for raw_cookie in raw_set_cookie.split("\n"):
             if not raw_cookie.strip():
                 continue
             parsed = SimpleCookie()
             parsed.load(raw_cookie)
             for name, morsel in parsed.items():
-                cookies[name] = morsel.value
+                if str(morsel["max-age"] or "") == "0":
+                    cookies.pop(name, None)
+                else:
+                    cookies[name] = morsel.value
         with http_sessions_lock:
-            http_sessions[key] = cookies
+            stored[origin] = cookies
+            http_sessions[key] = stored
         safe_headers = {
             name: value
             for name, value in response.headers.items()
@@ -398,6 +416,7 @@ def build_domain_pack_registry(
                 "body": response.body,
                 "url": response.url,
                 "session_id": key,
+                "origin": origin,
                 "cookie_names": sorted(cookies),
             },
         }

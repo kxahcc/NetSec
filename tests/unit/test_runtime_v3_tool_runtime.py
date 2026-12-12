@@ -288,6 +288,17 @@ def test_process_effect_uses_the_executable_basename(tmp_path: Path) -> None:
         == EffectClass.READ_ONLY
     )
     assert (
+        resolve_effect_class(
+            capability,
+            {"argv": ["nmap", "--script", "http-shellshock", "target"]},
+        )
+        == EffectClass.EXTERNAL_SIDE_EFFECT
+    )
+    assert (
+        resolve_effect_class(capability, {"argv": ["ffuf", "-X", "POST"]})
+        == EffectClass.EXTERNAL_SIDE_EFFECT
+    )
+    assert (
         resolve_effect_class(capability, {"argv": ["python3", "exploit.py"]})
         == EffectClass.EXTERNAL_SIDE_EFFECT
     )

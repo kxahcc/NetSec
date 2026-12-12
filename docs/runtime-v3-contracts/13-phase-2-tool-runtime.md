@@ -53,7 +53,8 @@ Browser and shell state are run resources, not one-shot adapter calls.
   kernel steps;
 - `web.http.session.create` explicitly creates a per-task `session_id` cookie
   handle; `web.http.session.request` preserves it across HTTP steps without
-  exposing cookie values as evidence;
+exposing cookie values as evidence. Cookies are origin-scoped and are never sent
+to a different scheme/host/port in the same task;
 - browser `create`, `close` and `list` without a target are bound to the task's
   authorized target for policy evaluation but perform no network request;
 - terminal close, cancellation and manager `finally` paths call registered
@@ -80,6 +81,8 @@ press remain external side effects with cleanup obligations.
 Process execution is conservative by default. A reviewed basename allow-list for
 known read-only scanning/analysis binaries resolves as read-only; interpreters,
 shells, unknown binaries and write-capable tools remain external side effects.
+Argument-level deny tokens keep options such as `nmap --script` external even
+when the basename itself is normally read-only.
 
 Mutations can be closed only through `mutation.verify_cleanup` with baseline,
 mutating, compensating-action and post-cleanup readback observations in strict

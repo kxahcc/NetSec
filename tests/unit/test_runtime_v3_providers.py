@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from email.message import Message
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -212,6 +213,19 @@ def test_http_adapter_treats_all_2xx_as_success_without_following_redirects() ->
     assert response.ok is True
     assert response.status == 206
     assert response.body == b"partial"
+
+
+def test_response_header_normalization_preserves_multiple_set_cookie_values() -> None:
+    headers = Message()
+    headers.add_header("Set-Cookie", "a=1; Path=/")
+    headers.add_header("Set-Cookie", "b=2; Path=/")
+
+    normalized = providers_module._response_headers(headers)  # noqa: SLF001
+
+    assert normalized["Set-Cookie"].splitlines() == [
+        "a=1; Path=/",
+        "b=2; Path=/",
+    ]
 
 
 class BrowserDriver:

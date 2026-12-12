@@ -275,6 +275,18 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _response_headers(headers: Any) -> dict[str, str]:
+    normalized: dict[str, str] = {}
+    for name, value in headers.items():
+        key = str(name)
+        text = str(value)
+        if key.casefold() == "set-cookie" and key in normalized:
+            normalized[key] = f"{normalized[key]}\n{text}"
+        else:
+            normalized[key] = text
+    return normalized
+
+
 def _urllib_transport(
     method: str,
     url: str,
@@ -289,14 +301,14 @@ def _urllib_transport(
     except HTTPError as exc:
         return {
             "status": exc.code,
-            "headers": dict(exc.headers.items()),
+            "headers": _response_headers(exc.headers),
             "body": exc.read(),
             "url": url,
         }
     with response:
         return {
             "status": response.status,
-            "headers": dict(response.headers.items()),
+            "headers": _response_headers(response.headers),
             "body": response.read(),
             "url": response.geturl(),
         }
