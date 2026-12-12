@@ -78,7 +78,14 @@ class LocalProcessRunner:
                 check=False,
             )
         else:
-            os.killpg(process.pid, 9)
+            try:
+                os.killpg(process.pid, 9)
+            except ProcessLookupError:
+                # ``poll`` and process-group termination are not atomic. A
+                # short-lived or naturally completed child may disappear
+                # between the two calls; cleanup remains successful because
+                # the desired terminal condition already holds.
+                pass
 
 
 class SshProcessRunner:

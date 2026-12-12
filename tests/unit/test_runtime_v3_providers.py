@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
+import netsec_agent_framework.runtime_v3.providers as providers_module  # noqa: E402
 from netsec_agent_framework.runtime_v3.errors import ToolTimeoutError  # noqa: E402
 from netsec_agent_framework.runtime_v3.providers import (  # noqa: E402
     BrowserAdapter,
@@ -73,6 +74,24 @@ def test_persistent_shell_runs_multiple_commands_without_restart() -> None:
 
     assert "one" in first
     assert "two" in second
+
+
+def test_kill_tree_tolerates_a_process_exit_race(monkeypatch) -> None:
+    class Process:
+        pid = 12345
+
+        @staticmethod
+        def poll():
+            return None
+
+    def missing_group(pid, signal):
+        del pid, signal
+        raise ProcessLookupError
+
+    monkeypatch.setattr(providers_module.os, "name", "posix")
+    monkeypatch.setattr(providers_module.os, "killpg", missing_group, raising=False)
+
+    LocalProcessRunner._kill_tree(Process())
 
 
 def test_playwright_browser_session_preserves_page_state_between_calls() -> None:
