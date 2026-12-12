@@ -46,6 +46,7 @@
         "tests/unit/test_non_dvwa_holdout.py",
         "tests/unit/test_host_run_scheduler.py",
         "tests/unit/test_host_target_",
+        "tests/unit/test_r29_regressions.py::test_host_resume_",
         "tests/unit/test_phase_g_tool_depth.py",
         "tests/unit/test_missions_lightweight_route.py::test_host_cancellation_invalidates_all_task_catalogs"
       ],
@@ -2246,7 +2247,7 @@
       "fix_commit": "5a485f169",
       "fail_first_tests": [
         "tests/unit/test_control_plane_store.py::test_only_explicit_partial_finished_recovery_can_reopen_finished_state",
-        "tests/unit/test_r29_regressions.py::test_host_resume_reopens_only_a_truthful_partial_finished_state"
+        "tests/unit/test_runtime_v3_execution.py::test_runtime_manager_preflights_resume_before_reopening_terminal_state"
       ],
       "replay_evidence": ["scripts/deterministic_contract_replay.py"],
       "capability_impact": "blocking",
@@ -2283,7 +2284,7 @@
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_sqli_candidate_draft_is_conservative_about_database_readback",
         "tests/unit/test_host_target_agent_loop.py::test_refuted_overclaim_keeps_conservative_evidence_draft_judgeable",
-        "tests/unit/test_r29_regressions.py::test_host_resume_reopens_only_a_truthful_partial_finished_state"
+        "tests/unit/test_runtime_v3_kernel.py::test_kernel_returns_truthful_partial_when_step_budget_is_exhausted"
       ],
       "replay_evidence": ["scripts/deterministic_contract_replay.py"],
       "capability_impact": "recovery",

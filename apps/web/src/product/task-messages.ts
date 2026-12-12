@@ -37,7 +37,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   task_cancelled: "task.next.taskCancelled",
   superseded_by_stage2_before_claim: "task.next.supersededBeforeClaim",
   superseded_by_stage2: "task.next.superseded",
-  superseded_by_single_host_target_identity: "task.next.supersededBySingleHostTargetIdentity",
   report_writer_superseded: "task.next.reportWriterSuperseded",
   // The runtime board closes rows the run never reached; this is the code the
   // sweep writes, and it had no phrase, so the console printed the raw token.
@@ -94,8 +93,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   retried_from_source_task: "task.next.retriedFromSourceTask",
   resumed_from_source_task: "task.next.resumedFromSourceTask",
   continue_host_target_loop: "task.next.continueHostTargetLoop",
-  resume_tool_loop_after_approval: "task.next.resumeToolLoopAfterApproval",
-  replan_after_rejection: "task.next.replanAfterRejection",
   collect_target_bound_evidence: "task.next.collectTargetBoundEvidence",
   import_knowledge_or_enable_online_search: "task.next.importKnowledgeOrEnableOnlineSearch",
   repair_then_retry_task: "task.next.repairThenRetryTask",
@@ -131,11 +128,8 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   switch_risk_mode_before_command_primitive: "task.next.switchRiskModeBeforeCommandPrimitive",
   // The persistent Host target session.  One logical target owns one task while it moves
   // through evidence collection, gates, subagents and close-out.
-  start_host_target_goal_loop: "task.next.startHostTargetGoalLoop",
-  resume_host_target_agent_loop: "task.next.resumeHostTargetAgentLoop",
   review_host_target_gate: "task.next.reviewHostTargetGate",
   wait_for_subagent_result: "task.next.waitForSubagentResult",
-  host_target_gate_rejected: "task.next.hostTargetGateRejected",
   host_target_loop_finished: "task.next.hostTargetLoopFinished",
   host_target_loop_budget_exhausted: "task.next.hostTargetLoopBudgetExhausted",
   host_run_cancelled: "task.next.hostRunCancelled",

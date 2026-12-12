@@ -3713,3 +3713,6 @@ runtime-role 一致性检查继续保留。
 新增架构断言：engagement misc 不得引用 `_continue_engagement_graph`、
 `_continue_graph_after_passive_discovery` 或 `_execute_engagement_agent_graph`。旧 helper 随后按
 调用图闭包删除，而不是继续以“best-effort”名义保留旁路。
+
+实现复核又删除 7 个已失去 producer 的旧 task next-action 文案，以及 body-text guard 中已不存在的
+`app.py:prepare_host_runs` 例外。全量 unit/guard/replay 将作为该入口迁移的最终离线证据。
