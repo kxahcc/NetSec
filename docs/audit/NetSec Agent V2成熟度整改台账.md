@@ -3653,3 +3653,12 @@ worker 预算/status 字段将在 app 的无路由执行 helper 与 daemon 生�
 
 这修复的是状态真相：控制面不再声称旧 worker 是主导执行者，也不保留不可达的 daemon start/stop
 与 budget-sync 分支。daemon 模块本体和 worker budget fields 仍待后续物理删除。
+
+### R218 Route health registry 所有权迁移（2026-12-12）
+
+`route_model_provider.py` 仍从 `agent_worker_runner.py` 导入 `ROUTE_HEALTH_REGISTRY`，使通用
+provider 路由静态依赖整套 V2 runner。Registry 实际定义在独立的 `route_health.py`，本轮把单例
+所有权迁移到该模块；`runner_helpers` 只重导出实例，model-provider route 直接依赖轻量模块。
+
+新增架构测试禁止 `route_model_provider` 再 import legacy worker runner。该变更不改变 route
+health 的 schema 或观测行为，只消除错误的依赖方向。

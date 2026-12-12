@@ -78,7 +78,7 @@ from .proof_lanes import (
     proof_lane_plan,
     proof_lane_stage_plan,
 )
-from .route_health import RouteHealthRegistry
+from .route_health import ROUTE_HEALTH_REGISTRY
 from .tool_capabilities import RESIDENT_TOOL_CAP
 
 __all__ = [
@@ -563,7 +563,6 @@ def l2_required_categories(scope_objectives: Any) -> frozenset[str]:
     return frozenset()
 MAX_ARTIFACT_READS = 3
 MAX_RESOURCE_READS_PER_TASK = 15
-ROUTE_HEALTH_REGISTRY = RouteHealthRegistry()
 _PARALLEL_SAFE_TOOL_IDS = frozenset(
     {
         # Metadata / control tools.

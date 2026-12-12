@@ -78,3 +78,9 @@ def test_v2_summary_code_payload_writers_stay_retired() -> None:
     ]
     assert producers == []
 
+
+def test_model_provider_routes_do_not_import_the_legacy_worker_runner() -> None:
+    imports = _imports(CONTROL / "route_model_provider.py")
+    assert "netsec_control_plane.agent_worker_runner" not in imports
+    assert ".agent_worker_runner" not in imports
+

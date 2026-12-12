@@ -10,7 +10,7 @@ from agent.llm.fallback import llm_route_metadata
 from netsec_v2_contracts import (
     ContractViolation,
 )
-from .agent_worker_runner import ROUTE_HEALTH_REGISTRY
+from .route_health import ROUTE_HEALTH_REGISTRY
 from .provider_capabilities import probe_provider_capabilities
 from .model_config import (
     ModelAgentRole,

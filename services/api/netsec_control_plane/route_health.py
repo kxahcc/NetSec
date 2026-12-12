@@ -60,3 +60,6 @@ class RouteHealthRegistry:
             }
             for label, record in sorted(self._records.items())
         }
+
+
+ROUTE_HEALTH_REGISTRY = RouteHealthRegistry()
