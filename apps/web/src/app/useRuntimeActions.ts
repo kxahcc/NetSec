@@ -25,12 +25,8 @@ import type {
   AgentRuntimeTaskLeaseRequest,
   AgentRuntimeTaskReleaseRequest,
   AgentRuntimeTaskRetryRequest,
-  AgentRuntimeWorkerPoolStatusResponse,
-  AgentRuntimeWorkerPoolTickResponse,
-  AgentRuntimeWorkerPoolUpdateResponse,
   AgentRuntimeWorkerReportResponse,
   AgentToolLoopHistoryResponse,
-  WorkerPoolServicePreflightSummary,
 } from "../types";
 import { compact } from "../ui-format";
 import {
@@ -42,9 +38,7 @@ import {
   buildRuntimeSessionControlRequest,
   buildRuntimeTaskCreateRequest,
   buildRuntimeTaskUpdateRequest,
-  buildRuntimeWorkerPoolUpdateRequest,
   buildRuntimeWorkerReportRequest,
-  buildWorkerPoolServicePreflightRequest,
   type RuntimeClaimForm,
   type RuntimeDispatchForm,
   type RuntimePlanForm,
@@ -52,9 +46,7 @@ import {
   type RuntimeSessionForm,
   type RuntimeTaskDraftForm,
   type RuntimeTaskUpdateForm,
-  type RuntimeWorkerPoolForm,
   type RuntimeWorkerReportForm,
-  type WorkerPoolPreflightForm,
 } from "./requestBuilders";
 import {
   runtimeLeaseFormForFocus,
@@ -65,10 +57,6 @@ import {
 } from "./runtimeStateMappers";
 
 type StateSetter<T> = Dispatch<SetStateAction<T>>;
-
-export interface RuntimeWorkerPoolEditorForm extends RuntimeWorkerPoolForm {
-  forceTick: boolean;
-}
 
 export interface UseRuntimeActionsInput {
   currentEngagementId: string;
@@ -90,8 +78,6 @@ export interface UseRuntimeActionsInput {
   runtimeClaimForm: RuntimeClaimForm;
   runtimeSchedulerForm: RuntimeSchedulerForm;
   runtimeDispatchForm: RuntimeDispatchForm;
-  runtimeWorkerPoolForm: RuntimeWorkerPoolEditorForm;
-  workerPoolPreflightForm: WorkerPoolPreflightForm;
   runtimeSessionForm: RuntimeSessionForm;
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   setNotice: (message: string) => void;
@@ -104,11 +90,8 @@ export interface UseRuntimeActionsInput {
   setRuntimeTaskDraft: StateSetter<RuntimeTaskDraftForm>;
   setRuntimeTaskUpdate: StateSetter<RuntimeTaskUpdateForm>;
   setRuntimeLeaseForm: StateSetter<RuntimeLeaseEditorForm>;
-  setRuntimeWorkerPool: (payload: AgentRuntimeWorkerPoolStatusResponse | null) => void;
   setLastRuntimeDispatch: (payload: AgentRuntimeDispatchResponse | null) => void;
   setLastRuntimeDispatchLoop: (payload: AgentRuntimeDispatchLoopResponse | null) => void;
-  setLastRuntimeWorkerPoolTick: (payload: AgentRuntimeWorkerPoolTickResponse | null) => void;
-  setWorkerPoolServicePreflight: (payload: WorkerPoolServicePreflightSummary | null) => void;
   setLastRuntimeTaskExecutionEnvelope: (payload: AgentRuntimeTaskExecutionEnvelopeResponse | null) => void;
   setLastRuntimeTaskToolLoop: (payload: AgentToolLoopHistoryResponse | null) => void;
   refreshEngagement: (
@@ -137,8 +120,6 @@ export function useRuntimeActions({
   runtimeClaimForm,
   runtimeSchedulerForm,
   runtimeDispatchForm,
-  runtimeWorkerPoolForm,
-  workerPoolPreflightForm,
   runtimeSessionForm,
   L,
   setNotice,
@@ -151,11 +132,8 @@ export function useRuntimeActions({
   setRuntimeTaskDraft,
   setRuntimeTaskUpdate,
   setRuntimeLeaseForm,
-  setRuntimeWorkerPool,
   setLastRuntimeDispatch,
   setLastRuntimeDispatchLoop,
-  setLastRuntimeWorkerPoolTick,
-  setWorkerPoolServicePreflight,
   setLastRuntimeTaskExecutionEnvelope,
   setLastRuntimeTaskToolLoop,
   refreshEngagement,
@@ -293,63 +271,6 @@ export function useRuntimeActions({
     );
     setNotice(L("generated.maintenanceLoopStoppedAt", { value1: payload.stop_reason }));
     await refreshEngagement(engagementId);
-  }
-
-  async function updateRuntimeWorkerPool() {
-    const engagementId = requireEngagement();
-    const payload = (await api.updateAgentRuntimeWorkerPool(
-      engagementId,
-      buildRuntimeWorkerPoolUpdateRequest({
-        form: runtimeWorkerPoolForm,
-        dispatchForm: runtimeDispatchForm,
-        dispatch: buildRuntimeDispatchRequest({
-          form: runtimeDispatchForm,
-          selectedAssetIds,
-          selectedHostRunId,
-        }),
-      }),
-    )) as AgentRuntimeWorkerPoolUpdateResponse;
-    setRuntimeWorkerPool(payload);
-    setAgentRuntime(payload.snapshot ?? null);
-    setRuntimeNotice(L("generated.advancedMaintenancePolicySavedAs", { value1: payload.desired_state }));
-    setNotice(L("generated.advancedMaintenanceExecutionIs", { value1: payload.desired_state }));
-    await refreshEngagement(engagementId);
-  }
-
-  async function tickRuntimeWorkerPool() {
-    const engagementId = requireEngagement();
-    const payload = (await api.tickAgentRuntimeWorkerPool(engagementId, {
-      actor_id: "worker_pool",
-      force: runtimeWorkerPoolForm.forceTick,
-      sweep_expired_leases: runtimeWorkerPoolForm.autoReapExpiredLeases,
-      reason: runtimeWorkerPoolForm.forceTick ? "forced manual maintenance dispatch tick" : "manual maintenance dispatch tick",
-    })) as AgentRuntimeWorkerPoolTickResponse;
-    setLastRuntimeWorkerPoolTick(payload);
-    setRuntimeWorkerPool(payload.status);
-    setAgentRuntime(payload.status.snapshot ?? null);
-    if (payload.loop) {
-      setLastRuntimeDispatchLoop(payload.loop);
-    }
-    setRuntimeNotice(
-      payload.executed
-        ? L("generated.advancedMaintenanceExecutionAdvancedAndStoppedAtReapedExpiredTaskS", { value1: payload.loop?.stop_reason || "completed", value2: payload.expired_task_ids.length })
-        : L("generated.advancedMaintenanceExecutionSkipped", { value1: payload.skipped_reason }),
-    );
-    setNotice(payload.executed ? L("generated.advancedMaintenanceExecutionAdvanced") : L("generated.advancedMaintenanceExecutionSkipped", { value1: payload.skipped_reason }));
-    await refreshEngagement(engagementId);
-  }
-
-  async function runWorkerPoolServicePreflight() {
-    const engagementId = requireEngagement();
-    const payload = (await api.workerPoolServicePreflight(
-      engagementId,
-      buildWorkerPoolServicePreflightRequest(workerPoolPreflightForm),
-    )) as WorkerPoolServicePreflightSummary;
-    setWorkerPoolServicePreflight(payload);
-    setRuntimeNotice(
-      L("generated.maintenanceServicePreflightIsServiceStartMaintenance", { value1: payload.overall_status, value2: String(payload.ready_for_service_start), value3: String(payload.ready_for_background_execution) }),
-    );
-    setNotice(L("generated.maintenanceServicePreflight", { value1: payload.overall_status }));
   }
 
   async function claimNextAgentRuntimeTask() {
@@ -582,7 +503,6 @@ export function useRuntimeActions({
       : payload.session.root_task_id;
     setSelectedRuntimeTaskId(continuedTaskId);
     if (payload.worker_pool_status) {
-      setRuntimeWorkerPool(payload.worker_pool_status);
     }
     const actionLabel = action === "pause" ? L("generated.paused") : action === "continue" ? L("generated.continued") : L("generated.forked");
     setRuntimeNotice(L("generated.sessionAffectedTaskS", { value1: actionLabel, value2: payload.affected_task_ids.length }));
@@ -693,9 +613,6 @@ export function useRuntimeActions({
     tickAgentRuntimeScheduler,
     dispatchAgentRuntimeTasks,
     dispatchAgentRuntimeLoop,
-    updateRuntimeWorkerPool,
-    tickRuntimeWorkerPool,
-    runWorkerPoolServicePreflight,
     claimNextAgentRuntimeTask,
     createAgentRuntimeTask,
     updateAgentRuntimeTask,

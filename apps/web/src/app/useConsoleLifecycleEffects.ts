@@ -66,7 +66,6 @@ export function useConsoleLifecycleEffects({
     selectedRuntimeTaskId,
     setRuntimeSessionForm,
     setSelectedRuntimeTaskId,
-    setRuntimeWorkerPoolForm,
     setAgentContextNotice,
     setMemoryNotice,
     setModelForm,
@@ -91,9 +90,6 @@ export function useConsoleLifecycleEffects({
     agentRuntime,
     setLastRuntimeDispatch,
     setLastRuntimeDispatchLoop,
-    runtimeWorkerPool,
-    setLastRuntimeWorkerPoolTick,
-    setWorkerPoolServicePreflight,
     conversationMemory,
     setProposalEvaluation,
     modelProvider,
@@ -305,8 +301,6 @@ export function useConsoleLifecycleEffects({
       setLastAgentFrameworkRun(null);
       setLastRuntimeDispatch(null);
       setLastRuntimeDispatchLoop(null);
-      setLastRuntimeWorkerPoolTick(null);
-      setWorkerPoolServicePreflight(null);
       resetEventFeedCursor();
       setEventFeedStatus({
         lastPollAt: "",
@@ -461,20 +455,6 @@ export function useConsoleLifecycleEffects({
       return memoryItems[0]?.memory_id || "";
     });
   }, [conversationMemory]);
-
-  useEffect(() => {
-    if (!runtimeWorkerPool) {
-      return;
-    }
-    setRuntimeWorkerPoolForm((current) => ({
-      ...current,
-      enabled: runtimeWorkerPool.policy.enabled,
-      paused: runtimeWorkerPool.policy.paused,
-      autoReapExpiredLeases: runtimeWorkerPool.policy.auto_reap_expired_leases,
-      tickIntervalSeconds: String(runtimeWorkerPool.policy.tick_interval_seconds),
-      notes: runtimeWorkerPool.policy.notes || current.notes,
-    }));
-  }, [runtimeWorkerPool]);
 
   useEffect(() => {
     const selectedRunBelongsToEngagement = hostRuns.some(

@@ -292,16 +292,6 @@ export function useConsoleQueryState({
     () => api.agentRuntimeDispatchJobs(scopedEngagementId) as Promise<AgentRuntimeDispatchJobListResponse>,
     hasEngagement && isRuntime,
   );
-  const workerPool = useSafeQuery(
-    engagement.runtimeWorkerPool(scopedEngagementId),
-    () => api.agentRuntimeWorkerPool(scopedEngagementId) as Promise<AgentRuntimeWorkerPoolStatusResponse>,
-    hasEngagement && isRuntime,
-  );
-  const workerPoolRunners = useSafeQuery(
-    engagement.runtimeWorkerPoolRunners(scopedEngagementId),
-    () => api.agentRuntimeWorkerPoolRunners(scopedEngagementId) as Promise<AgentRuntimeWorkerPoolRunnerListResponse>,
-    hasEngagement && isRuntime,
-  );
   const memory = useSafeQuery(
     engagement.conversationMemory(scopedEngagementId),
     () => api.conversationMemory(scopedEngagementId) as Promise<ConversationMemorySnapshot>,
@@ -445,8 +435,6 @@ export function useConsoleQueryState({
     agentRuntime: blankConversationIntent ? null : pickNullable(runtime.data, null),
     runtimeSessionCockpit: blankConversationIntent ? null : pickNullable(runtimeSessionCockpit.data, null),
     runtimeDispatchJobs: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(runtimeDispatchJobs.data, [], (value) => value?.jobs || []),
-    runtimeWorkerPool: blankConversationIntent ? null : pickNullable(workerPool.data, null),
-    runtimeWorkerPoolRunners: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(workerPoolRunners.data, [], (value) => value?.runners || []),
     conversationMemory: blankConversationIntent ? null : pickNullable(memory.data, null),
     hostEvidenceSyncs: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(hostEvidenceSyncs.data, [], (value) => value?.syncs || []),
     hostRuns: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(hostRuns.data, [], (value) => value?.host_runs || []),

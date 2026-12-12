@@ -26,7 +26,6 @@ import type {
   ConversationMemoryQuery,
   MCPConnectorUpdateRequest,
   WebAssessmentResponse,
-  WorkerPoolServicePreflightRequest,
 } from "../types";
 
 export interface RuntimeTaskDraftForm {
@@ -122,16 +121,6 @@ export interface RuntimeWorkerPoolForm {
   autoReapExpiredLeases: boolean;
   tickIntervalSeconds: string;
   notes: string;
-}
-
-export interface WorkerPoolPreflightForm {
-  repoRoot: string;
-  homeDir: string;
-  pythonBin: string;
-  controlPlaneUrl: string;
-  staleAfterSeconds: string;
-  requireOnlineRunner: boolean;
-  checkSystemd: boolean;
 }
 
 export interface RuntimeLeaseForm {
@@ -440,18 +429,6 @@ export function buildRuntimeWorkerPoolUpdateRequest({
     tick_interval_seconds: optionalInt(form.tickIntervalSeconds) ?? 10,
     notes: form.notes.trim(),
     reason: form.enabled ? (form.paused ? "pause maintenance dispatch" : "enable maintenance dispatch") : "disable maintenance dispatch",
-  };
-}
-
-export function buildWorkerPoolServicePreflightRequest(form: WorkerPoolPreflightForm): WorkerPoolServicePreflightRequest {
-  return {
-    repo_root: blankToNull(form.repoRoot),
-    home_dir: blankToNull(form.homeDir),
-    python_bin: blankToNull(form.pythonBin),
-    control_plane_url: form.controlPlaneUrl.trim() || "http://127.0.0.1:8000",
-    stale_after_seconds: optionalInt(form.staleAfterSeconds) ?? 120,
-    require_online_runner: form.requireOnlineRunner,
-    check_systemd: form.checkSystemd,
   };
 }
 

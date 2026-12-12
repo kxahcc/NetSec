@@ -342,23 +342,6 @@ export function useConsoleLocalState({
     loopStopOnDeferred: true,
     reason: "run explicit maintenance runtime workers",
   });
-  const [runtimeWorkerPoolForm, setRuntimeWorkerPoolForm] = useState({
-    enabled: false,
-    paused: true,
-    autoReapExpiredLeases: true,
-    tickIntervalSeconds: "10",
-    notes: "advanced maintenance dispatcher; production execution is handled by the Agent Worker daemon",
-    forceTick: false,
-  });
-  const [workerPoolPreflightForm, setWorkerPoolPreflightForm] = useState({
-    repoRoot: "",
-    homeDir: "",
-    pythonBin: "",
-    controlPlaneUrl: "http://127.0.0.1:8000",
-    staleAfterSeconds: "120",
-    requireOnlineRunner: false,
-    checkSystemd: false,
-  });
   const [agentContextNotice, setAgentContextNotice] = useState(() => t("notice.guidance"));
   const [runtimeNotice, setRuntimeNotice] = useState(() => t("notice.runtime"));
   const [selectedRuntimeSessionId, setSelectedRuntimeSessionId] = useState(() =>
@@ -489,10 +472,6 @@ export function useConsoleLocalState({
     setRuntimeSchedulerForm,
     runtimeDispatchForm,
     setRuntimeDispatchForm,
-    runtimeWorkerPoolForm,
-    setRuntimeWorkerPoolForm,
-    workerPoolPreflightForm,
-    setWorkerPoolPreflightForm,
     agentContextNotice,
     setAgentContextNotice,
     runtimeNotice,

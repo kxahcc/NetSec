@@ -42,7 +42,6 @@ export function SessionCockpitCard({
   onOpenWorkspace,
   loadRuntimeTaskExecutionEnvelope,
   controlSelectedRuntimeSession,
-  tickRuntimeWorkerPool,
 }: {
   cockpit: AgentRuntimeSessionCockpitResponse | null;
   selectedRuntimeSession?: AgentRuntimeSession | null;
@@ -55,7 +54,6 @@ export function SessionCockpitCard({
   onOpenWorkspace: (workspace: string) => void;
   loadRuntimeTaskExecutionEnvelope: (taskId: string) => Promise<unknown> | unknown;
   controlSelectedRuntimeSession: (action: RuntimeSessionControl, sourceTaskId?: string) => Promise<unknown> | unknown;
-  tickRuntimeWorkerPool: () => Promise<unknown> | unknown;
 }) {
   const { locale, L } = useI18n();
 
@@ -310,9 +308,6 @@ export function SessionCockpitCard({
           onClick={() => runAction(() => controlSelectedRuntimeSession("fork", focus.task_id), L("generated.forkSessionFailed"))}
         >
           {L("generated.forkHere")}
-        </Button>
-        <Button disabled={!operations.has("tick_worker_pool")} onClick={() => runAction(tickRuntimeWorkerPool, L("generated.advanceMaintenanceExecutionFailed"))}>
-          {L("generated.maintenanceTick")}
         </Button>
         <Button
           onClick={() => {

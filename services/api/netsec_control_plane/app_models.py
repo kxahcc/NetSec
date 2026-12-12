@@ -269,9 +269,6 @@ __all__ = [
     'WebSurfaceProbeRequest',
     'WebSurfaceProbeResponse',
     'WebSurfaceToolAvailabilityResponse',
-    'WorkerPoolServicePreflightCheckResponse',
-    'WorkerPoolServicePreflightRequest',
-    'WorkerPoolServicePreflightResponse',
     '_SUBAGENT_AGENT_ROLES',
     '_SUBAGENT_PROFILE_REGISTRY',
     '_SUBAGENT_WORKER_KINDS',
@@ -1324,38 +1321,6 @@ class AgentRuntimeWorkerPoolRunnerListResponse(BaseModel):
     runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...] = Field(default_factory=tuple)
     metrics: dict[str, int] = Field(default_factory=dict)
     stale_after_seconds: int = 120
-
-class WorkerPoolServicePreflightRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    repo_root: str | None = Field(default=None, max_length=2000)
-    home_dir: str | None = Field(default=None, max_length=2000)
-    python_bin: str | None = Field(default=None, max_length=2000)
-    control_plane_url: str = Field(default="http://127.0.0.1:8000", max_length=500)
-    require_online_runner: bool = False
-    check_systemd: bool = False
-    stale_after_seconds: int = Field(default=120, ge=5, le=86400)
-
-class WorkerPoolServicePreflightCheckResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    check_id: str
-    status: Literal["ok", "warn", "blocked"]
-    summary: str
-    remediation: str = ""
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-class WorkerPoolServicePreflightResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["netsec.worker_pool_service_preflight/1"]
-    engagement_id: str
-    control_plane_url: str
-    overall_status: Literal["ok", "warn", "blocked"]
-    ready_for_service_start: bool
-    ready_for_background_execution: bool
-    checks: tuple[WorkerPoolServicePreflightCheckResponse, ...] = Field(default_factory=tuple)
-    metrics: dict[str, int | float | bool | str] = Field(default_factory=dict)
 
 class EvidenceListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")

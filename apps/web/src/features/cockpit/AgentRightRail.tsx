@@ -60,7 +60,6 @@ export function AgentRightRail({
   onRejectAgentAction,
   onPause,
   onFork,
-  onTick,
   busy,
   canCommit,
 }: {
@@ -99,7 +98,6 @@ export function AgentRightRail({
   onRejectAgentAction: (action: AgentActionCandidate) => Promise<void> | void;
   onPause: () => void;
   onFork: (taskId?: string) => void;
-  onTick: () => void;
   busy: boolean;
   canCommit: boolean;
 }) {
@@ -236,7 +234,6 @@ export function AgentRightRail({
           onPause={onPause}
           onContinue={onContinue}
           onFork={onFork}
-          onTick={onTick}
         />
       ) : null}
 

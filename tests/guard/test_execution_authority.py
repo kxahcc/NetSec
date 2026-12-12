@@ -23,6 +23,7 @@ RETIRED_DEPLOYMENTS = (
     "install-worker-pool-user-service.sh",
     "check-worker-pool-service.sh",
 )
+RETIRED_CONTROL_FILES = ("worker_pool_service_preflight.py",)
 
 
 def test_legacy_execution_route_modules_are_physically_deleted() -> None:
@@ -34,6 +35,11 @@ def test_legacy_worker_deployment_assets_are_physically_deleted() -> None:
     deploy = ROOT / "deploy"
     discovered = {path.name for path in deploy.rglob("*") if path.is_file()}
     assert discovered.isdisjoint(RETIRED_DEPLOYMENTS)
+
+
+def test_worker_pool_preflight_control_module_stays_deleted() -> None:
+    control = ROOT / "services" / "api" / "netsec_control_plane"
+    assert all(not (control / name).exists() for name in RETIRED_CONTROL_FILES)
 
 
 def test_legacy_worker_cli_entrypoints_cannot_return() -> None:

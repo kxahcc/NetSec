@@ -53,7 +53,6 @@ import type {
 } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
 import { ReadinessCard } from "./ReadinessCard";
-import { PreflightCard } from "./PreflightCard";
 
 export function SettingsSectionTabs({
   L,
@@ -96,8 +95,6 @@ export function ControlPlaneSettings({
   systemStatus,
   apiBase,
   currentEngagementId,
-  workerPoolServicePreflight,
-  runWorkerPoolServicePreflight,
   apiBaseDraft,
   setApiBaseDraft,
   saveApiBase,
@@ -117,8 +114,6 @@ export function ControlPlaneSettings({
   | "setApiBaseDraft"
   | "saveApiBase"
   | "currentEngagementId"
-  | "workerPoolServicePreflight"
-  | "runWorkerPoolServicePreflight"
   | "modelProvider"
   | "knowledgeCatalog"
   | "runAction"
@@ -216,28 +211,10 @@ export function ControlPlaneSettings({
                   : L("generated.notConfigured.a614210e"),
               },
               {
-                label: "Agent Worker",
-                ok: Boolean(
-                  systemStatus?.runtime?.agent_worker?.online &&
-                    (systemStatus.runtime.agent_worker
-                      .model_secret_configured ||
-                      systemStatus?.model?.configured),
-                ),
-                detail: systemStatus?.runtime?.agent_worker
-                  ? `${shortStatusLabel(systemStatus.runtime.agent_worker.status, L)} · ${
-                      systemStatus.runtime.agent_worker.model_secret_configured
-                        ? L("generated.modelSecretReady")
-                        : systemStatus?.model?.configured
-                          ? L("generated.modelConfiguredByRuntimeEnvironment")
-                          : L("generated.modelSecretMissing")
-                    }`
-                  : L("generated.notStarted.4eff5729"),
-              },
-              {
                 label: L("generated.agentExecutionTrunk"),
                 ok: Boolean(
                   systemStatus?.runtime?.agent_execution?.normal_task_owner ===
-                    "agent_worker_llm_tool_loop",
+                    "runtime_v3_run_manager",
                 ),
                 detail: systemStatus?.runtime?.agent_execution
                   ? `${shortStatusLabel(systemStatus.runtime.agent_execution.primary_runtime, L)} · ${shortStatusLabel(systemStatus.runtime.agent_execution.maintenance_dispatcher, L)}`
@@ -305,11 +282,6 @@ export function ControlPlaneSettings({
             </div>
           ) : null}
           <ReadinessCard engagementId={currentEngagementId} L={L} />
-          <PreflightCard
-            result={workerPoolServicePreflight}
-            onRun={() => void runWorkerPoolServicePreflight()}
-            L={L}
-          />
         </section>
       </div>
     </Panel>

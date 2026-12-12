@@ -607,35 +607,6 @@ export interface AgentToolCatalogRequest {
   include_unregistered?: boolean;
 }
 
-export interface WorkerPoolServicePreflightCheck {
-  check_id: string;
-  status: "ok" | "warn" | "blocked";
-  summary: string;
-  remediation: string;
-  metadata: Record<string, unknown>;
-}
-
-export interface WorkerPoolServicePreflightSummary {
-  schema_version: string;
-  engagement_id: string;
-  control_plane_url: string;
-  overall_status: "ok" | "warn" | "blocked";
-  ready_for_service_start: boolean;
-  ready_for_background_execution: boolean;
-  checks: WorkerPoolServicePreflightCheck[];
-  metrics: Record<string, string | number | boolean>;
-}
-
-export interface WorkerPoolServicePreflightRequest {
-  repo_root?: string | null;
-  home_dir?: string | null;
-  python_bin?: string | null;
-  control_plane_url?: string;
-  require_online_runner?: boolean;
-  check_systemd?: boolean;
-  stale_after_seconds?: number;
-}
-
 export type PlatformToolLayer =
   | "agent_builtin"
   | "platform_service"

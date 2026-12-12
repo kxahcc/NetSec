@@ -33,7 +33,6 @@ export function SessionControlCard({
   onPause: () => void;
   onContinue: () => void;
   onFork: (taskId?: string) => void;
-  onTick: () => void;
 }) {
   const sessionStatus = getSessionDisplayStatus({
     session: selectedRuntimeSession,

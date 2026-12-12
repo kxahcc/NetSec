@@ -206,8 +206,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         engagementForm={ctx.engagementForm}
         setEngagementForm={ctx.setEngagementForm}
         currentEngagementId={ctx.currentEngagementId}
-        workerPoolServicePreflight={ctx.workerPoolServicePreflight}
-        runWorkerPoolServicePreflight={ctx.runWorkerPoolServicePreflight}
         intakeForm={ctx.intakeForm}
         setIntakeForm={ctx.setIntakeForm}
         mcpConnectorConfig={ctx.mcpConnectorConfig}
@@ -344,7 +342,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           )
         }
         onFork={(taskId) => runAction(() => ctx.controlSelectedRuntimeSession("fork", taskId), L("generated.forkSessionFailed"))}
-        onTick={() => runAction(ctx.tickRuntimeWorkerPool, L("generated.advancedMaintenanceTickFailed"))}
         onAdjustTargets={() => {
           const plan = ctx.operatorIntakePlan;
           const targets = plan?.targets.map((target) => target.value) || ctx.intakeForm.explicitTargets;
@@ -482,7 +479,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           onOpenWorkspace: openWorkspace,
           loadRuntimeTaskExecutionEnvelope: ctx.loadRuntimeTaskExecutionEnvelope,
           controlSelectedRuntimeSession: ctx.controlSelectedRuntimeSession,
-          tickRuntimeWorkerPool: ctx.tickRuntimeWorkerPool,
         }}
       />
     ),

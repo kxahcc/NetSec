@@ -153,17 +153,6 @@ export function useConsoleQueryActions({
     "jobs",
     [],
   );
-  const setRuntimeWorkerPool = engagementSetter(
-    "runtimeWorkerPool",
-    engagement.runtimeWorkerPool(currentEngagementId),
-    null,
-  );
-  const setRuntimeWorkerPoolRunners = engagementFieldSetter(
-    "runtimeWorkerPoolRunners",
-    engagement.runtimeWorkerPoolRunners(currentEngagementId),
-    "runners",
-    [],
-  );
   const setConversationMemory = engagementSetter(
     "conversationMemory",
     engagement.conversationMemory(currentEngagementId),
@@ -247,8 +236,6 @@ export function useConsoleQueryActions({
     setAgentFrameworkRuns,
     setAgentRuntime,
     setRuntimeDispatchJobs,
-    setRuntimeWorkerPool,
-    setRuntimeWorkerPoolRunners,
     setConversationMemory,
     setHostEvidenceSyncs,
     setHostRuns,

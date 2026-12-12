@@ -3716,3 +3716,18 @@ runtime-role 一致性检查继续保留。
 
 实现复核又删除 7 个已失去 producer 的旧 task next-action 文案，以及 body-text guard 中已不存在的
 `app.py:prepare_host_runs` 例外。全量 unit/guard/replay 将作为该入口迁移的最终离线证据。
+
+### R222 Worker-pool preflight 与旧维护控件物理删除（2026-12-12）
+
+V2 worker-pool API 已退役，但前端仍保留 service-preflight 卡片、worker-pool update/tick 按钮、
+对应 query keys、API 方法和表单。Settings 还继续把旧 Agent Worker 在线状态当成 setup gate。
+
+本轮删除整条死链：
+
+- 删除 `PreflightCard`、worker-pool preflight form/request/summary types 和 API 方法；
+- 删除 worker-pool query/update/tick 操作及 Session Control 的 maintenance tick 按钮；
+- setup checklist 只按 `runtime_v3_agent_kernel` / `runtime_v3_run_manager` 判断执行主项；
+- 删除无引用的 `worker_pool_service_preflight.py` 和后端 preflight DTO；
+- execution-authority guard 断言该 control module 不能重新出现。
+
+worker pool 的历史只读类型仍暂时保留给旧记录；它们不再产生任何可执行请求。

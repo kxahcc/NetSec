@@ -77,7 +77,6 @@ export function AgentConversationConsole({
   onPause,
   onContinue,
   onFork,
-  onTick,
   onAdjustTargets,
 }: {
   promptValue: string;
@@ -125,7 +124,6 @@ export function AgentConversationConsole({
   onPause: () => void;
   onContinue: (message?: string) => void;
   onFork: (taskId?: string) => void;
-  onTick: () => void;
   onAdjustTargets?: (() => void) | null;
 }) {
   const { locale, L } = useI18n();
@@ -372,7 +370,6 @@ export function AgentConversationConsole({
           onRejectAgentAction={onRejectAgentAction}
           onPause={onPause}
           onFork={onFork}
-          onTick={onTick}
           busy={busy}
           canCommit={canCommit}
         />

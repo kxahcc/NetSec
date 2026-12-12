@@ -7,7 +7,6 @@ import type {
   AgentRuntimeDispatchLoopResponse,
   AgentRuntimeDispatchResponse,
   AgentRuntimeTaskExecutionEnvelopeResponse,
-  AgentRuntimeWorkerPoolTickResponse,
   AgentToolCapabilityCatalog,
   AgentToolLoopHistoryResponse,
   EngagementAgentGraphRunResponse,
@@ -22,7 +21,6 @@ import type {
   SkillRecommendationEntry,
   ToolResourceReadResponse,
   WebSurfaceProbeResponse,
-  WorkerPoolServicePreflightSummary,
 } from "../types";
 
 /**
@@ -44,8 +42,6 @@ export function useConsoleEphemeralState() {
   const [resourceReadResult, setResourceReadResult] = useState<ToolResourceReadResponse | null>(null);
   const [lastRuntimeDispatch, setLastRuntimeDispatch] = useState<AgentRuntimeDispatchResponse | null>(null);
   const [lastRuntimeDispatchLoop, setLastRuntimeDispatchLoop] = useState<AgentRuntimeDispatchLoopResponse | null>(null);
-  const [lastRuntimeWorkerPoolTick, setLastRuntimeWorkerPoolTick] = useState<AgentRuntimeWorkerPoolTickResponse | null>(null);
-  const [workerPoolServicePreflight, setWorkerPoolServicePreflight] = useState<WorkerPoolServicePreflightSummary | null>(null);
   const [proposalEvaluation, setProposalEvaluation] = useState<AgentProposalEvaluationResponse | null>(null);
   const [selectedHostEvidenceSyncDetail, setSelectedHostEvidenceSyncDetail] = useState<HostRunEvidenceSyncResponse | null>(null);
   const [hostRunRecovery, setHostRunRecovery] = useState<HostRunRecoveryResponse | null>(null);
@@ -67,8 +63,6 @@ export function useConsoleEphemeralState() {
     setResourceReadResult(null);
     setLastRuntimeDispatch(null);
     setLastRuntimeDispatchLoop(null);
-    setLastRuntimeWorkerPoolTick(null);
-    setWorkerPoolServicePreflight(null);
     setProposalEvaluation(null);
     setSelectedHostEvidenceSyncDetail(null);
     setHostRunRecovery(null);
@@ -104,10 +98,6 @@ export function useConsoleEphemeralState() {
     setLastRuntimeDispatch,
     lastRuntimeDispatchLoop,
     setLastRuntimeDispatchLoop,
-    lastRuntimeWorkerPoolTick,
-    setLastRuntimeWorkerPoolTick,
-    workerPoolServicePreflight,
-    setWorkerPoolServicePreflight,
     proposalEvaluation,
     setProposalEvaluation,
     selectedHostEvidenceSyncDetail,

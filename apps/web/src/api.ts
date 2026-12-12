@@ -816,29 +816,6 @@ export const api = {
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/http-exchanges?limit=${encodeURIComponent(String(limit))}`),
   agentRuntimeDispatchJobs: (engagementId: string, limit = 50) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/dispatch-jobs?limit=${encodeURIComponent(String(limit))}`),
-  agentRuntimeWorkerPool: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/worker-pool`),
-  updateAgentRuntimeWorkerPool: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/worker-pool`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  tickAgentRuntimeWorkerPool: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/worker-pool:tick`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  agentRuntimeWorkerPoolRunners: (engagementId: string, staleAfterSeconds = 120) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(
-        engagementId,
-      )}/agent-runtime/worker-pool/runners?stale_after_seconds=${encodeURIComponent(String(staleAfterSeconds))}`,
-    ),
-  workerPoolServicePreflight: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/worker-pool/service-preflight`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   materializeAgentRuntimePlan: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:materialize-plan`, {
       method: "POST",

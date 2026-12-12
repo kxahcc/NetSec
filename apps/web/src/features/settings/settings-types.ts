@@ -100,14 +100,6 @@ export type SettingsPageProps = {
   setEngagementForm: Dispatch<SetStateAction<any>>;
   /** The engagement whose deployment readiness the settings page shows. */
   currentEngagementId: string;
-  /** The last Kali service preflight result, and the action that runs it. */
-  workerPoolServicePreflight: {
-    overall_status?: string;
-    ready_for_service_start?: boolean;
-    ready_for_background_execution?: boolean;
-    checks?: { check_id: string; status: string; summary: string; remediation: string }[];
-  } | null;
-  runWorkerPoolServicePreflight: () => Promise<void> | void;
   intakeForm: RuntimeFormWithRisk;
   setIntakeForm: Dispatch<SetStateAction<any>>;
   mcpConnectorConfig: MCPConnectorConfigResponse | null;
