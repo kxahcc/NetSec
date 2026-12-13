@@ -4044,7 +4044,12 @@ Phase 3 恢复前设计已补入 `docs/runtime-v3-contracts/14-phase-3-capabilit
 ChallengeSession 和准入回归。第一切片已实现 capability manifest hash、owner/source/version、
 依赖闭包、重复 identity 拒绝和 search provenance；capability pack 定向回归 `8 passed`，
 Runtime V3 相关回归 `93 passed`。architecture + guard `208 passed`。
-clean commit 上的 release/holdout 结果待追加；未启动 live run。
+
+正式门禁在 clean code commit `fddbb357ce7c8ae1ba6b15c9cf460d930a8387ff` 上通过：
+release regression `3589 -> 3595 passed`，dirty=false，deterministic replay、
+frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed`，dirty=false。
+首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
+模块，断言和验收规则未放宽。未启动 live run。
 
 ### R246 Phase 3 第一批跨域能力扩展（2026-12-14）
 
