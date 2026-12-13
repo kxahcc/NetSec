@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+from contextlib import contextmanager
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
@@ -9,7 +11,7 @@ from typing import Any
 
 from agent.core.models import LLMConfig
 from agent.llm.base import LLMResult, LLMStreamChunk, llm_result_from_stream_chunks
-from agent.llm.factory import build_provider
+from agent.llm.factory import build_provider as _default_build_provider
 from netsec_agent_framework import LLMIntakeRouter
 from netsec_v2_contracts import ContractViolation
 
@@ -20,6 +22,27 @@ from .model_config import LocalModelConfigStore
 EVIDENCE_SHAPE_CHOICES = " | ".join(EVIDENCE_SHAPE_VOCABULARY)
 
 
+def _app_helpers_override(name: str, default):
+    module = sys.modules.get("netsec_control_plane.app_helpers")
+    candidate = getattr(module, name, None) if module is not None else None
+    return candidate if callable(candidate) else default
+
+
+def build_provider(config):
+    candidate = _app_helpers_override("build_provider", _default_build_provider)
+    target = _default_build_provider if candidate is build_provider else candidate
+    return target(config)
+
+
+def _compat_intake_router(*args, **kwargs):
+    target = _app_helpers_override(
+        "_build_llm_intake_router_from_model_config",
+        _build_llm_intake_router_from_model_config,
+    )
+    return target(*args, **kwargs)
+
+
+@contextmanager
 def _temporary_model_provider_environment(env: dict[str, str]):
     previous: dict[str, str | None] = {}
     for key, value in env.items():
@@ -267,7 +290,7 @@ def _build_llm_hypothesis_proposer_from_model_config(
     it actually observed and a class from the protocol vocabulary.
     """
 
-    base_router = _build_llm_intake_router_from_model_config(
+    base_router = _compat_intake_router(
         model_config_store,
         usage_sink=usage_sink,
         purpose="hypothesis_proposer",
@@ -348,7 +371,7 @@ def _build_llm_obligation_experiment_from_model_config(
     verdict.
     """
 
-    base_router = _build_llm_intake_router_from_model_config(
+    base_router = _compat_intake_router(
         model_config_store,
         usage_sink=usage_sink,
         purpose="obligation_experiment",
@@ -561,7 +584,7 @@ def _build_llm_obligation_verdict_from_model_config(
     evidence cannot carry comes back as a named gap instead of an acceptance.
     """
 
-    base_router = _build_llm_intake_router_from_model_config(
+    base_router = _compat_intake_router(
         model_config_store,
         usage_sink=usage_sink,
         purpose="obligation_verdict",
@@ -818,7 +841,7 @@ def _build_llm_obligation_selector_from_model_config(
     the model's choice.
     """
 
-    base_router = _build_llm_intake_router_from_model_config(
+    base_router = _compat_intake_router(
         model_config_store,
         usage_sink=usage_sink,
         purpose="obligation_selector",

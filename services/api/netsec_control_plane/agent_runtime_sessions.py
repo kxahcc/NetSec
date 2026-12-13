@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -33,11 +34,18 @@ _PROCESS_STARTED_MONOTONIC = time.monotonic()
 def _current_utc_time() -> datetime:
     """Return a wall clock bounded by this process's monotonic elapsed time."""
 
+    runtime_module = sys.modules.get("netsec_control_plane.agent_runtime")
+    started_at = getattr(runtime_module, "_PROCESS_STARTED_AT", _PROCESS_STARTED_AT)
+    started_monotonic = getattr(
+        runtime_module,
+        "_PROCESS_STARTED_MONOTONIC",
+        _PROCESS_STARTED_MONOTONIC,
+    )
     now = datetime.now(timezone.utc)
-    wall_elapsed = (now - _PROCESS_STARTED_AT).total_seconds()
-    monotonic_elapsed = time.monotonic() - _PROCESS_STARTED_MONOTONIC
+    wall_elapsed = (now - started_at).total_seconds()
+    monotonic_elapsed = time.monotonic() - started_monotonic
     if abs(wall_elapsed - monotonic_elapsed) > 60:
-        return _PROCESS_STARTED_AT + timedelta(seconds=max(0.0, monotonic_elapsed))
+        return started_at + timedelta(seconds=max(0.0, monotonic_elapsed))
     return now
 
 

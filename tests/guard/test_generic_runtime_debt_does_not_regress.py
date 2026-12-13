@@ -140,7 +140,7 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
     adapters = _source(
         "services/api/netsec_legacy_v2_runtime/host_target_adapters.py"
     )
-    app = _source("services/api/netsec_control_plane/app.py")
+    writer = _source("services/api/netsec_control_plane/report_writer_projection.py")
 
     assert "observation_status:" in contracts
     assert "http_status_code:" in contracts
@@ -167,8 +167,8 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
     assert '"blocking_debt_ids"' in _source(
         "services/api/netsec_legacy_v2_runtime/host_target_context.py"
     )
-    assert "def _report_writer_required_headings(" in app
-    assert "required.insert(" not in app
+    assert "def _report_writer_required_headings(" in writer
+    assert "required.insert(" not in writer
 
 
 def test_retired_host_stage_tasks_can_never_generate_worker_demand() -> None:
@@ -239,13 +239,17 @@ def test_scheduler_does_not_mint_retry_tasks() -> None:
 def test_report_writer_does_not_read_legacy_workspace_state() -> None:
     reporting = _source("services/api/netsec_control_plane/reporting.py")
     app = _source("services/api/netsec_control_plane/app.py")
+    mission_report = _source(
+        "services/api/netsec_control_plane/mission_report_projection.py"
+    )
 
     assert "build_report_writer_workspace_context" not in reporting
     assert "build_report_writer_workspace_context" not in app
     assert "workspace_only" not in reporting
     assert "workspace_validation_findings" not in reporting
     assert '"workspace_state":' not in app
-    assert '"report_context": build_report_writer_context(' in app
+    assert '"workspace_state":' not in mission_report
+    assert '"report_context": build_report_writer_context(' in mission_report
 
 
 def test_retired_workspace_state_modules_cannot_be_reimported() -> None:

@@ -105,7 +105,7 @@ def test_projection_recompute_marks_list_views_stale_instead_of_clearing_them() 
         / "services"
         / "api"
         / "netsec_control_plane"
-        / "app.py"
+        / "mission_report_projection.py"
     ).read_text(encoding="utf-8")
     assert "conversations_view_cache.mark_stale()" in source
     assert "missions_view_cache.mark_stale()" in source

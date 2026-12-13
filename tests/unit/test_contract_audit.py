@@ -104,7 +104,8 @@ def test_target_loop_has_bounded_repair_and_proof_tail() -> None:
 
 
 def test_target_loop_terminal_state_is_projected_exactly() -> None:
-    runtime = _read("services/api/netsec_control_plane/agent_runtime.py")
+    runtime = _read("services/api/netsec_control_plane/agent_runtime_sessions.py")
+    runtime += _read("services/api/netsec_control_plane/agent_runtime.py")
     assert 'status = "budget_exhausted"' in runtime
     assert "_runtime_lifecycle_violations(" in runtime
 

@@ -36,7 +36,7 @@ from .app_helpers import (
 )
 from .mission_identity import host_mission_id, stage1_mission_id
 from .localization import ResponseLanguage
-from .missions import build_mission_control_projection
+from .missions import build_mission_control_projection as _default_build_mission_control_projection
 from .report_writer_projection import _report_bounded_sentences
 from .reporting import (
     EngagementReportResponse,
@@ -67,6 +67,20 @@ def build_runtime_explicit_tasks(*args, **kwargs):
     return _compat_hook(
         "build_runtime_explicit_tasks",
         _default_build_runtime_explicit_tasks,
+    )(*args, **kwargs)
+
+
+def build_mission_control_projection(*args, **kwargs):
+    return _compat_hook(
+        "build_mission_control_projection",
+        _default_build_mission_control_projection,
+    )(*args, **kwargs)
+
+
+def build_current_engagement_agent_runtime(*args, **kwargs):
+    return _compat_hook(
+        "build_current_engagement_agent_runtime",
+        _default_build_current_engagement_agent_runtime,
     )(*args, **kwargs)
 
 
@@ -254,7 +268,7 @@ def _build_evidence_material_index(engagement_id: str, *, active_store) -> dict[
     return index
 
 
-def build_current_engagement_agent_runtime(
+def _default_build_current_engagement_agent_runtime(
     *,
     engagement_id: str,
     engagement: Any,
@@ -1120,9 +1134,11 @@ __all__ = [
     "_live_report_cached",
     "_live_report_cache_flights",
     "_live_report_cache_lock",
+    "_mission_projection_cache",
     "_report_writer_dossier",
     "_zh_report_stage_label",
     "build_current_engagement_agent_runtime",
+    "build_mission_control_projection",
     "current_engagement_agent_runtime",
     "current_engagement_report",
     "current_mission_projection",
