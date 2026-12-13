@@ -234,7 +234,9 @@ def load_runtime_capability_defaults(
     return load_runtime_v3_defaults(path).default_capability_packs
 
 
-def _kind_defaults(kind: ExecutionEnvironmentKind) -> dict[str, Any]:
+def _kind_defaults(kind: Any) -> dict[str, Any]:
+    from netsec_runtime_v3_contracts import ExecutionEnvironmentKind
+
     if kind in {
         ExecutionEnvironmentKind.LOCAL_VM,
         ExecutionEnvironmentKind.CONTAINER,
