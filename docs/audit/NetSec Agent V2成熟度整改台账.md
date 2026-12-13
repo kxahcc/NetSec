@@ -4032,9 +4032,11 @@ agent context golden/forced skills/knowledge、runtime projection、create_app�
 新增机械上限门：`app.py`/`app_helpers.py` 各 10,000 行，bridge 6,000 行，
 `agent_runtime.py` 3,500 行，防止新逻辑重新塞回聚合文件。
 
-定向验证：全部 `test_runtime_v3*.py` `346 passed`；报告、flow、asset graph、LLM builder、
-history、mission/report、create_app 与 body-text guard 聚合通过；Ruff、compileall、
-`git diff --check` 通过。未启动 live run。
+定向验证：全部 `test_runtime_v3*.py` `346 passed`；完整 guard `174 passed`；报告、flow、
+asset graph、LLM builder、history、mission/report、create_app 与兼容 monkeypatch 聚合通过；
+Ruff、compileall、`git diff --check` 通过。release regression gate 在 clean code commit
+`7c12ee1d7` 上通过：unit `3581 passed`、guard、deterministic replay、frontend
+typecheck/build/bundle、wheel 全部通过，failures 为 0；holdout `153 passed`。未启动 live run。
 
 ### R244 Runtime V3 P0 ownership 收口（2026-12-13）
 
