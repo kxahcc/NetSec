@@ -8802,24 +8802,6 @@ _URL_IN_COMMAND_RE = re.compile(r'https?://[^\s"\']+', re.I)
 _INDEX_ROOT_MIN_CHILDREN = 2
 
 
-def _tool_envelope_command(env: Any) -> str:
-    """Flatten a tool envelope's command into a searchable string."""
-
-    if not isinstance(env, dict):
-        return ""
-    cmd = env.get("command")
-    if isinstance(cmd, list):
-        return " ".join(str(part) for part in cmd)
-    return str(cmd or "")
-
-
-
-
-
-
-
-
-
 
 
 
