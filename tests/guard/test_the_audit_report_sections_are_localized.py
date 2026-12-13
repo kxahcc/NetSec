@@ -18,6 +18,7 @@ REPORTING_MODULES = (
     REPORTING.with_name("report_findings.py"),
     REPORTING.with_name("report_markdown.py"),
     REPORTING.with_name("report_sections.py"),
+    REPORTING.with_name("report_builder.py"),
 )
 TABLE_NAME = "_ZH_SECTION_TEXT"
 AUDIT_MARKER = "audit"
@@ -56,22 +57,23 @@ def _table_section_ids() -> set[str]:
 def _audit_builders() -> list[tuple[str, bool]]:
     """(builder, does the call pass `response_language=`?) for the audit branch's section tuple."""
 
-    for node in ast.walk(_tree()):
-        if not isinstance(node, ast.If):
-            continue
-        test = ast.unparse(node.test)
-        if "report_kind" not in test or AUDIT_MARKER not in test:
-            continue
-        # Only the audit branch's own statements -- walking the whole `if` would pick up the
-        # main report's builders from the `else` side.
-        names: list[tuple[str, bool]] = []
-        for statement in node.body:
-            for child in ast.walk(statement):
-                if isinstance(child, ast.Call) and isinstance(child.func, ast.Name):
-                    passes = any(keyword.arg == "response_language" for keyword in child.keywords)
-                    names.append((child.func.id, passes))
-        if names:
-            return names
+    for tree in _trees():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.If):
+                continue
+            test = ast.unparse(node.test)
+            if "report_kind" not in test or AUDIT_MARKER not in test:
+                continue
+            # Only the audit branch's own statements -- walking the whole `if` would pick up the
+            # main report's builders from the `else` side.
+            names: list[tuple[str, bool]] = []
+            for statement in node.body:
+                for child in ast.walk(statement):
+                    if isinstance(child, ast.Call) and isinstance(child.func, ast.Name):
+                        passes = any(keyword.arg == "response_language" for keyword in child.keywords)
+                        names.append((child.func.id, passes))
+            if names:
+                return names
     raise AssertionError("the audit section tuple moved; update this guard with it")
 
 

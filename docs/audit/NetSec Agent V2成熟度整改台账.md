@@ -3985,6 +3985,25 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 规模：`run()` 995 -> 390 行。定向验证：kernel、termination、Judge、provider、ReAct、
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
+
+### R239 Report aggregate builder 整体拆分（2026-12-13）
+
+基于 AST 传递依赖确认 `build_engagement_report` 的闭包为 46 个函数、2 个常量后，新增
+`report_builder.py` 并整体迁移：
+
+- `build_engagement_report` 主装配；
+- canonical/obligation/writer coverage 与 evidence map；
+- report ledger consistency 与 recorded input projection；
+- Host execution/evidence/action/runtime dispatch sections；
+- remediation、benchmark configuration、stability payload 和 audit assembly。
+
+`reporting.py` 变为 714 行稳定 facade，继续 re-export 所有公开/历史测试符号。恢复
+`ledger_for_events_cached` facade 名称以保持既有 monkeypatch 契约。audit 本地化 guard
+扩展为搜索 report_builder 模块；验收规则不变。新增架构门禁止 builder 回流。
+
+规模：`reporting.py` 4,018 -> 714；`report_builder.py` 3,434 行。定向验证：
+全部 report unit/guard 与 architecture contract 共 `261 passed`；
+Ruff、compileall、`git diff --check` 通过。
 ### R238 Audit/coverage/summary section assembly 拆分（2026-12-13）
 
 继续把 `reporting.py` 中 24 个 audit/coverage/summary section builders 及其 3 个跨范围依赖迁入

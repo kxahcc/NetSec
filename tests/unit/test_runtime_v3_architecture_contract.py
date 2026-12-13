@@ -388,3 +388,18 @@ def test_report_section_assembly_is_not_inlined_in_reporting() -> None:
         assert f"def {command}(" not in reporting
         assert f"def {command}(" in sections
 
+
+def test_report_aggregate_builder_is_not_inlined_in_reporting() -> None:
+    reporting = (CONTROL / "reporting.py").read_text(encoding="utf-8")
+    builder = (CONTROL / "report_builder.py").read_text(encoding="utf-8")
+    assert "from .report_builder import (" in reporting
+    for command in (
+        "build_engagement_report",
+        "_writer_coverage_readings",
+        "_canonical_report_coverage",
+        "_obligation_report_coverage",
+        "report_ledger_consistency",
+    ):
+        assert f"def {command}(" not in reporting
+        assert f"def {command}(" in builder
+
