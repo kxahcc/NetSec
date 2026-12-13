@@ -4020,10 +4020,15 @@ agent context golden/forced skills/knowledge、runtime projection、create_app�
   reachability 审计不再发现 V3 unread key；
 - Task Center 改用 `AgentRuntimeTask.runtime_v3_run_id` 显式绑定，旧 metadata 仅作历史回退；
   `/runtime` 健康面新增首等 `runtime_v3`，旧 worker 仅放在只读 `legacy_compatibility`；
+- integration HTTP cancellation 不再在请求线程同步等待 transport lock：取消时异步唤醒
+  transport 并立即返回取消结果，消除全量负载下 Burp/Metasploit 取消延迟抖动；
 - 架构 map 增加 MemoryPort、reconciliation、single-source config 和单向状态所有权说明。
 
-定向验证：全部 `test_runtime_v3*.py` `343 passed`；前端 `npm run typecheck` 通过；
-Ruff、compileall、`git diff --check` 通过。未启动 live run。
+定向验证：全部 `test_runtime_v3*.py` `345 passed`；前端 `npm run typecheck` 通过；
+Ruff、compileall、`git diff --check` 通过。release regression gate 在 clean code commit
+`7845eced0` 上通过：unit `3580 passed`、guard `174 passed`、deterministic replay `87/87`、
+frontend typecheck/build/bundle PASS、wheel PASS，failures 为 0；holdout gate `152 passed`。
+未启动 live run。
 
 ### R242 Agent framework task specification project 拆分（2026-12-13）
 
