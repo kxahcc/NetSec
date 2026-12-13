@@ -325,3 +325,18 @@ def test_report_models_are_not_inlined_in_the_reporting_aggregate() -> None:
     assert "class EngagementReportResponse(BaseModel):" in models
     assert "def readable_report_payload(" in models
 
+
+def test_report_revision_mutations_are_not_inlined_in_reporting() -> None:
+    reporting = (CONTROL / "reporting.py").read_text(encoding="utf-8")
+    revisions = (CONTROL / "report_revisions.py").read_text(encoding="utf-8")
+    assert "from .report_revisions import (" in reporting
+    for command in (
+        "normalize_narrative_headings",
+        "create_report_draft",
+        "transition_report",
+        "report_lifecycle_revision",
+        "markdown_report_filename",
+    ):
+        assert f"def {command}(" not in reporting
+        assert f"def {command}(" in revisions
+

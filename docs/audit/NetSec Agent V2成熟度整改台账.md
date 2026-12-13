@@ -3986,6 +3986,23 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
 
+### R235 Report revision 与正文变更边界拆分（2026-12-13）
+
+继续从 `reporting.py` 拆出可审计的报告生命周期变更，新增 `report_revisions.py`：
+
+- narrative heading 规范化；
+- draft revision 冻结与 watermark；
+- submitted/reviewed/final/superseded/deleted 状态转换；
+- lifecycle revision 投影；
+- Markdown 下载文件名生成与 token 规范化。
+
+`reporting.py` 继续 re-export 这些命令，现有路由、存储、导出 API 与测试 import 不变。
+新增架构门禁止 revision/mutation 命令重新内联到 reporting 聚合文件。
+
+规模：`reporting.py` 8,027 -> 7,892；`report_revisions.py` 161 行。定向验证：
+全部 report unit/guard、export API、writer no-body 与 architecture contract 共
+`258 passed`；Ruff、compileall、`git diff --check` 通过。
+
 ### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
 
 `reporting.py` 仍同时承载报告 DTO、旧 snapshot 兼容、事实投影、正文生成和 Markdown
