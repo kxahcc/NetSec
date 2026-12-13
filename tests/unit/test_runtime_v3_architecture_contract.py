@@ -420,3 +420,18 @@ def test_agent_framework_historical_read_model_is_not_inlined_in_bridge() -> Non
         assert f"def {command}(" not in bridge
         assert f"def {command}(" in read_model
 
+
+def test_agent_runtime_dtos_are_not_inlined_in_runtime_logic() -> None:
+    runtime = (CONTROL / "agent_runtime.py").read_text(encoding="utf-8")
+    models = (CONTROL / "agent_runtime_models.py").read_text(encoding="utf-8")
+    assert "from .agent_runtime_models import (" in runtime
+    for model_name in (
+        "AgentRuntimeTask",
+        "AgentRuntimeSnapshot",
+        "AgentRuntimeTaskCreateRequest",
+        "AgentRuntimeWorkerReportRequest",
+        "AgentRuntimePlanResponse",
+    ):
+        assert f"class {model_name}(" not in runtime
+        assert f"class {model_name}(" in models
+

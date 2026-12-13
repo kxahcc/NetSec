@@ -3986,6 +3986,22 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
 
+### R241 Agent runtime DTO 与 task logic 拆分（2026-12-13）
+
+新增 `agent_runtime_models.py`，迁出稳定请求/响应和快照 DTO 闭包：
+
+* runtime role/status/worker Literal 类型；
+* Context、Session、Task、Lease、Snapshot；
+* create/update/claim/release/heartbeat/retry/worker-report/plan/scheduler 请求响应；
+* retired Host-stage metadata validator 与 bounded wall-clock helper。
+
+`agent_runtime.py` 继续 re-export 所有原符号，外部 import 零变化；live task reconciliation、
+lease sweep、runtime context 和 session projection 仍留在运行时模块。新增架构门禁止 DTO 回流。
+
+规模：`agent_runtime.py` 4,344 -> 3,908；`agent_runtime_models.py` 580 行。定向验证：
+runtime/task/snapshot/subagent/frontend/create_app/architecture 共 `85 passed`；
+Ruff、compileall、`git diff --check` 通过。
+
 ### R240 Agent framework historical read model 拆分（2026-12-13）
 
 新增 `agent_framework_read_model.py`，从 bridge 迁出历史 graph run 的只读投影闭包：
