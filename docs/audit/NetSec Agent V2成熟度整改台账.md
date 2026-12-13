@@ -4082,8 +4082,12 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 
 验证：report 全族 `227 passed`；guard `174 passed`；architecture contract `34 passed`；
 app/context/MCP/Stage2/runtime 定向回归 `108 passed`，route engagement/knowledge 定向
-`86 passed`；Ruff、compileall、`git diff --check`
-通过。clean commit 上的 release/holdout 结果待追加；未启动 live run。
+`86 passed`；Ruff、compileall、`git diff --check` 通过。
+
+正式门禁在 clean code commit `eedb280afa16654d5b6d4d14d296f97e5a84491a` 上通过：
+release regression unit `3595 passed`、guard `174 passed`、deterministic replay、
+frontend typecheck/build/bundle 全部通过，dirty=false，failures=[]；holdout
+`154 passed`，dirty=false。未启动 live run。
 
 ### R246 Phase 3 第一批跨域能力扩展（2026-12-14）
 
