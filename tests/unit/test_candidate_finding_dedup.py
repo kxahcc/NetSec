@@ -95,7 +95,9 @@ def test_login_surface_and_auth_claim_merge_into_one_obligation() -> None:
     merged = _merge_candidate_findings(
         (),
         (
-            _finding("finding_httpx_login", url=url, param="", category="login-interface"),
+            _finding(
+                "finding_httpx_login", url=url, param="", category="login-interface"
+            ),
             _finding("candidate:asm-auth", url=url, param="", category="auth"),
         ),
     )
@@ -124,9 +126,9 @@ def test_bare_host_and_full_url_for_the_same_endpoint_merge() -> None:
 
 
 def test_identity_ignores_the_generated_id_and_trailing_slash() -> None:
-    assert _candidate_claim_identity(_finding("candidate:one")) == _candidate_claim_identity(
-        _finding("candidate:two")
-    )
+    assert _candidate_claim_identity(
+        _finding("candidate:one")
+    ) == _candidate_claim_identity(_finding("candidate:two"))
     assert _candidate_claim_identity(
         _finding("candidate:one", url="http://target.test/module/")
     ) == _candidate_claim_identity(
@@ -137,7 +139,9 @@ def test_identity_ignores_the_generated_id_and_trailing_slash() -> None:
 def test_a_row_without_a_target_falls_back_to_its_own_id() -> None:
     row = _finding("candidate:tech-1", url="", param="", category="technology")
     assert _candidate_claim_identity(row) == "candidate:tech-1"
-    merged = _merge_candidate_findings((), (row, _finding("candidate:tech-2", url="", param="", category="technology")))
+    merged = _merge_candidate_findings(
+        (), (row, _finding("candidate:tech-2", url="", param="", category="technology"))
+    )
     assert len(merged) == 2, "two id-less observations stay two rows"
 
 
@@ -207,7 +211,10 @@ def test_a_declared_candidate_parameter_is_an_input_point() -> None:
     assert by_name["id"]["source_ref"] == "candidate:sqli-1"
 
     # A repeated declaration does not add a second unit.
-    again = _merge_input_points(_input_points_from_candidates((get_row,)), _input_points_from_candidates((get_row,)))
+    again = _merge_input_points(
+        _input_points_from_candidates((get_row,)),
+        _input_points_from_candidates((get_row,)),
+    )
     assert len(again) == 1
 
 
@@ -224,9 +231,17 @@ def test_the_report_does_not_call_a_healthy_merge_a_duplicate() -> None:
 
     import inspect
 
-    from netsec_control_plane.reporting import build_engagement_report
+    from netsec_control_plane.report_builder import (
+        _build_engagement_metrics_base,
+        _complete_engagement_metrics,
+        build_engagement_report,
+    )
 
-    source = inspect.getsource(build_engagement_report)
+    source = (
+        inspect.getsource(build_engagement_report)
+        + inspect.getsource(_build_engagement_metrics_base)
+        + inspect.getsource(_complete_engagement_metrics)
+    )
     assert "asset_graph_distinct_key_count" in source
     assert "asset_graph_key_alias_row_count" in source
     assert "asset_graph_duplicate_key_count" not in source
@@ -328,7 +343,9 @@ def test_a_cwe_only_claim_keeps_its_cwe_without_inventing_a_rating() -> None:
     assert class_alias("cwe_78") == "command_injection"
     assert class_alias("cwe_284") == "access_control"
     assert is_known_class("cwe_284") is False, "a CWE is not one of our class names"
-    assert class_alias("cwe_9999") == "cwe_9999", "an unknown CWE keeps its own spelling"
+    assert class_alias("cwe_9999") == "cwe_9999", (
+        "an unknown CWE keeps its own spelling"
+    )
 
     # The class a CWE maps to is protocol identity, and the rating is not the
     # platform's to supply: a row that stated no severity is published as unstated
