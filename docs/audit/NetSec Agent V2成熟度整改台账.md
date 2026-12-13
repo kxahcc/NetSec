@@ -3858,3 +3858,33 @@ attack-chain 与 action-governance 写接口，并实例化 `HostRunScheduler`�
 
 定向验证：`103 passed, 1 skipped`；Ruff、compileall、legacy scheduler import 和
 `git diff --check` 通过。`app.py` 从 14,780 行降至 14,172 行。
+
+### R228 Runtime V3 产品装配与 app_helpers 死代码拆分（2026-12-13）
+
+审计确认控制面仍有两个单体债：V3 的授权、scope binding、engagement starter、task
+兼容投影和 terminal callback 全部内联在 `create_app()`；`app_helpers.py` 还有一整批
+只在 `__all__` 和自身定义中出现的 V2 dispatch/action/probe/context helper。
+
+本轮完成第一刀：
+
+- 新增 `runtime_v3_app_integration.py`，独占 V3 product surface 装配：
+  - run access owner 授权；
+  - engagement scope snapshot / approved asset binding；
+  - CTF/benchmark adapter 前置校验；
+  - V3 run 与 control-plane task 的兼容绑定；
+  - launch failure、finished/partial/failed task 投影；
+  - engagement run starter 与 auto recovery。
+- `create_app()` 只调用 `install_runtime_v3_product_surface(...)`，不再内联 V3 route
+  registration、scope 校验和 run starter。
+- 新增架构门禁止这些逻辑重新塞回 `app.py`。
+- 按跨模块 AST 引用图删除 `app_helpers.py` 中 29 个零引用 V2 helper，共 1,040 行；
+  删除后以 Ruff F821、compileall、V3/API/scope/create_app/report aggregation 测试反查动态使用。
+
+当前规模：
+
+- `app.py`：14,172 -> 13,822 行；
+- `app_helpers.py`：14,869 -> 13,878 行；
+- `runtime_v3_app_integration.py`：366 行。
+
+定向验证：更广 V3 聚合 `315 passed`；第二轮授权/lifecycle/create_app 聚合
+`56 passed`；`ruff`、`compileall`、`git diff --check` 通过。

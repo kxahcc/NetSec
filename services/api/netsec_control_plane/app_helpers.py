@@ -177,7 +177,6 @@ from .agent_framework_bridge import (
     web_assessment_id,
 )
 
-from .agent_graph import AgentGraphSnapshot
 from .costing import estimate_llm_cost
 from .agent_runtime import (
     AgentRuntimeSnapshot,
@@ -262,13 +261,9 @@ from .operator_intake import (
     OperatorIntakePlan,
 )
 
-from .recovery import HostRunRecoveryResponse
 
 from .artifact_reader import artifact_stdout
 
-from .probe_spec_registry import (
-    process_proposed_specs,
-)
 
 from .evidence_learning import (
     distill_evidence_learned,
@@ -309,7 +304,6 @@ from .tool_capabilities import (
 
 
 from .app_models import (
-    AgentActionRetryPreviewResponse,
     AgentContextCacheSnapshot,
     AgentContextRequest,
     AgentContextResponse,
@@ -320,12 +314,10 @@ from .app_models import (
     AgentProposalEvaluationResponse,
     AgentRuntimeDispatchDecision,
     AgentRuntimeDispatchJobRecord,
-    AgentRuntimeDispatchResponse,
     AgentRuntimeDispatchTaskResult,
     AgentRuntimeWorkerPoolRunnerRecord,
     AgentSafetyPolicy,
     AgentSkillCatalogEntry,
-    AgentToolLoopTurnRequest,
     AssetGraphEdge,
     AssetGraphNode,
     AssetGraphResponse,
@@ -389,7 +381,6 @@ __all__ = [
     '_STATEFUL_EVENT_PREFIXES',
     '_VULN_CLASS_KEYWORDS',
     '_accepted_evidence_ids_from_judgements',
-    '_accepted_tool_loop_evidence_refs',
     '_action_request_effective_asset_ids',
     '_actionable_agent_action_candidates',
     '_active_quotas_for_engagement',
@@ -407,8 +398,6 @@ __all__ = [
     '_agent_scoped_web_assessment_response',
     '_agent_transition_evidence',
     '_append_web_repair_action_candidates',
-    '_apply_action_request_control_plane_effects',
-    '_approved_host_gate_ids_from_action_request',
     '_assessment_for_stage2_handoff',
     '_asset_attention_score',
     '_asset_graph_sync_payload',
@@ -421,7 +410,6 @@ __all__ = [
     '_bounded_agent_runtime_snapshot_for_web',
     '_bounded_int',
     '_browser_session_matches_url',
-    '_build_agent_action_retry_preview',
     '_build_agent_context_response',
     '_build_agent_context_response_impl',
     '_build_agent_guidance_policy',
@@ -447,7 +435,6 @@ __all__ = [
     '_coverage_from_web_assessment_events',
     '_current_flow_phase',
     '_cve_candidates_from_mcp_payload',
-    '_decide_agent_action_candidate',
     '_dedupe_asset_relations',
     '_dedupe_evidence_judgements',
     '_dedupe_preserve_order',
@@ -472,7 +459,6 @@ __all__ = [
     '_find_agent_tool_capability',
     '_find_reusable_action_request',
     '_first_domain_like_root',
-    '_first_langgraph_interrupt_payload',
     '_flow_has_gate',
     '_flow_survey_is_open',
     '_flow_recommendations',
@@ -480,8 +466,6 @@ __all__ = [
     '_flow_state_cache_lock',
     '_flow_steps',
     '_framework_web_assessment_id',
-    '_host_agent_context_file_fingerprint',
-    '_host_run_context_fingerprint',
     '_host_run_context_sort_key',
     '_host_runs_signature',
     '_derive_web_existence_refs_from_tool_evidence',
@@ -489,7 +473,6 @@ __all__ = [
     '_derive_candidate_findings_from_web_surface',
     '_sync_host_runs_with_pool_state',
     '_host_target_label',
-    '_host_target_tool_result_resource_refs',
     '_interaction_public_host',
     '_json_object_slice',
     '_knowledge_bootstrap_cache',
@@ -501,7 +484,6 @@ __all__ = [
     '_latest_event_of_types',
     '_latest_intake_is_direct_host',
     '_latest_operator_intake_event',
-    '_latest_pending_host_action_request',
     '_load_module_index_profile',
     '_load_report_language',
     '_looks_like_ip',
@@ -517,8 +499,6 @@ __all__ = [
     '_mission_conversation_graph_run_id',
     '_mission_conversation_id',
     '_mission_knowledge_selection',
-    '_module_index_href_names',
-    '_module_profile_requires_observed_children',
     '_mount_operator_console',
     '_normalize_evidence_judgements',
     '_normalize_external_mcp_tool_arguments',
@@ -536,13 +516,11 @@ __all__ = [
     '_operator_intake_reusable_summaries',
     '_parse_llm_json_text',
     '_parse_service_asset_value',
-    '_parse_tool_loop_message_content',
     '_passive_discovery_relations_from_events',
     '_payload_list',
     '_payload_str',
     '_persist_network_context_results',
     '_post_json_urllib',
-    '_process_proposed_probe_spec_pass',
     '_project_web_traffic_channel_attempt',
     '_projected_runtime_explicit_tasks',
     '_prompt_injection_warnings',
@@ -555,25 +533,19 @@ __all__ = [
     '_record_web_surface_probe_assessment',
     '_record_zap_scan_exchange',
     '_recorded_tool_manifest_hash',
-    '_recovery_session_source_checkpoint_path',
     '_redacted_checkpoint_location',
     '_require_agent_action_transition',
     '_require_knowledge_document_service',
     '_resolve_agent_role',
     '_runtime_dispatch_action_type_for_category',
     '_runtime_dispatch_blocker_categories_for_result',
-    '_runtime_dispatch_decision',
-    '_runtime_dispatch_decision_from_payload',
-    '_runtime_dispatch_decision_summary',
     '_runtime_dispatch_deferred_lanes',
     '_runtime_dispatch_dict',
-    '_runtime_dispatch_loop_decision',
     '_runtime_dispatch_next_action',
     '_runtime_dispatch_normalize_category',
     '_runtime_dispatch_result_next_action',
     '_runtime_dispatch_status_category',
     '_runtime_dispatch_truthy',
-    '_runtime_dispatch_worker_kinds',
     '_runtime_projection_lock',
     '_runtime_secret_fingerprint',
     '_runtime_task_knowledge_enabled',
@@ -588,7 +560,6 @@ __all__ = [
     '_select_agent_host_run',
     '_select_events_after_cursor',
     '_selected_knowledge_hits',
-    '_service_refs_from_tool_result_envelopes',
     '_skill_body_preview',
     '_skill_draft_summary',
     '_skill_keyword_matches',
@@ -600,7 +571,6 @@ __all__ = [
     '_skill_resource_summary',
     '_skill_summary',
     '_sse_frame',
-    '_stable_task_id',
     '_stage1_action_lineage',
     '_stale_skill_reference_warnings',
     '_stateful_event_signature',
@@ -621,7 +591,6 @@ __all__ = [
     '_validate_external_mcp_tool_arguments',
     '_validate_subagent_result_contract',
     '_validation_plan_for_finding',
-    '_vuln_class_for_title',
     '_warmup_context_caches',
     '_web_assessment_response',
     '_web_retry_profile_from_agent_action',
@@ -631,7 +600,6 @@ __all__ = [
     '_with_validation_plans',
     '_worker_pool_runner_record_from_event',
     '_write_cve_enrichment_artifact',
-    '_write_host_agent_context_file',
     '_write_json_file',
     '_readiness_cache',
     '_readiness_cache_lock',
@@ -659,7 +627,6 @@ __all__ = [
     'obligation_verdict_prompt',
     '_load_json_object_from_model_content',
     '_require_configured_model_role',
-    '_agent_is_descendant',
     '_engagement_run_analytics_payload',
     '_passive_discovery_bootstrap_lock',
     '_passive_discovery_graph_continue_last',
@@ -2036,150 +2003,7 @@ def _record_web_surface_probe_assessment(
             pass
     return assessment, store.list_events(engagement_id)[-1]
 
-def _decide_agent_action_candidate(
-    *,
-    store: ControlPlaneStore,
-    engagement_id: str,
-    action_id: str,
-    decision: Literal["approve", "reject", "complete"],
-    actor_id: str,
-    reason: str | None,
-) -> tuple[AgentActionCandidate, AgentEvent]:
-    store.get_engagement(engagement_id)
-    candidates = {candidate.action_id: candidate for candidate in collect_agent_action_candidates(store.list_events(engagement_id))}
-    candidate = candidates.get(action_id)
-    if candidate is None:
-        raise ContractViolation(f"agent action candidate {action_id} was not found")
-    _require_agent_action_transition(candidate, decision)
-    decided_at = datetime.now(timezone.utc)
-    previous_status = candidate.status.value
-    if decision == "approve":
-        update: dict[str, Any] = {
-            "approved_by": actor_id,
-            "approved_at": decided_at,
-            "decision_reason": reason,
-        }
-        if candidate.retry_after_action:
-            update.update(
-                {
-                    "status": AgentActionCandidateStatus.READY_FOR_RETRY,
-                    "auto_retry_eligible": True,
-                }
-            )
-        else:
-            update.update(
-                {
-                    "status": AgentActionCandidateStatus.COMPLETED,
-                    "auto_retry_eligible": False,
-                    "completed_by": actor_id,
-                    "completed_at": decided_at,
-                }
-            )
-        next_event_type = "agent_action.approved"
-    elif decision == "reject":
-        update = {
-            "status": AgentActionCandidateStatus.REJECTED,
-            "auto_retry_eligible": False,
-            "rejected_by": actor_id,
-            "rejected_at": decided_at,
-            "decision_reason": reason,
-        }
-        next_event_type = "agent_action.rejected"
-    else:
-        update = {
-            "status": AgentActionCandidateStatus.COMPLETED,
-            "auto_retry_eligible": False,
-            "completed_by": actor_id,
-            "completed_at": decided_at,
-            "decision_reason": reason,
-        }
-        if candidate.requires_user_confirmation and not candidate.approved_by:
-            update["approved_by"] = actor_id
-            update["approved_at"] = decided_at
-        next_event_type = "agent_action.completed"
-    updated_payload = candidate.model_dump()
-    updated_payload.update(update)
-    updated = AgentActionCandidate.model_validate(updated_payload)
-    event = emit_control_plane_event(store,
-        engagement_id,
-        event_type=next_event_type,
-        actor=actor_id,
-        run_id=candidate.source_run_id,
-        payload={
-            "schema_version": "netsec.agent_action_decision/1",
-            "action_id": action_id,
-            "decision": decision,
-            "previous_status": previous_status,
-            "status": updated.status.value,
-            "reason": reason,
-            "candidate": updated.model_dump(mode="json"),
-        },
-    )
-    return updated, event
 
-def _build_agent_action_retry_preview(
-    store: ControlPlaneStore,
-    engagement_id: str,
-    action_id: str,
-) -> AgentActionRetryPreviewResponse:
-    active_quotas = _active_quotas_for_engagement(store, engagement_id)
-    candidates = {candidate.action_id: candidate for candidate in collect_agent_action_candidates(store.list_events(engagement_id))}
-    candidate = candidates.get(action_id)
-    if candidate is None:
-        raise ContractViolation(f"agent action candidate {action_id} was not found")
-    blockers: list[str] = []
-    warnings: list[str] = []
-    if candidate.agent_role != "web_asset_intelligence":
-        blockers.append(f"retry preview only supports web_asset_intelligence actions, got {candidate.agent_role}")
-    if candidate.status is not AgentActionCandidateStatus.READY_FOR_RETRY:
-        blockers.append(f"agent action candidate must be ready_for_retry, got {candidate.status.value}")
-    if not candidate.retry_after_action:
-        blockers.append("candidate is not marked retry_after_action")
-    assets: list[Asset] = []
-    for asset_id in candidate.affected_asset_ids:
-        try:
-            asset = store.get_asset(engagement_id, asset_id)
-        except ContractViolation:
-            blockers.append(f"affected asset {asset_id} no longer exists")
-            continue
-        if asset.status is not AssetStatus.APPROVED:
-            blockers.append(f"affected asset {asset_id} is {asset.status.value}, not approved")
-        assets.append(asset)
-    if not assets:
-        blockers.append("retry preview requires at least one affected approved asset")
-    profile, profile_warnings = _web_retry_profile_from_agent_action(candidate)
-    warnings.extend(profile_warnings)
-    try:
-        require_quota_available(active_quotas, "http_probe", requested=len(assets))
-    except ContractViolation as exc:
-        blockers.append(str(exc))
-    if _web_retry_profile_uses_port_scan(profile):
-        try:
-            require_quota_available(active_quotas, "port_scan", requested=len(assets))
-        except ContractViolation as exc:
-            blockers.append(str(exc))
-    missing_tools = _missing_web_retry_tools(profile)
-    if missing_tools:
-        blockers.append("missing Web retry tool(s): " + ", ".join(missing_tools))
-    planned_commands: tuple[WebSurfaceProbeCommand, ...] = ()
-    if not blockers:
-        try:
-            dry_run = WebSurfaceProbeWorker().run(tuple(assets), profile=profile)
-            planned_commands = dry_run.planned_commands
-            warnings.extend(dry_run.warnings)
-        except ContractViolation as exc:
-            blockers.append(str(exc))
-    return AgentActionRetryPreviewResponse(
-        engagement_id=engagement_id,
-        action_id=action_id,
-        ready=not blockers,
-        candidate=candidate,
-        asset_ids=tuple(asset.asset_id for asset in assets),
-        profile=profile,
-        planned_commands=planned_commands,
-        blockers=tuple(blockers),
-        warnings=tuple(_dedupe_preserve_order(warnings)),
-    )
 
 def _require_agent_action_transition(candidate: AgentActionCandidate, decision: str) -> None:
     if candidate.status in {
@@ -7359,30 +7183,7 @@ def time_list_projection(stage: str, started_at: float, *, detail: str = "") -> 
 def _agent_context_fingerprint(payload: dict[str, Any]) -> str:
     return canonical_context_fingerprint(payload)
 
-def _write_host_agent_context_file(
-    path: Path,
-    context: AgentContextResponse,
-    *,
-    host_target_framework: dict[str, Any] | None = None,
-) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = context.model_dump(mode="json")
-    if host_target_framework is not None:
-        payload["host_target_framework"] = host_target_framework
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-    return path
 
-def _host_agent_context_file_fingerprint(path: Path) -> str:
-    """Read the fingerprint from the latest Host context snapshot."""
-
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return ""
-    return str(payload.get("context_fingerprint") or "").strip() if isinstance(payload, dict) else ""
 
 def _write_json_file(path: Path, payload: dict[str, Any]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -7639,37 +7440,6 @@ def _distill_evidence_learned_pass(
     )
     return added, event
 
-def _process_proposed_probe_spec_pass(
-    *,
-    store: ControlPlaneStore,
-    engagement_id: str,
-    host_run: HostRunRecord,
-    events: tuple[AgentEvent, ...],
-    actor_id: str = "operator",
-) -> tuple[int, AgentEvent | None]:
-    """Collect agent-proposed probe specs from the run, validate and persist
-    candidates for human review. Idempotent per run."""
-    if any(
-        str(ev.event_type or "") == "agent_runtime.probe_spec_proposals_processed" and ev.run_id == host_run.run_id
-        for ev in events
-    ):
-        return 0, None
-    added = process_proposed_specs(events)
-    event = emit_control_plane_event(store,
-        engagement_id,
-        event_type="agent_runtime.probe_spec_proposals_processed",
-        actor=actor_id,
-        run_id=host_run.run_id,
-        mission_id=host_run.mission_id,
-        conversation_id=host_run.conversation_id,
-        graph_run_id=host_run.graph_run_id,
-        payload={
-            "schema_version": "netsec.probe_spec_proposals/1",
-            "host_run_id": host_run.run_id,
-            "added_candidates": added,
-        },
-    )
-    return added, event
 
 
 
@@ -7760,18 +7530,6 @@ def _is_proof_lane_context_only(value: Any) -> bool:
     return normalize_class_token(value) in _PROOF_LANE_CONTEXT_ONLY_CATEGORIES
 
 
-def _host_target_base_url(host_run: Any) -> str:
-    target = getattr(getattr(host_run, "handoff", None), "target", None)
-    base_url = str(getattr(target, "url", "") or "").strip()
-    if base_url:
-        return base_url
-    host = str(getattr(target, "host", "") or getattr(target, "ip", "") or "").strip()
-    port = getattr(target, "port", None)
-    service = str(getattr(target, "service", "") or "").lower()
-    if not host:
-        return ""
-    scheme = "https" if "https" in service else "http"
-    return f"{scheme}://{host}:{int(port)}" if port else f"{scheme}://{host}"
 
 
 
@@ -8027,47 +7785,12 @@ def _evidence_stage_count(refs: Iterable[Any], stage: str) -> int:
 
 
 
-def _service_refs_from_tool_result_envelopes(envelopes: tuple[ToolResultEnvelope, ...]) -> tuple[str, ...]:
-    refs: list[str] = []
-    for envelope in envelopes:
-        for fact in envelope.key_facts:
-            if not isinstance(fact, dict):
-                continue
-            fact_type = str(fact.get("type") or fact.get("kind") or "").lower()
-            service = str(fact.get("service") or fact.get("protocol") or "").strip()
-            port = str(fact.get("port") or "").strip()
-            if fact_type not in {"service_observation", "open_port", "service_fingerprint"} and not (service or port):
-                continue
-            label = ":".join(part for part in (service or "service", port or "any") if part)
-            refs.append(f"tool_result:{envelope.envelope_id}:l1:{label}")
-    return _dedupe_preserve_order(refs)
 
 
 
 
 
 
-def _parse_tool_loop_message_content(message: dict[str, Any]) -> dict[str, Any]:
-    content = message.get("content") if isinstance(message, dict) else ""
-    if isinstance(content, list):
-        content = "\n".join(
-            str(item.get("text") or item.get("content") or "")
-            for item in content
-            if isinstance(item, dict) and (item.get("text") or item.get("content"))
-        )
-    text = str(content or "").strip()
-    if not text:
-        return {}
-    for candidate in (text, _json_object_slice(text)):
-        if not candidate:
-            continue
-        try:
-            parsed = json.loads(candidate)
-        except (TypeError, json.JSONDecodeError):
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-    return {}
 
 def _json_object_slice(text: str) -> str:
     first = text.find("{")
@@ -8081,18 +7804,6 @@ def _json_object_slice(text: str) -> str:
 
 
 
-def _host_target_tool_result_resource_refs(envelopes: tuple[ToolResultEnvelope, ...]) -> tuple[str, ...]:
-    refs: list[str] = []
-    for envelope in envelopes:
-        refs.extend(str(hint.uri or "").strip() for hint in envelope.resource_hints if str(hint.uri or "").strip())
-        refs.extend(
-            str(artifact.artifact_uri or "").strip()
-            for artifact in envelope.artifact_refs
-            if str(artifact.artifact_uri or "").strip()
-        )
-        if envelope.envelope_id:
-            refs.append(f"netsec://tool-result-envelope/{envelope.envelope_id}")
-    return _dedupe_preserve_order(refs)
 
 
 def _append_web_existence_refs_from_tool_record(
@@ -8354,92 +8065,16 @@ def _sync_host_runs_with_pool_state(
 
 
 
-def _recovery_session_source_checkpoint_path(recovery: HostRunRecoveryResponse) -> str:
-    """Resolve the source checkpoint URI through the canonical checkpoint id."""
-
-    source_checkpoint_id = str(recovery.session_index.source_checkpoint_id or "").strip()
-    if source_checkpoint_id:
-        for checkpoint in recovery.checkpoint_summaries:
-            if checkpoint.checkpoint_id == source_checkpoint_id and checkpoint.checkpoint_path:
-                return checkpoint.checkpoint_path
-    return ""
 
 
 
 
 
-def _durable_resume_checkpoint(value: Any) -> str:
-    """Normalize a checkpoint reference and reject display-truncated strings."""
-
-    text = str(value or "").strip()
-    if not text or "..." in text or any(character.isspace() for character in text):
-        return ""
-    if "/" in text or "\\" in text:
-        text = Path(text).stem
-    return text if text else ""
 
 
 
 
 
-def _latest_pending_host_action_request(
-    events: tuple[AgentEvent, ...],
-    *,
-    host_run: HostRunRecord,
-) -> dict[str, Any] | None:
-    """Return the latest unresolved durable Host Human Gate.
-
-    Host phase projection previously looked only at completed node-execution
-    events. A LangGraph interrupt therefore created a real ActionRequest while
-    the right rail still showed the preceding evidence node. Reconstruct the
-    unresolved gate directly from the auditable event stream so Conversation,
-    Mission and Host status share one source of truth.
-    """
-
-    active: dict[str, tuple[int, dict[str, Any]]] = {}
-    for index, event in enumerate(events):
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if event.event_type == "action_request.created":
-            raw = payload.get("action_request")
-            if not isinstance(raw, dict):
-                continue
-            action_request_id = str(raw.get("action_request_id") or "").strip()
-            if action_request_id:
-                active[action_request_id] = (index, dict(raw))
-            continue
-        if event.event_type in {"action_request.completed", "action_request.expired", "action_request.superseded"}:
-            action_request_id = str(payload.get("action_request_id") or "").strip()
-            if action_request_id:
-                active.pop(action_request_id, None)
-    if not active:
-        return None
-    candidates = tuple(active.values())
-    if host_run.status.value in {"failed", "cancelled"}:
-        # A runtime failure invalidates pre-execution/high-risk decisions that
-        # were waiting on the old execution attempt. Recovery/resume is now the
-        # only meaningful Human Gate for the Mission.
-        candidates = tuple(
-            item
-            for item in candidates
-            if str(item[1].get("gate_type") or "") in {"resume_or_fork", "host_checkpoint_resume"}
-        )
-    elif host_run.status.value in {"succeeded", "budget_exhausted"}:
-        candidates = ()
-    elif host_run.execution_requested:
-        # The host_start ActionRequest is completed after the graph run returns
-        # so the response can include the graph status.  During that in-flight
-        # run the event ledger still contains the original created event, but
-        # the HostRunRecord is already execution_requested=True.  Treat the
-        # start gate as resolved so it cannot mask later LangGraph interrupts
-        # such as host_high_risk_action.
-        candidates = tuple(
-            item
-            for item in candidates
-            if str(item[1].get("gate_type") or "") != "host_runtime_start"
-        )
-    if not candidates:
-        return None
-    return max(candidates, key=lambda item: item[0])[1]
 
 
 
@@ -8493,93 +8128,6 @@ _ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES = {
     "proven",
 }
 
-def _accepted_tool_loop_evidence_refs(
-    *,
-    task: AgentRuntimeTask,
-    events: tuple[AgentEvent, ...],
-    request: AgentToolLoopTurnRequest,
-) -> tuple[tuple[EvidenceReference, ...], tuple[EvidenceReference, ...], tuple[str, ...]]:
-    """Separate raw observations from Evidence Judge-accepted proof.
-
-    Tool adapters may attach target-bound EvidenceReference candidates to a
-    ToolResultEnvelope.  Those candidates remain addressable observations,
-    but they do not enter Mission/Host proof state until an Evidence Judge
-    explicitly accepts the exact reference id.  Previously accepted refs may
-    be reused by later proof nodes when the model cites their real ids.
-    """
-
-    candidate_by_id: dict[str, EvidenceReference] = {}
-    prior_accepted_by_id: dict[str, EvidenceReference] = {}
-    rejected_scope_ids: list[str] = []
-    for event in events:
-        if not _event_belongs_to_runtime_task(event, task):
-            continue
-        for ref in event.evidence_refs:
-            bound = _bind_evidence_ref_to_runtime_task(ref, task)
-            if bound is None:
-                rejected_scope_ids.append(ref.evidence_id)
-                continue
-            prior_accepted_by_id[bound.evidence_id] = bound
-            candidate_by_id[bound.evidence_id] = bound
-        for ref in _observation_evidence_refs_from_event(event):
-            bound = _bind_evidence_ref_to_runtime_task(ref, task)
-            if bound is None:
-                rejected_scope_ids.append(ref.evidence_id)
-                continue
-            candidate_by_id[bound.evidence_id] = bound
-
-    current_observations: dict[str, EvidenceReference] = {}
-    for ref in request.evidence_refs:
-        bound = _bind_evidence_ref_to_runtime_task(ref, task)
-        if bound is None:
-            rejected_scope_ids.append(ref.evidence_id)
-            continue
-        current_observations[bound.evidence_id] = bound
-        candidate_by_id[bound.evidence_id] = bound
-    for envelope in request.tool_result_envelopes:
-        if envelope.information_source != "observation":
-            continue
-        for ref in envelope.evidence_refs:
-            bound = _bind_evidence_ref_to_runtime_task(ref, task)
-            if bound is None:
-                rejected_scope_ids.append(ref.evidence_id)
-                continue
-            current_observations[bound.evidence_id] = bound
-            candidate_by_id[bound.evidence_id] = bound
-
-    accepted_by_judge = _accepted_evidence_ids_from_judgements(
-        request.evidence_judgements,
-        observation_candidate_ids=frozenset(candidate_by_id),
-    )
-    metadata = request.metadata if isinstance(request.metadata, dict) else {}
-    claimed_ids = _dedupe_preserve_order(
-        (
-            *_strings_from_any(metadata.get("evidence_ref_ids")),
-            *(ref.evidence_id for ref in request.evidence_refs),
-        )
-    )
-    accepted_ids = _dedupe_preserve_order(
-        (
-            *accepted_by_judge,
-            # Tool-adapter-signed observation evidence is addressable proof
-            # once the model explicitly claims the exact id in its final
-            # response (claimed_ids).  Requiring a *prior* accepted ref here
-            # created a deadlock: no first accepted ref ever existed, so the
-            # model's citations were never promoted and Host runs recorded
-            # zero accepted evidence despite real tool outputs.  The claim
-            # must match a candidate produced by this task's Tool Runtime
-            # (candidate_by_id), so fabricated or stale ids still cannot pass.
-            *(ref_id for ref_id in claimed_ids if ref_id in candidate_by_id),
-        )
-    )
-    accepted_refs = tuple(candidate_by_id[ref_id] for ref_id in accepted_ids if ref_id in candidate_by_id)
-    unresolved_ids = _dedupe_preserve_order(
-        (
-            *(ref_id for ref_id in accepted_ids if ref_id not in candidate_by_id),
-            *rejected_scope_ids,
-        )
-    )
-    return accepted_refs, tuple(current_observations.values()), unresolved_ids
 
 def _accepted_evidence_ids_from_judgements(
     judgements: tuple[dict[str, Any], ...],
@@ -9121,25 +8669,6 @@ def _mcp_offline_alternative_warnings(events: tuple[AgentEvent, ...]) -> tuple[s
             )
     return ()
 
-def _host_run_context_fingerprint(
-    host_run: HostRunRecord,
-    events: tuple[AgentEvent, ...],
-    recovery: HostRunRecoveryResponse,
-) -> str:
-    for event in reversed(events):
-        if event.run_id not in {None, "", host_run.run_id}:
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        for key in ("agent_context_fingerprints", "context_fingerprints"):
-            values = _strings_from_any(payload.get(key))
-            if values:
-                return values[-1]
-        value = payload.get("agent_context_fingerprint") or payload.get("context_fingerprint")
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    if recovery.tool_runtime_manifest.manifest_hash:
-        return recovery.tool_runtime_manifest.manifest_hash
-    return hashlib.sha256(host_run.model_dump_json().encode("utf-8")).hexdigest()[:32]
 
 def _host_target_label(host_run: HostRunRecord) -> str:
     target = host_run.handoff.target
@@ -9259,56 +8788,9 @@ def _validate_subagent_result_contract(
 
 
 
-def _approved_host_gate_ids_from_action_request(
-    action_request: ActionRequest,
-    *,
-    decision: str,
-) -> tuple[str, ...]:
-    """Return trusted Host-gate aliases represented by an approved request."""
-
-    if decision != "approve":
-        return ()
-
-    resume_payload = action_request.resume_payload if isinstance(action_request.resume_payload, dict) else {}
-    gate_type = str(action_request.gate_type or "").strip()
-    node_id = str(resume_payload.get("node_id") or "").strip()
-    run_id = str(action_request.host_run_id or resume_payload.get("host_run_id") or "").strip()
-    interrupt_id = str(resume_payload.get("interrupt_id") or "").strip()
-
-    canonical_aliases = {
-        "high_risk_action": ("host_high_risk_action", "host_high_risk_gate"),
-        "host_high_risk_action": ("host_high_risk_action", "host_high_risk_gate"),
-        "l4_control_validation": ("l4_control_validation",),
-        "l5_impact_validation": ("l5_impact_validation",),
-        "resume_or_fork": ("host_checkpoint_resume", "host_resume_or_fork", "checkpoint_resume"),
-        "host_checkpoint_resume": ("host_checkpoint_resume", "host_resume_or_fork", "checkpoint_resume"),
-    }
-    aliases = [gate_type, node_id, interrupt_id]
-    aliases.extend(canonical_aliases.get(gate_type, ()))
-    aliases.extend(canonical_aliases.get(node_id, ()))
-    trusted_aliases = _dedupe_preserve_order(aliases)
-    return _dedupe_preserve_order(
-        (
-            *trusted_aliases,
-            *(f"{run_id}:{alias}" for alias in trusted_aliases if run_id),
-        )
-    )
-
-def _first_langgraph_interrupt_payload(value: Any) -> dict[str, Any]:
-    raw_items = value if isinstance(value, (list, tuple)) else (value,)
-    for raw in raw_items:
-        payload = getattr(raw, "value", raw)
-        if isinstance(payload, dict):
-            return dict(payload)
-    return {}
 
 
-def _stable_task_id(*parts: Any) -> str:
-    raw = ".".join(_safe_task_part(str(part)) for part in parts if str(part or "").strip())
-    if len(raw) <= 150:
-        return raw
-    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
-    return f"{raw[:139]}.{digest}"
+
 
 def _latest_intake_is_direct_host(events: tuple[AgentEvent, ...]) -> bool:
     for event in reversed(events):
@@ -9450,116 +8932,6 @@ def _action_request_effective_asset_ids(
         )
     return tuple(dict.fromkeys(requested or allowed))
 
-def _apply_action_request_control_plane_effects(
-    *,
-    store: ControlPlaneStore,
-    action_request: ActionRequest,
-    decision: str,
-    actor_id: str,
-    reason: str,
-    requested_payload: dict[str, Any],
-) -> dict[str, Any]:
-    """Apply the persisted Human Gate decision to authoritative facts.
-
-    LangGraph interrupt/resume owns control flow, but asset approval and target
-    selection are Control Plane facts.  The exact IDs presented at interrupt
-    time are persisted in ``ActionRequest.resume_payload`` and form a hard
-    upper bound; a later Web request cannot expand the target set.
-    """
-
-    gate_type = action_request.gate_type
-    if decision not in {"approve", "reject"}:
-        return {"applied": False, "reason": "decision_did_not_apply_control_plane_effects"}
-
-    def bounded_ids(default_key: str, fallback_key: str = "") -> tuple[str, ...]:
-        return _action_request_effective_asset_ids(
-            action_request,
-            requested_payload,
-            default_key=default_key,
-            fallback_key=fallback_key,
-        )
-
-    if gate_type == "asset_approval":
-        asset_ids = bounded_ids("candidate_asset_ids")
-        actionable = tuple(
-            asset_id
-            for asset_id in asset_ids
-            if store.get_asset(action_request.engagement_id, asset_id).status is AssetStatus.CANDIDATE
-        )
-        if not actionable:
-            return {"applied": False, "gate_type": gate_type, "asset_ids": list(asset_ids), "reason": "no_candidate_assets"}
-        if decision == "approve":
-            store.approve_assets(
-                action_request.engagement_id,
-                actionable,
-                actor_id=actor_id,
-                reason=reason or f"approve assets through ActionRequest {action_request.action_request_id}",
-            )
-        else:
-            store.reject_assets(
-                action_request.engagement_id,
-                actionable,
-                actor_id=actor_id,
-                reason=reason or f"reject assets through ActionRequest {action_request.action_request_id}",
-            )
-        return {"applied": True, "gate_type": gate_type, "decision": decision, "asset_ids": list(actionable)}
-
-    if gate_type == "scope_amendment":
-        asset_ids = bounded_ids("candidate_asset_ids")
-        actionable = tuple(
-            asset_id
-            for asset_id in asset_ids
-            if store.get_asset(action_request.engagement_id, asset_id).status is AssetStatus.CANDIDATE
-        )
-        scope_roots = tuple(
-            str(root)
-            for root in (action_request.resume_payload.get("scope_roots") or ())
-            if str(root).strip()
-        )
-        if decision == "approve":
-            if scope_roots:
-                store.append_scope_roots(
-                    action_request.engagement_id,
-                    scope_roots,
-                    actor_id=actor_id,
-                    reason=reason or f"approve scope amendment through ActionRequest {action_request.action_request_id}",
-                )
-            if actionable:
-                store.approve_assets(
-                    action_request.engagement_id,
-                    actionable,
-                    actor_id=actor_id,
-                    reason=reason or f"approve assets through ActionRequest {action_request.action_request_id}",
-                )
-            return {
-                "applied": True,
-                "gate_type": gate_type,
-                "decision": decision,
-                "asset_ids": list(actionable),
-                "scope_roots": list(scope_roots),
-            }
-        if actionable:
-            store.reject_assets(
-                action_request.engagement_id,
-                actionable,
-                actor_id=actor_id,
-                reason=reason or f"reject assets through ActionRequest {action_request.action_request_id}",
-            )
-        return {"applied": True, "gate_type": gate_type, "decision": decision, "asset_ids": list(actionable)}
-
-    if gate_type == "target_selection" and decision == "approve":
-        asset_ids = bounded_ids("eligible_asset_ids", "approved_asset_ids")
-        if not asset_ids:
-            raise ContractViolation("target selection ActionRequest contains no eligible assets")
-        store.select_targets(
-            action_request.engagement_id,
-            asset_ids,
-            actor_id=actor_id,
-            reason=reason or f"select targets through ActionRequest {action_request.action_request_id}",
-        )
-        return {"applied": True, "gate_type": gate_type, "decision": decision, "asset_ids": list(asset_ids)}
-
-    return {"applied": False, "gate_type": gate_type, "reason": "gate_has_no_control_plane_side_effect"}
 
 def _safe_task_part(value: str) -> str:
     cleaned = "".join(char if char.isalnum() or char in {"-", "_", "."} else "_" for char in value.strip())
@@ -9587,12 +8959,6 @@ _VULN_CLASS_KEYWORDS = {
     "banner": "版本披露",
 }
 
-def _vuln_class_for_title(title: str) -> str:
-    lowered = str(title or "").lower()
-    for token, label in _VULN_CLASS_KEYWORDS.items():
-        if token in lowered:
-            return label
-    return "其他"
 
 def _load_report_language() -> str:
     """Configured report generation language (zh-CN default, en-US option)."""
@@ -9676,18 +9042,6 @@ def _lab_default_credentials(profile_path: str = "") -> list[tuple[str, str]]:
     except Exception:  # noqa: BLE001 - default empty
         return []
 
-def _module_profile_requires_observed_children(profile_path: str = "") -> bool:
-    if not profile_path:
-        return False
-    try:
-        import yaml  # noqa: PLC0415
-        raw = Path(profile_path).read_text(encoding="utf-8")
-        data = yaml.safe_load(raw)
-        if isinstance(data, dict):
-            return bool(data.get("require_observed_children", False))
-    except Exception:  # noqa: BLE001 - default off
-        pass
-    return False
 
 _INDEX_HREF_RE = re.compile(r'href=["\']([a-z0-9_.-]+)/["\']', re.I)
 _URL_IN_COMMAND_RE = re.compile(r'https?://[^\s"\']+', re.I)
@@ -9723,50 +9077,8 @@ def _iter_stdout_artifacts(events: Iterable[Any]) -> "Iterable[tuple[str, str]]"
                 yield command, artifact_stdout(uri)
 
 
-def _module_index_href_names(index_url: str, events: Iterable[Any]) -> list[str]:
-    """Extract module names from an observed module-index page's links.
-
-    Reads the bounded stdout artifact of the tool envelope that fetched the page
-    and returns its ``href="name/"`` children, so the candidate set adapts to
-    whatever module layout the target actually exposes."""
-
-    index_low = str(index_url or "").strip().rstrip("/").lower()
-    if not index_low:
-        return []
-    found: list[str] = []
-    seen: set[str] = set()
-    for command, body in _iter_stdout_artifacts(events):
-        if index_low not in command.lower():
-            continue
-        for match in _INDEX_HREF_RE.finditer(body.lower()):
-            name = match.group(1)
-            if name and name not in seen:
-                seen.add(name)
-                found.append(name)
-    return found
 
 
-def _observed_index_roots(events: Iterable[Any]) -> list[str]:
-    """Return URLs whose fetched page links to several child directories.
-
-    Generic index detection: rather than recognising a framework's index path
-    names, treat any page the agent actually fetched that advertises more than
-    one child directory as a module index.  Without this, a target whose layout
-    is not one of the conventional index paths never reaches the href path at
-    all, which is what made coverage depend on a lab profile.
-    """
-
-    roots: list[str] = []
-    seen: set[str] = set()
-    for command, body in _iter_stdout_artifacts(events):
-        if len(_INDEX_HREF_RE.findall(body.lower())) < _INDEX_ROOT_MIN_CHILDREN:
-            continue
-        for url in _URL_IN_COMMAND_RE.findall(command):
-            candidate = url.strip().rstrip("/")
-            if candidate and candidate not in seen:
-                seen.add(candidate)
-                roots.append(candidate)
-    return roots
 
 
 
@@ -9868,15 +9180,6 @@ def _dedupe_preserve_order(values: Iterable[object]) -> tuple[str, ...]:
         ordered.append(value)
     return tuple(ordered)
 
-def _runtime_dispatch_worker_kinds(requested: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    selected = _dedupe_preserve_order(requested)
-    allowed = tuple(kind for kind in selected if kind in _SAFE_RUNTIME_DISPATCH_WORKERS or kind in _EXPLICIT_RUNTIME_DISPATCH_WORKERS)
-    filtered = tuple(
-        kind
-        for kind in selected
-        if kind not in _SAFE_RUNTIME_DISPATCH_WORKERS and kind not in _EXPLICIT_RUNTIME_DISPATCH_WORKERS
-    )
-    return allowed, filtered
 
 def _select_events_after_cursor(
     events: tuple[AgentEvent, ...],
@@ -9909,236 +9212,7 @@ def _sse_frame(event: str, data: dict[str, Any], *, event_id: str | None = None)
         lines.append(f"data: {line}")
     return "\n".join(lines) + "\n\n"
 
-def _runtime_dispatch_decision(
-    *,
-    dispatch_id: str,
-    task_results: tuple[AgentRuntimeDispatchTaskResult, ...],
-    claimed_task_ids: tuple[str, ...],
-    skipped_task_ids: tuple[str, ...],
-    filtered_worker_kinds: tuple[str, ...],
-    dry_run: bool,
-) -> AgentRuntimeDispatchDecision:
-    del dry_run
-    if not task_results:
-        if filtered_worker_kinds:
-            filtered = ", ".join(filtered_worker_kinds[:5])
-            return AgentRuntimeDispatchDecision(
-                severity="blocked",
-                summary=f"Dispatch {dispatch_id} did not execute because requested worker kinds are not registered for the explicit maintenance dispatcher: {filtered}.",
-                next_action="use_agent_worker_or_diagnostics",
-                stop_reason_hint="unsafe_worker_filtered",
-                requires_user_attention=True,
-                problem_count=len(filtered_worker_kinds),
-                blocker_categories=("operator_gate",),
-                recommended_action_types=("review_operator_gate",),
-            )
-        if not claimed_task_ids:
-            return AgentRuntimeDispatchDecision(
-                severity="idle",
-                summary=f"Dispatch {dispatch_id} found no claimable explicit maintenance worker tasks.",
-                next_action="adjust_maintenance_filters",
-                stop_reason_hint="no_claimable_safe_worker",
-            )
-        return AgentRuntimeDispatchDecision(
-            severity="review",
-            summary=f"Dispatch {dispatch_id} claimed tasks but returned no worker results.",
-            next_action="inspect_leases_and_heartbeat",
-            stop_reason_hint="claimed_without_report",
-            requires_user_attention=True,
-            problem_count=len(claimed_task_ids),
-            blocker_categories=("runtime_retry",),
-            recommended_action_types=("retry_runtime_task",),
-        )
 
-    blocker_categories: list[str] = []
-    failure_categories: list[str] = []
-    recommended_action_types: list[str] = []
-    missing_required_tool_ids: list[str] = []
-    gated_tool_ids: list[str] = []
-    deferred_lanes: list[str] = []
-    context_fingerprints: list[str] = []
-    task_cues: list[dict[str, Any]] = []
-    auto_retry_candidate_count = 0
-
-    for result in task_results:
-        metadata = result.metadata if isinstance(result.metadata, dict) else {}
-        service_result = _runtime_dispatch_dict(metadata.get("production_service_handler"))
-        service_feedback = _runtime_dispatch_dict(metadata.get("observation_feedback"))
-        failure_category = str(
-            metadata.get("failure_category") or service_result.get("failure_category") or service_feedback.get("failure_category") or ""
-        ).strip()
-        categories = tuple(
-            _runtime_dispatch_blocker_categories_for_result(result, fallback_failure_category=failure_category)
-        )
-        for category in categories:
-            blocker_categories.append(category)
-            recommended_action_types.append(_runtime_dispatch_action_type_for_category(category))
-        if failure_category:
-            failure_categories.append(failure_category)
-        for raw in metadata.get("failure_categories") or ():
-            failure_categories.append(str(raw))
-        if result.context_fingerprint:
-            context_fingerprints.append(result.context_fingerprint)
-        tool_preflight = _runtime_dispatch_dict(result.context_plan_summary.get("tool_preflight"))
-        missing_required_tool_ids.extend(str(tool_id) for tool_id in tool_preflight.get("missing_required_tool_ids") or ())
-        gated_tool_ids.extend(str(tool_id) for tool_id in tool_preflight.get("gated_tool_ids") or ())
-        result_deferred_lanes = (
-            _runtime_dispatch_deferred_lanes(result)
-            if result.status in {"deferred", "failed", "blocked", "waiting_user"}
-            else ()
-        )
-        deferred_lanes.extend(result_deferred_lanes)
-        if result.status in {"failed", "blocked"} or result.blockers or result.status in {"waiting_user", "deferred"}:
-            cue_category = categories[0] if categories else _runtime_dispatch_status_category(result.status)
-            task_cues.append(
-                {
-                    "task_id": result.task_id,
-                    "worker_kind": result.worker_kind,
-                    "agent_role": result.agent_role,
-                    "status": result.status,
-                    "category": cue_category,
-                    "action_type": _runtime_dispatch_action_type_for_category(cue_category),
-                    "failure_category": failure_category,
-                    "summary": result.summary[:300],
-                    "next_action": _runtime_dispatch_result_next_action(result),
-                    "missing_required_tool_count": len(tool_preflight.get("missing_required_tool_ids") or ()),
-                    "gated_tool_count": len(tool_preflight.get("gated_tool_ids") or ()),
-                    "deferred_lanes": list(result_deferred_lanes),
-                    "reflection_required": bool(service_result.get("reflection_required") or service_feedback.get("reflection_required")),
-                    "judge_required": bool(service_result.get("judge_required") or service_feedback.get("judge_required")),
-                }
-            )
-        if result.status in {"failed", "deferred"} and not _runtime_dispatch_truthy(metadata.get("requires_user_confirmation")):
-            auto_retry_candidate_count += 1
-
-    statuses = {result.status for result in task_results}
-    has_hard_blocker = any(result.status in {"failed", "blocked"} for result in task_results)
-    unique_missing_required_tool_ids = tuple(_dedupe_preserve_order(missing_required_tool_ids))
-    unique_gated_tool_ids = tuple(_dedupe_preserve_order(gated_tool_ids))
-    unique_deferred_lanes = tuple(_dedupe_preserve_order(deferred_lanes))
-    problem_count = (
-        len(task_cues)
-        + len(filtered_worker_kinds)
-        + len(unique_missing_required_tool_ids)
-        + len(unique_gated_tool_ids)
-        + len(unique_deferred_lanes)
-    )
-    requires_user_attention = (
-        has_hard_blocker
-        or "waiting_user" in statuses
-        or "deferred" in statuses
-        or bool(filtered_worker_kinds)
-        or bool(unique_missing_required_tool_ids)
-        or bool(unique_gated_tool_ids)
-    )
-    if has_hard_blocker:
-        severity: Literal["ok", "idle", "review", "action_required", "blocked"] = "blocked"
-        stop_reason_hint = "worker_blocker"
-    elif "waiting_user" in statuses:
-        severity = "action_required"
-        stop_reason_hint = "waiting_user"
-    elif "deferred" in statuses or unique_deferred_lanes or unique_missing_required_tool_ids or unique_gated_tool_ids:
-        severity = "review"
-        stop_reason_hint = "deferred"
-    else:
-        severity = "ok"
-        stop_reason_hint = "continue"
-
-    next_action = _runtime_dispatch_next_action(
-        severity=severity,
-        blocker_categories=tuple(_dedupe_preserve_order(blocker_categories)),
-        missing_required_tool_ids=unique_missing_required_tool_ids,
-        gated_tool_ids=unique_gated_tool_ids,
-        deferred_lanes=unique_deferred_lanes,
-    )
-    return AgentRuntimeDispatchDecision(
-        severity=severity,
-        summary=_runtime_dispatch_decision_summary(
-            dispatch_id=dispatch_id,
-            task_results=task_results,
-            severity=severity,
-            claimed_task_ids=claimed_task_ids,
-            skipped_task_ids=skipped_task_ids,
-            filtered_worker_kinds=filtered_worker_kinds,
-        ),
-        next_action=next_action,
-        stop_reason_hint=stop_reason_hint,
-        requires_user_attention=requires_user_attention,
-        auto_retry_candidate_count=auto_retry_candidate_count,
-        problem_count=problem_count,
-        blocker_categories=tuple(_dedupe_preserve_order(blocker_categories)),
-        failure_categories=tuple(_dedupe_preserve_order(failure_categories)),
-        recommended_action_types=tuple(_dedupe_preserve_order(recommended_action_types)),
-        missing_required_tool_ids=unique_missing_required_tool_ids,
-        gated_tool_ids=unique_gated_tool_ids,
-        deferred_lanes=unique_deferred_lanes,
-        context_fingerprints=tuple(_dedupe_preserve_order(context_fingerprints)),
-        task_cues=tuple(task_cues[:8]),
-    )
-
-def _runtime_dispatch_loop_decision(
-    *,
-    loop_id: str,
-    stop_reason: str,
-    dispatches: tuple[AgentRuntimeDispatchResponse, ...],
-    dry_run: bool,
-) -> AgentRuntimeDispatchDecision:
-    del dry_run
-    if not dispatches:
-        return AgentRuntimeDispatchDecision(
-            severity="idle",
-            summary=f"Dispatch loop {loop_id} did not run any dispatch round.",
-            next_action="tick_pool_after_materialize",
-            stop_reason_hint=stop_reason or "no_dispatch_round",
-        )
-    severity_order = {"ok": 0, "idle": 1, "review": 2, "action_required": 3, "blocked": 4}
-    selected_severity = max((dispatch.decision.severity for dispatch in dispatches), key=lambda item: severity_order.get(item, 0))
-    blocker_categories = tuple(
-        _dedupe_preserve_order(category for dispatch in dispatches for category in dispatch.decision.blocker_categories)
-    )
-    missing_required_tool_ids = tuple(
-        _dedupe_preserve_order(tool_id for dispatch in dispatches for tool_id in dispatch.decision.missing_required_tool_ids)
-    )
-    gated_tool_ids = tuple(
-        _dedupe_preserve_order(tool_id for dispatch in dispatches for tool_id in dispatch.decision.gated_tool_ids)
-    )
-    deferred_lanes = tuple(
-        _dedupe_preserve_order(lane for dispatch in dispatches for lane in dispatch.decision.deferred_lanes)
-    )
-    task_cues = tuple(cue for dispatch in dispatches for cue in dispatch.decision.task_cues)[:8]
-    return AgentRuntimeDispatchDecision(
-        severity=selected_severity,  # type: ignore[arg-type]
-        summary=(
-            f"Dispatch loop {loop_id} stopped with {len(dispatches)} round(s), "
-            f"{sum(len(dispatch.executed_task_ids) for dispatch in dispatches)} executed task(s), "
-            f"stop_reason={stop_reason}."
-        ),
-        next_action=_runtime_dispatch_next_action(
-            severity=selected_severity,  # type: ignore[arg-type]
-            blocker_categories=blocker_categories,
-            missing_required_tool_ids=missing_required_tool_ids,
-            gated_tool_ids=gated_tool_ids,
-            deferred_lanes=deferred_lanes,
-        ),
-        stop_reason_hint=stop_reason,
-        requires_user_attention=any(dispatch.decision.requires_user_attention for dispatch in dispatches),
-        auto_retry_candidate_count=sum(dispatch.decision.auto_retry_candidate_count for dispatch in dispatches),
-        problem_count=sum(dispatch.decision.problem_count for dispatch in dispatches),
-        blocker_categories=blocker_categories,
-        failure_categories=tuple(
-            _dedupe_preserve_order(category for dispatch in dispatches for category in dispatch.decision.failure_categories)
-        ),
-        recommended_action_types=tuple(
-            _dedupe_preserve_order(action for dispatch in dispatches for action in dispatch.decision.recommended_action_types)
-        ),
-        missing_required_tool_ids=missing_required_tool_ids,
-        gated_tool_ids=gated_tool_ids,
-        deferred_lanes=deferred_lanes,
-        context_fingerprints=tuple(
-            _dedupe_preserve_order(fingerprint for dispatch in dispatches for fingerprint in dispatch.decision.context_fingerprints)
-        ),
-        task_cues=task_cues,
-    )
 
 def _runtime_dispatch_blocker_categories_for_result(
     result: AgentRuntimeDispatchTaskResult,
@@ -10289,29 +9363,63 @@ def _runtime_dispatch_next_action(
             return message()
     return "tick_worker_or_inspect_reports"
 
-def _runtime_dispatch_decision_summary(
-    *,
-    dispatch_id: str,
-    task_results: tuple[AgentRuntimeDispatchTaskResult, ...],
-    severity: str,
-    claimed_task_ids: tuple[str, ...],
-    skipped_task_ids: tuple[str, ...],
-    filtered_worker_kinds: tuple[str, ...],
-) -> str:
-    status_counts: dict[str, int] = {}
-    for result in task_results:
-        status_counts[result.status] = status_counts.get(result.status, 0) + 1
-    status_summary = ", ".join(f"{status}:{count}" for status, count in sorted(status_counts.items())) or "no results"
-    extras: list[str] = []
-    if skipped_task_ids:
-        extras.append(f"skipped={len(set(skipped_task_ids))}")
-    if filtered_worker_kinds:
-        extras.append(f"filtered={','.join(filtered_worker_kinds[:4])}")
-    extra_text = f" ({'; '.join(extras)})" if extras else ""
-    return (
-        f"Dispatch {dispatch_id} classified {len(task_results)} worker result(s) as {severity}; "
-        f"claimed={len(claimed_task_ids)}; statuses={status_summary}{extra_text}."
+
+def _runtime_dispatch_decision_from_payload(
+    payload: dict[str, Any],
+) -> AgentRuntimeDispatchDecision:
+    raw_decision = payload.get("decision")
+    if isinstance(raw_decision, dict):
+        try:
+            return AgentRuntimeDispatchDecision.model_validate(raw_decision)
+        except (TypeError, ValueError):
+            pass
+    stop_reason = str(payload.get("stop_reason") or "")
+    task_result_count = int(payload.get("task_result_count") or 0)
+    claimed_count = len(payload.get("claimed_task_ids") or ())
+    executed_count = len(payload.get("executed_task_ids") or ())
+    if stop_reason:
+        severity: Literal["ok", "idle", "review", "action_required", "blocked"] = (
+            "blocked"
+            if stop_reason == "worker_blocker"
+            else "action_required"
+            if stop_reason == "waiting_user"
+            else "review"
+            if stop_reason == "deferred"
+            else "idle"
+            if stop_reason == "no_claimable_safe_worker"
+            else "ok"
+        )
+        return AgentRuntimeDispatchDecision(
+            severity=severity,
+            summary=f"Historical dispatch-loop event stopped with stop_reason={stop_reason}.",
+            next_action=_runtime_dispatch_next_action(
+                severity=severity,
+                blocker_categories=(),
+                missing_required_tool_ids=(),
+                gated_tool_ids=(),
+                deferred_lanes=(),
+            ),
+            stop_reason_hint=stop_reason,
+            requires_user_attention=severity in {"blocked", "action_required"},
+            problem_count=1 if severity in {"blocked", "action_required", "review"} else 0,
+        )
+    if task_result_count or claimed_count or executed_count:
+        return AgentRuntimeDispatchDecision(
+            severity="ok",
+            summary=(
+                f"Historical dispatch event reported {task_result_count} result(s), "
+                f"claimed={claimed_count}, executed={executed_count}."
+            ),
+            next_action="tick_worker_or_inspect_reports",
+            stop_reason_hint="historical_event",
+        )
+    return AgentRuntimeDispatchDecision(
+        severity="idle",
+        summary="Historical dispatch event did not include decision details.",
+        next_action="run_new_dispatch",
+        stop_reason_hint="historical_event_without_decision",
     )
+
 
 def _collect_runtime_dispatch_jobs(
     events: tuple[AgentEvent, ...],
@@ -10369,56 +9477,6 @@ def _collect_runtime_dispatch_jobs(
             )
     return tuple(sorted(jobs, key=lambda item: (item.updated_at, item.job_id), reverse=True)[:limit])
 
-def _runtime_dispatch_decision_from_payload(payload: dict[str, Any]) -> AgentRuntimeDispatchDecision:
-    raw_decision = payload.get("decision")
-    if isinstance(raw_decision, dict):
-        try:
-            return AgentRuntimeDispatchDecision.model_validate(raw_decision)
-        except (TypeError, ValueError):  # pydantic ValidationError subclasses ValueError.
-            pass
-    stop_reason = str(payload.get("stop_reason") or "")
-    task_result_count = int(payload.get("task_result_count") or 0)
-    claimed_count = len(payload.get("claimed_task_ids") or ())
-    executed_count = len(payload.get("executed_task_ids") or ())
-    if stop_reason:
-        severity: Literal["ok", "idle", "review", "action_required", "blocked"] = (
-            "blocked"
-            if stop_reason == "worker_blocker"
-            else "action_required"
-            if stop_reason == "waiting_user"
-            else "review"
-            if stop_reason == "deferred"
-            else "idle"
-            if stop_reason == "no_claimable_safe_worker"
-            else "ok"
-        )
-        return AgentRuntimeDispatchDecision(
-            severity=severity,
-            summary=f"Historical dispatch-loop event stopped with stop_reason={stop_reason}.",
-            next_action=_runtime_dispatch_next_action(
-                severity=severity,
-                blocker_categories=(),
-                missing_required_tool_ids=(),
-                gated_tool_ids=(),
-                deferred_lanes=(),
-            ),
-            stop_reason_hint=stop_reason,
-            requires_user_attention=severity in {"blocked", "action_required"},
-            problem_count=1 if severity in {"blocked", "action_required", "review"} else 0,
-        )
-    if task_result_count or claimed_count or executed_count:
-        return AgentRuntimeDispatchDecision(
-            severity="ok",
-            summary=f"Historical dispatch event reported {task_result_count} result(s), claimed={claimed_count}, executed={executed_count}.",
-            next_action="tick_worker_or_inspect_reports",
-            stop_reason_hint="historical_event",
-        )
-    return AgentRuntimeDispatchDecision(
-        severity="idle",
-        summary="Historical dispatch event did not include decision details.",
-        next_action="run_new_dispatch",
-        stop_reason_hint="historical_event_without_decision",
-    )
 
 def _collect_worker_pool_runners(
     events: tuple[AgentEvent, ...],
@@ -12796,48 +11854,6 @@ def hook_model_call_sink(store: Any, engagement_id: str, actor: str) -> Any:
     return _sink
 
 
-def _claimed_task_with_coverage_guidance(store: Any, engagement_id: str, task: Any) -> Any:
-    """The claimed task, with the coverage guidance recomputed for this claim.
-
-    The guidance is the platform telling the model which input units nobody has judged and
-    which classes still have no claim -- the ask that makes "judge every unit" actionable.
-    Attaching it only at task creation is what left the run without it, so it is refreshed
-    where the work is picked up.  Best effort: a claim must never fail on its guidance.
-    """
-
-    try:
-        metadata = dict(getattr(task, "metadata", None) or {})
-        worker_kind = str(
-            metadata.get("worker_kind") or getattr(task, "worker_kind", "") or ""
-        )
-        task_id = str(getattr(task, "task_id", "") or "")
-        if worker_kind not in _COVERAGE_DECIDING_WORKER_KINDS and not task_id.endswith(
-            ".run_agent"
-        ):
-            return task
-        from .coverage_guidance import coverage_gap_guidance
-        from .status_digest import build_status_digest
-
-        events = tuple(store.list_events(engagement_id))
-        gaps = coverage_gap_guidance(events)
-        if not gaps:
-            return task
-        existing = (
-            metadata.get("stage_guidance")
-            if isinstance(metadata.get("stage_guidance"), dict)
-            else {}
-        )
-        workbench = dict(existing.get("workbench") or {})
-        workbench["coverage_gaps"] = gaps
-        metadata["stage_guidance"] = {
-            "feedback": str(existing.get("feedback") or ""),
-            "workbench": workbench,
-            # the situation digest travels with the guidance (the prompt reads both)
-            "status_digest": existing.get("status_digest") or build_status_digest(events),
-        }
-        return task.model_copy(update={"metadata": metadata})
-    except Exception:  # noqa: BLE001 - guidance is best effort, the claim is not
-        return task
 
 
 SYSTEM_STATUS_ACTION_CODES: tuple[str, ...] = (
@@ -13773,13 +12789,6 @@ def _require_configured_model_role(
         f"configure the {role} model route and required API key before {operation}"
     )
 
-def _agent_is_descendant(graph: AgentGraphSnapshot, ancestor_id: str, agent_id: str) -> bool:
-    current = next((item for item in graph.agents if item.agent_id == agent_id), None)
-    while current is not None and current.parent_id:
-        if current.parent_id == ancestor_id:
-            return True
-        current = next((item for item in graph.agents if item.agent_id == current.parent_id), None)
-    return False
 
 def _analytics_task_rows(events: tuple[AgentEvent, ...]) -> dict[str, dict[str, Any]]:
     tasks: dict[str, dict[str, Any]] = {}

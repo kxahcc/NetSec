@@ -161,3 +161,17 @@ def test_frontend_has_no_retired_agent_runtime_execution_calls() -> None:
     assert "/agent-actions" not in source
     assert "/agent-graph" not in source
 
+
+def test_runtime_v3_product_surface_is_not_inlined_in_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    integration = (CONTROL / "runtime_v3_app_integration.py").read_text(
+        encoding="utf-8"
+    )
+    assert "install_runtime_v3_product_surface(" in app_source
+    assert "def _start_runtime_v3_run(" not in app_source
+    assert "def _authorized_runtime_v3_scope(" not in app_source
+    assert "register_runtime_v3_routes(" not in app_source
+    assert "def start_runtime_v3_run(" in integration
+    assert "def authorized_scope(" in integration
+    assert "register_runtime_v3_routes(" in integration
+
