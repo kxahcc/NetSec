@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Any, Literal, Mapping, Sequence
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 from types import SimpleNamespace
 from functools import partial
 
@@ -41,7 +41,6 @@ from netsec_agent_framework import (
     LangGraphExecutionCoreRegistry,
 )
 from netsec_skill_service import SkillRegistry, SkillStatus
-from netsec_skill_service.registry import reset_skill_user_overlay, set_skill_user_overlay
 from netsec_skill_service import (
     SkillDistillationInput,
     SkillDistillationRequest,
@@ -323,7 +322,6 @@ from .app_helpers import (
     _projected_runtime_explicit_tasks,
     _readiness_cache_lock,
     _require_configured_model_role,
-    _require_knowledge_document_service,
     _runtime_secret_fingerprint,
     _runtime_task_knowledge_enabled,
     _stage1_action_lineage,
@@ -11480,108 +11478,23 @@ def create_app(
     )
 
     if active_settings.auth_enabled:
-        import re as _re
+        from .multitenant_auth_guard import install_multitenant_auth_guard
 
-        _engagement_path_re = _re.compile(r"^/engagements/([^/]+)(?:/|$)")
-        _mission_path_re = _re.compile(r"^/missions/([^/]+)(?:/|$)")
-        _conversation_path_re = _re.compile(r"^/conversations/([^/]+)(?:/|$)")
-        _report_path_re = _re.compile(r"^/reports/([^/]+)(?:/|$)")
-        _knowledge_document_path_re = _re.compile(r"^/knowledge/documents/([^/]+)(?:/|$)")
-        _knowledge_source_path_re = _re.compile(r"^/knowledge/sources/([^/]+)(?:/|$)")
-
-        @app.middleware("http")
-        async def _auth_guard(request: Request, call_next):
-            path = request.url.path
-            if auth_exempt_path(path):
-                return await call_next(request)
-            authorization = request.headers.get("authorization") or ""
-            # EventSource/SSE cannot set an Authorization header; the token is
-            # passed as a query parameter for streaming endpoints only.
-            if not authorization:
-                token_param = request.query_params.get("access_token") or ""
-                if token_param:
-                    authorization = f"Bearer {token_param}"
-            try:
-                current = active_auth_backend.resolve_bearer(authorization)
-            except Exception:
-                from fastapi.responses import JSONResponse
-
-                return JSONResponse(
-                    status_code=401,
-                    content={"detail": "authentication required"},
-                )
-            if str(getattr(current, "role", "") or "") == "admin":
-                return await call_next(request)
-
-            from fastapi.responses import JSONResponse
-
-            owner = str(getattr(current, "user_id", "") or "")
-            denied = JSONResponse(status_code=404, content={"detail": "resource not found"})
-
-            def _engagement_owner_ok(engagement_id: str) -> bool:
-                try:
-                    record = active_store.get_engagement(engagement_id)
-                except Exception:
-                    return False
-                return record.owner_user_id == owner
-
-            match = _engagement_path_re.match(path)
-            if match is not None and not _engagement_owner_ok(unquote(match.group(1))):
-                return denied
-            match = _mission_path_re.match(path)
-            if match is not None:
-                try:
-                    engagement_id, _, _ = locate_mission(unquote(match.group(1)), runtime=runtime)
-                except Exception:
-                    return denied
-                if not _engagement_owner_ok(engagement_id):
-                    return denied
-            match = _conversation_path_re.match(path)
-            if match is not None:
-                try:
-                    engagement_id, _, _ = locate_conversation(unquote(match.group(1)), runtime=runtime)
-                except Exception:
-                    return denied
-                if not _engagement_owner_ok(engagement_id):
-                    return denied
-            match = _report_path_re.match(path)
-            if match is not None:
-                try:
-                    report = _report_snapshot_by_id(unquote(match.group(1)), active_store=active_store)
-                except Exception:
-                    return denied
-                if not _engagement_owner_ok(report.engagement_id):
-                    return denied
-            def _knowledge_owner_ok(source_owner: str) -> bool:
-                return source_owner in {"global", owner}
-
-            match = _knowledge_document_path_re.match(path)
-            if match is not None:
-                try:
-                    doc = _require_knowledge_document_service(
-                        active_knowledge_document_service
-                    ).detail(unquote(match.group(1)))
-                except Exception:
-                    return denied
-                doc_owner = str((doc.document.metadata or {}).get("owner") or "global")
-                if not _knowledge_owner_ok(doc_owner):
-                    return denied
-            match = _knowledge_source_path_re.match(path)
-            if match is not None:
-                try:
-                    loaded = active_knowledge_catalog_store.load_source(unquote(match.group(1)))
-                except Exception:
-                    return denied
-                if not _knowledge_owner_ok(str(loaded.source.owner or "global")):
-                    return denied
-
-            # Stage C: non-admin requests see their private skills first, while
-            # the global library stays read-only and admin manages the global set.
-            overlay_token = set_skill_user_overlay(owner)
-            try:
-                return await call_next(request)
-            finally:
-                reset_skill_user_overlay(overlay_token)
+        install_multitenant_auth_guard(
+            app,
+            auth_backend=active_auth_backend,
+            active_store=active_store,
+            auth_exempt_path=auth_exempt_path,
+            runtime_getter=lambda: runtime,
+            locate_mission=locate_mission,
+            locate_conversation=locate_conversation,
+            report_snapshot_by_id=partial(
+                _report_snapshot_by_id,
+                active_store=active_store,
+            ),
+            knowledge_document_service=active_knowledge_document_service,
+            knowledge_catalog_store=active_knowledge_catalog_store,
+        )
 
     # Planning may involve an LLM call. Keep the exact plan shown in the Web
     # confirmation card briefly so commit does not spend a second model call

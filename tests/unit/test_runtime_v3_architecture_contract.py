@@ -268,3 +268,14 @@ def test_engagement_event_websocket_is_composed_outside_create_app() -> None:
     assert "def register_engagement_event_websocket(" in websocket
     assert '"/engagements/{engagement_id}/events:ws"' in websocket
 
+
+def test_multitenant_auth_guard_is_composed_outside_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    guard = (CONTROL / "multitenant_auth_guard.py").read_text(
+        encoding="utf-8"
+    )
+    assert "install_multitenant_auth_guard(" in app_source
+    assert "async def _auth_guard(" not in app_source
+    assert "def install_multitenant_auth_guard(" in guard
+    assert "async def auth_guard(" in guard
+
