@@ -92,7 +92,7 @@ TRIAGED: dict[str, str] = {
     "services/api/netsec_control_plane/obligation_prove.py:://": "parse",
     "services/api/netsec_control_plane/operator_intake.py:://": "parse",
     "services/api/netsec_control_plane/recon_obligations.py:://": "parse",
-    "services/api/netsec_control_plane/reporting.py: observation": "parse",
+    "services/api/netsec_control_plane/report_findings.py: observation": "parse",
     "services/api/netsec_control_plane/roe.py:://": "parse",
     "services/api/netsec_control_plane/route_knowledge.py:html": "parse",
     "services/api/netsec_legacy_v2_runtime/runner_tool_mixins.py:unknown agent": "parse",

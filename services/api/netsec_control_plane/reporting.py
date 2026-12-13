@@ -61,6 +61,13 @@ from .report_lifecycle import (
     report_document_id,
 )
 from .report_findings import (
+    _DOWNGRADE_REASON_LABELS as _DOWNGRADE_REASON_LABELS,
+    _EXPERIMENT_EVENT_TYPE as _EXPERIMENT_EVENT_TYPE,
+    _LOOKS_NUMERIC as _LOOKS_NUMERIC,
+    _MODEL_FINDING_REQUIRED_FIELDS as _MODEL_FINDING_REQUIRED_FIELDS,
+    _OBSERVATION_TITLE_MARKERS as _OBSERVATION_TITLE_MARKERS,
+    _PROOF_STAGE_DEPTH as _PROOF_STAGE_DEPTH,
+    _URL_IN_TEXT_RE as _URL_IN_TEXT_RE,
     _apply_proof_record_to_row as _apply_proof_record_to_row,
     _auth_gated_url_paths as _auth_gated_url_paths,
     _bounded_items as _bounded_items,

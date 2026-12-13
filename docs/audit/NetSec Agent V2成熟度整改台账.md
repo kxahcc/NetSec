@@ -3999,7 +3999,8 @@ Ruff、compileall、`git diff --check` 通过。
 `MAX_REPORT_ITEMS` 上移到 `reporting_models.py`，避免两个报告模块复制同一数值。审计报告本地化
 guard 从“只在 reporting.py 找 builder”改为“在 reporting 模块族找 builder”；验收规则本身不变，
 仍要求每个 audit builder 传入语言或使用 `_ZH_SECTION_TEXT`。新增架构门禁止 finding projection
-回流聚合文件。
+回流聚合文件。body-text guard 中同一 `observation` 解析点的 triage 从 `reporting.py`
+移动到新的物理位置 `report_findings.py`，`parse` 分类和历史判定规则不变。
 
 规模：`reporting.py` 7,044 -> 5,601；`report_findings.py` 1,655 行。定向验证：
 全部 report unit/guard 与 architecture contract 共 `259 passed`；
