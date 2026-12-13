@@ -15,7 +15,8 @@ Pack order:
 3. crypto;
 4. binary/reverse;
 5. forensics;
-6. host/AD.
+6. CTF/challenge primitives;
+7. host/AD.
 
 ## Discovery contract
 
@@ -55,6 +56,14 @@ Adding a native capability requires:
 
 No V2 registry classification or YAML migration ledger is required or allowed.
 
+Current first-party pack depth includes:
+
+- encoding/hash/classical transforms and bounded number-theory operations in `crypto`;
+- binary identity, hashes, entropy, ELF metadata and bounded ASCII/UTF-16 strings in `binary-re`;
+- media identity, filesystem metadata and embedded-signature offsets in `forensics`;
+- safe ZIP/TAR listing and generic flag-candidate discovery in `ctf`. A flag candidate is an
+  observation only and never an accepted result without an evaluator or verifier.
+
 ## Domain acceptance
 
 Each domain has an independent toy task using the same AgentKernel and
@@ -64,12 +73,12 @@ artifact/evidence, scope, approval and cleanup boundaries as core tools.
 
 Cross-domain regression is executable in
 `tests/unit/test_runtime_v3_real_domain_holdout.py`: web, API, white-box,
-cryptography, reverse, forensics and host tasks all run through the same
+cryptography, reverse, forensics, CTF and host tasks all run through the same
 AgentKernel, ToolRuntime, evidence ledger, Judge and report chain. Capability
 selection is supplied as data; task type does not add a kernel branch.
 
 ## Exit gate
 
-Phase 3 is `passed` only when search/activation is dynamic, six domain packs
+Phase 3 is `passed` only when search/activation is dynamic, seven domain packs
 complete toy tasks through the same core, no domain-specific branch exists in
 kernel/termination/frontend, and the clean-commit release regression passes.

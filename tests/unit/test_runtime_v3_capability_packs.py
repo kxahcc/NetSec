@@ -60,6 +60,7 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "binary-re",
         "forensics",
         "host-ad",
+        "ctf",
     )
 
 

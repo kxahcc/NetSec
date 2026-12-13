@@ -51,6 +51,7 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "binary-re",
         "forensics",
         "host-ad",
+        "ctf",
     ]
     assert set(config["runtime"]) == {
         "environment",

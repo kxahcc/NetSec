@@ -31,4 +31,5 @@ runtime:
       - binary-re
       - forensics
       - host-ad
+      - ctf
 

@@ -57,6 +57,7 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
         "binary-re",
         "forensics",
         "host-ad",
+        "ctf",
     )
 
 

@@ -4002,6 +4002,20 @@ re-export。新增架构门禁止 context projection 回流。
 agent context golden/forced skills/knowledge、runtime projection、create_app、architecture
 共 `52 passed`；Ruff、compileall、`git diff --check` 通过。
 
+### R246 Phase 3 第一批跨域能力扩展（2026-12-14）
+
+在 `feat/runtime-v3-capability-expansion` 上新增 `domain_primitives.py`：
+
+- `crypto.transform` 扩展 Base64/Base32/Base85、hex、URL、ROT13、Caesar、XOR、gzip/zlib 和多种 hash；
+- 新增 `crypto.number_theory`：factor、is_prime、gcd、lcm、modinv、modexp；
+- `binary.inspect` 增加文件身份、hash、entropy、ELF metadata 和 ASCII/UTF-16 strings；
+- 新增 `binary.strings`；
+- `forensics.inspect` 增加 MIME、entropy、filesystem metadata 和 embedded signature offsets；
+- 新增 `ctf` pack：安全列出 ZIP/TAR 内容，以及只产生 candidate observation 的 flag scan。
+
+这些能力通过同一个 AgentKernel/ToolRuntime/Judge/report 链验证。新增直接原语测试和
+8-domain real holdout；相关聚合 `65 passed`。未启动 live run。
+
 ### R245 Control-plane 巨型聚合文件物理拆分（2026-12-13）
 
 把四个历史聚合文件中的稳定闭包做原文物理迁移，保持所有调用方和 monkeypatch 兼容：

@@ -14,6 +14,7 @@ profiles:
       - binary-re
       - forensics
       - host-ad
+      - ctf
     available_providers: [internal_service, native_process, python_runtime]
   container-portable:
     kind: container
@@ -28,6 +29,7 @@ profiles:
       - crypto
       - binary-re
       - forensics
+      - ctf
     available_providers: [internal_service, container_process, python_runtime]
   competition-sandbox:
     kind: platform_sandbox

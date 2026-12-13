@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
-import re
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -20,6 +17,15 @@ from netsec_runtime_v3_contracts import (
 )
 
 from .capability_packs import CapabilityPack, CapabilityPackRegistry
+from .domain_primitives import (
+    archive_list,
+    binary_inspect,
+    binary_strings,
+    crypto_number_theory,
+    crypto_transform,
+    ctf_flag_scan,
+    forensics_inspect,
+)
 from .providers import (
     BrowserAdapter,
     HttpAdapter,
@@ -128,14 +134,6 @@ PROFESSIONAL_TOOL_CATALOG = (
 )
 
 
-def _read_bytes(arguments: Mapping[str, Any]) -> bytes:
-    body = arguments.get("data")
-    if body is not None:
-        return body.encode("utf-8") if isinstance(body, str) else bytes(body)
-    path = Path(str(arguments.get("path") or ""))
-    return path.read_bytes()
-
-
 def _browser_handler(driver=None):
     if driver is None:
         return None
@@ -199,71 +197,6 @@ def _process_handler(
         "status": "ok" if result.exit_code == 0 else "error",
         "summary": f"process exited {result.exit_code}",
         "payload": {"stdout": result.stdout, "stderr": result.stderr},
-    }
-
-
-def _crypto_handler(arguments: Mapping[str, Any], task: Any, provider: CapabilityProviderKind):
-    operation = str(arguments["operation"])
-    data = str(arguments["data"])
-    if operation == "base64_decode":
-        value = base64.b64decode(data)
-    elif operation == "base64_encode":
-        value = base64.b64encode(data.encode("utf-8"))
-    elif operation == "hex_decode":
-        value = bytes.fromhex(data)
-    elif operation == "sha256":
-        value = hashlib.sha256(data.encode("utf-8")).hexdigest().encode("ascii")
-    elif operation == "xor":
-        key = int(arguments["key"])
-        value = bytes(item ^ key for item in data.encode("utf-8"))
-    else:
-        raise ValueError(f"unsupported crypto operation: {operation}")
-    return {
-        "kind": "crypto_result",
-        "status": "ok",
-        "summary": f"crypto operation {operation}",
-        "payload": {"body": value},
-    }
-
-
-def _binary_handler(arguments: Mapping[str, Any], task: Any, provider: CapabilityProviderKind):
-    data = _read_bytes(arguments)
-    magic = {b"\x7fELF": "elf", b"MZ": "pe", b"PK\x03\x04": "zip"}
-    kind = next((name for signature, name in magic.items() if data.startswith(signature)), "unknown")
-    strings = [
-        item.decode("ascii", errors="replace")
-        for item in re.findall(rb"[ -~]{4,}", data)[:32]
-    ]
-    return {
-        "kind": "binary_summary",
-        "status": "ok",
-        "summary": f"binary format {kind}",
-        "payload": {
-            "format": kind,
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "strings": strings,
-        },
-    }
-
-
-def _forensics_handler(arguments: Mapping[str, Any], task: Any, provider: CapabilityProviderKind):
-    data = _read_bytes(arguments)
-    signatures = {
-        b"\x89PNG\r\n\x1a\n": "png",
-        b"%PDF-": "pdf",
-        b"PK\x03\x04": "zip",
-        b"\x7fELF": "elf",
-    }
-    kind = next((name for signature, name in signatures.items() if data.startswith(signature)), "unknown")
-    return {
-        "kind": "forensics_summary",
-        "status": "ok",
-        "summary": f"artifact identified as {kind}",
-        "payload": {
-            "media_type": kind,
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "size": len(data),
-        },
     }
 
 
@@ -764,71 +697,150 @@ def build_domain_pack_registry(
             CapabilityPackDefinition(
                 pack_id="crypto",
                 domains=("cryptography", "crypto"),
-                description="Cryptographic transform and decoding capability.",
+                description="Encoding, hashing, classical transforms and number-theory primitives.",
                 capabilities=(
                     _descriptor(
                         "crypto.transform",
                         ("cryptography", "crypto"),
-                        "Decode, hash or transform challenge data.",
+                        "Encode, decode, hash, decompress or apply a classical transform to challenge data.",
                         input_schema={
                             "operation": {
                                 "type": "string",
                                 "required": True,
                                 "enum": [
-                                    "base64_decode",
-                                    "base64_encode",
-                                    "hex_decode",
-                                    "sha256",
-                                    "xor",
+                                    "base64_decode", "base64_encode",
+                                    "base32_decode", "base32_encode",
+                                    "base85_decode", "base85_encode",
+                                    "hex_decode", "hex_encode",
+                                    "url_decode", "url_encode",
+                                    "rot13", "caesar_encode", "caesar_decode", "xor",
+                                    "md5", "sha1", "sha256", "sha512",
+                                    "gzip_decompress", "zlib_decompress",
                                 ],
                             },
                             "data": {"type": "string", "required": True},
-                            "key": {"type": "integer", "required": False},
+                            "key": {"type": ["integer", "string"], "required": False},
+                            "shift": {"type": "integer", "required": False},
+                        },
+                    ),
+                    _descriptor(
+                        "crypto.number_theory",
+                        ("cryptography", "crypto", "math"),
+                        "Factor integers, test primality and compute gcd/lcm, modular inverse or modular exponentiation.",
+                        input_schema={
+                            "operation": {
+                                "type": "string",
+                                "required": True,
+                                "enum": ["factor", "is_prime", "gcd", "lcm", "modinv", "modexp"],
+                            },
+                            "values": {"type": "array", "required": True},
                         },
                     ),
                 ),
             ),
-            {CapabilityProviderKind.PYTHON_RUNTIME: _crypto_handler},
+            {},
+            capability_handlers={
+                "crypto.transform": {CapabilityProviderKind.PYTHON_RUNTIME: crypto_transform},
+                "crypto.number_theory": {CapabilityProviderKind.PYTHON_RUNTIME: crypto_number_theory},
+            },
         ),
         CapabilityPack(
             CapabilityPackDefinition(
                 pack_id="binary-re",
                 domains=("binary", "reverse"),
-                description="Binary format, hash and strings inspection.",
+                description="Binary identity, ELF/PE metadata, entropy, hashes and string extraction.",
                 capabilities=(
                     _descriptor(
                         "binary.inspect",
                         ("binary", "reverse"),
-                        "Inspect binary strings and format.",
+                        "Identify a binary, hash it, calculate entropy, inspect ELF metadata and extract bounded strings.",
                         scope_type="workspace",
                         input_schema={
                             "path": {"type": "string", "required": False},
                             "data": {"type": "string", "required": False},
+                            "base64": {"type": "string", "required": False},
+                        },
+                    ),
+                    _descriptor(
+                        "binary.strings",
+                        ("binary", "reverse"),
+                        "Extract bounded ASCII and UTF-16LE printable strings from a binary artifact.",
+                        scope_type="workspace",
+                        input_schema={
+                            "path": {"type": "string", "required": False},
+                            "data": {"type": "string", "required": False},
+                            "base64": {"type": "string", "required": False},
+                            "min_length": {"type": "integer", "required": False},
+                            "limit": {"type": "integer", "required": False},
+                            "encoding": {"type": "string", "enum": ["ascii", "utf16le", "both"], "required": False},
                         },
                     ),
                 ),
             ),
-            {CapabilityProviderKind.PYTHON_RUNTIME: _binary_handler},
+            {},
+            capability_handlers={
+                "binary.inspect": {CapabilityProviderKind.PYTHON_RUNTIME: binary_inspect},
+                "binary.strings": {CapabilityProviderKind.PYTHON_RUNTIME: binary_strings},
+            },
         ),
         CapabilityPack(
             CapabilityPackDefinition(
                 pack_id="forensics",
                 domains=("forensics",),
-                description="Artifact identification and forensic hashing.",
+                description="Artifact identification, hashing, entropy, metadata and embedded-signature offsets.",
                 capabilities=(
                     _descriptor(
                         "forensics.inspect",
                         ("forensics",),
-                        "Identify and hash an evidence artifact.",
+                        "Identify and hash an evidence artifact and report entropy, filesystem metadata and embedded file signatures.",
                         scope_type="workspace",
                         input_schema={
                             "path": {"type": "string", "required": False},
                             "data": {"type": "string", "required": False},
+                            "base64": {"type": "string", "required": False},
                         },
                     ),
                 ),
             ),
-            {CapabilityProviderKind.PYTHON_RUNTIME: _forensics_handler},
+            {CapabilityProviderKind.PYTHON_RUNTIME: forensics_inspect},
+        ),
+        CapabilityPack(
+            CapabilityPackDefinition(
+                pack_id="ctf",
+                domains=("ctf", "challenge", "flags"),
+                description="Generic challenge inspection, archive listing and flag-candidate discovery. Candidates still require platform/evaluator validation.",
+                capabilities=(
+                    _descriptor(
+                        "ctf.archive.list",
+                        ("ctf", "challenge"),
+                        "List ZIP or TAR entries without extracting or executing archived content.",
+                        scope_type="workspace",
+                        input_schema={
+                            "path": {"type": "string", "required": False},
+                            "data": {"type": "string", "required": False},
+                            "base64": {"type": "string", "required": False},
+                        },
+                    ),
+                    _descriptor(
+                        "ctf.flag.scan",
+                        ("ctf", "challenge", "flags"),
+                        "Scan a workspace artifact or text for flag-like candidates using generic patterns or an operator-supplied regex. A candidate is not an accepted result.",
+                        scope_type="workspace",
+                        input_schema={
+                            "path": {"type": "string", "required": False},
+                            "data": {"type": "string", "required": False},
+                            "base64": {"type": "string", "required": False},
+                            "pattern": {"type": "string", "required": False},
+                            "limit": {"type": "integer", "required": False},
+                        },
+                    ),
+                ),
+            ),
+            {},
+            capability_handlers={
+                "ctf.archive.list": {CapabilityProviderKind.PYTHON_RUNTIME: archive_list},
+                "ctf.flag.scan": {CapabilityProviderKind.PYTHON_RUNTIME: ctf_flag_scan},
+            },
         ),
         *(
             (

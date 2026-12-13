@@ -130,6 +130,8 @@ def _fixture(
     binary.write_bytes(b"\x7fELFdomain-marker\x00\x01")
     forensic = workspace / "evidence.img"
     forensic.write_bytes(b"PK\x03\x04domain-marker")
+    challenge = workspace / "challenge.txt"
+    challenge.write_text("challenge marker flag{domain-marker}", encoding="utf-8")
     fixtures = {
         "web": (
             "web-api",
@@ -173,6 +175,13 @@ def _fixture(
             {"path": str(forensic)},
             (),
         ),
+        "ctf": (
+            "ctf",
+            "ctf.flag.scan",
+            "https://target.test",
+            {"path": str(challenge)},
+            ("https://target.test",),
+        ),
         "host": (
             "host-ad",
             "ad.directory.lookup",
@@ -186,7 +195,7 @@ def _fixture(
 
 @pytest.mark.parametrize(
     "task_type",
-    ["web", "api", "whitebox", "cryptography", "reverse", "forensics", "host"],
+    ["web", "api", "whitebox", "cryptography", "reverse", "forensics", "ctf", "host"],
 )
 def test_real_domain_pack_holdout_uses_actual_handlers_and_evidence(
     tmp_path: Path,
@@ -207,10 +216,11 @@ def test_real_domain_pack_holdout_uses_actual_handlers_and_evidence(
         workspace=workspace,
         directory_query=lookup,
     )
+    execution_task_type = "general" if task_type == "ctf" else task_type
     task = TaskSpec(
         task_id=f"task-{task_type}",
         objective=f"Complete the real {task_type} fixture.",
-        task_type=task_type,
+        task_type=execution_task_type,
         target=target,
         capability_packs=(pack,),
     )
@@ -248,7 +258,7 @@ def test_real_domain_pack_holdout_uses_actual_handlers_and_evidence(
         RuntimeV3RunRequest(
             objective=task.objective,
             target=target,
-            task_type=task_type,
+                task_type=execution_task_type,
             capability_packs=(pack,),
             scope_targets=scope_targets,
         ),
@@ -268,7 +278,7 @@ def test_real_domain_pack_holdout_uses_actual_handlers_and_evidence(
         ),
     )
 
-    assert outcome.status == RunStatus.SUCCEEDED
+    assert outcome.status == RunStatus.SUCCEEDED, outcome
     assert outcome.reason == TerminationReason.OBJECTIVE_VERIFIED
     assert outcome.evidence_count >= 1
     assert outcome.report_status == "final"

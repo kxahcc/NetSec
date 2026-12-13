@@ -35,6 +35,7 @@ terminal state or mutate event payloads directly.
 | `runtime_v3/tool_runtime.py` | Scope, policy, approval gate, effects, artifacts, evidence capture | Choosing tools or accepting claims |
 | `runtime_v3/capability_packs.py` | Allowed/active pack catalog, search/activation and cleanup hooks | Benchmark policy or model preference |
 | `runtime_v3/domain_packs.py` | Declarative domain capabilities and persistent session handlers | Kernel lifecycle or durable truth |
+| `runtime_v3/domain_primitives.py` | Pure first-party crypto/binary/forensics/CTF inspection primitives | Workflow state, claim acceptance or target exploration policy |
 | `runtime_v3/approvals.py` | Action-bound approval identity, expiry and durable decision semantics | Target exploration |
 | `runtime_v3/evidence.py` | Evidence/claim/verdict/finding canonical chain | Shell, HTTP or browser execution |
 | `runtime_v3/context.py` | Stable prompt prefix and append-only model workboard | Durable truth or report authority |
