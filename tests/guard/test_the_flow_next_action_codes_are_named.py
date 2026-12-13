@@ -19,7 +19,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCERS = (
     (
-        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py",
+        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_read_model.py",
         "_next_action_code",
     ),
     (

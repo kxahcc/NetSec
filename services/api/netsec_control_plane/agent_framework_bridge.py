@@ -32,27 +32,26 @@ from netsec_v2_contracts import (
     ActionRequestStatus,
     AgentEvent,
     ApprovalDecision,
-    ApprovalDecisionType,
     Asset,
     AssetRelation,
     AssetType,
     AssetStatus,
-    EvidenceReference,
     HostRunRecord,
     HostRunStatus,
     RelationType,
     ScopePolicySnapshot,
-    WebSurface,
 )
 
 from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 
 
-from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
+from .conversation_memory import (
+    ConversationMemoryQuery,
+    build_conversation_memory_snapshot,
+)
 from .coverage_guidance import coverage_gap_guidance
 from .event_emitter import emit_control_plane_event
 from .status_digest import build_status_digest
-from .host_evidence import collect_evidence_refs
 from .evidence_diff import evidence_judgement_ref
 from .mission_identity import (
     graph_run_id_for,
@@ -68,6 +67,46 @@ from .agent_runtime import (
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .gate_policy import may_auto_approve_candidates
+from .agent_framework_read_model import (
+    EngagementAgentGraphRunHistoryRecord as EngagementAgentGraphRunHistoryRecord,
+    EngagementAgentGraphRunHistoryResponse as EngagementAgentGraphRunHistoryResponse,
+    _all_evidence_refs as _all_evidence_refs,
+    _autonomy_mode_for_risk as _autonomy_mode_for_risk,
+    _dedupe_tuple as _dedupe_tuple,
+    _derive_blockers as _derive_blockers,
+    _derive_current_node_and_phase as _derive_current_node_and_phase,
+    _derive_current_node_and_phase_raw as _derive_current_node_and_phase_raw,
+    _dict as _dict,
+    _dicts as _dicts,
+    _durable_selected_target_ids as _durable_selected_target_ids,
+    _event_digest as _event_digest,
+    _extract_knowledge_refs as _extract_knowledge_refs,
+    _extract_skill_refs as _extract_skill_refs,
+    _freeze_mission_coverage_once as _freeze_mission_coverage_once,
+    _history_record_from_event as _history_record_from_event,
+    _intake_start_phase as _intake_start_phase,
+    _latest_operator_intake_plan_payload as _latest_operator_intake_plan_payload,
+    _latest_selected_target_ids as _latest_selected_target_ids,
+    _metrics as _metrics,
+    _model_dump as _model_dump,
+    _next_action_code as _next_action_code,
+    _operator_intake_route_payload as _operator_intake_route_payload,
+    _operator_intent as _operator_intent,
+    _sha256 as _sha256,
+    _skill_name_from_ref as _skill_name_from_ref,
+    _source_hash as _source_hash,
+    _source_ids_from_knowledge_hits as _source_ids_from_knowledge_hits,
+    _stage1_discovery_attempted as _stage1_discovery_attempted,
+    _stage1_discovery_generation_status as _stage1_discovery_generation_status,
+    _strings as _strings,
+    _tool_manifest_hashes as _tool_manifest_hashes,
+    _warnings as _warnings,
+    _web_surface_summary as _web_surface_summary,
+    build_engagement_agent_graph_run_history as build_engagement_agent_graph_run_history,
+    build_engagement_agent_graph_run_history_from_store as build_engagement_agent_graph_run_history_from_store,
+    graph_worker_generation_status as graph_worker_generation_status,
+    web_assessment_id as web_assessment_id,
+)
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 
 #: Worker kinds that decide *which class applies to which input unit*.  They get
@@ -75,7 +114,9 @@ from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 # judgement is asked for where the decision is actually taken (review 03
 # §4.10).  The Host run agent receives the same guidance through its own
 #: host-stage guidance block.
-_COVERAGE_DECIDING_WORKER_KINDS = frozenset({"web_surface", "safe_validation", "attack_correlator"})
+_COVERAGE_DECIDING_WORKER_KINDS = frozenset(
+    {"web_surface", "safe_validation", "attack_correlator"}
+)
 
 
 # G64: node-level model hints so planning/judging use the strong route and
@@ -88,7 +129,9 @@ _NODE_MODEL_HINTS = dict(load_model_hints()["node_model_hints"])
 class EngagementAgentFrameworkStateResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["netsec.engagement_agent_framework_state/1"] = "netsec.engagement_agent_framework_state/1"
+    schema_version: Literal["netsec.engagement_agent_framework_state/1"] = (
+        "netsec.engagement_agent_framework_state/1"
+    )
     engagement_id: str
     global_state: NetSecAgentGlobalState
     source_event_ids: tuple[str, ...] = Field(default_factory=tuple)
@@ -118,55 +161,23 @@ class EngagementAgentGraphRunRequest(BaseModel):
     resume_payload: dict[str, Any] = Field(default_factory=dict)
     materialize_fork_only: bool = False
     branch_id: str = Field(default="", max_length=180)
-    reason: str = Field(default="operator requested engagement-backed Agent graph dry-run", max_length=800)
+    reason: str = Field(
+        default="operator requested engagement-backed Agent graph dry-run",
+        max_length=800,
+    )
     handler_mode: Literal["binding", "production_plan"] = "production_plan"
 
 
 class EngagementAgentGraphRunResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["netsec.engagement_agent_graph_run/1"] = "netsec.engagement_agent_graph_run/1"
+    schema_version: Literal["netsec.engagement_agent_graph_run/1"] = (
+        "netsec.engagement_agent_graph_run/1"
+    )
     engagement_id: str
     state: EngagementAgentFrameworkStateResponse
     graph_run: AgentGraphRunResponse
     event: AgentEvent
-
-
-class EngagementAgentGraphRunHistoryRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    run_id: str
-    event_id: str
-    backend: str
-    status: str
-    dry_run: bool = True
-    graph_runtime_mode: str = ""
-    graph_runtime_trace: dict[str, Any] = Field(default_factory=dict)
-    source_sha256: str = ""
-    initial_state_sha256: str = ""
-    final_state_sha256: str = ""
-    current_node: str = ""
-    current_phase: str = ""
-    next_action: str = ""
-    checkpoint_ids: tuple[str, ...] = Field(default_factory=tuple)
-    pending_interrupt_ids: tuple[str, ...] = Field(default_factory=tuple)
-    node_run_count: int = 0
-    checkpoint_count: int = 0
-    created_at: datetime
-    actor: str
-    reason: str = ""
-    state_summary: dict[str, Any] = Field(default_factory=dict)
-    final_state: NetSecAgentGlobalState | None = None
-
-
-class EngagementAgentGraphRunHistoryResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["netsec.engagement_agent_graph_run_history/1"] = "netsec.engagement_agent_graph_run_history/1"
-    engagement_id: str
-    runs: tuple[EngagementAgentGraphRunHistoryRecord, ...] = Field(default_factory=tuple)
-    latest_run: EngagementAgentGraphRunHistoryRecord | None = None
-    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
 
 
 def build_engagement_agent_framework_state(
@@ -187,11 +198,19 @@ def build_engagement_agent_framework_state(
     embedding_provider: Any | None = None,
     model_routing_enabled: bool = False,
 ) -> EngagementAgentFrameworkStateResponse:
-    candidate_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE)
-    approved_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED)
-    approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
+    candidate_asset_ids = tuple(
+        asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE
+    )
+    approved_asset_ids = tuple(
+        asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED
+    )
+    approved_assets = tuple(
+        asset for asset in assets if asset.status is AssetStatus.APPROVED
+    )
     stage2_ready = stage2_ready_assets(approved_assets, assessment)
-    web_coverage_missing = stage2_web_coverage_missing_assets(approved_assets, assessment)
+    web_coverage_missing = stage2_web_coverage_missing_assets(
+        approved_assets, assessment
+    )
     selected_target_ids = _latest_selected_target_ids(approvals, events)
     evidence_refs = _all_evidence_refs(assessment, events)
     skill_refs = _extract_skill_refs(events, host_runs)
@@ -203,8 +222,12 @@ def build_engagement_agent_framework_state(
         engagement.engagement_id,
         "supervisor",
     )
-    resolved_graph_run_id = graph_run_id or graph_run_id_for(resolved_conversation_id, branch_id)
-    resolved_graph_thread_id = graph_thread_id or graph_thread_id_for(resolved_conversation_id)
+    resolved_graph_run_id = graph_run_id or graph_run_id_for(
+        resolved_conversation_id, branch_id
+    )
+    resolved_graph_thread_id = graph_thread_id or graph_thread_id_for(
+        resolved_conversation_id
+    )
     memory = build_conversation_memory_snapshot(
         engagement_id=engagement.engagement_id,
         events=events,
@@ -225,7 +248,8 @@ def build_engagement_agent_framework_state(
         approved_unmeasured_ids=tuple(
             asset.asset_id
             for asset in approved_assets
-            if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+            if asset.asset_type
+            in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
             and asset.asset_id not in set(assessment.asset_ids if assessment else ())
         ),
         stage2_ready_asset_ids=tuple(asset.asset_id for asset in stage2_ready),
@@ -272,7 +296,9 @@ def build_engagement_agent_framework_state(
         branch_id=branch_id,
         current_node=current_node,
         current_phase=current_phase,
-        autonomy_mode=_autonomy_mode_for_risk(str(engagement.scope_snapshot.risk_mode.value)),
+        autonomy_mode=_autonomy_mode_for_risk(
+            str(engagement.scope_snapshot.risk_mode.value)
+        ),
         operator_intent=_operator_intent(explicit_goal, events, engagement),
         scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
         candidate_asset_ids=candidate_asset_ids,
@@ -285,7 +311,9 @@ def build_engagement_agent_framework_state(
         skill_refs=skill_refs,
         loaded_skill_names=tuple(_skill_name_from_ref(ref) for ref in skill_refs),
         tool_manifest_hashes=_tool_manifest_hashes(events, host_runs),
-        conversation_memory_refs=tuple(item.memory_id for item in memory.retained_items),
+        conversation_memory_refs=tuple(
+            item.memory_id for item in memory.retained_items
+        ),
         context_cache_key=memory.cache.cache_key,
         blockers=blockers,
         next_action=_next_action_code(current_node, blockers, assessment, host_runs),
@@ -306,16 +334,30 @@ def build_engagement_agent_framework_state(
             "scope_allowed_roots": list(engagement.scope_snapshot.allowed_roots),
             "risk_mode": engagement.scope_snapshot.risk_mode.value,
             "active_quotas": engagement.scope_snapshot.quotas.model_dump(mode="json"),
-            "web_surface": _web_surface_summary(assessment.web_surface if assessment else None),
-            "host_run_status_counts": dict(Counter(run.status.value for run in host_runs)),
+            "web_surface": _web_surface_summary(
+                assessment.web_surface if assessment else None
+            ),
+            "host_run_status_counts": dict(
+                Counter(run.status.value for run in host_runs)
+            ),
             "candidate_finding_ids": [
                 finding.finding_id
                 for finding in (assessment.candidate_findings if assessment else ())
             ],
             "stage2_ready_asset_ids": [asset.asset_id for asset in stage2_ready],
-            "web_coverage_missing_asset_ids": [asset.asset_id for asset in web_coverage_missing],
-            "operator_intake_start_phase": str(latest_intake_plan.get("start_phase") or "") if latest_intake_plan else "",
-            "operator_intake_router_backend": str(latest_intake_route.get("router_backend") or "") if latest_intake_route else "",
+            "web_coverage_missing_asset_ids": [
+                asset.asset_id for asset in web_coverage_missing
+            ],
+            "operator_intake_start_phase": str(
+                latest_intake_plan.get("start_phase") or ""
+            )
+            if latest_intake_plan
+            else "",
+            "operator_intake_router_backend": str(
+                latest_intake_route.get("router_backend") or ""
+            )
+            if latest_intake_route
+            else "",
             "operator_intake_route": latest_intake_route,
             "conversation_memory_cache": memory.cache.model_dump(mode="json"),
             "state_source_sha256": _source_hash(
@@ -413,7 +455,9 @@ def run_engagement_agent_graph_dry_run(
                 "handler_mode": request.handler_mode,
             },
         ),
-        node_handlers=build_service_node_handlers(_engagement_graph_service_caller(state)),
+        node_handlers=build_service_node_handlers(
+            _engagement_graph_service_caller(state)
+        ),
     )
     graph_run = graph_runtime.run(
         AgentGraphRunRequest(
@@ -453,12 +497,16 @@ def run_engagement_agent_graph_dry_run(
     )
 
 
-def _relation_rows_from_store_events(events: tuple[AgentEvent, ...]) -> tuple[AssetRelation, ...]:
+def _relation_rows_from_store_events(
+    events: tuple[AgentEvent, ...],
+) -> tuple[AssetRelation, ...]:
     relations: list[AssetRelation] = []
     for event in events:
         if event.event_type != "passive_discovery.completed":
             continue
-        raw_relations = event.payload.get("relations") if isinstance(event.payload, dict) else None
+        raw_relations = (
+            event.payload.get("relations") if isinstance(event.payload, dict) else None
+        )
         if not isinstance(raw_relations, (list, tuple)):
             continue
         for item in raw_relations:
@@ -475,7 +523,12 @@ def _scope_domain_roots(snapshot: ScopePolicySnapshot) -> tuple[str, ...]:
     roots: list[str] = []
     for root in snapshot.allowed_roots:
         candidate = root.strip().rstrip(".").lower()
-        if not candidate or "/" in candidate or candidate.isdigit() or candidate.upper().startswith("AS"):
+        if (
+            not candidate
+            or "/" in candidate
+            or candidate.isdigit()
+            or candidate.upper().startswith("AS")
+        ):
             continue
         roots.append(registrable_domain(candidate))
         roots.append(candidate)
@@ -525,7 +578,9 @@ def _auto_resolve_candidate_assets(
     if not may_auto_approve_candidates(snapshot):
         return
     assets = tuple(store.list_assets(engagement_id))
-    candidates = tuple(asset for asset in assets if asset.status is AssetStatus.CANDIDATE)
+    candidates = tuple(
+        asset for asset in assets if asset.status is AssetStatus.CANDIDATE
+    )
     if not candidates:
         return
     domain_roots = _scope_domain_roots(snapshot)
@@ -541,14 +596,18 @@ def _auto_resolve_candidate_assets(
         if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN}:
             return _host_in_scope(asset.value, domain_roots)
         if asset.asset_type is AssetType.URL:
-            host = urlsplit(asset.value if "://" in asset.value else f"https://{asset.value}").hostname
+            host = urlsplit(
+                asset.value if "://" in asset.value else f"https://{asset.value}"
+            ).hostname
             return _host_in_scope(host or "", domain_roots)
         if asset.asset_type is AssetType.SERVICE:
             return _host_in_scope(_service_host(asset.value), domain_roots)
         if asset.asset_type is AssetType.CIDR:
             return asset.value in snapshot.allowed_roots
         if asset.asset_type is AssetType.ASN:
-            return asset.value.upper() in {root.upper() for root in snapshot.allowed_roots}
+            return asset.value.upper() in {
+                root.upper() for root in snapshot.allowed_roots
+            }
         return False
 
     def _ip_in_scope(asset: Asset) -> bool:
@@ -608,17 +667,22 @@ def _auto_resolve_candidate_assets(
         private_leak_ids &= set(out_of_scope_ids)
         if private_leak_ids:
             leak_assets = {
-                asset.asset_id: asset.value for asset in assets if asset.asset_id in private_leak_ids
+                asset.asset_id: asset.value
+                for asset in assets
+                if asset.asset_id in private_leak_ids
             }
             try:
-                emit_control_plane_event(store,
+                emit_control_plane_event(
+                    store,
                     engagement_id,
                     event_type="asset_review.private_ip_leak",
                     actor=actor,
                     payload={
                         "asset_ids": sorted(private_leak_ids),
                         "values": sorted(
-                            value for value in leak_assets.values() if isinstance(value, str)
+                            value
+                            for value in leak_assets.values()
+                            if isinstance(value, str)
                         )[:100],
                         "note": (
                             "Private/reserved addresses resolved from in-scope hosts "
@@ -630,7 +694,9 @@ def _auto_resolve_candidate_assets(
             except Exception:  # noqa: BLE001 - evidence events are best-effort.
                 pass
         generic_out_of_scope_ids = tuple(
-            asset_id for asset_id in out_of_scope_ids if asset_id not in private_leak_ids
+            asset_id
+            for asset_id in out_of_scope_ids
+            if asset_id not in private_leak_ids
         )
         if generic_out_of_scope_ids:
             store.reject_assets(
@@ -669,7 +735,8 @@ def _record_host_lane_gap(
     """
 
     try:
-        emit_control_plane_event(store,
+        emit_control_plane_event(
+            store,
             engagement_id,
             event_type=HOST_LANE_ENTRY_GAP_EVENT,
             actor=actor,
@@ -818,7 +885,8 @@ def _ensure_host_lane_run(
                     engagement_id,
                     selected,
                     actor_id=actor,
-                    reason=reason or "obligation lane entry selected the eligible targets",
+                    reason=reason
+                    or "obligation lane entry selected the eligible targets",
                 )
             except Exception:  # noqa: BLE001 - reported through the caller's blocker
                 return _gap("host_lane_target_selection_failed")
@@ -843,7 +911,9 @@ def _ensure_host_lane_run(
     return run_ids, ""
 
 
-def _handed_off_hosts(store: ControlPlaneStore, engagement_id: str, selected_asset_ids: Sequence[str]) -> tuple[str, ...]:
+def _handed_off_hosts(
+    store: ControlPlaneStore, engagement_id: str, selected_asset_ids: Sequence[str]
+) -> tuple[str, ...]:
     """The host strings the handed-off assets stand for (url host, domain or ip)."""
 
     wanted = {str(item).strip() for item in selected_asset_ids if str(item).strip()}
@@ -899,12 +969,14 @@ def _close_handed_off_obligations(
     already = any(
         str(getattr(event, "event_type", "") or "") == MISSION_HANDOFF_EVENT
         and str(getattr(event, "mission_id", "") or "") == str(mission_id or "")
-        and tuple((getattr(event, "payload", None) or {}).get("host_run_ids") or ()) == tuple(host_run_ids)
+        and tuple((getattr(event, "payload", None) or {}).get("host_run_ids") or ())
+        == tuple(host_run_ids)
         for event in events
     )
     if already:
         return 0
-    emit_control_plane_event(store,
+    emit_control_plane_event(
+        store,
         engagement_id,
         event_type=MISSION_HANDOFF_EVENT,
         actor=actor,
@@ -1232,7 +1304,9 @@ def _approve_stage2_target_selection(
             "selection_source": source,
             "gap": "stage2_no_eligible_targets",
         }
-    already_selected = bool(_latest_selected_target_ids((), store.list_events(engagement_id)))
+    already_selected = bool(
+        _latest_selected_target_ids((), store.list_events(engagement_id))
+    )
     if not already_selected:
         try:
             store.select_targets(
@@ -1274,7 +1348,8 @@ def _auto_resume_open_mode_gates(
     request: EngagementAgentGraphRunRequest,
     graph_runtime: Any,
     graph_run: AgentGraphRunResponse,
-    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
+    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]]
+    | None = None,
 ) -> tuple[AgentGraphRunResponse, tuple[dict[str, Any], ...]]:
     """Autonomously approve Human Gates for open_mode engagements.
 
@@ -1343,7 +1418,9 @@ def _auto_resume_open_mode_gates(
             update={
                 "resume_from_checkpoint_id": checkpoint.checkpoint_id,
                 "source_thread_id": checkpoint.graph_thread_id,
-                "approved_interrupt_ids": tuple(dict.fromkeys((*request.approved_interrupt_ids, *interrupt_ids))),
+                "approved_interrupt_ids": tuple(
+                    dict.fromkeys((*request.approved_interrupt_ids, *interrupt_ids))
+                ),
                 "resume_payload": {
                     "decision": "approve",
                     "approved_interrupt_ids": list(interrupt_ids),
@@ -1380,13 +1457,15 @@ def _auto_resume_open_mode_gates(
             # (``prepare_host_runs`` / ``return_to_web_assessment`` in ``state.py``).
             # Both halves now run in one place, and the record says what happened:
             # see ``_approve_stage2_target_selection`` for what splitting them cost.
-            approval_entry["stage2_target_selection"] = _approve_stage2_target_selection(
-                store=store,
-                engagement_id=engagement_id,
-                state=resumed.final_state,
-                actor="runtime_dispatcher",
-                reason="open_mode autonomous Stage 2 target selection",
-                host_handoff_fn=host_handoff_fn,
+            approval_entry["stage2_target_selection"] = (
+                _approve_stage2_target_selection(
+                    store=store,
+                    engagement_id=engagement_id,
+                    state=resumed.final_state,
+                    actor="runtime_dispatcher",
+                    reason="open_mode autonomous Stage 2 target selection",
+                    host_handoff_fn=host_handoff_fn,
+                )
             )
         approvals.append(approval_entry)
         merged_node_runs.extend(resumed.node_runs)
@@ -1446,7 +1525,11 @@ def _engagement_parked_on_operator_gate(
     except Exception:  # noqa: BLE001 - the guard must never block the caller
         return ""
     latest = history.latest_run
-    if latest is None or str(latest.status) != "interrupted" or not latest.pending_interrupt_ids:
+    if (
+        latest is None
+        or str(latest.status) != "interrupted"
+        or not latest.pending_interrupt_ids
+    ):
         return ""
     pending = ",".join(str(item) for item in list(latest.pending_interrupt_ids)[:3])
     return f"pending_interrupts:{pending}"
@@ -1460,7 +1543,8 @@ def run_engagement_agent_graph(
     checkpoint_uri: str = "",
     passive_discovery_bootstrap: Callable[[], None] | None = None,
     web_surface_bootstrap: Callable[[], None] | None = None,
-    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
+    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]]
+    | None = None,
     model_routing_enabled: bool = False,
     obligation_selector_fn: Callable[[Sequence[Any]], Any] | None = None,
     hypothesis_proposer_fn: Callable[[Mapping[str, Any]], Any] | None = None,
@@ -1526,7 +1610,9 @@ def run_engagement_agent_graph(
         config=AgentGraphRuntimeConfig(
             runtime_id=f"engagement:{engagement_id}:global",
             mode=(
-                "production_runtime" if request.handler_mode == "production_plan" else "dry_run"
+                "production_runtime"
+                if request.handler_mode == "production_plan"
+                else "dry_run"
             ),
             require_langgraph=True,
             thread_id=(
@@ -1542,7 +1628,9 @@ def run_engagement_agent_graph(
                 "engagement_id": engagement_id,
                 "actor": request.actor_id,
                 "handler_mode": request.handler_mode,
-                "execution_owner": "agent_worker" if request.handler_mode == "production_plan" else "dry_run",
+                "execution_owner": "agent_worker"
+                if request.handler_mode == "production_plan"
+                else "dry_run",
             },
         ),
         node_handlers=build_service_node_handlers(
@@ -1555,18 +1643,19 @@ def run_engagement_agent_graph(
         ),
     )
     graph_run_request = AgentGraphRunRequest(
-            initial_state=state.global_state,
-            max_nodes=request.max_nodes,
-            require_langgraph=True,
-            approved_interrupt_ids=request.approved_interrupt_ids,
-            resume_from_checkpoint_id=request.resume_from_checkpoint_id,
-            fork_from_checkpoint_id=request.fork_from_checkpoint_id,
-            source_thread_id=request.source_thread_id,
-            source_checkpoint_namespace=request.source_checkpoint_namespace,
-            resume_payload=request.resume_payload,
-            materialize_fork_only=request.materialize_fork_only,
-            dry_run=False,
-            reason=request.reason or "operator requested engagement-backed Agent graph production run",
+        initial_state=state.global_state,
+        max_nodes=request.max_nodes,
+        require_langgraph=True,
+        approved_interrupt_ids=request.approved_interrupt_ids,
+        resume_from_checkpoint_id=request.resume_from_checkpoint_id,
+        fork_from_checkpoint_id=request.fork_from_checkpoint_id,
+        source_thread_id=request.source_thread_id,
+        source_checkpoint_namespace=request.source_checkpoint_namespace,
+        resume_payload=request.resume_payload,
+        materialize_fork_only=request.materialize_fork_only,
+        dry_run=False,
+        reason=request.reason
+        or "operator requested engagement-backed Agent graph production run",
     )
     parked_reason = (
         _engagement_parked_on_operator_gate(store, engagement_id, request)
@@ -1608,18 +1697,22 @@ def run_engagement_agent_graph(
             if isinstance(target_selection, Mapping)
             else ""
         )
-        emit_control_plane_event(store,
+        emit_control_plane_event(
+            store,
             engagement_id,
             event_type="agent_framework.gate_auto_approved",
             actor="runtime_dispatcher",
-            mission_id=state.global_state.mission_id or stage1_mission_id(engagement_id),
+            mission_id=state.global_state.mission_id
+            or stage1_mission_id(engagement_id),
             conversation_id=state.global_state.conversation_id
             or runtime_conversation_id(engagement_id, "supervisor"),
             graph_run_id=state.global_state.graph_run_id
             or graph_run_id_for(runtime_conversation_id(engagement_id, "supervisor")),
             payload={
                 "schema_version": "netsec.agent_framework_gate_approval/1",
-                "decision": "approve" if not target_selection_gap else "approve_with_gap",
+                "decision": "approve"
+                if not target_selection_gap
+                else "approve_with_gap",
                 "reason": (
                     "open_mode autonomous gate approval"
                     if not target_selection_gap
@@ -1660,7 +1753,9 @@ def run_engagement_agent_graph(
     )
 
 
-def _obligation_progress_refresher(*, store: ControlPlaneStore, engagement_id: str) -> Any:
+def _obligation_progress_refresher(
+    *, store: ControlPlaneStore, engagement_id: str
+) -> Any:
     """Republish the run's obligation progress after every graph node.
 
     The obligation graph decides what to work on from this reading, so it has to be
@@ -1790,7 +1885,9 @@ def _with_obligation_close_gate(
         # C65: an empty ledger *after* enumeration is a terminal fact with a name, not a
         # run that keeps looking until its node budget runs out.  The name says which of
         # the two empty-ledger cases this is, so the operator can act on it.
-        marker = (getattr(global_state, "metadata", None) or {}).get("obligation_enumeration")
+        marker = (getattr(global_state, "metadata", None) or {}).get(
+            "obligation_enumeration"
+        )
         empty_after_enumeration = bool(
             gate.get("obligations_empty")
             and isinstance(marker, Mapping)
@@ -1866,7 +1963,8 @@ def _prove_obligation_by_experiment(
     # at ``decide`` with nothing decided.  The judge's own named gap is the most specific
     # instruction the model can be given, so it travels with the obligation.
     previous_verdict = _previous_verdict_for_obligation(
-        tuple(store.list_events(engagement_id)), str(obligation.get("obligation_id") or "")
+        tuple(store.list_events(engagement_id)),
+        str(obligation.get("obligation_id") or ""),
     )
     if previous_verdict:
         obligation = {**dict(obligation), "judge_verdict": previous_verdict}
@@ -1924,13 +2022,16 @@ def _prove_obligation_by_experiment(
             skill_registry=skill_registry,
             knowledge_registry=knowledge_registry,
         )
-        emit_control_plane_event(store,
+        emit_control_plane_event(
+            store,
             engagement_id,
             event_type="agent_runtime.obligation_consultation",
             actor=actor,
             payload=consultation_reading(
                 reading,
-                obligation_id=str(obligation.get("obligation_id") or obligation.get("id") or ""),
+                obligation_id=str(
+                    obligation.get("obligation_id") or obligation.get("id") or ""
+                ),
             ),
         )
         return reading
@@ -1952,18 +2053,23 @@ def _prove_obligation_by_experiment(
             name=str(action.get("name") or ""),
             skill_registry=skill_registry,
         )
-        emit_control_plane_event(store,
+        emit_control_plane_event(
+            store,
             engagement_id,
             event_type="agent_runtime.obligation_skill_loaded",
             actor=actor,
             payload=loaded_reading(
                 reading,
-                obligation_id=str(obligation.get("obligation_id") or obligation.get("id") or ""),
+                obligation_id=str(
+                    obligation.get("obligation_id") or obligation.get("id") or ""
+                ),
             ),
         )
         return reading
 
-    def _login_recorder(action: Mapping[str, Any], sweep: Mapping[str, Any]) -> Mapping[str, Any]:
+    def _login_recorder(
+        action: Mapping[str, Any], sweep: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
         """Record the login attempt as this obligation's own observation.
 
         The class standard for ``default_credentials`` and ``brute_force`` is
@@ -2022,7 +2128,9 @@ def _prove_obligation_by_experiment(
                 "ok": established,
                 "reason": "" if established else str(sweep.get("reason") or outcome),
                 "status": None,
-                "observation": json.dumps(facts, ensure_ascii=False, sort_keys=True)[:1500],
+                "observation": json.dumps(facts, ensure_ascii=False, sort_keys=True)[
+                    :1500
+                ],
                 "session_state": "session_present" if established else "no_session",
                 "session_id": str(sweep.get("session_id") or ""),
                 "login": facts,
@@ -2138,8 +2246,11 @@ def _session_for_obligation_unit(
     # whether the unit had been reached at all.  The reading now states what the platform
     # holds -- a session for this origin, and how it came to exist -- and leaves "was this
     # the target answering" to the reader.
-    binding["session_state"] = "session_present" if binding.get("session_id") else "no_session"
+    binding["session_state"] = (
+        "session_present" if binding.get("session_id") else "no_session"
+    )
     return binding
+
 
 #: How many verdict attempts one obligation may collect before the platform records the
 #: gap as its terminal state.  This is a *backstop*, not a fixed number of retries: the
@@ -2207,7 +2318,9 @@ def _experiments_for_obligation(
                 "evidence_ref": refs[0] if refs else "",
                 "recorded_at": _obligation_event_created_at(event),
                 "plan": dict(plan) if isinstance(plan, Mapping) else {},
-                "observation": dict(observation) if isinstance(observation, Mapping) else {},
+                "observation": dict(observation)
+                if isinstance(observation, Mapping)
+                else {},
             }
         )
     return found
@@ -2276,7 +2389,13 @@ def _verdict_answer(verdict: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
 
     return (
         str(verdict.get("status") or "").strip().lower(),
-        tuple(sorted(str(item) for item in (verdict.get("missing") or ()) if str(item).strip())),
+        tuple(
+            sorted(
+                str(item)
+                for item in (verdict.get("missing") or ())
+                if str(item).strip()
+            )
+        ),
     )
 
 
@@ -2302,7 +2421,10 @@ def _previous_verdict_for_obligation(
         for row in rows:
             if not isinstance(row, Mapping):
                 continue
-            if _obligation_id_from_claim_id(str(row.get("claim_id") or "")) != obligation_id:
+            if (
+                _obligation_id_from_claim_id(str(row.get("claim_id") or ""))
+                != obligation_id
+            ):
                 continue
             latest = {
                 "status": str(row.get("status") or ""),
@@ -2410,12 +2532,22 @@ def _record_obligation_verdict(
     obligation_id = str(getattr(record, "obligation_id", "") or "")
     status = str(verdict.get("status") or "").strip().lower()
     reason = str(verdict.get("reason") or "").strip()
-    refs = [str(entry) for entry in (verdict.get("evidence_refs") or ()) if str(entry).strip()]
-    missing = [str(entry) for entry in (verdict.get("missing") or ()) if str(entry).strip()]
+    refs = [
+        str(entry)
+        for entry in (verdict.get("evidence_refs") or ())
+        if str(entry).strip()
+    ]
+    missing = [
+        str(entry) for entry in (verdict.get("missing") or ()) if str(entry).strip()
+    ]
     # ``obligation_id`` already carries the ``obligation:`` scheme, so the claim id is
     # that id prefixed once -- "obligation:obligation:..." is one identity spelled two
     # ways, and the counter that bounds the retries reads the same prefix.
-    claim_id = obligation_id if obligation_id.startswith("obligation:") else f"obligation:{obligation_id}"
+    claim_id = (
+        obligation_id
+        if obligation_id.startswith("obligation:")
+        else f"obligation:{obligation_id}"
+    )
     if not status:
         # No usable model answer: the platform records the *gap*, not a verdict.
         status = "inconclusive" if experiments else "not_attempted"
@@ -2431,7 +2563,8 @@ def _record_obligation_verdict(
         fallback = str(latest.get("evidence_ref") or "")
         if fallback:
             refs.append(fallback)
-    emit_control_plane_event(store,
+    emit_control_plane_event(
+        store,
         engagement_id,
         event_type="agent_runtime.evidence_judgement_recorded",
         actor=actor,
@@ -2476,7 +2609,8 @@ def _verify_batch_obligations(
     engagement_id: str,
     ledger: Any,
     global_state: NetSecAgentGlobalState,
-    verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None,
+    verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any]
+    | None,
     actor: str,
 ) -> dict[str, Any]:
     """Verify every obligation of the batch ``decide`` selected.
@@ -2531,11 +2665,19 @@ def _verify_batch_obligations(
         readings.append(reading)
         if int(reading.get("recorded") or 0):
             recorded += int(reading["recorded"])
-    reason = "batch_verified" if recorded else (
-        str(readings[0].get("reason") or "") if readings else "batch_already_terminal"
+    reason = (
+        "batch_verified"
+        if recorded
+        else (
+            str(readings[0].get("reason") or "")
+            if readings
+            else "batch_already_terminal"
+        )
     )
     return {
-        "obligation_id": str(readings[0].get("obligation_id") or "") if readings else "",
+        "obligation_id": str(readings[0].get("obligation_id") or "")
+        if readings
+        else "",
         "recorded": recorded,
         "reason": reason,
         "batch": readings,
@@ -2544,13 +2686,16 @@ def _verify_batch_obligations(
             "own reading is under `batch`."
         ),
     }
+
+
 def _verify_one_obligation(
     *,
     store: ControlPlaneStore,
     engagement_id: str,
     ledger: Any,
     global_state: NetSecAgentGlobalState,
-    verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None,
+    verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any]
+    | None,
     actor: str,
     obligation_id: str = "",
 ) -> dict[str, Any]:
@@ -2583,7 +2728,10 @@ def _verify_one_obligation(
         exhausted = attempts.get(requested, 0) >= _MAX_VERDICT_ATTEMPTS_PER_OBLIGATION
     else:
         order: list[str] = []
-        for candidate in (current_id, *(str(item.obligation_id) for item in ledger.open_records())):
+        for candidate in (
+            current_id,
+            *(str(item.obligation_id) for item in ledger.open_records()),
+        ):
             if candidate and candidate not in order and candidate in ledger.records:
                 order.append(candidate)
         if not order:
@@ -2626,9 +2774,7 @@ def _verify_one_obligation(
                 "no verdict is recorded until the lane reports."
             ),
         }
-    experiments = _experiments_for_obligation(
-        events, str(record.obligation_id)
-    )
+    experiments = _experiments_for_obligation(events, str(record.obligation_id))
     # Nothing observed, nothing to judge.  ``prove -> verify`` is unconditional, so a
     # verify pass can arrive before any experiment for this obligation has run -- and the
     # platform used to write the named gap as a *terminal* ``not_attempted`` in that case.
@@ -2707,7 +2853,11 @@ def _verify_one_obligation(
         # the loop asked the same question forever.
         _final_status = str(verdict.get("status") or "").strip().lower()
         if _final_status not in {"accepted", "refuted"}:
-            _missing = [str(item) for item in (verdict.get("missing") or ()) if str(item).strip()]
+            _missing = [
+                str(item)
+                for item in (verdict.get("missing") or ())
+                if str(item).strip()
+            ]
             if MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED not in _missing:
                 verdict = {
                     **verdict,
@@ -2728,7 +2878,8 @@ def _verify_one_obligation(
     # verdict row per decision, and the third attempt is followed by the close-out pass
     # that writes the terminal state with its named gap.
     if previous and _verdict_answer(previous) == _verdict_answer(verdict):
-        emit_control_plane_event(store,
+        emit_control_plane_event(
+            store,
             engagement_id,
             event_type=OBLIGATION_VERDICT_REPEATED_EVENT,
             actor=actor,
@@ -2808,7 +2959,8 @@ def _with_obligation_roles(
     model_hook: Callable[[Sequence[Any]], Any] | None = None,
     hypothesis_hook: Callable[[Mapping[str, Any]], Any] | None = None,
     experiment_hook: Callable[[Mapping[str, Any]], Any] | None = None,
-    verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None = None,
+    verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any]
+    | None = None,
     session_store: Any = None,
     skill_registry: Any = None,
     knowledge_registry: Any = None,
@@ -2855,9 +3007,11 @@ def _with_obligation_roles(
                     },
                 }
                 return result.model_copy(update={"state_patch": state_patch})
-            risk_mode = str(
-                (global_state.metadata or {}).get("risk_mode") or ""
-            ).strip().lower()
+            risk_mode = (
+                str((global_state.metadata or {}).get("risk_mode") or "")
+                .strip()
+                .lower()
+            )
             if risk_mode == "open_mode":
                 try:
                     before_assets = tuple(store.list_assets(engagement_id))
@@ -2907,20 +3061,14 @@ def _with_obligation_roles(
                             "unmeasured_web_ids": list(unmeasured_web_ids),
                         },
                         **(
-                            {
-                                "web_coverage_missing_asset_ids": list(
-                                    unmeasured_web_ids
-                                )
-                            }
+                            {"web_coverage_missing_asset_ids": list(unmeasured_web_ids)}
                             if unmeasured_web_ids
                             else {}
                         ),
                     }
                     state_patch["metrics"] = {
                         **dict(result.metrics or {}),
-                        "auto_resolved_candidate_asset_count": len(
-                            auto_resolved_ids
-                        ),
+                        "auto_resolved_candidate_asset_count": len(auto_resolved_ids),
                         "post_auto_approval_unmeasured_web_asset_count": len(
                             unmeasured_web_ids
                         ),
@@ -2928,7 +3076,9 @@ def _with_obligation_roles(
                     result = result.model_copy(
                         update={
                             "state_patch": state_patch,
-                            "status": "deferred" if unmeasured_web_ids else result.status,
+                            "status": "deferred"
+                            if unmeasured_web_ids
+                            else result.status,
                         }
                     )
                     if unmeasured_web_ids:
@@ -2955,12 +3105,14 @@ def _with_obligation_roles(
             }
             return result.model_copy(update={"state_patch": state_patch})
         if role == "decide":
-            risk_mode = str((global_state.metadata or {}).get("risk_mode") or "").strip().lower()
+            risk_mode = (
+                str((global_state.metadata or {}).get("risk_mode") or "")
+                .strip()
+                .lower()
+            )
             list_host_runs = getattr(store, "list_host_runs", None)
             host_runs = (
-                tuple(list_host_runs(engagement_id))
-                if callable(list_host_runs)
-                else ()
+                tuple(list_host_runs(engagement_id)) if callable(list_host_runs) else ()
             )
             eligible_ids, selection_source = _stage2_eligible_selection(
                 store,
@@ -3050,7 +3202,9 @@ def _with_obligation_roles(
                         )
                         handoff_state = global_state
                     else:
-                        previous_batch = (global_state.metadata or {}).get("obligation_batch")
+                        previous_batch = (global_state.metadata or {}).get(
+                            "obligation_batch"
+                        )
                         patch = decide_patch(
                             ledger,
                             model_hook=model_hook,
@@ -3096,8 +3250,7 @@ def _with_obligation_roles(
                         handoff_patch["metadata"]["stage1_recon_complete"] = False
                         handoff_patch["metadata"]["stage1_handoff"] = {
                             **dict(
-                                handoff_patch["metadata"].get("stage1_handoff")
-                                or {}
+                                handoff_patch["metadata"].get("stage1_handoff") or {}
                             ),
                             "status": "model_target_selection_unresolved",
                             "requires_user_selection": True,
@@ -3122,7 +3275,9 @@ def _with_obligation_roles(
                         **dict(getattr(handoff_result, "metrics", None) or {}),
                         **boundary_metrics,
                     }
-                    return handoff_result.model_copy(update={"state_patch": handoff_patch})
+                    return handoff_result.model_copy(
+                        update={"state_patch": handoff_patch}
+                    )
                 if stage1_status == "completed_without_handoff":
                     return AgentGraphServiceResult(
                         node_id=str(getattr(call, "node_id", "") or "decide"),
@@ -3170,9 +3325,13 @@ def _with_obligation_roles(
             patch = decide_patch(
                 ledger,
                 model_hook=model_hook,
-                previous_batch=previous_batch if isinstance(previous_batch, Mapping) else None,
+                previous_batch=previous_batch
+                if isinstance(previous_batch, Mapping)
+                else None,
             )
-            batch_metadata = patch.get("metadata") if isinstance(patch.get("metadata"), dict) else {}
+            batch_metadata = (
+                patch.get("metadata") if isinstance(patch.get("metadata"), dict) else {}
+            )
             handoff_state = global_state.model_copy(
                 update={
                     "metadata": {
@@ -3203,10 +3362,14 @@ def _with_obligation_roles(
                             "selected_target_ids": list(
                                 handoff_patch.get("selected_target_ids") or ()
                             ),
-                            "host_run_ids": list(handoff_patch.get("host_run_ids") or ()),
+                            "host_run_ids": list(
+                                handoff_patch.get("host_run_ids") or ()
+                            ),
                         },
                     }
-                    return handoff_result.model_copy(update={"state_patch": handoff_patch})
+                    return handoff_result.model_copy(
+                        update={"state_patch": handoff_patch}
+                    )
             return AgentGraphServiceResult(
                 node_id=str(getattr(call, "node_id", "") or "target_selection"),
                 status="completed",
@@ -3425,7 +3588,9 @@ def _engagement_graph_service_caller(
     source_metrics = dict(state.metrics)
     source_warnings = tuple(state.warnings)
 
-    def caller(call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState) -> AgentGraphServiceResult:
+    def caller(
+        call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState
+    ) -> AgentGraphServiceResult:
         metrics: dict[str, int | float | str | bool] = {
             "service_handler_source_asset_count": source_metrics.get("asset_count", 0),
             "service_handler_source_event_count": source_metrics.get("event_count", 0),
@@ -3440,7 +3605,9 @@ def _engagement_graph_service_caller(
             return AgentGraphServiceResult(
                 node_id=call.node_id,
                 metrics={**metrics, "operator_intake_bound": True},
-                notes=("Operator intent and scope snapshot were derived from Control Plane event stream.",),
+                notes=(
+                    "Operator intent and scope snapshot were derived from Control Plane event stream.",
+                ),
                 audit_payload=audit_payload,
             )
         if call.node_id == "scope_confirmation":
@@ -3454,21 +3621,29 @@ def _engagement_graph_service_caller(
                     "candidate_asset_count": len(global_state.candidate_asset_ids),
                     "approved_asset_count": len(global_state.approved_asset_ids),
                 },
-                notes=("ScopePolicySnapshot and asset approval facts are bound to this graph run.",),
+                notes=(
+                    "ScopePolicySnapshot and asset approval facts are bound to this graph run.",
+                ),
                 audit_payload=audit_payload,
             )
         if call.node_id == "web_asset_discovery":
             return AgentGraphServiceResult(
                 node_id=call.node_id,
                 status="completed" if global_state.approved_asset_ids else "deferred",
-                active_worker_ids=("passive_recon", "asset_normalization", "ownership_boundary"),
+                active_worker_ids=(
+                    "passive_recon",
+                    "asset_normalization",
+                    "ownership_boundary",
+                ),
                 knowledge_refs=global_state.knowledge_refs,
                 metrics={
                     **metrics,
                     "approved_asset_count": len(global_state.approved_asset_ids),
                     "candidate_asset_count": len(global_state.candidate_asset_ids),
                 },
-                notes=("Web Asset worker service boundary is bound; real discovery remains explicit worker execution.",),
+                notes=(
+                    "Web Asset worker service boundary is bound; real discovery remains explicit worker execution.",
+                ),
                 audit_payload=audit_payload,
             )
         if call.node_id == "enumerate":
@@ -3476,41 +3651,63 @@ def _engagement_graph_service_caller(
             return AgentGraphServiceResult(
                 node_id=call.node_id,
                 status="completed" if assessment_ready else "deferred",
-                active_worker_ids=("web_surface_assessment", "technology_waf", "safe_validation"),
+                active_worker_ids=(
+                    "web_surface_assessment",
+                    "technology_waf",
+                    "safe_validation",
+                ),
                 evidence_refs=global_state.evidence_refs,
                 knowledge_refs=global_state.knowledge_refs,
                 skill_refs=global_state.skill_refs,
                 metrics={
                     **metrics,
                     "web_assessment_bound": assessment_ready,
-                    "candidate_finding_count": int(source_metrics.get("candidate_finding_count") or 0),
-                    "web_service_observation_count": int(source_metrics.get("web_service_observation_count") or 0),
+                    "candidate_finding_count": int(
+                        source_metrics.get("candidate_finding_count") or 0
+                    ),
+                    "web_service_observation_count": int(
+                        source_metrics.get("web_service_observation_count") or 0
+                    ),
                 },
-                notes=("Web assessment package, safe-validation candidates and evidence refs are bound when present.",),
+                notes=(
+                    "Web assessment package, safe-validation candidates and evidence refs are bound when present.",
+                ),
                 audit_payload={
                     **audit_payload,
                     "web_surface": global_state.metadata.get("web_surface", {}),
-                    "candidate_finding_ids": global_state.metadata.get("candidate_finding_ids", []),
+                    "candidate_finding_ids": global_state.metadata.get(
+                        "candidate_finding_ids", []
+                    ),
                 },
             )
         if call.node_id == "decide":
-            needs_handoff = bool(global_state.selected_target_ids and not global_state.host_run_ids)
+            needs_handoff = bool(
+                global_state.selected_target_ids and not global_state.host_run_ids
+            )
             return AgentGraphServiceResult(
                 node_id=call.node_id,
                 status="deferred" if needs_handoff else "completed",
-                blockers=("host_runs_not_prepared_for_selected_targets",) if needs_handoff else (),
+                blockers=("host_runs_not_prepared_for_selected_targets",)
+                if needs_handoff
+                else (),
                 metrics={
                     **metrics,
                     "selected_target_count": len(global_state.selected_target_ids),
                     "host_run_count": len(global_state.host_run_ids),
                 },
-                notes=("Stage 2 handoff gate is bound to selected targets and isolated Host runs.",),
+                notes=(
+                    "Stage 2 handoff gate is bound to selected targets and isolated Host runs.",
+                ),
                 audit_payload=audit_payload,
             )
         if call.node_id == "prove":
             host_run_count = len(global_state.host_run_ids)
-            running_host_run_count = int(source_metrics.get("running_host_run_count") or 0)
-            terminal_host_run_count = int(source_metrics.get("terminal_host_run_count") or 0)
+            running_host_run_count = int(
+                source_metrics.get("running_host_run_count") or 0
+            )
+            terminal_host_run_count = int(
+                source_metrics.get("terminal_host_run_count") or 0
+            )
             host_runs_terminal = bool(
                 host_run_count > 0
                 and running_host_run_count == 0
@@ -3519,7 +3716,9 @@ def _engagement_graph_service_caller(
             return AgentGraphServiceResult(
                 node_id=call.node_id,
                 status="completed" if host_runs_terminal else "deferred",
-                blockers=() if host_runs_terminal else ("host_runs_still_running_or_incomplete",),
+                blockers=()
+                if host_runs_terminal
+                else ("host_runs_still_running_or_incomplete",),
                 active_worker_ids=("host_pentest",),
                 evidence_refs=global_state.evidence_refs,
                 knowledge_refs=global_state.knowledge_refs,
@@ -3530,7 +3729,9 @@ def _engagement_graph_service_caller(
                     "running_host_run_count": running_host_run_count,
                     "terminal_host_run_count": terminal_host_run_count,
                 },
-                notes=("Host Pentest stage is bound as V2 Stage 2; real actions remain Host runtime responsibility.",),
+                notes=(
+                    "Host Pentest stage is bound as V2 Stage 2; real actions remain Host runtime responsibility.",
+                ),
                 audit_payload={
                     **audit_payload,
                     "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
@@ -3541,8 +3742,13 @@ def _engagement_graph_service_caller(
                 node_id=call.node_id,
                 status="completed" if global_state.evidence_refs else "deferred",
                 evidence_refs=global_state.evidence_refs,
-                metrics={**metrics, "evidence_ref_count": len(global_state.evidence_refs)},
-                notes=("Evidence Judge service boundary is bound to strict evidence refs, not raw banner claims.",),
+                metrics={
+                    **metrics,
+                    "evidence_ref_count": len(global_state.evidence_refs),
+                },
+                notes=(
+                    "Evidence Judge service boundary is bound to strict evidence refs, not raw banner claims.",
+                ),
                 audit_payload=audit_payload,
             )
         if call.node_id == "skill_distiller":
@@ -3553,9 +3759,13 @@ def _engagement_graph_service_caller(
                 metrics={
                     **metrics,
                     "skill_ref_count": len(global_state.skill_refs),
-                    "skill_distillation_candidate_count": 1 if global_state.evidence_refs else 0,
+                    "skill_distillation_candidate_count": 1
+                    if global_state.evidence_refs
+                    else 0,
                 },
-                notes=("Skill Distiller boundary is bound; draft publication remains separate Human Gate workflow.",),
+                notes=(
+                    "Skill Distiller boundary is bound; draft publication remains separate Human Gate workflow.",
+                ),
                 audit_payload=audit_payload,
             )
         return AgentGraphServiceResult(
@@ -3565,7 +3775,9 @@ def _engagement_graph_service_caller(
                 "final_blocker_count": len(global_state.blockers),
                 "final_evidence_ref_count": len(global_state.evidence_refs),
             },
-            notes=("Report and recovery service boundary summarized graph facts for UI and audit.",),
+            notes=(
+                "Report and recovery service boundary summarized graph facts for UI and audit.",
+            ),
             audit_payload=audit_payload,
         )
 
@@ -3596,7 +3808,8 @@ def _engagement_graph_production_service_caller(
     reason: str,
     passive_discovery_bootstrap: Callable[[], None] | None = None,
     web_surface_bootstrap: Callable[[], None] | None = None,
-    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
+    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]]
+    | None = None,
 ):
     """Return a LangGraph production-plan caller that materializes Runtime tasks.
 
@@ -3611,11 +3824,15 @@ def _engagement_graph_production_service_caller(
     discovery_bootstrap_started: list[bool] = [False]
     web_surface_bootstrap_started: list[bool] = [False]
 
-    def caller(call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState) -> AgentGraphServiceResult:
+    def caller(
+        call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState
+    ) -> AgentGraphServiceResult:
         effective_global_state = global_state
         handoff_host_run_ids: tuple[str, ...] = ()
         handoff_failure: str = ""
-        specs = _task_specs_for_graph_node(call, global_state, store=store, source_metrics=source_metrics)
+        specs = _task_specs_for_graph_node(
+            call, global_state, store=store, source_metrics=source_metrics
+        )
         created_task_ids: list[str] = []
         reused_task_ids: list[str] = []
         task_records: list[dict[str, Any]] = []
@@ -3648,7 +3865,10 @@ def _engagement_graph_production_service_caller(
                 }
             )
 
-        if call.node_id == "web_asset_discovery" and passive_discovery_bootstrap is not None:
+        if (
+            call.node_id == "web_asset_discovery"
+            and passive_discovery_bootstrap is not None
+        ):
             if not discovery_bootstrap_started[0] and global_state.scope_snapshot_id:
                 discovery_bootstrap_started[0] = True
                 try:
@@ -3733,10 +3953,14 @@ def _engagement_graph_production_service_caller(
                 call,
                 effective_global_state,
                 approved_assets=tuple(
-                    asset for asset in fresh_assets if asset.status is AssetStatus.APPROVED
+                    asset
+                    for asset in fresh_assets
+                    if asset.status is AssetStatus.APPROVED
                 ),
                 candidate_asset_ids=tuple(
-                    asset.asset_id for asset in fresh_assets if asset.status is AssetStatus.CANDIDATE
+                    asset.asset_id
+                    for asset in fresh_assets
+                    if asset.status is AssetStatus.CANDIDATE
                 ),
                 web_assessment=store.get_web_assessment(engagement_id),
                 host_runs=fresh_host_runs,
@@ -3756,7 +3980,8 @@ def _engagement_graph_production_service_caller(
                 next_action=stage1_next_action,
                 actor=actor,
             )
-        service_event = emit_control_plane_event(store,
+        service_event = emit_control_plane_event(
+            store,
             engagement_id,
             event_type="agent_framework.service_handler_executed",
             actor=actor,
@@ -3797,7 +4022,9 @@ def _engagement_graph_production_service_caller(
         }
         if stage1_completion_status:
             metrics["stage1_completion_status"] = stage1_completion_status
-        state_patch: dict[str, Any] = {"next_action": stage1_next_action} if stage1_next_action else {}
+        state_patch: dict[str, Any] = (
+            {"next_action": stage1_next_action} if stage1_next_action else {}
+        )
         # The router reads `state["metrics"]["stage1_completion_status"]`
         # (`langgraph_backend._route_after_stage1_summary`), and the handler
         # result's `metrics` field is not merged into the graph state by the
@@ -3807,7 +4034,9 @@ def _engagement_graph_production_service_caller(
         # patch already carries `next_action` / `host_run_ids`).
         state_patch["metrics"] = {**dict(global_state.metrics or {}), **metrics}
         if handoff_host_run_ids:
-            state_patch["selected_target_ids"] = list(effective_global_state.selected_target_ids)
+            state_patch["selected_target_ids"] = list(
+                effective_global_state.selected_target_ids
+            )
             state_patch["host_run_ids"] = list(handoff_host_run_ids)
         return AgentGraphServiceResult(
             node_id=call.node_id,
@@ -3819,14 +4048,20 @@ def _engagement_graph_production_service_caller(
             blockers=blockers,
             state_patch=state_patch,
             metrics=metrics,
-            notes=_production_service_notes(call, created_task_ids=tuple(created_task_ids), reused_task_ids=tuple(reused_task_ids)),
+            notes=_production_service_notes(
+                call,
+                created_task_ids=tuple(created_task_ids),
+                reused_task_ids=tuple(reused_task_ids),
+            ),
             audit_payload={
                 "handler_mode": "production_plan",
                 "service_event_id": service_event.event_id,
                 "created_task_ids": created_task_ids,
                 "reused_task_ids": reused_task_ids,
                 "worker_kinds": [record["worker_kind"] for record in task_records],
-                 "task_statuses": {record["task_id"]: record["status"] for record in task_records},
+                "task_statuses": {
+                    record["task_id"]: record["status"] for record in task_records
+                },
             },
         )
 
@@ -3859,9 +4094,13 @@ def _task_specs_for_graph_node(
     if eval_retry is not None:
         return (eval_retry,)
     approved_asset_ids = tuple(global_state.approved_asset_ids)
-    candidate_or_approved_ids = _dedupe_tuple((*global_state.candidate_asset_ids, *global_state.approved_asset_ids))
+    candidate_or_approved_ids = _dedupe_tuple(
+        (*global_state.candidate_asset_ids, *global_state.approved_asset_ids)
+    )
     web_target_ids = _web_surface_target_asset_ids(global_state)
-    selected_target_ids = tuple(global_state.selected_target_ids) or _latest_selected_target_ids(
+    selected_target_ids = tuple(
+        global_state.selected_target_ids
+    ) or _latest_selected_target_ids(
         (),
         store.list_events(global_state.engagement_id),
     )
@@ -3897,7 +4136,9 @@ def _task_specs_for_graph_node(
                     status="ready",
                     priority=78,
                     next_action="review_ownership_before_active_probes",
-                    metadata={"candidate_asset_count": len(global_state.candidate_asset_ids)},
+                    metadata={
+                        "candidate_asset_count": len(global_state.candidate_asset_ids)
+                    },
                 )
             )
     elif call.node_id == "enumerate":
@@ -4010,7 +4251,9 @@ def _task_specs_for_graph_node(
                     )
                 )
     elif call.node_id == "verify":
-        eligible_evidence_refs = _evidence_judge_input_refs(store=store, global_state=global_state)
+        eligible_evidence_refs = _evidence_judge_input_refs(
+            store=store, global_state=global_state
+        )
         if eligible_evidence_refs:
             specs.append(
                 _RuntimeTaskSpec(
@@ -4034,7 +4277,9 @@ def _task_specs_for_graph_node(
                 )
             )
     elif call.node_id == "skill_distiller":
-        accepted_evidence_refs = _skill_distillation_input_refs(store=store, global_state=global_state)
+        accepted_evidence_refs = _skill_distillation_input_refs(
+            store=store, global_state=global_state
+        )
         if accepted_evidence_refs:
             specs.append(
                 _RuntimeTaskSpec(
@@ -4100,7 +4345,9 @@ _EVAL_ROUTING_NODES = frozenset(
 )
 
 
-def _latest_eval_report(store: ControlPlaneStore, engagement_id: str, node_id: str) -> dict[str, Any] | None:
+def _latest_eval_report(
+    store: ControlPlaneStore, engagement_id: str, node_id: str
+) -> dict[str, Any] | None:
     try:
         events = store.list_recent_events(engagement_id, limit=5000)
     except Exception:  # noqa: BLE001 - eval routing is best-effort.
@@ -4138,7 +4385,9 @@ def _eval_retry_spec_for_node(
         "verify": "evidence_judge",
         "skill_distiller": "skill_distiller",
     }[call.node_id]
-    target_asset_ids = tuple(global_state.approved_asset_ids) or tuple(global_state.candidate_asset_ids)
+    target_asset_ids = tuple(global_state.approved_asset_ids) or tuple(
+        global_state.candidate_asset_ids
+    )
     objective = {
         "enumerate": (
             "Re-run non-destructive safe validation after the previous eval_report was not accepted."
@@ -4167,9 +4416,7 @@ def _eval_retry_spec_for_node(
         host_run_id=_single_host_run_id(global_state.host_run_ids),
         status="ready",
         priority=86,
-        next_action=(
-            "eval_report_not_accepted"
-        ),
+        next_action=("eval_report_not_accepted"),
         metadata={
             "eval_retry": True,
             "eval_rounds_used": rounds_used + 1,
@@ -4217,10 +4464,12 @@ def _skill_distillation_input_refs(
 
     if not global_state.host_run_ids:
         return ()
-    observation_refs, accepted_refs, report_ready_run_ids = _host_run_evidence_lifecycle(
-        store=store,
-        engagement_id=global_state.engagement_id,
-        host_run_ids=global_state.host_run_ids,
+    observation_refs, accepted_refs, report_ready_run_ids = (
+        _host_run_evidence_lifecycle(
+            store=store,
+            engagement_id=global_state.engagement_id,
+            host_run_ids=global_state.host_run_ids,
+        )
     )
     if not report_ready_run_ids:
         return ()
@@ -4247,12 +4496,24 @@ def _host_run_evidence_lifecycle(
         payload = _dict(event.payload)
         metadata = _dict(payload.get("metadata"))
         if event.event_type == "agent_runtime.tool_loop_turn_recorded":
-            observation_refs.extend(_strings(payload.get("observation_evidence_ref_ids")))
-            observation_refs.extend(_strings(metadata.get("observation_evidence_ref_ids")))
-            for judgement in (*_dicts(payload.get("evidence_judgements")), *_dicts(metadata.get("evidence_judgements"))):
+            observation_refs.extend(
+                _strings(payload.get("observation_evidence_ref_ids"))
+            )
+            observation_refs.extend(
+                _strings(metadata.get("observation_evidence_ref_ids"))
+            )
+            for judgement in (
+                *_dicts(payload.get("evidence_judgements")),
+                *_dicts(metadata.get("evidence_judgements")),
+            ):
                 if str(judgement.get("status") or "").strip().lower() != "accepted":
                     continue
-                if str(judgement.get("information_source") or "observation").strip().lower() != "observation":
+                if (
+                    str(judgement.get("information_source") or "observation")
+                    .strip()
+                    .lower()
+                    != "observation"
+                ):
                     continue
                 evidence_id = evidence_judgement_ref(judgement)
                 if evidence_id:
@@ -4263,9 +4524,7 @@ def _host_run_evidence_lifecycle(
                 report_ready_run_ids.append(run_id)
         elif event.event_type == "agent_framework.service_handler_executed":
             node_id = str(
-                payload.get("node_id")
-                or payload.get("target_phase")
-                or ""
+                payload.get("node_id") or payload.get("target_phase") or ""
             ).strip()
             status = str(payload.get("status") or "completed").strip().lower()
             if node_id == "host_report_recovery" and status == "completed":
@@ -4314,7 +4573,13 @@ def _ensure_graph_runtime_task(
     # execute inside the control-plane process, so a process lock is enough.
     with _GRAPH_TASK_CREATION_LOCK:
         return _ensure_graph_runtime_task_locked(
-            store, engagement_id, call=call, global_state=global_state, spec=spec, actor=actor, reason=reason
+            store,
+            engagement_id,
+            call=call,
+            global_state=global_state,
+            spec=spec,
+            actor=actor,
+            reason=reason,
         )
 
 
@@ -4344,7 +4609,9 @@ def _ensure_graph_runtime_task_locked(
         "graph_service_dedupe_key": dedupe_key,
         "graph_service_fact_fingerprint": _graph_service_fact_fingerprint(global_state),
         "context_cache_key": global_state.context_cache_key,
-        "operator_intent_hash": hashlib.sha256(global_state.operator_intent.encode("utf-8")).hexdigest(),
+        "operator_intent_hash": hashlib.sha256(
+            global_state.operator_intent.encode("utf-8")
+        ).hexdigest(),
         "reason": reason,
     }
     if str(spec.worker_kind or "") in _COVERAGE_DECIDING_WORKER_KINDS:
@@ -4385,8 +4652,7 @@ def _ensure_graph_runtime_task_locked(
     task = task.model_copy(
         update={
             "status": spec.status,
-            "next_action": spec.next_action
-            or "claim_task_and_return_facts",
+            "next_action": spec.next_action or "claim_task_and_return_facts",
             "blockers": spec.blockers,
             "evidence_refs": tuple(global_state.evidence_refs)
             if spec.worker_kind in {"evidence_judge", "skill_distiller", "host_pentest"}
@@ -4395,7 +4661,8 @@ def _ensure_graph_runtime_task_locked(
             "metadata": metadata,
         }
     )
-    event = emit_control_plane_event(store,
+    event = emit_control_plane_event(
+        store,
         engagement_id,
         event_type="agent_runtime.task_created",
         actor=actor,
@@ -4418,7 +4685,9 @@ def _ensure_graph_runtime_task_locked(
     return task, event, True
 
 
-def _existing_graph_runtime_task(events: tuple[AgentEvent, ...], dedupe_key: str) -> AgentRuntimeTask | None:
+def _existing_graph_runtime_task(
+    events: tuple[AgentEvent, ...], dedupe_key: str
+) -> AgentRuntimeTask | None:
     created_task: AgentRuntimeTask | None = None
     created_index = -1
     for index in range(len(events) - 1, -1, -1):
@@ -4452,7 +4721,10 @@ def _existing_graph_runtime_task(events: tuple[AgentEvent, ...], dedupe_key: str
             update = _dict(payload.get("update"))
             if update.get("status") is not None:
                 status = str(update.get("status") or status)
-        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
+        elif (
+            event.event_type == "agent_runtime.task_released"
+            and payload.get("status") is not None
+        ):
             status = str(payload.get("status") or status)
     return created_task.model_copy(update={"status": status})
 
@@ -4472,7 +4744,9 @@ def _graph_runtime_task_dedupe_key(
             "target_asset_ids": list(spec.target_asset_ids),
             "host_run_id": spec.host_run_id,
             "scope_snapshot_id": global_state.scope_snapshot_id,
-            "generation_inputs": _graph_runtime_task_generation_inputs(global_state, spec),
+            "generation_inputs": _graph_runtime_task_generation_inputs(
+                global_state, spec
+            ),
         }
     )
 
@@ -4522,7 +4796,9 @@ def _graph_service_fact_fingerprint(global_state: NetSecAgentGlobalState) -> str
     )
 
 
-def _web_surface_target_asset_ids(global_state: NetSecAgentGlobalState) -> tuple[str, ...]:
+def _web_surface_target_asset_ids(
+    global_state: NetSecAgentGlobalState,
+) -> tuple[str, ...]:
     metadata = global_state.metadata if isinstance(global_state.metadata, dict) else {}
     missing = metadata.get("web_coverage_missing_asset_ids")
     missing_ids = tuple(_strings(missing))
@@ -4546,9 +4822,7 @@ def _prioritized_web_target_ids(
     chose to show me" (measured 2026-09-20).
     """
 
-    kept, _omitted = _web_target_batch(
-        web_target_ids, store, engagement_id, cap=cap
-    )
+    kept, _omitted = _web_target_batch(web_target_ids, store, engagement_id, cap=cap)
     return kept
 
 
@@ -4629,11 +4903,15 @@ def _runtime_generation_status(
     if not task_records:
         return "completed", ()
     statuses = {
-        str(record.get("task_id") or ""): str(record.get("status") or "ready").strip().lower()
+        str(record.get("task_id") or ""): str(record.get("status") or "ready")
+        .strip()
+        .lower()
         for record in task_records
     }
     failed = tuple(
-        task_id for task_id, status in statuses.items() if status in {"failed", "cancelled", "blocked"}
+        task_id
+        for task_id, status in statuses.items()
+        if status in {"failed", "cancelled", "blocked"}
     )
     if failed:
         return "failed", tuple(f"stage1_worker_failed:{task_id}" for task_id in failed)
@@ -4652,7 +4930,12 @@ def _generation_has_active_tasks(task_records: tuple[dict[str, Any], ...]) -> bo
     )
 
 
-_HOST_ONLY_ASSET_ID_PREFIXES = ("asset_cidr_", "asset_ip_", "asset_service_", "asset_asn_")
+_HOST_ONLY_ASSET_ID_PREFIXES = (
+    "asset_cidr_",
+    "asset_ip_",
+    "asset_service_",
+    "asset_asn_",
+)
 
 
 def _is_host_only_asset_id(asset_id: str) -> bool:
@@ -4685,9 +4968,15 @@ def _stage1_completion(global_state: NetSecAgentGlobalState) -> tuple[str, str]:
         if not _is_host_only_asset_id(asset_id)
     )
     if global_state.candidate_asset_ids:
-        return "waiting_user", "Review and resolve every discovered candidate asset before Web/API assessment."
+        return (
+            "waiting_user",
+            "Review and resolve every discovered candidate asset before Web/API assessment.",
+        )
     if global_state.blockers:
-        return "blocked", "Review the Stage 1 failure summary, then retry, narrow scope, change tools, or pause the Mission."
+        return (
+            "blocked",
+            "Review the Stage 1 failure summary, then retry, narrow scope, change tools, or pause the Mission.",
+        )
     if global_state.approved_asset_ids and unmeasured_web:
         return (
             "blocked",
@@ -4696,12 +4985,24 @@ def _stage1_completion(global_state: NetSecAgentGlobalState) -> tuple[str, str]:
             + " 尚未完成覆盖；先完成 web_surface 评估再进入交接。",
         )
     if stage2_ready or global_state.selected_target_ids or global_state.host_run_ids:
-        return "handoff_ready", "Review the Stage 1 summary and choose which eligible targets should enter isolated Host Missions."
+        return (
+            "handoff_ready",
+            "Review the Stage 1 summary and choose which eligible targets should enter isolated Host Missions.",
+        )
     if global_state.approved_asset_ids and not global_state.web_assessment_id:
-        return "blocked", "Web/API 攻击面评估未完成；检查失败归因并重试 web_surface 节点后再进入交接。"
+        return (
+            "blocked",
+            "Web/API 攻击面评估未完成；检查失败归因并重试 web_surface 节点后再进入交接。",
+        )
     if global_state.web_assessment_id or global_state.approved_asset_ids:
-        return "completed_without_handoff", "Stage 1 is complete; no current target satisfies the Host handoff criteria."
-    return "blocked", "No usable Stage 1 observation was produced; inspect Worker failures and retry discovery."
+        return (
+            "completed_without_handoff",
+            "Stage 1 is complete; no current target satisfies the Host handoff criteria.",
+        )
+    return (
+        "blocked",
+        "No usable Stage 1 observation was produced; inspect Worker failures and retry discovery.",
+    )
 
 
 def _stage1_next_action_code(status: str) -> str:
@@ -4726,7 +5027,9 @@ def _append_stage1_summary_event(
     assessment = store.get_web_assessment(engagement_id)
     surface = assessment.web_surface if assessment is not None else None
     assessed_asset_ids = tuple(assessment.asset_ids) if assessment is not None else ()
-    attempted_asset_ids = tuple(assessment.attempted_asset_ids) if assessment is not None else ()
+    attempted_asset_ids = (
+        tuple(assessment.attempted_asset_ids) if assessment is not None else ()
+    )
     evaluated_asset_ids = _dedupe_tuple((*assessed_asset_ids, *attempted_asset_ids))
     # Stage-1 coverage is a *web* coverage question.  An approved IP/CIDR/service
     # asset enters Stage 2 directly (``is_direct_host_stage2_asset``) and the web
@@ -4756,7 +5059,9 @@ def _append_stage1_summary_event(
             tool_failures.append(
                 {
                     "tool_id": str(payload.get("tool_id") or "unknown_tool"),
-                    "summary": str(payload.get("summary") or payload.get("error_message") or "")[:500],
+                    "summary": str(
+                        payload.get("summary") or payload.get("error_message") or ""
+                    )[:500],
                     "error_type": str(payload.get("error_type") or ""),
                     "turn_index": int(payload.get("turn_index") or 0),
                 }
@@ -4796,13 +5101,23 @@ def _append_stage1_summary_event(
             else ("partial" if unassessed_asset_ids else "complete")
         ),
         "url_count": len(surface.urls) if surface is not None else 0,
-        "observed_path_count": len(surface.observed_paths) if surface is not None else 0,
+        "observed_path_count": len(surface.observed_paths)
+        if surface is not None
+        else 0,
         "api_endpoint_count": len(surface.api_endpoints) if surface is not None else 0,
-        "admin_interface_count": len(surface.admin_interfaces) if surface is not None else 0,
-        "login_interface_count": len(surface.login_interfaces) if surface is not None else 0,
+        "admin_interface_count": len(surface.admin_interfaces)
+        if surface is not None
+        else 0,
+        "login_interface_count": len(surface.login_interfaces)
+        if surface is not None
+        else 0,
         "service_count": len(surface.services) if surface is not None else 0,
-        "service_observation_count": len(surface.service_observations) if surface is not None else 0,
-        "candidate_finding_count": len(assessment.candidate_findings) if assessment is not None else 0,
+        "service_observation_count": len(surface.service_observations)
+        if surface is not None
+        else 0,
+        "candidate_finding_count": len(assessment.candidate_findings)
+        if assessment is not None
+        else 0,
     }
     summary = (
         f"Stage 1 {status.replace('_', ' ')}: assessed {coverage['assessed_asset_count']}/"
@@ -4842,7 +5157,8 @@ def _append_stage1_summary_event(
         for event in store.list_events(engagement_id)
     ):
         return None
-    return emit_control_plane_event(store,
+    return emit_control_plane_event(
+        store,
         engagement_id,
         event_type="stage1.summary",
         actor=actor,
@@ -4875,14 +5191,18 @@ def _append_stage1_summary_event(
                     "cdn": surface.cdn,
                     "services": list(surface.services[:80]),
                     "service_observations": [
-                        item.model_dump(mode="json") for item in surface.service_observations[:80]
+                        item.model_dump(mode="json")
+                        for item in surface.service_observations[:80]
                     ],
                 }
                 if surface is not None
                 else {}
             ),
             "candidate_findings": (
-                [item.model_dump(mode="json") for item in assessment.candidate_findings[:40]]
+                [
+                    item.model_dump(mode="json")
+                    for item in assessment.candidate_findings[:40]
+                ]
                 if assessment is not None
                 else []
             ),
@@ -4914,7 +5234,11 @@ def _production_service_status(
     if call.node_id == "scope_confirmation" and not global_state.scope_snapshot_id:
         return "blocked", ("scope_snapshot_missing",)
     if call.node_id == "web_asset_discovery" and not task_records:
-        return ("completed" if (fresh_candidate_asset_ids or fresh_approved_asset_count) else "deferred"), ()
+        return (
+            "completed"
+            if (fresh_candidate_asset_ids or fresh_approved_asset_count)
+            else "deferred"
+        ), ()
     if call.node_id == "web_asset_discovery":
         status, failures = _runtime_generation_status(task_records)
         if status != "completed" and not _generation_has_active_tasks(task_records):
@@ -4929,11 +5253,14 @@ def _production_service_status(
     if call.node_id == "enumerate" and not task_records:
         if not global_state.web_assessment_id:
             return "deferred", ()
-        assessed_ids = set(web_assessment.asset_ids) if web_assessment is not None else set()
+        assessed_ids = (
+            set(web_assessment.asset_ids) if web_assessment is not None else set()
+        )
         unmeasured_asset_ids = tuple(
             asset.asset_id
             for asset in approved_assets
-            if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+            if asset.asset_type
+            in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
             and asset.asset_id not in assessed_ids
         )
         return ("completed" if not unmeasured_asset_ids else "deferred"), ()
@@ -4946,14 +5273,17 @@ def _production_service_status(
         gating_records = tuple(
             record
             for record in task_records
-            if record.get("worker_kind") not in {"knowledge_retriever", "skill_loader", "attack_correlator"}
+            if record.get("worker_kind")
+            not in {"knowledge_retriever", "skill_loader", "attack_correlator"}
         )
         status, failures = _runtime_generation_status(gating_records)
         if global_state.web_assessment_id:
             # An active LLM generation still owns the node; never complete
             # past running workers just because deterministic coverage exists.
             if _generation_has_active_tasks(gating_records):
-                return (status if status in {"failed", "blocked"} else "deferred"), failures
+                return (
+                    status if status in {"failed", "blocked"} else "deferred"
+                ), failures
             # A deterministic probe may already have recorded a target-bound
             # assessment (the safety net behind this node).  The node is only
             # complete when every approved Web/domain asset has been measured
@@ -4961,7 +5291,9 @@ def _production_service_status(
             # that were never attempted keep the node active so the
             # deterministic bootstrap keeps making progress.  Terminal-but-
             # failed LLM workers no longer force completion on their own.
-            assessed_ids = set(web_assessment.asset_ids) if web_assessment is not None else set()
+            assessed_ids = (
+                set(web_assessment.asset_ids) if web_assessment is not None else set()
+            )
             # `attempted` only means the probe started; it must not count as
             # measured.  Counting it here let the graph advance to
             # target_selection before the assessment landed, silently dropping
@@ -4969,7 +5301,8 @@ def _production_service_status(
             unmeasured_asset_ids = tuple(
                 asset.asset_id
                 for asset in approved_assets
-                if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+                if asset.asset_type
+                in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
                 and asset.asset_id not in assessed_ids
             )
             if not unmeasured_asset_ids:
@@ -4995,25 +5328,32 @@ def _production_service_status(
                 if record.get("worker_kind") == "host_handoff"
             )
             if any(
-                str(record.get("status") or "").strip().lower() in {"failed", "blocked", "cancelled"}
+                str(record.get("status") or "").strip().lower()
+                in {"failed", "blocked", "cancelled"}
                 for record in handoff_records
             ):
                 failed_ids = tuple(
                     str(record.get("task_id") or "")
                     for record in handoff_records
-                    if str(record.get("status") or "").strip().lower() in {"failed", "blocked", "cancelled"}
+                    if str(record.get("status") or "").strip().lower()
+                    in {"failed", "blocked", "cancelled"}
                 )
-                return "failed", tuple(f"stage2_handoff_failed:{task_id}" for task_id in failed_ids)
+                return "failed", tuple(
+                    f"stage2_handoff_failed:{task_id}" for task_id in failed_ids
+                )
             return "deferred", ("host_runs_not_prepared_for_selected_targets",)
         return "completed", ()
     if call.node_id == "prove":
         if any(spec.blockers for spec in specs):
-            return "deferred", tuple(blocker for spec in specs for blocker in spec.blockers)
+            return "deferred", tuple(
+                blocker for spec in specs for blocker in spec.blockers
+            )
         host_run_count = len(global_state.host_run_ids)
         running_host_run_count = sum(
             1
             for run in host_runs
-            if run.status in {HostRunStatus.PREPARED, HostRunStatus.QUEUED, HostRunStatus.RUNNING}
+            if run.status
+            in {HostRunStatus.PREPARED, HostRunStatus.QUEUED, HostRunStatus.RUNNING}
         )
         terminal_host_run_count = sum(
             1
@@ -5071,26 +5411,44 @@ def _graph_run_runtime_trace(graph_run: AgentGraphRunResponse) -> dict[str, Any]
     return {
         "runtime_id": str(graph_run.final_state.metadata.get("graph_runtime_id") or ""),
         "mode": str(graph_run.final_state.metadata.get("graph_runtime_mode") or ""),
-        "checkpoint_backend": str(graph_run.final_state.metadata.get("graph_runtime_checkpoint_backend") or ""),
-        "checkpointer_active": bool(graph_run.final_state.metadata.get("graph_runtime_checkpointer_active", False)),
-        "checkpointer_type": str(graph_run.final_state.metadata.get("graph_runtime_checkpointer_type") or ""),
+        "checkpoint_backend": str(
+            graph_run.final_state.metadata.get("graph_runtime_checkpoint_backend") or ""
+        ),
+        "checkpointer_active": bool(
+            graph_run.final_state.metadata.get(
+                "graph_runtime_checkpointer_active", False
+            )
+        ),
+        "checkpointer_type": str(
+            graph_run.final_state.metadata.get("graph_runtime_checkpointer_type") or ""
+        ),
         "effective_thread_id": graph_run.final_state.graph_thread_id,
         "effective_branch_id": graph_run.final_state.branch_id,
         "parent_branch_id": graph_run.final_state.parent_branch_id,
         "requested_resume_from_checkpoint_id": str(
-            graph_run.final_state.metadata.get("graph_runtime_requested_resume_from_checkpoint_id")
+            graph_run.final_state.metadata.get(
+                "graph_runtime_requested_resume_from_checkpoint_id"
+            )
             or graph_run.final_state.metadata.get("requested_resume_from_checkpoint_id")
             or ""
         ),
         "requested_fork_from_checkpoint_id": str(
-            graph_run.final_state.metadata.get("graph_runtime_requested_fork_from_checkpoint_id")
+            graph_run.final_state.metadata.get(
+                "graph_runtime_requested_fork_from_checkpoint_id"
+            )
             or graph_run.final_state.metadata.get("requested_fork_from_checkpoint_id")
             or ""
         ),
         "checkpoint_count": len(graph_run.checkpoints),
-        "checkpoint_ids": [checkpoint.checkpoint_id for checkpoint in graph_run.checkpoints],
-        "last_checkpoint_id": graph_run.checkpoints[-1].checkpoint_id if graph_run.checkpoints else "",
-        "pending_interrupt_ids": [interrupt.interrupt_id for interrupt in graph_run.pending_interrupts],
+        "checkpoint_ids": [
+            checkpoint.checkpoint_id for checkpoint in graph_run.checkpoints
+        ],
+        "last_checkpoint_id": graph_run.checkpoints[-1].checkpoint_id
+        if graph_run.checkpoints
+        else "",
+        "pending_interrupt_ids": [
+            interrupt.interrupt_id for interrupt in graph_run.pending_interrupts
+        ],
     }
 
 
@@ -5124,7 +5482,9 @@ def append_graph_interrupt_action_requests(
         graph_thread_id=state.graph_thread_id,
         parent_mission_id=state.parent_mission_id,
     ).global_state
-    checkpoint_id = graph_run.checkpoints[-1].checkpoint_id if graph_run.checkpoints else ""
+    checkpoint_id = (
+        graph_run.checkpoints[-1].checkpoint_id if graph_run.checkpoints else ""
+    )
     existing_ids = {
         str((event.payload.get("action_request") or {}).get("action_request_id") or "")
         for event in store.list_events(engagement_id)
@@ -5135,14 +5495,19 @@ def append_graph_interrupt_action_requests(
         (
             str((event.payload.get("action_request") or {}).get("graph_run_id") or ""),
             str(
-                ((event.payload.get("action_request") or {}).get("resume_payload") or {}).get("interrupt_id")
+                (
+                    (event.payload.get("action_request") or {}).get("resume_payload")
+                    or {}
+                ).get("interrupt_id")
                 or ""
             ),
         )
         for event in store.list_events(engagement_id)
         if event.event_type == "action_request.created"
         and isinstance(event.payload.get("action_request"), dict)
-        and isinstance((event.payload.get("action_request") or {}).get("resume_payload"), dict)
+        and isinstance(
+            (event.payload.get("action_request") or {}).get("resume_payload"), dict
+        )
     }
     host_run_id = state.host_run_ids[0] if len(state.host_run_ids) == 1 else None
     created: list[AgentEvent] = []
@@ -5157,15 +5522,12 @@ def append_graph_interrupt_action_requests(
             # unassessed asset set, even if a stale checkpoint still marks
             # assets eligible.  Discovery/assessment must run first.
             continue
-        if (
-            pending.interrupt_id == "select_stage2_targets"
-            and (
-                _graph_runtime_nodes_have_unfinished_tasks(
-                    store.list_events(engagement_id),
-                    node_ids=frozenset({"web_asset_discovery", "enumerate"}),
-                )
-                or _engagement_has_probing_web_assets(store, engagement_id)
+        if pending.interrupt_id == "select_stage2_targets" and (
+            _graph_runtime_nodes_have_unfinished_tasks(
+                store.list_events(engagement_id),
+                node_ids=frozenset({"web_asset_discovery", "enumerate"}),
             )
+            or _engagement_has_probing_web_assets(store, engagement_id)
         ):
             # LangGraph may reach the target-selection checkpoint immediately
             # after materializing Stage 1 Runtime work.  The checkpoint is
@@ -5201,14 +5563,18 @@ def append_graph_interrupt_action_requests(
         if pending.interrupt_id == "approve_assets":
             resume_payload.update(
                 {
-                    "candidate_asset_ids": list(authoritative_state.candidate_asset_ids),
+                    "candidate_asset_ids": list(
+                        authoritative_state.candidate_asset_ids
+                    ),
                     "approved_asset_ids": list(authoritative_state.approved_asset_ids),
                 }
             )
         elif pending.interrupt_id == "select_stage2_targets":
             ready_ids = tuple(
                 str(item)
-                for item in (authoritative_state.metadata.get("stage2_ready_asset_ids") or ())
+                for item in (
+                    authoritative_state.metadata.get("stage2_ready_asset_ids") or ()
+                )
                 if str(item)
             )
             if not ready_ids:
@@ -5246,7 +5612,8 @@ def append_graph_interrupt_action_requests(
             resume_payload=resume_payload,
         )
         created.append(
-            emit_control_plane_event(store,
+            emit_control_plane_event(
+                store,
                 engagement_id,
                 event_type="action_request.created",
                 actor=actor,
@@ -5283,11 +5650,14 @@ def _graph_runtime_nodes_have_unfinished_tasks(
         payload = event.payload if isinstance(event.payload, dict) else {}
         if event.event_type == "agent_runtime.task_created":
             task = payload.get("task") if isinstance(payload.get("task"), dict) else {}
-            metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            metadata = (
+                task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            )
             task_id = str(task.get("task_id") or "").strip()
             if (
                 task_id
-                and str(metadata.get("source") or "") == "agent_framework_service_handler"
+                and str(metadata.get("source") or "")
+                == "agent_framework_service_handler"
                 and str(metadata.get("graph_node_id") or "") in node_ids
             ):
                 tracked_ids.add(task_id)
@@ -5297,10 +5667,15 @@ def _graph_runtime_nodes_have_unfinished_tasks(
         if not task_id or task_id not in tracked_ids:
             continue
         if event.event_type == "agent_runtime.task_updated":
-            update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            update = (
+                payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            )
             if update.get("status") is not None:
                 statuses[task_id] = str(update.get("status") or "").strip().lower()
-        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
+        elif (
+            event.event_type == "agent_runtime.task_released"
+            and payload.get("status") is not None
+        ):
             statuses[task_id] = str(payload.get("status") or "").strip().lower()
     # A task is only a successful barrier completion when it reached a clean
     # terminal state. deferred/blocked/failed still require retry or operator
@@ -5330,9 +5705,15 @@ def _graph_worker_generation_wait_reason(
         payload = event.payload if isinstance(event.payload, dict) else {}
         if event.event_type == "agent_runtime.task_created":
             task = payload.get("task") if isinstance(payload.get("task"), dict) else {}
-            metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            metadata = (
+                task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            )
             task_id = str(task.get("task_id") or "").strip()
-            if not task_id or str(metadata.get("source") or "") != "agent_framework_service_handler":
+            if (
+                not task_id
+                or str(metadata.get("source") or "")
+                != "agent_framework_service_handler"
+            ):
                 continue
             task_status = str(task.get("status") or "ready").strip().lower()
             statuses[task_id] = task_status
@@ -5345,10 +5726,15 @@ def _graph_worker_generation_wait_reason(
         if not task_id or task_id not in statuses:
             continue
         if event.event_type == "agent_runtime.task_updated":
-            update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            update = (
+                payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            )
             if update.get("status") is not None:
                 statuses[task_id] = str(update.get("status") or "").strip().lower()
-        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
+        elif (
+            event.event_type == "agent_runtime.task_released"
+            and payload.get("status") is not None
+        ):
             statuses[task_id] = str(payload.get("status") or "").strip().lower()
     active = {
         "ready",
@@ -5381,7 +5767,9 @@ def _graph_worker_generation_wait_reason(
     )
 
 
-def _engagement_has_probing_web_assets(store: ControlPlaneStore, engagement_id: str) -> bool:
+def _engagement_has_probing_web_assets(
+    store: ControlPlaneStore, engagement_id: str
+) -> bool:
     """Return True while the deterministic Web probe is still covering assets."""
 
     try:
@@ -5391,7 +5779,9 @@ def _engagement_has_probing_web_assets(store: ControlPlaneStore, engagement_id: 
     return any(str(asset.web_coverage or "") == "probing" for asset in assets)
 
 
-def _engagement_has_direct_host_assets(store: ControlPlaneStore, engagement_id: str) -> bool:
+def _engagement_has_direct_host_assets(
+    store: ControlPlaneStore, engagement_id: str
+) -> bool:
     """Return True when approved IP/service assets can enter Stage 2 directly."""
 
     try:
@@ -5429,7 +5819,8 @@ def append_engagement_agent_graph_run_event(
     handler_mode: Literal["binding", "production_plan"] | None = None,
 ) -> AgentEvent:
     runtime_trace = _graph_run_runtime_trace(graph_run)
-    event = emit_control_plane_event(store,
+    event = emit_control_plane_event(
+        store,
         engagement_id,
         event_type=event_type,
         actor=actor,
@@ -5438,25 +5829,62 @@ def append_engagement_agent_graph_run_event(
         graph_run_id=graph_run.final_state.graph_run_id or None,
         payload={
             "schema_version": "netsec.agent_framework_graph_run_event/1",
-            "handler_mode": handler_mode or ("production_plan" if not graph_run.dry_run else "binding"),
+            "handler_mode": handler_mode
+            or ("production_plan" if not graph_run.dry_run else "binding"),
             "reason": reason,
             "run_id": graph_run.run_id,
             "backend": graph_run.backend,
             "status": graph_run.status,
             "dry_run": graph_run.dry_run,
-            "graph_runtime_id": str(graph_run.final_state.metadata.get("graph_runtime_id") or ""),
-            "graph_runtime_mode": str(graph_run.final_state.metadata.get("graph_runtime_mode") or ""),
-            "graph_runtime_thread_id": str(graph_run.final_state.metadata.get("graph_runtime_thread_id") or ""),
-            "graph_runtime_branch_id": str(graph_run.final_state.metadata.get("graph_runtime_branch_id") or ""),
-            "graph_runtime_effective_thread_id": str(graph_run.final_state.metadata.get("graph_runtime_effective_thread_id") or graph_run.final_state.graph_thread_id),
-            "graph_runtime_effective_branch_id": str(graph_run.final_state.metadata.get("graph_runtime_effective_branch_id") or graph_run.final_state.branch_id),
+            "graph_runtime_id": str(
+                graph_run.final_state.metadata.get("graph_runtime_id") or ""
+            ),
+            "graph_runtime_mode": str(
+                graph_run.final_state.metadata.get("graph_runtime_mode") or ""
+            ),
+            "graph_runtime_thread_id": str(
+                graph_run.final_state.metadata.get("graph_runtime_thread_id") or ""
+            ),
+            "graph_runtime_branch_id": str(
+                graph_run.final_state.metadata.get("graph_runtime_branch_id") or ""
+            ),
+            "graph_runtime_effective_thread_id": str(
+                graph_run.final_state.metadata.get("graph_runtime_effective_thread_id")
+                or graph_run.final_state.graph_thread_id
+            ),
+            "graph_runtime_effective_branch_id": str(
+                graph_run.final_state.metadata.get("graph_runtime_effective_branch_id")
+                or graph_run.final_state.branch_id
+            ),
             "graph_runtime_parent_branch_id": graph_run.final_state.parent_branch_id,
-            "graph_runtime_event_sink": str(graph_run.final_state.metadata.get("graph_runtime_event_sink") or ""),
-            "graph_runtime_checkpoint_backend": str(graph_run.final_state.metadata.get("graph_runtime_checkpoint_backend") or ""),
-            "graph_runtime_checkpointer_active": bool(graph_run.final_state.metadata.get("graph_runtime_checkpointer_active", False)),
-            "graph_runtime_checkpointer_type": str(graph_run.final_state.metadata.get("graph_runtime_checkpointer_type") or ""),
-            "graph_runtime_requested_resume_from_checkpoint_id": str(graph_run.final_state.metadata.get("graph_runtime_requested_resume_from_checkpoint_id") or ""),
-            "graph_runtime_requested_fork_from_checkpoint_id": str(graph_run.final_state.metadata.get("graph_runtime_requested_fork_from_checkpoint_id") or ""),
+            "graph_runtime_event_sink": str(
+                graph_run.final_state.metadata.get("graph_runtime_event_sink") or ""
+            ),
+            "graph_runtime_checkpoint_backend": str(
+                graph_run.final_state.metadata.get("graph_runtime_checkpoint_backend")
+                or ""
+            ),
+            "graph_runtime_checkpointer_active": bool(
+                graph_run.final_state.metadata.get(
+                    "graph_runtime_checkpointer_active", False
+                )
+            ),
+            "graph_runtime_checkpointer_type": str(
+                graph_run.final_state.metadata.get("graph_runtime_checkpointer_type")
+                or ""
+            ),
+            "graph_runtime_requested_resume_from_checkpoint_id": str(
+                graph_run.final_state.metadata.get(
+                    "graph_runtime_requested_resume_from_checkpoint_id"
+                )
+                or ""
+            ),
+            "graph_runtime_requested_fork_from_checkpoint_id": str(
+                graph_run.final_state.metadata.get(
+                    "graph_runtime_requested_fork_from_checkpoint_id"
+                )
+                or ""
+            ),
             "graph_runtime_trace": runtime_trace,
             "initial_state_sha256": graph_run.initial_state_sha256,
             "final_state_sha256": graph_run.final_state_sha256,
@@ -5464,8 +5892,12 @@ def append_engagement_agent_graph_run_event(
             "current_node": graph_run.final_state.current_node,
             "current_phase": graph_run.final_state.current_phase,
             "next_action": graph_run.final_state.next_action,
-            "checkpoint_ids": [checkpoint.checkpoint_id for checkpoint in graph_run.checkpoints],
-            "pending_interrupt_ids": [interrupt.interrupt_id for interrupt in graph_run.pending_interrupts],
+            "checkpoint_ids": [
+                checkpoint.checkpoint_id for checkpoint in graph_run.checkpoints
+            ],
+            "pending_interrupt_ids": [
+                interrupt.interrupt_id for interrupt in graph_run.pending_interrupts
+            ],
             "node_runs": [
                 {
                     "node_id": record.node_id,
@@ -5485,11 +5917,21 @@ def append_engagement_agent_graph_run_event(
                 "knowledge_ref_count": len(graph_run.final_state.knowledge_refs),
                 "skill_ref_count": len(graph_run.final_state.skill_refs),
                 "context_cache_key": graph_run.final_state.context_cache_key,
-                "graph_runtime_mode": str(graph_run.final_state.metadata.get("graph_runtime_mode") or ""),
-                "graph_runtime_effective_thread_id": runtime_trace.get("effective_thread_id", ""),
-                "graph_runtime_effective_branch_id": runtime_trace.get("effective_branch_id", ""),
-                "graph_runtime_last_checkpoint_id": runtime_trace.get("last_checkpoint_id", ""),
-                "graph_runtime_checkpoint_count": runtime_trace.get("checkpoint_count", 0),
+                "graph_runtime_mode": str(
+                    graph_run.final_state.metadata.get("graph_runtime_mode") or ""
+                ),
+                "graph_runtime_effective_thread_id": runtime_trace.get(
+                    "effective_thread_id", ""
+                ),
+                "graph_runtime_effective_branch_id": runtime_trace.get(
+                    "effective_branch_id", ""
+                ),
+                "graph_runtime_last_checkpoint_id": runtime_trace.get(
+                    "last_checkpoint_id", ""
+                ),
+                "graph_runtime_checkpoint_count": runtime_trace.get(
+                    "checkpoint_count", 0
+                ),
             },
             "final_state": graph_run.final_state.model_dump(mode="json"),
             # Durable state snapshots live in the LangGraph checkpointer.  An
@@ -5508,7 +5950,9 @@ def append_engagement_agent_graph_run_event(
                 for checkpoint in graph_run.checkpoints
             ],
         },
-        run_id=graph_run.final_state.host_run_ids[0] if len(graph_run.final_state.host_run_ids) == 1 else None,
+        run_id=graph_run.final_state.host_run_ids[0]
+        if len(graph_run.final_state.host_run_ids) == 1
+        else None,
     )
     _freeze_mission_coverage_once(
         store,
@@ -5519,769 +5963,4 @@ def append_engagement_agent_graph_run_event(
     return event
 
 
-def build_engagement_agent_graph_run_history(
-    *,
-    engagement_id: str,
-    events: tuple[AgentEvent, ...],
-    limit: int = 20,
-) -> EngagementAgentGraphRunHistoryResponse:
-    run_event_types = {"agent_framework.graph_dry_run", "agent_framework.graph_run"}
-    runs = tuple(_history_record_from_event(event) for event in events if event.event_type in run_event_types)
-    runs = tuple(record for record in runs if record is not None)
-    runs = tuple(sorted(runs, key=lambda record: (record.created_at, record.event_id), reverse=True)[:limit])
-    latest = runs[0] if runs else None
-    return EngagementAgentGraphRunHistoryResponse(
-        engagement_id=engagement_id,
-        runs=runs,
-        latest_run=latest,
-        metrics={
-            "run_count": len(runs),
-            "interrupted_count": sum(1 for run in runs if run.status == "interrupted"),
-            "blocked_count": sum(1 for run in runs if run.status == "blocked"),
-            "completed_count": sum(1 for run in runs if run.status == "completed"),
-            "latest_run_id": latest.run_id if latest else "",
-            "latest_pending_interrupt_count": len(latest.pending_interrupt_ids) if latest else 0,
-        },
-    )
-
-
-def _freeze_mission_coverage_once(
-    store: ControlPlaneStore,
-    engagement_id: str,
-    *,
-    graph_run: AgentGraphRunResponse,
-    event_type: str,
-) -> None:
-    """Write one mission-coverage snapshot when a graph run stops for good.
-
-    Once per (mission, graph run): a second tick must not add a second snapshot, because two
-    snapshots of one fact is the same defect as two ledgers.  Dry runs and resumable statuses
-    (interrupted / blocked) do not freeze anything -- those missions are still working.
-    """
-
-    from .obligation_runtime import MISSION_COVERAGE_EVENT, mission_coverage_payload
-
-    if event_type != "agent_framework.graph_run" or graph_run.dry_run:
-        return
-    if str(graph_run.status) not in {"completed", "failed"}:
-        return
-    mission_id = str(graph_run.final_state.mission_id or "").strip()
-    graph_run_id = str(graph_run.final_state.graph_run_id or "").strip()
-    if not mission_id:
-        return
-    events = tuple(store.list_events(engagement_id))
-    already = any(
-        str(getattr(event, "event_type", "") or "") == MISSION_COVERAGE_EVENT
-        and str(getattr(event, "mission_id", "") or "") == mission_id
-        and str((getattr(event, "payload", None) or {}).get("graph_run_id") or "") == graph_run_id
-        for event in events
-    )
-    if already:
-        return
-    emit_control_plane_event(store,
-        engagement_id,
-        event_type=MISSION_COVERAGE_EVENT,
-        actor="control_plane",
-        mission_id=mission_id,
-        graph_run_id=graph_run_id or None,
-        payload=mission_coverage_payload(
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            graph_run_id=graph_run_id,
-            graph_run_status=str(graph_run.status),
-            events=events,
-        ),
-    )
-
-
-def build_engagement_agent_graph_run_history_from_store(
-    store: ControlPlaneStore,
-    engagement_id: str,
-    *,
-    limit: int = 20,
-) -> EngagementAgentGraphRunHistoryResponse:
-    store.get_engagement(engagement_id)
-    return build_engagement_agent_graph_run_history(
-        engagement_id=engagement_id,
-        events=store.list_events(engagement_id),
-        limit=limit,
-    )
-
-
-def _latest_selected_target_ids(
-    approvals: tuple[ApprovalDecision, ...],
-    events: tuple[AgentEvent, ...],
-) -> tuple[str, ...]:
-    for decision in reversed(approvals):
-        if decision.decision_type is ApprovalDecisionType.SELECT_TARGETS:
-            return tuple(_strings(decision.payload.get("asset_ids")))
-    for event in reversed(events):
-        if event.event_type == "targets.selected":
-            return tuple(_strings(event.payload.get("asset_ids")))
-    return ()
-
-
-def _durable_selected_target_ids(
-    global_state: NetSecAgentGlobalState,
-    store: ControlPlaneStore,
-) -> tuple[str, ...]:
-    """Prefer graph state, then fall back to durable control-plane events."""
-    if global_state.selected_target_ids:
-        return tuple(global_state.selected_target_ids)
-    return _latest_selected_target_ids((), store.list_events(global_state.engagement_id))
-
-
-def _latest_operator_intake_plan_payload(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
-    for event in reversed(events):
-        if event.event_type != "operator_intake.committed" or not isinstance(event.payload, dict):
-            continue
-        plan = event.payload.get("plan")
-        if isinstance(plan, dict):
-            return plan
-    return {}
-
-
-def _operator_intake_route_payload(plan: dict[str, Any]) -> dict[str, Any]:
-    route = plan.get("intake_route") if isinstance(plan, dict) else None
-    return dict(route) if isinstance(route, dict) else {}
-
-
-def _history_record_from_event(event: AgentEvent) -> EngagementAgentGraphRunHistoryRecord | None:
-    payload = event.payload if isinstance(event.payload, dict) else {}
-    run_id = str(payload.get("run_id") or "").strip()
-    if not run_id:
-        return None
-    raw_state = payload.get("final_state")
-    final_state: NetSecAgentGlobalState | None = None
-    if isinstance(raw_state, dict):
-        try:
-            final_state = NetSecAgentGlobalState.model_validate(raw_state)
-        except Exception:
-            final_state = None
-    return EngagementAgentGraphRunHistoryRecord(
-        run_id=run_id,
-        event_id=event.event_id,
-        backend=str(payload.get("backend") or ""),
-        status=str(payload.get("status") or ""),
-        dry_run=bool(payload.get("dry_run", True)),
-        graph_runtime_mode=str(payload.get("graph_runtime_mode") or _dict(payload.get("state_summary")).get("graph_runtime_mode") or ""),
-        graph_runtime_trace=payload.get("graph_runtime_trace") if isinstance(payload.get("graph_runtime_trace"), dict) else {},
-        source_sha256=str(payload.get("source_sha256") or ""),
-        initial_state_sha256=str(payload.get("initial_state_sha256") or ""),
-        final_state_sha256=str(payload.get("final_state_sha256") or ""),
-        current_node=str(payload.get("current_node") or ""),
-        current_phase=str(payload.get("current_phase") or ""),
-        next_action=str(payload.get("next_action") or ""),
-        checkpoint_ids=tuple(_strings(payload.get("checkpoint_ids"))),
-        pending_interrupt_ids=tuple(_strings(payload.get("pending_interrupt_ids"))),
-        node_run_count=len(payload.get("node_runs") or []) if isinstance(payload.get("node_runs"), list) else 0,
-        checkpoint_count=len(payload.get("checkpoints") or []) if isinstance(payload.get("checkpoints"), list) else len(_strings(payload.get("checkpoint_ids"))),
-        created_at=event.created_at,
-        actor=event.actor,
-        reason=str(payload.get("reason") or ""),
-        state_summary=payload.get("state_summary") if isinstance(payload.get("state_summary"), dict) else {},
-        final_state=final_state,
-    )
-
-
-def _all_evidence_refs(
-    assessment: WebAssessmentRecord | None,
-    events: tuple[AgentEvent, ...],
-) -> tuple[EvidenceReference, ...]:
-    assessment_refs: list[EvidenceReference] = []
-    if assessment is not None:
-        assessment_refs.extend(assessment.evidence_refs)
-        assessment_refs.extend(assessment.web_surface.screenshots)
-        for observation in assessment.web_surface.service_observations:
-            assessment_refs.extend(observation.evidence_refs)
-        for relation in assessment.relations:
-            assessment_refs.extend(relation.evidence_refs)
-        for finding in assessment.candidate_findings:
-            assessment_refs.extend(finding.evidence_refs)
-    refs = list(collect_evidence_refs(assessment_refs=tuple(assessment_refs), host_events=events))
-    for event in events:
-        refs.extend(event.evidence_refs)
-    unique: dict[str, EvidenceReference] = {}
-    for ref in refs:
-        unique[ref.evidence_id] = ref
-    return tuple(sorted(unique.values(), key=lambda ref: (ref.observed_at, ref.evidence_id)))
-
-
-def _extract_skill_refs(events: tuple[AgentEvent, ...], host_runs: tuple[HostRunRecord, ...]) -> tuple[str, ...]:
-    refs: list[str] = []
-    for run in host_runs:
-        refs.extend(run.handoff.skill_refs)
-    latest_selection = next(
-        (event for event in reversed(events) if event.event_type == "agent_context.skills_selected"),
-        None,
-    )
-    if latest_selection is not None:
-        payload = latest_selection.payload if isinstance(latest_selection.payload, dict) else {}
-        refs.extend(_strings(payload.get("skill_refs")))
-        return _dedupe_tuple(ref for ref in refs if ref)
-    for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        refs.extend(_strings(payload.get("loaded_skill_refs")))
-    return _dedupe_tuple(ref for ref in refs if ref)
-
-
-def _extract_knowledge_refs(events: tuple[AgentEvent, ...], assessment: WebAssessmentRecord | None) -> tuple[str, ...]:
-    refs: list[str] = []
-    for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        refs.extend(_strings(payload.get("knowledge_refs")))
-        refs.extend(_strings(payload.get("knowledge_source_ids")))
-        refs.extend(_strings(payload.get("imported_source_ids")))
-        refs.extend(_strings(payload.get("source_ids")))
-        for key in ("knowledge_ref", "source_id"):
-            value = payload.get(key)
-            if isinstance(value, str) and value.strip():
-                refs.append(value.strip())
-        hits = payload.get("knowledge_hits")
-        if isinstance(hits, list):
-            refs.extend(_source_ids_from_knowledge_hits(hits))
-    if assessment is not None:
-        for finding in assessment.candidate_findings:
-            refs.extend(_strings(_model_dump(finding).get("knowledge_refs")))
-    return _dedupe_tuple(ref for ref in refs if ref)
-
-
-def _source_ids_from_knowledge_hits(hits: list[Any]) -> list[str]:
-    source_ids: list[str] = []
-    for item in hits:
-        if not isinstance(item, dict):
-            continue
-        source = item.get("source") if isinstance(item.get("source"), dict) else {}
-        citation = item.get("citation") if isinstance(item.get("citation"), dict) else {}
-        for value in (source.get("source_id"), citation.get("source_id"), item.get("source_id")):
-            if isinstance(value, str) and value.strip():
-                source_ids.append(value.strip())
-    return source_ids
-
-
-def _tool_manifest_hashes(events: tuple[AgentEvent, ...], host_runs: tuple[HostRunRecord, ...]) -> tuple[str, ...]:
-    hashes: list[str] = []
-    for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        for key in ("tool_runtime_manifest_hash", "manifest_hash", "tool_manifest_hash"):
-            value = payload.get(key)
-            if isinstance(value, str) and value.strip():
-                hashes.append(value.strip())
-        manifest = payload.get("tool_runtime_manifest")
-        if isinstance(manifest, dict):
-            value = manifest.get("manifest_hash")
-            if isinstance(value, str) and value.strip():
-                hashes.append(value.strip())
-    for run in host_runs:
-        metadata = _model_dump(run).get("metadata")
-        if isinstance(metadata, dict):
-            value = metadata.get("tool_runtime_manifest_hash")
-            if isinstance(value, str) and value.strip():
-                hashes.append(value.strip())
-    return _dedupe_tuple(hashes)
-
-
-def _operator_intent(explicit_goal: str, events: tuple[AgentEvent, ...], engagement: EngagementRecord) -> str:
-    if explicit_goal.strip():
-        return explicit_goal.strip()
-    for event in reversed(events):
-        if event.event_type == "operator_intake.committed":
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            for key in ("operator_message", "normalized_goal", "message"):
-                value = payload.get(key)
-                if isinstance(value, str) and value.strip():
-                    return value.strip()
-    roots = ", ".join(engagement.scope_snapshot.allowed_roots)
-    return f"Continue authorized NetSec V2 engagement for {roots}."
-
-
-def _stage1_discovery_attempted(events: tuple[AgentEvent, ...]) -> bool:
-    """Has Stage 1 already tried deterministic passive discovery?
-
-    Used to guarantee discovery runs before Web surface assessment *without*
-    creating a loop when discovery cannot run (tools missing, dry-run, ...).
-    """
-
-    for event in events:
-        event_type = str(getattr(event, "event_type", "") or "")
-        if event_type in {
-            "passive_discovery.completed",
-            "passive_discovery.bootstrap_completed",
-            "passive_discovery.bootstrap_failed",
-        }:
-            return True
-        if event_type == "agent_framework.service_handler_executed":
-            payload = getattr(event, "payload", None)
-            node_id = str((payload or {}).get("node_id") or "") if isinstance(payload, dict) else ""
-            if node_id == "web_asset_discovery":
-                return True
-    return False
-
-
-def _intake_start_phase(events: tuple[AgentEvent, ...]) -> str:
-    """The intake route the run was launched with ('' when unknown)."""
-
-    for event in reversed(events):
-        if str(getattr(event, "event_type", "") or "") != "operator_intake.committed":
-            continue
-        payload = getattr(event, "payload", None)
-        if isinstance(payload, dict):
-            return str(payload.get("start_phase") or "").strip()
-    return ""
-
-
-def _derive_current_node_and_phase(**kwargs: Any) -> tuple[str, str]:
-    """Derive the graph entry.
-
-    A generic "pull back to the earliest unfinished predecessor" guard was tried
-    here and removed: it assumed a node without an
-    ``agent_framework.service_handler_executed`` event never ran, which is false
-    for a reconstructed/checkpointed state or an engagement created before the
-    node existed -- it pulled a legitimate Host-stage state back to
-    ``web_asset_discovery`` (three framework tests caught it).  The real defect
-    is narrower and is handled inside the derivation: a Web engagement with
-    approved-but-unmeasured assets short-circuits to ``web_surface_assessment``
-    and never fires the passive-discovery bootstrap, so discovery is required
-    once, bounded by a recorded attempt.
-    """
-
-    return _derive_current_node_and_phase_raw(**kwargs)
-
-
-def _derive_current_node_and_phase_raw(
-    *,
-    candidate_asset_ids: tuple[str, ...],
-    approved_asset_ids: tuple[str, ...],
-    approved_unmeasured_ids: tuple[str, ...] = (),
-    stage2_ready_asset_ids: tuple[str, ...],
-    selected_target_ids: tuple[str, ...],
-    assessment: WebAssessmentRecord | None,
-    host_runs: tuple[HostRunRecord, ...],
-    evidence_refs: tuple[EvidenceReference, ...],
-    events: tuple[AgentEvent, ...],
-) -> tuple[str, str]:
-    if host_runs:
-        if evidence_refs and all(
-            run.status.value
-            in {"succeeded", "budget_exhausted", "failed", "cancelled"}
-            for run in host_runs
-        ):
-            return "evidence_judge", "evidence_judge"
-        return "host_pentest", "host_pentest"
-    if selected_target_ids:
-        return "decide", "stage2_handoff"
-    if candidate_asset_ids:
-        ownership_status = graph_worker_generation_status(
-            events,
-            worker_kind="dns_ownership",
-            target_asset_ids=_dedupe_tuple((*candidate_asset_ids, *approved_asset_ids)),
-        )
-        if ownership_status != "completed":
-            return "enumerate", "asset_discovery"
-        return "enumerate", "asset_review"
-    # Stage 1 completes only when every approved Web/domain asset has been
-    # measured (successful coverage or a recorded no-response attempt).
-    # Direct IP/service readiness must NOT shortcut this: a URL asset that is
-    # still unmeasured would otherwise be dropped from target selection and
-    # the Web branch would never run.
-    if approved_asset_ids and approved_unmeasured_ids:
-        # Discovery must run before Web surface assessment.  The deterministic
-        # passive-discovery bootstrap is only fired from the
-        # ``web_asset_discovery`` node, so short-circuiting straight here meant
-        # subfinder/amass never ran for a URL scope and every ownership
-        # criterion stayed empty (recorded: r1/r4 emitted no
-        # ``passive_discovery.completed`` at all, and the ASM ownership gate
-        # could only report "skipped").  Bounded on purpose: once a discovery
-        # pass or a ``web_asset_discovery`` attempt is on record we fall
-        # through, so a scope where discovery cannot run still progresses
-        # instead of looping on the node.
-        if not _stage1_discovery_attempted(events):
-            return "enumerate", "asset_discovery"
-        return "enumerate", "web_surface_assessment"
-    if assessment is not None:
-        return "decide", "stage1_summary"
-    if approved_asset_ids:
-        if stage2_ready_asset_ids:
-            return "decide", "stage2_handoff"
-        if _stage1_discovery_generation_status(events) != "completed":
-            # Auto-approval of the intake seed root must not skip discovery:
-            # a fresh engagement still needs the passive/ownership generation
-            # before Web surface assessment can be meaningful.
-            return "enumerate", "asset_discovery"
-        return "enumerate", "web_surface_assessment"
-    if stage2_ready_asset_ids:
-        return "decide", "stage2_handoff"
-    return "enumerate", "intake"
-
-
-def _stage1_discovery_generation_status(
-    events: tuple[AgentEvent, ...],
-) -> str:
-    """Project the Stage 1 discovery generation (passive_recon/dns_ownership).
-
-    The approved-asset lane alone cannot distinguish "discovery already ran"
-    from "the intake seed was auto-approved before any worker generation was
-    materialized".  Tracking both worker kinds together lets a fresh engagement
-    resume at discovery while still skipping it on later re-runs.
-    """
-
-    statuses: dict[str, str] = {}
-    for event in events:
-        payload = getattr(event, "payload", None)
-        if not isinstance(payload, dict):
-            continue
-        if event.event_type == "agent_runtime.task_created":
-            task = _dict(payload.get("task"))
-            metadata = _dict(task.get("metadata"))
-            task_id = str(task.get("task_id") or "").strip()
-            if not task_id:
-                continue
-            if str(metadata.get("source") or "") != "agent_framework_service_handler":
-                continue
-            if str(task.get("worker_kind") or "") not in {"passive_recon", "dns_ownership"}:
-                continue
-            statuses[task_id] = str(task.get("status") or "ready").strip().lower()
-            continue
-        task_id = str(payload.get("task_id") or "").strip()
-        if task_id not in statuses:
-            continue
-        if event.event_type == "agent_runtime.task_leased":
-            statuses[task_id] = "running"
-        elif event.event_type == "agent_runtime.task_updated":
-            update = _dict(payload.get("update"))
-            if update.get("status") is not None:
-                statuses[task_id] = str(update.get("status") or statuses[task_id]).strip().lower()
-        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
-            statuses[task_id] = str(payload.get("status") or statuses[task_id]).strip().lower()
-    if not statuses:
-        return "missing"
-    if any(status in {"failed", "cancelled", "blocked"} for status in statuses.values()):
-        return "failed"
-    if all(status == "completed" for status in statuses.values()):
-        return "completed"
-    return "active"
-
-
-def graph_worker_generation_status(
-    events: tuple[AgentEvent, ...],
-    *,
-    worker_kind: str,
-    target_asset_ids: tuple[str, ...],
-    metadata_match: dict[str, str] | None = None,
-) -> str:
-    """Project one graph Worker generation from the authoritative task log.
-
-    Domain facts alone are not enough to choose the next Supervisor node: a
-    discovery Worker may already have written candidates while its ownership
-    sibling has not run, and a Web Worker may have written an assessment before
-    safe validation exists.  This projection prevents those partial facts from
-    skipping required Stage 1 generations.
-    """
-
-    expected_targets = frozenset(target_asset_ids)
-    statuses: dict[str, str] = {}
-    for event in events:
-        payload = getattr(event, "payload", None)
-        if not isinstance(payload, dict):
-            continue
-        if event.event_type == "agent_runtime.task_created":
-            task = _dict(payload.get("task"))
-            metadata = _dict(task.get("metadata"))
-            task_id = str(task.get("task_id") or "").strip()
-            if not task_id:
-                continue
-            if str(metadata.get("source") or "") != "agent_framework_service_handler":
-                continue
-            if str(task.get("worker_kind") or "") != worker_kind:
-                continue
-            if frozenset(_strings(task.get("target_asset_ids"))) != expected_targets:
-                continue
-            if metadata_match and any(str(metadata.get(key) or "") != value for key, value in metadata_match.items()):
-                continue
-            statuses[task_id] = str(task.get("status") or "ready").strip().lower()
-            continue
-        task_id = str(payload.get("task_id") or "").strip()
-        if task_id not in statuses:
-            continue
-        if event.event_type == "agent_runtime.task_leased":
-            statuses[task_id] = "running"
-        elif event.event_type == "agent_runtime.task_updated":
-            update = _dict(payload.get("update"))
-            if update.get("status") is not None:
-                statuses[task_id] = str(update.get("status") or statuses[task_id]).strip().lower()
-        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
-            statuses[task_id] = str(payload.get("status") or statuses[task_id]).strip().lower()
-    if not statuses:
-        return "missing"
-    if any(status in {"failed", "cancelled", "blocked"} for status in statuses.values()):
-        return "failed"
-    if all(status == "completed" for status in statuses.values()):
-        return "completed"
-    return "active"
-
-
-def _derive_blockers(
-    *,
-    assets: tuple[Asset, ...],
-    approved_asset_ids: tuple[str, ...],
-    assessment: WebAssessmentRecord | None,
-    selected_target_ids: tuple[str, ...],
-    host_runs: tuple[HostRunRecord, ...],
-) -> tuple[str, ...]:
-    blockers: list[str] = []
-    approved_lookup = {asset.asset_id: asset for asset in assets}
-    approved_assets = tuple(approved_lookup[asset_id] for asset_id in approved_asset_ids if asset_id in approved_lookup)
-    selected_assets = tuple(approved_lookup[asset_id] for asset_id in selected_target_ids if asset_id in approved_lookup)
-    missing_assessment = (
-        stage2_web_coverage_missing_assets(selected_assets, assessment)
-        if selected_assets
-        else stage2_web_coverage_missing_assets(approved_assets, assessment)
-    )
-    # Missing Web coverage is work for the Web Agent, not an Engagement
-    # blocker.  It becomes a blocker only after the operator has explicitly
-    # selected those Web/domain assets for Stage 2 handoff.
-    if missing_assessment and selected_assets:
-        blockers.append("approved_assets_missing_web_assessment_coverage")
-    return tuple(blockers)
-
-
-def _next_action_code(
-    current_node: str,
-    blockers: tuple[str, ...],
-    assessment: WebAssessmentRecord | None,
-    host_runs: tuple[HostRunRecord, ...],
-) -> str:
-    """The flow's next step, as a code the console phrases.
-
-    This used to return an English sentence ("Run passive discovery and ownership analysis,
-    then present discovered assets for review."), which travelled straight onto a Chinese
-    screen -- and the console kept a substring table to translate those sentences back, so one
-    fact had two implementations and a reworded sentence silently fell through to English
-    (ledger C.150).  `flow_state.recommended_actions` already publishes codes (C.53c) and the
-    console already names them (`product/flow-messages.ts`); this is the same field's other
-    half.  `tests/guard/test_the_flow_next_action_codes_are_named.py` fails when a code this
-    function can return is missing from that table.
-    """
-
-    if blockers:
-        if "approved_assets_missing_web_assessment_coverage" in blockers:
-            # "approved assets have no fresh Web assessment" is work for the Web agent: probe
-            # them, or hand over explicit IP/service targets.
-            return "probe_unmeasured_assets"
-    node_actions = {
-        "operator_intake": "run_passive_discovery_or_ingest_candidates",
-        "scope_confirmation": "confirm_root_scope",
-        "asset_review": "review_candidate_assets",
-        "web_asset_discovery": "run_passive_discovery_or_ingest_candidates",
-        "web_surface_assessment": "probe_unmeasured_assets",
-        "stage1_summary": "review_stage1_coverage",
-        "evidence_judge": "review_evidence_and_next_steps",
-    }
-    if current_node in node_actions:
-        return node_actions[current_node]
-    if current_node == "target_selection":
-        return "preview_handoff_and_prepare_host_runs"
-    if current_node == "host_pentest":
-        running = [run.run_id for run in host_runs if run.status.value == "running"]
-        return "monitor_host_runs" if running else "prepare_direct_host_run"
-    return "review_report_and_conformance"
-
-
-
-
-def _metrics(
-    *,
-    assets: tuple[Asset, ...],
-    assessment: WebAssessmentRecord | None,
-    host_runs: tuple[HostRunRecord, ...],
-    events: tuple[AgentEvent, ...],
-    approvals: tuple[ApprovalDecision, ...],
-    evidence_refs: tuple[EvidenceReference, ...],
-    skill_refs: tuple[str, ...],
-    knowledge_refs: tuple[str, ...],
-    memory_item_count: int,
-    retained_memory_item_count: int,
-) -> dict[str, int | float | str | bool]:
-    status_counts = Counter(asset.status.value for asset in assets)
-    host_counts = Counter(run.status.value for run in host_runs)
-    web_surface = assessment.web_surface if assessment else None
-    return {
-        "asset_count": len(assets),
-        "candidate_asset_count": status_counts.get("candidate", 0),
-        "approved_asset_count": status_counts.get("approved", 0),
-        "rejected_asset_count": status_counts.get("rejected", 0),
-        "web_assessment_present": assessment is not None,
-        "web_url_count": len(web_surface.urls) if web_surface else 0,
-        "web_service_observation_count": len(web_surface.service_observations) if web_surface else 0,
-        "web_technology_count": len(web_surface.technologies) if web_surface else 0,
-        "candidate_finding_count": len(assessment.candidate_findings) if assessment else 0,
-        "host_run_count": len(host_runs),
-        "running_host_run_count": host_counts.get("running", 0),
-        "prepared_host_run_count": host_counts.get("prepared", 0),
-        "terminal_host_run_count": sum(
-            host_counts.get(status, 0)
-            for status in ("succeeded", "budget_exhausted", "failed", "cancelled")
-        ),
-        "evidence_ref_count": len(evidence_refs),
-        "skill_ref_count": len(skill_refs),
-        "knowledge_ref_count": len(knowledge_refs),
-        "approval_count": len(approvals),
-        "event_count": len(events),
-        "memory_item_count": memory_item_count,
-        "retained_memory_item_count": retained_memory_item_count,
-    }
-
-
-def _warnings(
-    *,
-    engagement: EngagementRecord,
-    assessment: WebAssessmentRecord | None,
-    host_runs: tuple[HostRunRecord, ...],
-    skill_refs: tuple[str, ...],
-    knowledge_refs: tuple[str, ...],
-    memory_cache_key: str,
-) -> tuple[str, ...]:
-    warnings: list[str] = []
-    if not engagement.scope_snapshot.allowed_roots:
-        warnings.append("ScopePolicySnapshot has no allowed roots; graph execution should not proceed.")
-    if assessment is not None and not assessment.evidence_refs and not assessment.web_surface.service_observations:
-        warnings.append("Web assessment exists but has no evidence references or service observations.")
-    if host_runs and not skill_refs:
-        warnings.append("Host runs do not have Skill refs; load or select relevant approved Skills before real execution.")
-    if host_runs and not knowledge_refs:
-        warnings.append("Host runs do not have Knowledge refs yet; refresh RAG context before model-driven execution.")
-    if not memory_cache_key:
-        warnings.append("Conversation memory cache key is empty; context compression cannot be reused.")
-    return tuple(warnings)
-
-
-def web_assessment_id(assessment: WebAssessmentRecord | None) -> str:
-    if assessment is None:
-        return ""
-    payload = {
-        "engagement_id": assessment.engagement_id,
-        "asset_ids": list(assessment.asset_ids),
-        "updated_at": assessment.updated_at.isoformat(),
-        "surface": _web_surface_summary(assessment.web_surface),
-        "candidate_findings": [finding.finding_id for finding in assessment.candidate_findings],
-        "evidence_ids": [ref.evidence_id for ref in assessment.evidence_refs],
-    }
-    return f"web-assessment-{_sha256(payload)[:16]}"
-
-
-def _web_surface_summary(surface: WebSurface | None) -> dict[str, Any]:
-    if surface is None:
-        return {}
-    return {
-        "urls": list(surface.urls[:20]),
-        "technologies": list(surface.technologies[:20]),
-        "services": list(surface.services[:20]),
-        "waf": surface.waf,
-        "cdn": surface.cdn,
-        "observed_path_count": len(surface.observed_paths),
-        "api_endpoint_count": len(surface.api_endpoints),
-        "admin_interface_count": len(surface.admin_interfaces),
-        "login_interface_count": len(surface.login_interfaces),
-        "exposure_signal_count": len(surface.exposure_signals),
-        "service_observation_count": len(surface.service_observations),
-    }
-
-
-def _source_hash(
-    *,
-    engagement: EngagementRecord,
-    assets: tuple[Asset, ...],
-    assessment: WebAssessmentRecord | None,
-    host_runs: tuple[HostRunRecord, ...],
-    events: tuple[AgentEvent, ...],
-    approvals: tuple[ApprovalDecision, ...],
-    explicit_goal: str,
-    branch_id: str,
-) -> str:
-    return _sha256(
-        {
-            "engagement": _model_dump(engagement.scope_snapshot),
-            "created_at": engagement.created_at.isoformat(),
-            "assets": [_model_dump(asset) for asset in assets],
-            "assessment": _model_dump(assessment) if assessment else None,
-            "host_runs": [_model_dump(run) for run in host_runs],
-            "events": [_event_digest(event) for event in events],
-            "approvals": [_model_dump(decision) for decision in approvals],
-            "explicit_goal": explicit_goal,
-            "branch_id": branch_id,
-        }
-    )
-
-
-def _event_digest(event: AgentEvent) -> dict[str, Any]:
-    return {
-        "event_id": event.event_id,
-        "event_type": event.event_type,
-        "actor": event.actor,
-        "run_id": event.run_id,
-        "created_at": event.created_at.isoformat(),
-        "payload_sha256": _sha256(event.payload),
-        "evidence_ids": [ref.evidence_id for ref in event.evidence_refs],
-    }
-
-
-def _autonomy_mode_for_risk(risk_mode: str) -> str:
-    if risk_mode == "open_mode":
-        return "lab_expansive"
-    if risk_mode == "manual_review":
-        return "balanced_verification"
-    return "bounded_exploration"
-
-
-def _skill_name_from_ref(ref: str) -> str:
-    return ref.split(":", 1)[-1].strip()
-
-
-def _strings(value: Any) -> list[str]:
-    if isinstance(value, str):
-        return [value.strip()] if value.strip() else []
-    if isinstance(value, (list, tuple, set)):
-        return [str(item).strip() for item in value if str(item).strip()]
-    return []
-
-
-def _dedupe_tuple(values: Any) -> tuple[str, ...]:
-    seen: set[str] = set()
-    result: list[str] = []
-    for value in values:
-        text = str(value or "").strip()
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        result.append(text)
-    return tuple(result)
-
-
-def _model_dump(value: Any) -> dict[str, Any]:
-    if value is None:
-        return {}
-    if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
-    if hasattr(value, "__dict__"):
-        return dict(value.__dict__)
-    if isinstance(value, dict):
-        return value
-    return {"value": str(value)}
-
-
-def _dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _dicts(value: Any) -> tuple[dict[str, Any], ...]:
-    if not isinstance(value, (list, tuple)):
-        return ()
-    return tuple(item for item in value if isinstance(item, dict))
-
-
 _GRAPH_TASK_CREATION_LOCK = threading.Lock()
-
-
-def _sha256(value: Any) -> str:
-    data = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(data).hexdigest()

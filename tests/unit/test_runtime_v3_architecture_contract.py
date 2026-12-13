@@ -403,3 +403,20 @@ def test_report_aggregate_builder_is_not_inlined_in_reporting() -> None:
         assert f"def {command}(" not in reporting
         assert f"def {command}(" in builder
 
+
+def test_agent_framework_historical_read_model_is_not_inlined_in_bridge() -> None:
+    bridge = (CONTROL / "agent_framework_bridge.py").read_text(encoding="utf-8")
+    read_model = (CONTROL / "agent_framework_read_model.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from .agent_framework_read_model import (" in bridge
+    for command in (
+        "build_engagement_agent_graph_run_history",
+        "build_engagement_agent_graph_run_history_from_store",
+        "_derive_current_node_and_phase",
+        "_derive_blockers",
+        "_next_action_code",
+    ):
+        assert f"def {command}(" not in bridge
+        assert f"def {command}(" in read_model
+

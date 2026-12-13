@@ -3986,6 +3986,23 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
 
+### R240 Agent framework historical read model 拆分（2026-12-13）
+
+新增 `agent_framework_read_model.py`，从 bridge 迁出历史 graph run 的只读投影闭包：
+
+* run history records/responses；
+* run history builder 与 store reader；
+* current node/phase、blocker、metrics、warnings、next-action code；
+* evidence/skill/knowledge 引用提取和稳定 digest helpers。
+
+共迁移 36 个函数和 2 个模型。`agent_framework_bridge.py` 继续 re-export 历史读取符号，
+live graph execution 与写路径未迁移。flow next-action producer guard 的物理路径更新到
+read-model 模块，验收规则不变。新增架构门禁止历史 read model 回流 bridge。
+
+规模：`agent_framework_bridge.py` 6,287 -> 5,599；`agent_framework_read_model.py` 878 行。
+定向验证：bridge/history/graph cursor/orchestration/next-action guard 共 `53 passed, 1 skipped`；
+Ruff、compileall、`git diff --check` 通过。
+
 ### R239 Report aggregate builder 整体拆分（2026-12-13）
 
 基于 AST 传递依赖确认 `build_engagement_report` 的闭包为 46 个函数、2 个常量后，新增
