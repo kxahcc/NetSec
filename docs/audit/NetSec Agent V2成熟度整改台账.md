@@ -3925,3 +3925,22 @@ stage gate、asset、report、ZAP 和 misc 共 18 组 engagement routes。
 
 定向验证：Runtime V3 API/scope/execution/frontend/legacy、create_app、enhancement、mission report
 共 `59 passed`；Ruff、compileall、`git diff --check` 通过。
+
+### R231 Admin/system route composition 拆分（2026-12-13）
+
+继续把 `create_app()` 中的管理面路由拆出，新增 `admin_route_composition.py`，集中装配：
+
+- missions、skills、conversations；
+- runtime config、system、knowledge、model provider；
+- reports、MCP connectors、CVE intel；
+- evidence learning、probe specs、payloads learned。
+
+跨模块函数通过 `AdminRouteCallbacks` 显式传入；stores、caches、settings 只从 runtime dependency
+object 消费。`app.py` 不再 import 这 13 个 route registrar，也不重复展开相关 callback partial。
+
+新增架构门禁止管理面 route registrar 回流 `create_app`。
+
+规模：`app.py` 13,711 -> 13,637；`admin_route_composition.py` 181 行。
+
+定向验证：create_app、Runtime V3 API/scope/execution/frontend/legacy、mission report、interactions、
+knowledge usage 共 `66 passed`；Ruff、compileall、`git diff --check` 通过。

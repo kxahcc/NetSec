@@ -192,3 +192,22 @@ def test_engagement_feature_route_group_is_composed_outside_create_app() -> None
         assert route_registrar not in app_source
         assert route_registrar in composition
 
+
+def test_admin_route_group_is_composed_outside_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    composition = (CONTROL / "admin_route_composition.py").read_text(
+        encoding="utf-8"
+    )
+    assert "register_admin_routes(" in app_source
+    for route_registrar in (
+        "register_missions_routes",
+        "register_skills_routes",
+        "register_conversations_routes",
+        "register_system_routes",
+        "register_knowledge_routes",
+        "register_reports_routes",
+        "register_mcp_connectors_routes",
+    ):
+        assert route_registrar not in app_source
+        assert route_registrar in composition
+

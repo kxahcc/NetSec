@@ -390,19 +390,6 @@ from .route_settings import register_settings_routes
 from .route_hooks import register_hooks_routes
 from .route_notifications import register_notifications_routes
 from .route_schedules import register_schedules_routes
-from .route_missions import register_missions_routes
-from .route_skills import register_skills_routes
-from .route_conversations import register_conversations_routes
-from .route_runtime_config import register_runtime_config_routes
-from .route_system import register_system_routes
-from .route_knowledge import register_knowledge_routes
-from .route_model_provider import register_model_provider_routes
-from .route_reports import register_reports_routes
-from .route_mcp_connectors import register_mcp_connectors_routes
-from .route_cve_intel import register_cve_intel_routes
-from .route_evidence_learning import register_evidence_learning_routes
-from .route_probe_specs import register_probe_specs_routes
-from .route_payloads_learned import register_payloads_learned_routes
 from .route_subagent_profiles import register_subagent_profiles_routes
 from .route_playbooks import register_playbooks_routes
 from .route_project_memory import register_project_memory_routes
@@ -11291,7 +11278,6 @@ def create_app(
         knowledge_catalog_store=knowledge_catalog_store,
         enable_background_services=enable_background_services,
     )
-    active_knowledge_online_search_gateway = _knowledge.active_knowledge_online_search_gateway
     active_knowledge_registry = _knowledge.active_knowledge_registry
     active_system_environment = _knowledge.active_system_environment
     active_knowledge_sql_store = _knowledge.active_knowledge_sql_store
@@ -12829,153 +12815,93 @@ def create_app(
             event=event,
         )
 
-    register_missions_routes(
-        app,
-        _create_persisted_report_draft=partial(_create_persisted_report_draft, active_model_config_store=active_model_config_store, active_settings=active_settings, active_store=active_store),
-        _load_mission_report_scopes=_load_mission_report_scopes,
-        _report_lifecycle_projection=_report_lifecycle_projection,
-        _resolve_report_view=partial(_resolve_report_view, active_store=active_store),
-        _tenant_owner_from_request=partial(_tenant_owner_from_request, active_auth_backend=active_auth_backend, active_settings=active_settings),
-        _visible_mission_list=partial(_visible_mission_list, runtime=runtime),
-        active_knowledge_registry=active_knowledge_registry,
-        active_store=active_store,
-        current_mission_projection=partial(current_mission_projection, runtime=runtime),
-        current_mission_report=partial(current_mission_report, runtime=runtime),
-        locate_mission=partial(locate_mission, runtime=runtime),
-        missions_view_cache=missions_view_cache,
-        update_engagement_skill_selection=update_engagement_skill_selection,
-    )
+    from .admin_route_composition import AdminRouteCallbacks, register_admin_routes
 
-    register_skills_routes(
-        app,
-        _distill_skill_draft_from_web_assessment=partial(_distill_skill_draft_from_web_assessment, runtime=runtime),
-        _ensure_skill_publication_action_request=partial(_ensure_skill_publication_action_request, runtime=runtime),
-        active_model_config_store=active_model_config_store,
-        active_skill_draft_store=active_skill_draft_store,
-        active_skill_learning_store=active_skill_learning_store,
-        active_skill_lifecycle_store=active_skill_lifecycle_store,
-        active_skill_registry=active_skill_registry,
-        active_store=active_store,
-        current_mission_projection=partial(current_mission_projection, runtime=runtime),
-        decide_action_request=partial(_decide_skill_publication_request, runtime=runtime),
-    )
-    register_conversations_routes(
-        app,
-        active_store=active_store,
-        conversations_view_cache=conversations_view_cache,
-        current_mission_projection=partial(current_mission_projection, runtime=runtime),
-        current_mission_projection_with_events=partial(
-            current_mission_projection_with_events,
-            active_model_config_store=active_model_config_store,
-            active_store=active_store,
-            conversations_view_cache=conversations_view_cache,
-            missions_view_cache=missions_view_cache,
-            engagements_view_cache=engagements_view_cache,
-            daemon_engagements_view_cache=daemon_engagements_view_cache,
-        ),
-        locate_conversation=partial(locate_conversation, runtime=runtime),
-        missions_view_cache=missions_view_cache,
-    )
-
-    register_runtime_config_routes(
-        app,
-        _snapshot_config_before_change=partial(_snapshot_config_before_change, active_config_snapshot_store=active_config_snapshot_store),
-        active_knowledge_sql_store=active_knowledge_sql_store,
-        active_settings=active_settings,
-        active_system_config_store=active_system_config_store,
-        runtime_config_snapshot=partial(runtime_config_snapshot, active_embedding_secret_fingerprint=active_embedding_secret_fingerprint, active_knowledge_document_service=active_knowledge_document_service, active_knowledge_embedding_provider=active_knowledge_embedding_provider, active_knowledge_graph_secret_fingerprint=active_knowledge_graph_secret_fingerprint, active_knowledge_reranker=active_knowledge_reranker, active_knowledge_sql_store=active_knowledge_sql_store, active_object_storage_access_key_fingerprint=active_object_storage_access_key_fingerprint, active_object_storage_secret_key_fingerprint=active_object_storage_secret_key_fingerprint, active_reranker_secret_fingerprint=active_reranker_secret_fingerprint, active_search_index_secret_fingerprint=active_search_index_secret_fingerprint, active_settings=active_settings, active_store=active_store, active_system_config_store=active_system_config_store, active_system_environment=active_system_environment),
-    )
-    register_system_routes(
-        app,
-        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store),
-        active_knowledge_catalog_store=active_knowledge_catalog_store,
-        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-        active_knowledge_registry=active_knowledge_registry,
-        active_knowledge_sql_store=active_knowledge_sql_store,
-        active_mcp_connector_store=active_mcp_connector_store,
-        active_model_config_store=active_model_config_store,
-        active_settings=active_settings,
-        active_skill_draft_store=active_skill_draft_store,
-        active_skill_registry=active_skill_registry,
-        active_store=active_store,
-        runtime=runtime,
-        runtime_config_snapshot=partial(runtime_config_snapshot, active_embedding_secret_fingerprint=active_embedding_secret_fingerprint, active_knowledge_document_service=active_knowledge_document_service, active_knowledge_embedding_provider=active_knowledge_embedding_provider, active_knowledge_graph_secret_fingerprint=active_knowledge_graph_secret_fingerprint, active_knowledge_reranker=active_knowledge_reranker, active_knowledge_sql_store=active_knowledge_sql_store, active_object_storage_access_key_fingerprint=active_object_storage_access_key_fingerprint, active_object_storage_secret_key_fingerprint=active_object_storage_secret_key_fingerprint, active_reranker_secret_fingerprint=active_reranker_secret_fingerprint, active_search_index_secret_fingerprint=active_search_index_secret_fingerprint, active_settings=active_settings, active_store=active_store, active_system_config_store=active_system_config_store, active_system_environment=active_system_environment),
-    )
-    register_knowledge_routes(
-        app,
-        _tenant_owner_from_request=partial(_tenant_owner_from_request, active_auth_backend=active_auth_backend, active_settings=active_settings),
-        active_knowledge_catalog_store=active_knowledge_catalog_store,
+    runtime_config_snapshot_callback = partial(
+        runtime_config_snapshot,
+        active_embedding_secret_fingerprint=active_embedding_secret_fingerprint,
         active_knowledge_document_service=active_knowledge_document_service,
-        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
-        active_knowledge_refresh_service=active_knowledge_refresh_service,
-        active_knowledge_registry=active_knowledge_registry,
-        active_knowledge_sql_store=active_knowledge_sql_store,
-        active_store=active_store,
-        active_agent_runtime_config_store=active_agent_runtime_config_store,
-        knowledge_maintenance_daemon=knowledge_maintenance_daemon,
-        knowledge_reindex_pending=knowledge_reindex_pending,
-        knowledge_catalog_view_cache=knowledge_catalog_view_cache,
-    )
-
-    register_model_provider_routes(
-        app,
-        _resolve_model_owner=partial(_resolve_model_owner, active_auth_backend=active_auth_backend, active_settings=active_settings),
-        _snapshot_config_before_change=partial(_snapshot_config_before_change, active_config_snapshot_store=active_config_snapshot_store),
-        active_model_config_store=active_model_config_store,
-    )
-
-    register_reports_routes(
-        app,
-        _create_persisted_report_draft=partial(_create_persisted_report_draft, active_model_config_store=active_model_config_store, active_settings=active_settings, active_store=active_store),
-        _report_lifecycle_projection=_report_lifecycle_projection,
-        _report_snapshot_by_id=_report_snapshot_by_id,
-        _transition_persisted_report=partial(_transition_persisted_report, active_settings=active_settings, active_store=active_store),
-        active_store=active_store,
-        current_engagement_report=partial(current_engagement_report, runtime=runtime),
-        current_mission_report=partial(current_mission_report, runtime=runtime),
-        conversations_view_cache=conversations_view_cache,
-    )
-
-    register_mcp_connectors_routes(
-        app,
-        _snapshot_config_before_change=partial(_snapshot_config_before_change, active_config_snapshot_store=active_config_snapshot_store),
-        active_knowledge_catalog_store=active_knowledge_catalog_store,
         active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_graph_secret_fingerprint=active_knowledge_graph_secret_fingerprint,
+        active_knowledge_reranker=active_knowledge_reranker,
         active_knowledge_sql_store=active_knowledge_sql_store,
-        active_mcp_connector_prober=active_mcp_connector_prober,
-        active_mcp_connector_store=active_mcp_connector_store,
-        active_mcp_external_tool_caller=active_mcp_external_tool_caller,
-        active_mcp_resource_caller=active_mcp_resource_caller,
-        active_model_config_store=active_model_config_store,
-        active_settings=active_settings,
-        active_skill_registry=active_skill_registry,
-        active_store=active_store,
-    )
-
-    register_cve_intel_routes(
-        app,
-        _require_admin=_require_admin,
-        active_cve_intel_store=active_cve_intel_store,
-        active_mcp_connector_store=active_mcp_connector_store,
+        active_object_storage_access_key_fingerprint=active_object_storage_access_key_fingerprint,
+        active_object_storage_secret_key_fingerprint=active_object_storage_secret_key_fingerprint,
+        active_reranker_secret_fingerprint=active_reranker_secret_fingerprint,
+        active_search_index_secret_fingerprint=active_search_index_secret_fingerprint,
         active_settings=active_settings,
         active_store=active_store,
+        active_system_config_store=active_system_config_store,
+        active_system_environment=active_system_environment,
     )
-
-    register_evidence_learning_routes(
+    register_admin_routes(
         app,
-        _require_admin=_require_admin,
-        active_store=active_store,
-    )
-
-    register_probe_specs_routes(
-        app,
-        _require_admin=_require_admin,
-    )
-
-    register_payloads_learned_routes(
-        app,
-        _require_admin=_require_admin,
+        runtime,
+        AdminRouteCallbacks(
+            create_persisted_report_draft=partial(
+                _create_persisted_report_draft,
+                active_model_config_store=active_model_config_store,
+                active_settings=active_settings,
+                active_store=active_store,
+            ),
+            load_mission_report_scopes=_load_mission_report_scopes,
+            report_lifecycle_projection=_report_lifecycle_projection,
+            resolve_report_view=partial(_resolve_report_view, active_store=active_store),
+            tenant_owner_from_request=partial(
+                _tenant_owner_from_request,
+                active_auth_backend=active_auth_backend,
+                active_settings=active_settings,
+            ),
+            visible_mission_list=partial(_visible_mission_list, runtime=runtime),
+            current_mission_projection=partial(current_mission_projection, runtime=runtime),
+            current_mission_report=partial(current_mission_report, runtime=runtime),
+            current_engagement_report=partial(current_engagement_report, runtime=runtime),
+            locate_mission=partial(locate_mission, runtime=runtime),
+            update_engagement_skill_selection=update_engagement_skill_selection,
+            distill_skill_draft=partial(
+                _distill_skill_draft_from_web_assessment,
+                runtime=runtime,
+            ),
+            ensure_skill_publication_action_request=partial(
+                _ensure_skill_publication_action_request,
+                runtime=runtime,
+            ),
+            decide_skill_publication_request=partial(
+                _decide_skill_publication_request,
+                runtime=runtime,
+            ),
+            current_mission_projection_with_events=partial(
+                current_mission_projection_with_events,
+                active_model_config_store=active_model_config_store,
+                active_store=active_store,
+                conversations_view_cache=conversations_view_cache,
+                missions_view_cache=missions_view_cache,
+                engagements_view_cache=engagements_view_cache,
+                daemon_engagements_view_cache=daemon_engagements_view_cache,
+            ),
+            locate_conversation=partial(locate_conversation, runtime=runtime),
+            snapshot_config_before_change=partial(
+                _snapshot_config_before_change,
+                active_config_snapshot_store=active_config_snapshot_store,
+            ),
+            runtime_config_snapshot=runtime_config_snapshot_callback,
+            agent_worker_status_snapshot=partial(
+                _agent_worker_status_snapshot,
+                active_model_config_store=active_model_config_store,
+            ),
+            resolve_model_owner=partial(
+                _resolve_model_owner,
+                active_auth_backend=active_auth_backend,
+                active_settings=active_settings,
+            ),
+            report_snapshot_by_id=_report_snapshot_by_id,
+            transition_persisted_report=partial(
+                _transition_persisted_report,
+                active_settings=active_settings,
+                active_store=active_store,
+            ),
+            require_admin=_require_admin,
+        ),
     )
     from .runtime_v3_app_integration import install_runtime_v3_product_surface
 
