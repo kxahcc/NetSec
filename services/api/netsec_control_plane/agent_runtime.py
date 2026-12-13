@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -106,9 +105,6 @@ from .agent_runtime_sessions import (
 )
 
 
-
-
-
 _MISSING = object()
 _RUN_AGENT_USAGE_METADATA_KEYS = (
     "run_cumulative_llm_tokens",
@@ -123,7 +119,6 @@ _RUN_AGENT_USAGE_METADATA_KEYS = (
 #: is deliberately generous for legitimate retries, but stops a broken contract
 #: from rebuilding a 20k-token context dozens of times on the same node.
 MAX_TARGET_PHASE_LEASES = 12
-
 
 
 #: The step a derived task reports when the flow has no recommendation of its own.  It is a code
@@ -147,6 +142,33 @@ _REVIEW_HOST_HANDOFF_NEXT_ACTION = "review_host_handoff_before_start"
 _CREATE_RETRY_BRANCH_NEXT_ACTION = "create_retry_branch_for_expired_work"
 
 
+from .agent_runtime_projection import (
+    _agent_role as _agent_role,
+    _annotate_operator_attention as _annotate_operator_attention,
+    _annotate_task_lifecycle as _annotate_task_lifecycle,
+    _archived_session_ids as _archived_session_ids,
+    _asset_status as _asset_status,
+    _asset_status_pairs as _asset_status_pairs,
+    _asset_type as _asset_type,
+    _context_worker_plan as _context_worker_plan,
+    _current_task_id as _current_task_id,
+    _fork_session_id as _fork_session_id,
+    _handoff_asset_ids as _handoff_asset_ids,
+    _host_worker_next_action as _host_worker_next_action,
+    _host_worker_status as _host_worker_status,
+    _lease_from_payload as _lease_from_payload,
+    _link_child_tasks as _link_child_tasks,
+    _runtime_lifecycle_violations as _runtime_lifecycle_violations,
+    _runtime_recommended_actions as _runtime_recommended_actions,
+    _runtime_warnings as _runtime_warnings,
+    _safe_part as _safe_part,
+    _stable_identity_digest as _stable_identity_digest,
+    _task_from_event_payload as _task_from_event_payload,
+    _task_id as _task_id,
+    _title as _title,
+    _worker_kind_for_role as _worker_kind_for_role,
+    _worker_priority as _worker_priority,
+)
 
 
 def as_utc_datetime(value: datetime) -> datetime:
@@ -157,66 +179,10 @@ def as_utc_datetime(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-
-
-
-
-
-
 # Context identity is semantic, not presentation.  Section titles, source
 # labels, explanations, and token estimates may change without changing what
 # the model is actually looking at; only identity, lane, retention, and refs
 # participate in the fingerprint.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 #: How recent a model call or graph advance has to be for the engagement to read as running.
@@ -238,7 +204,10 @@ def _agent_activity_reading(events: tuple[AgentEvent, ...]) -> tuple[str, str]:
         event_type = str(getattr(event, "event_type", "") or "")
         if event_type == "agent_runtime.model_call_completed":
             newest_model = max(newest_model, _event_epoch(event))
-        elif event_type in {"agent_framework.graph_run", "agent_runtime.service_handler_executed"}:
+        elif event_type in {
+            "agent_framework.graph_run",
+            "agent_runtime.service_handler_executed",
+        }:
             newest_advance = max(newest_advance, _event_epoch(event))
     now = _current_utc_time().timestamp()
     if newest_model and now - newest_model <= _ACTIVITY_RUNNING_WINDOW_SECONDS:
@@ -266,7 +235,9 @@ def _event_epoch(event: Any) -> float:
     if isinstance(created, datetime):
         return created.timestamp()
     try:
-        return datetime.fromisoformat(str(created or "").replace("Z", "+00:00")).timestamp()
+        return datetime.fromisoformat(
+            str(created or "").replace("Z", "+00:00")
+        ).timestamp()
     except Exception:  # noqa: BLE001 - an unreadable timestamp contributes nothing
         return 0.0
 
@@ -343,7 +314,10 @@ def build_agent_runtime_snapshot(
         # scheduler events (e.g. host_handoff cancel) deliberately patch their
         # status; the full explicit replay is what we avoid here.
         explicit_tasks = prebuilt_explicit_tasks
-        tasks = (*_apply_task_runtime_events(derived_tasks, events=events), *explicit_tasks)
+        tasks = (
+            *_apply_task_runtime_events(derived_tasks, events=events),
+            *explicit_tasks,
+        )
     else:
         explicit_tasks = _explicit_tasks_from_events(
             engagement_id=engagement_id,
@@ -351,7 +325,9 @@ def build_agent_runtime_snapshot(
             current_phase=current_phase,
             context_window=context_window,
         )
-        tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
+        tasks = _apply_task_runtime_events(
+            (*derived_tasks, *explicit_tasks), events=events
+        )
     tasks = _reconcile_run_agent_usage_from_tool_loop_events(tasks, events=events)
     tasks = _reconcile_terminal_task_leases(tasks)
     tasks = _expire_stale_task_leases(tasks, now=_current_utc_time())
@@ -378,9 +354,10 @@ def build_agent_runtime_snapshot(
     # Operator sessions are Recon and target work only. Support and maintenance
     # tasks remain in the audit ledger, but they are not a third product lane
     # and cannot steal the Agent view.
-    sessions = tuple(
-        session for session in all_sessions if session.operator_visible
-    ) or all_sessions
+    sessions = (
+        tuple(session for session in all_sessions if session.operator_visible)
+        or all_sessions
+    )
     archived_session_ids = _archived_session_ids(events)
     current_task_id = _current_task_id(tasks, current_phase)
     active_task_count = sum(
@@ -390,9 +367,7 @@ def build_agent_runtime_snapshot(
         and not _task_is_projection_only(task)
     )
     active_lease_count = sum(
-        1
-        for task in tasks
-        if task.lease is not None and task.lease.status == "active"
+        1 for task in tasks if task.lease is not None and task.lease.status == "active"
     )
     report_writer_pending_count = _report_writer_pending_count(tasks)
     report_writer_blocked_count = _report_writer_blocked_count(tasks)
@@ -462,9 +437,15 @@ def build_agent_runtime_snapshot(
             "worker_count": len(workers),
             "host_run_count": len(host_runs),
             "active_lease_count": active_lease_count,
-            "expired_lease_count": sum(1 for task in tasks if task.lease is not None and task.lease.status == "expired"),
+            "expired_lease_count": sum(
+                1
+                for task in tasks
+                if task.lease is not None and task.lease.status == "expired"
+            ),
             "lifecycle_violation_count": len(lifecycle_violations),
-            "branched_task_count": sum(1 for task in tasks if task.source_task_id or task.branch_id),
+            "branched_task_count": sum(
+                1 for task in tasks if task.source_task_id or task.branch_id
+            ),
             "context_estimated_input_tokens": context_window.estimated_input_tokens,
             "context_overflow_state": context_window.overflow_state,
             # Whether *anything* is working on this engagement right now.  The task board
@@ -488,7 +469,9 @@ def build_agent_runtime_context_from_payload(
     agent_role = _agent_role(str(payload.get("agent_role") or "supervisor"))
     engagement_id = str(payload.get("engagement_id") or "")
     current_phase = str(payload.get("current_phase") or "unknown")
-    target_asset_ids = tuple(str(item) for item in payload.get("target_asset_ids") or ())
+    target_asset_ids = tuple(
+        str(item) for item in payload.get("target_asset_ids") or ()
+    )
     host_run = _dict(payload.get("host_run"))
     host_run_id = str(host_run.get("run_id") or "") or None
     role_profile = _dict(payload.get("model_provider"))
@@ -507,7 +490,12 @@ def build_agent_runtime_context_from_payload(
         latest_context=payload,
     )
     worker_kind = _worker_kind_for_role(agent_role, current_phase=current_phase)
-    task_id = _task_id("runtime", agent_role, current_phase, host_run_id or ",".join(target_asset_ids) or engagement_id)
+    task_id = _task_id(
+        "runtime",
+        agent_role,
+        current_phase,
+        host_run_id or ",".join(target_asset_ids) or engagement_id,
+    )
     session_id = _session_id(engagement_id, agent_role, host_run_id)
     worker_plan = _context_worker_plan(
         engagement_id=engagement_id,
@@ -533,7 +521,10 @@ def build_agent_runtime_context_from_payload(
         context_window=context_window,
         worker_plan=worker_plan,
         task_refs=tuple(worker.worker_id for worker in worker_plan),
-        session_refs=tuple(_session_id(engagement_id, worker.agent_role, host_run_id) for worker in worker_plan),
+        session_refs=tuple(
+            _session_id(engagement_id, worker.agent_role, host_run_id)
+            for worker in worker_plan
+        ),
         orchestration_policy=(
             "Supervisor owns task routing, user interruption points, and resource budgets.",
             "Workers return bounded structured facts, candidates, repair actions, and evidence refs.",
@@ -550,7 +541,9 @@ def task_from_create_request(
     request: AgentRuntimeTaskCreateRequest,
 ) -> AgentRuntimeTask:
     role = _agent_role(request.agent_role)
-    worker_kind = request.worker_kind or _worker_kind_for_role(role, current_phase=request.phase or current_phase)
+    worker_kind = request.worker_kind or _worker_kind_for_role(
+        role, current_phase=request.phase or current_phase
+    )
     # Deterministic identity for one logical task (O1/U7 family, found by the
     # flaky rematerialization test): the id used to end with ``uuid4()[:8]``, so
     # re-materializing the same lane produced a *different* id.  The set of
@@ -574,15 +567,20 @@ def task_from_create_request(
             *sorted(request.target_asset_ids),
         ),
     )
-    session_id = request.conversation_id or _session_id(engagement_id, role, request.host_run_id)
-    mission_id = request.mission_id or mission_id_for(engagement_id, host_run_id=request.host_run_id)
+    session_id = request.conversation_id or _session_id(
+        engagement_id, role, request.host_run_id
+    )
+    mission_id = request.mission_id or mission_id_for(
+        engagement_id, host_run_id=request.host_run_id
+    )
     return AgentRuntimeTask(
         task_id=task_id,
         engagement_id=engagement_id,
         mission_id=mission_id,
         conversation_id=session_id,
         graph_run_id=request.graph_run_id or graph_run_id_for(session_id),
-        parent_mission_id=request.parent_mission_id or (stage1_mission_id(engagement_id) if request.host_run_id else ""),
+        parent_mission_id=request.parent_mission_id
+        or (stage1_mission_id(engagement_id) if request.host_run_id else ""),
         agent_role=role,
         title=request.title,
         objective=request.objective,
@@ -672,7 +670,8 @@ def task_with_heartbeat(
             lease_id=request.lease_id,
             task_id=task.task_id,
             worker_id=str(task.metadata.get("lease_worker_id") or task.worker_kind),
-            holder_id=request.holder_id or str(task.metadata.get("lease_holder_id") or request.actor_id),
+            holder_id=request.holder_id
+            or str(task.metadata.get("lease_holder_id") or request.actor_id),
             status="active",
             acquired_at=timestamp,
             heartbeat_at=timestamp,
@@ -765,7 +764,11 @@ def live_automatic_retry_for(
         metadata = metadata if isinstance(metadata, Mapping) else {}
         if str(metadata.get("branch_mode") or "") != mode:
             continue
-        if str(getattr(task, "status", "") or "") in {"completed", "failed", "cancelled"}:
+        if str(getattr(task, "status", "") or "") in {
+            "completed",
+            "failed",
+            "cancelled",
+        }:
             continue
         if automatic_retry_root(task, by_id) != root:
             continue
@@ -797,9 +800,10 @@ def automatic_retry_root(
         # Follow any retry branch (automatic or operator-made): a retry of a retry
         # is still the same subject.  ``fork``/``resume`` branches are subjects of
         # their own and stop the walk.
-        is_retry_branch = bool(metadata.get("automatic_retry")) or str(
-            metadata.get("branch_mode") or ""
-        ) == "retry"
+        is_retry_branch = (
+            bool(metadata.get("automatic_retry"))
+            or str(metadata.get("branch_mode") or "") == "retry"
+        )
         if not is_retry_branch or not parent_id:
             return task_id
         current = tasks_by_id.get(parent_id)
@@ -817,8 +821,12 @@ def task_from_retry_request(
     engagement_id: str,
 ) -> AgentRuntimeTask:
     branch_id = _task_id("branch", request.branch_mode, source.task_id, uuid4().hex[:8])
-    title_prefix = {"retry": "Retry", "resume": "Resume", "fork": "Fork"}[request.branch_mode]
-    source_session_id = source.session_id or _session_id(engagement_id, source.agent_role, source.host_run_id)
+    title_prefix = {"retry": "Retry", "resume": "Resume", "fork": "Fork"}[
+        request.branch_mode
+    ]
+    source_session_id = source.session_id or _session_id(
+        engagement_id, source.agent_role, source.host_run_id
+    )
     session_id = (
         _fork_session_id(
             source_session_id,
@@ -833,7 +841,12 @@ def task_from_retry_request(
     branch_timestamp = _current_utc_time()
     return source.model_copy(
         update={
-            "task_id": _task_id(request.branch_mode, source.agent_role, source.worker_kind, uuid4().hex[:10]),
+            "task_id": _task_id(
+                request.branch_mode,
+                source.agent_role,
+                source.worker_kind,
+                uuid4().hex[:10],
+            ),
             "engagement_id": engagement_id,
             "title": request.title.strip() or f"{title_prefix}: {source.title}",
             "objective": request.objective.strip() or source.objective,
@@ -890,7 +903,9 @@ def materializable_tasks_from_snapshot(
     worker_filter = set(request.worker_kinds)
     selected: list[AgentRuntimeTask] = []
     skipped: list[str] = []
-    resolved_plan_id = plan_id or _task_id("runtime_plan", snapshot.engagement_id, snapshot.current_phase, uuid4().hex[:8])
+    resolved_plan_id = plan_id or _task_id(
+        "runtime_plan", snapshot.engagement_id, snapshot.current_phase, uuid4().hex[:8]
+    )
     for task in snapshot.tasks:
         if _task_is_projection_only(task):
             # Projection-only tasks are the flow's planned board, not
@@ -949,7 +964,11 @@ def claimable_task_from_snapshot(
     if request.include_waiting_user:
         allowed_statuses.add("waiting_user")
     requested_assets = set(request.target_asset_ids)
-    paused_session_ids = {session.session_id for session in snapshot.sessions if session.status == "paused"}
+    paused_session_ids = {
+        session.session_id
+        for session in snapshot.sessions
+        if session.status == "paused"
+    }
     # An archived session is one the operator put away.  Its work must not be claimed while it
     # is archived: the pool would otherwise start a turn for a conversation the console no
     # longer shows.  Only ``paused`` was checked before, so archiving a *running* session left
@@ -959,11 +978,16 @@ def claimable_task_from_snapshot(
     archived_session_ids = {str(item) for item in (snapshot.archived_session_ids or ())}
     task_by_id = {task.task_id: task for task in snapshot.tasks}
     skipped: list[str] = []
-    for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
+    for task in sorted(
+        snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)
+    ):
         if is_retired_execution_task(task):
             skipped.append(task.task_id)
             continue
-        if task.session_id in paused_session_ids or task.session_id in archived_session_ids:
+        if (
+            task.session_id in paused_session_ids
+            or task.session_id in archived_session_ids
+        ):
             skipped.append(task.task_id)
             continue
         if _task_is_projection_only(task):
@@ -986,17 +1010,17 @@ def claimable_task_from_snapshot(
             # consumes no model turns.
             skipped.append(task.task_id)
             continue
-        if task.status == "ready" and bool(task.metadata.get("contract_retries_exhausted")):
+        if task.status == "ready" and bool(
+            task.metadata.get("contract_retries_exhausted")
+        ):
             # The bounded repair lane already spent its attempts.  A ready row
             # must not turn that terminal repair state into another claim.
             skipped.append(task.task_id)
             continue
         if (
             is_target_agent_task(task)
-            and int(
-                phase_lease_counts(task).get(target_task_phase(task))
-                or 0
-            ) >= MAX_TARGET_PHASE_LEASES
+            and int(phase_lease_counts(task).get(target_task_phase(task)) or 0)
+            >= MAX_TARGET_PHASE_LEASES
         ):
             skipped.append(task.task_id)
             continue
@@ -1012,7 +1036,10 @@ def claimable_task_from_snapshot(
                     str(task.metadata.get("auto_continue_reason") or "").lower()
                     in {"web_output_contract_retry", "structured_output_contract_retry"}
                     or bool(task.metadata.get("contract_retry_summary"))
-                    or str(task.metadata.get("web_output_contract_rejected") or "").lower() == "true"
+                    or str(
+                        task.metadata.get("web_output_contract_rejected") or ""
+                    ).lower()
+                    == "true"
                 )
             )
             if not auto_retry_eligible:
@@ -1039,20 +1066,38 @@ def claimable_task_from_snapshot(
         if request.host_run_id is not None and task.host_run_id != request.host_run_id:
             skipped.append(task.task_id)
             continue
-        if requested_assets and not requested_assets.intersection(set(task.target_asset_ids)):
+        if requested_assets and not requested_assets.intersection(
+            set(task.target_asset_ids)
+        ):
             skipped.append(task.task_id)
             continue
-        return task, tuple(dict.fromkeys(skipped)), "claimed highest-priority matching runtime task"
-    return None, tuple(dict.fromkeys(skipped)), "no ready runtime task matched the claim criteria"
+        return (
+            task,
+            tuple(dict.fromkeys(skipped)),
+            "claimed highest-priority matching runtime task",
+        )
+    return (
+        None,
+        tuple(dict.fromkeys(skipped)),
+        "no ready runtime task matched the claim criteria",
+    )
 
 
 def claimable_task_for_scheduler_tick(
     snapshot: AgentRuntimeSnapshot,
     request: AgentRuntimeSchedulerTickRequest,
 ) -> tuple[AgentRuntimeTask | None, tuple[str, ...], str]:
-    active_lease_count = sum(1 for task in snapshot.tasks if task.lease is not None and task.lease.status == "active")
+    active_lease_count = sum(
+        1
+        for task in snapshot.tasks
+        if task.lease is not None and task.lease.status == "active"
+    )
     if active_lease_count >= request.max_active_leases:
-        return None, (), f"active lease limit reached: {active_lease_count}/{request.max_active_leases}"
+        return (
+            None,
+            (),
+            f"active lease limit reached: {active_lease_count}/{request.max_active_leases}",
+        )
     allowed_statuses: set[str] = {"ready"}
     if request.include_planned:
         allowed_statuses.add("planned")
@@ -1061,14 +1106,20 @@ def claimable_task_for_scheduler_tick(
     allowed_roles = set(request.agent_roles)
     allowed_kinds = set(request.worker_kinds)
     requested_assets = set(request.target_asset_ids)
-    paused_session_ids = {session.session_id for session in snapshot.sessions if session.status == "paused"}
+    paused_session_ids = {
+        session.session_id
+        for session in snapshot.sessions
+        if session.status == "paused"
+    }
     task_by_id = {task.task_id: task for task in snapshot.tasks}
     active_by_role: dict[str, int] = {}
     for task in snapshot.tasks:
         if task.lease is not None and task.lease.status == "active":
             active_by_role[task.agent_role] = active_by_role.get(task.agent_role, 0) + 1
     skipped: list[str] = []
-    for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
+    for task in sorted(
+        snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)
+    ):
         if is_retired_execution_task(task):
             skipped.append(task.task_id)
             continue
@@ -1083,15 +1134,15 @@ def claimable_task_for_scheduler_tick(
         ):
             skipped.append(task.task_id)
             continue
-        if task.status == "ready" and bool(task.metadata.get("contract_retries_exhausted")):
+        if task.status == "ready" and bool(
+            task.metadata.get("contract_retries_exhausted")
+        ):
             skipped.append(task.task_id)
             continue
         if (
             is_target_agent_task(task)
-            and int(
-                phase_lease_counts(task).get(target_task_phase(task))
-                or 0
-            ) >= MAX_TARGET_PHASE_LEASES
+            and int(phase_lease_counts(task).get(target_task_phase(task)) or 0)
+            >= MAX_TARGET_PHASE_LEASES
         ):
             skipped.append(task.task_id)
             continue
@@ -1103,7 +1154,10 @@ def claimable_task_for_scheduler_tick(
                     str(task.metadata.get("auto_continue_reason") or "").lower()
                     in {"web_output_contract_retry", "structured_output_contract_retry"}
                     or bool(task.metadata.get("contract_retry_summary"))
-                    or str(task.metadata.get("web_output_contract_rejected") or "").lower() == "true"
+                    or str(
+                        task.metadata.get("web_output_contract_rejected") or ""
+                    ).lower()
+                    == "true"
                 )
             )
             if not auto_retry_eligible:
@@ -1133,15 +1187,28 @@ def claimable_task_for_scheduler_tick(
         if request.host_run_id is not None and task.host_run_id != request.host_run_id:
             skipped.append(task.task_id)
             continue
-        if requested_assets and not requested_assets.intersection(set(task.target_asset_ids)):
+        if requested_assets and not requested_assets.intersection(
+            set(task.target_asset_ids)
+        ):
             skipped.append(task.task_id)
             continue
         role_limit = request.per_role_limit.get(task.agent_role)
-        if role_limit is not None and active_by_role.get(task.agent_role, 0) >= role_limit:
+        if (
+            role_limit is not None
+            and active_by_role.get(task.agent_role, 0) >= role_limit
+        ):
             skipped.append(task.task_id)
             continue
-        return task, tuple(dict.fromkeys(skipped)), "scheduler selected highest-priority matching runtime task"
-    return None, tuple(dict.fromkeys(skipped)), "no claimable runtime task matched scheduler policy"
+        return (
+            task,
+            tuple(dict.fromkeys(skipped)),
+            "scheduler selected highest-priority matching runtime task",
+        )
+    return (
+        None,
+        tuple(dict.fromkeys(skipped)),
+        "no claimable runtime task matched scheduler policy",
+    )
 
 
 def _task_dependencies_satisfied(
@@ -1156,7 +1223,9 @@ def _task_dependencies_satisfied(
     """
 
     for dependency_id in task.depends_on_task_ids:
-        if not _task_or_retry_successor_completed(dependency_id, task_by_id, visited=set()):
+        if not _task_or_retry_successor_completed(
+            dependency_id, task_by_id, visited=set()
+        ):
             return False
     return True
 
@@ -1189,7 +1258,9 @@ def _task_or_retry_successor_completed(
         in {"retry", "resume"}
     )
     return any(
-        _task_or_retry_successor_completed(candidate.task_id, task_by_id, visited=visited.copy())
+        _task_or_retry_successor_completed(
+            candidate.task_id, task_by_id, visited=visited.copy()
+        )
         for candidate in retry_successors
     )
 
@@ -1218,7 +1289,11 @@ def _task_execution_owner(task: AgentRuntimeTask) -> str:
     """
 
     owner = str(task.metadata.get("execution_owner") or "agent_worker").strip().lower()
-    return owner if owner in {"agent_worker", "maintenance_dispatcher", "projection_only"} else "agent_worker"
+    return (
+        owner
+        if owner in {"agent_worker", "maintenance_dispatcher", "projection_only"}
+        else "agent_worker"
+    )
 
 
 def _task_has_pending_agent_messages(task: AgentRuntimeTask) -> bool:
@@ -1238,7 +1313,9 @@ def _is_derived_plan_projection(task: AgentRuntimeTask) -> bool:
     closure lanes must be able to match against them.
     """
 
-    return str(task.metadata.get("source") or "").strip().lower() == "derived_projection"
+    return (
+        str(task.metadata.get("source") or "").strip().lower() == "derived_projection"
+    )
 
 
 def _task_is_projection_only(task: AgentRuntimeTask) -> bool:
@@ -1263,7 +1340,8 @@ def _report_writer_pending_count(tasks: Iterable[AgentRuntimeTask]) -> int:
         1
         for task in tasks
         if str(task.worker_kind or "") == "report_writer"
-        and task.status in {
+        and task.status
+        in {
             "planned",
             "ready",
             "running",
@@ -1303,10 +1381,20 @@ _PROJECTION_SUPPORT_LANES: frozenset[tuple[str, str]] = frozenset(
 )
 
 _PENDING_TASK_STATUSES: frozenset[str] = frozenset(
-    {"planned", "ready", "running", "waiting_user", "waiting_agent", "deferred", "blocked"}
+    {
+        "planned",
+        "ready",
+        "running",
+        "waiting_user",
+        "waiting_agent",
+        "deferred",
+        "blocked",
+    }
 )
 
-_TERMINAL_TASK_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
+_TERMINAL_TASK_STATUSES: frozenset[str] = frozenset(
+    {"completed", "failed", "cancelled"}
+)
 
 
 def _host_runs_all_terminal(host_runs: tuple[Any, ...]) -> bool:
@@ -1316,7 +1404,11 @@ def _host_runs_all_terminal(host_runs: tuple[Any, ...]) -> bool:
         return False
     for run in host_runs:
         status = getattr(run, "status", None)
-        value = status if isinstance(status, str) else str(getattr(status, "value", None) or "")
+        value = (
+            status
+            if isinstance(status, str)
+            else str(getattr(status, "value", None) or "")
+        )
         if value not in {"succeeded", "budget_exhausted", "failed", "cancelled"}:
             return False
     return True
@@ -1351,7 +1443,11 @@ def _superseded_active_host_run_ids(host_runs: tuple[Any, ...]) -> frozenset[str
         run_id = str(getattr(run, "run_id", "") or "")
         status = getattr(run, "status", None)
         value = str(getattr(status, "value", status) or "").lower()
-        if run_id and run_id != latest_id and value in {"prepared", "queued", "running"}:
+        if (
+            run_id
+            and run_id != latest_id
+            and value in {"prepared", "queued", "running"}
+        ):
             superseded.add(run_id)
     return frozenset(superseded)
 
@@ -1403,11 +1499,10 @@ def _reconcile_projection_lanes(
             real_by_role[role] = task
     reconciled: list[AgentRuntimeTask] = []
     for task in tasks:
-        if (
-            not _is_derived_plan_projection(task)
-            or str(task.status or "")
-            not in {*_PENDING_TASK_STATUSES, "failed"}
-        ):
+        if not _is_derived_plan_projection(task) or str(task.status or "") not in {
+            *_PENDING_TASK_STATUSES,
+            "failed",
+        }:
             reconciled.append(task)
             continue
         lane_kind, lane_role = str(task.worker_kind or ""), str(task.agent_role or "")
@@ -1444,20 +1539,6 @@ def _reconcile_projection_lanes(
     return tuple(reconciled)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _default_workers(
     *,
     engagement_id: str,
@@ -1465,11 +1546,23 @@ def _default_workers(
     assets: tuple[Any, ...],
     assessment: Any | None,
     host_runs: tuple[Any, ...],
-    ) -> tuple[AgentRuntimeWorkerDescriptor, ...]:
-    approved_assets = tuple(asset for asset in assets if _asset_status(asset) == "approved")
-    approved_ids = tuple(str(_field(asset, "asset_id")) for asset in approved_assets if _field(asset, "asset_id"))
-    candidate_ids = tuple(asset_id for asset_id, status in _asset_status_pairs(assets) if status == "candidate")
-    assessed_ids = tuple(str(item) for item in _field(assessment, "asset_ids", ()) or ())
+) -> tuple[AgentRuntimeWorkerDescriptor, ...]:
+    approved_assets = tuple(
+        asset for asset in assets if _asset_status(asset) == "approved"
+    )
+    approved_ids = tuple(
+        str(_field(asset, "asset_id"))
+        for asset in approved_assets
+        if _field(asset, "asset_id")
+    )
+    candidate_ids = tuple(
+        asset_id
+        for asset_id, status in _asset_status_pairs(assets)
+        if status == "candidate"
+    )
+    assessed_ids = tuple(
+        str(item) for item in _field(assessment, "asset_ids", ()) or ()
+    )
     direct_host_ids = tuple(
         str(_field(asset, "asset_id"))
         for asset in approved_assets
@@ -1481,9 +1574,22 @@ def _default_workers(
         if _asset_type(asset) not in {"ip", "service"} and _field(asset, "asset_id")
     )
     assessed_set = set(assessed_ids)
-    web_missing_ids = tuple(asset_id for asset_id in web_candidate_ids if asset_id not in assessed_set)
+    web_missing_ids = tuple(
+        asset_id for asset_id in web_candidate_ids if asset_id not in assessed_set
+    )
     web_ready = bool(web_missing_ids)
-    host_ready_ids = tuple(dict.fromkeys((*direct_host_ids, *(asset_id for asset_id in web_candidate_ids if asset_id in assessed_set))))
+    host_ready_ids = tuple(
+        dict.fromkeys(
+            (
+                *direct_host_ids,
+                *(
+                    asset_id
+                    for asset_id in web_candidate_ids
+                    if asset_id in assessed_set
+                ),
+            )
+        )
+    )
     superseded_host_run_ids = _superseded_active_host_run_ids(host_runs)
     return (
         AgentRuntimeWorkerDescriptor(
@@ -1503,7 +1609,8 @@ def _default_workers(
             agent_role="web_asset_intelligence",
             status=(
                 "ready"
-                if current_phase in {"asset_discovery", "passive_discovery"} or not assets
+                if current_phase in {"asset_discovery", "passive_discovery"}
+                or not assets
                 else "completed"
             ),
             owns_tools=True,
@@ -1522,7 +1629,8 @@ def _default_workers(
                 if candidate_ids and current_phase == "asset_review"
                 else (
                     "ready"
-                    if candidate_ids and current_phase in {"asset_discovery", "passive_discovery"}
+                    if candidate_ids
+                    and current_phase in {"asset_discovery", "passive_discovery"}
                     else ("completed" if approved_ids else "planned")
                 )
             ),
@@ -1537,7 +1645,9 @@ def _default_workers(
             worker_id=_task_id("worker", "web", "surface", engagement_id),
             worker_kind="web_surface",
             agent_role="web_asset_intelligence",
-            status="ready" if web_ready else ("completed" if assessed_ids else "planned"),
+            status="ready"
+            if web_ready
+            else ("completed" if assessed_ids else "planned"),
             owns_tools=True,
             owns_attack_tools=False,
             target_asset_ids=web_missing_ids or web_candidate_ids,
@@ -1561,7 +1671,9 @@ def _default_workers(
             worker_id=_task_id("worker", "host", "handoff", engagement_id),
             worker_kind="host_handoff",
             agent_role="host_pentest",
-            status="ready" if host_ready_ids and not host_runs else ("completed" if host_runs else "planned"),
+            status="ready"
+            if host_ready_ids and not host_runs
+            else ("completed" if host_runs else "planned"),
             owns_tools=False,
             owns_attack_tools=False,
             target_asset_ids=host_ready_ids,
@@ -1571,12 +1683,15 @@ def _default_workers(
         ),
         *(
             AgentRuntimeWorkerDescriptor(
-                worker_id=_task_id("worker", "host", _field(run, "run_id"), engagement_id),
+                worker_id=_task_id(
+                    "worker", "host", _field(run, "run_id"), engagement_id
+                ),
                 worker_kind="host_pentest",
                 agent_role="host_pentest",
                 status=_host_worker_status(
                     run,
-                    superseded=str(_field(run, "run_id") or "") in superseded_host_run_ids,
+                    superseded=str(_field(run, "run_id") or "")
+                    in superseded_host_run_ids,
                 ),
                 owns_tools=True,
                 owns_attack_tools=True,
@@ -1642,7 +1757,13 @@ def _derive_supervisor_root_status(host_runs: tuple[Any, ...]) -> str:
         # the task center say "executing" while the project correctly remained
         # not started.
         return "planned"
-    terminal_statuses = {"succeeded", "completed", "budget_exhausted", "failed", "cancelled"}
+    terminal_statuses = {
+        "succeeded",
+        "completed",
+        "budget_exhausted",
+        "failed",
+        "cancelled",
+    }
     if status not in terminal_statuses:
         return "running"
     if status in {"failed", "budget_exhausted"}:
@@ -1682,8 +1803,13 @@ def _derived_tasks(
             session_id=root_session_id,
             context_fingerprint=_context_hash(context_window),
             priority=100,
-            next_action=str((flow.get("recommended_actions") or [DEFAULT_TASK_NEXT_ACTION])[0]),
-            metadata={"source": "derived_projection", "execution_owner": "projection_only"},
+            next_action=str(
+                (flow.get("recommended_actions") or [DEFAULT_TASK_NEXT_ACTION])[0]
+            ),
+            metadata={
+                "source": "derived_projection",
+                "execution_owner": "projection_only",
+            },
         )
     ]
     for worker in workers:
@@ -1713,7 +1839,9 @@ def _derived_tasks(
                 session_id=session_id,
                 priority=_worker_priority(worker.worker_kind, status=worker.status),
                 next_action=worker.next_action,
-                blockers=tuple(flow.get("blockers") or ()) if worker.worker_kind == "supervisor" else (),
+                blockers=tuple(flow.get("blockers") or ())
+                if worker.worker_kind == "supervisor"
+                else (),
                 metadata={
                     "source": "derived_projection",
                     "execution_owner": "projection_only",
@@ -1739,10 +1867,17 @@ def _explicit_tasks_from_events(
     by_id: dict[str, AgentRuntimeTask] = {}
     for event in events:
         if event.event_type == "agent_runtime.task_created":
-            task = _task_from_event_payload(engagement_id, event.payload.get("task"), current_phase, context_window)
+            task = _task_from_event_payload(
+                engagement_id, event.payload.get("task"), current_phase, context_window
+            )
             if task is not None:
                 by_id[task.task_id] = task
-    return tuple(sorted(by_id.values(), key=lambda task: (task.priority * -1, task.created_at, task.task_id)))
+    return tuple(
+        sorted(
+            by_id.values(),
+            key=lambda task: (task.priority * -1, task.created_at, task.task_id),
+        )
+    )
 
 
 def _reconcile_run_agent_usage_from_tool_loop_events(
@@ -1815,11 +1950,21 @@ def _apply_task_runtime_events(
             # snapshot can never silently drop a concurrent message/ref.
             metadata_update = dict(_dict(update.get("metadata")))
             inbox_append = metadata_update.pop("agent_inbox_append", _MISSING)
-            inbox_ids_append = metadata_update.pop("agent_inbox_message_ids_append", _MISSING)
-            child_evidence_append = metadata_update.pop("agent_child_evidence_append", _MISSING)
-            merged_metadata = {**current.metadata, **metadata_update, "last_summary": update.get("summary") or ""}
+            inbox_ids_append = metadata_update.pop(
+                "agent_inbox_message_ids_append", _MISSING
+            )
+            child_evidence_append = metadata_update.pop(
+                "agent_child_evidence_append", _MISSING
+            )
+            merged_metadata = {
+                **current.metadata,
+                **metadata_update,
+                "last_summary": update.get("summary") or "",
+            }
             if inbox_append is not _MISSING:
-                existing_inbox = list(current.metadata.get("agent_inbox_messages") or ())
+                existing_inbox = list(
+                    current.metadata.get("agent_inbox_messages") or ()
+                )
                 seen: set[str] = set(existing_inbox)
                 appended = [
                     str(item)
@@ -1828,16 +1973,25 @@ def _apply_task_runtime_events(
                 ]
                 merged_metadata["agent_inbox_messages"] = [*existing_inbox, *appended]
             if inbox_ids_append is not _MISSING:
-                existing_ids = list(current.metadata.get("agent_inbox_message_ids") or ())
+                existing_ids = list(
+                    current.metadata.get("agent_inbox_message_ids") or ()
+                )
                 seen_ids: set[str] = set(existing_ids)
                 appended_ids = [
                     str(item)
                     for item in inbox_ids_append
                     if str(item) not in seen_ids and not seen_ids.add(str(item))
                 ]
-                merged_metadata["agent_inbox_message_ids"] = [*existing_ids, *appended_ids]
-            if child_evidence_append is not _MISSING and isinstance(child_evidence_append, dict):
-                child_evidence = dict(current.metadata.get("agent_child_evidence_refs") or {})
+                merged_metadata["agent_inbox_message_ids"] = [
+                    *existing_ids,
+                    *appended_ids,
+                ]
+            if child_evidence_append is not _MISSING and isinstance(
+                child_evidence_append, dict
+            ):
+                child_evidence = dict(
+                    current.metadata.get("agent_child_evidence_refs") or {}
+                )
                 for child_id, refs in child_evidence_append.items():
                     child_id = str(child_id or "")
                     if not child_id:
@@ -1876,8 +2030,7 @@ def _apply_task_runtime_events(
                 update={
                     "status": status,
                     "runtime_v3_run_id": (
-                        update.get("runtime_v3_run_id")
-                        or current.runtime_v3_run_id
+                        update.get("runtime_v3_run_id") or current.runtime_v3_run_id
                     ),
                     "next_action": update.get("next_action") or current.next_action,
                     # An explicit empty collection is a meaningful state
@@ -1894,8 +2047,11 @@ def _apply_task_runtime_events(
                         if "evidence_refs" in update
                         else current.evidence_refs
                     ),
-                    "context_fingerprint": update.get("context_fingerprint") or current.context_fingerprint,
-                    "lease": _lease_from_payload(lease_value) if lease_value is not _MISSING else current.lease,
+                    "context_fingerprint": update.get("context_fingerprint")
+                    or current.context_fingerprint,
+                    "lease": _lease_from_payload(lease_value)
+                    if lease_value is not _MISSING
+                    else current.lease,
                     "updated_at": event.created_at,
                     "metadata": merged_metadata,
                 }
@@ -1947,7 +2103,9 @@ def _apply_task_runtime_events(
                         "lease_id": lease.lease_id,
                         "lease_holder_id": lease.holder_id,
                         "lease_status": lease.status,
-                        "last_heartbeat_message": str(event.payload.get("message") or ""),
+                        "last_heartbeat_message": str(
+                            event.payload.get("message") or ""
+                        ),
                         "last_heartbeat_at": lease.heartbeat_at.isoformat(),
                     },
                 }
@@ -2010,7 +2168,12 @@ def _apply_task_runtime_events(
                         },
                     }
                 )
-    return tuple(sorted(by_id.values(), key=lambda task: (-task.priority, task.created_at, task.task_id)))
+    return tuple(
+        sorted(
+            by_id.values(),
+            key=lambda task: (-task.priority, task.created_at, task.task_id),
+        )
+    )
 
 
 def build_runtime_explicit_tasks(
@@ -2160,7 +2323,9 @@ def engagement_is_settled(events: tuple[AgentEvent, ...]) -> bool:
         if str(event.event_type or "") != "agent_runtime.worker_pool_configured":
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
-        policy = payload.get("policy") if isinstance(payload.get("policy"), dict) else {}
+        policy = (
+            payload.get("policy") if isinstance(payload.get("policy"), dict) else {}
+        )
         latest = dict(policy)
     if not latest:
         return False
@@ -2199,7 +2364,9 @@ def _expire_stale_task_leases(
             expired.append(task)
             continue
         stale_reason = "lease expired without heartbeat"
-        expired_lease = lease.model_copy(update={"status": "expired", "release_reason": stale_reason})
+        expired_lease = lease.model_copy(
+            update={"status": "expired", "release_reason": stale_reason}
+        )
         expired.append(
             task.model_copy(
                 update={
@@ -2293,7 +2460,8 @@ def sweep_expired_task_leases(
     expired_tasks = [
         task
         for task in snapshot.tasks
-        if _lease_outlived_its_worker(task) and (not target_ids or task.task_id in target_ids)
+        if _lease_outlived_its_worker(task)
+        and (not target_ids or task.task_id in target_ids)
     ]
     # A projection can mark a lease expired while the durable facts say it is
     # still live. Releasing that lease kills an in-flight model call, so the
@@ -2341,7 +2509,9 @@ def sweep_expired_task_leases(
             task,
             AgentRuntimeTaskReleaseRequest(
                 lease_id=task.lease.lease_id if task.lease else "",
-                status="ready" if task.status in {"running", "waiting_user", "blocked"} else task.status,
+                status="ready"
+                if task.status in {"running", "waiting_user", "blocked"}
+                else task.status,
                 actor_id=actor_id,
                 reason=task_reason,
                 metadata={
@@ -2353,7 +2523,14 @@ def sweep_expired_task_leases(
         )
         events.append(
             AgentEvent(
-                event_id=_task_id("event", "agent_runtime", "lease_reaped", task.task_id, timestamp.isoformat(), uuid4().hex[:8]),
+                event_id=_task_id(
+                    "event",
+                    "agent_runtime",
+                    "lease_reaped",
+                    task.task_id,
+                    timestamp.isoformat(),
+                    uuid4().hex[:8],
+                ),
                 engagement_id=engagement_id,
                 event_type="agent_runtime.task_released",
                 actor=actor_id,
@@ -2361,7 +2538,9 @@ def sweep_expired_task_leases(
                 payload={
                     "task_id": task.task_id,
                     "status": released_task.status,
-                    "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
+                    "lease": released_task.lease.model_dump(mode="json")
+                    if released_task.lease
+                    else None,
                     "reason": task_reason,
                     "metadata": {
                         "reaped_by_scheduler": True,
@@ -2372,584 +2551,3 @@ def sweep_expired_task_leases(
             )
         )
     return tuple(expired_task_ids), tuple(events)
-
-
-def _lease_from_payload(value: Any) -> AgentRuntimeTaskLease | None:
-    try:
-        return AgentRuntimeTaskLease.model_validate(value)
-    except Exception:
-        return None
-
-
-def _task_from_event_payload(
-    engagement_id: str,
-    value: Any,
-    current_phase: str,
-    context_window: AgentRuntimeContextWindow,
-) -> AgentRuntimeTask | None:
-    try:
-        task = AgentRuntimeTask.model_validate(value)
-    except Exception:
-        return None
-    if task.engagement_id != engagement_id:
-        return None
-    if not task.context_fingerprint:
-        task = task.model_copy(update={"context_fingerprint": _context_hash(context_window)})
-    if not task.phase:
-        task = task.model_copy(update={"phase": current_phase})
-    return task
-
-
-
-
-
-
-
-
-
-
-def _archived_session_ids(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
-    archived: dict[str, bool] = {}
-    for event in events:
-        if event.event_type in {"agent_runtime.session_archived", "conversation.archived"}:
-            session_id = str(event.payload.get("session_id") or "").strip() or str(event.conversation_id or "").strip()
-            if session_id:
-                archived[session_id] = True
-        elif event.event_type in {"agent_runtime.session_restored", "conversation.restored"}:
-            session_id = str(event.payload.get("session_id") or "").strip() or str(event.conversation_id or "").strip()
-            if session_id:
-                archived[session_id] = False
-    return tuple(sorted(session_id for session_id, value in archived.items() if value))
-
-
-def _link_child_tasks(tasks: tuple[AgentRuntimeTask, ...]) -> tuple[AgentRuntimeTask, ...]:
-    """Fill each task's ``child_task_ids`` from its ``parent_task_id``."""
-
-    child_ids: dict[str, list[str]] = {}
-    for task in tasks:
-        if task.parent_task_id:
-            child_ids.setdefault(task.parent_task_id, []).append(task.task_id)
-    if not child_ids:
-        return tuple(sorted(tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)))
-    return tuple(
-        (
-            task
-            if task.task_id not in child_ids
-            else task.model_copy(update={"child_task_ids": tuple(sorted(child_ids[task.task_id]))})
-        )
-        for task in sorted(tasks, key=lambda item: (-item.priority, item.created_at, item.task_id))
-    )
-
-
-def _annotate_operator_attention(
-    tasks: tuple[AgentRuntimeTask, ...],
-) -> tuple[AgentRuntimeTask, ...]:
-    """Mark the tasks the platform is genuinely waiting on a human for.
-
-    Only two shapes qualify:
-
-    * ``waiting_user`` -- the platform parked the work for a decision;
-    * a task whose blockers or metadata name a human gate it cannot open itself.
-
-    A ``blocked`` task the platform can retry (a failed probe, a missing
-    capability) is *not* operator work: the daemon retries it, and showing a card
-    for it is how the console ended up with stacked approval cards on runs that
-    had no human gate at all.
-    """
-
-    updated: list[AgentRuntimeTask] = []
-    for task in tasks:
-        metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        gate_owned = bool(metadata.get("langgraph_gate_required")) or bool(
-            metadata.get("requires_human_gate")
-        )
-        blocked_on_gate = task.status == "blocked" and (
-            gate_owned
-            or any("gate" in str(item).lower() or "approval" in str(item).lower() for item in task.blockers)
-        )
-        waiting = task.status == "waiting_user"
-        needs_operator = bool(waiting or blocked_on_gate)
-        action = ""
-        if needs_operator:
-            action = (
-                str(task.next_action or "").strip()
-                or (str(task.blockers[0]) if task.blockers else "")
-                or "Review this gate in the console and approve or reject it."
-            )
-        if task.needs_operator == needs_operator and task.operator_action == action:
-            updated.append(task)
-            continue
-        updated.append(
-            task.model_copy(update={"needs_operator": needs_operator, "operator_action": action})
-        )
-    return tuple(updated)
-
-
-def _context_worker_plan(
-    *,
-    engagement_id: str,
-    agent_role: AgentRuntimeRole,
-    current_phase: str,
-    target_asset_ids: tuple[str, ...],
-    host_run_id: str | None,
-) -> tuple[AgentRuntimeWorkerDescriptor, ...]:
-    if agent_role == "web_asset_intelligence":
-        return (
-            AgentRuntimeWorkerDescriptor(
-                worker_id=_task_id("context_worker", "web", "surface", engagement_id),
-                worker_kind="web_surface",
-                agent_role="web_asset_intelligence",
-                status="ready",
-                owns_tools=True,
-                owns_attack_tools=False,
-                target_asset_ids=target_asset_ids,
-                input_contract="approved assets + context pack + safe probe profile",
-                output_contract="WebSurface + CandidateFinding + EvidenceReference",
-                next_action="probe_web_surface_safely",
-            ),
-            AgentRuntimeWorkerDescriptor(
-                worker_id=_task_id("context_worker", "web", "validation", engagement_id),
-                worker_kind="safe_validation",
-                agent_role="web_asset_intelligence",
-                status="planned",
-                owns_tools=True,
-                owns_attack_tools=False,
-                target_asset_ids=target_asset_ids,
-                input_contract="WebSurface + technology/WAF hints + safe templates",
-                output_contract="candidate Web findings only",
-                next_action="use_safe_templates_and_hand_off",
-            ),
-        )
-    if agent_role == "host_pentest":
-        return (
-            AgentRuntimeWorkerDescriptor(
-                worker_id=_task_id("context_worker", "host", host_run_id or "pending", engagement_id),
-                worker_kind="host_pentest",
-                agent_role="host_pentest",
-                status="ready",
-                owns_tools=True,
-                owns_attack_tools=True,
-                target_asset_ids=target_asset_ids,
-                host_run_id=host_run_id,
-                input_contract="PentestHandoff + V2 context + native Tool Runtime catalog",
-                output_contract="Unified Host checkpoint/evidence sync + proof-layer transitions",
-                next_action="continue_evidence_driven_proof_loop",
-            ),
-        )
-    return (
-        AgentRuntimeWorkerDescriptor(
-            worker_id=_task_id("context_worker", "supervisor", current_phase, engagement_id),
-            worker_kind="supervisor",
-            agent_role="supervisor",
-            status="running",
-            owns_tools=False,
-            owns_attack_tools=False,
-            target_asset_ids=target_asset_ids,
-            input_contract="operator goal + flow state + runtime board",
-            output_contract="task routing + user confirmations + handoff decisions",
-            next_action="route_next_phase_ask_at_gates",
-        ),
-    )
-
-
-def _runtime_warnings(
-    *,
-    tasks: tuple[AgentRuntimeTask, ...],
-    workers: tuple[AgentRuntimeWorkerDescriptor, ...],
-    context_window: AgentRuntimeContextWindow,
-    flow: dict[str, Any],
-) -> tuple[str, ...]:
-    warnings: list[str] = []
-    if context_window.overflow_state in {"compress", "blocked"}:
-        warnings.append(f"context window is {context_window.overflow_state}; defer raw artifacts and load details on demand")
-    if any(task.status == "blocked" for task in tasks):
-        warnings.append("one or more Agent runtime tasks are blocked")
-    if any(task.lease is not None and task.lease.status == "expired" for task in tasks):
-        warnings.append("one or more Agent runtime leases expired; review retry/resume before assuming a worker is still progressing")
-    if any(worker.owns_attack_tools and worker.status == "running" for worker in workers):
-        warnings.append("an attack-tool owning worker is running; keep high-risk target-facing actions serial")
-    warnings.extend(str(item) for item in flow.get("blockers") or ())
-    return tuple(_dedupe(warnings))
-
-
-def _runtime_lifecycle_violations(
-    *,
-    tasks: tuple[AgentRuntimeTask, ...],
-    sessions: tuple[AgentRuntimeSession, ...],
-    current_task_id: str,
-) -> tuple[str, ...]:
-    """Expose cross-projection contradictions before they become UI bugs."""
-
-    violations: list[str] = []
-    by_id = {task.task_id: task for task in tasks}
-    current = by_id.get(current_task_id)
-    if current is not None and not current.operator_visible:
-        violations.append("current_task_is_not_operator_visible")
-    if any(
-        session.session_kind == "maintenance" and session.operator_visible
-        for session in sessions
-    ):
-        violations.append("maintenance_session_is_operator_visible")
-    if any(
-        task.execution_class == "maintenance" and task.operator_visible
-        for task in tasks
-    ):
-        violations.append("maintenance_task_is_operator_visible")
-    has_target = any(
-        task.host_run_id and task.agent_role == "host_pentest" for task in tasks
-    )
-    stale_recon_active = any(
-        task.agent_role == "web_asset_intelligence"
-        and task.status in {"running", "ready", "waiting_user", "waiting_agent"}
-        for task in tasks
-    )
-    if has_target and stale_recon_active:
-        violations.append("recon_task_active_after_target_handoff")
-    active_by_lane: dict[str, list[str]] = {}
-    for task in tasks:
-        if (
-            not task.operator_visible
-            or task.execution_class != "product"
-            or task.status not in {"running", "ready", "waiting_user", "waiting_agent"}
-        ):
-            continue
-        lane = task.host_run_id or task.session_id or task.task_id
-        active_by_lane.setdefault(lane, []).append(task.task_id)
-    if any(len(ids) > 1 for ids in active_by_lane.values()):
-        violations.append("multiple_active_product_tasks_in_one_lane")
-    return tuple(violations)
-
-
-def _runtime_recommended_actions(
-    *,
-    tasks: tuple[AgentRuntimeTask, ...],
-    workers: tuple[AgentRuntimeWorkerDescriptor, ...],
-    context_window: AgentRuntimeContextWindow,
-    flow: dict[str, Any],
-) -> tuple[str, ...]:
-    actions = [
-        *(str(item) for item in flow.get("recommended_actions") or ()),
-        *(task.next_action for task in tasks if task.status in {"ready", "waiting_user", "blocked"} and task.next_action),
-    ]
-    if context_window.overflow_state in {"watch", "compress", "blocked"}:
-        actions.append(_DEFER_RAW_CONTEXT_NEXT_ACTION)
-    if any(worker.worker_kind == "host_pentest" and worker.status == "ready" for worker in workers):
-        actions.append(_REVIEW_HOST_HANDOFF_NEXT_ACTION)
-    if any(task.lease is not None and task.lease.status == "expired" for task in tasks):
-        actions.append(_CREATE_RETRY_BRANCH_NEXT_ACTION)
-    return tuple(_dedupe(actions)[:12])
-
-
-def _current_task_id(tasks: tuple[AgentRuntimeTask, ...], current_phase: str) -> str:
-    public_tasks = tuple(task for task in tasks if task.operator_visible) or tasks
-    # Once a target session exists, Stage 1 is historical.  A stale ready Recon
-    # projection must never become the current task after handoff, even when the
-    # target session is terminal or budget-exhausted.
-    target_tasks = tuple(
-        task
-        for task in public_tasks
-        if task.host_run_id and task.agent_role == "host_pentest"
-    )
-    if target_tasks:
-        active_targets = [
-            task
-            for task in target_tasks
-            if task.status in {"running", "ready", "waiting_user", "waiting_agent"}
-        ]
-        if active_targets:
-            return sorted(
-                active_targets,
-                key=lambda task: (-task.priority, task.created_at, task.task_id),
-            )[0].task_id
-        return sorted(
-            target_tasks,
-            key=lambda task: (task.updated_at, task.created_at, task.task_id),
-            reverse=True,
-        )[0].task_id
-    active = [
-        task
-        for task in public_tasks
-        if task.status in {"running", "ready", "waiting_user", "waiting_agent"}
-    ]
-    if active:
-        return sorted(active, key=lambda task: (-task.priority, task.created_at, task.task_id))[0].task_id
-    product = tuple(
-        task
-        for task in public_tasks
-        if str((task.metadata or {}).get("source") or "") != "derived_projection"
-    ) or public_tasks
-    return product[0].task_id if product else _task_id("derived", "supervisor", current_phase, "none")
-
-
-_PRODUCT_AGENT_ROLES = frozenset(
-    {"supervisor", "web_asset_intelligence", "host_pentest"}
-)
-_PRODUCT_WORKER_KINDS = frozenset(
-    {
-        "supervisor",
-        "passive_recon",
-        "dns_ownership",
-        "web_surface",
-        "technology_waf",
-        "attack_correlator",
-        "safe_validation",
-        "host_handoff",
-        "host_pentest",
-    }
-)
-
-
-def _annotate_task_lifecycle(task: AgentRuntimeTask) -> AgentRuntimeTask:
-    metadata = task.metadata if isinstance(task.metadata, Mapping) else {}
-    if (
-        str(metadata.get("source") or "") == "derived_projection"
-        or str(task.task_id or "").startswith(("derived.", "projection."))
-    ):
-        execution_class = "derived"
-    elif (
-        str(task.worker_kind or "") == "report_writer"
-        or bool(metadata.get("report_writer"))
-    ):
-        execution_class = "maintenance"
-    elif (
-        str(task.agent_role or "") in _PRODUCT_AGENT_ROLES
-        or str(task.worker_kind or "") in _PRODUCT_WORKER_KINDS
-    ):
-        execution_class = "product"
-    else:
-        execution_class = "support"
-    visible = execution_class in {"product", "support"} and str(
-        task.agent_role or ""
-    ) not in {"report_writer", "subagent"}
-    return task.model_copy(
-        update={
-            "execution_class": execution_class,
-            "operator_visible": visible,
-        }
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _asset_status_pairs(assets: tuple[Any, ...]) -> tuple[tuple[str, str], ...]:
-    rows: list[tuple[str, str]] = []
-    for asset in assets:
-        asset_id = str(_field(asset, "asset_id") or "")
-        status = _field(asset, "status")
-        status_value = str(getattr(status, "value", status) or "")
-        if asset_id:
-            rows.append((asset_id, status_value))
-    return tuple(rows)
-
-
-def _asset_status(asset: Any) -> str:
-    status = _field(asset, "status")
-    return str(getattr(status, "value", status) or "")
-
-
-def _asset_type(asset: Any) -> str:
-    asset_type = _field(asset, "asset_type")
-    return str(getattr(asset_type, "value", asset_type) or "")
-
-
-
-
-
-
-
-
-
-
-
-
-def _handoff_asset_ids(run: Any) -> tuple[str, ...]:
-    handoff = _field(run, "handoff", {})
-    target = _field(handoff, "target", {})
-    asset_id = str(_field(target, "asset_id") or "")
-    return (asset_id,) if asset_id else ()
-
-
-def _host_worker_status(
-    run: Any,
-    *,
-    superseded: bool = False,
-) -> AgentRuntimeTaskStatus:
-    if superseded:
-        return "cancelled"
-    status = str(getattr(_field(run, "status"), "value", _field(run, "status", "")) or "")
-    if status == "prepared":
-        return "ready"
-    if status == "running":
-        return "running"
-    if status == "succeeded":
-        return "completed"
-    if status in {"failed", "cancelled"}:
-        return "deferred"
-    return "planned"
-
-
-def _host_worker_next_action(run: Any) -> str:
-    """The next step for a Host-run-backed task, as a code the console phrases.
-
-    The run id travels after a colon -- the same shape the flow's blockers already use
-    (`snapshot_check_failed:reason`) -- so the console can name the run itself instead of the
-    platform narrating it in English (ledger C.150 domain D1).
-    """
-
-    status = str(getattr(_field(run, "status"), "value", _field(run, "status", "")) or "")
-    run_id = str(_field(run, "run_id") or "")
-    if status == "prepared":
-        return f"keep_scheduled_host_mission:{run_id}"
-    if status == "running":
-        return f"monitor_host_run:{run_id}"
-    if status == "succeeded":
-        return f"sync_host_run_evidence:{run_id}"
-    if status in {"failed", "cancelled"}:
-        return f"inspect_host_run_recovery:{run_id}"
-    return f"prepare_host_run:{run_id}"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _agent_role(value: str) -> AgentRuntimeRole:
-    if value == "subagent":
-        return "subagent"
-    if value in {"web_asset_intelligence", "host_pentest", "knowledge", "skill_distiller", "skill_reviewer", "evidence_judge"}:
-        return value  # type: ignore[return-value]
-    return "supervisor"
-
-
-def _worker_kind_for_role(role: AgentRuntimeRole, *, current_phase: str) -> AgentRuntimeWorkerKind:
-    if role == "web_asset_intelligence":
-        if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
-            return "passive_recon"
-        return "web_surface"
-    role_kinds: dict[str, AgentRuntimeWorkerKind] = {
-        "subagent": "subagent",
-        "host_pentest": "host_pentest",
-        "knowledge": "knowledge_retriever",
-        "skill_distiller": "skill_distiller",
-        "skill_reviewer": "skill_reviewer",
-        "evidence_judge": "evidence_judge",
-    }
-    return role_kinds.get(role, "supervisor")
-
-
-def _worker_priority(worker_kind: AgentRuntimeWorkerKind, *, status: AgentRuntimeTaskStatus) -> int:
-    base = {
-        "supervisor": 100,
-        "dns_ownership": 92,
-        "web_surface": 88,
-        "safe_validation": 82,
-        "host_pentest": 86,
-        "passive_recon": 78,
-        "evidence_judge": 76,
-        "knowledge_retriever": 72,
-        "skill_loader": 70,
-        "skill_distiller": 68,
-        "skill_reviewer": 67,
-        "technology_waf": 66,
-    }.get(worker_kind, 50)
-    if status in {"ready", "running", "waiting_user", "waiting_agent"}:
-        return base
-    if status in {"completed", "cancelled"}:
-        return max(10, base - 45)
-    return max(20, base - 25)
-
-
-def _task_id(*parts: Any) -> str:
-    raw = ".".join(_safe_part(str(part)) for part in parts if str(part or "").strip())
-    if len(raw) <= 150:
-        return raw
-    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
-    return f"{raw[:139]}.{digest}"
-
-
-def _stable_identity_digest(*parts: Any) -> str:
-    """Short digest over a task's *identity*, stable across materializations."""
-
-    payload = "\u0000".join(str(part or "") for part in parts)
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:8]
-
-
-
-
-def _fork_session_id(
-    source_session_id: str,
-    *,
-    engagement_id: str,
-    role: str,
-    host_run_id: str | None,
-    branch_id: str,
-) -> str:
-    """Fork identity without compounding the parent's complete history."""
-
-    suffix = f":fork:{str(branch_id or '')[-16:]}"
-    source = str(source_session_id or "").strip()
-    if source and len(source) + len(suffix) <= 180:
-        return source + suffix
-    # The complete parent session remains in metadata. Repeating it in every
-    # descendant ID made the second fork exceed the 180-character contract.
-    core = (
-        f"session.{_safe_part(str(engagement_id or ''))[:60]}."
-        f"{_safe_part(str(role or 'agent'))[:20]}."
-        f"{_safe_part(str(host_run_id or 'branch'))[:64]}"
-    )
-    allowed = 180 - len(suffix)
-    if len(core) > allowed:
-        digest = hashlib.sha1(core.encode("utf-8")).hexdigest()[:10]
-        core = f"{core[: allowed - len(digest) - 1]}.{digest}"
-    return core + suffix
-
-
-def _safe_part(value: str) -> str:
-    cleaned = "".join(char if char.isalnum() or char in {"-", "_", "."} else "_" for char in value.strip())
-    return cleaned[:80] or "x"
-
-
-
-
-
-
-
-
-def _title(value: str) -> str:
-    return " ".join(part.capitalize() for part in str(value).replace("-", "_").split("_") if part)

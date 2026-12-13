@@ -4018,6 +4018,34 @@ service 文件 4,000。Phase 3 第一轮实验能力冻结在标签 `runtime-v3-
 
 代表性 create_app/report/runtime/proposal/monkeypatch 回归 `81 passed`。
 
+#### R247 严格收口补记
+
+上一轮仍只按物理行数完成第一层拆分，未达到最新标准。本轮继续按生命周期和投影族迁移：
+
+- 新增 `app_auth_composition.py`、`app_cold_start.py`，认证/多租户装配和冷启动预热离开 `app.py`；
+- 删除未使用的 Worker Pool in-process preflight 类，并删除其独占导入；
+- 新增 `coverage_evidence_service.py`、`benchmark_verdict_service.py`，迁出 coverage/evidence 读模型与
+  benchmark verdict 归一化；
+- 新增 `runtime_dispatch_projection.py`、`mcp_event_projection.py`，迁出 dispatch/worker-pool 和
+  MCP event payload 投影；
+- 新增 `framework_production_status.py`、`agent_runtime_projection.py`，
+  迁出 graph production status 和 task lifecycle/worker projection；
+- 新增 `agent_knowledge_context.py`，迁出 knowledge query/search 与 skill body 投影；
+- 恢复 app_helpers monkeypatch 兼容路径，不改变原测试断言。
+
+规模：`app.py` 5,574 -> 3,207；`app_helpers.py` 4,815 -> 4,435；
+`agent_framework_bridge.py` 2,705 -> 2,386；`agent_runtime.py` 2,955 -> 2,555；
+`create_app` 1,528 -> 787。架构门收紧为 app 3,300、helpers 4,500、bridge 2,450、
+runtime 2,600，并新增 nonblank 行数、`create_app <= 850`、owned service 3,400 行和
+单函数 650 行上限。
+
+Phase 3 恢复前设计已补入 `docs/runtime-v3-contracts/14-phase-3-capability-packs.md`，
+明确 manifest/provenance、ExecutionEnvironment/provider chain、动态激活、portable/MCP、
+ChallengeSession 和准入回归。第一切片已实现 capability manifest hash、owner/source/version、
+依赖闭包、重复 identity 拒绝和 search provenance；capability pack 定向回归 `8 passed`，
+Runtime V3 相关回归 `93 passed`。architecture + guard `208 passed`。
+clean commit 上的 release/holdout 结果待追加；未启动 live run。
+
 ### R246 Phase 3 第一批跨域能力扩展（2026-12-14）
 
 在 `feat/runtime-v3-capability-expansion` 上新增 `domain_primitives.py`：

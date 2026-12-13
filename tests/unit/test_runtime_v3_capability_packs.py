@@ -46,9 +46,22 @@ def _pack_definition() -> CapabilityPackDefinition:
 
 def test_capability_pack_definition_roundtrips() -> None:
     definition = _pack_definition()
-    assert CapabilityPackDefinition.model_validate_json(
-        definition.model_dump_json()
-    ) == definition
+    assert (
+        CapabilityPackDefinition.model_validate_json(definition.model_dump_json())
+        == definition
+    )
+    assert len(definition.manifest_hash) == 64
+    assert "manifest_hash" not in definition.model_dump(mode="json")
+
+
+def test_capability_manifest_hash_binds_content_and_provenance() -> None:
+    base = _pack_definition()
+    changed_version = base.model_copy(update={"version": "2"})
+    changed_source = base.model_copy(update={"source": "fixture://manifest"})
+
+    assert base.manifest_hash == _pack_definition().manifest_hash
+    assert base.manifest_hash != changed_version.manifest_hash
+    assert base.manifest_hash != changed_source.manifest_hash
 
 
 def test_configured_default_packs_are_the_runtime_pack_source() -> None:
@@ -71,7 +84,9 @@ def test_search_activates_a_pack_for_the_next_context() -> None:
             CapabilityPack(
                 definition,
                 {
-                    CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: {
+                    CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments,
+                    task,
+                    provider: {
                         "kind": "fixture",
                         "status": "ok",
                         "summary": "fixture read",
@@ -106,6 +121,11 @@ def test_search_activates_a_pack_for_the_next_context() -> None:
     )
 
     assert observation.status == "ok"
+    search_result = observation.payload["results"][0]
+    assert search_result["manifest_hash"] == definition.manifest_hash
+    assert search_result["owner"] == "netsec"
+    assert search_result["source"] == "builtin"
+    assert observation.payload["active_pack_manifests"][0]["pack_id"] == "fixture-pack"
     assert registry.active_pack_ids == ("fixture-pack",)
     assert "fixture.read" in {
         item.capability_id for item in registry.capabilities_for_task(task)
@@ -139,13 +159,15 @@ def test_dynamic_pack_activation_is_restorable_from_observations() -> None:
     resumed = CapabilityPackRegistry((pack,))
 
     resumed.restore_from_observations(
-        (Observation(
-            observation_id="obs-search",
-            run_id="run-1",
-            step=0,
-            kind="capability_catalog",
-            payload={"activated_packs": ["fixture-pack"]},
-        ),)
+        (
+            Observation(
+                observation_id="obs-search",
+                run_id="run-1",
+                step=0,
+                kind="capability_catalog",
+                payload={"activated_packs": ["fixture-pack"]},
+            ),
+        )
     )
 
     assert resumed.active_pack_ids == ("fixture-pack",)
@@ -166,6 +188,7 @@ def test_environment_allow_list_separates_catalog_from_active_packs() -> None:
             ),
         ),
     )
+
     def handler(arguments, task, provider):
         del arguments, task, provider
         return {
@@ -173,6 +196,7 @@ def test_environment_allow_list_separates_catalog_from_active_packs() -> None:
             "status": "ok",
             "summary": "fixture",
         }
+
     registry = CapabilityPackRegistry(
         (
             CapabilityPack(fixture, {CapabilityProviderKind.PYTHON_RUNTIME: handler}),
@@ -199,3 +223,62 @@ def test_environment_allow_list_separates_catalog_from_active_packs() -> None:
         assert "not allowed" in str(exc)
     else:
         raise AssertionError("disallowed pack activation must fail closed")
+
+
+def test_dependency_pack_is_activated_with_its_dependent() -> None:
+    base = _pack_definition()
+    dependent = CapabilityPackDefinition(
+        pack_id="dependent-pack",
+        domains=("fixture",),
+        description="Depends on the fixture pack.",
+        dependencies=("fixture-pack",),
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="dependent.read",
+                domains=("fixture",),
+                description="Read dependent fixture data.",
+                provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            ),
+        ),
+    )
+
+    def handler(arguments, task, provider):
+        del arguments, task, provider
+        return {"kind": "fixture", "status": "ok", "summary": "fixture"}
+
+    registry = CapabilityPackRegistry(
+        (
+            CapabilityPack(base, {CapabilityProviderKind.PYTHON_RUNTIME: handler}),
+            CapabilityPack(dependent, {CapabilityProviderKind.PYTHON_RUNTIME: handler}),
+        ),
+        initial_pack_ids=("dependent-pack",),
+    )
+
+    assert registry.active_pack_ids == ("dependent-pack", "fixture-pack")
+
+
+def test_manifest_rejects_duplicate_ids_and_missing_dependencies() -> None:
+    definition = _pack_definition()
+    duplicate_capability = CapabilityPackDefinition(
+        pack_id="other-pack",
+        domains=("fixture",),
+        description="Defines the same capability id.",
+        capabilities=definition.capabilities,
+    )
+    missing_dependency = CapabilityPackDefinition(
+        pack_id="needs-missing",
+        domains=("fixture",),
+        description="Needs an absent pack.",
+        dependencies=("absent-pack",),
+    )
+
+    for packs, message in (
+        ((definition, duplicate_capability), "multiple packs"),
+        ((missing_dependency,), "not installed"),
+    ):
+        try:
+            CapabilityPackRegistry(tuple(CapabilityPack(pack, {}) for pack in packs))
+        except ValueError as exc:
+            assert message in str(exc)
+        else:
+            raise AssertionError("invalid capability manifests must fail closed")

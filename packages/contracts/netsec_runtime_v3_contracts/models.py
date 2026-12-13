@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any, Iterable, Literal, Mapping
@@ -265,15 +267,36 @@ class CapabilityDescriptor(V3Model):
 class CapabilityPackDefinition(V3Model):
     pack_id: str = Field(min_length=1, max_length=160)
     version: str = "1"
+    owner: str = "netsec"
+    source: str = "builtin"
     domains: tuple[str, ...] = Field(default_factory=tuple)
     description: str = Field(min_length=1, max_length=2000)
     capabilities: tuple[CapabilityDescriptor, ...] = Field(default_factory=tuple)
+    dependencies: tuple[str, ...] = Field(default_factory=tuple)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def manifest_hash(self) -> str:
+        payload = self.model_dump(mode="json", exclude={"manifest_hash"})
+        canonical = json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class CapabilitySearchResult(V3Model):
     pack_id: str
+    version: str = "1"
+    owner: str = "netsec"
+    source: str = "builtin"
+    domains: tuple[str, ...] = Field(default_factory=tuple)
     description: str
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
+    dependencies: tuple[str, ...] = Field(default_factory=tuple)
+    manifest_hash: str = ""
     score: int = 0
 
 
@@ -413,7 +436,9 @@ class TaskAdapterSpec(V3Model):
         if requires_evaluator and self.evaluator is None:
             raise ValueError("ctf/benchmark adapter requires evaluator authority")
         if not requires_evaluator and self.evaluator is not None:
-            raise ValueError("evaluator authority is reserved for ctf/benchmark adapters")
+            raise ValueError(
+                "evaluator authority is reserved for ctf/benchmark adapters"
+            )
         if self.outcome_contract.evaluator_required != requires_evaluator:
             raise ValueError("adapter outcome evaluator requirement is inconsistent")
         if requires_evaluator and self.termination.mode != "evaluator":
@@ -424,8 +449,7 @@ class TaskAdapterSpec(V3Model):
         objective = self.objective.strip()
         if self.operator_context.strip():
             objective += (
-                "\n\nOperator-provided task context:\n"
-                + self.operator_context.strip()
+                "\n\nOperator-provided task context:\n" + self.operator_context.strip()
             )
         return TaskSpec(
             task_id=task_id,
@@ -514,7 +538,9 @@ class OutcomeContract(V3Model):
             OutcomeKind.CTF,
             OutcomeKind.BENCHMARK,
         }:
-            raise ValueError("evaluator authority is reserved for CTF/benchmark outcomes")
+            raise ValueError(
+                "evaluator authority is reserved for CTF/benchmark outcomes"
+            )
         if self.cleanup_required and self.kind not in {
             OutcomeKind.HOST,
             OutcomeKind.WEB,
@@ -529,9 +555,7 @@ class RunEvent(V3Model):
     run_id: str
     sequence: int = Field(ge=1)
     event_type: RunEventType
-    schema_version: Literal["netsec.runtime_v3_event/1"] = (
-        "netsec.runtime_v3_event/1"
-    )
+    schema_version: Literal["netsec.runtime_v3_event/1"] = "netsec.runtime_v3_event/1"
     occurred_at: datetime = Field(default_factory=utc_now)
     actor: str = "platform"
     correlation_id: str = ""
@@ -717,6 +741,7 @@ class ModelVisibleContext(V3Model):
             "report_fields",
             "oracle_response_contract",
         }
+
         def keys(value: Any) -> Iterable[str]:
             if isinstance(value, Mapping):
                 for key, item in value.items():
@@ -767,9 +792,7 @@ class RunSummary(V3Model):
     contract_failure_count: int = 0
     duplicate_action_count: int = 0
     latest_evaluator_feedback: EvaluatorFeedback | None = None
-    report_status: Literal["not_started", "pending", "final", "failed"] = (
-        "not_started"
-    )
+    report_status: Literal["not_started", "pending", "final", "failed"] = "not_started"
     revision: int = Field(default=0, ge=0)
 
 
@@ -858,9 +881,9 @@ class ApprovalView(V3Model):
     target: str = ""
     risk: str = ""
     scope_hash: str = ""
-    status: Literal[
-        "not_required", "pending", "approved", "rejected", "expired"
-    ] = "not_required"
+    status: Literal["not_required", "pending", "approved", "rejected", "expired"] = (
+        "not_required"
+    )
     expires_at: datetime | None = None
 
 
@@ -914,9 +937,7 @@ class RunViewModel(V3Model):
     findings: tuple[FindingView, ...] = Field(default_factory=tuple)
     artifacts: tuple[ArtifactView, ...] = Field(default_factory=tuple)
     approvals: tuple[ApprovalView, ...] = Field(default_factory=tuple)
-    evaluator_feedback: tuple[EvaluatorFeedbackView, ...] = Field(
-        default_factory=tuple
-    )
+    evaluator_feedback: tuple[EvaluatorFeedbackView, ...] = Field(default_factory=tuple)
     report: ReportView
 
 
@@ -937,4 +958,3 @@ class RuntimeSelection(V3Model):
         if self.version == RuntimeVersion.V3 and not self.allow_v3_new_run:
             raise ValueError("V3 execution is disabled")
         return self
-

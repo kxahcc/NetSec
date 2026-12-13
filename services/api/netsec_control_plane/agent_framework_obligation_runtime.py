@@ -2654,7 +2654,50 @@ def _append_stage1_summary_event(
 _COMPAT_DEFAULTS.setdefault("_stage2_eligible_selection", _stage2_eligible_selection)
 _COMPAT_DEFAULTS.setdefault("_verify_one_obligation", _verify_one_obligation)
 _COMPAT_DEFAULTS.setdefault("_stage1_completion", _stage1_completion)
-_COMPAT_DEFAULTS.setdefault("_append_stage1_summary_event", _append_stage1_summary_event)
+_COMPAT_DEFAULTS.setdefault(
+    "_append_stage1_summary_event", _append_stage1_summary_event
+)
 
 
-__all__ = ['HOST_LANE_ENTRY_GAP_EVENT', 'MISSION_HANDOFF_EVENT', 'OBLIGATION_VERDICT_REPEATED_EVENT', '_HOST_ONLY_ASSET_ID_PREFIXES', '_MAX_VERDICT_ATTEMPTS_PER_OBLIGATION', '_VERDICT_STATUSES', '_append_stage1_summary_event', '_close_handed_off_obligations', '_ensure_host_lane_run', '_experiments_for_obligation', '_handed_off_hosts', '_is_host_only_asset_id', '_obligation_close_gate', '_obligation_event_created_at', '_obligation_event_payload', '_obligation_event_type', '_obligation_id_from_claim_id', '_obligation_progress_refresher', '_previous_verdict_for_obligation', '_propose_hypotheses_once', '_prove_obligation_by_experiment', '_record_host_lane_gap', '_record_obligation_verdict', '_session_for_obligation_unit', '_stage1_completion', '_stage1_next_action_code', '_stage1_prioritized_selection', '_stage2_declared_selection', '_stage2_eligible_asset_ids', '_stage2_eligible_selection', '_state_mission_id', '_string_list', '_verdict_answer', '_verdict_attempts_by_obligation', '_verdict_from_model', '_verify_batch_obligations', '_verify_one_obligation', '_with_obligation_close_gate', '_with_obligation_roles', '_within_deep_test_quota']
+__all__ = [
+    "HOST_LANE_ENTRY_GAP_EVENT",
+    "MISSION_HANDOFF_EVENT",
+    "OBLIGATION_VERDICT_REPEATED_EVENT",
+    "_HOST_ONLY_ASSET_ID_PREFIXES",
+    "_MAX_VERDICT_ATTEMPTS_PER_OBLIGATION",
+    "_VERDICT_STATUSES",
+    "_append_stage1_summary_event",
+    "_close_handed_off_obligations",
+    "_ensure_host_lane_run",
+    "_experiments_for_obligation",
+    "_handed_off_hosts",
+    "_is_host_only_asset_id",
+    "_obligation_close_gate",
+    "_obligation_event_created_at",
+    "_obligation_event_payload",
+    "_obligation_event_type",
+    "_obligation_id_from_claim_id",
+    "_obligation_progress_refresher",
+    "_previous_verdict_for_obligation",
+    "_propose_hypotheses_once",
+    "_prove_obligation_by_experiment",
+    "_record_host_lane_gap",
+    "_record_obligation_verdict",
+    "_session_for_obligation_unit",
+    "_stage1_completion",
+    "_stage1_next_action_code",
+    "_stage1_prioritized_selection",
+    "_stage2_declared_selection",
+    "_stage2_eligible_asset_ids",
+    "_stage2_eligible_selection",
+    "_state_mission_id",
+    "_string_list",
+    "_verdict_answer",
+    "_verdict_attempts_by_obligation",
+    "_verdict_from_model",
+    "_verify_batch_obligations",
+    "_verify_one_obligation",
+    "_with_obligation_close_gate",
+    "_with_obligation_roles",
+    "_within_deep_test_quota",
+]

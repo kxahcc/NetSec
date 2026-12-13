@@ -58,6 +58,9 @@ No V2 registry classification or YAML migration ledger is required or allowed.
 
 Current first-party pack depth includes:
 
+- deterministic pack manifest identity bound to version, owner, source,
+  dependencies, capability descriptors and provider chains; duplicate pack or
+  capability identities and missing/cyclic dependencies fail closed;
 - encoding/hash/classical transforms and bounded number-theory operations in `crypto`;
 - binary identity, hashes, entropy, ELF metadata and bounded ASCII/UTF-16 strings in `binary-re`;
 - media identity, filesystem metadata and embedded-signature offsets in `forensics`;
@@ -65,6 +68,77 @@ Current first-party pack depth includes:
   protocol hierarchy. Missing binaries remain explicit observation errors and do not crash the run;
 - safe ZIP/TAR listing and generic flag-candidate discovery in `ctf`. A flag candidate is an
   observation only and never an accepted result without an evaluator or verifier.
+
+`capability.search` returns the manifest hash and provenance for each match and
+records the full active manifests in its observation. Activation includes the
+pack's dependency closure inside the environment allow-list; a disallowed or
+missing dependency cannot be partially activated.
+
+These domain primitives are a frozen experiment set. They are evidence for the
+capability-pack boundary, not permission to continue stacking providers before
+the control-plane decomposition and architecture gates pass.
+
+## Implementation sequence
+
+Phase 3 work is admitted as complete vertical slices. Each slice must finish its
+contract test, fake/held-out provider test, preflight behavior, context
+projection and cleanup/terminal behavior before the next slice starts.
+
+1. **Capability manifest and provenance**
+   - versioned pack manifest; owner, provider, dependency and trust metadata;
+   - deterministic manifest hash independent of active task and prompt history;
+   - invalid or unsupported manifests fail closed with an observation.
+2. **Execution environment and provider chains**
+   - one `ExecutionEnvironment` contract for local VM, container, platform sandbox,
+     remote MCP and hybrid;
+   - provider resolution requires both an environment advertisement and a
+     registered handler;
+   - missing capabilities produce bounded observations, never an import/startup
+     crash.
+3. **Pack discovery and activation**
+   - installed catalog, environment ceiling and active pack set are distinct;
+   - `capability.search` activates only packs inside the ceiling;
+   - activation changes the next stable context tail without rewriting history.
+4. **Domain packs**
+   - web/API, generic exec/white-box, crypto, binary/RE, forensics, CTF and host/AD;
+   - every pack uses the same AgentKernel, ToolRuntime, evidence, Judge and
+     terminal path;
+   - domain-specific code is limited to descriptors and provider handlers.
+5. **Remote/MCP and portable execution**
+   - native process, platform API, remote MCP and Python-runtime providers share
+     one capability identity;
+   - fake platform/MCP providers prove that no local Kali binary is required for
+     HTTP, script, file and evaluator tasks;
+   - SQLite, filesystem artifacts and ordinary process I/O are sufficient for the
+     portable profile.
+6. **Competition/challenge session**
+   - `ChallengeSession` owns task prompt, attachments, isolation, deadline,
+     cancellation, retry and artifact/log retention;
+   - benchmark adapters declare target, evaluator and submission schema only;
+   - adding or changing an adapter cannot modify Kernel, Judge, settlement or
+     model-command parsing.
+
+## Required regressions
+
+- provider-chain resolution with advertised-but-unhandled, missing-binary,
+  timeout, read-only fallback and mutation-no-fallback cases;
+- dynamic search and activation under `kali-full`, `container-portable`,
+  `competition-sandbox` and `mcp-only` profiles;
+- eight-domain holdout on one Kernel with task type used only for classification;
+- portable fake-platform run with no UI, PostgreSQL, Docker or Kali-only binary;
+- terminal/cancel/restart cleanup for persistent shell, browser and remote
+  session providers;
+- `capability_health` and missing-capability observations remain visible in the
+  next model context without entering the stable prefix;
+- a new declarative adapter run requires zero edits to control-plane kernel,
+  Judge, settlement or command parsing.
+
+## Admission rule
+
+Phase 3 cannot resume implementation unless the control-plane ownership gate,
+release unit suite and holdout suite are green on a clean commit. A phase slice
+that requires a new Host claim contract, settlement branch, benchmark-name
+branch or model-command parser is an architecture regression and is rejected.
 
 ## Domain acceptance
 

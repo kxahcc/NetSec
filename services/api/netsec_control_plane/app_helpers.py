@@ -34,7 +34,7 @@ from filelock import FileLock
 
 from pathlib import Path
 
-from typing import Any, Literal
+from typing import Any
 
 
 import urllib.request
@@ -50,12 +50,6 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import bindparam, create_engine, text
 
 from starlette.exceptions import HTTPException as StarletteHTTPException
-
-
-
-
-
-
 
 
 from netsec_skill_service import NetSecSkill, SkillRegistry, SkillStatus
@@ -277,6 +271,7 @@ from .agent_context_service import (
 )
 from . import agent_model_builder as _agent_model_builder
 from . import agent_history_projection as _agent_history_projection
+
 _AGENT_HISTORY_EVENT_TYPES = _agent_history_projection._AGENT_HISTORY_EVENT_TYPES
 _agent_history_rows = _agent_history_projection._agent_history_rows
 from .agent_runtime import (
@@ -289,7 +284,6 @@ from .agent_task_contract import is_target_agent_task
 from .http_exchanges import HttpExchange, HttpExchangeStore
 
 
-
 from .context_planner import _required_tool_ids
 
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
@@ -297,7 +291,34 @@ from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
 
 
-def _asm_hypotheses_for_handoff(findings: Any, *, fallback_binding: str = "") -> tuple[Any, ...]:
+from .runtime_dispatch_projection import (
+    _collect_runtime_dispatch_jobs as _collect_runtime_dispatch_jobs,
+    _collect_worker_pool_runners as _collect_worker_pool_runners,
+    _latest_event_of_type as _latest_event_of_type,
+    _latest_event_of_types as _latest_event_of_types,
+    _runtime_dispatch_decision_from_payload as _runtime_dispatch_decision_from_payload,
+    _runtime_dispatch_next_action as _runtime_dispatch_next_action,
+    _runtime_dispatch_normalize_category as _runtime_dispatch_normalize_category,
+    _runtime_dispatch_result_next_action as _runtime_dispatch_result_next_action,
+    _runtime_dispatch_status_category as _runtime_dispatch_status_category,
+    _worker_pool_runner_record_from_event as _worker_pool_runner_record_from_event,
+)
+
+
+from .mcp_event_projection import (
+    _external_mcp_call_requires_confirmation as _external_mcp_call_requires_confirmation,
+    _external_mcp_tool_call_event_payload as _external_mcp_tool_call_event_payload,
+    _external_mcp_tool_call_event_type as _external_mcp_tool_call_event_type,
+    _mcp_resource_read_event_payload as _mcp_resource_read_event_payload,
+    _mcp_resource_read_event_type as _mcp_resource_read_event_type,
+    _mcp_resources_list_event_payload as _mcp_resources_list_event_payload,
+    _mcp_resources_list_event_type as _mcp_resources_list_event_type,
+)
+
+
+def _asm_hypotheses_for_handoff(
+    findings: Any, *, fallback_binding: str = ""
+) -> tuple[Any, ...]:
     """Turn Stage 1 candidate findings into the shared L4 hypothesis contract.
 
     The handoff used to carry only ``CandidateFinding`` rows, so Host received
@@ -311,13 +332,14 @@ def _asm_hypotheses_for_handoff(findings: Any, *, fallback_binding: str = "") ->
     from .asm_depth import hypotheses_from_findings
 
     hypotheses: list[Any] = []
-    for payload in hypotheses_from_findings(findings, fallback_binding=fallback_binding):
+    for payload in hypotheses_from_findings(
+        findings, fallback_binding=fallback_binding
+    ):
         try:
             hypotheses.append(Hypothesis.model_validate(payload))
         except ValueError:
             continue
     return tuple(hypotheses)
-
 
 
 from .model_config import (
@@ -333,26 +355,10 @@ from .mission_identity import (
     stage1_mission_id,
 )
 
-from .mcp_config import (
-    MCPConnectorDocument,
-    MCPToolSchemaDocument,
-)
-
-from .mcp_tool_call import (
-    MCPExternalToolCallRequest,
-    MCPExternalToolCallResponse,
-    MCPResourceListRequest,
-    MCPResourceListResponse,
-    MCPResourceReadRequest,
-    MCPResourceReadResponse,
-)
 
 from .operator_intake import (
     OperatorIntakePlan,
 )
-
-
-
 
 
 from .server import ServerSettings
@@ -398,7 +404,9 @@ _graph_edges_from_relations = _asset_graph_projection._graph_edges_from_relation
 _looks_like_ip_literal = _asset_graph_projection._looks_like_ip_literal
 _split_host_port = _asset_graph_projection._split_host_port
 _web_service_label = _asset_graph_projection._web_service_label
-_FLOW_STATE_CACHE_MAX_AGE_SECONDS = _flow_state_projection._FLOW_STATE_CACHE_MAX_AGE_SECONDS
+_FLOW_STATE_CACHE_MAX_AGE_SECONDS = (
+    _flow_state_projection._FLOW_STATE_CACHE_MAX_AGE_SECONDS
+)
 _STATEFUL_EVENT_PREFIXES = _flow_state_projection._STATEFUL_EVENT_PREFIXES
 _TOOL_CALL_EVENT_TYPES = _flow_state_projection._TOOL_CALL_EVENT_TYPES
 _cached_flow_state = _flow_state_projection._cached_flow_state
@@ -413,7 +421,9 @@ _flow_state_cache = _flow_state_projection._flow_state_cache
 _flow_state_cache_lock = _flow_state_projection._flow_state_cache_lock
 _flow_steps = _flow_state_projection._flow_steps
 _flow_survey_is_open = _flow_state_projection._flow_survey_is_open
-_judgement_is_observation_evidence = _flow_state_projection._judgement_is_observation_evidence
+_judgement_is_observation_evidence = (
+    _flow_state_projection._judgement_is_observation_evidence
+)
 _latest_graph_run_status = _flow_state_projection._latest_graph_run_status
 _latest_host_run_status = _flow_state_projection._latest_host_run_status
 _latest_selected_target_routes = _flow_state_projection._latest_selected_target_routes
@@ -430,15 +440,29 @@ build_provider = _agent_model_builder.build_provider
 _JUDGE_OBSERVATION_BUDGET_CHARS = _agent_model_builder._JUDGE_OBSERVATION_BUDGET_CHARS
 _JUDGE_OBSERVATION_FIELD_CHARS = _agent_model_builder._JUDGE_OBSERVATION_FIELD_CHARS
 _JUDGE_OBSERVATION_LIST_ITEMS = _agent_model_builder._JUDGE_OBSERVATION_LIST_ITEMS
-_build_knowledge_langchain_chat_model = _agent_model_builder._build_knowledge_langchain_chat_model
-_build_llm_hypothesis_proposer_from_model_config = _agent_model_builder._build_llm_hypothesis_proposer_from_model_config
-_build_llm_intake_router_from_model_config = _agent_model_builder._build_llm_intake_router_from_model_config
-_build_llm_obligation_experiment_from_model_config = _agent_model_builder._build_llm_obligation_experiment_from_model_config
-_build_llm_obligation_selector_from_model_config = _agent_model_builder._build_llm_obligation_selector_from_model_config
-_build_llm_obligation_verdict_from_model_config = _agent_model_builder._build_llm_obligation_verdict_from_model_config
+_build_knowledge_langchain_chat_model = (
+    _agent_model_builder._build_knowledge_langchain_chat_model
+)
+_build_llm_hypothesis_proposer_from_model_config = (
+    _agent_model_builder._build_llm_hypothesis_proposer_from_model_config
+)
+_build_llm_intake_router_from_model_config = (
+    _agent_model_builder._build_llm_intake_router_from_model_config
+)
+_build_llm_obligation_experiment_from_model_config = (
+    _agent_model_builder._build_llm_obligation_experiment_from_model_config
+)
+_build_llm_obligation_selector_from_model_config = (
+    _agent_model_builder._build_llm_obligation_selector_from_model_config
+)
+_build_llm_obligation_verdict_from_model_config = (
+    _agent_model_builder._build_llm_obligation_verdict_from_model_config
+)
 _judge_experiment_block = _agent_model_builder._judge_experiment_block
 _judge_experiment_digest = _agent_model_builder._judge_experiment_digest
-_load_json_object_from_model_content = _agent_model_builder._load_json_object_from_model_content
+_load_json_object_from_model_content = (
+    _agent_model_builder._load_json_object_from_model_content
+)
 _require_configured_model_role = _agent_model_builder._require_configured_model_role
 obligation_experiment_prompt = _agent_model_builder.obligation_experiment_prompt
 obligation_verdict_prompt = _agent_model_builder.obligation_verdict_prompt
@@ -449,10 +473,6 @@ from .tool_capabilities import (
 
 
 from .app_models import (
-    AgentRuntimeDispatchDecision,
-    AgentRuntimeDispatchJobRecord,
-    AgentRuntimeDispatchTaskResult,
-    AgentRuntimeWorkerPoolRunnerRecord,
     EngagementSummary,
     HandoffPreviewRequest,
     HostExecutionPlan,
@@ -470,261 +490,258 @@ from .operator_intake import build_operator_intake_plan
 from .reporting import EngagementReportResponse
 
 __all__ = [
-    '_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES',
-    '_ENGAGEMENT_CLAIM_LOCKS',
-    '_ENGAGEMENT_CLAIM_LOCKS_GUARD',
-    '_EXPLICIT_RUNTIME_DISPATCH_WORKERS',
-    '_FLOW_STATE_CACHE_MAX_AGE_SECONDS',
-    '_HOST_STAGE_TARGET_RUNTIME_NODES',
-    '_KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS',
-    '_KNOWLEDGE_OWNER_CTX',
-    '_MODULE_PROFILE_PATH',
-    '_REPORT_CONFIG_PATH',
-    '_ReactSpaStaticFiles',
-    '_SAFE_RUNTIME_DISPATCH_WORKERS',
-    '_SKILL_FAMILY_RULES',
-    '_STATEFUL_EVENT_PREFIXES',
-    '_VULN_CLASS_KEYWORDS',
-    '_accepted_evidence_ids_from_judgements',
-    '_action_request_effective_asset_ids',
-    '_actionable_agent_action_candidates',
-    '_active_quotas_for_engagement',
-    '_active_quotas_from_events',
-    '_agent_action_candidate_from_web_repair_action',
-    '_agent_action_candidate_id',
-    '_agent_action_risk_from_safety_level',
-    '_agent_allowed_state_transitions',
-    '_agent_autonomy_mode',
-    '_agent_context_fingerprint',
-    '_agent_context_request_with_intake_defaults',
-    '_agent_framework_node_for_phase',
-    '_agent_proposal_prompt_hint',
-    '_agent_role_stage',
-    '_agent_scoped_web_assessment_response',
-    '_agent_transition_evidence',
-    '_append_web_repair_action_candidates',
-    '_assessment_for_stage2_handoff',
-    '_asset_attention_score',
-    '_asset_graph_sync_payload',
-    '_asset_target_binding',
-    '_attack_chain_assignments',
-    '_auto_forced_skill_refs',
-    '_autonomy_mode_for_context_plan',
-    '_bounded_agent_runtime_snapshot_for_web',
-    '_bounded_int',
-    '_browser_session_matches_url',
-    '_build_agent_context_response',
-    '_build_agent_context_response_impl',
-    '_build_agent_guidance_policy',
-    '_build_agent_knowledge_query',
-    '_build_agent_prompt_brief',
-    '_build_agent_safety_policy',
-    '_build_asset_graph',
-    'build_engagement_agent_tool_catalog',
-    '_build_flow_state',
-    '_build_framework_context_assembly',
-    '_build_knowledge_langchain_chat_model',
-    '_build_stage1_correlations',
-    '_build_stage1_recommendations',
-    '_build_stage2_handoffs',
-    '_cached_flow_state',
-    '_collect_runtime_dispatch_jobs',
-    '_collect_tool_result_envelopes',
-    '_collect_worker_pool_runners',
-    '_commands_for_tool_readiness',
-    '_compact_event_text',
-    '_context_cache_snapshot',
-    '_context_invalidation_signals',
-    '_coverage_from_web_assessment_events',
-    '_current_flow_phase',
-    '_cve_candidates_from_mcp_payload',
-    '_dedupe_asset_relations',
-    '_dedupe_evidence_judgements',
-    '_dedupe_preserve_order',
-    '_dedupe_strings',
-    '_dedupe_terms',
-    '_derive_asset_web_coverage',
-    '_dicts_from_any',
-    '_distill_evidence_learned_pass',
-    '_downgrade_action_parts',
-    '_engagement_claim_lock',
-    '_engagement_skill_selection',
-    '_engagement_summary',
-    '_enrich_finding_channel',
-    '_evaluate_agent_proposal',
-    '_evidence_refs_from_payload',
-    '_external_mcp_call_requires_confirmation',
-    '_external_mcp_server_index',
-    '_external_mcp_tool_call_event_payload',
-    '_external_mcp_tool_call_event_type',
-    '_external_ref_node',
-    '_find_agent_tool_capability',
-    '_find_reusable_action_request',
-    '_first_domain_like_root',
-    '_flow_has_gate',
-    '_flow_survey_is_open',
-    '_flow_recommendations',
-    '_flow_state_cache',
-    '_flow_state_cache_lock',
-    '_flow_steps',
-    '_framework_web_assessment_id',
-    '_host_run_context_sort_key',
-    '_host_runs_signature',
-    '_derive_web_existence_refs_from_tool_evidence',
-    '_derive_web_access_refs_from_tool_evidence',
-    '_derive_candidate_findings_from_web_surface',
-    '_sync_host_runs_with_pool_state',
-    '_host_target_label',
-    '_interaction_public_host',
-    '_json_object_slice',
-    '_knowledge_bootstrap_cache',
-    '_knowledge_bootstrap_cache_lock',
-    '_knowledge_hit_source_id',
-    '_lab_default_credentials',
-    '_langgraph_checkpoint_uri',
-    '_latest_event_of_type',
-    '_latest_event_of_types',
-    '_latest_intake_is_direct_host',
-    '_latest_operator_intake_event',
-    '_load_module_index_profile',
-    '_load_report_language',
-    '_looks_like_ip',
-    '_mcp_offline_alternative_warnings',
-    '_mcp_resource_read_event_payload',
-    '_mcp_resource_read_event_type',
-    '_mcp_resources_list_event_payload',
-    '_mcp_resources_list_event_type',
-    '_merge_agent_web_surfaces',
-    '_merge_browser_session_headers',
-    '_merge_contract_rows',
-    '_mission_conversation_graph_run_id',
-    '_mission_conversation_id',
-    '_mission_knowledge_selection',
-    '_mount_operator_console',
-    '_normalize_evidence_judgements',
-    '_normalize_external_mcp_tool_arguments',
-    '_normalize_tool_lookup_name',
-    '_normalize_tool_result_envelope_lifecycle',
-    '_observed_path_module',
-    '_offline_eval_for_engagement',
-    '_operator_conversation_tail',
-    '_operator_conversation_turn_for_event',
-    '_operator_event_role',
-    '_operator_event_summary',
-    '_operator_intake_history_response',
-    '_operator_intake_plan_from_event',
-    '_operator_intake_reusable_summaries',
-    '_parse_llm_json_text',
-    '_parse_service_asset_value',
-    '_passive_discovery_relations_from_events',
-    '_payload_list',
-    '_payload_str',
-    '_persist_network_context_results',
-    '_post_json_urllib',
-    '_project_web_traffic_channel_attempt',
-    '_projected_runtime_explicit_tasks',
-    '_prompt_injection_warnings',
-    '_proposal_transition_requires_gate',
-    '_purge_engagement_checkpoints',
-    '_quota_state_response',
-    '_react_console_dist',
-    '_react_console_index',
-    '_recommend_skills_with_llm',
-    '_record_web_surface_probe_assessment',
-    '_record_zap_scan_exchange',
-    '_recorded_tool_manifest_hash',
-    '_redacted_checkpoint_location',
-    '_require_knowledge_document_service',
-    '_resolve_agent_role',
-    '_runtime_dispatch_next_action',
-    '_runtime_dispatch_normalize_category',
-    '_runtime_dispatch_result_next_action',
-    '_runtime_dispatch_status_category',
-    '_runtime_projection_lock',
-    '_runtime_secret_fingerprint',
-    '_runtime_task_knowledge_enabled',
-    '_runtime_task_projection',
-    '_safe_float',
-    '_save_report_language',
-    '_scope_events_for_agent_context',
-    '_scope_roots_from_event',
-    '_search_agent_knowledge',
-    '_select_agent_context_assets',
-    '_select_agent_host_run',
-    '_select_events_after_cursor',
-    '_selected_knowledge_hits',
-    '_skill_body_preview',
-    '_skill_draft_summary',
-    '_skill_keyword_matches',
-    '_skill_name_from_failure_mode',
-    '_skill_name_from_ref',
-    '_skill_path_under',
-    '_skill_recommendation_row',
-    '_skill_resource_summaries',
-    '_skill_resource_summary',
-    '_skill_summary',
-    '_sse_frame',
-    '_stage1_action_lineage',
-    '_stale_skill_reference_warnings',
-    '_stateful_event_signature',
-    '_store_flow_state_cache',
-    '_store_runtime_projection',
-    '_strings_from_any',
-    '_successful_web_surface_asset_ids',
-    '_successful_web_surface_evidence_refs',
-    '_temporary_model_provider_environment',
-    '_tool_catalog_manifest_hash',
-    '_tool_result_envelope_summary',
-    '_tool_result_is_refreshable_success',
-    '_tool_result_lifecycle_key',
-    '_tool_result_lineage_matches_context',
-    '_tool_result_matches_context',
-    '_unique_terms',
-    '_unwrap_llm_message_parts',
-    '_validate_external_mcp_tool_arguments',
-    '_validate_subagent_result_contract',
-    '_validation_plan_for_finding',
-    '_warmup_context_caches',
-    '_web_assessment_response',
-    '_web_service_label',
-    '_websocket_transport_supported',
-    '_with_validation_plans',
-    '_worker_pool_runner_record_from_event',
-    '_write_cve_enrichment_artifact',
-    '_readiness_cache',
-    '_readiness_cache_lock',
-    '_READINESS_CACHE_MAX_AGE_SECONDS',
-    '_agent_runtime_cache',
-    '_agent_runtime_cache_lock',
-    '_live_report_cache',
-    '_AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS',
-    '_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS',
-    '_mission_projection_cache',
-    '_mission_projection_cache_lock',
-    '_MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS',
-    '_system_status_recommended_actions',
-    '_install_hint_for_system_tool',
-    '_model_provider_probe_tools',
-    '_build_operator_intake_plan_for_control_plane',
-    '_subagent_profile_registry',
-    '_build_llm_intake_router_from_model_config',
-    '_build_llm_obligation_selector_from_model_config',
-    '_build_llm_hypothesis_proposer_from_model_config',
-    '_build_llm_obligation_experiment_from_model_config',
-    '_build_llm_obligation_verdict_from_model_config',
-    'obligation_experiment_prompt',
-    'obligation_verdict_prompt',
-    '_load_json_object_from_model_content',
-    '_require_configured_model_role',
-    '_engagement_run_analytics_payload',
-    '_passive_discovery_bootstrap_lock',
-    '_passive_discovery_graph_continue_last',
-    '_PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS',
-    '_ANALYTICS_STAGE_KINDS',
+    "_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES",
+    "_ENGAGEMENT_CLAIM_LOCKS",
+    "_ENGAGEMENT_CLAIM_LOCKS_GUARD",
+    "_EXPLICIT_RUNTIME_DISPATCH_WORKERS",
+    "_FLOW_STATE_CACHE_MAX_AGE_SECONDS",
+    "_HOST_STAGE_TARGET_RUNTIME_NODES",
+    "_KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS",
+    "_KNOWLEDGE_OWNER_CTX",
+    "_MODULE_PROFILE_PATH",
+    "_REPORT_CONFIG_PATH",
+    "_ReactSpaStaticFiles",
+    "_SAFE_RUNTIME_DISPATCH_WORKERS",
+    "_SKILL_FAMILY_RULES",
+    "_STATEFUL_EVENT_PREFIXES",
+    "_VULN_CLASS_KEYWORDS",
+    "_accepted_evidence_ids_from_judgements",
+    "_action_request_effective_asset_ids",
+    "_actionable_agent_action_candidates",
+    "_active_quotas_for_engagement",
+    "_active_quotas_from_events",
+    "_agent_action_candidate_from_web_repair_action",
+    "_agent_action_candidate_id",
+    "_agent_action_risk_from_safety_level",
+    "_agent_allowed_state_transitions",
+    "_agent_autonomy_mode",
+    "_agent_context_fingerprint",
+    "_agent_context_request_with_intake_defaults",
+    "_agent_framework_node_for_phase",
+    "_agent_proposal_prompt_hint",
+    "_agent_role_stage",
+    "_agent_scoped_web_assessment_response",
+    "_agent_transition_evidence",
+    "_append_web_repair_action_candidates",
+    "_assessment_for_stage2_handoff",
+    "_asset_attention_score",
+    "_asset_graph_sync_payload",
+    "_asset_target_binding",
+    "_attack_chain_assignments",
+    "_auto_forced_skill_refs",
+    "_autonomy_mode_for_context_plan",
+    "_bounded_agent_runtime_snapshot_for_web",
+    "_bounded_int",
+    "_browser_session_matches_url",
+    "_build_agent_context_response",
+    "_build_agent_context_response_impl",
+    "_build_agent_guidance_policy",
+    "_build_agent_knowledge_query",
+    "_build_agent_prompt_brief",
+    "_build_agent_safety_policy",
+    "_build_asset_graph",
+    "build_engagement_agent_tool_catalog",
+    "_build_flow_state",
+    "_build_framework_context_assembly",
+    "_build_knowledge_langchain_chat_model",
+    "_build_stage1_correlations",
+    "_build_stage1_recommendations",
+    "_build_stage2_handoffs",
+    "_cached_flow_state",
+    "_collect_runtime_dispatch_jobs",
+    "_collect_tool_result_envelopes",
+    "_collect_worker_pool_runners",
+    "_commands_for_tool_readiness",
+    "_compact_event_text",
+    "_context_cache_snapshot",
+    "_context_invalidation_signals",
+    "_coverage_from_web_assessment_events",
+    "_current_flow_phase",
+    "_cve_candidates_from_mcp_payload",
+    "_dedupe_asset_relations",
+    "_dedupe_evidence_judgements",
+    "_dedupe_preserve_order",
+    "_dedupe_strings",
+    "_dedupe_terms",
+    "_derive_asset_web_coverage",
+    "_dicts_from_any",
+    "_distill_evidence_learned_pass",
+    "_downgrade_action_parts",
+    "_engagement_claim_lock",
+    "_engagement_skill_selection",
+    "_engagement_summary",
+    "_enrich_finding_channel",
+    "_evaluate_agent_proposal",
+    "_evidence_refs_from_payload",
+    "_external_mcp_call_requires_confirmation",
+    "_external_mcp_server_index",
+    "_external_mcp_tool_call_event_payload",
+    "_external_mcp_tool_call_event_type",
+    "_external_ref_node",
+    "_find_agent_tool_capability",
+    "_find_reusable_action_request",
+    "_first_domain_like_root",
+    "_flow_has_gate",
+    "_flow_survey_is_open",
+    "_flow_recommendations",
+    "_flow_state_cache",
+    "_flow_state_cache_lock",
+    "_flow_steps",
+    "_framework_web_assessment_id",
+    "_host_run_context_sort_key",
+    "_host_runs_signature",
+    "_derive_web_existence_refs_from_tool_evidence",
+    "_derive_web_access_refs_from_tool_evidence",
+    "_derive_candidate_findings_from_web_surface",
+    "_sync_host_runs_with_pool_state",
+    "_host_target_label",
+    "_interaction_public_host",
+    "_json_object_slice",
+    "_knowledge_bootstrap_cache",
+    "_knowledge_bootstrap_cache_lock",
+    "_knowledge_hit_source_id",
+    "_lab_default_credentials",
+    "_langgraph_checkpoint_uri",
+    "_latest_event_of_type",
+    "_latest_event_of_types",
+    "_latest_intake_is_direct_host",
+    "_latest_operator_intake_event",
+    "_load_module_index_profile",
+    "_load_report_language",
+    "_looks_like_ip",
+    "_mcp_offline_alternative_warnings",
+    "_mcp_resource_read_event_payload",
+    "_mcp_resource_read_event_type",
+    "_mcp_resources_list_event_payload",
+    "_mcp_resources_list_event_type",
+    "_merge_agent_web_surfaces",
+    "_merge_browser_session_headers",
+    "_merge_contract_rows",
+    "_mission_conversation_graph_run_id",
+    "_mission_conversation_id",
+    "_mission_knowledge_selection",
+    "_mount_operator_console",
+    "_normalize_evidence_judgements",
+    "_normalize_external_mcp_tool_arguments",
+    "_normalize_tool_lookup_name",
+    "_normalize_tool_result_envelope_lifecycle",
+    "_observed_path_module",
+    "_offline_eval_for_engagement",
+    "_operator_conversation_tail",
+    "_operator_conversation_turn_for_event",
+    "_operator_event_role",
+    "_operator_event_summary",
+    "_operator_intake_history_response",
+    "_operator_intake_plan_from_event",
+    "_operator_intake_reusable_summaries",
+    "_parse_llm_json_text",
+    "_parse_service_asset_value",
+    "_passive_discovery_relations_from_events",
+    "_payload_list",
+    "_payload_str",
+    "_persist_network_context_results",
+    "_post_json_urllib",
+    "_project_web_traffic_channel_attempt",
+    "_projected_runtime_explicit_tasks",
+    "_prompt_injection_warnings",
+    "_proposal_transition_requires_gate",
+    "_purge_engagement_checkpoints",
+    "_quota_state_response",
+    "_react_console_dist",
+    "_react_console_index",
+    "_recommend_skills_with_llm",
+    "_record_web_surface_probe_assessment",
+    "_record_zap_scan_exchange",
+    "_recorded_tool_manifest_hash",
+    "_redacted_checkpoint_location",
+    "_require_knowledge_document_service",
+    "_resolve_agent_role",
+    "_runtime_dispatch_next_action",
+    "_runtime_dispatch_normalize_category",
+    "_runtime_dispatch_result_next_action",
+    "_runtime_dispatch_status_category",
+    "_runtime_projection_lock",
+    "_runtime_secret_fingerprint",
+    "_runtime_task_knowledge_enabled",
+    "_runtime_task_projection",
+    "_safe_float",
+    "_save_report_language",
+    "_scope_events_for_agent_context",
+    "_scope_roots_from_event",
+    "_search_agent_knowledge",
+    "_select_agent_context_assets",
+    "_select_agent_host_run",
+    "_select_events_after_cursor",
+    "_selected_knowledge_hits",
+    "_skill_body_preview",
+    "_skill_draft_summary",
+    "_skill_keyword_matches",
+    "_skill_name_from_failure_mode",
+    "_skill_name_from_ref",
+    "_skill_path_under",
+    "_skill_recommendation_row",
+    "_skill_resource_summaries",
+    "_skill_resource_summary",
+    "_skill_summary",
+    "_sse_frame",
+    "_stage1_action_lineage",
+    "_stale_skill_reference_warnings",
+    "_stateful_event_signature",
+    "_store_flow_state_cache",
+    "_store_runtime_projection",
+    "_strings_from_any",
+    "_successful_web_surface_asset_ids",
+    "_successful_web_surface_evidence_refs",
+    "_temporary_model_provider_environment",
+    "_tool_catalog_manifest_hash",
+    "_tool_result_envelope_summary",
+    "_tool_result_is_refreshable_success",
+    "_tool_result_lifecycle_key",
+    "_tool_result_lineage_matches_context",
+    "_tool_result_matches_context",
+    "_unique_terms",
+    "_unwrap_llm_message_parts",
+    "_validate_external_mcp_tool_arguments",
+    "_validate_subagent_result_contract",
+    "_validation_plan_for_finding",
+    "_warmup_context_caches",
+    "_web_assessment_response",
+    "_web_service_label",
+    "_websocket_transport_supported",
+    "_with_validation_plans",
+    "_worker_pool_runner_record_from_event",
+    "_write_cve_enrichment_artifact",
+    "_readiness_cache",
+    "_readiness_cache_lock",
+    "_READINESS_CACHE_MAX_AGE_SECONDS",
+    "_agent_runtime_cache",
+    "_agent_runtime_cache_lock",
+    "_live_report_cache",
+    "_AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS",
+    "_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS",
+    "_mission_projection_cache",
+    "_mission_projection_cache_lock",
+    "_MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS",
+    "_system_status_recommended_actions",
+    "_install_hint_for_system_tool",
+    "_model_provider_probe_tools",
+    "_build_operator_intake_plan_for_control_plane",
+    "_subagent_profile_registry",
+    "_build_llm_intake_router_from_model_config",
+    "_build_llm_obligation_selector_from_model_config",
+    "_build_llm_hypothesis_proposer_from_model_config",
+    "_build_llm_obligation_experiment_from_model_config",
+    "_build_llm_obligation_verdict_from_model_config",
+    "obligation_experiment_prompt",
+    "obligation_verdict_prompt",
+    "_load_json_object_from_model_content",
+    "_require_configured_model_role",
+    "_engagement_run_analytics_payload",
+    "_passive_discovery_bootstrap_lock",
+    "_passive_discovery_graph_continue_last",
+    "_PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS",
+    "_ANALYTICS_STAGE_KINDS",
 ]
-
-
-
 
 
 _SAFE_RUNTIME_DISPATCH_WORKERS = {
@@ -744,8 +761,8 @@ _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
     "host_pentest",
 }
 
-@contextlib.contextmanager
 
+@contextlib.contextmanager
 class _ReactSpaStaticFiles(StaticFiles):
     """Serve the React build while preserving client-side routes on reload."""
 
@@ -772,16 +789,19 @@ class _ReactSpaStaticFiles(StaticFiles):
             r"-[A-Za-z0-9_-]{8,}\.(?:js|css)$",
             Path(path).name,
         ):
-            response.headers["Cache-Control"] = (
-                "public, max-age=31536000, immutable"
-            )
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
+
 
 def _mount_operator_console(app: FastAPI) -> None:
     _mount_artifact_preview(app)
     react_dist = _react_console_dist()
     if _react_console_index().exists():
-        app.mount("/app", _ReactSpaStaticFiles(directory=react_dist, html=True), name="react_operator_console")
+        app.mount(
+            "/app",
+            _ReactSpaStaticFiles(directory=react_dist, html=True),
+            name="react_operator_console",
+        )
         return
 
     @app.get("/app/", include_in_schema=False, response_class=PlainTextResponse)
@@ -829,8 +849,11 @@ def _mount_console_entry_redirects(app: FastAPI) -> None:
         head = entry.split("/", 1)[0].strip("/")
         if head in CONSOLE_ENTRY_PATHS:
             rest = entry.lstrip("/")
-            return RedirectResponse(f"/app/{rest}" if rest else "/app/", status_code=307)
+            return RedirectResponse(
+                f"/app/{rest}" if rest else "/app/", status_code=307
+            )
         raise StarletteHTTPException(status_code=404, detail="Not Found")
+
 
 _ARTIFACT_PREVIEW_MEDIA = {
     ".png": "image/png",
@@ -844,6 +867,7 @@ _ARTIFACT_PREVIEW_MEDIA = {
 # evidence roots, with a hard size cap.
 _ARTIFACT_PREVIEW_ROOTS = ("artifacts", "runtime/evidence", "evidence")
 _ARTIFACT_PREVIEW_MAX_BYTES = 12 * 1024 * 1024
+
 
 def _artifact_preview_candidate(workspace_root: Path, uri: str) -> Path | None:
     cleaned = str(uri or "").strip().lstrip("/")
@@ -865,6 +889,7 @@ def _artifact_preview_candidate(workspace_root: Path, uri: str) -> Path | None:
             return candidate
     return None
 
+
 def _mount_artifact_preview(app: FastAPI) -> None:
     """Serve evidence screenshots so the console can render them inline.
 
@@ -878,24 +903,43 @@ def _mount_artifact_preview(app: FastAPI) -> None:
         path = _artifact_preview_candidate(workspace_root, uri)
         media_type = _ARTIFACT_PREVIEW_MEDIA.get(path.suffix.lower()) if path else None
         if path is None or media_type is None or not path.is_file():
-            raise StarletteHTTPException(status_code=404, detail="artifact preview not available")
+            raise StarletteHTTPException(
+                status_code=404, detail="artifact preview not available"
+            )
         try:
             if path.stat().st_size > _ARTIFACT_PREVIEW_MAX_BYTES:
-                raise StarletteHTTPException(status_code=413, detail="artifact too large to preview")
+                raise StarletteHTTPException(
+                    status_code=413, detail="artifact too large to preview"
+                )
         except OSError as exc:
-            raise StarletteHTTPException(status_code=404, detail="artifact preview not available") from exc
-        return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=300"})
+            raise StarletteHTTPException(
+                status_code=404, detail="artifact preview not available"
+            ) from exc
+        return FileResponse(
+            path,
+            media_type=media_type,
+            headers={"Cache-Control": "private, max-age=300"},
+        )
+
 
 def _react_console_dist() -> Path:
     return Path(__file__).resolve().parents[3] / "apps" / "web" / "dist"
 
+
 def _react_console_index() -> Path:
     return _react_console_dist() / "index.html"
 
-def _websocket_transport_supported() -> bool:
-    return importlib.util.find_spec("websockets") is not None or importlib.util.find_spec("wsproto") is not None
 
-def _offline_eval_for_engagement(engagement: EngagementRecord) -> FlowEvalResponse | None:
+def _websocket_transport_supported() -> bool:
+    return (
+        importlib.util.find_spec("websockets") is not None
+        or importlib.util.find_spec("wsproto") is not None
+    )
+
+
+def _offline_eval_for_engagement(
+    engagement: EngagementRecord,
+) -> FlowEvalResponse | None:
     root = _first_domain_like_root(engagement.scope_snapshot.allowed_roots)
     if not root:
         return None
@@ -906,6 +950,7 @@ def _offline_eval_for_engagement(engagement: EngagementRecord) -> FlowEvalRespon
             risk_mode=engagement.scope_snapshot.risk_mode,
         )
     )
+
 
 def _first_domain_like_root(allowed_roots: tuple[str, ...]) -> str:
     for root in allowed_roots:
@@ -918,21 +963,65 @@ def _first_domain_like_root(allowed_roots: tuple[str, ...]) -> str:
     return ""
 
 
-
-
-
-
-
-
 _HOST_NODE_SKILL_TOKENS = {
-    "web_attack_channel_review": ("web", "http", "channel", "work_order", "injection", "xss", "sqli", "upload", "lfi", "csrf"),
-    "web_existence_validation": ("web", "http", "existence", "ffuf", "nuclei", "curl", "content"),
-    "web_access_validation": ("web", "access", "auth", "authorization", "idor", "injection", "xss", "upload", "lfi"),
+    "web_attack_channel_review": (
+        "web",
+        "http",
+        "channel",
+        "work_order",
+        "injection",
+        "xss",
+        "sqli",
+        "upload",
+        "lfi",
+        "csrf",
+    ),
+    "web_existence_validation": (
+        "web",
+        "http",
+        "existence",
+        "ffuf",
+        "nuclei",
+        "curl",
+        "content",
+    ),
+    "web_access_validation": (
+        "web",
+        "access",
+        "auth",
+        "authorization",
+        "idor",
+        "injection",
+        "xss",
+        "upload",
+        "lfi",
+    ),
     "l1_service_recheck": ("service", "port", "fingerprint", "nmap", "recon"),
-    "l2_hypothesis_generation": ("hypothesis", "ttp", "attack", "knowledge", "work_order"),
-    "l3_safe_validation": ("validation", "sqli", "xss", "upload", "lfi", "csrf", "auth", "injection"),
+    "l2_hypothesis_generation": (
+        "hypothesis",
+        "ttp",
+        "attack",
+        "knowledge",
+        "work_order",
+    ),
+    "l3_safe_validation": (
+        "validation",
+        "sqli",
+        "xss",
+        "upload",
+        "lfi",
+        "csrf",
+        "auth",
+        "injection",
+    ),
     "poc_strategy_selection": ("poc", "exploit", "metasploit", "strategy", "command"),
-    "command_primitive_verification": ("command", "primitive", "exec", "exploit", "readback"),
+    "command_primitive_verification": (
+        "command",
+        "primitive",
+        "exec",
+        "exploit",
+        "readback",
+    ),
     "l4_control_validation": ("control", "feedback", "l4", "exploit", "readback"),
     "l5_impact_validation": ("impact", "l5", "readback", "before_after", "oob"),
     "host_evidence_judge": ("evidence", "judge", "validation", "proof"),
@@ -978,8 +1067,9 @@ def select_skills_for_host_node(
     return available[:max_skills], forced[:max_skills]
 
 
-
-def _successful_web_surface_asset_ids(probe_run: WebSurfaceProbeRunResult) -> tuple[str, ...]:
+def _successful_web_surface_asset_ids(
+    probe_run: WebSurfaceProbeRunResult,
+) -> tuple[str, ...]:
     """Return assets with planned coverage or at least one real observation.
 
     Dry-run remains useful for contract tests and explicit previews, but a real
@@ -992,30 +1082,10 @@ def _successful_web_surface_asset_ids(probe_run: WebSurfaceProbeRunResult) -> tu
     return tuple(
         result.asset_id
         for result in probe_run.asset_results
-        if any(command_result.exit_code == 0 for command_result in result.command_results)
+        if any(
+            command_result.exit_code == 0 for command_result in result.command_results
+        )
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _input_points_from_candidates(findings: Iterable[Any]) -> tuple[Any, ...]:
@@ -1073,21 +1143,9 @@ def _merge_input_points(*groups: Iterable[Any]) -> tuple[Any, ...]:
     return tuple(merged)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _commands_for_tool_readiness(profile: WebSurfaceProbeProfile) -> tuple[WebSurfaceProbeCommand, ...]:
+def _commands_for_tool_readiness(
+    profile: WebSurfaceProbeProfile,
+) -> tuple[WebSurfaceProbeCommand, ...]:
     asset = Asset(
         asset_id="readiness-preview",
         asset_type=AssetType.SUBDOMAIN,
@@ -1095,7 +1153,10 @@ def _commands_for_tool_readiness(profile: WebSurfaceProbeProfile) -> tuple[WebSu
         status=AssetStatus.APPROVED,
         scope_snapshot_id="readiness-preview-scope",
     )
-    return tuple(WebSurfaceProbeWorker().run((asset,), profile=profile).planned_commands)
+    return tuple(
+        WebSurfaceProbeWorker().run((asset,), profile=profile).planned_commands
+    )
+
 
 def _append_web_repair_action_candidates(
     *,
@@ -1109,8 +1170,11 @@ def _append_web_repair_action_candidates(
         return None
     active_existing = tuple(
         candidate
-        for candidate in collect_agent_action_candidates(store.list_events(engagement_id))
-        if candidate.status not in {
+        for candidate in collect_agent_action_candidates(
+            store.list_events(engagement_id)
+        )
+        if candidate.status
+        not in {
             AgentActionCandidateStatus.REJECTED,
             AgentActionCandidateStatus.COMPLETED,
             AgentActionCandidateStatus.SUPERSEDED,
@@ -1134,7 +1198,8 @@ def _append_web_repair_action_candidates(
     )
     if not candidates:
         return None
-    return emit_control_plane_event(store,
+    return emit_control_plane_event(
+        store,
         engagement_id,
         event_type="agent_action.candidates_created",
         actor=actor,
@@ -1145,9 +1210,12 @@ def _append_web_repair_action_candidates(
             "source_run_id": probe_run.run_id,
             "source_plan_id": repair_plan.plan_id,
             "candidate_ids": [candidate.action_id for candidate in candidates],
-            "candidates": [candidate.model_dump(mode="json") for candidate in candidates],
+            "candidates": [
+                candidate.model_dump(mode="json") for candidate in candidates
+            ],
         },
     )
+
 
 def _agent_action_candidate_from_web_repair_action(
     *,
@@ -1157,7 +1225,9 @@ def _agent_action_candidate_from_web_repair_action(
     action: Any,
     safety_notes: tuple[str, ...],
 ) -> AgentActionCandidate:
-    advisory_inspection = str(getattr(action, "action_type", "") or "") == "inspect_tool_output"
+    advisory_inspection = (
+        str(getattr(action, "action_type", "") or "") == "inspect_tool_output"
+    )
     status = (
         AgentActionCandidateStatus.AWAITING_USER
         if action.requires_user_confirmation and not advisory_inspection
@@ -1168,7 +1238,9 @@ def _agent_action_candidate_from_web_repair_action(
         )
     )
     return AgentActionCandidate(
-        action_id=_agent_action_candidate_id(engagement_id, run_id, plan_id, action.action_id),
+        action_id=_agent_action_candidate_id(
+            engagement_id, run_id, plan_id, action.action_id
+        ),
         engagement_id=engagement_id,
         agent_role="web_asset_intelligence",
         source_run_id=run_id,
@@ -1191,9 +1263,13 @@ def _agent_action_candidate_from_web_repair_action(
         safety_notes=safety_notes,
     )
 
-def _agent_action_candidate_id(engagement_id: str, run_id: str, plan_id: str, source_action_id: str) -> str:
+
+def _agent_action_candidate_id(
+    engagement_id: str, run_id: str, plan_id: str, source_action_id: str
+) -> str:
     seed = "|".join((engagement_id, run_id, plan_id, source_action_id))
     return f"agent_action_{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:20]}"
+
 
 def _agent_action_risk_from_safety_level(safety_level: str) -> AgentActionRisk:
     normalized = safety_level.lower()
@@ -1204,6 +1280,7 @@ def _agent_action_risk_from_safety_level(safety_level: str) -> AgentActionRisk:
     if "high" in normalized:
         return AgentActionRisk.HIGH_RISK_GATE
     return AgentActionRisk.STAGE1_SAFE_PROFILE
+
 
 def _skill_summary(skill: NetSecSkill, *, enabled: bool = True) -> SkillSummary:
     return SkillSummary(
@@ -1219,18 +1296,15 @@ def _skill_summary(skill: NetSecSkill, *, enabled: bool = True) -> SkillSummary:
         applies_to=skill.applies_to.model_dump(mode="json"),
         tags=skill.tags,
         allowed_tools=skill.allowed_tools,
-        source="distilled_experience" if skill.kind.value == "experience" else "local_directory",
+        source="distilled_experience"
+        if skill.kind.value == "experience"
+        else "local_directory",
         path=skill.path,
     )
 
 
-
 #: How many obligation classes one Skill selection may key on.  More than a handful is
 #: the whole ledger, which is not "on demand" any more: the point is the work at hand.
-
-
-
-
 
 
 def _mission_conversation_id(
@@ -1241,12 +1315,15 @@ def _mission_conversation_id(
 ) -> str:
     """Resolve and validate the Conversation branch used by scoped context APIs."""
 
-    conversation_id = requested_conversation_id.strip() or mission.primary_conversation_id
+    conversation_id = (
+        requested_conversation_id.strip() or mission.primary_conversation_id
+    )
     conversation = next(
         (
             item
             for item in projection.conversations
-            if item.conversation_id == conversation_id and item.mission_id == mission.mission_id
+            if item.conversation_id == conversation_id
+            and item.mission_id == mission.mission_id
         ),
         None,
     )
@@ -1262,6 +1339,7 @@ def _mission_conversation_id(
         )
     return conversation_id
 
+
 def _mission_conversation_graph_run_id(
     *,
     mission: Mission,
@@ -1274,7 +1352,8 @@ def _mission_conversation_graph_run_id(
         (
             item
             for item in projection.conversations
-            if item.conversation_id == conversation_id and item.mission_id == mission.mission_id
+            if item.conversation_id == conversation_id
+            and item.mission_id == mission.mission_id
         ),
         None,
     )
@@ -1289,13 +1368,20 @@ def _mission_conversation_graph_run_id(
     matching_runs = tuple(
         item
         for item in projection.graph_runs
-        if item.conversation_id == conversation_id and item.mission_id == mission.mission_id
+        if item.conversation_id == conversation_id
+        and item.mission_id == mission.mission_id
     )
     if matching_runs:
-        return max(matching_runs, key=lambda item: (item.updated_at, item.created_at)).graph_run_id
-    if conversation_id == mission.primary_conversation_id and mission.active_graph_run_id:
+        return max(
+            matching_runs, key=lambda item: (item.updated_at, item.created_at)
+        ).graph_run_id
+    if (
+        conversation_id == mission.primary_conversation_id
+        and mission.active_graph_run_id
+    ):
         return mission.active_graph_run_id
     return graph_run_id_for(conversation_id)
+
 
 def _skill_draft_summary(record: SkillDraftRecord) -> SkillDraftSummary:
     summary = _skill_summary(record.skill)
@@ -1318,9 +1404,13 @@ def _skill_draft_summary(record: SkillDraftRecord) -> SkillDraftSummary:
     )
 
 
-
-def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> AgentRuntimeSnapshot:
-    from .agent_runtime import AgentRuntimeContextWindow, _reconcile_terminal_task_leases
+def _bounded_agent_runtime_snapshot_for_web(
+    snapshot: AgentRuntimeSnapshot,
+) -> AgentRuntimeSnapshot:
+    from .agent_runtime import (
+        AgentRuntimeContextWindow,
+        _reconcile_terminal_task_leases,
+    )
 
     """Trim the interactive read model to what the board actually renders.
 
@@ -1336,7 +1426,9 @@ def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> A
     asks for.
     """
 
-    def bound_window(window: AgentRuntimeContextWindow | None) -> AgentRuntimeContextWindow | None:
+    def bound_window(
+        window: AgentRuntimeContextWindow | None,
+    ) -> AgentRuntimeContextWindow | None:
         if window is None:
             return window
         return window.model_copy(
@@ -1367,7 +1459,9 @@ def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> A
     return snapshot.model_copy(
         update={
             "sessions": tuple(
-                session.model_copy(update={"context_window": bound_window(session.context_window)})
+                session.model_copy(
+                    update={"context_window": bound_window(session.context_window)}
+                )
                 for session in snapshot.sessions
             ),
             "tasks": tuple(_bounded_agent_runtime_task_for_web(task) for task in tasks),
@@ -1474,8 +1568,7 @@ def _bounded_agent_runtime_task_for_web(task: Any) -> Any:
             not str(key).startswith(_WORKER_RESUME_METADATA_PREFIXES)
             and str(key) not in _WEB_TASK_METADATA_DENY_KEYS
             and (
-                str(key) in _WEB_TASK_METADATA_KEYS
-                or _small_web_metadata_value(value)
+                str(key) in _WEB_TASK_METADATA_KEYS or _small_web_metadata_value(value)
             )
         )
     }
@@ -1490,10 +1583,13 @@ def _small_web_metadata_value(value: Any) -> bool:
     if isinstance(value, str):
         return len(value) <= 4000
     try:
-        encoded = json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
+        encoded = json.dumps(
+            value, ensure_ascii=False, default=str, separators=(",", ":")
+        )
     except (TypeError, ValueError):
         return False
     return len(encoded) <= 4096
+
 
 def _interaction_public_host(public_base_url: str, bind_host: str) -> str:
     """Resolve the host targets should use for OOB callbacks.
@@ -1518,7 +1614,10 @@ def _interaction_public_host(public_base_url: str, bind_host: str) -> str:
     except Exception:  # noqa: BLE001 - last resort loopback
         return "127.0.0.1"
 
-def _post_json_urllib(url: str, payload: dict[str, Any], *, timeout: float = 90.0) -> dict[str, Any]:
+
+def _post_json_urllib(
+    url: str, payload: dict[str, Any], *, timeout: float = 90.0
+) -> dict[str, Any]:
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -1527,6 +1626,7 @@ def _post_json_urllib(url: str, payload: dict[str, Any], *, timeout: float = 90.
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
+
 
 def _normalize_external_mcp_tool_arguments(
     tool_schema: Any,
@@ -1576,11 +1676,15 @@ def _normalize_external_mcp_tool_arguments(
     if missing:
         example = ", ".join(f'"{item}": "<{item}>"' for item in required)
         return (
-            "missing required arguments: " + ", ".join(missing)
-            + "; correct example: {" + example + "}",
+            "missing required arguments: "
+            + ", ".join(missing)
+            + "; correct example: {"
+            + example
+            + "}",
             normalized,
         )
     return "", normalized
+
 
 def _browser_session_matches_url(session: Any, url: str) -> bool:
     """Match a solved browser session to a request URL (same host)."""
@@ -1588,7 +1692,9 @@ def _browser_session_matches_url(session: Any, url: str) -> bool:
     from urllib.parse import urlparse
 
     try:
-        session_host = (urlparse(str(session.target or "")).hostname or str(session.target or "")).lower()
+        session_host = (
+            urlparse(str(session.target or "")).hostname or str(session.target or "")
+        ).lower()
         request_host = (urlparse(url).hostname or "").lower()
     except ValueError:
         session_host = str(session.target or "").lower()
@@ -1597,6 +1703,7 @@ def _browser_session_matches_url(session: Any, url: str) -> bool:
         return True
     normalized = str(session.target or "").rstrip("/")
     return bool(normalized) and (url == normalized or url.startswith(normalized + "/"))
+
 
 def _merge_browser_session_headers(
     store: Any,
@@ -1619,19 +1726,16 @@ def _merge_browser_session_headers(
     candidates = [
         session
         for session in store.list(engagement_id)
-        if session.cookies and _browser_session_matches_url(session, url)
+        if session.cookies
+        and _browser_session_matches_url(session, url)
         and (
             session.challenge_solved
-            or (
-                session.authenticated
-                and authenticated_session_is_fresh(session)
-            )
+            or (session.authenticated and authenticated_session_is_fresh(session))
         )
     ]
     candidates.sort(
         key=lambda session: (
-            bool(session.authenticated)
-            and authenticated_session_is_fresh(session),
+            bool(session.authenticated) and authenticated_session_is_fresh(session),
             bool(session.challenge_solved),
             getattr(session, "last_verified_at", None)
             or getattr(session, "updated_at", None)
@@ -1641,13 +1745,18 @@ def _merge_browser_session_headers(
     )
     for session in candidates:
         merged = {**dict(session.headers or {}), **headers}
-        cookie_value = "; ".join(f"{name}={value}" for name, value in dict(session.cookies or {}).items())
+        cookie_value = "; ".join(
+            f"{name}={value}" for name, value in dict(session.cookies or {}).items()
+        )
         if cookie_value:
             merged["Cookie"] = cookie_value
         return merged
     return headers
 
-def _validate_external_mcp_tool_arguments(schema: Any, arguments: dict[str, Any]) -> str:
+
+def _validate_external_mcp_tool_arguments(
+    schema: Any, arguments: dict[str, Any]
+) -> str:
     """Validate required JSON-Schema fields, accepting separator-insensitive aliases.
 
     Returns an error message naming the first missing required field, or an
@@ -1673,6 +1782,7 @@ def _validate_external_mcp_tool_arguments(schema: Any, arguments: dict[str, Any]
         if _norm(name) not in normalized_args:
             return f"missing required argument: {name}"
     return ""
+
 
 def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Extract CVE candidates from an external MCP tool-call response.
@@ -1710,7 +1820,9 @@ def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, 
             cve_id = str(record.get("id") or "")
             if not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve_id, flags=re.IGNORECASE):
                 continue
-            severity = str(record.get("cvssV3Severity") or record.get("severity") or "").upper()
+            severity = str(
+                record.get("cvssV3Severity") or record.get("severity") or ""
+            ).upper()
             if not severity:
                 score = record.get("cvssV3Score")
                 if score is None:
@@ -1723,7 +1835,15 @@ def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, 
                     severity = "UNKNOWN"
                 else:
                     severity = next(
-                        (label for threshold, label in ((9.0, "CRITICAL"), (7.0, "HIGH"), (4.0, "MEDIUM")) if numeric >= threshold),
+                        (
+                            label
+                            for threshold, label in (
+                                (9.0, "CRITICAL"),
+                                (7.0, "HIGH"),
+                                (4.0, "MEDIUM"),
+                            )
+                            if numeric >= threshold
+                        ),
                         "LOW",
                     )
             candidates.append(
@@ -1736,7 +1856,9 @@ def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, 
                 }
             )
         return candidates
-    cve_ids = list(dict.fromkeys(re.findall(r"CVE-\d{4}-\d{4,}", raw, flags=re.IGNORECASE)))
+    cve_ids = list(
+        dict.fromkeys(re.findall(r"CVE-\d{4}-\d{4,}", raw, flags=re.IGNORECASE))
+    )
     return [
         {
             "cve_id": cve_id.upper(),
@@ -1748,29 +1870,26 @@ def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, 
         for cve_id in cve_ids
     ]
 
-def _write_cve_enrichment_artifact(engagement_id: str, results: list[dict[str, Any]]) -> str:
-    run_dir = Path("artifacts/runs") / f"aw-cve-enrichment-{engagement_id}-{uuid4().hex[:12]}"
+
+def _write_cve_enrichment_artifact(
+    engagement_id: str, results: list[dict[str, Any]]
+) -> str:
+    run_dir = (
+        Path("artifacts/runs") / f"aw-cve-enrichment-{engagement_id}-{uuid4().hex[:12]}"
+    )
     evidence_dir = run_dir / "evidence"
     evidence_dir.mkdir(parents=True, exist_ok=True)
     artifact = evidence_dir / "000001.cve_enrichment.stdout.json"
     artifact.write_text(
-        json.dumps({"engagement_id": engagement_id, "results": results}, ensure_ascii=False, indent=2, default=str),
+        json.dumps(
+            {"engagement_id": engagement_id, "results": results},
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        ),
         encoding="utf-8",
     )
     return artifact.as_posix()
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _runtime_task_knowledge_enabled(
@@ -1792,36 +1911,14 @@ def _runtime_task_knowledge_enabled(
         latest_plan = _operator_intake_plan_from_event(
             _latest_operator_intake_event(store.list_events(task.engagement_id))
         )
-        if latest_plan is not None and latest_plan.runtime_config.knowledge_default == "disabled":
+        if (
+            latest_plan is not None
+            and latest_plan.runtime_config.knowledge_default == "disabled"
+        ):
             return False
     except Exception:  # noqa: BLE001 - context assembly must never fail on intent lookup.
         pass
     return bool(default)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # Product list routes fan out over engagements (build one summary/projection per
@@ -1849,38 +1946,11 @@ def engagement_fanout_map(call: Any, records: Any) -> tuple[Any, ...]:
     return tuple(_engagement_fanout_pool.map(call, records))
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #: Platform phases mapped onto the obligation graph's five roles.  The roles are
 #: the graph's own vocabulary (E1 deleted the legacy-node seam), so the projection
 #: reads the same names the spec, the ledger and the handler events use.  A phase
 #: the table has never heard of projects onto the graph's entrypoint, which
 #: re-derives its own work from the ledger.
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _engagement_summary(
@@ -1917,7 +1987,9 @@ def _engagement_summary(
     scope_snapshot = record.scope_snapshot
     if renamed_title:
         try:
-            scope_snapshot = record.scope_snapshot.model_copy(update={"title": renamed_title})
+            scope_snapshot = record.scope_snapshot.model_copy(
+                update={"title": renamed_title}
+            )
         except Exception:  # noqa: BLE001 - display-only fallback
             scope_snapshot = record.scope_snapshot
     metrics = flow_state.metrics
@@ -1947,7 +2019,9 @@ def _engagement_summary(
     )
 
 
-def _engagement_worker_pool_switch(record: EngagementRecord, *, active_store: ControlPlaneStore) -> Any:
+def _engagement_worker_pool_switch(
+    record: EngagementRecord, *, active_store: ControlPlaneStore
+) -> Any:
     """The pool switch for one engagement, from the latest policy event only.
 
     One indexed query and no runtime snapshot: the daemon polls every project and needs the
@@ -1966,7 +2040,9 @@ def _engagement_worker_pool_switch(record: EngagementRecord, *, active_store: Co
     except Exception:  # noqa: BLE001 - an unreadable switch is reported as unknown.
         return None
     if not latest:
-        return WorkerPoolSwitch(enabled=not bool(record.demo_mode), paused=bool(record.demo_mode))
+        return WorkerPoolSwitch(
+            enabled=not bool(record.demo_mode), paused=bool(record.demo_mode)
+        )
     payload = latest[-1].payload if isinstance(latest[-1].payload, dict) else {}
     policy = payload.get("policy")
     if not isinstance(policy, dict):
@@ -1977,11 +2053,18 @@ def _engagement_worker_pool_switch(record: EngagementRecord, *, active_store: Co
     )
 
 
-def _active_quotas_for_engagement(store: ControlPlaneStore, engagement_id: str) -> LayeredQuotas:
+def _active_quotas_for_engagement(
+    store: ControlPlaneStore, engagement_id: str
+) -> LayeredQuotas:
     record = store.get_engagement(engagement_id)
-    return _active_quotas_from_events(record.scope_snapshot.quotas, store.list_events(engagement_id))
+    return _active_quotas_from_events(
+        record.scope_snapshot.quotas, store.list_events(engagement_id)
+    )
 
-def _active_quotas_from_events(baseline: LayeredQuotas, events: tuple[AgentEvent, ...]) -> LayeredQuotas:
+
+def _active_quotas_from_events(
+    baseline: LayeredQuotas, events: tuple[AgentEvent, ...]
+) -> LayeredQuotas:
     active = baseline
     for event in events:
         if event.event_type != "quotas.adjusted":
@@ -1995,18 +2078,28 @@ def _active_quotas_from_events(baseline: LayeredQuotas, events: tuple[AgentEvent
             continue
     return active
 
-def _quota_state_response(store: ControlPlaneStore, engagement_id: str) -> QuotaStateResponse:
+
+def _quota_state_response(
+    store: ControlPlaneStore, engagement_id: str
+) -> QuotaStateResponse:
     record = store.get_engagement(engagement_id)
     events = store.list_events(engagement_id)
-    quota_events = tuple(event for event in events if event.event_type == "quotas.adjusted")
+    quota_events = tuple(
+        event for event in events if event.event_type == "quotas.adjusted"
+    )
     decisions = tuple(
-        decision for decision in store.list_approvals(engagement_id) if decision.decision_type == ApprovalDecisionType.ADJUST_QUOTA
+        decision
+        for decision in store.list_approvals(engagement_id)
+        if decision.decision_type == ApprovalDecisionType.ADJUST_QUOTA
     )
     latest_event = quota_events[-1] if quota_events else None
     latest_decision = decisions[-1] if decisions else None
     if latest_event is not None:
         decision_id = str(latest_event.payload.get("decision_id") or "")
-        latest_decision = next((decision for decision in decisions if decision.decision_id == decision_id), latest_decision)
+        latest_decision = next(
+            (decision for decision in decisions if decision.decision_id == decision_id),
+            latest_decision,
+        )
     return QuotaStateResponse(
         engagement_id=engagement_id,
         baseline_quotas=record.scope_snapshot.quotas,
@@ -2015,43 +2108,6 @@ def _quota_state_response(store: ControlPlaneStore, engagement_id: str) -> Quota
         latest_decision=latest_decision,
         latest_event=latest_event,
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 LIST_PROJECTION_SLOW_SECONDS = 2.0
@@ -2077,14 +2133,6 @@ def time_list_projection(stage: str, started_at: float, *, detail: str = "") -> 
             detail,
         )
     return elapsed
-
-
-
-
-
-
-
-
 
 
 def bootstrap_host_session(
@@ -2122,7 +2170,9 @@ def bootstrap_host_session(
             "password": password,
             "why": "credential from the operator-selected lab profile",
         }
-        for username, password in _lab_default_credentials(_host_lab_profile_ref(host_run))
+        for username, password in _lab_default_credentials(
+            _host_lab_profile_ref(host_run)
+        )
     ]
     if not credentials:
         return ""
@@ -2143,7 +2193,8 @@ def bootstrap_host_session(
     session_id = str(reading.get("session_id") or "")
     if not session_id:
         return ""
-    emit_control_plane_event(store,
+    emit_control_plane_event(
+        store,
         engagement_id,
         event_type="agent_runtime.session_bootstrapped",
         actor=actor_id,
@@ -2155,12 +2206,6 @@ def bootstrap_host_session(
         },
     )
     return session_id
-
-
-
-
-
-
 
 
 def _work_order_channel_class(order: Mapping[str, Any]) -> str:
@@ -2212,26 +2257,28 @@ def _channel_identity(
     )
 
 
-_PROOF_LANE_CONTEXT_ONLY_CATEGORIES = frozenset({
-    "technology",
-    "waf",
-    "cdn",
-    "service",
-    "port",
-    "tls",
-    "headers",
-    "asset",
-    "url",
-    "version",
-    "version_disclosure",
-    "info",
-    "unknown",
-    "unclassified",
-    "login_interface",
-    "admin_interface",
-    "api_endpoint",
-    "other",
-})
+_PROOF_LANE_CONTEXT_ONLY_CATEGORIES = frozenset(
+    {
+        "technology",
+        "waf",
+        "cdn",
+        "service",
+        "port",
+        "tls",
+        "headers",
+        "asset",
+        "url",
+        "version",
+        "version_disclosure",
+        "info",
+        "unknown",
+        "unclassified",
+        "login_interface",
+        "admin_interface",
+        "api_endpoint",
+        "other",
+    }
+)
 
 _TERMINAL_INACTIVE_CANDIDATE_STATUSES = frozenset(
     {
@@ -2245,18 +2292,9 @@ _TERMINAL_INACTIVE_CANDIDATE_STATUSES = frozenset(
     }
 )
 
+
 def _is_proof_lane_context_only(value: Any) -> bool:
     return normalize_class_token(value) in _PROOF_LANE_CONTEXT_ONLY_CATEGORIES
-
-
-
-
-
-
-
-
-
-
 
 
 def _subagent_session_context(stage_state: Any) -> dict[str, Any]:
@@ -2301,10 +2339,12 @@ def _observed_path_module(low_path: str) -> tuple[str, str] | None:
 
     return None
 
-
     return ""
 
-def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceReference, ...]:
+
+def _evidence_refs_from_payload(
+    payload: dict[str, Any],
+) -> tuple[EvidenceReference, ...]:
     values: list[Any] = []
     for key in (
         "evidence_refs",
@@ -2349,7 +2389,9 @@ def _skill_names_from_skill_load_calls(
         for call in calls:
             if not isinstance(call, dict):
                 continue
-            function = call.get("function") if isinstance(call.get("function"), dict) else {}
+            function = (
+                call.get("function") if isinstance(call.get("function"), dict) else {}
+            )
             tool_name = str(function.get("name") or call.get("tool_id") or "").strip()
             if tool_name != "skill_load":
                 continue
@@ -2369,36 +2411,12 @@ def _skill_names_from_skill_load_calls(
     return names
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _json_object_slice(text: str) -> str:
     first = text.find("{")
     last = text.rfind("}")
     if first >= 0 and last > first:
         return text[first : last + 1]
     return ""
-
-
-
-
-
-
 
 
 def _append_web_existence_refs_from_tool_record(
@@ -2414,7 +2432,12 @@ def _append_web_existence_refs_from_tool_record(
     # ``web_access:<event_id>:…`` and nothing could be resolved.
     anchor = _record_evidence_anchor(record) or event_id
     tool_id = str(record.get("tool_id") or "")
-    if tool_id not in {"curl_http_probe", "httpx", "httpx_probe", "ffuf_content_discovery"}:
+    if tool_id not in {
+        "curl_http_probe",
+        "httpx",
+        "httpx_probe",
+        "ffuf_content_discovery",
+    }:
         return
     summary = str(record.get("summary") or "")
     if not summary:
@@ -2422,7 +2445,9 @@ def _append_web_existence_refs_from_tool_record(
     if tool_id == "ffuf_content_discovery":
         # ffuf emits one "[Status: NNN]" entry per discovered module. Keep each
         # module a distinct ref so dedupe does not collapse them.
-        for name, code in re.findall(r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary):
+        for name, code in re.findall(
+            r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary
+        ):
             if code not in {"404", "410"}:
                 refs.append(f"web_existence:{anchor}:{tool_id}:{name}:{code}")
     else:
@@ -2483,7 +2508,9 @@ def _derive_web_existence_refs_from_tool_evidence(
         for raw in payload.get("tool_result_envelopes") or ():
             if isinstance(raw, dict):
                 _append_web_existence_refs_from_tool_record(raw, event.event_id, refs)
-        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        metadata = (
+            payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        )
         for raw in metadata.get("tool_result_envelopes") or ():
             if isinstance(raw, dict):
                 _append_web_existence_refs_from_tool_record(raw, event.event_id, refs)
@@ -2549,7 +2576,9 @@ def _append_web_access_refs_from_tool_record(
     if not session_bound:
         return
     if tool_id == "ffuf_content_discovery":
-        for name, code in re.findall(r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary):
+        for name, code in re.findall(
+            r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary
+        ):
             if code not in {"404", "410"} and not code.startswith("5"):
                 refs.append(f"web_access:{anchor}:{tool_id}:{name}:{code}")
     else:
@@ -2581,7 +2610,9 @@ def _derive_web_access_refs_from_tool_evidence(
         for raw in payload.get("tool_result_envelopes") or ():
             if isinstance(raw, dict):
                 _append_web_access_refs_from_tool_record(raw, event.event_id, refs)
-        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        metadata = (
+            payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        )
         for raw in metadata.get("tool_result_envelopes") or ():
             if isinstance(raw, dict):
                 _append_web_access_refs_from_tool_record(raw, event.event_id, refs)
@@ -2618,7 +2649,8 @@ def _sync_host_runs_with_pool_state(
                 None,
             )
             previous_status = str(
-                (pause_event.payload.get("previous_status") if pause_event else None) or ""
+                (pause_event.payload.get("previous_status") if pause_event else None)
+                or ""
             )
             resumed_status = (
                 HostRunStatus(previous_status)
@@ -2658,33 +2690,6 @@ def _sync_host_runs_with_pool_state(
             )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 _ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES = {
     "accepted",
     "supported",
@@ -2704,13 +2709,19 @@ def _accepted_evidence_ids_from_judgements(
     for judgement in judgements:
         if not isinstance(judgement, dict):
             continue
-        status = str(judgement.get("status") or judgement.get("decision") or "").strip().lower()
+        status = (
+            str(judgement.get("status") or judgement.get("decision") or "")
+            .strip()
+            .lower()
+        )
         if status not in _ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES:
             continue
         ref_id = _evidence_judgement_ref(judgement)
         if not ref_id:
             continue
-        information_source = str(judgement.get("information_source") or "").strip().lower()
+        information_source = (
+            str(judgement.get("information_source") or "").strip().lower()
+        )
         if information_source == "knowledge":
             continue
         if information_source == "observation" or (
@@ -2718,6 +2729,7 @@ def _accepted_evidence_ids_from_judgements(
         ):
             refs.append(ref_id)
     return _dedupe_preserve_order(refs)
+
 
 def _normalize_evidence_judgements(
     judgements: tuple[dict[str, Any], ...],
@@ -2744,23 +2756,22 @@ def _normalize_evidence_judgements(
         ref_id = _evidence_judgement_ref(item)
         source = str(item.get("information_source") or "").strip().lower()
         if status in accepted and (
-            source == "knowledge"
-            or not ref_id
-            or ref_id not in candidate_ids
+            source == "knowledge" or not ref_id or ref_id not in candidate_ids
         ):
             item["status"] = "needs_evidence"
             item["information_source"] = source or "observation"
             reason = str(item.get("reason") or item.get("summary") or "").strip()
             item["reason"] = (
-                f"{reason} " if reason else ""
-            ) + "Evidence Judge acceptance requires an exact target-bound EvidenceReference produced by the Tool Runtime."
+                (f"{reason} " if reason else "")
+                + "Evidence Judge acceptance requires an exact target-bound EvidenceReference produced by the Tool Runtime."
+            )
         normalized.append(item)
     return tuple(normalized)
 
 
-
-
-def _dedupe_evidence_judgements(judgements: Iterable[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+def _dedupe_evidence_judgements(
+    judgements: Iterable[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
     seen: set[str] = set()
     result: list[dict[str, Any]] = []
     for judgement in judgements:
@@ -2799,7 +2810,6 @@ _JUDGE_REFUSED_STATUSES = frozenset(
         "superseded",
     }
 )
-
 
 
 #: What the model has to write, per reason a judging row was refused for.
@@ -2891,12 +2901,6 @@ def _judge_missing_reasons(missing: str) -> tuple[str, ...]:
 #: the workspace projection and the replay readers use.
 
 
-
-
-
-
-
-
 def _warmup_context_caches(
     *,
     skill_registry: Any,
@@ -2916,14 +2920,12 @@ def _warmup_context_caches(
             mcp_servers_path=mcp_servers_path,
             include_hidden=False,
             include_unregistered=True,
-            required_tool_ids=_required_tool_ids("supervisor", "web_surface_assessment"),
+            required_tool_ids=_required_tool_ids(
+                "supervisor", "web_surface_assessment"
+            ),
         )
     except Exception:  # noqa: BLE001 - warmup must never block startup.
         pass
-
-
-
-
 
 
 def _host_target_label(host_run: HostRunRecord) -> str:
@@ -2970,6 +2972,7 @@ def _safe_float(value: Any, *, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
 
+
 def _validate_subagent_result_contract(
     schema: dict[str, Any],
     *,
@@ -2984,7 +2987,9 @@ def _validate_subagent_result_contract(
     if schema.get("require_findings") and not findings:
         errors.append("findings is required by the profile completion contract")
     if schema.get("require_recommendations") and not final_recommendations:
-        errors.append("final_recommendations is required by the profile completion contract")
+        errors.append(
+            "final_recommendations is required by the profile completion contract"
+        )
     min_chars = int(schema.get("min_summary_chars") or 0)
     if min_chars and len(str(result_summary or "").strip()) < min_chars:
         errors.append(f"result_summary must be at least {min_chars} characters")
@@ -2995,13 +3000,16 @@ def _validate_subagent_result_contract(
             errors.append(
                 f"every finding must include prefix {prefix!r}; {len(missing)} finding(s) lack it"
             )
+
     def normalized_ref(value: Any) -> str:
         text = str(value or "").strip()
         if text.startswith("ev_tool_subagent:"):
             return text[len("ev_tool_") :]
         return text
 
-    actual_refs = {normalized_ref(ref) for ref in evidence_refs if str(ref or "").strip()}
+    actual_refs = {
+        normalized_ref(ref) for ref in evidence_refs if str(ref or "").strip()
+    }
     for finding in findings:
         text = str(finding or "").strip()
         if not text.startswith("evidence:"):
@@ -3036,22 +3044,13 @@ def _validate_subagent_result_contract(
     return errors
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _stage1_action_lineage(engagement_id: str, *, projection: Any) -> tuple[str, str, str]:
+def _stage1_action_lineage(
+    engagement_id: str, *, projection: Any
+) -> tuple[str, str, str]:
     stage1_id = stage1_mission_id(engagement_id)
-    mission = next((item for item in projection.missions if item.mission_id == stage1_id), None)
+    mission = next(
+        (item for item in projection.missions if item.mission_id == stage1_id), None
+    )
     conversation_id = (
         mission.primary_conversation_id
         if mission is not None and mission.primary_conversation_id
@@ -3063,6 +3062,7 @@ def _stage1_action_lineage(engagement_id: str, *, projection: Any) -> tuple[str,
         else graph_run_id_for(conversation_id)
     )
     return stage1_id, conversation_id, graph_run_id
+
 
 def _find_reusable_action_request(
     requests: tuple[ActionRequest, ...],
@@ -3124,6 +3124,7 @@ def _duplicate_host_action_request_ids(
         }
     )
 
+
 def _asset_target_binding(asset: Asset) -> TargetBinding:
     value = asset.value
     asset_type = asset.asset_type.value
@@ -3142,6 +3143,7 @@ def _asset_target_binding(asset: Asset) -> TargetBinding:
         )
     return TargetBinding(asset_id=asset.asset_id, domain=value)
 
+
 def _parse_service_asset_value(value: str) -> tuple[str, str | None, int | None]:
     text = value.strip()
     service: str | None = None
@@ -3157,9 +3159,13 @@ def _parse_service_asset_value(value: str) -> tuple[str, str | None, int | None]
             port = int(port_part)
     return host.strip() or value, service, port
 
+
 def _looks_like_ip(value: str) -> bool:
     parts = value.split(".")
-    return len(parts) == 4 and all(part.isdigit() and 0 <= int(part) <= 255 for part in parts)
+    return len(parts) == 4 and all(
+        part.isdigit() and 0 <= int(part) <= 255 for part in parts
+    )
+
 
 def _action_request_effective_asset_ids(
     action_request: ActionRequest,
@@ -3168,16 +3174,25 @@ def _action_request_effective_asset_ids(
     default_key: str,
     fallback_key: str = "",
 ) -> tuple[str, ...]:
-    allowed = tuple(str(item) for item in action_request.resume_payload.get(default_key, ()) if str(item))
+    allowed = tuple(
+        str(item)
+        for item in action_request.resume_payload.get(default_key, ())
+        if str(item)
+    )
     if not allowed and fallback_key:
-        allowed = tuple(str(item) for item in action_request.resume_payload.get(fallback_key, ()) if str(item))
-    requested = tuple(str(item) for item in requested_payload.get("asset_ids", ()) if str(item))
+        allowed = tuple(
+            str(item)
+            for item in action_request.resume_payload.get(fallback_key, ())
+            if str(item)
+        )
+    requested = tuple(
+        str(item) for item in requested_payload.get("asset_ids", ()) if str(item)
+    )
     if requested and not set(requested).issubset(set(allowed)):
         raise ContractViolation(
             f"Human Gate target expansion rejected; requested assets exceed interrupt snapshot for {action_request.gate_type}"
         )
     return tuple(dict.fromkeys(requested or allowed))
-
 
 
 _REPORT_CONFIG_PATH = Path("runtime/config/report-config.json")
@@ -3213,6 +3228,7 @@ def _load_report_language() -> str:
     except Exception:  # noqa: BLE001 - default on missing/unreadable config
         return "zh-CN"
 
+
 def _save_report_language(language: str) -> None:
     if language not in {"zh-CN", "en-US"}:
         raise ValueError("report language must be zh-CN or en-US")
@@ -3221,6 +3237,7 @@ def _save_report_language(language: str) -> None:
         json.dumps({"language": language}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+
 
 _MODULE_PROFILE_PATH = Path("configs/lab-module-profiles.yaml")
 
@@ -3246,6 +3263,7 @@ def _load_module_index_profile(profile_path: str = "") -> dict[str, tuple[str, s
         return {}
     try:
         import yaml  # noqa: PLC0415 - local import keeps startup light
+
         raw = Path(profile_path).read_text(encoding="utf-8")
         data = yaml.safe_load(raw)
         if not isinstance(data, dict) or not bool(data.get("enabled", True)):
@@ -3259,10 +3277,14 @@ def _load_module_index_profile(profile_path: str = "") -> dict[str, tuple[str, s
             category = str(entry.get("category") or "").strip()
             if not name or not category:
                 continue
-            out[name] = (category, str(entry.get("module_hint") or name).strip() or category)
+            out[name] = (
+                category,
+                str(entry.get("module_hint") or name).strip() or category,
+            )
         return out
     except Exception:  # noqa: BLE001 - a missing/bad per-project profile means "no profile"
         return {}
+
 
 def _lab_default_credentials(profile_path: str = "") -> list[tuple[str, str]]:
     """Lab default credentials from a selected per-project profile (data)."""
@@ -3270,6 +3292,7 @@ def _lab_default_credentials(profile_path: str = "") -> list[tuple[str, str]]:
         return []
     try:
         import yaml  # noqa: PLC0415
+
         raw = Path(profile_path).read_text(encoding="utf-8")
         data = yaml.safe_load(raw)
         rows = data.get("default_credentials") or ()
@@ -3289,12 +3312,6 @@ def _lab_default_credentials(profile_path: str = "") -> list[tuple[str, str]]:
 _INDEX_HREF_RE = re.compile(r'href=["\']([a-z0-9_.-]+)/["\']', re.I)
 _URL_IN_COMMAND_RE = re.compile(r'https?://[^\s"\']+', re.I)
 _INDEX_ROOT_MIN_CHILDREN = 2
-
-
-
-
-
-
 
 
 def _downgrade_action_parts(action: str) -> tuple[str, str]:
@@ -3324,6 +3341,7 @@ def _downgrade_action_parts(action: str) -> tuple[str, str]:
         else:
             channel = rest
     return channel, reason
+
 
 def _strings_from_any(value: Any) -> list[str]:
     if value is None:
@@ -3361,14 +3379,13 @@ def _ref_strings(value: Any) -> list[str]:
         return tokens
     return []
 
+
 def _dicts_from_any(value: Any) -> tuple[dict[str, Any], ...]:
     if isinstance(value, dict):
         return (dict(value),)
     if isinstance(value, (list, tuple, set)):
         return tuple(dict(item) for item in value if isinstance(item, dict))
     return ()
-
-
 
 
 def _select_events_after_cursor(
@@ -3381,7 +3398,10 @@ def _select_events_after_cursor(
     start_index = 0
     cursor_found = True
     if cursor:
-        matching_index = next((index for index, event in enumerate(events) if event.event_id == cursor), None)
+        matching_index = next(
+            (index for index, event in enumerate(events) if event.event_id == cursor),
+            None,
+        )
         if matching_index is None:
             cursor_found = False
             start_index = max(0, len(events) - limit)
@@ -3393,6 +3413,7 @@ def _select_events_after_cursor(
     truncated = has_more or (bool(cursor) and not cursor_found and start_index > 0)
     return tuple(selected), cursor_found, has_more, truncated
 
+
 def _sse_frame(event: str, data: dict[str, Any], *, event_id: str | None = None) -> str:
     lines = [f"event: {event}"]
     if event_id:
@@ -3403,436 +3424,11 @@ def _sse_frame(event: str, data: dict[str, Any], *, event_id: str | None = None)
     return "\n".join(lines) + "\n\n"
 
 
-
-
-
-def _runtime_dispatch_result_next_action(result: AgentRuntimeDispatchTaskResult) -> str:
-    if result.context_recommended_actions:
-        return result.context_recommended_actions[0]
-    metadata_updates = result.metadata.get("suggested_profile_updates") if isinstance(result.metadata, dict) else None
-    if isinstance(metadata_updates, dict) and metadata_updates:
-        return "review_profile_updates_then_retry"
-    if result.blockers:
-        return result.blockers[0]
-    return result.summary[:180]
-
-def _runtime_dispatch_status_category(status: str) -> str:
-    return {
-        "waiting_user": "operator_gate",
-        "deferred": "runtime_retry",
-        "failed": "runtime_retry",
-        "blocked": "runtime_retry",
-    }.get(status, "runtime_retry")
-
-def _runtime_dispatch_normalize_category(value: str) -> str:
-    normalized = str(value or "").strip().lower().replace("-", "_")
-    categories = (
-        ({"missing_tool", "tool_missing", "local", "local_env", "dependency", "tooling", "environment", "timeout", "rate_limited"}, "local_environment"),
-        ({"knowledge", "rag", "skill", "playbook", "knowledge_skill"}, "knowledge_skill"),
-        ({"evidence", "proof", "citation", "evidence_gap", "evidence_judge"}, "evidence_gap"),
-        ({"scope", "policy", "ownership", "boundary", "scope_policy"}, "scope_policy"),
-        ({"human_gate", "approval", "operator", "user", "operator_gate"}, "operator_gate"),
-        ({"provider", "llm", "model", "credential", "api_key", "model_provider"}, "model_provider"),
-        ({"quota", "budget", "capacity", "rate_limit", "quota_capacity"}, "quota_capacity"),
-        ({"host", "host_runtime", "v1"}, "host_runtime"),
-    )
-    for values, category in categories:
-        if normalized in values:
-            return category
-    return normalized or "runtime_retry"
-
-
-
-
-def _runtime_dispatch_next_action(
-    *,
-    severity: Literal["ok", "idle", "review", "action_required", "blocked"],
-    blocker_categories: tuple[str, ...],
-    missing_required_tool_ids: tuple[str, ...],
-    gated_tool_ids: tuple[str, ...],
-    deferred_lanes: tuple[str, ...],
-) -> str:
-    """What to do about this dispatch, as codes the console phrases.
-
-    Nine English sentences used to be composed here, and three of them interpolated tool or gate
-    ids into the sentence itself.  The console already names each of these steps for the
-    operator, and the ids have their own fields on the same record, so the classification picks
-    the step and the console says the words.
-    """
-
-    rules = (
-        (
-            lambda: severity == "idle",
-            lambda: "materialize_plan_and_tick",
-        ),
-        (
-            lambda: "local_environment" in blocker_categories or bool(missing_required_tool_ids),
-            lambda: "repair_then_retry_task",
-        ),
-        (
-            lambda: "knowledge_skill" in blocker_categories or any(lane.startswith(("knowledge:", "skill:")) for lane in deferred_lanes),
-            lambda: "import_knowledge_or_enable_online_search",
-        ),
-        (
-            lambda: "evidence_gap" in blocker_categories,
-            lambda: "collect_target_bound_evidence",
-        ),
-        (
-            lambda: "scope_policy" in blocker_categories,
-            lambda: "review_ownership_before_active_probes",
-        ),
-        (
-            lambda: "operator_gate" in blocker_categories or bool(gated_tool_ids),
-            lambda: "resolve_operator_gate",
-        ),
-        (
-            lambda: severity == "review",
-            lambda: "review_deferred_lanes_and_retry",
-        ),
-        (
-            lambda: severity == "blocked",
-            lambda: "repair_then_retry_task",
-        ),
-    )
-    for condition, message in rules:
-        if condition():
-            return message()
-    return "tick_worker_or_inspect_reports"
-
-
-def _runtime_dispatch_decision_from_payload(
-    payload: dict[str, Any],
-) -> AgentRuntimeDispatchDecision:
-    raw_decision = payload.get("decision")
-    if isinstance(raw_decision, dict):
-        try:
-            return AgentRuntimeDispatchDecision.model_validate(raw_decision)
-        except (TypeError, ValueError):
-            pass
-    stop_reason = str(payload.get("stop_reason") or "")
-    task_result_count = int(payload.get("task_result_count") or 0)
-    claimed_count = len(payload.get("claimed_task_ids") or ())
-    executed_count = len(payload.get("executed_task_ids") or ())
-    if stop_reason:
-        severity: Literal["ok", "idle", "review", "action_required", "blocked"] = (
-            "blocked"
-            if stop_reason == "worker_blocker"
-            else "action_required"
-            if stop_reason == "waiting_user"
-            else "review"
-            if stop_reason == "deferred"
-            else "idle"
-            if stop_reason == "no_claimable_safe_worker"
-            else "ok"
-        )
-        return AgentRuntimeDispatchDecision(
-            severity=severity,
-            summary=f"Historical dispatch-loop event stopped with stop_reason={stop_reason}.",
-            next_action=_runtime_dispatch_next_action(
-                severity=severity,
-                blocker_categories=(),
-                missing_required_tool_ids=(),
-                gated_tool_ids=(),
-                deferred_lanes=(),
-            ),
-            stop_reason_hint=stop_reason,
-            requires_user_attention=severity in {"blocked", "action_required"},
-            problem_count=1 if severity in {"blocked", "action_required", "review"} else 0,
-        )
-    if task_result_count or claimed_count or executed_count:
-        return AgentRuntimeDispatchDecision(
-            severity="ok",
-            summary=(
-                f"Historical dispatch event reported {task_result_count} result(s), "
-                f"claimed={claimed_count}, executed={executed_count}."
-            ),
-            next_action="tick_worker_or_inspect_reports",
-            stop_reason_hint="historical_event",
-        )
-    return AgentRuntimeDispatchDecision(
-        severity="idle",
-        summary="Historical dispatch event did not include decision details.",
-        next_action="run_new_dispatch",
-        stop_reason_hint="historical_event_without_decision",
-    )
-
-
-def _collect_runtime_dispatch_jobs(
-    events: tuple[AgentEvent, ...],
-    *,
-    limit: int,
-) -> tuple[AgentRuntimeDispatchJobRecord, ...]:
-    jobs: list[AgentRuntimeDispatchJobRecord] = []
-    for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if event.event_type == "agent_runtime.dispatch_completed":
-            dispatch_id = str(payload.get("dispatch_id") or "").strip()
-            if not dispatch_id:
-                continue
-            decision = _runtime_dispatch_decision_from_payload(payload)
-            jobs.append(
-                AgentRuntimeDispatchJobRecord(
-                    job_id=dispatch_id,
-                    job_type="dispatch",
-                    actor=event.actor,
-                    created_at=event.created_at,
-                    updated_at=event.created_at,
-                    dispatch_ids=(dispatch_id,),
-                    claimed_task_count=len(payload.get("claimed_task_ids") or ()),
-                    executed_task_count=len(payload.get("executed_task_ids") or ()),
-                    skipped_task_count=len(payload.get("skipped_task_ids") or ()),
-                    task_result_count=int(payload.get("task_result_count") or 0),
-                    filtered_worker_kind_count=len(payload.get("filtered_worker_kinds") or ()),
-                    dry_run=bool(payload.get("dry_run", True)),
-                    decision=decision,
-                    event_ids=(event.event_id,),
-                )
-            )
-        elif event.event_type == "agent_runtime.dispatch_loop_completed":
-            loop_id = str(payload.get("loop_id") or "").strip()
-            if not loop_id:
-                continue
-            dispatch_ids = tuple(str(item) for item in (payload.get("dispatch_ids") or ()) if str(item).strip())
-            decision = _runtime_dispatch_decision_from_payload(payload)
-            jobs.append(
-                AgentRuntimeDispatchJobRecord(
-                    job_id=loop_id,
-                    job_type="dispatch_loop",
-                    actor=event.actor,
-                    created_at=event.created_at,
-                    updated_at=event.created_at,
-                    stop_reason=str(payload.get("stop_reason") or ""),
-                    dispatch_ids=dispatch_ids,
-                    claimed_task_count=int(payload.get("claimed_task_count") or 0),
-                    executed_task_count=int(payload.get("executed_task_count") or 0),
-                    round_count=int(payload.get("round_count") or 0),
-                    dry_run=bool(payload.get("dry_run", True)),
-                    decision=decision,
-                    event_ids=(event.event_id,),
-                )
-            )
-    return tuple(sorted(jobs, key=lambda item: (item.updated_at, item.job_id), reverse=True)[:limit])
-
-
-def _collect_worker_pool_runners(
-    events: tuple[AgentEvent, ...],
-    *,
-    stale_after_seconds: int,
-    limit: int,
-) -> tuple[AgentRuntimeWorkerPoolRunnerRecord, ...]:
-    latest_by_runner: dict[str, AgentEvent] = {}
-    for event in events:
-        if event.event_type != "agent_runtime.worker_pool_runner_heartbeat":
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        runner_id = str(payload.get("runner_id") or "").strip()
-        if not runner_id:
-            continue
-        latest_by_runner[runner_id] = event
-    records = tuple(
-        _worker_pool_runner_record_from_event(event, stale_after_seconds=stale_after_seconds)
-        for event in latest_by_runner.values()
-    )
-    return tuple(sorted(records, key=lambda runner: (runner.last_seen_at, runner.runner_id), reverse=True)[:limit])
-
-def _worker_pool_runner_record_from_event(
-    event: AgentEvent,
-    *,
-    stale_after_seconds: int,
-) -> AgentRuntimeWorkerPoolRunnerRecord:
-    payload = event.payload if isinstance(event.payload, dict) else {}
-    status = str(payload.get("status") or "running")
-    if status not in {"starting", "running", "idle", "stopping", "stopped", "error"}:
-        status = "error"
-    now = datetime.now(timezone.utc)
-    heartbeat_age_seconds = max(0.0, (now - event.created_at).total_seconds())
-    online = heartbeat_age_seconds <= stale_after_seconds and status not in {"stopped", "error"}
-    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-    return AgentRuntimeWorkerPoolRunnerRecord(
-        runner_id=str(payload.get("runner_id") or event.actor),
-        actor=event.actor,
-        status=status,  # type: ignore[arg-type]
-        online=online,
-        stale_after_seconds=stale_after_seconds,
-        last_seen_at=event.created_at,
-        heartbeat_age_seconds=round(heartbeat_age_seconds, 3),
-        hostname=str(payload.get("hostname") or ""),
-        process_id=int(payload["process_id"]) if payload.get("process_id") else None,
-        started_at=payload.get("started_at"),
-        tick_count=int(payload.get("tick_count") or 0),
-        executed_count=int(payload.get("executed_count") or 0),
-        skipped_count=int(payload.get("skipped_count") or 0),
-        last_tick_id=str(payload.get("last_tick_id") or ""),
-        last_loop_id=str(payload.get("last_loop_id") or ""),
-        last_skipped_reason=str(payload.get("last_skipped_reason") or ""),
-        interval_seconds=float(payload.get("interval_seconds") or 0.0),
-        max_ticks=int(payload.get("max_ticks") or 0),
-        force=bool(payload.get("force", False)),
-        version=str(payload.get("version") or "v2-alpha"),
-        message=str(payload.get("message") or ""),
-        runner_kind=str(metadata.get("runner_kind") or "worker_pool_runner"),
-        dry_run_llm=bool(metadata.get("dry_run_llm", False)),
-        execute_tools=bool(metadata.get("execute_tools", False)),
-        auto_reap_expired_leases=bool(metadata.get("auto_reap_expired_leases", False)),
-        ttl_seconds=int(metadata.get("ttl_seconds") or 0),
-        max_turns_per_task=int(metadata.get("max_turns_per_task") or 0),
-        agent_roles=str(metadata.get("agent_roles") or ""),
-        worker_kinds=str(metadata.get("worker_kinds") or ""),
-        last_task_id=str(metadata.get("last_task_id") or ""),
-        last_task_status=str(metadata.get("last_task_status") or ""),
-        event_id=event.event_id,
-    )
-
-def _latest_event_of_type(events: tuple[AgentEvent, ...], event_type: str) -> AgentEvent | None:
-    return next((event for event in reversed(events) if event.event_type == event_type), None)
-
-def _latest_event_of_types(events: tuple[AgentEvent, ...], event_types: tuple[str, ...]) -> AgentEvent | None:
-    allowed = set(event_types)
-    return next((event for event in reversed(events) if event.event_type in allowed), None)
-
-def _external_mcp_call_requires_confirmation(
-    connector: MCPConnectorDocument,
-    _tool_schema: MCPToolSchemaDocument,
-) -> bool:
-    return connector.risk_level in {"medium", "high"}
-
-def _external_mcp_tool_call_event_type(response: MCPExternalToolCallResponse) -> str:
-    if response.status == "dry_run":
-        return "external_mcp.tool_call_previewed"
-    if response.status == "blocked":
-        return "external_mcp.tool_call_blocked"
-    if response.status == "failed":
-        return "external_mcp.tool_call_failed"
-    return "external_mcp.tool_call_completed"
-
-def _external_mcp_tool_call_event_payload(
-    response: MCPExternalToolCallResponse,
-    request: MCPExternalToolCallRequest,
-) -> dict[str, Any]:
-    return {
-        "schema_version": response.schema_version,
-        "server_id": response.server_id,
-        "tool_name": response.tool_name,
-        "tool_id": response.tool_id,
-        "status": response.status,
-        "decision": response.decision,
-        "callable": response.callable,
-        "dry_run": response.dry_run,
-        "confirmed": response.confirmed,
-        "risk_mode": response.risk_mode.value if hasattr(response.risk_mode, "value") else str(response.risk_mode),
-        "agent_role": response.agent_role,
-        "current_phase": response.current_phase,
-        "actor_id": request.actor_id,
-        "reason": request.reason,
-        "target_asset_ids": list(request.target_asset_ids),
-        "host_run_id": request.host_run_id,
-        "evidence_refs": list(request.evidence_refs),
-        "argument_keys": sorted(str(key) for key in response.arguments.keys()),
-        "arguments": response.arguments,
-        "checks": [
-            {
-                "check_id": check.check_id,
-                "status": check.status,
-                "summary": check.summary,
-                "remediation": check.remediation,
-            }
-            for check in response.checks[:8]
-        ],
-        "response_preview": response.response_preview[:2000],
-        "error": response.error,
-        "metrics": response.metrics,
-    }
-
-def _mcp_resources_list_event_type(response: MCPResourceListResponse) -> str:
-    if response.status == "dry_run":
-        return "agent_runtime.mcp_resources_previewed"
-    if response.status == "blocked":
-        return "agent_runtime.mcp_resources_blocked"
-    if response.status == "failed":
-        return "agent_runtime.mcp_resources_failed"
-    return "agent_runtime.mcp_resources_listed"
-
-def _mcp_resources_list_event_payload(
-    response: MCPResourceListResponse,
-    request: MCPResourceListRequest,
-) -> dict[str, Any]:
-    return {
-        "schema_version": response.schema_version,
-        "server_id": response.server_id,
-        "status": response.status,
-        "decision": response.decision,
-        "callable": response.callable,
-        "dry_run": response.dry_run,
-        "actor_id": request.actor_id,
-        "reason": request.reason,
-        "agent_role": request.agent_role,
-        "current_phase": request.current_phase,
-        "target_asset_ids": list(request.target_asset_ids),
-        "host_run_id": request.host_run_id,
-        "resource_count": len(response.resources),
-        "resource_uris": [str(item.get("uri") or "") for item in response.resources[:40]],
-        "checks": [
-            {
-                "check_id": check.check_id,
-                "status": check.status,
-                "summary": check.summary,
-                "remediation": check.remediation,
-            }
-            for check in response.checks[:8]
-        ],
-        "error": response.error,
-        "metrics": response.metrics,
-    }
-
-def _mcp_resource_read_event_type(response: MCPResourceReadResponse) -> str:
-    if response.status == "dry_run":
-        return "agent_runtime.mcp_resource_previewed"
-    if response.status == "blocked":
-        return "agent_runtime.mcp_resource_blocked"
-    if response.status == "failed":
-        return "agent_runtime.mcp_resource_failed"
-    return "agent_runtime.mcp_resource_read"
-
-def _mcp_resource_read_event_payload(
-    response: MCPResourceReadResponse,
-    request: MCPResourceReadRequest,
-) -> dict[str, Any]:
-    return {
-        "schema_version": response.schema_version,
-        "server_id": response.server_id,
-        "resource_uri": response.resource_uri,
-        "status": response.status,
-        "decision": response.decision,
-        "callable": response.callable,
-        "dry_run": response.dry_run,
-        "actor_id": request.actor_id,
-        "reason": request.reason,
-        "agent_role": request.agent_role,
-        "current_phase": request.current_phase,
-        "target_asset_ids": list(request.target_asset_ids),
-        "host_run_id": request.host_run_id,
-        "result_keys": sorted(str(key) for key in response.result.keys()),
-        "response_preview": response.response_preview[:2000],
-        "checks": [
-            {
-                "check_id": check.check_id,
-                "status": check.status,
-                "summary": check.summary,
-                "remediation": check.remediation,
-            }
-            for check in response.checks[:8]
-        ],
-        "error": response.error,
-        "metrics": response.metrics,
-    }
-
-
-
-
 _runtime_projection_lock = threading.RLock()
 
 _runtime_task_projection: dict[str, dict[str, Any]] = {}
 _RUNTIME_TASK_PROJECTION_LIMIT = 64
+
 
 def _projected_runtime_explicit_tasks(
     engagement_id: str,
@@ -3928,7 +3524,11 @@ def _runtime_projection_has_required_host_tasks(
 
     for host_run in host_runs:
         status_value = str(
-            getattr(getattr(host_run, "status", None), "value", getattr(host_run, "status", ""))
+            getattr(
+                getattr(host_run, "status", None),
+                "value",
+                getattr(host_run, "status", ""),
+            )
             or ""
         )
         if status_value in {"succeeded", "budget_exhausted", "failed", "cancelled"}:
@@ -3937,7 +3537,9 @@ def _runtime_projection_has_required_host_tasks(
         if not run_id:
             continue
         run_tasks = [
-            task for task in tasks if str(getattr(task, "host_run_id", "") or "") == run_id
+            task
+            for task in tasks
+            if str(getattr(task, "host_run_id", "") or "") == run_id
         ]
         if not run_tasks:
             return False
@@ -3947,6 +3549,7 @@ def _runtime_projection_has_required_host_tasks(
         ):
             return False
     return True
+
 
 def _store_runtime_projection(
     engagement_id: str,
@@ -3974,6 +3577,7 @@ def _trim_runtime_task_projection_locked() -> None:
     ]:
         _runtime_task_projection.pop(stale_key, None)
 
+
 _ENGAGEMENT_CLAIM_LOCKS: dict[str, "_EngagementClaimLock"] = {}
 
 _ENGAGEMENT_CLAIM_LOCKS_GUARD = threading.Lock()
@@ -3997,7 +3601,9 @@ class _EngagementClaimLock:
         self._file_lock = FileLock(str(lock_dir / f"engagement-claim-{digest}.lock"))
         self._connection: Any | None = None
         self._advisory_key = int.from_bytes(
-            hashlib.sha256(f"engagement-claim:{engagement_id}".encode("utf-8")).digest()[:8],
+            hashlib.sha256(
+                f"engagement-claim:{engagement_id}".encode("utf-8")
+            ).digest()[:8],
             "big",
             signed=True,
         )
@@ -4054,9 +3660,6 @@ def _engagement_claim_lock(
         return lock
 
 
-
-
-
 def _host_runs_signature(host_runs: tuple[Any, ...]) -> str:
     """Host run state must participate in projection cache invalidation.
 
@@ -4069,11 +3672,6 @@ def _host_runs_signature(host_runs: tuple[Any, ...]) -> str:
         for run in host_runs
     ]
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
-
-
-
-
-
 
 
 def _host_target_tool_call_count(
@@ -4111,25 +3709,10 @@ def _host_target_tool_call_count(
     return total
 
 
-
-
-
-
-
-
-
-
-
-
-
 #: File extensions that must never be mistaken for a top-level domain label
 #: (the shape that produced the bogus ``url:http://login.php`` asset node).
 
 #: Tools whose output *is* an HTTP conversation: what they report is an observation, not a guess.
-
-
-
-
 
 
 def _attack_chain_assignments(
@@ -4158,6 +3741,7 @@ def _attack_chain_assignments(
             }
     return assignments
 
+
 def _latest_durable_target_selection(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -4168,7 +3752,9 @@ def _latest_durable_target_selection(
         if str(getattr(event, "event_type", "")) != "targets.selected":
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
-        return tuple(str(item) for item in (payload.get("asset_ids") or ()) if str(item).strip())
+        return tuple(
+            str(item) for item in (payload.get("asset_ids") or ()) if str(item).strip()
+        )
     return ()
 
 
@@ -4193,7 +3779,9 @@ def _reused_target_selection(
         None,
     )
     payload = getattr(event, "payload", {}) if event is not None else {}
-    decision_id = str(payload.get("decision_id") or "") if isinstance(payload, dict) else ""
+    decision_id = (
+        str(payload.get("decision_id") or "") if isinstance(payload, dict) else ""
+    )
     decision = next(
         (
             item
@@ -4229,12 +3817,18 @@ def _build_stage2_handoffs(
     if not request.asset_ids:
         raise ContractViolation("target selection requires at least one asset")
     active_quotas = _active_quotas_for_engagement(store, engagement_id)
-    require_quota_available(active_quotas, "deep_test_targets", requested=len(request.asset_ids))
-    selected_assets = tuple(store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids)
+    require_quota_available(
+        active_quotas, "deep_test_targets", requested=len(request.asset_ids)
+    )
+    selected_assets = tuple(
+        store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids
+    )
     for asset in selected_assets:
         require_asset_approved(asset)
     _assessment_for_stage2_handoff(store, engagement_id, selected_assets)
-    requested_findings = {str(item).strip() for item in request.finding_ids if str(item).strip()}
+    requested_findings = {
+        str(item).strip() for item in request.finding_ids if str(item).strip()
+    }
     if requested_findings:
         assessment = store.get_web_assessment(engagement_id)
         selected_asset_ids = set(request.asset_ids)
@@ -4321,7 +3915,8 @@ def _build_stage2_handoffs(
             chain_step=chain_assignments.get(asset.asset_id, {}).get("chain_step"),
             chain_total=chain_assignments.get(asset.asset_id, {}).get("chain_total"),
             chain_evidence_refs=tuple(
-                chain_assignments.get(asset.asset_id, {}).get("chain_evidence_refs") or ()
+                chain_assignments.get(asset.asset_id, {}).get("chain_evidence_refs")
+                or ()
             ),
             finding_ids=tuple(request.finding_ids),
             # Stage 1's L4 output: each candidate finding becomes a testable
@@ -4330,20 +3925,26 @@ def _build_stage2_handoffs(
             asm_hypotheses=tuple(
                 _asm_hypotheses_for_handoff(
                     enriched_findings,
-                    fallback_binding=next(iter(assessment.web_surface.urls), "") if assessment else "",
+                    fallback_binding=next(iter(assessment.web_surface.urls), "")
+                    if assessment
+                    else "",
                 )
             ),
         )
         for asset in selection.selected_assets
     )
     try:
-        model_provider = model_config_store.get_role_status("host_pentest", request.model_overrides)
+        model_provider = model_config_store.get_role_status(
+            "host_pentest", request.model_overrides
+        )
     except ValueError as exc:
         raise ContractViolation(str(exc)) from exc
     execution_plans = tuple(
         HostExecutionPlan(
             run_id=handoff.run_isolation.run_namespace,
-            mission_id=host_mission_id(engagement_id, handoff.run_isolation.run_namespace),
+            mission_id=host_mission_id(
+                engagement_id, handoff.run_isolation.run_namespace
+            ),
             target=TargetBinding(
                 asset_id=handoff.target.asset_id,
                 domain=handoff.target.host,
@@ -4372,6 +3973,7 @@ def _build_stage2_handoffs(
         model_provider=model_provider,
     )
 
+
 def _assessment_for_stage2_handoff(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -4391,6 +3993,7 @@ def _assessment_for_stage2_handoff(
         )
     return assessment
 
+
 def _langgraph_checkpoint_uri(settings: ServerSettings) -> str:
     """Use PostgreSQL in configured deployments and durable SQLite locally."""
 
@@ -4400,7 +4003,10 @@ def _langgraph_checkpoint_uri(settings: ServerSettings) -> str:
         or "sqlite:///runtime/state/langgraph-checkpoints.sqlite3"
     )
 
-def _purge_engagement_checkpoints(engagement_id: str, checkpoint_uri: str) -> dict[str, int]:
+
+def _purge_engagement_checkpoints(
+    engagement_id: str, checkpoint_uri: str
+) -> dict[str, int]:
     """Purge LangGraph checkpoints belonging to a deleted engagement.
 
     Mission/conversation/graph thread ids are deterministically derived from
@@ -4411,23 +4017,40 @@ def _purge_engagement_checkpoints(engagement_id: str, checkpoint_uri: str) -> di
 
     derived_thread_ids = tuple(
         graph_thread_id_for(runtime_conversation_id(engagement_id, role))
-        for role in ("supervisor", "web_asset_intelligence", "host_pentest", "knowledge")
+        for role in (
+            "supervisor",
+            "web_asset_intelligence",
+            "host_pentest",
+            "knowledge",
+        )
     )
     engine = create_engine(checkpoint_uri)
     try:
         with engine.begin() as conn:
-            thread_rows = conn.execute(
-                text(
-                    "SELECT DISTINCT thread_id FROM checkpoints "
-                    "WHERE checkpoint::text LIKE :like OR thread_id IN :ids"
-                ).bindparams(
-                    bindparam("like", value=f"%{engagement_id}%"),
-                    bindparam("ids", value=list(derived_thread_ids), expanding=True),
+            thread_rows = (
+                conn.execute(
+                    text(
+                        "SELECT DISTINCT thread_id FROM checkpoints "
+                        "WHERE checkpoint::text LIKE :like OR thread_id IN :ids"
+                    ).bindparams(
+                        bindparam("like", value=f"%{engagement_id}%"),
+                        bindparam(
+                            "ids", value=list(derived_thread_ids), expanding=True
+                        ),
+                    )
                 )
-            ).scalars().all()
-            thread_ids = list(dict.fromkeys(str(thread_id) for thread_id in thread_rows))
+                .scalars()
+                .all()
+            )
+            thread_ids = list(
+                dict.fromkeys(str(thread_id) for thread_id in thread_rows)
+            )
             if not thread_ids:
-                return {"purged_threads": 0, "purged_checkpoints": 0, "purged_writes": 0}
+                return {
+                    "purged_threads": 0,
+                    "purged_checkpoints": 0,
+                    "purged_writes": 0,
+                }
             deleted_checkpoints = (
                 conn.execute(
                     text("DELETE FROM checkpoints WHERE thread_id IN :ids").bindparams(
@@ -4441,7 +4064,9 @@ def _purge_engagement_checkpoints(engagement_id: str, checkpoint_uri: str) -> di
                 try:
                     deleted_writes += (
                         conn.execute(
-                            text(f"DELETE FROM {table} WHERE thread_id IN :ids").bindparams(
+                            text(
+                                f"DELETE FROM {table} WHERE thread_id IN :ids"
+                            ).bindparams(
                                 bindparam("ids", value=thread_ids, expanding=True)
                             )
                         ).rowcount
@@ -4457,6 +4082,7 @@ def _purge_engagement_checkpoints(engagement_id: str, checkpoint_uri: str) -> di
     finally:
         engine.dispose()
 
+
 def _redacted_checkpoint_location(uri: str) -> str:
     """Expose checkpoint readiness without returning database credentials."""
 
@@ -4468,6 +4094,7 @@ def _redacted_checkpoint_location(uri: str) -> str:
     host_and_path = remainder.rsplit("@", 1)[-1]
     return f"{scheme}://{host_and_path}"
 
+
 def _runtime_secret_fingerprint(value: str | None) -> str:
     """Compare restart-bound secrets without returning or logging them."""
 
@@ -4475,8 +4102,6 @@ def _runtime_secret_fingerprint(value: str | None) -> str:
     if not secret:
         return ""
     return hashlib.sha256(secret.encode("utf-8", errors="replace")).hexdigest()
-
-
 
 
 def _require_knowledge_document_service(
@@ -4488,6 +4113,7 @@ def _require_knowledge_document_service(
             detail="SQL-backed Knowledge storage is required for document ingestion and version management.",
         )
     return service
+
 
 def _project_web_traffic_channel_attempt(
     channel_journal_store: ChannelJournalStore,
@@ -4531,6 +4157,7 @@ def _project_web_traffic_channel_attempt(
         # block or fail the web-traffic operation itself.
         pass
 
+
 def _record_zap_scan_exchange(
     channel_journal_store: ChannelJournalStore,
     http_exchange_store: HttpExchangeStore,
@@ -4558,7 +4185,11 @@ def _record_zap_scan_exchange(
         returncode=None,
         summary=f"zap {tool_id} scan_id={scan_id}",
         result_preview=json.dumps(
-            {key: payload.get(key) for key in ("ok", "error", "scanId", "scan_id") if key in payload}
+            {
+                key: payload.get(key)
+                for key in ("ok", "error", "scanId", "scan_id")
+                if key in payload
+            }
         )[:1200],
     )
     http_exchange_store.record(exchange)
@@ -4576,6 +4207,7 @@ def _record_zap_scan_exchange(
         duration_ms=0,
     )
 
+
 def _skill_name_from_failure_mode(failure_mode: str) -> str:
     """Turn a failure mode into a stable skill name slug."""
 
@@ -4584,6 +4216,7 @@ def _skill_name_from_failure_mode(failure_mode: str) -> str:
         for char in (failure_mode or "unknown").strip().lower()
     ).strip("-")
     return f"skill-{safe or 'unknown'}"[:120]
+
 
 _readiness_cache: dict[str, tuple[float, str, ReadinessResponse]] = {}
 
@@ -4621,7 +4254,9 @@ _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
 #: before the surface assessment had recorded a single input point, so the ask it carried was
 #: empty -- and the model never saw any of the 46 units it was supposed to judge
 #: (applicability records: 0).
-_COVERAGE_DECIDING_WORKER_KINDS = frozenset({"web_surface", "safe_validation", "attack_correlator"})
+_COVERAGE_DECIDING_WORKER_KINDS = frozenset(
+    {"web_surface", "safe_validation", "attack_correlator"}
+)
 
 
 def hook_model_call_sink(store: Any, engagement_id: str, actor: str) -> Any:
@@ -4637,7 +4272,8 @@ def hook_model_call_sink(store: Any, engagement_id: str, actor: str) -> Any:
 
     def _sink(call: Mapping[str, Any]) -> None:
         try:
-            emit_control_plane_event(store,
+            emit_control_plane_event(
+                store,
                 engagement_id,
                 event_type="agent_runtime.model_call_completed",
                 actor=actor or "control_plane",
@@ -4664,8 +4300,6 @@ def hook_model_call_sink(store: Any, engagement_id: str, actor: str) -> Any:
             pass
 
     return _sink
-
-
 
 
 SYSTEM_STATUS_ACTION_CODES: tuple[str, ...] = (
@@ -4697,11 +4331,12 @@ def _system_status_recommended_actions(
         actions.append("create_task_then_validate")
     return actions
 
+
 def _install_hint_for_system_tool(binary: str) -> str:
     hints = {
         "subfinder": "go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest",
         "amass": "sudo apt install -y amass",
-        "pd-httpx": "go install github.com/projectdiscovery/httpx/cmd/httpx@latest && install -m 755 \"$(go env GOPATH)/bin/httpx\" \"$HOME/.local/bin/pd-httpx\"",
+        "pd-httpx": 'go install github.com/projectdiscovery/httpx/cmd/httpx@latest && install -m 755 "$(go env GOPATH)/bin/httpx" "$HOME/.local/bin/pd-httpx"',
         "tlsx": "go install github.com/projectdiscovery/tlsx/cmd/tlsx@latest",
         "wafw00f": "sudo apt install -y wafw00f",
         "cdncheck": "go install github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest",
@@ -4711,6 +4346,7 @@ def _install_hint_for_system_tool(binary: str) -> str:
         "nmap": "sudo apt install -y nmap",
     }
     return hints.get(binary, f"Install {binary} and ensure it is visible on PATH.")
+
 
 def _model_provider_probe_tools() -> list[dict[str, Any]]:
     return [
@@ -4729,6 +4365,7 @@ def _model_provider_probe_tools() -> list[dict[str, Any]]:
             },
         }
     ]
+
 
 def _build_operator_intake_plan_for_control_plane(
     request: OperatorIntakeRequest,
@@ -4765,6 +4402,7 @@ def _build_operator_intake_plan_for_control_plane(
         ),
     )
 
+
 _SUBAGENT_PROFILE_REGISTRY: SubagentProfileRegistry | None = None
 
 
@@ -4773,19 +4411,11 @@ def _subagent_profile_registry() -> SubagentProfileRegistry:
     if _SUBAGENT_PROFILE_REGISTRY is None:
         path = Path("configs/subagent-profiles.yaml")
         _SUBAGENT_PROFILE_REGISTRY = (
-            SubagentProfileRegistry.from_yaml(path) if path.is_file() else SubagentProfileRegistry()
+            SubagentProfileRegistry.from_yaml(path)
+            if path.is_file()
+            else SubagentProfileRegistry()
         )
     return _SUBAGENT_PROFILE_REGISTRY
-
-
-
-
-
-
-
-
-
-
 
 
 #: How much of one recorded observation the judge reads, per free-text field.  The block used
@@ -4796,17 +4426,6 @@ def _subagent_profile_registry() -> SubagentProfileRegistry:
 #: How much of the observation block the judge reads in total; entries are dropped by name
 #: when this bites, never silently.
 #: Lists inside one observation are projected, and the projection says how long the list was.
-
-
-
-
-
-
-
-
-
-
-
 
 
 _passive_discovery_bootstrap_lock = threading.Lock()

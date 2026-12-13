@@ -12,7 +12,9 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_control_plane.runtime_v3_bundle import default_capability_packs  # noqa: E402
 
 
-RUNTIME = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3"
+RUNTIME = (
+    ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3"
+)
 CONTROL = ROOT / "services" / "api" / "netsec_control_plane"
 LEGACY_CONTROL = ROOT / "services" / "api" / "netsec_legacy_v2_runtime"
 RETIRED_CONTROL_EXECUTION_FILES = (
@@ -93,11 +95,21 @@ def test_v3_product_has_no_legacy_worker_or_compat_execution_surface() -> None:
 
 
 def test_legacy_control_execution_is_outside_the_product_package() -> None:
-    assert [name for name in RETIRED_CONTROL_EXECUTION_FILES if (CONTROL / name).exists()] == []
+    assert [
+        name for name in RETIRED_CONTROL_EXECUTION_FILES if (CONTROL / name).exists()
+    ] == []
     framework = ROOT / "services" / "agent-framework" / "netsec_agent_framework"
-    assert [name for name in RETIRED_FRAMEWORK_EXECUTION_FILES if (framework / name).exists()] == []
+    assert [
+        name
+        for name in RETIRED_FRAMEWORK_EXECUTION_FILES
+        if (framework / name).exists()
+    ] == []
     legacy_files = (
-        tuple(name for name in RETIRED_CONTROL_EXECUTION_FILES if name != "host_target_adapters.py")
+        tuple(
+            name
+            for name in RETIRED_CONTROL_EXECUTION_FILES
+            if name != "host_target_adapters.py"
+        )
         + RETIRED_FRAMEWORK_EXECUTION_FILES
         + ("obligation_projection.py",)
     )
@@ -113,7 +125,10 @@ def test_legacy_control_execution_is_outside_the_product_package() -> None:
         source = path.read_text(encoding="utf-8")
         for module in RETIRED_CONTROL_EXECUTION_FILES:
             stem = module.removesuffix(".py")
-            if f"netsec_legacy_v2_runtime.{stem}" in source or f"from .{stem}" in source:
+            if (
+                f"netsec_legacy_v2_runtime.{stem}" in source
+                or f"from .{stem}" in source
+            ):
                 violations.append((path.name, stem))
     assert violations == []
 
@@ -177,13 +192,13 @@ def test_runtime_v3_product_surface_is_not_inlined_in_create_app() -> None:
     assert "register_runtime_v3_routes(" in integration
 
 
-def test_v3_execution_truth_reconciles_control_plane_without_reverse_authority() -> None:
+def test_v3_execution_truth_reconciles_control_plane_without_reverse_authority() -> (
+    None
+):
     integration = (CONTROL / "runtime_v3_app_integration.py").read_text(
         encoding="utf-8"
     )
-    reconciler = (CONTROL / "runtime_v3_reconciliation.py").read_text(
-        encoding="utf-8"
-    )
+    reconciler = (CONTROL / "runtime_v3_reconciliation.py").read_text(encoding="utf-8")
     assert "RuntimeV3ControlPlaneReconciler" in integration
     assert "add_terminal_observer(reconciler.reconcile_run)" in integration
     assert "add_maintenance_callback(reconciler.reconcile_all)" in integration
@@ -193,11 +208,7 @@ def test_v3_execution_truth_reconciles_control_plane_without_reverse_authority()
 
 def test_model_context_does_not_expose_platform_handles() -> None:
     contracts = (
-        ROOT
-        / "packages"
-        / "contracts"
-        / "netsec_runtime_v3_contracts"
-        / "models.py"
+        ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts" / "models.py"
     ).read_text(encoding="utf-8")
     context = (RUNTIME / "context.py").read_text(encoding="utf-8")
     for field in ("observation_id", "evidence_id", "artifact_id", "memory_id"):
@@ -208,17 +219,33 @@ def test_model_context_does_not_expose_platform_handles() -> None:
 
 def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
     limits = {
-        "app.py": 6_000,
-        "app_helpers.py": 5_200,
-        "agent_framework_bridge.py": 3_000,
-        "agent_runtime.py": 3_200,
+        "app.py": (3_300, 3_100),
+        "app_helpers.py": (4_500, 4_050),
+        "agent_framework_bridge.py": (2_450, 2_300),
+        "agent_runtime.py": (2_600, 2_450),
     }
-    for filename, limit in limits.items():
-        lines = (CONTROL / filename).read_text(encoding="utf-8").splitlines()
-        assert len(lines) <= limit, (
-            f"{filename} grew back to {len(lines)} lines; put new behavior in its "
-            "owned projection/service module instead of the compatibility aggregate"
+    for filename, (line_limit, nonblank_limit) in limits.items():
+        source = (CONTROL / filename).read_text(encoding="utf-8")
+        lines = source.splitlines()
+        assert len(lines) <= line_limit, (
+            f"{filename} grew back to {len(lines)} physical lines; put new behavior "
+            "in its owned projection/service module instead of the compatibility "
+            "aggregate"
         )
+        nonblank_lines = sum(bool(line.strip()) for line in lines)
+        assert nonblank_lines <= nonblank_limit, (
+            f"{filename} grew back to {nonblank_lines} nonblank lines; blank-line "
+            "normalization cannot be used to satisfy the aggregate ceiling"
+        )
+
+    app_tree = ast.parse((CONTROL / "app.py").read_text(encoding="utf-8"))
+    create_app = next(
+        node
+        for node in app_tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "create_app"
+    )
+    assert create_app.end_lineno - create_app.lineno + 1 <= 850
+
     expected_modules = (
         "agent_framework_asset_resolution.py",
         "agent_history_projection.py",
@@ -237,17 +264,36 @@ def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
         "control_plane_runtime_services.py",
         "stage1_web_services.py",
         "agent_proposal_services.py",
+        "app_auth_composition.py",
+        "app_cold_start.py",
+        "benchmark_verdict_service.py",
+        "coverage_evidence_service.py",
+        "framework_production_status.py",
+        "mcp_event_projection.py",
+        "runtime_dispatch_projection.py",
+        "agent_runtime_projection.py",
+        "agent_knowledge_context.py",
     )
     assert all((CONTROL / name).is_file() for name in expected_modules)
-    for name in (
+    owned_services = (
         "report_writer_service.py",
         "agent_context_service.py",
         "agent_framework_obligation_runtime.py",
         "control_plane_runtime_services.py",
         "stage1_web_services.py",
         "agent_proposal_services.py",
-    ):
-        assert len((CONTROL / name).read_text(encoding="utf-8").splitlines()) <= 4_000
+    )
+    for name in owned_services:
+        source = (CONTROL / name).read_text(encoding="utf-8")
+        assert len(source.splitlines()) <= 3_400
+        tree = ast.parse(source)
+        oversized = tuple(
+            node.name
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.end_lineno - node.lineno + 1 > 650
+        )
+        assert not oversized, (name, oversized)
 
 
 def test_engagement_feature_route_group_is_composed_outside_create_app() -> None:
@@ -269,9 +315,7 @@ def test_engagement_feature_route_group_is_composed_outside_create_app() -> None
 
 def test_admin_route_group_is_composed_outside_create_app() -> None:
     app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
-    composition = (CONTROL / "admin_route_composition.py").read_text(
-        encoding="utf-8"
-    )
+    composition = (CONTROL / "admin_route_composition.py").read_text(encoding="utf-8")
     assert "register_admin_routes(" in app_source
     for route_registrar in (
         "register_missions_routes",
@@ -334,9 +378,7 @@ def test_application_lifespan_is_composed_outside_create_app() -> None:
 
 def test_engagement_event_websocket_is_composed_outside_create_app() -> None:
     app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
-    websocket = (CONTROL / "engagement_websocket.py").read_text(
-        encoding="utf-8"
-    )
+    websocket = (CONTROL / "engagement_websocket.py").read_text(encoding="utf-8")
     assert "register_engagement_event_websocket(" in app_source
     assert "async def websocket_events(" not in app_source
     assert "def register_engagement_event_websocket(" in websocket
@@ -345,10 +387,10 @@ def test_engagement_event_websocket_is_composed_outside_create_app() -> None:
 
 def test_multitenant_auth_guard_is_composed_outside_create_app() -> None:
     app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
-    guard = (CONTROL / "multitenant_auth_guard.py").read_text(
-        encoding="utf-8"
-    )
-    assert "install_multitenant_auth_guard(" in app_source
+    composition = (CONTROL / "app_auth_composition.py").read_text(encoding="utf-8")
+    guard = (CONTROL / "multitenant_auth_guard.py").read_text(encoding="utf-8")
+    assert "install_authentication(" in app_source
+    assert "install_multitenant_auth_guard(" in composition
     assert "async def _auth_guard(" not in app_source
     assert "def install_multitenant_auth_guard(" in guard
     assert "async def auth_guard(" in guard
@@ -360,7 +402,7 @@ def test_create_app_has_no_inline_app_decorators() -> None:
     assert "@app." not in app_source
     assert "install_exception_handlers(" in app_source
     assert "def install_exception_handlers(" in handlers
-    assert '@app.exception_handler(ContractViolation)' in handlers
+    assert "@app.exception_handler(ContractViolation)" in handlers
 
 
 def test_kernel_run_delegates_action_state_machines() -> None:
@@ -480,9 +522,7 @@ def test_report_aggregate_builder_is_not_inlined_in_reporting() -> None:
 
 def test_agent_framework_historical_read_model_is_not_inlined_in_bridge() -> None:
     bridge = (CONTROL / "agent_framework_bridge.py").read_text(encoding="utf-8")
-    read_model = (CONTROL / "agent_framework_read_model.py").read_text(
-        encoding="utf-8"
-    )
+    read_model = (CONTROL / "agent_framework_read_model.py").read_text(encoding="utf-8")
     assert "from .agent_framework_read_model import (" in bridge
     for command in (
         "build_engagement_agent_graph_run_history",
@@ -539,4 +579,3 @@ def test_agent_runtime_context_projection_is_not_inlined_in_runtime_logic() -> N
     ):
         assert f"def {command}(" not in runtime
         assert f"def {command}(" in context
-
