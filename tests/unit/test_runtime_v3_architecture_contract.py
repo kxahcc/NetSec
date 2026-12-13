@@ -211,3 +211,22 @@ def test_admin_route_group_is_composed_outside_create_app() -> None:
         assert route_registrar not in app_source
         assert route_registrar in composition
 
+
+def test_platform_and_governance_route_groups_are_composed_outside_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    composition = (CONTROL / "platform_route_composition.py").read_text(
+        encoding="utf-8"
+    )
+    assert "register_governance_routes(" in app_source
+    assert "register_platform_feature_routes(" in app_source
+    assert "mirror_secret_store(" not in app_source
+    for route_registrar in (
+        "register_hooks_routes",
+        "register_schedules_routes",
+        "register_notifications_routes",
+        "register_secrets_routes",
+        "register_platform_routes",
+    ):
+        assert route_registrar not in app_source
+        assert route_registrar in composition
+

@@ -373,8 +373,6 @@ from .benchmark_oracle import (
     probe_verdict,
     recon_and_submit,
 )
-from .mcp_secrets import mirror_secret_store
-
 # ---------------------------------------------------------------------------
 # Compatibility re-exports: retired.
 #
@@ -385,11 +383,7 @@ from .mcp_secrets import mirror_secret_store
 # the block is gone and `netsec_control_plane.app` no longer advertises
 # app_helpers' private surface as its own.
 # ---------------------------------------------------------------------------
-from .route_secrets import register_secrets_routes
 from .route_settings import register_settings_routes
-from .route_hooks import register_hooks_routes
-from .route_notifications import register_notifications_routes
-from .route_schedules import register_schedules_routes
 from .route_subagent_profiles import register_subagent_profiles_routes
 from .route_playbooks import register_playbooks_routes
 from .route_project_memory import register_project_memory_routes
@@ -399,7 +393,6 @@ from .route_web_intel import register_web_intel_routes
 from .route_regression import register_regression_routes
 from .route_agent_conversations import register_agent_conversations_routes
 from .route_engagement_lifecycle import register_engagement_lifecycle_routes
-from .route_platform import register_platform_routes
 
 logger = logging.getLogger("netsec.control_plane")
 
@@ -12644,11 +12637,14 @@ def create_app(
     runtime.execution_core_registry = execution_core_registry
     runtime.active_auth_backend = active_auth_backend
     runtime.active_hook_registry = active_hook_registry
+    runtime.active_schedule_registry = active_schedule_registry
     runtime.active_notification_outbox = active_notification_outbox
     runtime.active_notification_registry = active_notification_registry
     runtime.interaction_server = interaction_server
     runtime.ldap_interaction_server = ldap_interaction_server
     runtime.dns_interaction_server = dns_interaction_server
+    runtime.interaction_store = interaction_store
+    runtime.active_config_snapshot_store = active_config_snapshot_store
     runtime.app = app
     app.state.runtime = runtime
     runtime.model_stream_lock = model_stream_lock
@@ -12671,64 +12667,21 @@ def create_app(
     runtime.control_plane_execution_enabled = control_plane_execution_enabled
     runtime.graph_continuation_lock = graph_continuation_lock
 
-
-
-
-
-
-
-    register_hooks_routes(
-        app,
-        _require_admin=_require_admin,
-        active_hook_registry=active_hook_registry,
+    from .platform_route_composition import (
+        GovernanceRouteCallbacks,
+        PlatformFeatureRouteCallbacks,
+        register_governance_routes,
+        register_platform_feature_routes,
     )
 
-    register_schedules_routes(
+    register_governance_routes(
         app,
-        _audit_governance=_audit_governance,
-        _require_admin=_require_admin,
-        active_schedule_registry=active_schedule_registry,
-        active_store=active_store,
+        runtime,
+        GovernanceRouteCallbacks(
+            require_admin=_require_admin,
+            audit_governance=_audit_governance,
+        ),
     )
-
-
-
-
-
-    register_notifications_routes(
-        app,
-        _require_admin=_require_admin,
-        active_notification_outbox=active_notification_outbox,
-        active_notification_registry=active_notification_registry,
-    )
-
-    register_secrets_routes(
-        app,
-        active_secret_store=active_secret_store,
-        active_settings=active_settings,
-        _require_admin=_require_admin,
-        _audit_governance=_audit_governance,
-    )
-    # Startup key-chain repair: MCP credentials saved before the encrypted
-    # store mirrored them into the launcher's dotenv are synced here, so a key
-    # that was "configured in the console but never used" starts working
-    # without being re-entered.  Best-effort: a failure must not block startup.
-    try:
-        mirror_secret_store(active_secret_store)
-    except Exception as exc:  # noqa: BLE001 - startup must not depend on secrets
-        print(f"[mcp-secrets] startup mirror skipped: {type(exc).__name__}: {exc}", flush=True)
-
-
-
-
-
-
-
-
-
-
-
-
 
     @app.middleware("http")
     async def _governance_auth_middleware(request: Any, call_next: Any) -> Any:
@@ -13054,30 +13007,36 @@ def create_app(
             zap_client=partial(_zap_client, active_settings=active_settings),
         ),
     )
-    register_platform_routes(
+    register_platform_feature_routes(
         app,
-        _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store),
-        _apply_operator_intake_amendment=partial(_apply_operator_intake_amendment, runtime=runtime),
-        _audit_governance=_audit_governance,
-        _require_admin=_require_admin,
-        _tenant_owner_from_request=partial(_tenant_owner_from_request, active_auth_backend=active_auth_backend, active_settings=active_settings),
-        active_config_snapshot_store=active_config_snapshot_store,
-        active_knowledge_catalog_store=active_knowledge_catalog_store,
-        active_mcp_connector_store=active_mcp_connector_store,
-        active_model_config_store=active_model_config_store,
-        active_settings=active_settings,
-        active_skill_draft_store=active_skill_draft_store,
-        active_skill_registry=active_skill_registry,
-        active_store=active_store,
-        cached_operator_intake_plan=partial(cached_operator_intake_plan, operator_intake_plan_cache=operator_intake_plan_cache, operator_intake_plan_cache_lock=operator_intake_plan_cache_lock),
-        current_mission_projection=partial(current_mission_projection, runtime=runtime),
-        dns_interaction_server=dns_interaction_server,
-        interaction_server=interaction_server,
-        interaction_store=interaction_store,
-        ldap_interaction_server=ldap_interaction_server,
-        model_stream_lock=model_stream_lock,
-        model_stream_store=model_stream_store,
-        start_runtime_v3_run=runtime_v3_surface.start_runtime_v3_run,
+        runtime,
+        PlatformFeatureRouteCallbacks(
+            require_admin=_require_admin,
+            audit_governance=_audit_governance,
+            agent_worker_status_snapshot=partial(
+                _agent_worker_status_snapshot,
+                active_model_config_store=active_model_config_store,
+            ),
+            apply_operator_intake_amendment=partial(
+                _apply_operator_intake_amendment,
+                runtime=runtime,
+            ),
+            tenant_owner_from_request=partial(
+                _tenant_owner_from_request,
+                active_auth_backend=active_auth_backend,
+                active_settings=active_settings,
+            ),
+            cached_operator_intake_plan=partial(
+                cached_operator_intake_plan,
+                operator_intake_plan_cache=operator_intake_plan_cache,
+                operator_intake_plan_cache_lock=operator_intake_plan_cache_lock,
+            ),
+            current_mission_projection=partial(
+                current_mission_projection,
+                runtime=runtime,
+            ),
+            start_runtime_v3_run=runtime_v3_surface.start_runtime_v3_run,
+        ),
     )
     # Registered last on purpose: the console's own entry paths (`/host`, `/reports`, …)
     # have to reach the mount that serves it, and nothing registered here may shadow an
