@@ -452,3 +452,17 @@ def test_agent_runtime_dtos_are_not_inlined_in_runtime_logic() -> None:
         assert f"class {model_name}(" not in runtime
         assert f"class {model_name}(" in models
 
+
+def test_agent_runtime_context_projection_is_not_inlined_in_runtime_logic() -> None:
+    runtime = (CONTROL / "agent_runtime.py").read_text(encoding="utf-8")
+    context = (CONTROL / "agent_runtime_context.py").read_text(encoding="utf-8")
+    assert "from .agent_runtime_context import (" in runtime
+    for command in (
+        "build_agent_runtime_context_window",
+        "context_overflow_state",
+        "_tool_result_envelope_summary",
+        "_framework_context_assembly_payload",
+    ):
+        assert f"def {command}(" not in runtime
+        assert f"def {command}(" in context
+

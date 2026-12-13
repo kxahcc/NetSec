@@ -3986,6 +3986,22 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
 
+### R243 Agent runtime context window projection 拆分（2026-12-13）
+
+新增 `agent_runtime_context.py`，迁出 26 个只读 context projection 函数：
+
+* `build_agent_runtime_context_window` 与 overflow state；
+* resource-read envelope summary/resource refs；
+* web assessment、framework assembly、Host run/event fact summaries；
+* knowledge/skill/source normalization 与 token-safe bounded helpers。
+
+task mutation、lease reconciliation 和 snapshot construction 不迁移。`agent_runtime.py` 继续
+re-export。新增架构门禁止 context projection 回流。
+
+规模：`agent_runtime.py` 3,908 -> 3,308；`agent_runtime_context.py` 761 行。定向验证：
+agent context golden/forced skills/knowledge、runtime projection、create_app、architecture
+共 `52 passed`；Ruff、compileall、`git diff --check` 通过。
+
 ### R242 Agent framework task specification project 拆分（2026-12-13）
 
 新增 `agent_framework_task_projection.py`，迁出 graph node → runtime task specification 闭包：
