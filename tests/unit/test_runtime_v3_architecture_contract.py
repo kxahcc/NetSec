@@ -257,3 +257,14 @@ def test_application_lifespan_is_composed_outside_create_app() -> None:
     assert "def build_app_lifespan(" in lifespan
     assert "async def lifespan(app: Any)" in lifespan
 
+
+def test_engagement_event_websocket_is_composed_outside_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    websocket = (CONTROL / "engagement_websocket.py").read_text(
+        encoding="utf-8"
+    )
+    assert "register_engagement_event_websocket(" in app_source
+    assert "async def websocket_events(" not in app_source
+    assert "def register_engagement_event_websocket(" in websocket
+    assert '"/engagements/{engagement_id}/events:ws"' in websocket
+
