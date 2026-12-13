@@ -44,7 +44,7 @@ UPDATE_PRODUCERS = (
         "_cancel_superseded_stage1_tasks",
     ),
     (
-        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py",
+        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_task_projection.py",
         "_task_specs_for_graph_node",
     ),
 )

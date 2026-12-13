@@ -3986,6 +3986,22 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
 
+### R242 Agent framework task specification project 拆分（2026-12-13）
+
+新增 `agent_framework_task_projection.py`，迁出 graph node → runtime task specification 闭包：
+
+* `_RuntimeTaskSpec` 与 `_task_specs_for_graph_node`；
+* eval retry spec、evidence judge/skill distillation inputs；
+* Host evidence lifecycle、runtime start requirement；
+* web target batch、stage1 batch note 和 single-host run projection；
+* node model hints、eval routing、stage1 note id 策略常量。
+
+历史 read-model 与 live graph execution 均未迁入该模块。`agent_framework_bridge.py` 继续
+re-export。benchmark contract、task next-action producer guard 和 target-selection contract
+audit 的源码定位更新到 projection 模块，断言内容不变。新增架构门禁止 task projection 回流。
+
+规模：`agent_framework_bridge.py` 5,599 -> 5,398；`agent_framework_task_projection.py` 656 行。
+
 ### R241 Agent runtime DTO 与 task logic 拆分（2026-12-13）
 
 新增 `agent_runtime_models.py`，迁出稳定请求/响应和快照 DTO 闭包：

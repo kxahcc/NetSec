@@ -421,6 +421,23 @@ def test_agent_framework_historical_read_model_is_not_inlined_in_bridge() -> Non
         assert f"def {command}(" in read_model
 
 
+def test_agent_framework_task_projection_is_not_inlined_in_bridge() -> None:
+    bridge = (CONTROL / "agent_framework_bridge.py").read_text(encoding="utf-8")
+    projection = (CONTROL / "agent_framework_task_projection.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from .agent_framework_task_projection import (" in bridge
+    for command in (
+        "_task_specs_for_graph_node",
+        "_eval_retry_spec_for_node",
+        "_host_run_evidence_lifecycle",
+        "_web_target_batch",
+        "_stage1_target_batch_note",
+    ):
+        assert f"def {command}(" not in bridge
+        assert f"def {command}(" in projection
+
+
 def test_agent_runtime_dtos_are_not_inlined_in_runtime_logic() -> None:
     runtime = (CONTROL / "agent_runtime.py").read_text(encoding="utf-8")
     models = (CONTROL / "agent_runtime_models.py").read_text(encoding="utf-8")

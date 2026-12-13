@@ -131,7 +131,9 @@ def test_transient_llm_retry_is_bounded() -> None:
 
 
 def test_target_selection_uses_actual_host_runs_not_stale_state() -> None:
-    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
+    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py") + _read(
+        "services/api/netsec_control_plane/agent_framework_task_projection.py"
+    )
     assert 'existing_host_runs = tuple(store.list_host_runs(engagement_id))' in bridge
     assert 'if effective_selected and not existing_host_runs:' in bridge
     assert 'or _latest_selected_target_ids(' in bridge
@@ -145,7 +147,9 @@ def test_target_selection_uses_actual_host_runs_not_stale_state() -> None:
 
 
 def test_target_selection_no_longer_materializes_host_handoff_worker() -> None:
-    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
+    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py") + _read(
+        "services/api/netsec_control_plane/agent_framework_task_projection.py"
+    )
     block = re.search(
         r"elif call\.node_id == \"decide\":.*?(?=\n    elif )",
         bridge,
@@ -168,6 +172,9 @@ def test_deterministic_handoff_fails_closed_on_empty_run_list() -> None:
 
 
 def test_deterministic_handoff_writes_host_run_ids_to_state_patch() -> None:
-    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
-    assert 'state_patch["selected_target_ids"] = list(effective_global_state.selected_target_ids)' in bridge
+    bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py") + _read(
+        "services/api/netsec_control_plane/agent_framework_task_projection.py"
+    )
+    assert 'state_patch["selected_target_ids"] = list(' in bridge
+    assert "effective_global_state.selected_target_ids" in bridge
     assert 'state_patch["host_run_ids"] = list(handoff_host_run_ids)' in bridge

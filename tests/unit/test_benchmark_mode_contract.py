@@ -38,7 +38,7 @@ BRIDGE = (
     / "services"
     / "api"
     / "netsec_control_plane"
-    / "agent_framework_bridge.py"
+    / "agent_framework_task_projection.py"
 )
 
 
