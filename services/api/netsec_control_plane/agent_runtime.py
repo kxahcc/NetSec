@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -24,8 +25,6 @@ from .agent_runtime_models import (
     AgentRuntimeSessionStatus as AgentRuntimeSessionStatus,
     AgentRuntimeTaskStatus as AgentRuntimeTaskStatus,
     AgentRuntimeWorkerKind as AgentRuntimeWorkerKind,
-    _PROCESS_STARTED_AT as _PROCESS_STARTED_AT,
-    _PROCESS_STARTED_MONOTONIC as _PROCESS_STARTED_MONOTONIC,
     _RETIRED_HOST_STAGE_METADATA_KEYS as _RETIRED_HOST_STAGE_METADATA_KEYS,
     _RETIRED_HOST_STAGE_SOURCES as _RETIRED_HOST_STAGE_SOURCES,
     AgentRuntimeContext as AgentRuntimeContext,
@@ -55,10 +54,23 @@ from .agent_runtime_models import (
     AgentRuntimeWorkerDescriptor as AgentRuntimeWorkerDescriptor,
     AgentRuntimeWorkerReportRequest as AgentRuntimeWorkerReportRequest,
     AgentRuntimeWorkerReportResponse as AgentRuntimeWorkerReportResponse,
-    _current_utc_time as _current_utc_time,
     _reject_retired_host_stage_metadata as _reject_retired_host_stage_metadata,
 )
 from .mission_identity import graph_run_id_for, mission_id_for, runtime_conversation_id, stage1_mission_id
+
+_PROCESS_STARTED_AT = datetime.now(timezone.utc)
+_PROCESS_STARTED_MONOTONIC = time.monotonic()
+
+
+def _current_utc_time() -> datetime:
+    """Return a wall clock bounded by this process's monotonic elapsed time."""
+
+    now = datetime.now(timezone.utc)
+    wall_elapsed = (now - _PROCESS_STARTED_AT).total_seconds()
+    monotonic_elapsed = time.monotonic() - _PROCESS_STARTED_MONOTONIC
+    if abs(wall_elapsed - monotonic_elapsed) > 60:
+        return _PROCESS_STARTED_AT + timedelta(seconds=max(0.0, monotonic_elapsed))
+    return now
 
 
 _MISSING = object()

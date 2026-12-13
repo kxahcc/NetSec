@@ -4013,6 +4013,8 @@ audit 的源码定位更新到 projection 模块，断言内容不变。新增�
 
 `agent_runtime.py` 继续 re-export 所有原符号，外部 import 零变化；live task reconciliation、
 lease sweep、runtime context 和 session projection 仍留在运行时模块。新增架构门禁止 DTO 回流。
+runtime ownership manifest 的 `AgentRuntimeTask`/`AgentRuntimeSnapshot` owner module 更新到
+`agent_runtime_models.py`，仍保持唯一 owner 语义。AgentRuntimeRole guard 同样改读 DTO 模块。
 
 规模：`agent_runtime.py` 4,344 -> 3,908；`agent_runtime_models.py` 580 行。定向验证：
 runtime/task/snapshot/subagent/frontend/create_app/architecture 共 `85 passed`；

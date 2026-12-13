@@ -36,7 +36,7 @@
       "description": "The only executor that constructs HostTargetLoopRunner outside tests."
     },
     "runtime_task_lifecycle": {
-      "module": "services/api/netsec_control_plane/agent_runtime.py",
+    "module": "services/api/netsec_control_plane/agent_runtime_models.py",
       "symbols": ["AgentRuntimeTask", "AgentRuntimeSnapshot"],
       "description": "The only task, lease and terminal observability projection; it is governance state, not vulnerability truth."
     },
