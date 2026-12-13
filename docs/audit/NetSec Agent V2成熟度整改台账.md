@@ -3888,3 +3888,21 @@ attack-chain 与 action-governance 写接口，并实例化 `HostRunScheduler`�
 
 定向验证：更广 V3 聚合 `315 passed`；第二轮授权/lifecycle/create_app 聚合
 `56 passed`；`ruff`、`compileall`、`git diff --check` 通过。
+
+### R229 app_helpers 第二轮死代码清理（2026-12-13）
+
+第一轮清理后重新建立带 UTF-8 BOM 兼容的 cross-repo AST 引用图，发现 19 个函数连
+services/tests/scripts 的 AST 引用都不存在，仅残留在定义和 `__all__`：
+
+- 历史 runtime dispatch 分类/truthy/dict helper；
+- web retry profile 和 missing-tool 提示；
+- accepted evidence / runtime-task evidence binding；
+- judge feedback guidance；
+- artifact stdout 遍历；
+- 无用的 JSON 写文件与 test bootstrap helper。
+
+本轮将 19 个函数及 `__all__` 条目物理删除，共 356 行。Ruff 随后清掉因此失去消费者的
+import。`app_helpers.py` 从 14,869 行降至 13,520 行，两轮累计减少 1,349 行。
+
+定向验证：全部 Runtime V3 unit、create_app、enhancement smoke 和 report/action consistency
+共 `316 passed`；Ruff、compileall、`git diff --check` 通过。

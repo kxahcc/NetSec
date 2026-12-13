@@ -158,7 +158,6 @@ from netsec_v2_contracts import (
 from netsec_web_intel_agent import build_asset_assessment_package
 
 from netsec_web_intel_agent import (
-    LocalWebSurfaceCommandRunner,
     WebSurfaceProbeCommand,
     WebSurfaceProbeProfile,
     WebSurfaceProbeRunResult,
@@ -262,7 +261,6 @@ from .operator_intake import (
 )
 
 
-from .artifact_reader import artifact_stdout
 
 
 from .evidence_learning import (
@@ -405,8 +403,6 @@ __all__ = [
     '_attack_chain_assignments',
     '_auto_forced_skill_refs',
     '_autonomy_mode_for_context_plan',
-    '_bind_evidence_ref_to_runtime_task',
-    '_bootstrap_disabled_for_tests',
     '_bounded_agent_runtime_snapshot_for_web',
     '_bounded_int',
     '_browser_session_matches_url',
@@ -449,7 +445,6 @@ __all__ = [
     '_engagement_summary',
     '_enrich_finding_channel',
     '_evaluate_agent_proposal',
-    '_event_belongs_to_runtime_task',
     '_evidence_refs_from_payload',
     '_external_mcp_call_requires_confirmation',
     '_external_mcp_server_index',
@@ -495,7 +490,6 @@ __all__ = [
     '_merge_agent_web_surfaces',
     '_merge_browser_session_headers',
     '_merge_contract_rows',
-    '_missing_web_retry_tools',
     '_mission_conversation_graph_run_id',
     '_mission_conversation_id',
     '_mission_knowledge_selection',
@@ -504,7 +498,6 @@ __all__ = [
     '_normalize_external_mcp_tool_arguments',
     '_normalize_tool_lookup_name',
     '_normalize_tool_result_envelope_lifecycle',
-    '_observation_evidence_refs_from_event',
     '_observed_path_module',
     '_offline_eval_for_engagement',
     '_operator_conversation_tail',
@@ -534,24 +527,17 @@ __all__ = [
     '_record_zap_scan_exchange',
     '_recorded_tool_manifest_hash',
     '_redacted_checkpoint_location',
-    '_require_agent_action_transition',
     '_require_knowledge_document_service',
     '_resolve_agent_role',
-    '_runtime_dispatch_action_type_for_category',
-    '_runtime_dispatch_blocker_categories_for_result',
-    '_runtime_dispatch_deferred_lanes',
-    '_runtime_dispatch_dict',
     '_runtime_dispatch_next_action',
     '_runtime_dispatch_normalize_category',
     '_runtime_dispatch_result_next_action',
     '_runtime_dispatch_status_category',
-    '_runtime_dispatch_truthy',
     '_runtime_projection_lock',
     '_runtime_secret_fingerprint',
     '_runtime_task_knowledge_enabled',
     '_runtime_task_projection',
     '_safe_float',
-    '_safe_task_part',
     '_save_report_language',
     '_scope_events_for_agent_context',
     '_scope_roots_from_event',
@@ -593,14 +579,11 @@ __all__ = [
     '_validation_plan_for_finding',
     '_warmup_context_caches',
     '_web_assessment_response',
-    '_web_retry_profile_from_agent_action',
-    '_web_retry_profile_uses_port_scan',
     '_web_service_label',
     '_websocket_transport_supported',
     '_with_validation_plans',
     '_worker_pool_runner_record_from_event',
     '_write_cve_enrichment_artifact',
-    '_write_json_file',
     '_readiness_cache',
     '_readiness_cache_lock',
     '_READINESS_CACHE_MAX_AGE_SECONDS',
@@ -622,7 +605,6 @@ __all__ = [
     '_build_llm_hypothesis_proposer_from_model_config',
     '_build_llm_obligation_experiment_from_model_config',
     '_build_llm_obligation_verdict_from_model_config',
-    '_build_llm_payload_extractor_from_model_config',
     'obligation_experiment_prompt',
     'obligation_verdict_prompt',
     '_load_json_object_from_model_content',
@@ -1010,10 +992,6 @@ def select_skills_for_host_node(
     return available[:max_skills], forced[:max_skills]
 
 
-def _bootstrap_disabled_for_tests() -> bool:
-    """Allow deterministic unit tests to disable background scanner bootstraps."""
-
-    return os.environ.get("NETSEC_TEST_DISABLE_BOOTSTRAP", "").strip().lower() in {"1", "true", "yes"}
 
 def _successful_web_surface_asset_ids(probe_run: WebSurfaceProbeRunResult) -> tuple[str, ...]:
     """Return assets with planned coverage or at least one real observation.
@@ -2005,70 +1983,9 @@ def _record_web_surface_probe_assessment(
 
 
 
-def _require_agent_action_transition(candidate: AgentActionCandidate, decision: str) -> None:
-    if candidate.status in {
-        AgentActionCandidateStatus.REJECTED,
-        AgentActionCandidateStatus.COMPLETED,
-        AgentActionCandidateStatus.SUPERSEDED,
-    }:
-        raise ContractViolation(
-            f"agent action candidate {candidate.action_id} is terminal ({candidate.status.value})"
-        )
-    if decision == "approve" and candidate.status is AgentActionCandidateStatus.READY_FOR_RETRY:
-        raise ContractViolation(f"agent action candidate {candidate.action_id} is already ready for retry")
 
-def _web_retry_profile_from_agent_action(
-    candidate: AgentActionCandidate,
-) -> tuple[WebSurfaceProbeProfile, tuple[str, ...]]:
-    tool_names = tuple(candidate.tool_names)
-    selected = set(tool_names)
 
-    def enabled(tool_name: str, *, default: bool = False) -> bool:
-        return (not selected and default) or tool_name in selected
 
-    profile_data: dict[str, Any] = {
-        "dry_run": True,
-        "tool_names": tool_names,
-        "include_httpx": enabled("httpx", default=True),
-        "include_tlsx": enabled("tlsx"),
-        "include_wafw00f": enabled("wafw00f"),
-        "include_cdncheck": enabled("cdncheck"),
-        "include_katana": enabled("katana"),
-        "include_nuclei_safe": enabled("nuclei_safe"),
-        "include_naabu": enabled("naabu"),
-        "include_nmap": enabled("nmap"),
-    }
-    warnings: list[str] = []
-    for key, value in candidate.suggested_profile_updates.items():
-        if key == "profile.max_assets" and value == "lower_batch_size":
-            profile_data["max_assets"] = 1
-            continue
-        if key.startswith("profile.include_"):
-            field_name = key.removeprefix("profile.")
-            if isinstance(value, bool) and field_name in profile_data:
-                profile_data[field_name] = value
-            else:
-                warnings.append(f"profile hint {key}={value!r} requires operator/tool-specific handling")
-            continue
-        if key == "worker" and value == "dns_ownership_refresh_before_probe":
-            warnings.append("Run DNS/Ownership refresh before retrying active Web probing.")
-            continue
-        if key.startswith("execution."):
-            warnings.append(f"execution hint {key}={value!r} is not applied by retry preview")
-            continue
-        warnings.append(f"unsupported retry profile hint {key}={value!r}")
-    return WebSurfaceProbeProfile.model_validate(profile_data), tuple(warnings)
-
-def _web_retry_profile_uses_port_scan(profile: WebSurfaceProbeProfile) -> bool:
-    selected = set(profile.tool_names)
-    return (profile.include_naabu and (not selected or "naabu" in selected)) or (
-        profile.include_nmap and (not selected or "nmap" in selected)
-    )
-
-def _missing_web_retry_tools(profile: WebSurfaceProbeProfile) -> tuple[str, ...]:
-    required = {command.argv[0] for command in _commands_for_tool_readiness(profile)}
-    availability = {tool.binary: tool.available for tool in LocalWebSurfaceCommandRunner().inspect_tools()}
-    return tuple(sorted(binary for binary in required if not availability.get(binary, False)))
 
 
 def session_binding_for_origin(
@@ -7185,10 +7102,6 @@ def _agent_context_fingerprint(payload: dict[str, Any]) -> str:
 
 
 
-def _write_json_file(path: Path, payload: dict[str, Any]) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
-    return path
 
 
 def _dedupe_strings(values: Iterable[str]) -> list[str]:
@@ -7652,34 +7565,6 @@ def _skill_names_from_skill_load_calls(
 
 
 
-def accepted_evidence_ids(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
-    """Evidence references an Evidence Judge decision accepted.
-
-    This is the only promotion authority for readback candidates: a candidate
-    whose evidence reference appears here may become confirmed; nothing else
-    (no pattern table, no marker) can promote itself.
-    """
-
-    accepted_statuses = {"accepted", "supported", "valid", "completed", "verified", "proven"}
-    out: list[str] = []
-    for event in events:
-        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
-        for judgement in payload.get("evidence_judgements") or ():
-            if not isinstance(judgement, dict):
-                continue
-            status = str(judgement.get("status") or judgement.get("decision") or "").strip().lower()
-            if status not in accepted_statuses:
-                continue
-            ref = _evidence_judgement_ref(judgement)
-            if ref and ref not in out:
-                out.append(ref)
-        for ref in getattr(event, "evidence_refs", ()) or ():
-            level = str(getattr(ref, "evidence_level", "") or "").strip().lower()
-            if level in {"l3", "l4", "l5"}:
-                evidence_id = str(getattr(ref, "evidence_id", "") or "")
-                if evidence_id and evidence_id not in out:
-                    out.append(evidence_id)
-    return tuple(out)
 
 
 def _evidence_lifecycle_counts(
@@ -8191,76 +8076,8 @@ def _normalize_evidence_judgements(
         normalized.append(item)
     return tuple(normalized)
 
-def _event_belongs_to_runtime_task(event: AgentEvent, task: AgentRuntimeTask) -> bool:
-    payload = event.payload if isinstance(event.payload, dict) else {}
-    if str(payload.get("task_id") or "") == task.task_id:
-        return True
-    return bool(
-        (task.host_run_id and event.run_id == task.host_run_id)
-        or (task.mission_id and event.mission_id == task.mission_id)
-        or (task.conversation_id and event.conversation_id == task.conversation_id)
-        or (task.graph_run_id and event.graph_run_id == task.graph_run_id)
-    )
 
-def _observation_evidence_refs_from_event(event: AgentEvent) -> tuple[EvidenceReference, ...]:
-    payload = event.payload if isinstance(event.payload, dict) else {}
-    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-    refs: dict[str, EvidenceReference] = {}
-    for value in (
-        payload.get("observation_evidence_refs"),
-        metadata.get("observation_evidence_refs"),
-    ):
-        for item in value if isinstance(value, (list, tuple)) else ():
-            if not isinstance(item, dict):
-                continue
-            try:
-                ref = EvidenceReference.model_validate(item)
-            except Exception:
-                continue
-            refs[ref.evidence_id] = ref
-    for value in (payload.get("tool_result_envelopes"), metadata.get("tool_result_envelopes")):
-        for item in value if isinstance(value, (list, tuple)) else ():
-            if not isinstance(item, dict):
-                continue
-            try:
-                envelope = ToolResultEnvelope.model_validate(item)
-            except Exception:
-                continue
-            for ref in envelope.evidence_refs:
-                refs[ref.evidence_id] = ref
-    return tuple(refs.values())
 
-def _bind_evidence_ref_to_runtime_task(
-    ref: EvidenceReference,
-    task: AgentRuntimeTask,
-) -> EvidenceReference | None:
-    """Bind an observation to platform-owned Mission identity and target scope.
-
-    Model/tool supplied mission identifiers are never authoritative.  A Host
-    observation must name the same Host run and, when present, one of the
-    task's target assets.  Out-of-task references remain visible in the raw
-    ToolResultEnvelope but cannot be promoted into Mission proof.
-    """
-
-    target = ref.target_binding
-    if task.host_run_id:
-        if ref.stage.value != "host_pentest":
-            return None
-        if target.run_id and target.run_id != task.host_run_id:
-            return None
-    if task.target_asset_ids and target.asset_id and target.asset_id not in set(task.target_asset_ids):
-        return None
-    bound_target = target.model_copy(
-        update={"run_id": task.host_run_id or target.run_id}
-    )
-    return ref.model_copy(
-        update={
-            "mission_id": task.mission_id or None,
-            "conversation_id": task.conversation_id or None,
-            "graph_run_id": task.graph_run_id or None,
-            "target_binding": bound_target,
-        }
-    )
 
 def _dedupe_evidence_judgements(judgements: Iterable[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
     seen: set[str] = set()
@@ -8303,66 +8120,6 @@ _JUDGE_REFUSED_STATUSES = frozenset(
 )
 
 
-def _judge_feedback_guidance_lines(
-    node_id: str,
-    feedback: Mapping[str, Any],
-    channels: Sequence[Mapping[str, Any]],
-) -> list[str]:
-    """Render refused channels as repair context for the nodes that must repair.
-
-    Bound to the channel: the model is told *which* channel was refused, under
-    *which* class, with the judge's own ``missing`` and ``reason``.  It is context,
-    never a new gate -- the judge still decides whether the repair is enough.
-    """
-
-    if str(node_id or "") not in JUDGE_FEEDBACK_GUIDANCE_NODES or not feedback:
-        return []
-    workbench_ids = {
-        str(channel.get("finding_id") or channel.get("channel_id") or channel.get("id") or "").strip()
-        for channel in channels or ()
-    }
-    workbench_ids.discard("")
-    rows: list[str] = []
-    seen: set[tuple[str, str]] = set()
-    for decision in feedback.get("decisions") or ():
-        if not isinstance(decision, Mapping):
-            continue
-        status = str(decision.get("status") or "").strip().lower()
-        if status not in _JUDGE_REFUSED_STATUSES:
-            continue
-        channel_id = str(decision.get("channel_id") or "").strip()
-        if not channel_id:
-            channel_id = str(decision.get("ref") or "").strip()
-        key = (channel_id, status)
-        if key in seen:
-            continue
-        seen.add(key)
-        # Prefer the refusals that belong to the channels on this node's workbench;
-        # unrelated ones are bounded noise rather than repair input.
-        if workbench_ids and channel_id and channel_id not in workbench_ids:
-            continue
-        klass = str(decision.get("class") or "").strip()
-        level = str(decision.get("level") or "").strip()
-        missing = str(decision.get("missing") or "").strip()
-        reason = str(decision.get("reason") or "").strip()
-        parts = [f"- {channel_id or '<unnamed channel>'}"]
-        if klass:
-            parts.append(f"[{klass}]")
-        parts.append(f"{status}")
-        if level:
-            parts.append(f"（{level}）")
-        detail = "；".join(item for item in (f"缺 {missing}" if missing else "", f"理由 {reason}"[:200]) if item)
-        if detail:
-            parts.append("：" + detail)
-        rows.append("".join(parts))
-        if len(rows) >= JUDGE_FEEDBACK_GUIDANCE_LIMIT:
-            break
-    if not rows:
-        return []
-    return [
-        "上一轮判定（按通道；这是驳回原因与缺口，供你决定怎么补证，不是新的硬门）：",
-        *rows,
-    ]
 
 #: What the model has to write, per reason a judging row was refused for.
 #:
@@ -8933,9 +8690,6 @@ def _action_request_effective_asset_ids(
     return tuple(dict.fromkeys(requested or allowed))
 
 
-def _safe_task_part(value: str) -> str:
-    cleaned = "".join(char if char.isalnum() or char in {"-", "_", "."} else "_" for char in value.strip())
-    return cleaned[:80] or "x"
 
 _REPORT_CONFIG_PATH = Path("runtime/config/report-config.json")
 
@@ -9059,22 +8813,6 @@ def _tool_envelope_command(env: Any) -> str:
     return str(cmd or "")
 
 
-def _iter_stdout_artifacts(events: Iterable[Any]) -> "Iterable[tuple[str, str]]":
-    """Yield ``(command, stdout_body)`` for every bounded stdout artifact."""
-
-    for event in events:
-        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
-        for env in payload.get("tool_result_envelopes") or ():
-            if not isinstance(env, dict):
-                continue
-            command = _tool_envelope_command(env)
-            for artifact in (env.get("artifact_refs") or ()):
-                if not isinstance(artifact, dict) or not artifact.get("artifact_uri"):
-                    continue
-                uri = str(artifact["artifact_uri"])
-                if not uri.endswith(".stdout.txt"):
-                    continue
-                yield command, artifact_stdout(uri)
 
 
 
@@ -9214,44 +8952,7 @@ def _sse_frame(event: str, data: dict[str, Any], *, event_id: str | None = None)
 
 
 
-def _runtime_dispatch_blocker_categories_for_result(
-    result: AgentRuntimeDispatchTaskResult,
-    *,
-    fallback_failure_category: str,
-) -> tuple[str, ...]:
-    categories: list[str] = []
-    if fallback_failure_category:
-        categories.append(_runtime_dispatch_normalize_category(fallback_failure_category))
-    if result.status == "waiting_user":
-        categories.append("operator_gate")
-    if result.status == "deferred":
-        if bool(result.metrics.get("knowledge_lane_empty")) or bool(result.metrics.get("skill_lane_empty")):
-            categories.append("knowledge_skill")
-        elif int(result.metrics.get("candidate_without_evidence_count") or 0) or int(
-            result.metrics.get("stage1_candidate_without_evidence_count") or 0
-        ):
-            categories.append("evidence_gap")
-        else:
-            categories.append("runtime_retry")
-    if result.status in {"failed", "blocked"} and not categories:
-        categories.append("runtime_retry")
-    if result.blockers and not categories:
-        categories.append(_runtime_dispatch_status_category(result.status))
-    return tuple(_dedupe_preserve_order(categories))
 
-def _runtime_dispatch_deferred_lanes(result: AgentRuntimeDispatchTaskResult) -> tuple[str, ...]:
-    lanes = result.context_plan_summary.get("retrieval_lanes")
-    if not isinstance(lanes, list):
-        return ()
-    deferred: list[str] = []
-    for lane in lanes:
-        if not isinstance(lane, dict):
-            continue
-        status = str(lane.get("status") or "")
-        name = str(lane.get("lane") or "")
-        if name and status in {"empty", "degraded", "blocked", "review"}:
-            deferred.append(f"{name}:{status}")
-    return tuple(_dedupe_preserve_order(deferred))
 
 def _runtime_dispatch_result_next_action(result: AgentRuntimeDispatchTaskResult) -> str:
     if result.context_recommended_actions:
@@ -9288,25 +8989,8 @@ def _runtime_dispatch_normalize_category(value: str) -> str:
             return category
     return normalized or "runtime_retry"
 
-def _runtime_dispatch_dict(value: Any) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
 
-def _runtime_dispatch_truthy(value: Any) -> bool:
-    if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "y", "on"}
-    return bool(value)
 
-def _runtime_dispatch_action_type_for_category(category: str) -> str:
-    return {
-        "local_environment": "repair_runtime_environment",
-        "model_provider": "repair_model_provider",
-        "quota_capacity": "adjust_runtime_quota",
-        "scope_policy": "review_scope_or_policy",
-        "operator_gate": "review_operator_gate",
-        "knowledge_skill": "repair_knowledge_or_skill_context",
-        "evidence_gap": "collect_or_review_evidence",
-        "host_runtime": "inspect_host_runtime",
-    }.get(category, "retry_runtime_task")
 
 def _runtime_dispatch_next_action(
     *,
@@ -12106,48 +11790,6 @@ def _build_llm_intake_router_from_model_config(
 
     return call
 
-def _build_llm_payload_extractor_from_model_config(
-    model_config_store: LocalModelConfigStore,
-    usage_sink: Callable[[Mapping[str, Any]], None] | None = None,
-) -> Callable[[Mapping[str, Any]], Any] | None:
-    """Ask the model which value in a recorded proof was the payload.
-
-    Learning used to pull payloads out of the proof text with a per-class table (SQLi
-    looked for ``id=``, XSS for four parameter names, command execution for ``ip=``), so a
-    payload sent as ``user=`` was never learned.  The model reads the recorded proof and
-    names the value, the parameter it was sent in and the reference it read it from; the
-    platform's part is the structural check in ``evidence_learning``.
-    """
-
-    base_router = _build_llm_intake_router_from_model_config(
-        model_config_store,
-        usage_sink=usage_sink,
-        purpose="payload_extractor",
-    )
-    if base_router is None:
-        return None
-
-    def extract(packet: Mapping[str, Any]) -> Any:
-        from .evidence_learning import payload_extraction_prompt
-
-        schema_hint = {
-            "payloads": [
-                {
-                    "value": "the exact string that carried the exploit",
-                    "parameter": "the parameter or field it was sent in (empty string if none)",
-                    "evidence_ref": "the reference id you read it from",
-                    "why": "one sentence naming what it demonstrated",
-                }
-            ]
-        }
-        payload = base_router(payload_extraction_prompt(packet), schema_hint)
-        if isinstance(payload, Mapping):
-            rows = payload.get("payloads", payload.get("payload_declarations"))
-            if rows is not None:
-                return rows
-        return payload
-
-    return extract
 
 
 def _build_llm_hypothesis_proposer_from_model_config(
