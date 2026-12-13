@@ -73,6 +73,9 @@ from netsec_v2_contracts import (
     HostRunRecord,
     HostRunStatus,
 )
+from netsec_v2_contracts import AgentActionCandidateStatus as _AgentActionCandidateStatus
+
+AgentActionCandidateStatus = _AgentActionCandidateStatus
 from netsec_web_intel_agent import DiscoveredAsset
 
 from .agent_interrupts import signal_agent_task_interrupt
