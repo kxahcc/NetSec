@@ -279,3 +279,12 @@ def test_multitenant_auth_guard_is_composed_outside_create_app() -> None:
     assert "def install_multitenant_auth_guard(" in guard
     assert "async def auth_guard(" in guard
 
+
+def test_create_app_has_no_inline_app_decorators() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    handlers = (CONTROL / "exception_handlers.py").read_text(encoding="utf-8")
+    assert "@app." not in app_source
+    assert "install_exception_handlers(" in app_source
+    assert "def install_exception_handlers(" in handlers
+    assert '@app.exception_handler(ContractViolation)' in handlers
+

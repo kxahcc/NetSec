@@ -22,7 +22,6 @@ from functools import partial
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from starlette.middleware.gzip import GZipMiddleware
 
 from agent.core.config import apply_network_context_environment, load_app_config
@@ -11794,9 +11793,9 @@ def create_app(
 
 
 
-    @app.exception_handler(ContractViolation)
-    async def contract_violation_handler(_, exc: ContractViolation):  # type: ignore[no-untyped-def]
-        return JSONResponse(status_code=400, content={"detail": str(exc)})
+    from .exception_handlers import install_exception_handlers
+
+    install_exception_handlers(app)
 
 
 
