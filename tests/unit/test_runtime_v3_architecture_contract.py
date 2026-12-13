@@ -239,3 +239,12 @@ def test_skill_selection_write_path_is_not_inlined_in_create_app() -> None:
     assert "def select_engagement_skills(" in skills_source
     assert '"/engagements/{engagement_id}/skills:selection"' in skills_source
 
+
+def test_governance_auth_middleware_is_composed_outside_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    middleware = (CONTROL / "governance_auth.py").read_text(encoding="utf-8")
+    assert "install_governance_auth_middleware(" in app_source
+    assert "async def _governance_auth_middleware(" not in app_source
+    assert "def install_governance_auth_middleware(" in middleware
+    assert "async def governance_auth_middleware(" in middleware
+

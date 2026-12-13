@@ -131,7 +131,7 @@ from .notifications import (
 from .secret_store import SecretStore
 from .retention import RetentionPolicy, run_retention
 from .config_audit import ConfigSnapshotStore
-from .auth import auth_required, auth_role, auth_token, authenticate, is_loopback_host, origin_allowed
+from .auth import auth_required, auth_role
 from .playbooks import PlaybookRegistry
 
 
@@ -12680,24 +12680,12 @@ def create_app(
         ),
     )
 
-    @app.middleware("http")
-    async def _governance_auth_middleware(request: Any, call_next: Any) -> Any:
-        bind_host = str(getattr(runtime.active_settings, "host", "") or "")
-        require = auth_required() or (bind_host and not is_loopback_host(bind_host))
-        if require:
-            if not auth_token():
-                return JSONResponse(
-                    status_code=503,
-                    content={"detail": "authentication_required_but_token_missing"},
-                )
-            ok, reason = authenticate(request)
-            if not ok:
-                return JSONResponse(status_code=401, content={"detail": reason})
-            if not origin_allowed(request):
-                return JSONResponse(status_code=403, content={"detail": "origin_not_allowed"})
-            if auth_role() == "viewer" and request.method not in {"GET", "HEAD", "OPTIONS"}:
-                return JSONResponse(status_code=403, content={"detail": "viewer_role_read_only"})
-        return await call_next(request)
+    from .governance_auth import install_governance_auth_middleware
+
+    install_governance_auth_middleware(
+        app,
+        active_settings=runtime.active_settings,
+    )
 
     from .admin_route_composition import AdminRouteCallbacks, register_admin_routes
     from .route_skills import select_engagement_skills
