@@ -12,7 +12,9 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.runtime_v3_environment import (  # noqa: E402
     load_execution_environment,
+    load_runtime_v3_defaults,
 )
+from netsec_control_plane.server import ServerSettings  # noqa: E402
 from netsec_runtime_v3_contracts import ExecutionEnvironmentKind  # noqa: E402
 
 
@@ -36,6 +38,23 @@ def test_default_environment_is_loaded_from_the_runtime_config() -> None:
         "native_process",
         "python_runtime",
     ]
+
+
+def test_runtime_defaults_have_one_source_for_paths_context_and_memory() -> None:
+    config = ROOT / "configs" / "runtime-v3.defaults.yaml"
+    defaults = load_runtime_v3_defaults(config)
+    settings = ServerSettings()
+
+    assert defaults.database_path == settings.runtime_v3_database_path
+    assert defaults.workspace_directory == settings.runtime_v3_workspace_directory
+    assert defaults.artifact_directory == settings.runtime_v3_artifact_directory
+    assert defaults.memory_enabled == settings.runtime_v3_memory_enabled
+    assert defaults.memory_path == settings.runtime_v3_memory_path
+    assert defaults.context.recent_observation_limit == 12
+    assert defaults.context.evidence_pointer_limit == 24
+    assert defaults.context.summary_chars == 800
+    assert defaults.context.output_excerpt_chars == 600
+    assert defaults.context.memory_record_limit == 8
 
 
 def test_explicit_environment_configuration_changes_environment_not_core_code(

@@ -24,6 +24,7 @@ from .context import RuntimeV3ContextBuilder
 from .kernel import AgentKernel
 from .outcomes import outcome_contract_for_task
 from .provider import ModelProviderAdapter
+from .memory import InMemoryMemoryPort, NullMemoryPort, SQLiteMemoryPort
 from .domain_packs import McpToolAdapter, build_domain_pack_registry
 from .evidence import EvidenceLedger
 from .providers import (
@@ -46,6 +47,7 @@ from .ports import (
     EvaluatorPort,
     EventStorePort,
     JudgePort,
+    MemoryPort,
     ModelPort,
     ToolPort,
     VerifierPort,
@@ -76,6 +78,10 @@ __all__ = [
     "HttpAdapter",
     "InMemoryApprovalGate",
     "JudgePort",
+    "MemoryPort",
+    "InMemoryMemoryPort",
+    "NullMemoryPort",
+    "SQLiteMemoryPort",
     "LeaseConflict",
     "RunIdentityConflict",
     "ModelPort",

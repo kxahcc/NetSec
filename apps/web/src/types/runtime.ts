@@ -76,6 +76,7 @@ export interface AgentRuntimeTask {
   depends_on_task_ids: string[];
   target_asset_ids: string[];
   host_run_id?: string | null;
+  runtime_v3_run_id?: string;
   context_fingerprint: string;
   session_id: string;
   priority: number;

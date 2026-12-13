@@ -333,6 +333,8 @@ def register_runtime_v3_routes(
     model_config_store: Any,
     mcp_config_store: Any | None = None,
     adapter_registry: Any | None = None,
+    memory_port: Any | None = None,
+    context_builder: Any | None = None,
     read_authorizer: Callable[[Request, str], None] | None = None,
     list_authorizer: Callable[[Request, str], bool] | None = None,
     control_authorizer: Callable[[Request, str], None] | None = None,
@@ -355,6 +357,8 @@ def register_runtime_v3_routes(
         default_environment=load_execution_environment(),
         mcp_config_store=mcp_config_store,
         adapter_registry=adapter_registry or load_adapter_registry(),
+        memory=memory_port,
+        context_builder=context_builder,
     )
     router = create_runtime_v3_router(
         store,

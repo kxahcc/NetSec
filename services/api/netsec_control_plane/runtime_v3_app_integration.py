@@ -170,6 +170,7 @@ def install_runtime_v3_product_surface(
                     "task_id": task_id,
                     "update": {
                         "status": "running",
+                        "runtime_v3_run_id": run_id,
                         "summary": "Runtime V3 execution started",
                         "metadata": start_metadata,
                     },
@@ -191,6 +192,7 @@ def install_runtime_v3_product_surface(
                     priority=100,
                     actor_id=actor_id,
                     metadata={**start_metadata, "selected_asset_ids": list(asset_ids)},
+                    runtime_v3_run_id=run_id,
                 ),
             )
             task_id = task.task_id
@@ -215,6 +217,7 @@ def install_runtime_v3_product_surface(
                     "task_id": task_id,
                     "update": {
                         "status": "running",
+                        "runtime_v3_run_id": run_id,
                         "summary": "Runtime V3 execution started",
                         "metadata": start_metadata,
                     },
@@ -239,6 +242,7 @@ def install_runtime_v3_product_surface(
                     "task_id": task_id,
                     "update": {
                         "status": task_status,
+                        "runtime_v3_run_id": run_id,
                         "summary": (
                             f"Runtime V3 {outcome.status.value}: {outcome.reason.value}; "
                             f"evidence={outcome.evidence_count}; report={outcome.report_status}"
@@ -268,6 +272,9 @@ def install_runtime_v3_product_surface(
                     adapter_id=adapter_id,
                     metadata={
                         **(metadata or {}),
+                        "control_plane_task_id": task_id,
+                        "control_plane_mission_id": mission_id,
+                        "control_plane_conversation_id": conversation_id,
                         "selected_asset_ids": list(asset_ids),
                         "scope_snapshot_id": active_store.get_engagement(
                             engagement_id
@@ -345,6 +352,22 @@ def install_runtime_v3_product_surface(
         }
 
     starter_holder["start"] = start_engagement_run
+    from netsec_agent_framework.runtime_v3 import RuntimeV3ContextBuilder
+    from .runtime_v3_environment import load_runtime_v3_defaults
+
+    defaults = load_runtime_v3_defaults()
+    context_builder = RuntimeV3ContextBuilder(
+        recent_observation_limit=defaults.context.recent_observation_limit,
+        evidence_pointer_limit=defaults.context.evidence_pointer_limit,
+        summary_chars=defaults.context.summary_chars,
+        output_excerpt_chars=defaults.context.output_excerpt_chars,
+        memory_record_limit=defaults.context.memory_record_limit,
+    )
+    memory_port = None
+    if active_settings.runtime_v3_memory_enabled:
+        from netsec_agent_framework.runtime_v3 import SQLiteMemoryPort
+
+        memory_port = SQLiteMemoryPort(active_settings.runtime_v3_memory_path)
     manager = register_runtime_v3_routes(
         app,
         database_path=active_settings.runtime_v3_database_path,
@@ -352,6 +375,8 @@ def install_runtime_v3_product_surface(
         workspace_directory=active_settings.runtime_v3_workspace_directory,
         model_config_store=model_config_store,
         mcp_config_store=mcp_config_store,
+        memory_port=memory_port,
+        context_builder=context_builder,
         read_authorizer=authorize_access,
         list_authorizer=can_list,
         control_authorizer=authorize_access,
@@ -360,8 +385,18 @@ def install_runtime_v3_product_surface(
         ),
     )
     store_holder["store"] = manager.store
+    from .runtime_v3_reconciliation import RuntimeV3ControlPlaneReconciler
+
+    reconciler = RuntimeV3ControlPlaneReconciler(
+        runtime_store=manager.store,
+        control_store=active_store,
+    )
+    manager.add_terminal_observer(reconciler.reconcile_run)
+    manager.add_maintenance_callback(reconciler.reconcile_all)
+    reconciler.reconcile_all()
     if active_settings.runtime_v3_auto_recover:
         manager.recover_running()
+        reconciler.reconcile_all()
         manager.start_supervisor()
     return RuntimeV3ProductSurface(
         manager=manager,

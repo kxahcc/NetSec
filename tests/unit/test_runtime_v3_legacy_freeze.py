@@ -74,4 +74,5 @@ def test_system_status_names_runtime_v3_as_the_only_execution_owner() -> None:
     assert execution["primary_runtime"] == "runtime_v3_agent_kernel"
     assert execution["normal_task_owner"] == "runtime_v3_run_manager"
     assert execution["worker_pool_role"] == "retired"
-    assert payload["runtime"]["agent_worker"]["status"] == "retired"
+    assert payload["runtime"]["runtime_v3"]["status"] == "active"
+    assert payload["runtime"]["legacy_compatibility"]["agent_worker"]["status"] == "retired"

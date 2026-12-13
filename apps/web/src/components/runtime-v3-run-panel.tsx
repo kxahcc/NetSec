@@ -9,6 +9,7 @@ import type { AgentRuntimeTask, RuntimeV3RunViewModel } from "../types";
 const { Paragraph, Text } = Typography;
 
 export function runtimeV3RunIdForTask(task: AgentRuntimeTask | null | undefined): string {
+  if (task?.runtime_v3_run_id) return task.runtime_v3_run_id;
   const metadata = task?.metadata;
   const value = metadata && typeof metadata === "object"
     ? (metadata as Record<string, unknown>).runtime_v3_run_id

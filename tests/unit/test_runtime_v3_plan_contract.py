@@ -194,6 +194,9 @@ def test_phase8_and_architecture_map_use_scoped_release_evidence() -> None:
     assert "runtime_v3_model_runtime.py" in architecture
     assert "runtime_v3_verification.py" in architecture
     assert "runtime_v3_bundle.py" in architecture
+    assert "runtime_v3_environment.py" in architecture
+    assert "runtime_v3_reconciliation.py" in architecture
+    assert "runtime_v3/memory.py" in architecture
     assert "Provider adaptation" in architecture
     assert "Phase 8 blocking" in architecture
     assert "21-runtime-architecture-map.md" in index

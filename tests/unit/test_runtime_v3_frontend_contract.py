@@ -21,6 +21,7 @@ def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
     assert "RuntimeV3RunsPanel" in cockpit
     assert "RuntimeV3RunPanel" in runs_panel
     assert "runtimeV3Runs" in runs_panel
+    assert "task?.runtime_v3_run_id" in panel
     assert "runtime_v3_run_id" in panel
     assert "pauseRuntimeV3Run" in panel
     assert "resumeRuntimeV3Run" in panel

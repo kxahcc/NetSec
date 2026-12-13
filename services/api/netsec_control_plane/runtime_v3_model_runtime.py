@@ -198,7 +198,8 @@ class OpenAICompatibleModelCall:
             context_payload.pop("history", [])
         )
         context_payload.pop("latest_observations", None)
-        context_payload.pop("evidence_pointers", None)
+        evidence_pointers = list(context_payload.pop("evidence_pointers", []) or ())
+        memory_records = list(context_payload.pop("memory_records", []) or ())
         guidance = list(context_payload.get("guidance") or [])
         workboard = context_payload.get("workboard")
         capability_health: list[dict[str, Any]] = []
@@ -249,6 +250,8 @@ class OpenAICompatibleModelCall:
             "evaluator_feedback": _evaluator_feedback_projection(
                 context_payload.get("latest_evaluator_feedback")
             ),
+            "evidence_pointers": evidence_pointers,
+            "memory": memory_records,
             "restoration_required": restoration_required,
             "unavailable_tools": capability_health,
             "guidance": guidance,

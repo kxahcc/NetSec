@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Any, Sequence
 
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
@@ -66,6 +66,7 @@ class RuntimeV3ContextBuilder:
     evidence_pointer_limit: int = 24
     summary_chars: int = 800
     output_excerpt_chars: int = 600
+    memory_record_limit: int = 8
 
     def stable_prefix(self, task: TaskSpec) -> dict[str, str]:
         prefix = {
@@ -87,6 +88,7 @@ class RuntimeV3ContextBuilder:
         capability_preflight: Sequence[CapabilityPreflightItem] = (),
         latest_evaluator_feedback: EvaluatorFeedback | None = None,
         pending_mutation_ids: Sequence[str] = (),
+        memory_records: Sequence[dict[str, Any]] = (),
     ) -> ModelVisibleContext:
         recent = tuple(observations[-self.recent_observation_limit :])
         history = tuple(
@@ -123,19 +125,12 @@ class RuntimeV3ContextBuilder:
                 artifact = evidence.artifact
                 evidence_pointers.append(
                     {
-                        "evidence_id": evidence.evidence_id,
-                        "observation_id": evidence.observation_id,
                         "kind": evidence.kind,
                         "target": _redact(evidence.target),
                         "summary": _redact(
                             evidence.summary[: self.summary_chars]
                         ),
-                        "artifact_id": (
-                            artifact.artifact_id if artifact is not None else ""
-                        ),
-                        "artifact_uri": (
-                            artifact.uri if artifact is not None else ""
-                        ),
+                        "artifact_available": artifact is not None,
                         "artifact_sha256": (
                             artifact.sha256 if artifact is not None else ""
                         ),
@@ -205,6 +200,17 @@ class RuntimeV3ContextBuilder:
                 for item in recent
             ),
             evidence_pointers=tuple(evidence_pointers),
+            memory_records=tuple(
+                {
+                    "kind": _redact(str(item.get("kind") or "")),
+                    "target": _redact(str(item.get("target") or "")),
+                    "summary": _redact(
+                        str(item.get("summary") or "")[: self.summary_chars]
+                    ),
+                    "created_at": str(item.get("created_at") or ""),
+                }
+                for item in memory_records[: self.memory_record_limit]
+            ),
             available_capability_groups=tuple(
                 sorted({domain for item in capabilities for domain in item.domains})
             ),
@@ -214,11 +220,9 @@ class RuntimeV3ContextBuilder:
                 open_observation_count=len(recent),
                 latest_error=latest_error,
                 restoration_required=bool(pending_mutation_ids),
-                observation_ids=tuple(
-                    item.observation_id for item in recent
-                ),
-                evidence_ids=tuple(
-                    item["evidence_id"] for item in evidence_pointers
+                evidence_pointer_count=len(evidence_pointers),
+                memory_record_count=len(
+                    memory_records[: self.memory_record_limit]
                 ),
                 capability_guidance=capability_guidance,
                 pending_feedback=(

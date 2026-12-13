@@ -14,6 +14,7 @@ if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
 from netsec_knowledge_service import KnowledgeEmbeddingConfig, KnowledgeRerankerConfig
 
 from .model_config import ModelProviderDefaults
+from .runtime_v3_environment import load_runtime_v3_defaults
 from .system_config import (
     KnowledgeGraphConfigDocument,
     KnowledgeObjectStorageConfigDocument,
@@ -105,9 +106,21 @@ class ServerSettings(BaseModel):
     system_config_path: str = "runtime/config/system.json"
     system_secret_path: str = "runtime/secrets/system.env"
     project_memory_path: str = "runtime/config/project-memory.json"
-    runtime_v3_database_path: str = "runtime/state/netsec-runtime-v3.sqlite3"
-    runtime_v3_artifact_directory: str = "artifacts/runtime-v3"
-    runtime_v3_workspace_directory: str = "runtime/runtime-v3-workspaces"
+    runtime_v3_database_path: str = Field(
+        default_factory=lambda: load_runtime_v3_defaults().database_path
+    )
+    runtime_v3_memory_enabled: bool = Field(
+        default_factory=lambda: load_runtime_v3_defaults().memory_enabled
+    )
+    runtime_v3_memory_path: str = Field(
+        default_factory=lambda: load_runtime_v3_defaults().memory_path
+    )
+    runtime_v3_artifact_directory: str = Field(
+        default_factory=lambda: load_runtime_v3_defaults().artifact_directory
+    )
+    runtime_v3_workspace_directory: str = Field(
+        default_factory=lambda: load_runtime_v3_defaults().workspace_directory
+    )
     runtime_v3_auto_recover: bool = Field(
         default_factory=lambda: os.environ.get("NETSEC_RUNTIME_V3_AUTO_RECOVER", "1") != "0"
     )
@@ -140,6 +153,9 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "project_memory_path": resolve_project_path(settings.project_memory_path),
             "runtime_v3_database_path": resolve_project_path(
                 settings.runtime_v3_database_path
+            ),
+            "runtime_v3_memory_path": resolve_project_path(
+                settings.runtime_v3_memory_path
             ),
             "runtime_v3_artifact_directory": resolve_project_path(
                 settings.runtime_v3_artifact_directory

@@ -52,8 +52,8 @@ class ResumeModel:
     ) -> AgentAction:
         assert context.latest_observations[0]["kind"] == "fixture_result"
         assert context.latest_observations[0]["has_evidence"] is True
-        assert context.evidence_pointers[0]["evidence_id"] == "evidence-life"
-        assert context.workboard.evidence_ids == ("evidence-life",)
+        assert context.evidence_pointers[0]["kind"] == "fixture"
+        assert context.workboard.evidence_pointer_count == 1
         return AgentAction(kind=ActionKind.FINISH, finish_reason="resumed with context")
 
 

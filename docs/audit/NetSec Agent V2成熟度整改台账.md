@@ -4002,6 +4002,29 @@ re-export。新增架构门禁止 context projection 回流。
 agent context golden/forced skills/knowledge、runtime projection、create_app、architecture
 共 `52 passed`；Ruff、compileall、`git diff --check` 通过。
 
+### R244 Runtime V3 P0 ownership 收口（2026-12-13）
+
+本轮关闭 V3 四个 P0 架构缺口，并把修复限定在各自所有权边界内：
+
+- evidence/artifact pointer 改为只向模型投影 kind、target、summary、artifact
+  availability 和 hash；observation/evidence/artifact/memory 句柄继续由平台内部持有，
+  workboard 只暴露计数，契约递归拒绝模型上下文中的四类内部句柄；
+- 新增 `MemoryPort` 与 Null/InMemory/SQLite 实现，记忆必须有 evidence/artifact 来源并
+  按 engagement/target 隔离；benchmark/CTF 默认禁止 recall/remember，只有 task metadata
+  显式 `cross_run_memory=true` 才允许；
+- 新增 `runtime_v3_reconciliation.py`：V3 run/event/checkpoint 保持唯一执行真源，
+  control-plane task 由确定性事件单向投影修复；启动、终态回调和 supervisor tick 都触发，
+  重复 reconcile 幂等，终态错误投影可通过显式 V3 authority 重新校正；
+- `runtime-v3.defaults.yaml` 只保留实际消费者的配置项，成为 V3 path、workspace、memory、
+  context 和 capability pack 的唯一默认源；`ServerSettings` 与 manager/kernel 均从该源装配，
+  reachability 审计不再发现 V3 unread key；
+- Task Center 改用 `AgentRuntimeTask.runtime_v3_run_id` 显式绑定，旧 metadata 仅作历史回退；
+  `/runtime` 健康面新增首等 `runtime_v3`，旧 worker 仅放在只读 `legacy_compatibility`；
+- 架构 map 增加 MemoryPort、reconciliation、single-source config 和单向状态所有权说明。
+
+定向验证：全部 `test_runtime_v3*.py` `343 passed`；前端 `npm run typecheck` 通过；
+Ruff、compileall、`git diff --check` 通过。未启动 live run。
+
 ### R242 Agent framework task specification project 拆分（2026-12-13）
 
 新增 `agent_framework_task_projection.py`，迁出 graph node → runtime task specification 闭包：

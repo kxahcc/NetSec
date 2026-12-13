@@ -62,8 +62,8 @@ class ReflectingModel:
                 arguments={"mode": "safe"},
             )
         assert context.latest_observations[-1]["has_evidence"] is True
-        assert context.evidence_pointers[0]["evidence_id"] == "evidence-1"
-        assert context.workboard.evidence_ids == ("evidence-1",)
+        assert context.evidence_pointers[0]["kind"] == "fixture"
+        assert context.workboard.evidence_pointer_count == 1
         return AgentAction(kind=ActionKind.FINISH, finish_reason="evidence observed")
 
 

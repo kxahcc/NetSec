@@ -176,6 +176,35 @@ def test_runtime_v3_product_surface_is_not_inlined_in_create_app() -> None:
     assert "register_runtime_v3_routes(" in integration
 
 
+def test_v3_execution_truth_reconciles_control_plane_without_reverse_authority() -> None:
+    integration = (CONTROL / "runtime_v3_app_integration.py").read_text(
+        encoding="utf-8"
+    )
+    reconciler = (CONTROL / "runtime_v3_reconciliation.py").read_text(
+        encoding="utf-8"
+    )
+    assert "RuntimeV3ControlPlaneReconciler" in integration
+    assert "add_terminal_observer(reconciler.reconcile_run)" in integration
+    assert "add_maintenance_callback(reconciler.reconcile_all)" in integration
+    assert "runtime_v3_truth_projection" in reconciler
+    assert "control_store" in reconciler
+
+
+def test_model_context_does_not_expose_platform_handles() -> None:
+    contracts = (
+        ROOT
+        / "packages"
+        / "contracts"
+        / "netsec_runtime_v3_contracts"
+        / "models.py"
+    ).read_text(encoding="utf-8")
+    context = (RUNTIME / "context.py").read_text(encoding="utf-8")
+    for field in ("observation_id", "evidence_id", "artifact_id", "memory_id"):
+        assert f'"{field}"' in contracts
+    assert '"artifact_available"' in context
+    assert '"artifact_id":' not in context
+
+
 def test_engagement_feature_route_group_is_composed_outside_create_app() -> None:
     app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
     composition = (CONTROL / "engagement_route_composition.py").read_text(

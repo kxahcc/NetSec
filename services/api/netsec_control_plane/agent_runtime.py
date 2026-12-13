@@ -595,6 +595,7 @@ def task_from_create_request(
         depends_on_task_ids=request.depends_on_task_ids,
         target_asset_ids=request.target_asset_ids,
         host_run_id=request.host_run_id,
+        runtime_v3_run_id=request.runtime_v3_run_id,
         context_fingerprint=request.context_fingerprint,
         session_id=session_id,
         priority=request.priority,
@@ -1881,7 +1882,8 @@ def _apply_task_runtime_events(
                     "host_target_loop_materializer",
                     "control_plane_host_stage_sync",
                 }
-                and is_target_agent_task(current)
+                or str(merged_metadata.get("authority") or "")
+                == "runtime_v3_truth_projection"
             )
             status = (
                 current.status
@@ -1896,6 +1898,10 @@ def _apply_task_runtime_events(
             by_id[task_id] = current.model_copy(
                 update={
                     "status": status,
+                    "runtime_v3_run_id": (
+                        update.get("runtime_v3_run_id")
+                        or current.runtime_v3_run_id
+                    ),
                     "next_action": update.get("next_action") or current.next_action,
                     # An explicit empty collection is a meaningful state
                     # transition: approvals clear blockers and a fresh
@@ -2035,7 +2041,7 @@ def build_runtime_explicit_tasks(
     engagement_id: str,
     events: tuple[AgentEvent, ...],
     current_phase: str,
-    context_window: AgentRuntimeContextWindow,
+    context_window: AgentRuntimeContextWindow | None = None,
     base_tasks: tuple[AgentRuntimeTask, ...] = (),
 ) -> tuple[AgentRuntimeTask, ...]:
     """G28: build explicit runtime tasks from events, incrementally when possible.
@@ -2047,6 +2053,7 @@ def build_runtime_explicit_tasks(
     the same single-path state machine used by the full projection (no
     behavior drift).
     """
+    context_window = context_window or _lightweight_context_window()
     by_id = {task.task_id: task for task in base_tasks}
     for event in events:
         if str(event.event_type or "") == "agent_runtime.task_created":

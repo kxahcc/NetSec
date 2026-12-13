@@ -152,6 +152,8 @@ class RuntimeV3RunManager:
         mcp_config_store: Any | None = None,
         mcp_tool_caller: Any | None = None,
         adapter_registry: AdapterRegistry | None = None,
+        memory: Any | None = None,
+        context_builder: Any | None = None,
     ) -> None:
         self.store = store
         self.artifact_directory = Path(artifact_directory)
@@ -163,6 +165,8 @@ class RuntimeV3RunManager:
         self.mcp_config_store = mcp_config_store
         self.mcp_tool_caller = mcp_tool_caller
         self.adapter_registry = adapter_registry or AdapterRegistry()
+        self.memory = memory
+        self.context_builder = context_builder
         self._threads: dict[str, threading.Thread] = {}
         self._runtimes: dict[str, ToolRuntime] = {}
         self._kernels: dict[str, AgentKernel] = {}
@@ -173,6 +177,8 @@ class RuntimeV3RunManager:
         self._lease_owner = f"runtime-v3-{uuid.uuid4().hex}"
         self._supervisor_stop = threading.Event()
         self._supervisor_thread: threading.Thread | None = None
+        self._terminal_observers: list[Callable[[str], None]] = []
+        self._maintenance_callbacks: list[Callable[[], None]] = []
         self._lock = threading.RLock()
 
     def new_run_id(self) -> str:
@@ -291,6 +297,8 @@ class RuntimeV3RunManager:
                 evidence_ledger=bundle.evidence_ledger,
                 event_store=self.store,
                 max_steps=request.max_steps,
+                memory=self.memory,
+                context_builder=self.context_builder,
             )
             with self._lock:
                 self._kernels[run_id] = kernel
@@ -428,6 +436,13 @@ class RuntimeV3RunManager:
             def monitor() -> None:
                 while not self._supervisor_stop.wait(interval_seconds):
                     self.recover_running()
+                    with self._lock:
+                        callbacks = tuple(self._maintenance_callbacks)
+                    for callback in callbacks:
+                        try:
+                            callback()
+                        except Exception:
+                            pass
 
             self._supervisor_thread = threading.Thread(
                 target=monitor,
@@ -443,6 +458,16 @@ class RuntimeV3RunManager:
             self._supervisor_thread = None
         if thread is not None:
             thread.join(timeout=2)
+
+    def add_terminal_observer(self, callback: Callable[[str], None]) -> None:
+        with self._lock:
+            if callback not in self._terminal_observers:
+                self._terminal_observers.append(callback)
+
+    def add_maintenance_callback(self, callback: Callable[[], None]) -> None:
+        with self._lock:
+            if callback not in self._maintenance_callbacks:
+                self._maintenance_callbacks.append(callback)
 
     def _execute(
         self,
@@ -474,6 +499,8 @@ class RuntimeV3RunManager:
                 event_store=self.store,
                 max_steps=request.max_steps,
                 control_check=lambda run_id, step: self._controls.get(run_id),
+                memory=self.memory,
+                context_builder=self.context_builder,
             )
             with self._lock:
                 self._kernels[spec.run_id] = kernel
@@ -534,6 +561,13 @@ class RuntimeV3RunManager:
         if on_finished is not None:
             try:
                 on_finished(outcome)
+            except Exception:
+                pass
+        with self._lock:
+            observers = tuple(self._terminal_observers)
+        for observer in observers:
+            try:
+                observer(spec.run_id)
             except Exception:
                 pass
         return outcome

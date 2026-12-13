@@ -32,7 +32,9 @@ class RuntimeV3ExecutionBundle:
 
 
 def default_capability_packs() -> tuple[str, ...]:
-    return ("web-api", "exec-whitebox", "crypto", "binary-re", "forensics", "host-ad")
+    from .runtime_v3_environment import load_runtime_capability_defaults
+
+    return load_runtime_capability_defaults()
 
 
 def spec_safe(value: str) -> str:

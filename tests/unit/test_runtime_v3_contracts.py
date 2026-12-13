@@ -36,14 +36,31 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
     assert config["runtime"]["database"]["backend"] == "sqlite"
     assert config["runtime"]["environment"]["kind"] == "local_vm"
     assert config["runtime"]["environment"]["allow_provider_fallback"] is True
-    assert config["runtime"]["knowledge"]["enabled"] is False
-    assert config["runtime"]["knowledge"]["auto_search"] is False
-    assert config["runtime"]["knowledge"]["embedding"]["enabled"] is False
-    assert config["runtime"]["knowledge"]["reranker"]["enabled"] is False
-    assert config["runtime"]["knowledge"]["search_index"]["enabled"] is False
-    assert config["runtime"]["knowledge"]["graph"]["enabled"] is False
-    assert config["runtime"]["storage"]["package_retention_count"] == 5
-    assert config["runtime"]["capabilities"]["provision_mode"] == "system_first"
+    assert config["runtime"]["memory"]["enabled"] is False
+    assert config["runtime"]["context"] == {
+        "recent_observation_limit": 12,
+        "evidence_pointer_limit": 24,
+        "summary_chars": 800,
+        "output_excerpt_chars": 600,
+        "memory_record_limit": 8,
+    }
+    assert config["runtime"]["capabilities"]["default_packs"] == [
+        "web-api",
+        "exec-whitebox",
+        "crypto",
+        "binary-re",
+        "forensics",
+        "host-ad",
+    ]
+    assert set(config["runtime"]) == {
+        "environment",
+        "database",
+        "workspace",
+        "memory",
+        "artifacts",
+        "context",
+        "capabilities",
+    }
 
 
 def test_task_and_capability_contract_are_declarative() -> None:

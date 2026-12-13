@@ -661,8 +661,8 @@ class ContextWorkboard(V3Model):
     open_observation_count: int = Field(default=0, ge=0)
     latest_error: str = ""
     restoration_required: bool = False
-    observation_ids: tuple[str, ...] = Field(default_factory=tuple)
-    evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_pointer_count: int = Field(default=0, ge=0)
+    memory_record_count: int = Field(default=0, ge=0)
     cleanup_pending: tuple[str, ...] = Field(default_factory=tuple)
     capability_guidance: tuple[str, ...] = Field(default_factory=tuple)
     pending_feedback: tuple[str, ...] = Field(default_factory=tuple)
@@ -684,6 +684,7 @@ class ModelVisibleContext(V3Model):
     history: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     latest_observations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     evidence_pointers: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    memory_records: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     available_capability_groups: tuple[str, ...] = Field(default_factory=tuple)
     active_capabilities: tuple[str, ...] = Field(default_factory=tuple)
     latest_evaluator_feedback: EvaluatorFeedback | None = None
@@ -704,6 +705,10 @@ class ModelVisibleContext(V3Model):
     @model_validator(mode="after")
     def reject_internal_control_fields(self) -> ModelVisibleContext:
         forbidden = {
+            "observation_id",
+            "evidence_id",
+            "artifact_id",
+            "memory_id",
             "obligation_id",
             "coverage_debt",
             "proof_debt",

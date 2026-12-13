@@ -1,7 +1,6 @@
 schema_version: netsec.runtime_v3_defaults/1
 
 runtime:
-  mode: local
   environment:
     profile: kali-full
     kind: local_vm
@@ -10,50 +9,26 @@ runtime:
   database:
     backend: sqlite
     path: runtime/state/netsec-runtime-v3.sqlite3
+  workspace:
+    directory: runtime/runtime-v3-workspaces
+  memory:
+    enabled: false
+    backend: sqlite
+    path: runtime/state/netsec-runtime-v3-memory.sqlite3
   artifacts:
     directory: artifacts/runtime-v3
-    store_content_by_default: false
-  storage:
-    package_retention_count: 5
-    run_artifact_retention_days: 30
-    temp_cleanup: true
-  checkpoint:
-    enabled: true
-    store: sqlite
   context:
-    stable_prefix: true
     recent_observation_limit: 12
     evidence_pointer_limit: 24
-  knowledge:
-    enabled: false
-    auto_search: false
-    embedding:
-      enabled: false
-    reranker:
-      enabled: false
-    search_index:
-      enabled: false
-    graph:
-      enabled: false
+    summary_chars: 800
+    output_excerpt_chars: 600
+    memory_record_limit: 8
   capabilities:
     default_packs:
-      - shell
-      - files
-      - web
-      - browser
-    optional_packs:
-      - api
-      - whitebox
-      - binary
-      - cryptography
+      - web-api
+      - exec-whitebox
+      - crypto
+      - binary-re
       - forensics
-      - host-network
-      - windows-ad
-      - knowledge
-      - mcp
-    provision_mode: system_first
-    bundle_only_when_unavailable: true
-  evaluator:
-    enabled_by_task_adapter: true
-    external_pending_is_success: false
+      - host-ad
 

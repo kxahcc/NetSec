@@ -33,10 +33,12 @@ from .ports import (
     EvaluatorPort,
     EventStorePort,
     JudgePort,
+    MemoryPort,
     ModelPort,
     ToolPort,
     VerifierPort,
 )
+from .memory import NullMemoryPort
 from .context import RuntimeV3ContextBuilder
 from .errors import (
     ModelProtocolError,
@@ -126,6 +128,8 @@ class AgentKernel:
         max_protocol_failures: int = 4,
         termination_evaluator: RuntimeTerminationEvaluator | None = None,
         control_check: Callable[[str, int], str | None] | None = None,
+        memory: MemoryPort | None = None,
+        context_builder: RuntimeV3ContextBuilder | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -136,7 +140,7 @@ class AgentKernel:
         self.judge = judge
         self.evidence_ledger = evidence_ledger
         self.event_store = event_store
-        self.context_builder = RuntimeV3ContextBuilder()
+        self.context_builder = context_builder or RuntimeV3ContextBuilder()
         self.max_steps = max(1, int(max_steps))
         self.build_identity = build_identity
         self.model_identity = model_identity
@@ -145,6 +149,7 @@ class AgentKernel:
         self.provider_retry_limit = max(0, int(provider_retry_limit))
         self.max_protocol_failures = max(1, int(max_protocol_failures))
         self.control_check = control_check
+        self.memory = memory or NullMemoryPort()
         self.termination_evaluator = (
             termination_evaluator or RuntimeTerminationEvaluator()
         )
@@ -170,6 +175,15 @@ class AgentKernel:
             )
         return self.capabilities
 
+    def _cross_run_memory_allowed(self, task: TaskSpec) -> bool:
+        """Keep competition tasks isolated unless the operator opts in per task."""
+
+        if isinstance(self.memory, NullMemoryPort):
+            return False
+        if task.task_type not in {"benchmark", "ctf"}:
+            return True
+        return task.metadata.get("cross_run_memory") is True
+
     def _context(
         self,
         task: TaskSpec,
@@ -181,6 +195,17 @@ class AgentKernel:
         capability_preflight: Sequence[CapabilityPreflightItem] = (),
         pending_mutation_ids: Sequence[str] = (),
     ) -> ModelVisibleContext:
+        memory_records: tuple[Mapping[str, Any], ...] = ()
+        if self._cross_run_memory_allowed(task):
+            try:
+                memory_records = self.memory.recall(
+                    task=task,
+                    run_id=run_id,
+                    step=step,
+                    limit=self.context_builder.memory_record_limit,
+                )
+            except Exception:
+                memory_records = ()
         return self.context_builder.build(
             run_id=run_id,
             step=step,
@@ -190,6 +215,7 @@ class AgentKernel:
             capability_preflight=capability_preflight,
             latest_evaluator_feedback=latest_evaluator,
             pending_mutation_ids=pending_mutation_ids,
+            memory_records=memory_records,
         )
 
     def _append_event(
@@ -549,6 +575,16 @@ class AgentKernel:
                     ),
                 },
             )
+        task = self._tasks.get(run_id)
+        if task is not None and self._cross_run_memory_allowed(task):
+            try:
+                self.memory.remember(
+                    task=task,
+                    run_id=run_id,
+                    observation=stored_observation,
+                )
+            except Exception:
+                pass
         return stored_observation
 
     def _terminal(

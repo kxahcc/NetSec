@@ -597,6 +597,58 @@ def test_model_call_uses_an_append_only_history_prefix() -> None:
     assert cached_tokens / total_tokens >= 0.9
 
 
+def test_model_call_projects_semantic_evidence_and_memory_without_platform_ids() -> None:
+    calls: list[list[dict[str, str]]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del kwargs
+            calls.append(messages)
+            return SimpleNamespace(
+                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+                usage={},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    call(
+        ModelVisibleContext(
+            run_id="run-visible-projection",
+            step=2,
+            objective="Inspect evidence.",
+            evidence_pointers=(
+                {
+                    "kind": "http_response",
+                    "target": "https://target.test",
+                    "summary": "200 response body",
+                    "artifact_available": True,
+                    "artifact_sha256": "abc123",
+                },
+            ),
+            memory_records=(
+                {
+                    "kind": "tool",
+                    "target": "https://target.test",
+                    "summary": "prior evidence-backed result",
+                    "created_at": "2026-01-01T00:00:00+00:00",
+                },
+            ),
+        ),
+        (),
+    )
+
+    prompt = calls[0][-1]["content"]
+    assert "200 response body" in prompt
+    assert "prior evidence-backed result" in prompt
+    assert "evidence_id" not in prompt
+    assert "observation_id" not in prompt
+    assert "artifact_id" not in prompt
+    assert "memory_id" not in prompt
+
+
 def test_runtime_manager_reopens_a_protocol_failed_checkpoint(
     tmp_path: Path,
     monkeypatch,

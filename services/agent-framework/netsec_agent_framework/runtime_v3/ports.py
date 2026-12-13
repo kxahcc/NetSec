@@ -70,6 +70,25 @@ class JudgePort(Protocol):
     ) -> JudgeDecision: ...
 
 
+class MemoryPort(Protocol):
+    def recall(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        limit: int = 8,
+    ) -> tuple[Mapping[str, Any], ...]: ...
+
+    def remember(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        observation: Observation,
+    ) -> None: ...
+
+
 class EventStorePort(Protocol):
     def create_run(self, run_id: str, task: TaskSpec) -> None: ...
 

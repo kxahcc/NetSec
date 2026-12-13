@@ -38,13 +38,15 @@ terminal state or mutate event payloads directly.
 | `runtime_v3/approvals.py` | Action-bound approval identity, expiry and durable decision semantics | Target exploration |
 | `runtime_v3/evidence.py` | Evidence/claim/verdict/finding canonical chain | Shell, HTTP or browser execution |
 | `runtime_v3/context.py` | Stable prompt prefix and append-only model workboard | Durable truth or report authority |
+| `runtime_v3/memory.py` | Scope-bound cross-run recall/remember ports and SQLite persistence | Competition policy, model-visible platform handles |
 | `runtime_v3/viewmodel.py` | Read-only projection from one event-store snapshot | Writes or terminal inference from UI text |
 | `runtime_v3/reporting.py` | Report projection and provenance | Judge acceptance |
 | `services/api/.../runtime_v3_model_runtime.py` | Planner provider call, JSON protocol repair and usage metering | Objective acceptance or lifecycle |
 | `services/api/.../runtime_v3_verification.py` | Claim Judge and Outcome Verifier roles | Tool execution or terminal publication |
 | `services/api/.../runtime_v3_bundle.py` | Declarative bundle data, task pack mapping, MCP naming and adapter scope/contract validation | Active run lifecycle or model reasoning |
 | `services/api/.../runtime_v3_execution.py` | Product manager: provider/tool composition, lifecycle and recovery | Kernel invariants or benchmark literals |
-| `services/api/.../runtime_v3_environment.py` | Environment profile loading and provider/pack catalog | Task-specific reasoning or active pack selection |
+| `services/api/.../runtime_v3_environment.py` | Single-source loader for V3 paths, context limits, memory policy, environment defaults and capability packs | Task-specific reasoning or active pack selection |
+| `services/api/.../runtime_v3_reconciliation.py` | One-way repair of the control-plane compatibility task from durable V3 truth | Writing execution state back into V3 |
 | `services/api/.../route_runtime_v3.py` | Auth, request/response transport, stable API shape | Lifecycle inference or direct state mutation |
 | `apps/web/.../runtime-v3-*` | Stable ViewModel display and operator controls | Internal debt/settlement/repair DSL |
 
@@ -64,6 +66,17 @@ viewmodel   -> read-only projection of the above
 
 No consumer may create a second aggregate truth. Every projection that combines
 task, run row and events must use `RuntimeV3SQLiteStore.projection_snapshot()`.
+
+V3 run/event/checkpoint state is the execution truth. The control-plane
+`AgentRuntimeTask` is a compatibility/read projection. A missed callback or
+process crash is repaired by `runtime_v3_reconciliation.py`; control-plane task
+metadata never overrides V3 run state. The frontend consumes the explicit
+`AgentRuntimeTask.runtime_v3_run_id` field, with metadata fallback only for
+historical records.
+
+Model-visible context contains semantic evidence/memory summaries and
+availability indicators only. Observation, evidence, artifact and memory
+handles remain platform-internal and are automatically bound by the platform.
 
 ## Approval lifecycle
 

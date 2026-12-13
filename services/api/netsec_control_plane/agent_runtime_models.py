@@ -251,6 +251,7 @@ class AgentRuntimeTask(BaseModel):
     depends_on_task_ids: tuple[str, ...] = Field(default_factory=tuple)
     target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     host_run_id: str | None = None
+    runtime_v3_run_id: str = ""
     context_fingerprint: str = ""
     session_id: str = ""
     priority: int = Field(default=50, ge=0, le=100)
@@ -329,6 +330,7 @@ class AgentRuntimeTaskCreateRequest(BaseModel):
     depends_on_task_ids: tuple[str, ...] = Field(default_factory=tuple)
     target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     host_run_id: str | None = Field(default=None, max_length=180)
+    runtime_v3_run_id: str = Field(default="", max_length=180)
     context_fingerprint: str = Field(default="", max_length=160)
     priority: int = Field(default=50, ge=0, le=100)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
@@ -353,6 +355,7 @@ class AgentRuntimeTaskUpdateRequest(BaseModel):
     # so an empty tuple cannot be used to clear.
     clear_blockers: bool = False
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    runtime_v3_run_id: str | None = Field(default=None, max_length=180)
     context_fingerprint: str = Field(default="", max_length=160)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)

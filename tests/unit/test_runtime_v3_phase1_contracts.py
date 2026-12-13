@@ -42,8 +42,8 @@ def test_phase1_contracts_round_trip() -> None:
     workboard = ContextWorkboard(
         open_observation_count=1,
         latest_error="timeout",
-        observation_ids=("obs-1",),
-        evidence_ids=("evidence-1",),
+        evidence_pointer_count=1,
+        memory_record_count=0,
     )
 
     assert step.observation_ids == ("obs-1",)

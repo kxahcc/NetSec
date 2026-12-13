@@ -93,13 +93,14 @@ def test_evidence_is_redacted_and_internal_ids_are_not_projected_to_the_model() 
     )
 
     assert len(context.evidence_pointers) == 1
-    assert context.evidence_pointers[0]["evidence_id"] == "evidence-1"
     assert context.evidence_pointers[0]["target"] == "http://target.test"
     assert "[REDACTED]" in context.evidence_pointers[0]["summary"]
-    assert context.workboard.evidence_ids == ("evidence-1",)
+    assert context.workboard.evidence_pointer_count == 1
     assert context.history[0]["has_evidence"] is True
     assert "observation_id" not in context.history[0]
     assert "evidence_ids" not in context.history[0]
+    assert "evidence_id" not in context.evidence_pointers[0]
+    assert "observation_id" not in context.evidence_pointers[0]
     assert "super-secret" not in str(context.model_dump(mode="json"))
 
 
@@ -141,11 +142,10 @@ def test_context_exposes_bounded_output_and_artifact_pointer() -> None:
     assert context.latest_observations[0]["has_artifact"] is True
     assert len(context.evidence_pointers) == 1
     pointer = context.evidence_pointers[0]
-    assert pointer["evidence_id"] == "evidence-1"
-    assert pointer["observation_id"] == "obs-1"
-    assert pointer["artifact_id"] == "artifact-1"
-    assert pointer["artifact_uri"] == "artifact://artifact-1"
-    assert context.workboard.evidence_ids == ("evidence-1",)
+    assert pointer["artifact_available"] is True
+    assert "artifact_id" not in pointer
+    assert "artifact_uri" not in pointer
+    assert context.workboard.evidence_pointer_count == 1
     assert context.history[0]["output_excerpt"] == "HTTP 200\nproof-marker"
     assert context.history[0]["has_evidence"] is True
     assert context.history[0]["has_artifact"] is True
@@ -187,15 +187,16 @@ def test_evidence_pointers_are_newest_first_deduplicated_and_bounded() -> None:
         capabilities=(),
     )
 
-    assert [
-        item["evidence_id"] for item in context.evidence_pointers
-    ] == ["evidence-new", "evidence-reused", "evidence-middle"]
-    assert context.workboard.evidence_ids == (
-        "evidence-new",
-        "evidence-reused",
-        "evidence-middle",
-    )
-    assert context.workboard.observation_ids == ("obs-0", "obs-1", "obs-2")
+    assert [item["summary"] for item in context.evidence_pointers] == [
+        "evidence evidence-new",
+        "evidence evidence-reused",
+        "evidence evidence-middle",
+    ]
+    assert context.workboard.evidence_pointer_count == 3
+    assert context.workboard.open_observation_count == 3
+    dumped = context.model_dump(mode="json")
+    assert "evidence_id" not in str(dumped)
+    assert "observation_id" not in str(dumped)
 
 
 def test_context_exposes_capability_health_without_hiding_unavailable_work() -> None:

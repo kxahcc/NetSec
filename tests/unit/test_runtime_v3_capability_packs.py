@@ -7,11 +7,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     CapabilityPackRegistry,
 )
 from netsec_agent_framework.runtime_v3.capability_packs import CapabilityPack  # noqa: E402
+from netsec_control_plane.runtime_v3_bundle import default_capability_packs  # noqa: E402
+from netsec_control_plane.runtime_v3_environment import (  # noqa: E402
+    load_runtime_capability_defaults,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityDescriptor,
     CapabilityPackDefinition,
@@ -44,6 +49,18 @@ def test_capability_pack_definition_roundtrips() -> None:
     assert CapabilityPackDefinition.model_validate_json(
         definition.model_dump_json()
     ) == definition
+
+
+def test_configured_default_packs_are_the_runtime_pack_source() -> None:
+    assert default_capability_packs() == load_runtime_capability_defaults()
+    assert default_capability_packs() == (
+        "web-api",
+        "exec-whitebox",
+        "crypto",
+        "binary-re",
+        "forensics",
+        "host-ad",
+    )
 
 
 def test_search_activates_a_pack_for_the_next_context() -> None:

@@ -379,7 +379,20 @@ def register_system_routes(
                 "pgvector_version": database_status.pgvector_version,
                 "vector_retrieval_backend": database_status.vector_retrieval_backend,
                 "langgraph_checkpoint_uri": _redacted_checkpoint_location(_langgraph_checkpoint_uri(active_settings)),
-                "agent_worker": agent_worker_status,
+                "runtime_v3": {
+                    "status": "active",
+                    "execution_owner": "runtime_v3_run_manager",
+                    "database_path": active_settings.runtime_v3_database_path,
+                    "memory_enabled": active_settings.runtime_v3_memory_enabled,
+                    "model_secret_path": agent_worker_status.get("model_secret_path", ""),
+                    "model_secret_configured": bool(
+                        agent_worker_status.get("model_secret_configured", False)
+                    ),
+                },
+                "legacy_compatibility": {
+                    "agent_worker": agent_worker_status,
+                    "authority": "read_only_retired_probe",
+                },
                 "agent_execution": {
                     "primary_runtime": "runtime_v3_agent_kernel",
                     "graph_runtime": "runtime_v3_event_sourced",
