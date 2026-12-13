@@ -12,9 +12,7 @@ def _source(path: str) -> str:
 
 
 def test_provider_history_and_token_windows_use_langchain() -> None:
-    host_loop = _source(
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
-    )
+    host_loop = _source("services/api/netsec_legacy_v2_runtime/host_target_loop.py")
     runner_helpers = _source("services/api/netsec_legacy_v2_runtime/runner_helpers.py")
 
     assert "trim_message_window" in host_loop
@@ -26,7 +24,9 @@ def test_provider_history_and_token_windows_use_langchain() -> None:
 
 
 def test_engagement_claim_exclusion_uses_a_cross_process_lock() -> None:
-    source = _source("services/api/netsec_control_plane/app_helpers.py")
+    source = _source(
+        "services/api/netsec_control_plane/runtime_explicit_task_projection.py"
+    )
 
     assert "from filelock import FileLock" in source
     assert "engagement-claim-" in source
@@ -53,8 +53,7 @@ def test_product_services_do_not_import_the_legacy_orchestrator() -> None:
                 offenders.append(str(path.relative_to(ROOT)))
                 break
             if isinstance(node, ast.Import) and any(
-                alias.name.startswith("agent.core.orchestrator")
-                for alias in node.names
+                alias.name.startswith("agent.core.orchestrator") for alias in node.names
             ):
                 offenders.append(str(path.relative_to(ROOT)))
                 break
@@ -64,7 +63,6 @@ def test_product_services_do_not_import_the_legacy_orchestrator() -> None:
         "services/agent-framework/netsec_agent_framework/obligation_graph_spec.py"
     )
     assert "agent.core.orchestrator" not in graph_spec
-
 
 
 def test_direct_openai_compatible_retry_also_uses_tenacity() -> None:
@@ -117,14 +115,12 @@ def test_retired_tool_ids_never_silently_resolve() -> None:
     helpers = _source("services/api/netsec_legacy_v2_runtime/runner_helpers.py")
     assert "LEGACY_TOOL_ID_ALIASES" not in registry
     assert "LEGACY_TOOL_ID_ALIASES" not in helpers
-    assert 'stripped = normalized[3:]' not in registry
+    assert "stripped = normalized[3:]" not in registry
     assert "auto-resolve to current" not in helpers
 
 
 def test_platform_does_not_promote_tool_output_into_vulnerability_hypotheses() -> None:
-    host_loop = _source(
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
-    )
+    host_loop = _source("services/api/netsec_legacy_v2_runtime/host_target_loop.py")
 
     assert "def _promote_evidence_backed_hypotheses" not in host_loop
     assert "_promote_evidence_backed_hypotheses" not in host_loop
@@ -134,12 +130,8 @@ def test_platform_does_not_promote_tool_output_into_vulnerability_hypotheses() -
 def test_observation_state_and_report_schema_have_single_contract_sources() -> None:
     contracts = _source("packages/contracts/netsec_v2_contracts/models.py")
     envelope = _source("agent/core/tool_result_envelope.py")
-    host_loop = _source(
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
-    )
-    adapters = _source(
-        "services/api/netsec_legacy_v2_runtime/host_target_adapters.py"
-    )
+    host_loop = _source("services/api/netsec_legacy_v2_runtime/host_target_loop.py")
+    adapters = _source("services/api/netsec_legacy_v2_runtime/host_target_adapters.py")
     writer = _source("services/api/netsec_control_plane/report_writer_projection.py")
 
     assert "observation_status:" in contracts
@@ -158,9 +150,7 @@ def test_observation_state_and_report_schema_have_single_contract_sources() -> N
     assert "proof_channels=proof_channels" in _source(
         "services/api/netsec_legacy_v2_runtime/runner_helpers.py"
     )
-    assert "def _is_declared_proof_channel_target(" in _source(
-        "agent/core/policy.py"
-    )
+    assert "def _is_declared_proof_channel_target(" in _source("agent/core/policy.py")
     assert '"debt_id": field("debt_id")' in _source(
         "services/api/netsec_legacy_v2_runtime/host_target_context.py"
     )
@@ -180,7 +170,9 @@ def test_retired_host_stage_tasks_can_never_generate_worker_demand() -> None:
 
 
 def test_generic_parallel_tool_batching_uses_langgraph_tool_node() -> None:
-    helper = _source("services/agent-framework/netsec_agent_framework/sdk_tool_execution.py")
+    helper = _source(
+        "services/agent-framework/netsec_agent_framework/sdk_tool_execution.py"
+    )
     worker = _source("services/api/netsec_legacy_v2_runtime/agent_worker_runner.py")
     host_adapter = _source(
         "services/api/netsec_legacy_v2_runtime/host_target_adapters.py"
@@ -196,20 +188,25 @@ def test_generic_parallel_tool_batching_uses_langgraph_tool_node() -> None:
 
 def test_host_reports_freeze_one_canonical_snapshot() -> None:
     session = _source("services/api/netsec_legacy_v2_runtime/host_target_session.py")
-    reporting = _source("services/api/netsec_control_plane/report_builder.py")
+    reporting = _source(
+        "services/api/netsec_control_plane/report_coverage_analysis.py"
+    ) + _source("services/api/netsec_control_plane/report_builder.py")
 
     assert "build_host_report_snapshot(state, domain_ledger)" in session
-    assert 'payload["report_snapshot"] = report_snapshot.model_dump(mode="json")' in session
+    assert (
+        'payload["report_snapshot"] = report_snapshot.model_dump(mode="json")'
+        in session
+    )
     assert 'readings["host_report_snapshot"]' in reporting
     assert "canonical_host_authority" in reporting
     assert "if canonical_host_authority:" in reporting
     assert '"source": "host_report_snapshot"' in reporting
 
 
-def test_proof_tail_reads_canonical_judge_evidence_not_a_retired_promotion_key() -> None:
-    host_loop = _source(
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
-    )
+def test_proof_tail_reads_canonical_judge_evidence_not_a_retired_promotion_key() -> (
+    None
+):
+    host_loop = _source("services/api/netsec_legacy_v2_runtime/host_target_loop.py")
 
     assert "last_evidence_promotion_turn" not in host_loop
     assert "proof_tail_baseline_promotion_turn" not in host_loop
@@ -298,14 +295,20 @@ def test_channel_journal_is_attempt_history_not_a_verdict_authority() -> None:
     )
     deep_test_ui = _source("apps/web/src/features/deeptest/DeepTestPage.tsx")
 
-    assert "Model-authored\n        ``channel_verdicts`` are deliberately ignored" in journal
+    assert (
+        "Model-authored\n        ``channel_verdicts`` are deliberately ignored"
+        in journal
+    )
     assert "def obligation_channel_entries(" in journal
     assert "def set_verdict(" not in journal
     assert "obligation_ledger_from_events" in projection
     assert "host_target_projection" not in projection
     assert "host_target_channel_entries_for_engagement" not in projection
     assert "merge_channel_entries(obligations)" in projection
-    assert 'result = (merge_channel_entries(persisted), "legacy_attempt_history")' in projection
+    assert (
+        'result = (merge_channel_entries(persisted), "legacy_attempt_history")'
+        in projection
+    )
     assert "Channel journal cannot record a security verdict" in route
     assert "set_verdict(" not in _source(
         "services/api/netsec_control_plane/route_engagements_api_contracts.py"
@@ -313,7 +316,9 @@ def test_channel_journal_is_attempt_history_not_a_verdict_authority() -> None:
     assert "channel_journal_summary" not in runner
     assert "channel_journal_summary" not in helpers
     assert "canonical_channel_entries(" in graph_routes
-    assert "merge_channel_entries(\n                persisted_entries" not in graph_routes
+    assert (
+        "merge_channel_entries(\n                persisted_entries" not in graph_routes
+    )
     assert "steerVerdict" not in deep_test_ui
 
 
@@ -333,8 +338,12 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     bridge = _source("services/api/netsec_control_plane/agent_framework_bridge.py")
     runtime = _source("services/api/netsec_control_plane/agent_runtime.py")
     runner = _source("services/api/netsec_legacy_v2_runtime/agent_worker_runner.py")
-    target_session = _source("services/api/netsec_legacy_v2_runtime/host_target_session.py")
-    framework_api = _source("services/agent-framework/netsec_agent_framework/__init__.py")
+    target_session = _source(
+        "services/api/netsec_legacy_v2_runtime/host_target_session.py"
+    )
+    framework_api = _source(
+        "services/agent-framework/netsec_agent_framework/__init__.py"
+    )
 
     assert "_is_retired_host_stage_task" not in daemon
     assert "completed_host_graph" not in daemon
@@ -348,16 +357,24 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     assert "_sync_host_stage_run_agent" not in app
     assert "_materialize_host_stage_runtime_tasks" not in app
     assert "from netsec_agent_framework.legacy_host_stage_graph import" not in app
-    assert not (ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "host_stage_graph.py").exists()
-    assert not (ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "legacy_host_stage_graph.py").exists()
-    assert "HostPentestStageState" not in framework_api
-    assert "build_host_pentest_graph_spec" not in framework_api
     assert not (
         ROOT
         / "services"
-        / "api"
-        / "netsec_control_plane"
-        / "route_agent_framework.py"
+        / "agent-framework"
+        / "netsec_agent_framework"
+        / "host_stage_graph.py"
+    ).exists()
+    assert not (
+        ROOT
+        / "services"
+        / "agent-framework"
+        / "netsec_agent_framework"
+        / "legacy_host_stage_graph.py"
+    ).exists()
+    assert "HostPentestStageState" not in framework_api
+    assert "build_host_pentest_graph_spec" not in framework_api
+    assert not (
+        ROOT / "services" / "api" / "netsec_control_plane" / "route_agent_framework.py"
     ).exists()
     assert '"host_stage_run_agent": True' not in bridge
     assert "Coordinate Host Pentest proof-loop" not in bridge
@@ -373,28 +390,25 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     assert "_WEB_BRANCH_NODES" not in runtime
     assert "_HOST_PROBE_NODES" not in runtime
     assert "_web_branch_pending(" not in runtime
-    target_graph = _source(
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
-    )
+    target_graph = _source("services/api/netsec_legacy_v2_runtime/host_target_loop.py")
     target_actions_start = target_graph.index("node_id=TOOL_ACTIONS")
     target_actions_end = target_graph.index("AgentGraphNode(", target_actions_start + 1)
-    assert 'kind="host_pentest_worker"' in target_graph[
-        target_actions_start:target_actions_end
-    ]
+    assert (
+        'kind="host_pentest_worker"'
+        in target_graph[target_actions_start:target_actions_end]
+    )
 
 
 def test_product_framework_contract_publishes_the_target_loop_only() -> None:
     app = _source("services/api/netsec_control_plane/app.py")
     web_api = _source("apps/web/src/api.ts")
     web_framework_types = _source("apps/web/src/types/framework.ts")
-    graph_spec = _source("services/agent-framework/netsec_agent_framework/graph_spec.py")
+    graph_spec = _source(
+        "services/agent-framework/netsec_agent_framework/graph_spec.py"
+    )
 
     assert not (
-        ROOT
-        / "services"
-        / "api"
-        / "netsec_control_plane"
-        / "route_agent_framework.py"
+        ROOT / "services" / "api" / "netsec_control_plane" / "route_agent_framework.py"
     ).exists()
     assert "build_netsec_v2_migration_plan" not in graph_spec
     assert "migration_plan" not in web_api
@@ -415,7 +429,7 @@ def test_product_auth_status_and_web_bundle_budget_have_single_owners() -> None:
     package_json = _source("apps/web/package.json")
 
     assert '@app.get("/auth/status")' not in platform
-    assert "@router.get(\"/status\", response_model=AuthStatusResponse)" in auth_router
+    assert '@router.get("/status", response_model=AuthStatusResponse)' in auth_router
     assert 'name: "antd-x-conversation"' in vite
     assert 'name: "antd-x-code"' in vite
     assert 'name: "antd-x-runtime"' in vite
@@ -440,9 +454,7 @@ def test_execution_authority_does_not_keep_the_legacy_task_board_name() -> None:
 def test_model_agent_roles_have_one_frontend_source_of_truth() -> None:
     shared = _source("apps/web/src/product/model-agent-roles.ts")
     app_support = _source("apps/web/src/app-support.ts")
-    settings_support = _source(
-        "apps/web/src/features/settings/settings-support.ts"
-    )
+    settings_support = _source("apps/web/src/features/settings/settings-support.ts")
 
     assert 'report_writer: "Report Writer"' in shared
     assert "MODEL_AGENT_ROLE_LABELS" in app_support

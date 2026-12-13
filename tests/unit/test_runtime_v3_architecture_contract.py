@@ -219,8 +219,8 @@ def test_model_context_does_not_expose_platform_handles() -> None:
 
 def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
     limits = {
-        "app.py": (3_300, 3_100),
-        "app_helpers.py": (4_500, 4_050),
+        "app.py": (2_700, 2_550),
+        "app_helpers.py": (3_100, 2_800),
         "agent_framework_bridge.py": (2_450, 2_300),
         "agent_runtime.py": (2_600, 2_450),
     }
@@ -258,6 +258,7 @@ def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
         "flow_state_projection.py",
         "mission_report_projection.py",
         "report_writer_projection.py",
+        "report_builder.py",
         "report_writer_service.py",
         "agent_context_service.py",
         "agent_framework_obligation_runtime.py",
@@ -273,19 +274,21 @@ def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
         "runtime_dispatch_projection.py",
         "agent_runtime_projection.py",
         "agent_knowledge_context.py",
+        "agent_context_text.py",
+        "agent_prompt_projection.py",
+        "app_service_builders.py",
+        "console_asset_routes.py",
+        "host_action_contracts.py",
+        "report_coverage_analysis.py",
+        "runtime_explicit_task_projection.py",
+        "stage2_handoff_service.py",
+        "web_assessment_normalization.py",
+        "web_runtime_integration.py",
     )
     assert all((CONTROL / name).is_file() for name in expected_modules)
-    owned_services = (
-        "report_writer_service.py",
-        "agent_context_service.py",
-        "agent_framework_obligation_runtime.py",
-        "control_plane_runtime_services.py",
-        "stage1_web_services.py",
-        "agent_proposal_services.py",
-    )
-    for name in owned_services:
+    for name in (*expected_modules, "report_writer_projection.py"):
         source = (CONTROL / name).read_text(encoding="utf-8")
-        assert len(source.splitlines()) <= 3_400
+        assert len(source.splitlines()) <= 3_000
         tree = ast.parse(source)
         oversized = tuple(
             node.name
@@ -294,6 +297,19 @@ def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
             and node.end_lineno - node.lineno + 1 > 650
         )
         assert not oversized, (name, oversized)
+
+    for path in CONTROL.rglob("*.py"):
+        if "__pycache__" in path.parts or path.name.startswith("test_"):
+            continue
+        source = path.read_text(encoding="utf-8")
+        assert len(source.splitlines()) <= 3_200, path.name
+        tree = ast.parse(source)
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            size = node.end_lineno - node.lineno + 1
+            limit = 850 if node.name == "create_app" else 650
+            assert size <= limit, (path.name, node.name, size)
 
 
 def test_engagement_feature_route_group_is_composed_outside_create_app() -> None:
@@ -508,16 +524,19 @@ def test_report_section_assembly_is_not_inlined_in_reporting() -> None:
 def test_report_aggregate_builder_is_not_inlined_in_reporting() -> None:
     reporting = (CONTROL / "reporting.py").read_text(encoding="utf-8")
     builder = (CONTROL / "report_builder.py").read_text(encoding="utf-8")
+    coverage = (CONTROL / "report_coverage_analysis.py").read_text(encoding="utf-8")
     assert "from .report_builder import (" in reporting
-    for command in (
-        "build_engagement_report",
-        "_writer_coverage_readings",
-        "_canonical_report_coverage",
-        "_obligation_report_coverage",
-        "report_ledger_consistency",
-    ):
+    assert "from .report_coverage_analysis import (" in builder
+    owners = {
+        "build_engagement_report": builder,
+        "report_ledger_consistency": builder,
+        "_writer_coverage_readings": coverage,
+        "_canonical_report_coverage": coverage,
+        "_obligation_report_coverage": coverage,
+    }
+    for command, owner in owners.items():
         assert f"def {command}(" not in reporting
-        assert f"def {command}(" in builder
+        assert f"def {command}(" in owner
 
 
 def test_agent_framework_historical_read_model_is_not_inlined_in_bridge() -> None:

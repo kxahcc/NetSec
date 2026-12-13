@@ -52,11 +52,15 @@ terminal state or mutate event payloads directly.
 | `services/api/.../agent_model_builder.py` | LLM provider construction and bounded intake/hypothesis/verdict prompts | Task lifecycle, report acceptance, target exploration |
 | `services/api/.../agent_context_service.py` | Agent context assembly, knowledge/skill projection and operator-intake compatibility | Route composition, task mutation or acceptance |
 | `services/api/.../agent_knowledge_context.py` | Bounded skill-body and knowledge-query/search projections | Context lifecycle, target exploration or acceptance |
+| `services/api/.../agent_context_text.py` | Bounded context text and MCP-catalog index projection | Lifecycle, task mutation or tool execution |
+| `services/api/.../agent_prompt_projection.py` | Role guidance, transition evidence and bounded prompt brief | Durable context facts or execution authority |
 | `services/api/.../agent_proposal_services.py` | Proposal evaluation, tool catalog projection and evidence-learning persistence | Terminal state or Judge authority |
 | `services/api/.../stage1_web_services.py` | Stage1 correlation, web probe, coverage and session projections | Stage2 execution or graph orchestration |
 | `services/api/.../agent_framework_obligation_runtime.py` | Obligation experiment, verdict, proof and closure lifecycle | HTTP composition or UI projection |
 | `services/api/.../control_plane_runtime_services.py` | Runtime status, cockpit, readiness and worker-pool projections | Task mutation or run lifecycle ownership |
 | `services/api/.../report_writer_service.py` | Report writer enqueue/run/recovery, lifecycle events and benchmark submission orchestration | Judge acceptance or V3 execution truth |
+| `services/api/.../report_draft_maintenance.py` | Draft watermark, maintenance-event filtering and automatic draft gate | Writer execution or report-content authorship |
+| `services/api/.../report_coverage_analysis.py` | Capability, hypothesis and canonical/obligation coverage analysis | Report assembly, terminal state or acceptance |
 | `services/api/.../benchmark_verdict_service.py` | Benchmark oracle contract discovery, submission and verdict normalization | Benchmark-specific Host exploration or accepted success |
 | `services/api/.../coverage_evidence_service.py` | Coverage-gap, channel-terminal and target-bound evidence read models | Mutation, acceptance or terminal state |
 | `services/api/.../agent_runtime_projection.py` | Task lifecycle, worker and runtime-snapshot projection helpers | Scheduling truth, lease mutation or run authority |
@@ -65,12 +69,22 @@ terminal state or mutate event payloads directly.
 | `services/api/.../framework_production_status.py` | Graph production-service status and generation projections | Lifecycle mutation or benchmark policy |
 | `services/api/.../app_auth_composition.py` | Auth backend, router and multi-tenant guard assembly | Identity data ownership or route business logic |
 | `services/api/.../app_cold_start.py` | Best-effort post-listen projection warming | Readiness, durable state or request correctness |
+| `services/api/.../app_service_builders.py` | Core and knowledge service graph construction | Request state, task lifecycle or domain decisions |
+| `services/api/.../console_asset_routes.py` | Console static assets, artifact preview and entry routing | API truth or business projections |
+| `services/api/.../web_assessment_normalization.py` | Web-assessment service observation normalization | Stage1 execution or finding acceptance |
+| `services/api/.../web_runtime_integration.py` | Web/MCP adapter arguments, browser sessions and CVE enrichment | Runtime lifecycle or target selection |
+| `services/api/.../stage2_handoff_service.py` | Stage2 selection, handoff construction and checkpoint lifecycle | Knowledge projection or report authorship |
+| `services/api/.../host_action_contracts.py` | Host action lineage, identity and target-binding contracts | Task execution or lifecycle mutation |
+| `services/api/.../runtime_explicit_task_projection.py` | Explicit-task projection, claim serialization and Host facts | Execution authority or acceptance |
 | `services/api/.../flow_state_projection.py` | Read-only flow-state, phase and LLM-usage projection | Route mutation or Host execution |
 | `services/api/.../asset_graph_projection.py` | Canonical asset-graph and service-label projection | Discovery execution or approval |
 | `services/api/.../agent_runtime_sessions.py` | Task-to-session/context projection | Task mutation, leases or terminal state |
 | `services/api/.../mission_report_projection.py` | Mission/report read projection and live-report cache | Report acceptance or runtime truth |
 | `services/api/.../report_writer_projection.py` | Frozen-fact report markdown assembly and bounded prompts | Evidence acceptance, terminal state or store mutation |
+| `services/api/.../report_builder.py` | Report fact assembly, metrics composition and section orchestration | Evidence acceptance, tool execution or V3 lifecycle truth |
 | `services/api/.../route_runtime_v3.py` | Auth, request/response transport, stable API shape | Lifecycle inference or direct state mutation |
+| `services/api/.../route_engagements_misc.py` | Engagement route transport grouped by lifecycle/action/resource/analysis registrars | Domain decisions, target selection or settlement |
+| `services/api/.../route_knowledge.py` | Knowledge source/catalog/document transport registrars | Knowledge truth inference or ingestion policy ownership |
 | `apps/web/.../runtime-v3-*` | Stable ViewModel display and operator controls | Internal debt/settlement/repair DSL |
 
 ## State ownership
@@ -107,12 +121,16 @@ facades, not ownership sinks. Mechanical line-count guards block new behavior
 from being added there; new behavior belongs in the projection/service module
 that owns it.
 
-Strict aggregate ceilings are `app.py <= 3,300`, `app_helpers.py <= 4,500`,
+Strict aggregate ceilings are `app.py <= 2,700`, `app_helpers.py <= 3,100`,
 `agent_framework_bridge.py <= 2,450`, and `agent_runtime.py <= 2,600` physical
 lines. The same gate also caps nonblank lines, `create_app <= 850` lines and
 owned service functions at 650 lines, so blank-line movement cannot satisfy the
-ceiling. Owned service files are capped at 3,400 lines and must own one
+ceiling. Owned service files are capped at 3,000 lines and must own one
 lifecycle/projection family rather than become replacement monoliths.
+Across the control-plane package, every non-test source file is capped at
+3,200 lines and every top-level function at 650 lines, except `create_app`
+at 850. Route composition functions must delegate to named registrar groups
+instead of accumulating every endpoint in one closure.
 
 ## Approval lifecycle
 

@@ -45,13 +45,22 @@ RUNNER_ROLES = ("host_pentest", "web_asset_intelligence", "supervisor")
 #: prompt template and the context policy strings.  A tool named here has to be held by
 #: every role, because every role receives it.
 INVARIANT_INSTRUCTION_SOURCES = (
-    ("services/agent-framework/netsec_agent_framework/context_chain.py", "_render_prompts"),
-    ("services/agent-framework/netsec_agent_framework/agent_execution.py", "_runtime_context_refs"),
+    (
+        "services/agent-framework/netsec_agent_framework/context_chain.py",
+        "_render_prompts",
+    ),
+    (
+        "services/agent-framework/netsec_agent_framework/agent_execution.py",
+        "_runtime_context_refs",
+    ),
 )
 
 #: The role-scoped brief: the tools it names depend on the role and phase it is built for, so
 #: the rule is reachability for that role rather than residence.
-ROLE_BRIEF_SOURCE = ("services/api/netsec_control_plane/agent_context_service.py", "_build_agent_prompt_brief")
+ROLE_BRIEF_SOURCE = (
+    "services/api/netsec_control_plane/agent_prompt_projection.py",
+    "_build_agent_prompt_brief",
+)
 HOST_TARGET_POLICY_SOURCE = (
     "services/api/netsec_legacy_v2_runtime/host_target_context.py",
     "_SYSTEM_POLICY",
@@ -74,7 +83,10 @@ def _instruction_strings(source: tuple[str, str]) -> tuple[str, ...]:
     path, function = source
     tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function:
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == function
+        ):
             return tuple(
                 child.value
                 for child in ast.walk(node)
@@ -126,7 +138,9 @@ def _constant_named_tool_ids(source: tuple[str, str]) -> tuple[str, ...]:
     )
 
 
-def _resident_payload_ids(role: str, *, starting_kit_ids: tuple[str, ...] | None = None) -> set[str]:
+def _resident_payload_ids(
+    role: str, *, starting_kit_ids: tuple[str, ...] | None = None
+) -> set[str]:
     """The tool names a run agent of this role is handed, built the way the runner does."""
 
     catalog = capabilities.build_agent_tool_catalog(
@@ -170,7 +184,12 @@ def _role_catalog_ids(role: str) -> set[str]:
     ).model_dump(mode="json")
     return {
         str(item.get("tool_id"))
-        for key in ("bootstrap_tools", "callable_tools", "gated_tools", "unavailable_tools")
+        for key in (
+            "bootstrap_tools",
+            "callable_tools",
+            "gated_tools",
+            "unavailable_tools",
+        )
         for item in (catalog.get(key) or ())
     }
 
@@ -178,7 +197,9 @@ def _role_catalog_ids(role: str) -> set[str]:
 def test_the_claim_invariant_instruction_only_names_tools_every_role_holds() -> None:
     for source in INVARIANT_INSTRUCTION_SOURCES:
         named = _named_tool_ids(source)
-        assert named, f"{source} names no tool at all -- the guard is looking at the wrong text"
+        assert named, (
+            f"{source} names no tool at all -- the guard is looking at the wrong text"
+        )
         for role in RUNNER_ROLES:
             held = _resident_payload_ids(role)
             missing = sorted(set(named) - held)
@@ -190,15 +211,21 @@ def test_the_claim_invariant_instruction_only_names_tools_every_role_holds() -> 
 
 def test_the_role_brief_only_names_tools_the_role_can_reach() -> None:
     named = _named_tool_ids(ROLE_BRIEF_SOURCE)
-    assert named, f"{ROLE_BRIEF_SOURCE} names no tool at all -- the guard is looking at the wrong text"
+    assert named, (
+        f"{ROLE_BRIEF_SOURCE} names no tool at all -- the guard is looking at the wrong text"
+    )
     for role in RUNNER_ROLES:
         missing = sorted(set(named) - _role_catalog_ids(role))
-        assert missing == [], f"the prompt brief names {missing}, which the {role} catalog drops"
+        assert missing == [], (
+            f"the prompt brief names {missing}, which the {role} catalog drops"
+        )
 
 
 def test_host_target_policy_only_names_tools_its_payload_holds() -> None:
     named = _constant_named_tool_ids(HOST_TARGET_POLICY_SOURCE)
-    assert named, "the Host target policy names no registered tool -- guard source is wrong"
+    assert named, (
+        "the Host target policy names no registered tool -- guard source is wrong"
+    )
     held = _resident_payload_ids("host_pentest") & set(
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )

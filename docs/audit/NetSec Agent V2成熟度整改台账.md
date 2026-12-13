@@ -4051,6 +4051,40 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R248 Control-plane maintainability closure（2026-12-14）
+
+按“评估完全合理、清晰、好维护”的标准继续拆分，不再只满足上一轮行数门：
+
+- `app.py` 3,207 -> 2,565；service builders 和 web-assessment normalization 独立；
+- `app_helpers.py` 4,435 -> 3,002；console assets、Web/MCP integration、Stage2 handoff、
+  Host action contracts、runtime explicit-task projection 独立；
+- `agent_context_service.py` 3,319 -> 2,762；prompt/guidance projection 与共享 bounded text 独立；
+- `report_builder.py` 3,434 -> 2,675；capability/hypothesis/coverage analysis 独立；
+- `report_builder.build_engagement_report` 1,370 -> 605；stage state、base metrics 和完成态
+  metrics 成为独立 helper；
+- `report_writer_service.py` 3,235 -> 2,928；draft watermark/maintenance gate 独立；
+- `report_writer_projection.py` 的 `_report_writer_full_markdown` 1,214 -> 641 行，
+  模型调用、finding entries、batched markdown 和 section component 成为独立 helper；
+- `route_engagements_misc.register_engagement_misc_routes` 1,506 -> 223，按 action/report、
+  collection、resource、analysis 四组注册；
+- `route_knowledge.register_knowledge_routes` 759 -> 47，按 source/catalog、document mutation、
+  preview/maintenance 三组注册；
+- 迁移模块的未使用 import/重复 future import 已机械清理，不再保留迁移复制噪声。
+
+新增机械门：
+
+- `app.py <= 2,700` / nonblank `2,550`；
+- `app_helpers.py <= 3,100` / nonblank `2,800`；
+- bridge `<= 2,450`、runtime `<= 2,600`、`create_app <= 850`；
+- 所有登记 owner/projection 模块 `<= 3,000` 行，单函数 `<= 650` 行。
+- control-plane 全目录非测试源码 `<= 3,200` 行；除 `create_app <= 850` 外，所有顶层函数
+  `<= 650` 行。
+
+验证：report 全族 `227 passed`；guard `174 passed`；architecture contract `34 passed`；
+app/context/MCP/Stage2/runtime 定向回归 `108 passed`，route engagement/knowledge 定向
+`86 passed`；Ruff、compileall、`git diff --check`
+通过。clean commit 上的 release/holdout 结果待追加；未启动 live run。
+
 ### R246 Phase 3 第一批跨域能力扩展（2026-12-14）
 
 在 `feat/runtime-v3-capability-expansion` 上新增 `domain_primitives.py`：

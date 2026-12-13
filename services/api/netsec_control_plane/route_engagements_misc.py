@@ -157,10 +157,11 @@ def _lightweight_engagement_summary(
     graph_event: Any | None,
 ) -> EngagementSummary:
     statuses = tuple(
-        str(getattr(run.status, "value", run.status) or "")
-        for run in host_runs
+        str(getattr(run.status, "value", run.status) or "") for run in host_runs
     )
-    cancelled = lifecycle_event is not None and lifecycle_event.event_type == CANCELLED_EVENT
+    cancelled = (
+        lifecycle_event is not None and lifecycle_event.event_type == CANCELLED_EVENT
+    )
     running = sum(status == "running" for status in statuses)
     prepared = sum(status == "prepared" for status in statuses)
     graph_payload = (
@@ -181,7 +182,9 @@ def _lightweight_engagement_summary(
 
     scope_snapshot = record.scope_snapshot
     if renamed_event is not None:
-        payload = renamed_event.payload if isinstance(renamed_event.payload, dict) else {}
+        payload = (
+            renamed_event.payload if isinstance(renamed_event.payload, dict) else {}
+        )
         title = str(payload.get("title") or "").strip()
         if title:
             scope_snapshot = scope_snapshot.model_copy(update={"title": title})
@@ -196,21 +199,21 @@ def _lightweight_engagement_summary(
             "host_run_count": len(host_runs),
             "running_host_run_count": running,
             "prepared_host_run_count": prepared,
-            "succeeded_host_run_count": sum(status == "succeeded" for status in statuses),
+            "succeeded_host_run_count": sum(
+                status == "succeeded" for status in statuses
+            ),
             "failed_host_run_count": sum(status == "failed" for status in statuses),
-            "cancelled_host_run_count": sum(status == "cancelled" for status in statuses),
+            "cancelled_host_run_count": sum(
+                status == "cancelled" for status in statuses
+            ),
             "latest_graph_run_status": str(graph_payload.get("status") or ""),
             "latest_graph_run_at": (
-                graph_event.created_at.isoformat()
-                if graph_event is not None
-                else ""
+                graph_event.created_at.isoformat() if graph_event is not None else ""
             ),
         },
         demo_mode=record.demo_mode,
         cancelled=cancelled,
     )
-
-
 
 
 def _external_mcp_skip_reasons(snapshot: dict[str, Any], mcp_store: Any) -> list[str]:
@@ -271,17 +274,27 @@ def _run_passive_discovery_core(
     """
     record = active_store.get_engagement(engagement_id)
     runner = None if request.profile.dry_run else LocalPassiveCommandRunner()
-    discovery_run = PassiveDiscoveryWorker(runner=runner).run(record.scope_snapshot, profile=request.profile)
-    event = emit_control_plane_event(active_store,
+    discovery_run = PassiveDiscoveryWorker(runner=runner).run(
+        record.scope_snapshot, profile=request.profile
+    )
+    event = emit_control_plane_event(
+        active_store,
         engagement_id,
         event_type="passive_discovery.completed",
         actor=request.actor_id,
         payload={
             "discovery_count": len(discovery_run.discoveries),
             "relation_count": len(discovery_run.relations),
-            "connector_names": [result.connector_name for result in discovery_run.connector_results],
-            "planned_commands": [command.model_dump(mode="json") for command in discovery_run.planned_commands],
-            "relations": [relation.model_dump(mode="json") for relation in discovery_run.relations],
+            "connector_names": [
+                result.connector_name for result in discovery_run.connector_results
+            ],
+            "planned_commands": [
+                command.model_dump(mode="json")
+                for command in discovery_run.planned_commands
+            ],
+            "relations": [
+                relation.model_dump(mode="json") for relation in discovery_run.relations
+            ],
             "warnings": list(discovery_run.warnings),
             "truncated": discovery_run.truncated,
             "dry_run": request.profile.dry_run,
@@ -298,7 +311,8 @@ def _run_passive_discovery_core(
             engagement_id=ingestion_result.engagement_id,
             assets=ingestion_result.assets,
             boundary_assessments=tuple(
-                item.model_dump(mode="json") for item in ingestion_result.boundary_assessments
+                item.model_dump(mode="json")
+                for item in ingestion_result.boundary_assessments
             ),
             event=ingestion_result.event,
         )
@@ -310,7 +324,9 @@ def _run_passive_discovery_core(
     )
 
 
-def _frozen_mission_coverage(events: tuple[Any, ...], mission_id: str) -> dict[str, Any] | None:
+def _frozen_mission_coverage(
+    events: tuple[Any, ...], mission_id: str
+) -> dict[str, Any] | None:
     """The last coverage snapshot written for this mission, if it has one.
 
     A snapshot is written once when the mission's graph run stops for good
@@ -323,7 +339,10 @@ def _frozen_mission_coverage(events: tuple[Any, ...], mission_id: str) -> dict[s
         return None
     latest: dict[str, Any] | None = None
     for event in events or ():
-        if str(getattr(event, "event_type", "") or "") != "mission.coverage_snapshot.recorded":
+        if (
+            str(getattr(event, "event_type", "") or "")
+            != "mission.coverage_snapshot.recorded"
+        ):
             continue
         payload = getattr(event, "payload", None)
         if not isinstance(payload, dict):
@@ -393,6 +412,214 @@ def register_engagement_misc_routes(
                 worker_pool_switch_cache[cache_key] = (now, switch)
         return switch
 
+    _register_engagement_action_report_routes(
+        app,
+        JSONResponse=JSONResponse,
+        _auto_cve_enrich_web_assessment=_auto_cve_enrich_web_assessment,
+        _distill_skill_draft_from_web_assessment=_distill_skill_draft_from_web_assessment,
+        _enqueue_report_writer=_enqueue_report_writer,
+        _run_report_writer=_run_report_writer,
+        _seed_one_click_root_urls=_seed_one_click_root_urls,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        _try_sync_asset_graph_neo4j=_try_sync_asset_graph_neo4j,
+        active_capability_telemetry_store=active_capability_telemetry_store,
+        active_channel_journal_store=active_channel_journal_store,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_mcp_resource_caller=active_mcp_resource_caller,
+        active_model_config_store=active_model_config_store,
+        active_roe_store=active_roe_store,
+        active_settings=active_settings,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+        active_subagent_consistency_store=active_subagent_consistency_store,
+        analytics_view_cache=analytics_view_cache,
+        channel_graph_view_cache=channel_graph_view_cache,
+        conversations_view_cache=conversations_view_cache,
+        current_engagement_agent_runtime=current_engagement_agent_runtime,
+        current_mission_projection=current_mission_projection,
+        engagements_view_cache=engagements_view_cache,
+        daemon_engagements_view_cache=daemon_engagements_view_cache,
+        http_exchange_store=http_exchange_store,
+        missions_view_cache=missions_view_cache,
+        report_writer_single_flight=report_writer_single_flight,
+        report_writer_single_flight_guard=report_writer_single_flight_guard,
+        spans_view_cache=spans_view_cache,
+        route_callbacks=route_callbacks,
+        worker_pool_switch_cache=worker_pool_switch_cache,
+        worker_pool_switch_cache_lock=worker_pool_switch_cache_lock,
+        _cached_worker_pool_switch=_cached_worker_pool_switch,
+    )
+    _register_engagement_collection_routes(
+        app,
+        JSONResponse=JSONResponse,
+        _auto_cve_enrich_web_assessment=_auto_cve_enrich_web_assessment,
+        _distill_skill_draft_from_web_assessment=_distill_skill_draft_from_web_assessment,
+        _enqueue_report_writer=_enqueue_report_writer,
+        _run_report_writer=_run_report_writer,
+        _seed_one_click_root_urls=_seed_one_click_root_urls,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        _try_sync_asset_graph_neo4j=_try_sync_asset_graph_neo4j,
+        active_capability_telemetry_store=active_capability_telemetry_store,
+        active_channel_journal_store=active_channel_journal_store,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_mcp_resource_caller=active_mcp_resource_caller,
+        active_model_config_store=active_model_config_store,
+        active_roe_store=active_roe_store,
+        active_settings=active_settings,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+        active_subagent_consistency_store=active_subagent_consistency_store,
+        analytics_view_cache=analytics_view_cache,
+        channel_graph_view_cache=channel_graph_view_cache,
+        conversations_view_cache=conversations_view_cache,
+        current_engagement_agent_runtime=current_engagement_agent_runtime,
+        current_mission_projection=current_mission_projection,
+        engagements_view_cache=engagements_view_cache,
+        daemon_engagements_view_cache=daemon_engagements_view_cache,
+        http_exchange_store=http_exchange_store,
+        missions_view_cache=missions_view_cache,
+        report_writer_single_flight=report_writer_single_flight,
+        report_writer_single_flight_guard=report_writer_single_flight_guard,
+        spans_view_cache=spans_view_cache,
+        route_callbacks=route_callbacks,
+        worker_pool_switch_cache=worker_pool_switch_cache,
+        worker_pool_switch_cache_lock=worker_pool_switch_cache_lock,
+        _cached_worker_pool_switch=_cached_worker_pool_switch,
+    )
+    _register_engagement_resource_routes(
+        app,
+        JSONResponse=JSONResponse,
+        _auto_cve_enrich_web_assessment=_auto_cve_enrich_web_assessment,
+        _distill_skill_draft_from_web_assessment=_distill_skill_draft_from_web_assessment,
+        _enqueue_report_writer=_enqueue_report_writer,
+        _run_report_writer=_run_report_writer,
+        _seed_one_click_root_urls=_seed_one_click_root_urls,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        _try_sync_asset_graph_neo4j=_try_sync_asset_graph_neo4j,
+        active_capability_telemetry_store=active_capability_telemetry_store,
+        active_channel_journal_store=active_channel_journal_store,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_mcp_resource_caller=active_mcp_resource_caller,
+        active_model_config_store=active_model_config_store,
+        active_roe_store=active_roe_store,
+        active_settings=active_settings,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+        active_subagent_consistency_store=active_subagent_consistency_store,
+        analytics_view_cache=analytics_view_cache,
+        channel_graph_view_cache=channel_graph_view_cache,
+        conversations_view_cache=conversations_view_cache,
+        current_engagement_agent_runtime=current_engagement_agent_runtime,
+        current_mission_projection=current_mission_projection,
+        engagements_view_cache=engagements_view_cache,
+        daemon_engagements_view_cache=daemon_engagements_view_cache,
+        http_exchange_store=http_exchange_store,
+        missions_view_cache=missions_view_cache,
+        report_writer_single_flight=report_writer_single_flight,
+        report_writer_single_flight_guard=report_writer_single_flight_guard,
+        spans_view_cache=spans_view_cache,
+        route_callbacks=route_callbacks,
+        worker_pool_switch_cache=worker_pool_switch_cache,
+        worker_pool_switch_cache_lock=worker_pool_switch_cache_lock,
+        _cached_worker_pool_switch=_cached_worker_pool_switch,
+    )
+    _register_engagement_analysis_routes(
+        app,
+        JSONResponse=JSONResponse,
+        _auto_cve_enrich_web_assessment=_auto_cve_enrich_web_assessment,
+        _distill_skill_draft_from_web_assessment=_distill_skill_draft_from_web_assessment,
+        _enqueue_report_writer=_enqueue_report_writer,
+        _run_report_writer=_run_report_writer,
+        _seed_one_click_root_urls=_seed_one_click_root_urls,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        _try_sync_asset_graph_neo4j=_try_sync_asset_graph_neo4j,
+        active_capability_telemetry_store=active_capability_telemetry_store,
+        active_channel_journal_store=active_channel_journal_store,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_mcp_connector_store=active_mcp_connector_store,
+        active_mcp_resource_caller=active_mcp_resource_caller,
+        active_model_config_store=active_model_config_store,
+        active_roe_store=active_roe_store,
+        active_settings=active_settings,
+        active_skill_registry=active_skill_registry,
+        active_store=active_store,
+        active_subagent_consistency_store=active_subagent_consistency_store,
+        analytics_view_cache=analytics_view_cache,
+        channel_graph_view_cache=channel_graph_view_cache,
+        conversations_view_cache=conversations_view_cache,
+        current_engagement_agent_runtime=current_engagement_agent_runtime,
+        current_mission_projection=current_mission_projection,
+        engagements_view_cache=engagements_view_cache,
+        daemon_engagements_view_cache=daemon_engagements_view_cache,
+        http_exchange_store=http_exchange_store,
+        missions_view_cache=missions_view_cache,
+        report_writer_single_flight=report_writer_single_flight,
+        report_writer_single_flight_guard=report_writer_single_flight_guard,
+        spans_view_cache=spans_view_cache,
+        route_callbacks=route_callbacks,
+        worker_pool_switch_cache=worker_pool_switch_cache,
+        worker_pool_switch_cache_lock=worker_pool_switch_cache_lock,
+        _cached_worker_pool_switch=_cached_worker_pool_switch,
+    )
+
+
+def _register_engagement_action_report_routes(
+    app: Any,
+    *,
+    JSONResponse: Any,
+    _auto_cve_enrich_web_assessment: Any,
+    _distill_skill_draft_from_web_assessment: Any,
+    _enqueue_report_writer: Any,
+    _run_report_writer: Any,
+    _seed_one_click_root_urls: Any,
+    _tenant_owner_from_request: Any,
+    _try_sync_asset_graph_neo4j: Any,
+    active_capability_telemetry_store: Any,
+    active_channel_journal_store: Any,
+    active_knowledge_catalog_store: Any,
+    active_knowledge_embedding_provider: Any,
+    active_knowledge_registry: Any,
+    active_knowledge_sql_store: Any,
+    active_mcp_connector_store: Any,
+    active_mcp_resource_caller: Any,
+    active_model_config_store: Any,
+    active_roe_store: Any,
+    active_settings: Any,
+    active_skill_registry: Any,
+    active_store: Any,
+    active_subagent_consistency_store: Any,
+    analytics_view_cache: Any,
+    channel_graph_view_cache: Any,
+    conversations_view_cache: Any,
+    current_engagement_agent_runtime: Any,
+    current_mission_projection: Any,
+    engagements_view_cache: Any,
+    daemon_engagements_view_cache: Any,
+    http_exchange_store: Any,
+    missions_view_cache: Any,
+    report_writer_single_flight: Any,
+    report_writer_single_flight_guard: Any,
+    spans_view_cache: Any,
+    worker_pool_switch_cache: Any,
+    worker_pool_switch_cache_lock: Any,
+    _cached_worker_pool_switch: Any,
+    route_callbacks: dict[str, Any] | None = None,
+) -> None:
     @app.post(
         "/engagements/{engagement_id}/action-requests:propose",
         response_model=ActionRequestProposalResponse,
@@ -404,10 +631,18 @@ def register_engagement_misc_routes(
         active_store.get_engagement(engagement_id)
         asset_ids = _dedupe_preserve_order(request.asset_ids)
         if not asset_ids:
-            raise ContractViolation("action request proposal requires at least one asset")
-        assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in asset_ids)
+            raise ContractViolation(
+                "action request proposal requires at least one asset"
+            )
+        assets = tuple(
+            active_store.get_asset(engagement_id, asset_id) for asset_id in asset_ids
+        )
         if request.gate_type in {"asset_approval", "scope_amendment"}:
-            allowed_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE)
+            allowed_ids = tuple(
+                asset.asset_id
+                for asset in assets
+                if asset.status is AssetStatus.CANDIDATE
+            )
             if not allowed_ids:
                 raise ContractViolation(
                     "asset approval/scope amendment proposal requires at least one candidate asset"
@@ -440,7 +675,8 @@ def register_engagement_misc_routes(
             # otherwise create a fresh ActionRequest for the new proposal.
             existing = None
         if existing is not None:
-            event = emit_control_plane_event(active_store,
+            event = emit_control_plane_event(
+                active_store,
                 engagement_id,
                 event_type="action_request.reused",
                 actor=request.actor_id,
@@ -490,9 +726,15 @@ def register_engagement_misc_routes(
             resume_payload.update(
                 {
                     "candidate_asset_ids": list(allowed_ids),
-                    **({"scope_roots": list(request.scope_roots)} if request.gate_type == "scope_amendment" else {}),
+                    **(
+                        {"scope_roots": list(request.scope_roots)}
+                        if request.gate_type == "scope_amendment"
+                        else {}
+                    ),
                     "approved_asset_ids": [
-                        asset.asset_id for asset in active_store.list_assets(engagement_id) if asset.status is AssetStatus.APPROVED
+                        asset.asset_id
+                        for asset in active_store.list_assets(engagement_id)
+                        if asset.status is AssetStatus.APPROVED
                     ],
                 }
             )
@@ -538,8 +780,7 @@ def register_engagement_misc_routes(
                     + " to the authorized scope."
                 )
                 if request.gate_type == "scope_amendment"
-                else
-                f"Approve or reject {len(allowed_ids)} candidate asset(s)."
+                else f"Approve or reject {len(allowed_ids)} candidate asset(s)."
                 if request.gate_type == "asset_approval"
                 else f"Confirm {len(allowed_ids)} approved target(s) and prepare isolated Host Mission(s)."
             ),
@@ -547,7 +788,8 @@ def register_engagement_misc_routes(
             status=ActionRequestStatus.WAITING_USER,
             resume_payload=resume_payload,
         )
-        event = emit_control_plane_event(active_store,
+        event = emit_control_plane_event(
+            active_store,
             engagement_id,
             event_type="action_request.created",
             actor=request.actor_id,
@@ -572,6 +814,7 @@ def register_engagement_misc_routes(
     # Runtime dispatchers use the same request path as the HTTP endpoint.
     # Keeping the closure reference explicit avoids module-level name leakage.
     route_callbacks["propose_action_request"] = propose_action_request
+
     @app.get("/engagements/{engagement_id}/http-exchanges")
     def list_engagement_http_exchanges(
         engagement_id: str,
@@ -585,6 +828,7 @@ def register_engagement_misc_routes(
                 for exchange in http_exchange_store.list(engagement_id, limit=limit)
             ],
         }
+
     @app.post(
         "/engagements/{engagement_id}/report-writer:run",
         response_model=dict,
@@ -598,7 +842,9 @@ def register_engagement_misc_routes(
         # dispatch and the embedded background thread must never generate two
         # report families concurrently for the same project.
         with report_writer_single_flight_guard:
-            lock = report_writer_single_flight.setdefault(engagement_id, threading.Lock())
+            lock = report_writer_single_flight.setdefault(
+                engagement_id, threading.Lock()
+            )
         with lock:
             return _run_report_writer(
                 engagement_id,
@@ -610,6 +856,7 @@ def register_engagement_misc_routes(
                 # held a synchronous maintenance request open for minutes.
                 include_missions=False,
             )
+
     @app.post("/engagements/{engagement_id}/report-writer:enqueue", response_model=dict)
     def enqueue_report_writer(
         engagement_id: str,
@@ -622,6 +869,7 @@ def register_engagement_misc_routes(
             "engagement_id": engagement_id,
             "status": "queued",
         }
+
     @app.get("/engagements/{engagement_id}/tenant")
     def engagement_tenant_owner(
         request: Request,
@@ -635,16 +883,70 @@ def register_engagement_misc_routes(
         owner, is_admin = _tenant_owner_from_request(request)
         record = active_store.get_engagement(engagement_id)
         if not is_admin and record.owner_user_id != owner:
-            return JSONResponse(status_code=404, content={"detail": "resource not found"})
+            return JSONResponse(
+                status_code=404, content={"detail": "resource not found"}
+            )
         return {
             "schema_version": "netsec.engagement_tenant/1",
             "engagement_id": engagement_id,
             "owner_user_id": record.owner_user_id,
         }
-    @app.get("/engagements/{engagement_id}/operator-intake", response_model=OperatorIntakeHistoryResponse)
-    def get_operator_intake_history(engagement_id: str) -> OperatorIntakeHistoryResponse:
+
+    @app.get(
+        "/engagements/{engagement_id}/operator-intake",
+        response_model=OperatorIntakeHistoryResponse,
+    )
+    def get_operator_intake_history(
+        engagement_id: str,
+    ) -> OperatorIntakeHistoryResponse:
         active_store.get_engagement(engagement_id)
-        return _operator_intake_history_response(engagement_id, active_store.list_events(engagement_id))
+        return _operator_intake_history_response(
+            engagement_id, active_store.list_events(engagement_id)
+        )
+
+
+def _register_engagement_collection_routes(
+    app: Any,
+    *,
+    JSONResponse: Any,
+    _auto_cve_enrich_web_assessment: Any,
+    _distill_skill_draft_from_web_assessment: Any,
+    _enqueue_report_writer: Any,
+    _run_report_writer: Any,
+    _seed_one_click_root_urls: Any,
+    _tenant_owner_from_request: Any,
+    _try_sync_asset_graph_neo4j: Any,
+    active_capability_telemetry_store: Any,
+    active_channel_journal_store: Any,
+    active_knowledge_catalog_store: Any,
+    active_knowledge_embedding_provider: Any,
+    active_knowledge_registry: Any,
+    active_knowledge_sql_store: Any,
+    active_mcp_connector_store: Any,
+    active_mcp_resource_caller: Any,
+    active_model_config_store: Any,
+    active_roe_store: Any,
+    active_settings: Any,
+    active_skill_registry: Any,
+    active_store: Any,
+    active_subagent_consistency_store: Any,
+    analytics_view_cache: Any,
+    channel_graph_view_cache: Any,
+    conversations_view_cache: Any,
+    current_engagement_agent_runtime: Any,
+    current_mission_projection: Any,
+    engagements_view_cache: Any,
+    daemon_engagements_view_cache: Any,
+    http_exchange_store: Any,
+    missions_view_cache: Any,
+    report_writer_single_flight: Any,
+    report_writer_single_flight_guard: Any,
+    spans_view_cache: Any,
+    worker_pool_switch_cache: Any,
+    worker_pool_switch_cache_lock: Any,
+    _cached_worker_pool_switch: Any,
+    route_callbacks: dict[str, Any] | None = None,
+) -> None:
     @app.get("/engagements", response_model=EngagementListResponse)
     def list_engagements(
         request: Request,
@@ -680,7 +982,9 @@ def register_engagement_misc_routes(
                             host_runs=host_runs_by_engagement.get(
                                 record.engagement_id, ()
                             ),
-                            renamed_event=renamed_by_engagement.get(record.engagement_id),
+                            renamed_event=renamed_by_engagement.get(
+                                record.engagement_id
+                            ),
                             lifecycle_event=lifecycle_by_engagement.get(
                                 record.engagement_id
                             ),
@@ -700,7 +1004,9 @@ def register_engagement_misc_routes(
             host_runs_by_engagement = _events_by_engagement(
                 active_store.list_host_runs_globally()
             )
-            batch_signature_reader = getattr(active_store, "event_ledger_signatures", None)
+            batch_signature_reader = getattr(
+                active_store, "event_ledger_signatures", None
+            )
             if callable(batch_signature_reader):
                 ledger_signatures = batch_signature_reader()
             else:
@@ -733,7 +1039,11 @@ def register_engagement_misc_routes(
                 if event is None:
                     return False
                 payload = event.payload if isinstance(event.payload, dict) else {}
-                update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+                update = (
+                    payload.get("update")
+                    if isinstance(payload.get("update"), dict)
+                    else {}
+                )
                 metadata = (
                     update.get("metadata")
                     if isinstance(update.get("metadata"), dict)
@@ -744,7 +1054,9 @@ def register_engagement_misc_routes(
                     and str(update.get("status") or "") == "ready"
                 )
 
-            def _worker_pool_switch(record: Any, event: Any | None) -> WorkerPoolSwitch | None:
+            def _worker_pool_switch(
+                record: Any, event: Any | None
+            ) -> WorkerPoolSwitch | None:
                 if event is None:
                     return WorkerPoolSwitch(
                         enabled=not bool(record.demo_mode),
@@ -792,7 +1104,9 @@ def register_engagement_misc_routes(
                 elif host_runs:
                     current_phase = "host_run_review"
                 else:
-                    current_phase = str(graph_payload.get("current_phase") or "asset_discovery")
+                    current_phase = str(
+                        graph_payload.get("current_phase") or "asset_discovery"
+                    )
                 final_state = (
                     graph_payload.get("final_state")
                     if isinstance(graph_payload.get("final_state"), dict)
@@ -803,9 +1117,8 @@ def register_engagement_misc_routes(
                     if isinstance(final_state.get("metadata"), dict)
                     else {}
                 )
-                ready_for_handoff = (
-                    not host_runs
-                    and bool(state_metadata.get("stage2_ready_asset_ids"))
+                ready_for_handoff = not host_runs and bool(
+                    state_metadata.get("stage2_ready_asset_ids")
                 )
                 explicit_node_recovery = (
                     current_phase == "host_run_review"
@@ -941,10 +1254,13 @@ def register_engagement_misc_routes(
         # (~25s) and stalled the whole console. Project create/delete still
         # invalidate the cache explicitly.
         cache_key = f"engagements:{owner or 'system'}"
+
         def _build_engagement_list() -> EngagementListResponse:
             projection_started = time.monotonic()
             try:
-                model_provider = active_model_config_store.get_role_status("host_pentest")
+                model_provider = active_model_config_store.get_role_status(
+                    "host_pentest"
+                )
             except ValueError:
                 model_provider = None
             records = active_store.list_engagements(owner_user_id=owner)
@@ -957,7 +1273,9 @@ def register_engagement_misc_routes(
                     assessment=active_store.get_web_assessment(record.engagement_id),
                     host_runs=host_runs,
                     model_provider=model_provider,
-                    events=active_store.list_recent_events(record.engagement_id, limit=200),  # summary-only window
+                    events=active_store.list_recent_events(
+                        record.engagement_id, limit=200
+                    ),  # summary-only window
                     evidence_events=active_store.list_events_by_types(
                         record.engagement_id,
                         ("host.evidence.judged",),
@@ -995,8 +1313,11 @@ def register_engagement_misc_routes(
         # and the console polls it, so a rebuild *inside* the request is the page stall the
         # operator sees.  A stale view is served at once and refreshed behind the request.
         return engagements_view_cache.serve(cache_key, _build_engagement_list)
+
     @app.post("/engagements", response_model=EngagementResponse)
-    def create_engagement(request: Request, body: EngagementCreateRequest) -> EngagementResponse:
+    def create_engagement(
+        request: Request, body: EngagementCreateRequest
+    ) -> EngagementResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
         engagements_view_cache.invalidate()
         daemon_engagements_view_cache.invalidate()
@@ -1024,7 +1345,10 @@ def register_engagement_misc_routes(
                 ),
             )
         except Exception as exc:  # noqa: BLE001 - scope creation must not fail because RoE persistence did.
-            print(f"[engagement] RoE persistence failed for {record.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+            print(
+                f"[engagement] RoE persistence failed for {record.engagement_id}: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
         if body.root_urls:
             _seed_one_click_root_urls(record.engagement_id, body.root_urls)
         return EngagementResponse(
@@ -1033,6 +1357,7 @@ def register_engagement_misc_routes(
             created_at=record.created_at,
             demo_mode=record.demo_mode,
         )
+
     @app.post("/engagements/{engagement_id}:rename", response_model=EngagementResponse)
     def rename_engagement(
         engagement_id: str,
@@ -1056,6 +1381,7 @@ def register_engagement_misc_routes(
             created_at=record.created_at,
             demo_mode=record.demo_mode,
         )
+
     @app.delete("/engagements/{engagement_id}", response_model=EngagementDeleteResponse)
     def delete_engagement(
         engagement_id: str,
@@ -1085,7 +1411,8 @@ def register_engagement_misc_routes(
                         metadata={"engagement_deleted": True, "deleted_by": actor_id},
                     ),
                 )
-                emit_control_plane_event(active_store,
+                emit_control_plane_event(
+                    active_store,
                     engagement_id,
                     event_type="agent_runtime.task_released",
                     actor=actor_id,
@@ -1096,9 +1423,14 @@ def register_engagement_misc_routes(
                     payload={
                         "task_id": task.task_id,
                         "status": released_task.status,
-                        "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
+                        "lease": released_task.lease.model_dump(mode="json")
+                        if released_task.lease
+                        else None,
                         "reason": f"engagement deleted: {reason}",
-                        "metadata": {"engagement_deleted": True, "deleted_by": actor_id},
+                        "metadata": {
+                            "engagement_deleted": True,
+                            "deleted_by": actor_id,
+                        },
                     },
                 )
         except ContractViolation:
@@ -1111,22 +1443,22 @@ def register_engagement_misc_routes(
                 _langgraph_checkpoint_uri(active_settings),
             )
         except Exception as exc:  # noqa: BLE001 - checkpoint purge is best-effort.
-            emit_control_plane_event(active_store,
+            emit_control_plane_event(
+                active_store,
                 engagement_id,
                 event_type="engagement.checkpoint_purge_failed",
                 actor=actor_id,
                 payload={"error": f"{type(exc).__name__}: {exc}"[:1200]},
             )
-        result = active_store.delete_engagement(engagement_id, actor_id=actor_id, reason=reason)
+        result = active_store.delete_engagement(
+            engagement_id, actor_id=actor_id, reason=reason
+        )
         # Drop this engagement's channel-journal rows immediately: the journal
         # is rewritten in full on every mutation, so orphan rows would slow the
         # next runs down for no benefit.
         try:
             active_channel_journal_store.prune(
-                {
-                    record.engagement_id
-                    for record in active_store.list_engagements()
-                }
+                {record.engagement_id for record in active_store.list_engagements()}
             )
         except Exception:  # noqa: BLE001 - cleanup is best-effort
             pass
@@ -1141,7 +1473,54 @@ def register_engagement_misc_routes(
             web_assessment_count=result.web_assessment_count,
             checkpoint_purge=purge_result,
         )
-    @app.post("/engagements/{engagement_id}/agent-tools:inspect", response_model=AgentToolCapabilityCatalog)
+
+
+def _register_engagement_resource_routes(
+    app: Any,
+    *,
+    JSONResponse: Any,
+    _auto_cve_enrich_web_assessment: Any,
+    _distill_skill_draft_from_web_assessment: Any,
+    _enqueue_report_writer: Any,
+    _run_report_writer: Any,
+    _seed_one_click_root_urls: Any,
+    _tenant_owner_from_request: Any,
+    _try_sync_asset_graph_neo4j: Any,
+    active_capability_telemetry_store: Any,
+    active_channel_journal_store: Any,
+    active_knowledge_catalog_store: Any,
+    active_knowledge_embedding_provider: Any,
+    active_knowledge_registry: Any,
+    active_knowledge_sql_store: Any,
+    active_mcp_connector_store: Any,
+    active_mcp_resource_caller: Any,
+    active_model_config_store: Any,
+    active_roe_store: Any,
+    active_settings: Any,
+    active_skill_registry: Any,
+    active_store: Any,
+    active_subagent_consistency_store: Any,
+    analytics_view_cache: Any,
+    channel_graph_view_cache: Any,
+    conversations_view_cache: Any,
+    current_engagement_agent_runtime: Any,
+    current_mission_projection: Any,
+    engagements_view_cache: Any,
+    daemon_engagements_view_cache: Any,
+    http_exchange_store: Any,
+    missions_view_cache: Any,
+    report_writer_single_flight: Any,
+    report_writer_single_flight_guard: Any,
+    spans_view_cache: Any,
+    worker_pool_switch_cache: Any,
+    worker_pool_switch_cache_lock: Any,
+    _cached_worker_pool_switch: Any,
+    route_callbacks: dict[str, Any] | None = None,
+) -> None:
+    @app.post(
+        "/engagements/{engagement_id}/agent-tools:inspect",
+        response_model=AgentToolCapabilityCatalog,
+    )
     def inspect_engagement_agent_tools(
         engagement_id: str,
         request: AgentToolCatalogRequest,
@@ -1152,9 +1531,14 @@ def register_engagement_misc_routes(
             store=active_store,
             model_config_store=active_model_config_store,
             tools_path=request.tools_path or active_settings.tools_path,
-            mcp_servers_path=request.mcp_servers_path or active_mcp_connector_store.catalog_path(),
+            mcp_servers_path=request.mcp_servers_path
+            or active_mcp_connector_store.catalog_path(),
         )
-    @app.post("/engagements/{engagement_id}/resources:read", response_model=ToolResourceReadResponse)
+
+    @app.post(
+        "/engagements/{engagement_id}/resources:read",
+        response_model=ToolResourceReadResponse,
+    )
     def read_agent_resource(
         engagement_id: str,
         request: ToolResourceReadRequest,
@@ -1172,7 +1556,9 @@ def register_engagement_misc_routes(
             if parsed.scheme != "netsec":
                 return None
             route = parsed.netloc
-            path_parts = tuple(part for part in parsed.path.strip("/").split("/") if part)
+            path_parts = tuple(
+                part for part in parsed.path.strip("/").split("/") if part
+            )
             if route == "tool-inventory":
                 inventory = build_platform_tool_inventory(
                     tools_path=active_settings.tools_path,
@@ -1181,7 +1567,9 @@ def register_engagement_misc_routes(
                 )
                 return inventory.model_dump(mode="json")
             if route == "tool-registration-templates":
-                from agent.core.tool_discovery import registration_templates_for_available_tools
+                from agent.core.tool_discovery import (
+                    registration_templates_for_available_tools,
+                )
                 from agent.core.tool_registry import ToolRegistry
 
                 registry = ToolRegistry.from_file(active_settings.tools_path)
@@ -1261,7 +1649,8 @@ def register_engagement_misc_routes(
                 callable_connectors = tuple(
                     item
                     for item in connectors
-                    if item.availability == "configured" and item.approval_status == "approved"
+                    if item.availability == "configured"
+                    and item.approval_status == "approved"
                 )
                 return {
                     "status": "listed",
@@ -1274,7 +1663,9 @@ def register_engagement_misc_routes(
                     "connectors": [
                         {
                             "server_id": item.server_id,
-                            "transport": item.transport.value if hasattr(item.transport, "value") else str(item.transport),
+                            "transport": item.transport.value
+                            if hasattr(item.transport, "value")
+                            else str(item.transport),
                             "risk_level": item.risk_level,
                             "resource_uri": f"netsec://mcp/{item.server_id}",
                             "prompt_hint": item.prompt_hint,
@@ -1285,12 +1676,22 @@ def register_engagement_misc_routes(
             if route == "mcp" and path_parts:
                 server_id = path_parts[0]
                 try:
-                    connector = active_mcp_connector_store.get_connector_document(server_id)
+                    connector = active_mcp_connector_store.get_connector_document(
+                        server_id
+                    )
                 except ValueError as exc:
-                    return {"status": "not_found", "server_id": server_id, "error": str(exc)}
+                    return {
+                        "status": "not_found",
+                        "server_id": server_id,
+                        "error": str(exc),
+                    }
                 connector_response = active_mcp_connector_store.response()
                 connector_status = next(
-                    (item for item in connector_response.connectors if item.server_id == server_id),
+                    (
+                        item
+                        for item in connector_response.connectors
+                        if item.server_id == server_id
+                    ),
                     None,
                 )
                 if not (
@@ -1316,8 +1717,12 @@ def register_engagement_misc_routes(
                         "resources": [
                             {
                                 "uri": str(item.get("uri") or ""),
-                                "name": str(item.get("name") or item.get("title") or ""),
-                                "mimeType": str(item.get("mimeType") or item.get("mime_type") or ""),
+                                "name": str(
+                                    item.get("name") or item.get("title") or ""
+                                ),
+                                "mimeType": str(
+                                    item.get("mimeType") or item.get("mime_type") or ""
+                                ),
                                 "description": str(item.get("description") or "")[:300],
                             }
                             for item in resources[:100]
@@ -1348,7 +1753,8 @@ def register_engagement_misc_routes(
             skill_registry=active_skill_registry,
             virtual_resource_loader=_global_virtual_resource_payload,
         )
-        emit_control_plane_event(active_store,
+        emit_control_plane_event(
+            active_store,
             engagement_id,
             event_type="agent_runtime.resource_read",
             actor=request.actor_id,
@@ -1379,6 +1785,7 @@ def register_engagement_misc_routes(
             active_mcp_connector_store,
         )
         return snapshot
+
     @app.post(
         "/engagements/{engagement_id}/subagent-consistency:check",
         response_model=AgentConsistencyReport,
@@ -1393,7 +1800,8 @@ def register_engagement_misc_routes(
             engagement_id=engagement_id,
         )
         active_subagent_consistency_store.record(report)
-        emit_control_plane_event(active_store,
+        emit_control_plane_event(
+            active_store,
             engagement_id,
             event_type="subagent_consistency.checked",
             actor=actor_id,
@@ -1401,12 +1809,11 @@ def register_engagement_misc_routes(
                 "schema_version": "netsec.subagent_consistency_event/1",
                 "report_id": report.report_id,
                 "passed": report.passed,
-                "checks": [
-                    check.model_dump(mode="json") for check in report.checks
-                ],
+                "checks": [check.model_dump(mode="json") for check in report.checks],
             },
         )
         return report
+
     @app.get(
         "/engagements/{engagement_id}/subagent-consistency",
         response_model=AgentConsistencyReport,
@@ -1417,6 +1824,7 @@ def register_engagement_misc_routes(
         if report is None:
             raise ContractViolation("no sub-agent consistency report yet")
         return report
+
     @app.post(
         "/engagements/{engagement_id}/payloads:generate",
         response_model=PayloadResponse,
@@ -1437,6 +1845,50 @@ def register_engagement_misc_routes(
             payloads=payloads,
             count=len(payloads),
         )
+
+
+def _register_engagement_analysis_routes(
+    app: Any,
+    *,
+    JSONResponse: Any,
+    _auto_cve_enrich_web_assessment: Any,
+    _distill_skill_draft_from_web_assessment: Any,
+    _enqueue_report_writer: Any,
+    _run_report_writer: Any,
+    _seed_one_click_root_urls: Any,
+    _tenant_owner_from_request: Any,
+    _try_sync_asset_graph_neo4j: Any,
+    active_capability_telemetry_store: Any,
+    active_channel_journal_store: Any,
+    active_knowledge_catalog_store: Any,
+    active_knowledge_embedding_provider: Any,
+    active_knowledge_registry: Any,
+    active_knowledge_sql_store: Any,
+    active_mcp_connector_store: Any,
+    active_mcp_resource_caller: Any,
+    active_model_config_store: Any,
+    active_roe_store: Any,
+    active_settings: Any,
+    active_skill_registry: Any,
+    active_store: Any,
+    active_subagent_consistency_store: Any,
+    analytics_view_cache: Any,
+    channel_graph_view_cache: Any,
+    conversations_view_cache: Any,
+    current_engagement_agent_runtime: Any,
+    current_mission_projection: Any,
+    engagements_view_cache: Any,
+    daemon_engagements_view_cache: Any,
+    http_exchange_store: Any,
+    missions_view_cache: Any,
+    report_writer_single_flight: Any,
+    report_writer_single_flight_guard: Any,
+    spans_view_cache: Any,
+    worker_pool_switch_cache: Any,
+    worker_pool_switch_cache_lock: Any,
+    _cached_worker_pool_switch: Any,
+    route_callbacks: dict[str, Any] | None = None,
+) -> None:
     @app.post(
         "/engagements/{engagement_id}/secret-scan:run",
         response_model=SecretScanResponse,
@@ -1448,7 +1900,8 @@ def register_engagement_misc_routes(
         active_store.get_engagement(engagement_id)
         target = request.artifact_uri or request.path
         matches = scan_artifact_path(target)
-        emit_control_plane_event(active_store,
+        emit_control_plane_event(
+            active_store,
             engagement_id,
             event_type="secret_scan.ran",
             actor=request.actor_id,
@@ -1456,7 +1909,9 @@ def register_engagement_misc_routes(
                 "schema_version": "netsec.secret_scan_event/1",
                 "target": target,
                 "match_count": len(matches),
-                "secret_types": list(dict.fromkeys(item.secret_type for item in matches)),
+                "secret_types": list(
+                    dict.fromkeys(item.secret_type for item in matches)
+                ),
             },
         )
         return SecretScanResponse(matches=matches, count=len(matches))
@@ -1486,7 +1941,9 @@ def register_engagement_misc_routes(
         return {"engagement_id": engagement_id, "count": len(rows), "rows": rows}
 
     @app.get("/engagements/{engagement_id}/obligations")
-    def engagement_obligations(engagement_id: str, mission_id: str = "") -> dict[str, Any]:
+    def engagement_obligations(
+        engagement_id: str, mission_id: str = ""
+    ) -> dict[str, Any]:
         """The obligation ledger as a read-only projection (C26/C52).
 
         Derived from the same recorded events every other reader uses; the console never
@@ -1502,7 +1959,10 @@ def register_engagement_misc_routes(
         active_store.get_engagement(engagement_id)
         from .obligation_runtime import events_of_mission, obligation_ledger_from_events
         from .obligation_projection import obligation_projection
-        from .recon_ratings import minimal_profile_from_assessment, summarize_recon_deliverable
+        from .recon_ratings import (
+            minimal_profile_from_assessment,
+            summarize_recon_deliverable,
+        )
 
         all_events = tuple(active_store.list_recent_events(engagement_id, limit=5000))
         events = events_of_mission(all_events, mission_id)
@@ -1639,6 +2099,7 @@ def register_engagement_misc_routes(
         )
         channel_graph_view_cache.set(cache_key, result)
         return result
+
     @app.get("/engagements/{engagement_id}/analytics")
     def engagement_run_analytics(
         engagement_id: str,
@@ -1656,6 +2117,7 @@ def register_engagement_misc_routes(
         )
         analytics_view_cache.set(cache_key, payload)
         return payload
+
     @app.get("/engagements/{engagement_id}/spans")
     def engagement_span_tree(
         engagement_id: str,
@@ -1667,7 +2129,9 @@ def register_engagement_misc_routes(
         cached = spans_view_cache.get(cache_key)
         if cached is not None:
             return cached
-        tree = build_span_tree(active_store.list_recent_events(engagement_id, limit=3000))
+        tree = build_span_tree(
+            active_store.list_recent_events(engagement_id, limit=3000)
+        )
         result = filter_span_tree(
             tree,
             run_id=run_id or "",
@@ -1675,6 +2139,7 @@ def register_engagement_misc_routes(
         )
         spans_view_cache.set(cache_key, result, prune_to=64)
         return result
+
     @app.post(
         "/engagements/{engagement_id}/agent-proposals:evaluate",
         response_model=AgentProposalEvaluationResponse,
@@ -1689,7 +2154,8 @@ def register_engagement_misc_routes(
                 agent_role=request.agent_role,
                 asset_ids=request.asset_ids,
                 host_run_id=request.host_run_id,
-                explicit_goal=request.description or "Evaluate the next proposed Agent action before execution.",
+                explicit_goal=request.description
+                or "Evaluate the next proposed Agent action before execution.",
                 autonomy_mode_override=request.autonomy_mode_override,
                 max_knowledge_hits=5,
                 include_untrusted_knowledge=True,
@@ -1710,23 +2176,37 @@ def register_engagement_misc_routes(
             request=request,
             agent_context=agent_context,
         )
-    @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
-    def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:
+
+    @app.post(
+        "/engagements/{engagement_id}/passive-discovery:run",
+        response_model=PassiveDiscoveryResponse,
+    )
+    def run_passive_discovery(
+        engagement_id: str, request: PassiveDiscoveryRequest
+    ) -> PassiveDiscoveryResponse:
         response = _run_passive_discovery_core(
             engagement_id,
             request,
             active_store=active_store,
         )
         return response
-    @app.post("/engagements/{engagement_id}/web-surface:probe", response_model=WebSurfaceProbeResponse)
-    def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
+
+    @app.post(
+        "/engagements/{engagement_id}/web-surface:probe",
+        response_model=WebSurfaceProbeResponse,
+    )
+    def run_web_surface_probe(
+        engagement_id: str, request: WebSurfaceProbeRequest
+    ) -> WebSurfaceProbeResponse:
         active_store.get_engagement(engagement_id)
         active_quotas = _active_quotas_for_engagement(active_store, engagement_id)
         if active_quotas.http_probe < len(request.asset_ids):
             # An explicit operator probe is an unambiguous intent to cover this
             # asset set; raise the http_probe allowance instead of failing the
             # whole pipeline on a default quota.
-            raised_quotas = active_quotas.model_copy(update={"http_probe": len(request.asset_ids)})
+            raised_quotas = active_quotas.model_copy(
+                update={"http_probe": len(request.asset_ids)}
+            )
             active_store.adjust_quotas(
                 engagement_id,
                 raised_quotas,
@@ -1737,13 +2217,24 @@ def register_engagement_misc_routes(
                 ),
             )
             active_quotas = raised_quotas
-        require_quota_available(active_quotas, "http_probe", requested=len(request.asset_ids))
+        require_quota_available(
+            active_quotas, "http_probe", requested=len(request.asset_ids)
+        )
         selected_tools = set(request.profile.tool_names)
-        naabu_selected = request.profile.include_naabu and (not selected_tools or "naabu" in selected_tools)
-        nmap_selected = request.profile.include_nmap and (not selected_tools or "nmap" in selected_tools)
+        naabu_selected = request.profile.include_naabu and (
+            not selected_tools or "naabu" in selected_tools
+        )
+        nmap_selected = request.profile.include_nmap and (
+            not selected_tools or "nmap" in selected_tools
+        )
         if naabu_selected or nmap_selected:
-            require_quota_available(active_quotas, "port_scan", requested=len(request.asset_ids))
-        assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids)
+            require_quota_available(
+                active_quotas, "port_scan", requested=len(request.asset_ids)
+            )
+        assets = tuple(
+            active_store.get_asset(engagement_id, asset_id)
+            for asset_id in request.asset_ids
+        )
         agent_context = _build_agent_context_response(
             engagement_id,
             AgentContextRequest(
@@ -1765,7 +2256,9 @@ def register_engagement_misc_routes(
         )
         runner = None if request.profile.dry_run else LocalWebSurfaceCommandRunner()
         artifact_store = None if request.profile.dry_run else WebSurfaceArtifactStore()
-        probe_run = WebSurfaceProbeWorker(runner=runner, artifact_store=artifact_store).run(
+        probe_run = WebSurfaceProbeWorker(
+            runner=runner, artifact_store=artifact_store
+        ).run(
             assets,
             profile=request.profile,
             agent_context=agent_context.model_dump(mode="json"),
@@ -1794,13 +2287,17 @@ def register_engagement_misc_routes(
                     name=None,
                     title=None,
                     source_run_id=probe_run.run_id,
-                    success_level="l3_candidate" if probe_run.candidate_findings else "stage1_candidate",
+                    success_level="l3_candidate"
+                    if probe_run.candidate_findings
+                    else "stage1_candidate",
                     include_host_runs=False,
                     event_type_prefix="skill.auto_draft",
                 )
             except ContractViolation:
                 pass
-        if assessment is not None and (assessment.web_surface.technologies or assessment.candidate_findings):
+        if assessment is not None and (
+            assessment.web_surface.technologies or assessment.candidate_findings
+        ):
             threading.Thread(
                 target=_auto_cve_enrich_web_assessment,
                 args=(engagement_id,),
@@ -1817,10 +2314,22 @@ def register_engagement_misc_routes(
         )
 
     route_callbacks["run_web_surface_probe"] = run_web_surface_probe
-    @app.post("/engagements/{engagement_id}/handoffs:preview", response_model=HandoffPreviewResponse)
-    def preview_handoffs(engagement_id: str, request: HandoffPreviewRequest) -> HandoffPreviewResponse:
-        built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)
-        event = emit_control_plane_event(active_store,
+
+    @app.post(
+        "/engagements/{engagement_id}/handoffs:preview",
+        response_model=HandoffPreviewResponse,
+    )
+    def preview_handoffs(
+        engagement_id: str, request: HandoffPreviewRequest
+    ) -> HandoffPreviewResponse:
+        built = _build_stage2_handoffs(
+            active_store,
+            engagement_id,
+            request,
+            model_config_store=active_model_config_store,
+        )
+        event = emit_control_plane_event(
+            active_store,
             engagement_id,
             event_type="handoffs.previewed",
             actor=request.actor_id,

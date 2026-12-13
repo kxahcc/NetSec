@@ -85,8 +85,56 @@ from .app_models import (
 )
 
 
-
 def register_knowledge_routes(
+    app: Any,
+    *,
+    _tenant_owner_from_request: Any,
+    active_knowledge_catalog_store: Any,
+    active_knowledge_document_service: Any,
+    active_knowledge_online_search_gateway: Any,
+    active_knowledge_refresh_service: Any,
+    active_knowledge_registry: Any,
+    active_knowledge_sql_store: Any,
+    active_store: Any,
+    active_agent_runtime_config_store: Any,
+    knowledge_maintenance_daemon: Any,
+    knowledge_reindex_pending: Any,
+    knowledge_catalog_view_cache: Any,
+) -> None:
+    _register_knowledge_source_and_catalog_routes(
+        app,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_document_service=active_knowledge_document_service,
+        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
+        active_knowledge_refresh_service=active_knowledge_refresh_service,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_store=active_store,
+        active_agent_runtime_config_store=active_agent_runtime_config_store,
+        knowledge_maintenance_daemon=knowledge_maintenance_daemon,
+        knowledge_reindex_pending=knowledge_reindex_pending,
+        knowledge_catalog_view_cache=knowledge_catalog_view_cache,
+    )
+
+    _register_knowledge_document_routes(
+        app,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_document_service=active_knowledge_document_service,
+        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
+        active_knowledge_refresh_service=active_knowledge_refresh_service,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_store=active_store,
+        active_agent_runtime_config_store=active_agent_runtime_config_store,
+        knowledge_maintenance_daemon=knowledge_maintenance_daemon,
+        knowledge_reindex_pending=knowledge_reindex_pending,
+        knowledge_catalog_view_cache=knowledge_catalog_view_cache,
+    )
+
+
+def _register_knowledge_source_and_catalog_routes(
     app: Any,
     *,
     _tenant_owner_from_request: Any,
@@ -109,7 +157,11 @@ def register_knowledge_routes(
         include_expired: bool = False,
     ) -> KnowledgeSourceListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
-        statuses = tuple(KnowledgeStatus) if include_non_production else (KnowledgeStatus.ACTIVE,)
+        statuses = (
+            tuple(KnowledgeStatus)
+            if include_non_production
+            else (KnowledgeStatus.ACTIVE,)
+        )
         entries = active_knowledge_catalog_store.list_catalog(
             statuses=statuses,
             include_expired=include_expired,
@@ -118,6 +170,7 @@ def register_knowledge_routes(
         return KnowledgeSourceListResponse(
             sources=tuple(entry.source for entry in entries)
         )
+
     @app.get("/knowledge/catalog", response_model=KnowledgeCatalogResponse)
     def list_knowledge_catalog(
         request: Request,
@@ -132,7 +185,11 @@ def register_knowledge_routes(
         the cached view is now served immediately and refreshed in the background.
         """
         owner, _is_admin = _tenant_owner_from_request(request)
-        statuses = tuple(KnowledgeStatus) if include_non_production else (KnowledgeStatus.ACTIVE,)
+        statuses = (
+            tuple(KnowledgeStatus)
+            if include_non_production
+            else (KnowledgeStatus.ACTIVE,)
+        )
         cache_key = f"knowledge:{owner or 'system'}:{int(include_non_production)}:{int(include_expired)}"
 
         def _build() -> KnowledgeCatalogResponse:
@@ -145,16 +202,24 @@ def register_knowledge_routes(
             )
 
         return knowledge_catalog_view_cache.serve(cache_key, _build)
-    @app.get("/knowledge/sources/{source_id}", response_model=KnowledgeSourceDocumentResponse)
-    def load_knowledge_source_document(request: Request, source_id: str) -> KnowledgeSourceDocumentResponse:
+
+    @app.get(
+        "/knowledge/sources/{source_id}", response_model=KnowledgeSourceDocumentResponse
+    )
+    def load_knowledge_source_document(
+        request: Request, source_id: str
+    ) -> KnowledgeSourceDocumentResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
         try:
             loaded = active_knowledge_catalog_store.load_source(source_id)
         except FileNotFoundError as exc:
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         if owner and str(loaded.source.owner or "global") not in {"global", owner}:
-            raise StarletteHTTPException(status_code=404, detail="knowledge source not found")
+            raise StarletteHTTPException(
+                status_code=404, detail="knowledge source not found"
+            )
         return loaded
+
     @app.get("/knowledge/index-runs", response_model=KnowledgeIndexRunListResponse)
     def list_knowledge_index_runs(
         limit: int = Query(default=50, ge=1, le=200),
@@ -163,8 +228,11 @@ def register_knowledge_routes(
         if active_knowledge_sql_store is None:
             return KnowledgeIndexRunListResponse()
         return KnowledgeIndexRunListResponse(
-            index_runs=active_knowledge_sql_store.list_index_runs(limit=limit, offset=offset)
+            index_runs=active_knowledge_sql_store.list_index_runs(
+                limit=limit, offset=offset
+            )
         )
+
     @app.get("/knowledge/graph", response_model=KnowledgeGraphViewResponse)
     def get_knowledge_graph(
         source_id: str | None = None,
@@ -172,13 +240,19 @@ def register_knowledge_routes(
         max_edges: int = Query(default=600, ge=1, le=2000),
     ) -> KnowledgeGraphViewResponse:
         if active_knowledge_sql_store is None:
-            return KnowledgeGraphViewResponse(metadata={"status": "sql_storage_unavailable"})
+            return KnowledgeGraphViewResponse(
+                metadata={"status": "sql_storage_unavailable"}
+            )
         return active_knowledge_sql_store.graph_view(
             source_id=source_id,
             max_nodes=max_nodes,
             max_edges=max_edges,
         )
-    @app.get("/knowledge/graph/candidates", response_model=KnowledgeGraphCandidateListResponse)
+
+    @app.get(
+        "/knowledge/graph/candidates",
+        response_model=KnowledgeGraphCandidateListResponse,
+    )
     def list_knowledge_graph_candidates(
         source_id: str | None = None,
         version: str | None = None,
@@ -186,17 +260,22 @@ def register_knowledge_routes(
     ) -> KnowledgeGraphCandidateListResponse:
         if active_knowledge_sql_store is None:
             return KnowledgeGraphCandidateListResponse()
-        statuses = (status,) if status is not None else tuple(KnowledgeGraphCandidateStatus)
+        statuses = (
+            (status,) if status is not None else tuple(KnowledgeGraphCandidateStatus)
+        )
         candidates = active_knowledge_sql_store.graph_candidate_records(
             source_id=source_id,
             version=version,
             statuses=statuses,
         )
         counts = {
-            candidate_status.value: sum(1 for item in candidates if item.status is candidate_status)
+            candidate_status.value: sum(
+                1 for item in candidates if item.status is candidate_status
+            )
             for candidate_status in KnowledgeGraphCandidateStatus
         }
         return KnowledgeGraphCandidateListResponse(candidates=candidates, counts=counts)
+
     @app.post(
         "/knowledge/graph/candidates/{candidate_id}:review",
         response_model=KnowledgeGraphCandidateReviewResponse,
@@ -206,7 +285,9 @@ def register_knowledge_routes(
         request: KnowledgeGraphCandidateReviewRequest,
     ) -> KnowledgeGraphCandidateReviewResponse:
         if active_knowledge_sql_store is None:
-            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+            raise StarletteHTTPException(
+                status_code=503, detail="SQL-backed Knowledge storage is unavailable."
+            )
         try:
             candidate = active_knowledge_sql_store.review_graph_candidate(
                 candidate_id,
@@ -218,11 +299,14 @@ def register_knowledge_routes(
             # returns immediately; the frontend polls index runs for the new
             # generation.
             knowledge_reindex_pending.set()
-            return KnowledgeGraphCandidateReviewResponse(candidate=candidate, reindex=None)
+            return KnowledgeGraphCandidateReviewResponse(
+                candidate=candidate, reindex=None
+            )
         except FileNotFoundError as exc:
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
+
     @app.get(
         "/knowledge/chunks/{source_id}/{version}/{chunk_id:path}",
         response_model=KnowledgeChunkReadResponse,
@@ -234,7 +318,9 @@ def register_knowledge_routes(
         include_expired: bool = False,
     ) -> KnowledgeChunkReadResponse:
         if active_knowledge_sql_store is None:
-            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+            raise StarletteHTTPException(
+                status_code=503, detail="SQL-backed Knowledge storage is unavailable."
+            )
         try:
             return active_knowledge_sql_store.get_chunk(
                 source_id,
@@ -246,6 +332,7 @@ def register_knowledge_routes(
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
+
     @app.get(
         "/knowledge/sections/{source_id}/{version}/{parent_section_id:path}",
         response_model=KnowledgeSectionReadResponse,
@@ -258,7 +345,9 @@ def register_knowledge_routes(
         include_expired: bool = False,
     ) -> KnowledgeSectionReadResponse:
         if active_knowledge_sql_store is None:
-            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+            raise StarletteHTTPException(
+                status_code=503, detail="SQL-backed Knowledge storage is unavailable."
+            )
         try:
             return active_knowledge_sql_store.get_section(
                 source_id,
@@ -271,25 +360,42 @@ def register_knowledge_routes(
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
+
     @app.post("/knowledge/graph:expand", response_model=KnowledgeGraphExpandResponse)
-    def expand_knowledge_graph(request: KnowledgeGraphExpandRequest) -> KnowledgeGraphExpandResponse:
+    def expand_knowledge_graph(
+        request: KnowledgeGraphExpandRequest,
+    ) -> KnowledgeGraphExpandResponse:
         if active_knowledge_sql_store is None:
-            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+            raise StarletteHTTPException(
+                status_code=503, detail="SQL-backed Knowledge storage is unavailable."
+            )
         return active_knowledge_sql_store.graph_expand(request)
-    @app.post("/knowledge/citations:verify", response_model=KnowledgeCitationVerificationResponse)
+
+    @app.post(
+        "/knowledge/citations:verify",
+        response_model=KnowledgeCitationVerificationResponse,
+    )
     def verify_knowledge_citation(
         request: KnowledgeCitationVerificationRequest,
     ) -> KnowledgeCitationVerificationResponse:
         if active_knowledge_sql_store is None:
-            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+            raise StarletteHTTPException(
+                status_code=503, detail="SQL-backed Knowledge storage is unavailable."
+            )
         return active_knowledge_sql_store.verify_citation(request)
-    @app.get("/knowledge/sources/{source_id}/metadata", response_model=KnowledgeDocumentMetadataResponse)
+
+    @app.get(
+        "/knowledge/sources/{source_id}/metadata",
+        response_model=KnowledgeDocumentMetadataResponse,
+    )
     def get_knowledge_document_metadata(
         source_id: str,
         version: str | None = None,
     ) -> KnowledgeDocumentMetadataResponse:
         if active_knowledge_sql_store is None:
-            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+            raise StarletteHTTPException(
+                status_code=503, detail="SQL-backed Knowledge storage is unavailable."
+            )
         try:
             return active_knowledge_sql_store.get_document_metadata(source_id, version)
         except FileNotFoundError as exc:
@@ -310,6 +416,7 @@ def register_knowledge_routes(
                     "latest_version": source.version,
                 },
             )
+
     @app.get("/knowledge/documents", response_model=KnowledgeDocumentListResponse)
     def list_knowledge_documents(
         request: Request,
@@ -317,7 +424,9 @@ def register_knowledge_routes(
         offset: int = Query(default=0, ge=0),
     ) -> KnowledgeDocumentListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
-        response = _require_knowledge_document_service(active_knowledge_document_service).list_documents(
+        response = _require_knowledge_document_service(
+            active_knowledge_document_service
+        ).list_documents(
             limit=limit,
             offset=offset,
         )
@@ -326,10 +435,81 @@ def register_knowledge_routes(
             documents = tuple(
                 document
                 for document in documents
-                if str((document.metadata or {}).get("owner") or "global") in {"global", owner}
+                if str((document.metadata or {}).get("owner") or "global")
+                in {"global", owner}
             )
         return KnowledgeDocumentListResponse(documents=documents)
-    @app.get("/knowledge/reconciliation", response_model=KnowledgeCatalogReconciliationResponse)
+
+
+def _register_knowledge_document_routes(
+    app: Any,
+    *,
+    _tenant_owner_from_request: Any,
+    active_knowledge_catalog_store: Any,
+    active_knowledge_document_service: Any,
+    active_knowledge_online_search_gateway: Any,
+    active_knowledge_refresh_service: Any,
+    active_knowledge_registry: Any,
+    active_knowledge_sql_store: Any,
+    active_store: Any,
+    active_agent_runtime_config_store: Any,
+    knowledge_maintenance_daemon: Any,
+    knowledge_reindex_pending: Any,
+    knowledge_catalog_view_cache: Any,
+) -> None:
+    _register_knowledge_document_mutation_routes(
+        app,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_document_service=active_knowledge_document_service,
+        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
+        active_knowledge_refresh_service=active_knowledge_refresh_service,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_store=active_store,
+        active_agent_runtime_config_store=active_agent_runtime_config_store,
+        knowledge_maintenance_daemon=knowledge_maintenance_daemon,
+        knowledge_reindex_pending=knowledge_reindex_pending,
+        knowledge_catalog_view_cache=knowledge_catalog_view_cache,
+    )
+
+    _register_knowledge_preview_and_maintenance_routes(
+        app,
+        _tenant_owner_from_request=_tenant_owner_from_request,
+        active_knowledge_catalog_store=active_knowledge_catalog_store,
+        active_knowledge_document_service=active_knowledge_document_service,
+        active_knowledge_online_search_gateway=active_knowledge_online_search_gateway,
+        active_knowledge_refresh_service=active_knowledge_refresh_service,
+        active_knowledge_registry=active_knowledge_registry,
+        active_knowledge_sql_store=active_knowledge_sql_store,
+        active_store=active_store,
+        active_agent_runtime_config_store=active_agent_runtime_config_store,
+        knowledge_maintenance_daemon=knowledge_maintenance_daemon,
+        knowledge_reindex_pending=knowledge_reindex_pending,
+        knowledge_catalog_view_cache=knowledge_catalog_view_cache,
+    )
+
+
+def _register_knowledge_document_mutation_routes(
+    app: Any,
+    *,
+    _tenant_owner_from_request: Any,
+    active_knowledge_catalog_store: Any,
+    active_knowledge_document_service: Any,
+    active_knowledge_online_search_gateway: Any,
+    active_knowledge_refresh_service: Any,
+    active_knowledge_registry: Any,
+    active_knowledge_sql_store: Any,
+    active_store: Any,
+    active_agent_runtime_config_store: Any,
+    knowledge_maintenance_daemon: Any,
+    knowledge_reindex_pending: Any,
+    knowledge_catalog_view_cache: Any,
+) -> None:
+    @app.get(
+        "/knowledge/reconciliation",
+        response_model=KnowledgeCatalogReconciliationResponse,
+    )
     def reconcile_knowledge_catalog() -> KnowledgeCatalogReconciliationResponse:
         return knowledge_catalog_view_cache.serve(
             "knowledge:reconciliation:system",
@@ -337,6 +517,7 @@ def register_knowledge_routes(
                 active_knowledge_document_service
             ).reconcile_catalog(),
         )
+
     @app.post(
         "/knowledge/documents:reconcile-projections",
         response_model=KnowledgeProjectionReconciliationResponse,
@@ -345,10 +526,15 @@ def register_knowledge_routes(
         request: KnowledgeReindexRequest,
     ) -> KnowledgeProjectionReconciliationResponse:
         if active_knowledge_sql_store is None:
-            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+            raise StarletteHTTPException(
+                status_code=503, detail="SQL-backed Knowledge storage is unavailable."
+            )
         runs = active_knowledge_sql_store.list_index_runs()
         if not runs:
-            raise StarletteHTTPException(status_code=409, detail="No Knowledge index run is available to reconcile.")
+            raise StarletteHTTPException(
+                status_code=409,
+                detail="No Knowledge index run is available to reconcile.",
+            )
         try:
             return _require_knowledge_document_service(
                 active_knowledge_document_service
@@ -359,25 +545,35 @@ def register_knowledge_routes(
             )
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
-    @app.get("/knowledge/objects/gc-preview", response_model=KnowledgeObjectGarbageCollectionPreview)
+
+    @app.get(
+        "/knowledge/objects/gc-preview",
+        response_model=KnowledgeObjectGarbageCollectionPreview,
+    )
     def preview_knowledge_object_garbage_collection(
         minimum_age_seconds: int = 86400,
     ) -> KnowledgeObjectGarbageCollectionPreview:
         if minimum_age_seconds < 0 or minimum_age_seconds > 31_536_000:
-            raise ContractViolation("minimum_age_seconds must be between 0 and 31536000")
+            raise ContractViolation(
+                "minimum_age_seconds must be between 0 and 31536000"
+            )
         return _require_knowledge_document_service(
             active_knowledge_document_service
         ).preview_object_garbage_collection(minimum_age_seconds=minimum_age_seconds)
-    @app.post("/knowledge/objects:gc", response_model=KnowledgeObjectGarbageCollectionResponse)
+
+    @app.post(
+        "/knowledge/objects:gc", response_model=KnowledgeObjectGarbageCollectionResponse
+    )
     def collect_knowledge_object_garbage(
         request: KnowledgeObjectGarbageCollectionRequest,
     ) -> KnowledgeObjectGarbageCollectionResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).collect_object_garbage(
-                request
-            )
+            return _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).collect_object_garbage(request)
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
+
     @app.post(
         "/knowledge/catalog/{source_id}:adopt",
         response_model=KnowledgeDocumentMutationResponse,
@@ -387,7 +583,9 @@ def register_knowledge_routes(
         request: KnowledgeCatalogAdoptRequest,
     ) -> KnowledgeDocumentMutationResponse:
         try:
-            response = _require_knowledge_document_service(active_knowledge_document_service).adopt_catalog_source(
+            response = _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).adopt_catalog_source(
                 source_id,
                 request,
             )
@@ -395,6 +593,7 @@ def register_knowledge_routes(
             raise ContractViolation(str(exc)) from exc
         knowledge_catalog_view_cache.invalidate()
         return response
+
     @app.delete(
         "/knowledge/catalog/{source_id}",
         response_model=KnowledgeDocumentPurgeResponse,
@@ -404,7 +603,9 @@ def register_knowledge_routes(
         request: KnowledgeDocumentPurgeRequest,
     ) -> KnowledgeDocumentPurgeResponse:
         try:
-            response = _require_knowledge_document_service(active_knowledge_document_service).remove_orphan_catalog_source(
+            response = _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).remove_orphan_catalog_source(
                 source_id,
                 request,
             )
@@ -414,13 +615,22 @@ def register_knowledge_routes(
             raise ContractViolation(str(exc)) from exc
         knowledge_catalog_view_cache.invalidate()
         return response
-    @app.get("/knowledge/documents/{document_id}", response_model=KnowledgeDocumentDetailResponse)
+
+    @app.get(
+        "/knowledge/documents/{document_id}",
+        response_model=KnowledgeDocumentDetailResponse,
+    )
     def get_knowledge_document(document_id: str) -> KnowledgeDocumentDetailResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).detail(document_id)
+            return _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).detail(document_id)
         except FileNotFoundError as exc:
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
-    @app.post("/knowledge/documents:upload", response_model=KnowledgeDocumentMutationResponse)
+
+    @app.post(
+        "/knowledge/documents:upload", response_model=KnowledgeDocumentMutationResponse
+    )
     def upload_knowledge_document(
         http_request: Request,
         file: UploadFile = File(...),
@@ -436,7 +646,9 @@ def register_knowledge_routes(
         service = _require_knowledge_document_service(active_knowledge_document_service)
         data = file.file.read()
         if len(data) > 100 * 1024 * 1024:
-            raise ContractViolation("knowledge document exceeds the 100 MiB upload limit")
+            raise ContractViolation(
+                "knowledge document exceeds the 100 MiB upload limit"
+            )
         owner, _is_admin = _tenant_owner_from_request(http_request)
         try:
             result = service.enqueue(
@@ -450,7 +662,9 @@ def register_knowledge_routes(
                     source_id=source_id,
                     title=title,
                     summary=summary,
-                    tags=tuple(item.strip().lower() for item in tags.split(",") if item.strip()),
+                    tags=tuple(
+                        item.strip().lower() for item in tags.split(",") if item.strip()
+                    ),
                     source_type=KnowledgeSourceType(source_type),
                     trust_level=KnowledgeTrustLevel(trust_level),
                     metadata={"upload_channel": "web"},
@@ -461,7 +675,10 @@ def register_knowledge_routes(
             return result
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
-    @app.post("/knowledge/documents:url", response_model=KnowledgeDocumentMutationResponse)
+
+    @app.post(
+        "/knowledge/documents:url", response_model=KnowledgeDocumentMutationResponse
+    )
     def ingest_knowledge_url(
         request: KnowledgeUrlIngestRequest,
         http_request: Request,
@@ -473,7 +690,11 @@ def register_knowledge_routes(
                 request.url,
                 timeout_seconds=request.timeout_seconds,
             )
-            content, content_type, final_url = fetched.data, fetched.content_type, fetched.final_url
+            content, content_type, final_url = (
+                fetched.data,
+                fetched.content_type,
+                fetched.final_url,
+            )
             parsed_url = urlparse(final_url)
             filename = Path(parsed_url.path).name or "web-knowledge.html"
             if "." not in filename and "html" in content_type:
@@ -501,9 +722,12 @@ def register_knowledge_routes(
                         "etag": fetched.etag,
                         "last_modified": fetched.last_modified,
                         "next_refresh_at": (
-                            datetime.now(timezone.utc) + timedelta(seconds=request.ttl_seconds)
+                            datetime.now(timezone.utc)
+                            + timedelta(seconds=request.ttl_seconds)
                         ).isoformat(),
-                        "stale_while_revalidate_seconds": max(3600, min(request.ttl_seconds, 86400)),
+                        "stale_while_revalidate_seconds": max(
+                            3600, min(request.ttl_seconds, 86400)
+                        ),
                     },
                 )
             )
@@ -512,13 +736,19 @@ def register_knowledge_routes(
             return result
         except (httpx.HTTPError, FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
-    @app.post("/knowledge/documents/{document_id}:status", response_model=KnowledgeDocumentRecord)
+
+    @app.post(
+        "/knowledge/documents/{document_id}:status",
+        response_model=KnowledgeDocumentRecord,
+    )
     def update_knowledge_document_status(
         document_id: str,
         request: KnowledgeDocumentStatusUpdateRequest,
     ) -> KnowledgeDocumentRecord:
         try:
-            result = _require_knowledge_document_service(active_knowledge_document_service).set_status(
+            result = _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).set_status(
                 document_id,
                 request,
                 defer_reindex=True,
@@ -527,13 +757,19 @@ def register_knowledge_routes(
             raise ContractViolation(str(exc)) from exc
         knowledge_reindex_pending.set()
         return result
-    @app.post("/knowledge/documents/{document_id}:rollback", response_model=KnowledgeDocumentMutationResponse)
+
+    @app.post(
+        "/knowledge/documents/{document_id}:rollback",
+        response_model=KnowledgeDocumentMutationResponse,
+    )
     def rollback_knowledge_document(
         document_id: str,
         request: KnowledgeDocumentRollbackRequest,
     ) -> KnowledgeDocumentMutationResponse:
         try:
-            response = _require_knowledge_document_service(active_knowledge_document_service).rollback(
+            response = _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).rollback(
                 document_id,
                 request,
                 defer_reindex=True,
@@ -542,14 +778,20 @@ def register_knowledge_routes(
             raise ContractViolation(str(exc)) from exc
         knowledge_reindex_pending.set()
         return response
-    @app.post("/knowledge/documents/{document_id}:retry", response_model=KnowledgeDocumentMutationResponse)
+
+    @app.post(
+        "/knowledge/documents/{document_id}:retry",
+        response_model=KnowledgeDocumentMutationResponse,
+    )
     def retry_knowledge_document(
         document_id: str,
         version: int | None = None,
         actor_id: str = "operator",
     ) -> KnowledgeDocumentMutationResponse:
         try:
-            response = _require_knowledge_document_service(active_knowledge_document_service).retry(
+            response = _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).retry(
                 document_id,
                 version=version,
                 actor_id=actor_id,
@@ -559,18 +801,25 @@ def register_knowledge_routes(
         if knowledge_maintenance_daemon is not None:
             knowledge_maintenance_daemon.wake()
         return response
-    @app.post("/knowledge/documents/{document_id}:reprocess", response_model=KnowledgeDocumentMutationResponse)
+
+    @app.post(
+        "/knowledge/documents/{document_id}:reprocess",
+        response_model=KnowledgeDocumentMutationResponse,
+    )
     def reprocess_knowledge_document(
         document_id: str,
         request: KnowledgeDocumentReprocessRequest,
     ) -> KnowledgeDocumentMutationResponse:
         try:
-            response = _require_knowledge_document_service(active_knowledge_document_service).reprocess(document_id, request)
+            response = _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).reprocess(document_id, request)
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
         if knowledge_maintenance_daemon is not None:
             knowledge_maintenance_daemon.wake()
         return response
+
     @app.delete(
         "/knowledge/documents/{document_id}/versions/{version}",
         response_model=KnowledgeDocumentVersionCleanupResponse,
@@ -580,7 +829,9 @@ def register_knowledge_routes(
         version: int,
     ) -> KnowledgeDocumentVersionCleanupResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).cleanup_failed_version(
+            return _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).cleanup_failed_version(
                 document_id,
                 version,
             )
@@ -588,13 +839,19 @@ def register_knowledge_routes(
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
-    @app.delete("/knowledge/documents/{document_id}", response_model=KnowledgeDocumentPurgeResponse)
+
+    @app.delete(
+        "/knowledge/documents/{document_id}",
+        response_model=KnowledgeDocumentPurgeResponse,
+    )
     def purge_knowledge_document(
         document_id: str,
         request: KnowledgeDocumentPurgeRequest,
     ) -> KnowledgeDocumentPurgeResponse:
         try:
-            response = _require_knowledge_document_service(active_knowledge_document_service).purge(
+            response = _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).purge(
                 document_id,
                 request,
                 defer_reindex=True,
@@ -606,19 +863,36 @@ def register_knowledge_routes(
         knowledge_reindex_pending.set()
         knowledge_catalog_view_cache.invalidate()
         return response
-    @app.post("/knowledge/documents/{document_id}:refresh", response_model=KnowledgeDocumentRefreshResponse)
-    def refresh_knowledge_document(document_id: str) -> KnowledgeDocumentRefreshResponse:
+
+    @app.post(
+        "/knowledge/documents/{document_id}:refresh",
+        response_model=KnowledgeDocumentRefreshResponse,
+    )
+    def refresh_knowledge_document(
+        document_id: str,
+    ) -> KnowledgeDocumentRefreshResponse:
         if active_knowledge_refresh_service is None:
-            raise StarletteHTTPException(status_code=503, detail="Knowledge refresh requires SQL-backed document storage.")
+            raise StarletteHTTPException(
+                status_code=503,
+                detail="Knowledge refresh requires SQL-backed document storage.",
+            )
         try:
             outcome = active_knowledge_refresh_service.refresh_url_document(document_id)
-            document = _require_knowledge_document_service(active_knowledge_document_service).detail(document_id).document
+            document = (
+                _require_knowledge_document_service(active_knowledge_document_service)
+                .detail(document_id)
+                .document
+            )
             return KnowledgeDocumentRefreshResponse(outcome=outcome, document=document)
         except FileNotFoundError as exc:
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         except (httpx.HTTPError, ValueError, RuntimeError) as exc:
             raise ContractViolation(str(exc)) from exc
-    @app.post("/knowledge/documents/{document_id}:refresh-control", response_model=KnowledgeDocumentRecord)
+
+    @app.post(
+        "/knowledge/documents/{document_id}:refresh-control",
+        response_model=KnowledgeDocumentRecord,
+    )
     def control_knowledge_document_refresh(
         document_id: str,
         request: KnowledgeDocumentRefreshControlRequest,
@@ -642,25 +916,51 @@ def register_knowledge_routes(
             return service.detail(document_id).document
         except FileNotFoundError as exc:
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
-    @app.get("/knowledge/documents/{document_id}/preview", response_model=KnowledgeDocumentPreviewResponse)
+
+
+def _register_knowledge_preview_and_maintenance_routes(
+    app: Any,
+    *,
+    _tenant_owner_from_request: Any,
+    active_knowledge_catalog_store: Any,
+    active_knowledge_document_service: Any,
+    active_knowledge_online_search_gateway: Any,
+    active_knowledge_refresh_service: Any,
+    active_knowledge_registry: Any,
+    active_knowledge_sql_store: Any,
+    active_store: Any,
+    active_agent_runtime_config_store: Any,
+    knowledge_maintenance_daemon: Any,
+    knowledge_reindex_pending: Any,
+    knowledge_catalog_view_cache: Any,
+) -> None:
+    @app.get(
+        "/knowledge/documents/{document_id}/preview",
+        response_model=KnowledgeDocumentPreviewResponse,
+    )
     def preview_knowledge_document(
         document_id: str,
         version: int | None = None,
     ) -> KnowledgeDocumentPreviewResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).preview(
+            return _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).preview(
                 document_id,
                 version=version,
             )
         except (FileNotFoundError, ValueError) as exc:
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.get("/knowledge/documents/{document_id}/content")
     def download_knowledge_document(
         document_id: str,
         version: int | None = None,
     ) -> Response:
         try:
-            record, content = _require_knowledge_document_service(active_knowledge_document_service).raw_content(
+            record, content = _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).raw_content(
                 document_id,
                 version=version,
             )
@@ -672,8 +972,11 @@ def register_knowledge_routes(
             media_type=record.content_type,
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
         )
+
     @app.post("/knowledge:search", response_model=KnowledgeSearchResponse)
-    def search_knowledge(request: Request, query: KnowledgeQuery) -> KnowledgeSearchResponse:
+    def search_knowledge(
+        request: Request, query: KnowledgeQuery
+    ) -> KnowledgeSearchResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
         query = query.model_copy(update={"owner": owner or "global"})
         # Agent-originated searches honor the two agent-scoped retrieval
@@ -687,23 +990,38 @@ def register_knowledge_routes(
         else:
             skip_reranker = False
         return active_knowledge_catalog_store.search(query, skip_reranker=skip_reranker)
-    @app.post("/knowledge/evaluations:run", response_model=KnowledgeRetrievalEvaluationRecord)
+
+    @app.post(
+        "/knowledge/evaluations:run", response_model=KnowledgeRetrievalEvaluationRecord
+    )
     def run_knowledge_retrieval_evaluation(
         request: KnowledgeRetrievalEvaluationRequest,
     ) -> KnowledgeRetrievalEvaluationRecord:
         if active_knowledge_sql_store is None:
-            raise StarletteHTTPException(status_code=503, detail="Knowledge evaluation persistence requires SQL storage.")
-        record = evaluate_knowledge_retrieval(request, search=active_knowledge_catalog_store.search)
+            raise StarletteHTTPException(
+                status_code=503,
+                detail="Knowledge evaluation persistence requires SQL storage.",
+            )
+        record = evaluate_knowledge_retrieval(
+            request, search=active_knowledge_catalog_store.search
+        )
         return active_knowledge_sql_store.save_retrieval_evaluation(record)
-    @app.get("/knowledge/evaluations", response_model=KnowledgeRetrievalEvaluationListResponse)
+
+    @app.get(
+        "/knowledge/evaluations",
+        response_model=KnowledgeRetrievalEvaluationListResponse,
+    )
     def list_knowledge_retrieval_evaluations(
         limit: int = Query(default=50, ge=1, le=500),
     ) -> KnowledgeRetrievalEvaluationListResponse:
         if active_knowledge_sql_store is None:
             return KnowledgeRetrievalEvaluationListResponse()
         return KnowledgeRetrievalEvaluationListResponse(
-            evaluations=active_knowledge_sql_store.list_retrieval_evaluations(limit=limit)
+            evaluations=active_knowledge_sql_store.list_retrieval_evaluations(
+                limit=limit
+            )
         )
+
     @app.post(
         "/engagements/{engagement_id}/knowledge/network-context:fetch",
         response_model=EngagementKnowledgeOnlineSearchResponse,
@@ -724,7 +1042,8 @@ def register_knowledge_routes(
                     document_service=active_knowledge_document_service,
                 )
             )
-        event = emit_control_plane_event(active_store,
+        event = emit_control_plane_event(
+            active_store,
             engagement_id,
             event_type="knowledge.network_context_fetch_completed",
             actor=request.actor_id,
@@ -733,7 +1052,9 @@ def register_knowledge_routes(
                 "provider": search.provider,
                 "query": search.query,
                 "result_count": len(search.results),
-                "imported_source_ids": [entry.source.source_id for entry in imported_entries],
+                "imported_source_ids": [
+                    entry.source.source_id for entry in imported_entries
+                ],
                 "result_urls": [result.url for result in search.results[:10]],
                 "warnings": list(search.warnings),
                 "ttl_seconds": request.ttl_seconds,
@@ -754,36 +1075,63 @@ def register_knowledge_routes(
                 "persist_results": request.persist_results,
             },
         )
-    @app.post("/knowledge/sources:upsert", response_model=KnowledgeCatalogMutationResponse)
-    def upsert_knowledge_source(request: KnowledgeSourceUpsertRequest) -> KnowledgeCatalogMutationResponse:
+
+    @app.post(
+        "/knowledge/sources:upsert", response_model=KnowledgeCatalogMutationResponse
+    )
+    def upsert_knowledge_source(
+        request: KnowledgeSourceUpsertRequest,
+    ) -> KnowledgeCatalogMutationResponse:
         try:
             entry = active_knowledge_catalog_store.upsert_source(request)
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         return KnowledgeCatalogMutationResponse(entry=entry)
-    @app.post("/knowledge/sources/{source_id}:status", response_model=KnowledgeCatalogMutationResponse)
+
+    @app.post(
+        "/knowledge/sources/{source_id}:status",
+        response_model=KnowledgeCatalogMutationResponse,
+    )
     def update_knowledge_source_status(
         source_id: str,
         request: KnowledgeSourceStatusUpdateRequest,
     ) -> KnowledgeCatalogMutationResponse:
         try:
-            entry = active_knowledge_catalog_store.update_source_status(source_id, request)
+            entry = active_knowledge_catalog_store.update_source_status(
+                source_id, request
+            )
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
         return KnowledgeCatalogMutationResponse(entry=entry)
-    @app.get("/knowledge/sources/{source_id}/versions", response_model=KnowledgeSourceVersionListResponse)
-    def list_knowledge_source_versions(source_id: str) -> KnowledgeSourceVersionListResponse:
+
+    @app.get(
+        "/knowledge/sources/{source_id}/versions",
+        response_model=KnowledgeSourceVersionListResponse,
+    )
+    def list_knowledge_source_versions(
+        source_id: str,
+    ) -> KnowledgeSourceVersionListResponse:
         return active_knowledge_catalog_store.list_source_versions(source_id)
-    @app.post("/knowledge/sources/{source_id}/versions:diff", response_model=KnowledgeSourceDiffResponse)
+
+    @app.post(
+        "/knowledge/sources/{source_id}/versions:diff",
+        response_model=KnowledgeSourceDiffResponse,
+    )
     def diff_knowledge_source_versions(
         source_id: str,
         request: KnowledgeSourceDiffRequest,
     ) -> KnowledgeSourceDiffResponse:
         try:
-            return active_knowledge_catalog_store.diff_source_versions(source_id, request)
+            return active_knowledge_catalog_store.diff_source_versions(
+                source_id, request
+            )
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
-    @app.post("/knowledge/sources/{source_id}:rollback", response_model=KnowledgeCatalogMutationResponse)
+
+    @app.post(
+        "/knowledge/sources/{source_id}:rollback",
+        response_model=KnowledgeCatalogMutationResponse,
+    )
     def rollback_knowledge_source(
         source_id: str,
         request: KnowledgeSourceRollbackRequest,
@@ -793,13 +1141,23 @@ def register_knowledge_routes(
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
         return KnowledgeCatalogMutationResponse(entry=entry)
+
     @app.post("/knowledge:reindex", response_model=KnowledgeReindexResponse)
-    def reindex_knowledge(request: KnowledgeReindexRequest, http_request: Request) -> KnowledgeReindexResponse:
+    def reindex_knowledge(
+        request: KnowledgeReindexRequest, http_request: Request
+    ) -> KnowledgeReindexResponse:
         owner, _is_admin = _tenant_owner_from_request(http_request)
         response = active_knowledge_catalog_store.reindex(owner=owner)
-        if active_knowledge_sql_store is not None and active_knowledge_document_service is not None:
+        if (
+            active_knowledge_sql_store is not None
+            and active_knowledge_document_service is not None
+        ):
             run = next(
-                (item for item in active_knowledge_sql_store.list_index_runs() if item.index_id == response.index_id),
+                (
+                    item
+                    for item in active_knowledge_sql_store.list_index_runs()
+                    if item.index_id == response.index_id
+                ),
                 None,
             )
             if run is not None:
@@ -813,8 +1171,13 @@ def register_knowledge_routes(
                     # Partial replica failures remain visible in the reindex response.
                     pass
         return response
-    @app.post("/knowledge:reindex:schedule", response_model=KnowledgeReindexScheduledResponse)
-    def schedule_knowledge_reindex(request: KnowledgeReindexRequest) -> KnowledgeReindexScheduledResponse:
+
+    @app.post(
+        "/knowledge:reindex:schedule", response_model=KnowledgeReindexScheduledResponse
+    )
+    def schedule_knowledge_reindex(
+        request: KnowledgeReindexRequest,
+    ) -> KnowledgeReindexScheduledResponse:
         """Queue a replica rebuild and return immediately.
 
         The synchronous :reindex endpoint remains for scripts that need the
@@ -828,10 +1191,16 @@ def register_knowledge_routes(
             status="pending",
             reason=request.reason or "operator scheduled background reindex",
         )
-    @app.post("/knowledge/maintenance:run", response_model=KnowledgeMaintenanceRunResponse)
+
+    @app.post(
+        "/knowledge/maintenance:run", response_model=KnowledgeMaintenanceRunResponse
+    )
     def run_knowledge_maintenance() -> KnowledgeMaintenanceRunResponse:
         if active_knowledge_refresh_service is None:
-            raise StarletteHTTPException(status_code=503, detail="Knowledge maintenance requires SQL-backed document storage.")
+            raise StarletteHTTPException(
+                status_code=503,
+                detail="Knowledge maintenance requires SQL-backed document storage.",
+            )
         recovered = active_knowledge_refresh_service.ingestion.recover_pending_jobs()
         url_summary = active_knowledge_refresh_service.refresh_due_urls()
         directory_summary = active_knowledge_refresh_service.scan_local_directory()

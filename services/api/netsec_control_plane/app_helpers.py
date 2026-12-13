@@ -5,12 +5,8 @@ import ast
 from collections import deque
 
 
-import contextlib
-
-
 import hashlib
 
-import importlib.util
 
 import json
 
@@ -30,24 +26,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 
-from filelock import FileLock
-
 from pathlib import Path
 
 from typing import Any
 
 
-import urllib.request
-
 from uuid import uuid4
 
-from fastapi import FastAPI, Query
-
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
-
-from fastapi.staticfiles import StaticFiles
-
-from sqlalchemy import bindparam, create_engine, text
 
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -85,30 +70,21 @@ from netsec_knowledge_service import (
 )
 
 from netsec_v2_contracts import (
-    ActionRequest,
-    ActionRequestStatus,
     AgentActionCandidate,
     AgentActionCandidateStatus,
     AgentActionRisk,
     AgentEvent,
     ApprovalDecisionType,
     Asset,
-    AttackPath,
     AssetType,
     AssetStatus,
     ContractViolation,
     EvidenceReference,
     HostRunRecord,
     HostRunStatus,
-    LayeredQuotas,
     Mission,
-    TargetBinding,
-    WebSurface,
-    require_asset_approved,
-    require_quota_available,
 )
 
-from netsec_web_intel_agent import build_asset_assessment_package
 
 from netsec_web_intel_agent import (
     WebSurfaceProbeCommand,
@@ -276,19 +252,12 @@ _AGENT_HISTORY_EVENT_TYPES = _agent_history_projection._AGENT_HISTORY_EVENT_TYPE
 _agent_history_rows = _agent_history_projection._agent_history_rows
 from .agent_runtime import (
     AgentRuntimeSnapshot,
-    AgentRuntimeTask,
-    build_runtime_explicit_tasks,
 )
-from .agent_task_contract import is_target_agent_task
 
 from .http_exchanges import HttpExchange, HttpExchangeStore
 
 
 from .context_planner import _required_tool_ids
-
-from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
-
-from .handoff import build_pentest_handoff
 
 
 from .runtime_dispatch_projection import (
@@ -315,31 +284,48 @@ from .mcp_event_projection import (
     _mcp_resources_list_event_type as _mcp_resources_list_event_type,
 )
 
+from .console_asset_routes import (
+    CONSOLE_ENTRY_PATHS as CONSOLE_ENTRY_PATHS,
+    _ARTIFACT_PREVIEW_MAX_BYTES as _ARTIFACT_PREVIEW_MAX_BYTES,
+    _ARTIFACT_PREVIEW_MEDIA as _ARTIFACT_PREVIEW_MEDIA,
+    _ARTIFACT_PREVIEW_ROOTS as _ARTIFACT_PREVIEW_ROOTS,
+    _ReactSpaStaticFiles as _ReactSpaStaticFiles,
+    _artifact_preview_candidate as _artifact_preview_candidate,
+    _first_domain_like_root as _first_domain_like_root,
+    _mount_artifact_preview as _mount_artifact_preview,
+    _mount_console_entry_redirects as _mount_console_entry_redirects,
+    _mount_operator_console as _mount_operator_console,
+    _offline_eval_for_engagement as _offline_eval_for_engagement,
+    _react_console_dist as _react_console_dist,
+    _react_console_index as _react_console_index,
+    _websocket_transport_supported as _websocket_transport_supported,
+)
 
-def _asm_hypotheses_for_handoff(
-    findings: Any, *, fallback_binding: str = ""
-) -> tuple[Any, ...]:
-    """Turn Stage 1 candidate findings into the shared L4 hypothesis contract.
+from .web_runtime_integration import (
+    _browser_session_matches_url as _browser_session_matches_url,
+    _cve_candidates_from_mcp_payload as _cve_candidates_from_mcp_payload,
+    _interaction_public_host as _interaction_public_host,
+    _merge_browser_session_headers as _merge_browser_session_headers,
+    _normalize_external_mcp_tool_arguments as _normalize_external_mcp_tool_arguments,
+    _post_json_urllib as _post_json_urllib,
+    _runtime_task_knowledge_enabled as _runtime_task_knowledge_enabled,
+    _validate_external_mcp_tool_arguments as _validate_external_mcp_tool_arguments,
+    _write_cve_enrichment_artifact as _write_cve_enrichment_artifact,
+)
 
-    The handoff used to carry only ``CandidateFinding`` rows, so Host received
-    "assets that were assessed" and re-derived the claims from fingerprints.  A
-    hypothesis that fails contract validation is dropped rather than shipped
-    unchecked (ASM may not claim above L4).
-    """
 
-    from netsec_v2_contracts import Hypothesis
-
-    from .asm_depth import hypotheses_from_findings
-
-    hypotheses: list[Any] = []
-    for payload in hypotheses_from_findings(
-        findings, fallback_binding=fallback_binding
-    ):
-        try:
-            hypotheses.append(Hypothesis.model_validate(payload))
-        except ValueError:
-            continue
-    return tuple(hypotheses)
+from .stage2_handoff_service import (
+    _active_quotas_for_engagement as _active_quotas_for_engagement,
+    _active_quotas_from_events as _active_quotas_from_events,
+    _assessment_for_stage2_handoff as _assessment_for_stage2_handoff,
+    _attack_chain_assignments as _attack_chain_assignments,
+    _build_stage2_handoffs as _build_stage2_handoffs,
+    _langgraph_checkpoint_uri as _langgraph_checkpoint_uri,
+    _latest_durable_target_selection as _latest_durable_target_selection,
+    _purge_engagement_checkpoints as _purge_engagement_checkpoints,
+    _redacted_checkpoint_location as _redacted_checkpoint_location,
+    _reused_target_selection as _reused_target_selection,
+)
 
 
 from .model_config import (
@@ -349,10 +335,6 @@ from .model_config import (
 
 from .mission_identity import (
     graph_run_id_for,
-    graph_thread_id_for,
-    host_mission_id,
-    runtime_conversation_id,
-    stage1_mission_id,
 )
 
 
@@ -360,8 +342,6 @@ from .operator_intake import (
     OperatorIntakePlan,
 )
 
-
-from .server import ServerSettings
 
 from .channel_journal import (
     ChannelAttempt,
@@ -373,15 +353,11 @@ from .zap_bridge import (
     zap_scan_id,
 )
 
-from .stage2_readiness import (
-    stage2_web_coverage_missing_assets,
-)
 
 from .store import (
     ControlPlaneStore,
     EngagementRecord,
     ModelUsageRecord,
-    TargetSelectionResult,
     WebAssessmentRecord,
 )
 
@@ -474,14 +450,10 @@ from .tool_capabilities import (
 
 from .app_models import (
     EngagementSummary,
-    HandoffPreviewRequest,
-    HostExecutionPlan,
     QuotaStateResponse,
     SkillDraftSummary,
     SkillSummary,
-    Stage2HandoffBuild,
     WorkerPoolSwitch,
-    TargetSelectionResponse,
 )
 from .operator_intake import OperatorIntakeRequest
 from .subagent_profiles import SubagentProfileRegistry
@@ -762,205 +734,15 @@ _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
 }
 
 
-@contextlib.contextmanager
-class _ReactSpaStaticFiles(StaticFiles):
-    """Serve the React build while preserving client-side routes on reload."""
-
-    async def get_response(self, path: str, scope: dict[str, Any]):
-        try:
-            response = await super().get_response(path, scope)
-        except StarletteHTTPException as exc:
-            if exc.status_code == 404 and not Path(path).suffix:
-                response = await super().get_response("index.html", scope)
-                response.headers["Cache-Control"] = "no-cache, must-revalidate"
-                return response
-            raise
-        if response.status_code == 404 and not Path(path).suffix:
-            response = await super().get_response("index.html", scope)
-            response.headers["Cache-Control"] = "no-cache, must-revalidate"
-            return response
-        # Hashed JS/CSS assets may be cached aggressively, but the HTML entry
-        # point must always be revalidated.  Otherwise a deploy can leave the
-        # browser with an old manifest that references chunks already removed
-        # from the server, producing a dynamic-import failure on navigation.
-        if path == "index.html" or not Path(path).suffix:
-            response.headers["Cache-Control"] = "no-cache, must-revalidate"
-        elif response.status_code == 200 and re.search(
-            r"-[A-Za-z0-9_-]{8,}\.(?:js|css)$",
-            Path(path).name,
-        ):
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        return response
-
-
-def _mount_operator_console(app: FastAPI) -> None:
-    _mount_artifact_preview(app)
-    react_dist = _react_console_dist()
-    if _react_console_index().exists():
-        app.mount(
-            "/app",
-            _ReactSpaStaticFiles(directory=react_dist, html=True),
-            name="react_operator_console",
-        )
-        return
-
-    @app.get("/app/", include_in_schema=False, response_class=PlainTextResponse)
-    def react_console_build_required() -> PlainTextResponse:
-        return PlainTextResponse(
-            "NetSec Agent Web build is missing. Run `npm ci && npm run build` in apps/web, then restart the control plane.\n"
-            "NetSec Agent Web 构建产物不存在。请在 apps/web 执行 `npm ci && npm run build`，然后重启控制面。",
-            status_code=503,
-        )
-
-
 #: The console's own entry paths.  The app is mounted under ``/app``, so a bookmarked or
 #: refreshed ``/host`` used to answer 404 while ``/app/host`` served the page.  These are
 #: the paths the sidebar navigates to; the list is explicit on purpose, because a blanket
 #: catch-all would answer a mistyped *API* path with the console's HTML.
-CONSOLE_ENTRY_PATHS: frozenset[str] = frozenset(
-    {
-        "agent",
-        "scope",
-        "tasks",
-        "assets",
-        "host",
-        "deeptest",
-        "reports",
-        "knowledge",
-        "skills",
-        "settings",
-    }
-)
 
 
-def _mount_console_entry_redirects(app: FastAPI) -> None:
-    """Send the console's own paths to the mount that serves it.
-
-    Registered last, after every API route, so a real endpoint can never be shadowed: this
-    only runs for a path nothing else claimed, and only one whose first segment is a console
-    page.  Anything else still 404s as JSON.
-    """
-
-    if not _react_console_index().exists():
-        return
-
-    @app.get("/{entry:path}", include_in_schema=False)
-    def console_entry(entry: str) -> RedirectResponse:
-        head = entry.split("/", 1)[0].strip("/")
-        if head in CONSOLE_ENTRY_PATHS:
-            rest = entry.lstrip("/")
-            return RedirectResponse(
-                f"/app/{rest}" if rest else "/app/", status_code=307
-            )
-        raise StarletteHTTPException(status_code=404, detail="Not Found")
-
-
-_ARTIFACT_PREVIEW_MEDIA = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
-    ".gif": "image/gif",
-}
 # Evidence screenshots are the only binary payload the console previews.  The
 # route is deliberately narrow: image suffixes only, inside the run artifact and
 # evidence roots, with a hard size cap.
-_ARTIFACT_PREVIEW_ROOTS = ("artifacts", "runtime/evidence", "evidence")
-_ARTIFACT_PREVIEW_MAX_BYTES = 12 * 1024 * 1024
-
-
-def _artifact_preview_candidate(workspace_root: Path, uri: str) -> Path | None:
-    cleaned = str(uri or "").strip().lstrip("/")
-    if not cleaned:
-        return None
-    parts = Path(cleaned).parts
-    if any(part in {"..", "~"} for part in parts):
-        return None
-    try:
-        candidate = (workspace_root / cleaned).resolve()
-    except OSError:
-        return None
-    for root in _ARTIFACT_PREVIEW_ROOTS:
-        try:
-            root_path = (workspace_root / root).resolve()
-        except OSError:
-            continue
-        if candidate == root_path or root_path in candidate.parents:
-            return candidate
-    return None
-
-
-def _mount_artifact_preview(app: FastAPI) -> None:
-    """Serve evidence screenshots so the console can render them inline.
-
-    Read-only, allow-listed by extension and confined to the workspace artifact
-    and evidence roots; everything else 404s without confirming existence.
-    """
-    workspace_root = Path(__file__).resolve().parents[3]
-
-    @app.get("/artifacts:raw", include_in_schema=False)
-    def artifact_raw(uri: str = Query("", max_length=1024)) -> FileResponse:
-        path = _artifact_preview_candidate(workspace_root, uri)
-        media_type = _ARTIFACT_PREVIEW_MEDIA.get(path.suffix.lower()) if path else None
-        if path is None or media_type is None or not path.is_file():
-            raise StarletteHTTPException(
-                status_code=404, detail="artifact preview not available"
-            )
-        try:
-            if path.stat().st_size > _ARTIFACT_PREVIEW_MAX_BYTES:
-                raise StarletteHTTPException(
-                    status_code=413, detail="artifact too large to preview"
-                )
-        except OSError as exc:
-            raise StarletteHTTPException(
-                status_code=404, detail="artifact preview not available"
-            ) from exc
-        return FileResponse(
-            path,
-            media_type=media_type,
-            headers={"Cache-Control": "private, max-age=300"},
-        )
-
-
-def _react_console_dist() -> Path:
-    return Path(__file__).resolve().parents[3] / "apps" / "web" / "dist"
-
-
-def _react_console_index() -> Path:
-    return _react_console_dist() / "index.html"
-
-
-def _websocket_transport_supported() -> bool:
-    return (
-        importlib.util.find_spec("websockets") is not None
-        or importlib.util.find_spec("wsproto") is not None
-    )
-
-
-def _offline_eval_for_engagement(
-    engagement: EngagementRecord,
-) -> FlowEvalResponse | None:
-    root = _first_domain_like_root(engagement.scope_snapshot.allowed_roots)
-    if not root:
-        return None
-    return run_flow_eval_scenario(
-        FlowEvalRequest(
-            engagement_id=f"{engagement.engagement_id}_conformance_eval",
-            root_domain=root,
-            risk_mode=engagement.scope_snapshot.risk_mode,
-        )
-    )
-
-
-def _first_domain_like_root(allowed_roots: tuple[str, ...]) -> str:
-    for root in allowed_roots:
-        value = str(root or "").strip()
-        if not value:
-            continue
-        if "/" in value or value.upper().startswith("AS"):
-            continue
-        return value
-    return ""
 
 
 _HOST_NODE_SKILL_TOKENS = {
@@ -1027,6 +809,34 @@ _HOST_NODE_SKILL_TOKENS = {
     "host_evidence_judge": ("evidence", "judge", "validation", "proof"),
     "host_repair_reflection": ("repair", "reflection", "retry", "checkpoint"),
 }
+
+
+from .host_action_contracts import (
+    _action_request_effective_asset_ids as _action_request_effective_asset_ids,
+    _asset_target_binding as _asset_target_binding,
+    _duplicate_host_action_request_ids as _duplicate_host_action_request_ids,
+    _find_reusable_action_request as _find_reusable_action_request,
+    _looks_like_ip as _looks_like_ip,
+    _parse_service_asset_value as _parse_service_asset_value,
+    _stage1_action_lineage as _stage1_action_lineage,
+    _validate_subagent_result_contract as _validate_subagent_result_contract,
+)
+
+from .runtime_explicit_task_projection import (
+    _RUNTIME_TASK_PROJECTION_LIMIT as _RUNTIME_TASK_PROJECTION_LIMIT,
+    _ENGAGEMENT_CLAIM_LOCKS as _ENGAGEMENT_CLAIM_LOCKS,
+    _ENGAGEMENT_CLAIM_LOCKS_GUARD as _ENGAGEMENT_CLAIM_LOCKS_GUARD,
+    _EngagementClaimLock as _EngagementClaimLock,
+    _engagement_claim_lock as _engagement_claim_lock,
+    _host_runs_signature as _host_runs_signature,
+    _host_target_tool_call_count as _host_target_tool_call_count,
+    _projected_runtime_explicit_tasks as _projected_runtime_explicit_tasks,
+    _runtime_projection_lock as _runtime_projection_lock,
+    _runtime_projection_has_required_host_tasks as _runtime_projection_has_required_host_tasks,
+    _runtime_task_projection as _runtime_task_projection,
+    _store_runtime_projection as _store_runtime_projection,
+    _trim_runtime_task_projection_locked as _trim_runtime_task_projection_locked,
+)
 
 
 def select_skills_for_host_node(
@@ -1591,336 +1401,6 @@ def _small_web_metadata_value(value: Any) -> bool:
     return len(encoded) <= 4096
 
 
-def _interaction_public_host(public_base_url: str, bind_host: str) -> str:
-    """Resolve the host targets should use for OOB callbacks.
-
-    Prefer the public URL host; otherwise fall back to a routable bind host
-    (0.0.0.0 means 'any' and cannot be embedded in a payload)."""
-    try:
-        from urllib.parse import urlsplit
-
-        if public_base_url:
-            host = urlsplit(public_base_url).hostname
-            if host:
-                return host
-    except Exception:  # noqa: BLE001 - fall back to bind host
-        pass
-    if bind_host not in {"0.0.0.0", "::", "localhost", "127.0.0.1"}:
-        return bind_host
-    try:
-        import socket
-
-        return socket.gethostbyname(socket.gethostname())
-    except Exception:  # noqa: BLE001 - last resort loopback
-        return "127.0.0.1"
-
-
-def _post_json_urllib(
-    url: str, payload: dict[str, Any], *, timeout: float = 90.0
-) -> dict[str, Any]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-def _normalize_external_mcp_tool_arguments(
-    tool_schema: Any,
-    arguments: dict[str, Any],
-) -> tuple[str, dict[str, Any]]:
-    """Normalize MCP tool arguments so agent misuse gets a repair hint
-    instead of a cryptic remote -32602 error.
-
-    Returns ``(error, normalized_arguments)``.  Normalization maps common
-    aliases onto the schema's declared parameter names and strips unknown
-    keys (MCP servers commonly reject them with ``additionalProperties:
-    false``); the caller then invokes the tool with the normalized arguments.
-    """
-    aliases = {
-        "cveId": ("cve_id", "cve"),
-        "keyword": ("component", "product", "query"),
-        "package": ("component", "product"),
-        "product": ("component", "keyword"),
-    }
-    schema = getattr(tool_schema, "input_schema", None) or {}
-    properties = {}
-    required: tuple[str, ...] = ()
-    if isinstance(schema, dict):
-        props = schema.get("properties")
-        if isinstance(props, dict):
-            properties = {str(k): v for k, v in props.items()}
-        req = schema.get("required")
-        if isinstance(req, (list, tuple)):
-            required = tuple(str(item) for item in req)
-    normalized: dict[str, Any] = {}
-    for key, value in (arguments or {}).items():
-        key_s = str(key)
-        if key_s in properties:
-            normalized[key_s] = value
-            continue
-        mapped = False
-        for canonical, alias_keys in aliases.items():
-            if key_s in alias_keys and canonical in properties:
-                normalized.setdefault(canonical, value)
-                mapped = True
-                break
-        if not mapped:
-            # Drop keys the schema does not declare (e.g. an agent habit of
-            # adding version alongside product); they only trigger -32602.
-            continue
-    missing = [item for item in required if item not in normalized]
-    if missing:
-        example = ", ".join(f'"{item}": "<{item}>"' for item in required)
-        return (
-            "missing required arguments: "
-            + ", ".join(missing)
-            + "; correct example: {"
-            + example
-            + "}",
-            normalized,
-        )
-    return "", normalized
-
-
-def _browser_session_matches_url(session: Any, url: str) -> bool:
-    """Match a solved browser session to a request URL (same host)."""
-
-    from urllib.parse import urlparse
-
-    try:
-        session_host = (
-            urlparse(str(session.target or "")).hostname or str(session.target or "")
-        ).lower()
-        request_host = (urlparse(url).hostname or "").lower()
-    except ValueError:
-        session_host = str(session.target or "").lower()
-        request_host = str(url or "").lower()
-    if request_host and session_host and request_host == session_host:
-        return True
-    normalized = str(session.target or "").rstrip("/")
-    return bool(normalized) and (url == normalized or url.startswith(normalized + "/"))
-
-
-def _merge_browser_session_headers(
-    store: Any,
-    engagement_id: str,
-    url: str,
-    base_headers: dict[str, str],
-) -> dict[str, str]:
-    """Merge cookies/headers from a solved browser session for the same host.
-
-    Channel reuse: once ``browser_challenge_solve`` has passed a WAF/JS
-    challenge and stored cookies for a target, replay/intruder requests to the
-    same host reuse that solved state instead of being blocked again.
-    """
-
-    headers = dict(base_headers or {})
-    if headers.get("cookie") or headers.get("Cookie"):
-        return headers
-    from .browser_sessions import authenticated_session_is_fresh
-
-    candidates = [
-        session
-        for session in store.list(engagement_id)
-        if session.cookies
-        and _browser_session_matches_url(session, url)
-        and (
-            session.challenge_solved
-            or (session.authenticated and authenticated_session_is_fresh(session))
-        )
-    ]
-    candidates.sort(
-        key=lambda session: (
-            bool(session.authenticated) and authenticated_session_is_fresh(session),
-            bool(session.challenge_solved),
-            getattr(session, "last_verified_at", None)
-            or getattr(session, "updated_at", None)
-            or getattr(session, "created_at", None),
-        ),
-        reverse=True,
-    )
-    for session in candidates:
-        merged = {**dict(session.headers or {}), **headers}
-        cookie_value = "; ".join(
-            f"{name}={value}" for name, value in dict(session.cookies or {}).items()
-        )
-        if cookie_value:
-            merged["Cookie"] = cookie_value
-        return merged
-    return headers
-
-
-def _validate_external_mcp_tool_arguments(
-    schema: Any, arguments: dict[str, Any]
-) -> str:
-    """Validate required JSON-Schema fields, accepting separator-insensitive aliases.
-
-    Returns an error message naming the first missing required field, or an
-    empty string when every required field is satisfied (exact key, snake_case,
-    camelCase or kebab-case are all normalized to the same comparison key).
-    """
-
-    def _norm(key: str) -> str:
-        return re.sub(r"[^a-z0-9]", "", str(key).lower())
-
-    input_schema = getattr(schema, "input_schema", None) or schema
-    if not isinstance(input_schema, dict):
-        return ""
-    properties = input_schema.get("properties")
-    if not isinstance(properties, dict):
-        return ""
-    required = input_schema.get("required")
-    if not isinstance(required, list):
-        return ""
-    normalized_args = {_norm(str(key)): True for key in (arguments or {})}
-    for field in required:
-        name = str(field)
-        if _norm(name) not in normalized_args:
-            return f"missing required argument: {name}"
-    return ""
-
-
-def _cve_candidates_from_mcp_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Extract CVE candidates from an external MCP tool-call response.
-
-    The connector returns an MCP result envelope whose text content carries the
-    NVD/OSV/GHSA payload; we only promote CVE identifiers (never free text) so
-    candidates stay auditable and version-neutral until evidence binds them.
-    """
-
-    text_parts: list[str] = []
-    result = payload.get("result") if isinstance(payload.get("result"), dict) else {}
-    content = result.get("content") if isinstance(result.get("content"), list) else []
-    for item in content:
-        if isinstance(item, dict) and str(item.get("type") or "") == "text":
-            text_parts.append(str(item.get("text") or ""))
-    raw = "\n".join(text_parts) or str(payload.get("response_preview") or "")
-    if not raw:
-        return []
-    import json as _json
-    import re
-
-    parsed_records: list[dict[str, Any]] = []
-    for part in text_parts:
-        try:
-            decoded = _json.loads(part)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(decoded, dict):
-            cves = decoded.get("cves")
-            if isinstance(cves, list):
-                parsed_records.extend(item for item in cves if isinstance(item, dict))
-    if parsed_records:
-        candidates: list[dict[str, Any]] = []
-        for record in parsed_records:
-            cve_id = str(record.get("id") or "")
-            if not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve_id, flags=re.IGNORECASE):
-                continue
-            severity = str(
-                record.get("cvssV3Severity") or record.get("severity") or ""
-            ).upper()
-            if not severity:
-                score = record.get("cvssV3Score")
-                if score is None:
-                    score = record.get("cvssV2Score")
-                try:
-                    numeric = float(score)
-                except (TypeError, ValueError):
-                    numeric = 0.0
-                if numeric <= 0.0:
-                    severity = "UNKNOWN"
-                else:
-                    severity = next(
-                        (
-                            label
-                            for threshold, label in (
-                                (9.0, "CRITICAL"),
-                                (7.0, "HIGH"),
-                                (4.0, "MEDIUM"),
-                            )
-                            if numeric >= threshold
-                        ),
-                        "LOW",
-                    )
-            candidates.append(
-                {
-                    "cve_id": cve_id.upper(),
-                    "severity": severity,
-                    "summary": str(record.get("description") or "")[:900] or raw[:900],
-                    "source": "cve_mcp",
-                    "confidence": "low",
-                }
-            )
-        return candidates
-    cve_ids = list(
-        dict.fromkeys(re.findall(r"CVE-\d{4}-\d{4,}", raw, flags=re.IGNORECASE))
-    )
-    return [
-        {
-            "cve_id": cve_id.upper(),
-            "severity": "unknown",
-            "summary": raw[:900],
-            "source": "cve_mcp",
-            "confidence": "low",
-        }
-        for cve_id in cve_ids
-    ]
-
-
-def _write_cve_enrichment_artifact(
-    engagement_id: str, results: list[dict[str, Any]]
-) -> str:
-    run_dir = (
-        Path("artifacts/runs") / f"aw-cve-enrichment-{engagement_id}-{uuid4().hex[:12]}"
-    )
-    evidence_dir = run_dir / "evidence"
-    evidence_dir.mkdir(parents=True, exist_ok=True)
-    artifact = evidence_dir / "000001.cve_enrichment.stdout.json"
-    artifact.write_text(
-        json.dumps(
-            {"engagement_id": engagement_id, "results": results},
-            ensure_ascii=False,
-            indent=2,
-            default=str,
-        ),
-        encoding="utf-8",
-    )
-    return artifact.as_posix()
-
-
-def _runtime_task_knowledge_enabled(
-    store: ControlPlaneStore,
-    task: AgentRuntimeTask,
-    *,
-    default: bool,
-) -> bool:
-    """Resolve whether a runtime task should load Knowledge into context.
-
-    Explicit per-task metadata wins; otherwise the latest operator intake
-    plan intent is honored; finally the Agent runtime default applies.  The
-    lookup is best-effort so a malformed/absent plan never crashes assembly.
-    """
-
-    if "knowledge_enabled" in task.metadata:
-        return bool(task.metadata.get("knowledge_enabled"))
-    try:
-        latest_plan = _operator_intake_plan_from_event(
-            _latest_operator_intake_event(store.list_events(task.engagement_id))
-        )
-        if (
-            latest_plan is not None
-            and latest_plan.runtime_config.knowledge_default == "disabled"
-        ):
-            return False
-    except Exception:  # noqa: BLE001 - context assembly must never fail on intent lookup.
-        pass
-    return bool(default)
-
-
 # Product list routes fan out over engagements (build one summary/projection per
 # engagement).  Each worker immediately needs a PostgreSQL connection, so a
 # *per-request* ``ThreadPoolExecutor(max_workers=8)`` let one request claim eight
@@ -2051,32 +1531,6 @@ def _engagement_worker_pool_switch(
         enabled=bool(policy.get("enabled", True)),
         paused=bool(policy.get("paused", False)),
     )
-
-
-def _active_quotas_for_engagement(
-    store: ControlPlaneStore, engagement_id: str
-) -> LayeredQuotas:
-    record = store.get_engagement(engagement_id)
-    return _active_quotas_from_events(
-        record.scope_snapshot.quotas, store.list_events(engagement_id)
-    )
-
-
-def _active_quotas_from_events(
-    baseline: LayeredQuotas, events: tuple[AgentEvent, ...]
-) -> LayeredQuotas:
-    active = baseline
-    for event in events:
-        if event.event_type != "quotas.adjusted":
-            continue
-        raw = event.payload.get("quotas")
-        if not isinstance(raw, dict):
-            continue
-        try:
-            active = LayeredQuotas.model_validate(raw)
-        except Exception:
-            continue
-    return active
 
 
 def _quota_state_response(
@@ -2973,228 +2427,6 @@ def _safe_float(value: Any, *, default: float = 0.0) -> float:
         return default
 
 
-def _validate_subagent_result_contract(
-    schema: dict[str, Any],
-    *,
-    result_summary: str,
-    findings: tuple[str, ...],
-    final_recommendations: tuple[str, ...],
-    evidence_refs: tuple[str, ...] = (),
-) -> list[str]:
-    # 2.2: lightweight, explicit completion contract validated by the control
-    # plane (mirrors structured-output contracts elsewhere in the product).
-    errors: list[str] = []
-    if schema.get("require_findings") and not findings:
-        errors.append("findings is required by the profile completion contract")
-    if schema.get("require_recommendations") and not final_recommendations:
-        errors.append(
-            "final_recommendations is required by the profile completion contract"
-        )
-    min_chars = int(schema.get("min_summary_chars") or 0)
-    if min_chars and len(str(result_summary or "").strip()) < min_chars:
-        errors.append(f"result_summary must be at least {min_chars} characters")
-    prefix = str(schema.get("finding_prefix") or "")
-    if prefix:
-        missing = [item for item in findings if prefix not in str(item)]
-        if missing:
-            errors.append(
-                f"every finding must include prefix {prefix!r}; {len(missing)} finding(s) lack it"
-            )
-
-    def normalized_ref(value: Any) -> str:
-        text = str(value or "").strip()
-        if text.startswith("ev_tool_subagent:"):
-            return text[len("ev_tool_") :]
-        return text
-
-    actual_refs = {
-        normalized_ref(ref) for ref in evidence_refs if str(ref or "").strip()
-    }
-    for finding in findings:
-        text = str(finding or "").strip()
-        if not text.startswith("evidence:"):
-            continue
-        try:
-            row = json.loads(text[len("evidence:") :])
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(row, dict):
-            continue
-        verdict = str(row.get("verdict") or row.get("status") or "").strip().lower()
-        if verdict not in {"confirmed", "accepted", "validated"}:
-            continue
-        row_refs = {
-            normalized_ref(ref)
-            for ref in (
-                row.get("evidence_ref_ids")
-                or row.get("evidence_refs")
-                or row.get("evidence_ref")
-                or row.get("evidence_id")
-                or ()
-            )
-            if str(ref or "").strip()
-        }
-        if not row_refs:
-            errors.append("confirmed subagent findings must cite evidence_ref_ids")
-            continue
-        if not row_refs.intersection(actual_refs):
-            errors.append(
-                "confirmed subagent findings must cite at least one actual child-namespace evidence ref"
-            )
-    return errors
-
-
-def _stage1_action_lineage(
-    engagement_id: str, *, projection: Any
-) -> tuple[str, str, str]:
-    stage1_id = stage1_mission_id(engagement_id)
-    mission = next(
-        (item for item in projection.missions if item.mission_id == stage1_id), None
-    )
-    conversation_id = (
-        mission.primary_conversation_id
-        if mission is not None and mission.primary_conversation_id
-        else runtime_conversation_id(engagement_id, "supervisor")
-    )
-    graph_run_id = (
-        mission.active_graph_run_id
-        if mission is not None and mission.active_graph_run_id
-        else graph_run_id_for(conversation_id)
-    )
-    return stage1_id, conversation_id, graph_run_id
-
-
-def _find_reusable_action_request(
-    requests: tuple[ActionRequest, ...],
-    *,
-    gate_type: str,
-    asset_ids: tuple[str, ...],
-    conversation_id: str,
-) -> ActionRequest | None:
-    requested = set(asset_ids)
-    for action_request in requests:
-        if action_request.gate_type != gate_type:
-            continue
-        if action_request.conversation_id != conversation_id:
-            continue
-        if action_request.status not in {
-            ActionRequestStatus.PROPOSED,
-            ActionRequestStatus.WAITING_USER,
-            ActionRequestStatus.FAILED,
-        }:
-            continue
-        allowed = set(
-            _action_request_effective_asset_ids(
-                action_request,
-                {},
-                default_key=(
-                    "candidate_asset_ids"
-                    if gate_type in {"asset_approval", "scope_amendment"}
-                    else "eligible_asset_ids"
-                ),
-                fallback_key="approved_asset_ids",
-            )
-        )
-        if requested and requested.issubset(allowed):
-            return action_request
-    return None
-
-
-def _duplicate_host_action_request_ids(
-    requests: tuple[ActionRequest, ...],
-    *,
-    action_request: ActionRequest,
-    host_run_id: str,
-) -> tuple[str, ...]:
-    """Older pending Host gate requests made obsolete by this interrupt."""
-
-    return tuple(
-        item.action_request_id
-        for item in requests
-        if item.action_request_id != action_request.action_request_id
-        and item.graph_run_id == action_request.graph_run_id
-        and item.conversation_id == action_request.conversation_id
-        and item.host_run_id == host_run_id
-        and item.gate_type == action_request.gate_type
-        and item.status
-        in {
-            ActionRequestStatus.PROPOSED,
-            ActionRequestStatus.WAITING_USER,
-            ActionRequestStatus.FAILED,
-        }
-    )
-
-
-def _asset_target_binding(asset: Asset) -> TargetBinding:
-    value = asset.value
-    asset_type = asset.asset_type.value
-    if asset_type == "url" or value.startswith(("http://", "https://")):
-        return TargetBinding(asset_id=asset.asset_id, url=value)
-    if asset_type in {"ip", "cidr"}:
-        return TargetBinding(asset_id=asset.asset_id, ip=value)
-    if asset_type == "service":
-        host, service, port = _parse_service_asset_value(value)
-        return TargetBinding(
-            asset_id=asset.asset_id,
-            ip=host if _looks_like_ip(host) else None,
-            domain=None if _looks_like_ip(host) else host,
-            service=service,
-            port=port,
-        )
-    return TargetBinding(asset_id=asset.asset_id, domain=value)
-
-
-def _parse_service_asset_value(value: str) -> tuple[str, str | None, int | None]:
-    text = value.strip()
-    service: str | None = None
-    if "/" in text:
-        text, service_part = text.split("/", 1)
-        service = service_part.strip() or None
-    host = text
-    port: int | None = None
-    if ":" in text:
-        host_part, port_part = text.rsplit(":", 1)
-        if port_part.isdigit():
-            host = host_part
-            port = int(port_part)
-    return host.strip() or value, service, port
-
-
-def _looks_like_ip(value: str) -> bool:
-    parts = value.split(".")
-    return len(parts) == 4 and all(
-        part.isdigit() and 0 <= int(part) <= 255 for part in parts
-    )
-
-
-def _action_request_effective_asset_ids(
-    action_request: ActionRequest,
-    requested_payload: dict[str, Any],
-    *,
-    default_key: str,
-    fallback_key: str = "",
-) -> tuple[str, ...]:
-    allowed = tuple(
-        str(item)
-        for item in action_request.resume_payload.get(default_key, ())
-        if str(item)
-    )
-    if not allowed and fallback_key:
-        allowed = tuple(
-            str(item)
-            for item in action_request.resume_payload.get(fallback_key, ())
-            if str(item)
-        )
-    requested = tuple(
-        str(item) for item in requested_payload.get("asset_ids", ()) if str(item)
-    )
-    if requested and not set(requested).issubset(set(allowed)):
-        raise ContractViolation(
-            f"Human Gate target expansion rejected; requested assets exceed interrupt snapshot for {action_request.gate_type}"
-        )
-    return tuple(dict.fromkeys(requested or allowed))
-
-
 _REPORT_CONFIG_PATH = Path("runtime/config/report-config.json")
 
 _VULN_CLASS_KEYWORDS = {
@@ -3424,675 +2656,10 @@ def _sse_frame(event: str, data: dict[str, Any], *, event_id: str | None = None)
     return "\n".join(lines) + "\n\n"
 
 
-_runtime_projection_lock = threading.RLock()
-
-_runtime_task_projection: dict[str, dict[str, Any]] = {}
-_RUNTIME_TASK_PROJECTION_LIMIT = 64
-
-
-def _projected_runtime_explicit_tasks(
-    engagement_id: str,
-    events: tuple[Any, ...],
-    *,
-    current_phase: str,
-    host_runs: tuple[Any, ...] = (),
-) -> tuple[AgentRuntimeTask, ...] | None:
-    """Return incrementally projected explicit tasks, or None to rebuild fully.
-
-    ``None`` (not empty) means "no usable projection"; callers fall back to
-    the full event replay path.  The projection is only valid when its
-    watermark is still present in the supplied event window.
-    """
-    if not events:
-        with _runtime_projection_lock:
-            _runtime_task_projection.pop(engagement_id, None)
-        return None
-    latest_id = str(getattr(events[-1], "event_id", "") or "")
-    if not latest_id:
-        return None
-    with _runtime_projection_lock:
-        entry = _runtime_task_projection.get(engagement_id)
-        if entry is not None and str(entry.get("watermark") or "") == latest_id:
-            projected = tuple(entry.get("tasks") or ())
-            if _runtime_projection_has_required_host_tasks(projected, host_runs):
-                return projected
-            return None
-        watermark = str((entry or {}).get("watermark") or "")
-        base_tasks = tuple((entry or {}).get("tasks") or ()) if entry else ()
-        stored_phase = str((entry or {}).get("phase") or "")
-    if not base_tasks or not watermark:
-        return None
-    if not _runtime_projection_has_required_host_tasks(base_tasks, host_runs):
-        return None
-    # Watermark must still be inside the event window; otherwise the history
-    # was truncated or reset and the projection must be rebuilt from scratch.
-    watermark_index = -1
-    for index, event in enumerate(events):
-        if str(getattr(event, "event_id", "") or "") == watermark:
-            watermark_index = index
-            break
-    if watermark_index < 0:
-        return None
-    incremental = events[watermark_index + 1 :]
-    if not incremental:
-        return None
-    from .agent_runtime import AgentRuntimeContextWindow
-
-    built = build_runtime_explicit_tasks(
-        engagement_id=engagement_id,
-        events=incremental,
-        current_phase=stored_phase or current_phase,
-        context_window=AgentRuntimeContextWindow(
-            schema_version="netsec.agent_context_window/1",
-            strategy="lightweight",
-            max_context_tokens=1,
-            estimated_input_tokens=0,
-            retained_tokens=0,
-            compressed_tokens=0,
-            raw_item_count=0,
-            retained_item_count=0,
-            compressed_item_count=0,
-            overflow_state="ok",
-            pinned_refs=(),
-            sections=(),
-        ),
-        base_tasks=base_tasks,
-    )
-    with _runtime_projection_lock:
-        _runtime_task_projection[engagement_id] = {
-            "watermark": latest_id,
-            "tasks": built,
-            "phase": stored_phase or current_phase,
-        }
-        _trim_runtime_task_projection_locked()
-    return built
-
-
-def _runtime_projection_has_required_host_tasks(
-    tasks: tuple[AgentRuntimeTask, ...],
-    host_runs: tuple[Any, ...],
-) -> bool:
-    """Whether an incremental projection still owns every live Host run.
-
-    A warm projection can outlive the recent-event window that created its
-    first tasks. If all Host task_created events fall outside that window and
-    the projection is later rebuilt from a partial window, a long run can lose
-    its persistent run-agent and become unclaimable. A non-terminal Host run
-    must therefore always have a run-agent row in the projection; otherwise the
-    caller must replay the full event ledger.
-    """
-
-    for host_run in host_runs:
-        status_value = str(
-            getattr(
-                getattr(host_run, "status", None),
-                "value",
-                getattr(host_run, "status", ""),
-            )
-            or ""
-        )
-        if status_value in {"succeeded", "budget_exhausted", "failed", "cancelled"}:
-            continue
-        run_id = str(getattr(host_run, "run_id", "") or "")
-        if not run_id:
-            continue
-        run_tasks = [
-            task
-            for task in tasks
-            if str(getattr(task, "host_run_id", "") or "") == run_id
-        ]
-        if not run_tasks:
-            return False
-        if not any(
-            is_target_agent_task(getattr(task, "metadata", None) or {})
-            for task in run_tasks
-        ):
-            return False
-    return True
-
-
-def _store_runtime_projection(
-    engagement_id: str,
-    tasks: tuple[AgentRuntimeTask, ...],
-    *,
-    watermark: str,
-    current_phase: str,
-) -> None:
-    with _runtime_projection_lock:
-        _runtime_task_projection[engagement_id] = {
-            "watermark": watermark,
-            "tasks": tasks,
-            "phase": current_phase,
-        }
-        _trim_runtime_task_projection_locked()
-
-
-def _trim_runtime_task_projection_locked() -> None:
-    """Bound the engagement projection cache; callers hold ``_runtime_projection_lock``."""
-
-    if len(_runtime_task_projection) <= _RUNTIME_TASK_PROJECTION_LIMIT:
-        return
-    for stale_key in list(_runtime_task_projection)[
-        : _RUNTIME_TASK_PROJECTION_LIMIT // 2
-    ]:
-        _runtime_task_projection.pop(stale_key, None)
-
-
-_ENGAGEMENT_CLAIM_LOCKS: dict[str, "_EngagementClaimLock"] = {}
-
-_ENGAGEMENT_CLAIM_LOCKS_GUARD = threading.Lock()
-
-
-class _EngagementClaimLock:
-    """Thread- and process-safe claim mutex for one engagement.
-
-    Lease validation remains Journey-owned; the generic mutual exclusion is not.
-    A process-local threading lock only protected one embedded daemon. Multiple
-    control-plane processes on the same host could still race snapshot -> lease
-    -> event writes, so the lock now combines a thread lock with the mature
-    ``filelock`` primitive.
-    """
-
-    def __init__(self, engagement_id: str, *, store: Any | None = None) -> None:
-        digest = hashlib.sha256(engagement_id.encode("utf-8")).hexdigest()[:24]
-        lock_dir = Path("runtime/state/locks")
-        lock_dir.mkdir(parents=True, exist_ok=True)
-        self._thread_lock = threading.Lock()
-        self._file_lock = FileLock(str(lock_dir / f"engagement-claim-{digest}.lock"))
-        self._connection: Any | None = None
-        self._advisory_key = int.from_bytes(
-            hashlib.sha256(
-                f"engagement-claim:{engagement_id}".encode("utf-8")
-            ).digest()[:8],
-            "big",
-            signed=True,
-        )
-        engine = getattr(store, "engine", None) if store is not None else None
-        dialect = str(getattr(getattr(engine, "dialect", None), "name", "") or "")
-        self._postgres_engine = engine if dialect == "postgresql" else None
-
-    def __enter__(self) -> "_EngagementClaimLock":
-        self._thread_lock.acquire()
-        try:
-            if self._postgres_engine is not None:
-                self._connection = self._postgres_engine.connect()
-                self._connection.execute(
-                    text("SELECT pg_advisory_lock(:key)"),
-                    {"key": self._advisory_key},
-                )
-            else:
-                self._file_lock.acquire()
-        except Exception:
-            if self._connection is not None:
-                self._connection.close()
-                self._connection = None
-            self._thread_lock.release()
-            raise
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
-        try:
-            if self._connection is not None:
-                try:
-                    self._connection.execute(
-                        text("SELECT pg_advisory_unlock(:key)"),
-                        {"key": self._advisory_key},
-                    )
-                finally:
-                    self._connection.close()
-                    self._connection = None
-            else:
-                self._file_lock.release()
-        finally:
-            self._thread_lock.release()
-
-
-def _engagement_claim_lock(
-    engagement_id: str,
-    *,
-    store: Any | None = None,
-) -> _EngagementClaimLock:
-    with _ENGAGEMENT_CLAIM_LOCKS_GUARD:
-        lock = _ENGAGEMENT_CLAIM_LOCKS.get(engagement_id)
-        if lock is None:
-            lock = _EngagementClaimLock(engagement_id, store=store)
-            _ENGAGEMENT_CLAIM_LOCKS[engagement_id] = lock
-        return lock
-
-
-def _host_runs_signature(host_runs: tuple[Any, ...]) -> str:
-    """Host run state must participate in projection cache invalidation.
-
-    A host run can become terminal through scheduler paths that do not always
-    journal a host_run.completed event; without this, mission projections keep
-    reporting the pre-success status forever.
-    """
-    parts = [
-        f"{run.run_id}:{getattr(run.status, 'value', run.status)}:{run.updated_at}:{run.completed_at or ''}"
-        for run in host_runs
-    ]
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
-
-
-def _host_target_tool_call_count(
-    active_store: Any,
-    *,
-    engagement_id: str,
-    host_runs: tuple[Any, ...],
-) -> int:
-    """Count logical Host target calls from durable per-run budgets.
-
-    Host target tools are emitted as ``host.tool_batch.completed`` results, not
-    generic ``agent_runtime.tool_call_started`` events.  r52 therefore executed
-    166 calls while the task-center summary reported only the 8 Stage-1 calls.
-    """
-
-    total = 0
-    reader = getattr(active_store, "get_host_target_state", None)
-    if not callable(reader):
-        return 0
-    for run in host_runs:
-        run_id = str(getattr(run, "run_id", "") or "").strip()
-        if not run_id:
-            continue
-        try:
-            state = reader(engagement_id, run_id)
-        except Exception:  # noqa: BLE001 - a missing checkpoint means no call count
-            continue
-        if not isinstance(state, Mapping):
-            continue
-        budget = state.get("budget") if isinstance(state.get("budget"), Mapping) else {}
-        try:
-            total += max(0, int(budget.get("tool_calls_used") or 0))
-        except (TypeError, ValueError):
-            continue
-    return total
-
-
 #: File extensions that must never be mistaken for a top-level domain label
 #: (the shape that produced the bogus ``url:http://login.php`` asset node).
 
 #: Tools whose output *is* an HTTP conversation: what they report is an observation, not a guess.
-
-
-def _attack_chain_assignments(
-    selected_assets: tuple[Asset, ...],
-    attack_paths: tuple[AttackPath, ...],
-) -> dict[str, dict[str, Any]]:
-    """Assign multi-target attack paths to handoffs as ordered chain steps."""
-
-    by_id = {asset.asset_id: asset for asset in selected_assets}
-    assignments: dict[str, dict[str, Any]] = {}
-    for path in attack_paths:
-        involved = tuple(asset_id for asset_id in path.asset_ids if asset_id in by_id)
-        if len(involved) < 2:
-            continue
-        ordered: list[str] = []
-        for step in path.chain:
-            if step.asset_id in involved and step.asset_id not in ordered:
-                ordered.append(step.asset_id)
-        ordered.extend(asset_id for asset_id in involved if asset_id not in ordered)
-        for index, asset_id in enumerate(ordered, start=1):
-            assignments[asset_id] = {
-                "chain_id": path.path_id,
-                "chain_step": index,
-                "chain_total": len(ordered),
-                "chain_evidence_refs": path.evidence_refs,
-            }
-    return assignments
-
-
-def _latest_durable_target_selection(
-    store: ControlPlaneStore,
-    engagement_id: str,
-) -> tuple[str, ...]:
-    """Asset ids of the newest recorded ``targets.selected`` decision."""
-
-    for event in reversed(tuple(store.list_events(engagement_id))):
-        if str(getattr(event, "event_type", "")) != "targets.selected":
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        return tuple(
-            str(item) for item in (payload.get("asset_ids") or ()) if str(item).strip()
-        )
-    return ()
-
-
-def _reused_target_selection(
-    store: ControlPlaneStore,
-    engagement_id: str,
-    selected_assets: tuple[Asset, ...],
-) -> TargetSelectionResult:
-    """Describe an existing target selection without writing a new decision.
-
-    Used by the stage-2 hand-off builder so that a run which has already decided
-    its targets (open-mode autonomous gate or operator approval) does not record
-    a second decision for the same assets.
-    """
-
-    event = next(
-        (
-            item
-            for item in reversed(tuple(store.list_events(engagement_id)))
-            if str(getattr(item, "event_type", "")) == "targets.selected"
-        ),
-        None,
-    )
-    payload = getattr(event, "payload", {}) if event is not None else {}
-    decision_id = (
-        str(payload.get("decision_id") or "") if isinstance(payload, dict) else ""
-    )
-    decision = next(
-        (
-            item
-            for item in reversed(tuple(store.list_approvals(engagement_id)))
-            if str(getattr(item, "decision_id", "")) == decision_id
-        ),
-        None,
-    )
-    if decision is None:
-        # No decision object to reuse: fall back to recording one, which keeps
-        # the response shape valid for callers.
-        return store.select_targets(
-            engagement_id,
-            tuple(asset.asset_id for asset in selected_assets),
-            actor_id="runtime_dispatcher",
-            reason="stage-2 hand-off reuses the recorded target selection",
-        )
-    return TargetSelectionResult(
-        engagement_id=engagement_id,
-        decision=decision,
-        selected_assets=selected_assets,
-        event=event,
-    )
-
-
-def _build_stage2_handoffs(
-    store: ControlPlaneStore,
-    engagement_id: str,
-    request: HandoffPreviewRequest,
-    *,
-    model_config_store: LocalModelConfigStore,
-) -> Stage2HandoffBuild:
-    if not request.asset_ids:
-        raise ContractViolation("target selection requires at least one asset")
-    active_quotas = _active_quotas_for_engagement(store, engagement_id)
-    require_quota_available(
-        active_quotas, "deep_test_targets", requested=len(request.asset_ids)
-    )
-    selected_assets = tuple(
-        store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids
-    )
-    for asset in selected_assets:
-        require_asset_approved(asset)
-    _assessment_for_stage2_handoff(store, engagement_id, selected_assets)
-    requested_findings = {
-        str(item).strip() for item in request.finding_ids if str(item).strip()
-    }
-    if requested_findings:
-        assessment = store.get_web_assessment(engagement_id)
-        selected_asset_ids = set(request.asset_ids)
-        available_findings = {
-            finding.finding_id
-            for finding in (
-                assessment.candidate_findings if assessment is not None else ()
-            )
-            if not finding.evidence_refs
-            or any(
-                ref.target_binding.asset_id in {None} | selected_asset_ids
-                for ref in finding.evidence_refs
-            )
-        }
-        missing = requested_findings - available_findings
-        if missing:
-            raise ContractViolation(
-                "focused deep-test findings must belong to the selected assets; not found: "
-                + ", ".join(sorted(missing)[:8])
-            )
-
-    # One run decides the target selection once.  The node that
-    # prepares the hand-off used to call ``select_targets`` unconditionally, so
-    # a run where the selection had just been made (open-mode autonomous gate or
-    # an operator approval) recorded a *second* decision for the same assets.
-    # Reuse the durable decision when it already covers these assets.
-    existing_selection = _latest_durable_target_selection(store, engagement_id)
-    if existing_selection and set(existing_selection) == set(request.asset_ids):
-        selected_assets = tuple(
-            store.get_asset(engagement_id, asset_id) for asset_id in existing_selection
-        )
-        selection = _reused_target_selection(store, engagement_id, selected_assets)
-        decision_id = selection.decision.decision_id
-    else:
-        from .stage2_selection import selection_routes  # noqa: PLC0415 - one shared builder
-
-        selection = store.select_targets(
-            engagement_id,
-            request.asset_ids,
-            actor_id=request.actor_id,
-            quotas=active_quotas,
-            reason=request.reason,
-            # The same rule and the same row shape the graph's gate uses: a selection has
-            # to say which lane each target goes to and which reading chose it, whether an
-            # operator approved it or the graph selected it.
-            routes=selection_routes(
-                store,
-                engagement_id,
-                tuple(request.asset_ids),
-                source="operator_approved_handoff",
-            ),
-        )
-        selected_assets = selection.selected_assets
-        decision_id = selection.decision.decision_id
-    assessment = _assessment_for_stage2_handoff(store, engagement_id, selected_assets)
-    record = store.get_engagement(engagement_id)
-    enriched_findings = _with_validation_plans(
-        assessment.candidate_findings if assessment else (),
-        surface=assessment.web_surface if assessment else None,
-    )
-    package = build_asset_assessment_package(
-        package_id=f"pkg_{decision_id}",
-        engagement_id=engagement_id,
-        scope_snapshot=record.scope_snapshot,
-        approved_assets=selection.selected_assets,
-        relations=assessment.relations if assessment else (),
-        web_surface=assessment.web_surface if assessment else WebSurface(),
-        candidate_findings=enriched_findings,
-        evidence_refs=assessment.evidence_refs if assessment else (),
-    )
-    chain_assignments = _attack_chain_assignments(
-        selection.selected_assets,
-        assessment.attack_paths if assessment else (),
-    )
-    handoffs = tuple(
-        build_pentest_handoff(
-            package=package,
-            scope_snapshot=record.scope_snapshot,
-            target_asset_id=asset.asset_id,
-            risk_mode=request.risk_mode,
-            extra_skill_refs=request.skill_refs,
-            attack_paths=assessment.attack_paths if assessment else (),
-            chain_id=chain_assignments.get(asset.asset_id, {}).get("chain_id"),
-            chain_step=chain_assignments.get(asset.asset_id, {}).get("chain_step"),
-            chain_total=chain_assignments.get(asset.asset_id, {}).get("chain_total"),
-            chain_evidence_refs=tuple(
-                chain_assignments.get(asset.asset_id, {}).get("chain_evidence_refs")
-                or ()
-            ),
-            finding_ids=tuple(request.finding_ids),
-            # Stage 1's L4 output: each candidate finding becomes a testable
-            # hypothesis with evidence criteria, so the handoff carries work
-            # orders instead of only "assets that were assessed".
-            asm_hypotheses=tuple(
-                _asm_hypotheses_for_handoff(
-                    enriched_findings,
-                    fallback_binding=next(iter(assessment.web_surface.urls), "")
-                    if assessment
-                    else "",
-                )
-            ),
-        )
-        for asset in selection.selected_assets
-    )
-    try:
-        model_provider = model_config_store.get_role_status(
-            "host_pentest", request.model_overrides
-        )
-    except ValueError as exc:
-        raise ContractViolation(str(exc)) from exc
-    execution_plans = tuple(
-        HostExecutionPlan(
-            run_id=handoff.run_isolation.run_namespace,
-            mission_id=host_mission_id(
-                engagement_id, handoff.run_isolation.run_namespace
-            ),
-            target=TargetBinding(
-                asset_id=handoff.target.asset_id,
-                domain=handoff.target.host,
-                ip=handoff.target.ip,
-                url=handoff.target.url,
-                service=handoff.target.service,
-                port=handoff.target.port,
-                run_id=handoff.run_isolation.run_namespace,
-            ),
-            risk_mode=handoff.risk_mode,
-            model_provider=model_provider.provider,
-            model=model_provider.model,
-        )
-        for handoff in handoffs
-    )
-    return Stage2HandoffBuild(
-        target_selection=TargetSelectionResponse(
-            engagement_id=selection.engagement_id,
-            decision=selection.decision,
-            selected_assets=selection.selected_assets,
-            event=selection.event,
-        ),
-        package=package,
-        handoffs=handoffs,
-        execution_plans=execution_plans,
-        model_provider=model_provider,
-    )
-
-
-def _assessment_for_stage2_handoff(
-    store: ControlPlaneStore,
-    engagement_id: str,
-    assets: tuple[Asset, ...],
-):
-    assessment = store.get_web_assessment(engagement_id)
-    missing = stage2_web_coverage_missing_assets(assets, assessment)
-    if missing and assessment is None:
-        raise ContractViolation(
-            "Stage 2 handoff needs either direct Host targets (IP/service) or Web surface assessment for Web/domain assets; "
-            "run web-surface:probe for selected Web assets or select an explicit IP/service target"
-        )
-    if missing:
-        raise ContractViolation(
-            "Stage 2 handoff needs Web surface assessment coverage for selected Web/domain assets: "
-            + ", ".join(asset.asset_id for asset in missing)
-        )
-    return assessment
-
-
-def _langgraph_checkpoint_uri(settings: ServerSettings) -> str:
-    """Use PostgreSQL in configured deployments and durable SQLite locally."""
-
-    return (
-        settings.langgraph_checkpoint_uri
-        or settings.database_url
-        or "sqlite:///runtime/state/langgraph-checkpoints.sqlite3"
-    )
-
-
-def _purge_engagement_checkpoints(
-    engagement_id: str, checkpoint_uri: str
-) -> dict[str, int]:
-    """Purge LangGraph checkpoints belonging to a deleted engagement.
-
-    Mission/conversation/graph thread ids are deterministically derived from
-    the engagement id.  Deleting only the control-plane rows would let a later
-    task that reuses the same id resume the old graph state (e.g. a stale
-    stage1_summary/target_selection) instead of starting fresh discovery.
-    """
-
-    derived_thread_ids = tuple(
-        graph_thread_id_for(runtime_conversation_id(engagement_id, role))
-        for role in (
-            "supervisor",
-            "web_asset_intelligence",
-            "host_pentest",
-            "knowledge",
-        )
-    )
-    engine = create_engine(checkpoint_uri)
-    try:
-        with engine.begin() as conn:
-            thread_rows = (
-                conn.execute(
-                    text(
-                        "SELECT DISTINCT thread_id FROM checkpoints "
-                        "WHERE checkpoint::text LIKE :like OR thread_id IN :ids"
-                    ).bindparams(
-                        bindparam("like", value=f"%{engagement_id}%"),
-                        bindparam(
-                            "ids", value=list(derived_thread_ids), expanding=True
-                        ),
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            thread_ids = list(
-                dict.fromkeys(str(thread_id) for thread_id in thread_rows)
-            )
-            if not thread_ids:
-                return {
-                    "purged_threads": 0,
-                    "purged_checkpoints": 0,
-                    "purged_writes": 0,
-                }
-            deleted_checkpoints = (
-                conn.execute(
-                    text("DELETE FROM checkpoints WHERE thread_id IN :ids").bindparams(
-                        bindparam("ids", value=thread_ids, expanding=True)
-                    )
-                ).rowcount
-                or 0
-            )
-            deleted_writes = 0
-            for table in ("writes", "checkpoint_writes", "checkpoint_blobs"):
-                try:
-                    deleted_writes += (
-                        conn.execute(
-                            text(
-                                f"DELETE FROM {table} WHERE thread_id IN :ids"
-                            ).bindparams(
-                                bindparam("ids", value=thread_ids, expanding=True)
-                            )
-                        ).rowcount
-                        or 0
-                    )
-                except Exception:  # noqa: BLE001 - table may not exist in this checkpointer version.
-                    pass
-            return {
-                "purged_threads": len(thread_ids),
-                "purged_checkpoints": deleted_checkpoints,
-                "purged_writes": deleted_writes,
-            }
-    finally:
-        engine.dispose()
-
-
-def _redacted_checkpoint_location(uri: str) -> str:
-    """Expose checkpoint readiness without returning database credentials."""
-
-    if uri.startswith("sqlite:"):
-        return uri
-    if "://" not in uri:
-        return uri
-    scheme, remainder = uri.split("://", 1)
-    host_and_path = remainder.rsplit("@", 1)[-1]
-    return f"{scheme}://{host_and_path}"
 
 
 def _runtime_secret_fingerprint(value: str | None) -> str:
