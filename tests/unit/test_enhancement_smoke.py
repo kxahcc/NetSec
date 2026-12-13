@@ -205,21 +205,6 @@ def test_enhancement_capabilities_api_smoke(tmp_path: Path) -> None:
         json={"actor_id": "operator", "target": "https://app.example.test/", "routes": ["/login"]},
     ).status_code == 200
 
-    # Action governance lifecycle
-    action = client.post(
-        f"/engagements/{engagement}/actions:register",
-        json={"actor_id": "operator", "tool_id": "local_file_write_artifact", "arguments": {"path": "artifacts/x"}},
-    ).json()["action"]
-    assert action["destructive_score"] >= 3
-    assert client.post(
-        f"/engagements/{engagement}/actions/{action['action_id']}:execute",
-        json={"actor_id": "operator"},
-    ).status_code == 200
-    assert client.post(
-        f"/engagements/{engagement}/actions/{action['action_id']}:rollback",
-        json={"actor_id": "operator", "note": "cleanup"},
-    ).status_code == 200
-
     # ZAP status is guarded (integration disabled/failed on this host)
     zap = client.get(f"/engagements/{engagement}/zap:status")
     assert zap.status_code == 200

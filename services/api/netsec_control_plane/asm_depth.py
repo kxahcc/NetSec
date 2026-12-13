@@ -215,6 +215,62 @@ def cidr_is_a_range(value: str) -> bool:
     return network.num_addresses > 1
 
 
+def asm_scope_shape(engagement: Any, assets: Sequence[Any]) -> ScopeShape:
+    """Classify an authorised scope from target values, never asset labels."""
+
+    roots = tuple(
+        str(root or "")
+        for root in (getattr(engagement.scope_snapshot, "allowed_roots", ()) or ())
+    )
+    values = [str(getattr(asset, "value", "") or "") for asset in assets] + list(roots)
+    return ScopeShape(
+        has_url=any(value.startswith(("http://", "https://")) for value in values),
+        has_domain=any(_looks_like_domain(value) for value in values),
+        has_ip=any(_looks_like_ip_literal(value) for value in values),
+        has_cidr=any(cidr_is_a_range(value) for value in values),
+        has_asn_or_org=any(
+            value.strip().lower().startswith(("as", "asn"))
+            and value.strip()[2:].isdigit()
+            for value in values
+        ),
+        amount=len(assets) or 1,
+    )
+
+
+def _host_part(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    text = text.split("/", 1)[0]
+    if text.startswith("["):
+        return text.split("]", 1)[0].lstrip("[")
+    if text.count(":") == 1:
+        text = text.split(":", 1)[0]
+    return text
+
+
+def _looks_like_domain(value: str) -> bool:
+    host = _host_part(value)
+    if not host or _looks_like_ip_literal(host) or "/" in host or " " in host:
+        return False
+    return "." in host and not host.replace(".", "").isdigit()
+
+
+def _looks_like_ip_literal(value: str) -> bool:
+    text = _host_part(value)
+    if not text:
+        return False
+    host = text.split("/")[0].split(":")[0]
+    parts = host.split(".")
+    if len(parts) == 4 and all(
+        part.isdigit() and 0 <= int(part) <= 255 for part in parts
+    ):
+        return True
+    return ":" in text and all(char in "0123456789abcdefABCDEF:" for char in text)
+
+
 def _clamp_intensity(value: str, floor: ReconIntensity) -> ReconIntensity:
     normalized = str(value or "").strip().lower()
     if normalized not in _INTENSITY_RANK:

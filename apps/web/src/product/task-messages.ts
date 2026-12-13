@@ -50,7 +50,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   // What a Host node's execution handler asks for when it downgrades coverage (ledger C.150, D1).
   platform_auto_retry: "task.next.platformAutoRetry",
   eval_report_not_accepted: "task.next.evalReportNotAccepted",
-  host_run_terminal_task_closed: "task.next.hostRunTerminalTaskClosed",
   no_work_look_for_more_surface: "task.next.noWorkLookForMoreSurface",
   work_selected_obligation: "task.next.workSelectedObligation",
   adjust_maintenance_filters: "task.next.adjustMaintenanceFilters",
@@ -79,7 +78,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   collect_target_bound_evidence: "task.next.collectTargetBoundEvidence",
   import_knowledge_or_enable_online_search: "task.next.importKnowledgeOrEnableOnlineSearch",
   repair_then_retry_task: "task.next.repairThenRetryTask",
-  superseded_by_newer_asm_generation: "task.next.supersededByNewerAsmGeneration",
   review_pending_action: "task.next.reviewPendingAction",
   // The cockpit's own two steps when nothing else names one.
   continue_or_fork_paused_session: "task.next.continueOrForkPausedSession",

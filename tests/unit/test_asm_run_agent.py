@@ -16,7 +16,6 @@ from netsec_control_plane.asm_depth import (
     ASM_MAX_RUN_AGENT_GENERATIONS,
     AsmDepthState,
     ReconPlan,
-    advance_asm_depth,
     asm_applicable_unwalked_gates,
     asm_depth_task_metadata,
     asm_run_agent_generation_count,
@@ -392,7 +391,7 @@ class _Engagement:
 def test_scope_shape_classifies_a_single_url_ip_target_as_direct() -> None:
     """A bare-IP URL must not inherit the domain lane from an asset_type label."""
 
-    from netsec_control_plane.app import _asm_scope_shape
+    from netsec_control_plane.asm_depth import asm_scope_shape
 
     engagement = _Engagement(["192.168.78.1/32", "http://192.168.78.1:9100/"])
     # The discovery layer routinely labels the URL's host a "subdomain".
@@ -400,7 +399,7 @@ def test_scope_shape_classifies_a_single_url_ip_target_as_direct() -> None:
         _Asset("a-sub", "192.168.78.1:9100", "subdomain"),
         _Asset("a-url", "http://192.168.78.1:9100/", "url"),
     ]
-    shape = _asm_scope_shape(engagement, assets)
+    shape = asm_scope_shape(engagement, assets)
     assert shape.has_url is True
     assert shape.has_domain is False, "an IP host must not be classified as a domain"
     assert shape.has_ip is True
@@ -427,10 +426,10 @@ def test_pure_url_scope_stays_in_the_web_lane_only() -> None:
 
 
 def test_scope_shape_recognises_a_real_domain_scope() -> None:
-    from netsec_control_plane.app import _asm_scope_shape
+    from netsec_control_plane.asm_depth import asm_scope_shape
 
     engagement = _Engagement(["example.test"])
-    shape = _asm_scope_shape(engagement, [_Asset("a-1", "www.example.test", "subdomain")])
+    shape = asm_scope_shape(engagement, [_Asset("a-1", "www.example.test", "subdomain")])
     assert shape.has_domain is True
     assert shape.has_ip is False
     plan = build_recon_plan(shape)
