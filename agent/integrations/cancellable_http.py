@@ -58,6 +58,12 @@ def cancellable_http_request(
 
     outcome: dict[str, Any] = {}
 
+    def _close_client() -> None:
+        try:
+            client.close()
+        except BaseException:
+            pass
+
     def _request() -> None:
         try:
             response = client.request(method, url, headers=headers, content=content)
@@ -67,14 +73,22 @@ def cancellable_http_request(
             )
         except BaseException as exc:  # noqa: BLE001 - returned to the caller below.
             outcome["error"] = exc
+        finally:
+            _close_client()
 
     worker = threading.Thread(target=_request, name="integration-http", daemon=True)
     worker.start()
     while worker.is_alive():
         worker.join(0.05)
         if _is_cancelled(cancellation):
-            client.close()
-            worker.join(1.0)
+            # Closing from the request thread can itself block on the transport
+            # lock under load. Cancellation latency is part of the contract, so
+            # wake the transport in a helper and return now.
+            threading.Thread(
+                target=_close_client,
+                name="integration-http-cancel",
+                daemon=True,
+            ).start()
             raise CancellableHTTPCancelled(_cancellation_reason(cancellation))
     worker.join()
 
