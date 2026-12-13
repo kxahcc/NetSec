@@ -4014,7 +4014,9 @@ agent context golden/forced skills/knowledge、runtime projection、create_app�
 - 新增 `ctf` pack：安全列出 ZIP/TAR 内容，以及只产生 candidate observation 的 flag scan。
 
 这些能力通过同一个 AgentKernel/ToolRuntime/Judge/report 链验证。新增直接原语测试和
-8-domain real holdout；相关聚合 `65 passed`。未启动 live run。
+8-domain real holdout；Runtime V3 聚合 `354 passed`。release regression gate 在 clean
+code commit `5cd8f0407` 上通过：unit `3589 passed`、guard、deterministic replay、frontend
+typecheck/build/bundle、wheel 全部通过，failures 为 0；holdout `154 passed`。未启动 live run。
 
 ### R245 Control-plane 巨型聚合文件物理拆分（2026-12-13）
 
