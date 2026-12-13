@@ -38,7 +38,7 @@ ASSETS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("任务/租约/池/看门狗", (("services/api/netsec_legacy_v2_runtime/agent_worker_daemon.py", "class AgentWorkerDaemon"),)),
     ("checkpoint 与续跑", (("services/api/netsec_control_plane/recovery.py", ""), ("services/api/netsec_control_plane/agent_actions.py", "host_resume"))),
     ("判定台账与举证责任", (("services/api/netsec_control_plane/judgement_ledger.py", "class JudgementLedger"), ("services/api/netsec_control_plane/evidence_standards.py", ""))),
-    ("报告写手与导出", (("services/api/netsec_control_plane/reporting.py", "def build_engagement_report"), ("services/api/netsec_control_plane/report_export.py", "def findings_csv"))),
+    ("报告写手与导出", (("services/api/netsec_control_plane/report_builder.py", "def build_engagement_report"), ("services/api/netsec_control_plane/report_export.py", "def findings_csv"))),
     ("技能/知识/情报库与批准门", (("services/api/netsec_control_plane/evidence_learning.py", "def suggested_learning_summary"), ("services/api/netsec_control_plane/intel_policy.py", "def can_be_methodology"))),
     ("前端外壳", (("apps/web/src/app/App.tsx", "AppLayout"), ("apps/web/src/app-support.ts", "WORKSPACE_META"))),
 )

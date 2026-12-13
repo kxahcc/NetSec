@@ -3999,7 +3999,9 @@ Ruff、compileall、`git diff --check` 通过。
 
 `reporting.py` 变为 714 行稳定 facade，继续 re-export 所有公开/历史测试符号。恢复
 `ledger_for_events_cached` facade 名称以保持既有 monkeypatch 契约。audit 本地化 guard
-扩展为搜索 report_builder 模块；验收规则不变。新增架构门禁止 builder 回流。
+扩展为搜索 report_builder 模块；验收规则不变。generic report-snapshot guard 和
+constraint-check 的“报告写手与导出”定位更新到 `report_builder.py`，资产验收语义不变。
+新增架构门禁止 builder 回流。
 
 规模：`reporting.py` 4,018 -> 714；`report_builder.py` 3,434 行。定向验证：
 全部 report unit/guard 与 architecture contract 共 `261 passed`；

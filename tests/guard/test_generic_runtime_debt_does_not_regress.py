@@ -196,7 +196,7 @@ def test_generic_parallel_tool_batching_uses_langgraph_tool_node() -> None:
 
 def test_host_reports_freeze_one_canonical_snapshot() -> None:
     session = _source("services/api/netsec_legacy_v2_runtime/host_target_session.py")
-    reporting = _source("services/api/netsec_control_plane/reporting.py")
+    reporting = _source("services/api/netsec_control_plane/report_builder.py")
 
     assert "build_host_report_snapshot(state, domain_ledger)" in session
     assert 'payload["report_snapshot"] = report_snapshot.model_dump(mode="json")' in session
