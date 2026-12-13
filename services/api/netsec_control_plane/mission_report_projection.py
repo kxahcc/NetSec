@@ -49,6 +49,12 @@ from .reporting import (
 def _compat_hook(name: str, default):
     module = sys.modules.get("netsec_control_plane.app")
     candidate = getattr(module, name, None) if module is not None else None
+    if (
+        candidate is not None
+        and getattr(candidate, "__module__", "") == __name__
+        and getattr(candidate, "__name__", "") == name
+    ):
+        candidate = None
     return candidate if callable(candidate) else default
 
 
