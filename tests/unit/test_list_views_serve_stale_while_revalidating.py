@@ -52,7 +52,9 @@ def test_a_stale_value_is_served_at_once_and_refreshed_behind_the_request() -> N
     assert result == "stale", "the request should have been served the stale view"
     assert elapsed < 0.05, f"the stale view was not served at once ({elapsed:.3f}s)"
     assert _wait_for(lambda: calls == ["rebuilt"]), "no background refresh was started"
-    assert _wait_for(lambda: cache.get("k") == "fresh"), "the refreshed value was not stored"
+    assert _wait_for(lambda: cache.get("k") == "fresh"), (
+        "the refreshed value was not stored"
+    )
 
 
 def test_the_first_call_still_builds_in_request() -> None:
@@ -75,8 +77,12 @@ def test_marking_stale_keeps_the_value_for_the_next_request() -> None:
     elapsed = time.monotonic() - started
 
     assert result == "old", "a stale projection should not clear its cached list view"
-    assert elapsed < 0.05, f"the stale list view was rebuilt synchronously ({elapsed:.3f}s)"
-    assert _wait_for(lambda: calls == ["rebuilt"]), "the stale list view was not refreshed in background"
+    assert elapsed < 0.05, (
+        f"the stale list view was rebuilt synchronously ({elapsed:.3f}s)"
+    )
+    assert _wait_for(lambda: calls == ["rebuilt"]), (
+        "the stale list view was not refreshed in background"
+    )
     assert _wait_for(lambda: cache.get("k") == "new")
 
 
@@ -85,7 +91,12 @@ def test_the_three_list_routes_go_through_the_stale_path() -> None:
 
     from pathlib import Path
 
-    root = Path(__file__).resolve().parents[2] / "services" / "api" / "netsec_control_plane"
+    root = (
+        Path(__file__).resolve().parents[2]
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+    )
     for filename, key in (
         ("route_engagements_misc.py", "engagements_view_cache.serve("),
         ("route_missions.py", "missions_view_cache.serve("),
@@ -123,7 +134,7 @@ def test_cold_start_warms_the_two_global_list_caches() -> None:
         / "services"
         / "api"
         / "netsec_control_plane"
-        / "app.py"
+        / "app_cold_start.py"
     ).read_text(encoding="utf-8")
     assert "missions_view_cache.set(" in source
     assert "conversations_view_cache.set(" in source

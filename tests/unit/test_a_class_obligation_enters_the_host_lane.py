@@ -34,12 +34,14 @@ def test_a_class_is_not_a_surface_fact() -> None:
 
 
 def test_the_branch_splits_before_it_experiments() -> None:
-    source = (
+    root = (
         Path(__file__).resolve().parents[2]
         / "services"
         / "api"
         / "netsec_control_plane"
-        / "agent_framework_bridge.py"
+    )
+    source = (root / "agent_framework_bridge.py").read_text(encoding="utf-8") + (
+        root / "agent_framework_obligation_runtime.py"
     ).read_text(encoding="utf-8")
     split = source.index("class_obligation = not is_surface_fact_class(")
     experiment = source.index("experiment = _prove_obligation_by_experiment(", split)

@@ -6,6 +6,7 @@ render probe guidance.  The three probes are the only checks the control plane
 runs itself, and each decides its verdict from protocol behaviour; nothing here
 may depend on a target's own wording.
 """
+
 import re
 
 from netsec_legacy_v2_runtime.agent_worker_runner import _proof_channel_module_key
@@ -46,8 +47,14 @@ def test_channel_keys_are_identity_not_inferred_class():
     """Keys now match a channel against its own verdicts by identity; the class
     it carries comes from its structured `category`."""
 
-    assert _proof_channel_module_key("candidate:module-href-weak_id") == "module-href-weak_id"
-    assert _proof_channel_module_key("candidate:module-href-weak-id") == "module-href-weak-id"
+    assert (
+        _proof_channel_module_key("candidate:module-href-weak_id")
+        == "module-href-weak_id"
+    )
+    assert (
+        _proof_channel_module_key("candidate:module-href-weak-id")
+        == "module-href-weak-id"
+    )
 
 
 def test_platform_probe_specs_carry_no_method_text():
@@ -71,6 +78,7 @@ def test_platform_probe_specs_carry_no_method_text():
 
 def test_setup_unauth_not_misclassified_as_auth():
     from netsec_legacy_v2_runtime.agent_worker_runner import _proof_channel_module_key
+
     assert _proof_channel_module_key("setup_unauth") == "setup_unauth"
 
 
@@ -81,7 +89,13 @@ def test_no_mangled_guidance_question_marks():
     ):
         text = open(path, encoding="utf-8-sig").read()
         assert not re.search(r"[?]{6,}", text), path
-    app_text = open("services/api/netsec_control_plane/app.py", encoding="utf-8-sig").read()
+    app_text = "".join(
+        open(path, encoding="utf-8-sig").read()
+        for path in (
+            "services/api/netsec_control_plane/app.py",
+            "services/api/netsec_control_plane/coverage_evidence_service.py",
+        )
+    )
     # The guidance must point at structured verdicts + evidence, not at a
     # magic marker the system would "auto-confirm" from.
     assert "evidence_judgements" in app_text

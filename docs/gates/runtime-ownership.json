@@ -46,7 +46,7 @@
       "description": "Rejects persisted legacy Host stage task metadata at the claim boundary."
     },
     "report_writer_lifecycle": {
-      "module": "services/api/netsec_control_plane/app.py",
+      "module": "services/api/netsec_control_plane/report_writer_service.py",
       "symbols": ["_enqueue_report_writer", "_run_report_writer_direct"],
       "description": "The only report-writer launch and task-lifecycle owner."
     },
