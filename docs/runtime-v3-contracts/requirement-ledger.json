@@ -538,7 +538,8 @@
         "tests/unit/test_runtime_v3_capability_packs.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md"
       ],
       "blocking": true,
       "notes": "CapabilityPackDefinition and pack metadata roundtrip through contracts.",
@@ -554,7 +555,8 @@
         "tests/unit/test_runtime_v3_capability_packs.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md"
       ],
       "blocking": true,
       "notes": "capability.search activates packs and durable catalog observations restore active packs on resume.",
@@ -570,7 +572,8 @@
         "tests/unit/test_runtime_v3_domain_packs.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md"
       ],
       "blocking": true,
       "notes": "Web/API and browser capabilities have capability-specific handlers and pass toy requests.",
@@ -586,7 +589,8 @@
         "tests/unit/test_runtime_v3_domain_packs.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md"
       ],
       "blocking": true,
       "notes": "Exec routes to the process handler and whitebox routes to workspace file read.",
@@ -602,7 +606,8 @@
         "tests/unit/test_runtime_v3_domain_packs.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md"
       ],
       "blocking": true,
       "notes": "Crypto decode, binary inspection and forensic identification toy tasks pass.",
@@ -618,7 +623,8 @@
         "tests/unit/test_runtime_v3_domain_packs.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md"
       ],
       "blocking": true,
       "notes": "Host process and injectable AD directory query capability are declared; AD toy query passes.",
@@ -634,7 +640,8 @@
         "tests/unit/test_runtime_v3_domain_packs.py"
       ],
       "evidence": [
-        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md"
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md"
       ],
       "blocking": true,
       "notes": "Six domains complete toy tasks through the same AgentKernel/ToolRuntime via descriptors and adapters.",
@@ -652,6 +659,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md",
         "docs/gates/release-regression-baseline.json"
       ],
       "blocking": true,
@@ -1528,6 +1536,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md",
         "configs/runtime-v3-environment-profiles.yaml"
       ],
       "blocking": true,
@@ -1546,6 +1555,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md",
         "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
       ],
       "blocking": true,

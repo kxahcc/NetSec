@@ -2,6 +2,12 @@
 
 Authority: root `最终改进方案.md`, Phase 3 and Chapter 12.
 
+Implementation blueprint:
+[22-phase-3-implementation-blueprint.md](22-phase-3-implementation-blueprint.md).
+That document fixes slice order, ownership, state transitions, failure
+semantics and acceptance evidence for implementation. This contract remains
+the normative capability boundary.
+
 ## Scope
 
 Capability packs add domain tools without changing AgentKernel, Judge,

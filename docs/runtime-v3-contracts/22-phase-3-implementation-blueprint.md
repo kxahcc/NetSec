@@ -1,0 +1,569 @@
+# Phase 3 Implementation Blueprint
+
+Status: implementation plan  
+Authority: root `最终改进方案.md`, `04-capability-and-environment.md`,
+`14-phase-3-capability-packs.md`, `16-phase-5-task-benchmark-adapter.md`, and
+`18-phase-7-headless-cli.md`.
+
+This document turns Phase 3 into an executable work plan. It does not create a
+second architecture authority. If this document conflicts with the root plan or
+the capability/environment contracts, those higher layers win.
+
+## 1. Closed Prerequisites
+
+Phase 3 implementation may proceed from the R248 baseline:
+
+- clean code commit `eedb280afa16654d5b6d4d14d296f97e5a84491a`;
+- release unit `3595 passed`, guard `174 passed`, deterministic replay passed;
+- frontend typecheck/build/bundle passed;
+- holdout `154 passed`;
+- no live run is included in this evidence.
+
+The control-plane ownership gate now enforces:
+
+- aggregate `app.py <= 2700`, `app_helpers.py <= 3100`,
+  bridge `<= 2450`, runtime `<= 2600`;
+- `create_app <= 850` lines;
+- every other top-level control-plane function `<= 650` lines;
+- every non-test control-plane source file `<= 3200` lines;
+- every registered owner/projection module `<= 3000` lines.
+
+## 2. Goal
+
+Phase 3 must make Runtime V3 capable across web/API, generic execution,
+cryptography, binary/reverse, forensics, CTF/challenge and host/AD tasks without
+adding task-specific branches to:
+
+- AgentKernel action/observation semantics;
+- Judge or Outcome Verifier authority;
+- terminal/settlement logic;
+- model-command parsing;
+- frontend business logic.
+
+The intended extension boundary is:
+
+```text
+new domain       -> capability manifest + provider handlers
+new deployment   -> ExecutionEnvironment profile + provider adapters
+new benchmark    -> declarative TaskAdapterSpec + evaluator oracle
+new MCP service  -> MCP descriptor + provider adapter
+```
+
+Adding one of the above must not require editing Host claim contracts, report
+settlement, benchmark-name conditions or fixed command parsers.
+
+## 3. Non-Goals
+
+- Do not upload or depend on the complete development Kali VM.
+- Do not turn task text, benchmark names, file names or model prose into domain
+  routing rules.
+- Do not make the platform choose the next security mechanism for the model.
+- Do not require the model to maintain observation, evidence, artifact,
+  obligation or settlement handles.
+- Do not make evaluator acceptance depend on platform shape matching alone.
+- Do not add a second model-visible tool system or V2 ToolSpec bridge.
+- Do not treat a missing provider, missing binary or unsupported benchmark as a
+  Host crash.
+
+## 4. Decision and Authority Boundary
+
+| Decision | Owner | V3 contract |
+| --- | --- | --- |
+| Goal interpretation, hypothesis, next mechanism, tool choice, claim scope | model | semantic action |
+| Scope, policy, approvals, effect class | platform | ToolRuntime |
+| Provider selection inside the declared chain | platform | capability resolution |
+| Observation normalization, artifact/evidence identity | platform | observation/evidence ledger |
+| Claim judgment | Judge | evidence-bound verdict |
+| Objective verifier outcome | Verifier | OutcomeContract |
+| Official challenge verdict | evaluator/oracle | EvaluatorFeedback |
+| Terminal state, cleanup debt, report provenance | platform | kernel/termination/report |
+
+The model sees capability descriptions and observations, not provider internals.
+The platform sees provider identity and evidence identity, not a requirement to
+parse arbitrary model-authored command syntax.
+
+## 5. Target Architecture
+
+```text
+Challenge / Adapter
+  -> TaskSpec + OutcomeContract + optional EvaluatorContract
+       -> ExecutionEnvironment profile
+       -> CapabilityPack catalog ceiling
+       -> CapabilityPackRegistry
+            -> core capabilities
+            -> domain capabilities
+            -> MCP capabilities
+       -> preflight
+       -> AgentKernel
+            -> ModelPort
+            -> RuntimeV3ContextBuilder
+            -> ToolPort / ToolRuntime
+                 -> provider chain
+                 -> local/container/platform/MCP/Python/QuickJS handler
+            -> EvidenceLedger / Judge
+            -> Verifier / Evaluator
+            -> EventStore / Checkpoint
+       -> report + terminal projection
+```
+
+Dependency direction remains:
+
+```text
+contracts
+  <- runtime_v3 core
+       <- control-plane composition
+            <- API / headless CLI
+                 <- frontend
+```
+
+## 6. Capability Manifest
+
+### 6.1 Required identity
+
+Each pack manifest must have:
+
+- stable `pack_id`;
+- `version`;
+- `owner`;
+- `source` URI or reviewed provenance label;
+- domains and human-readable description;
+- dependencies;
+- capability descriptors;
+- deterministic `manifest_hash`;
+- optional reviewed metadata.
+
+The hash binds version, owner, source, dependencies, capability schemas,
+provider chains and effect metadata. It is not derived from active task,
+benchmark, prompt history or target.
+
+### 6.2 Capability descriptor
+
+Each capability declares:
+
+- stable capability ID;
+- domain tags;
+- semantic description used by capability search;
+- bounded JSON input schema;
+- output/observation kinds;
+- static effect class;
+- optional argument-driven effect policy;
+- scope requirement;
+- provider chain;
+- timeout, risk and cost class;
+- cleanup requirement;
+- provider-specific metadata.
+
+### 6.3 Validation
+
+Fail closed on:
+
+- duplicate pack IDs;
+- duplicate capability IDs across packs;
+- missing or cyclic pack dependencies;
+- dependency outside the environment ceiling;
+- malformed effect policy;
+- missing capability handler for every advertised local provider;
+- invalid provider ordering.
+
+Failure is a typed observation before or during execution, never an import-time
+crash caused by one optional domain.
+
+## 7. Execution Environment and Provider Chain
+
+### 7.1 Environment contract
+
+`ExecutionEnvironmentSpec` stays the single deployment descriptor:
+
+- kind: local VM, container, platform sandbox, remote MCP or hybrid;
+- workspace and artifact roots;
+- network and filesystem policy;
+- shell/browser/binary/long-process/persistent-workspace support;
+- `allowed_packs` ceiling;
+- advertised provider kinds;
+- resource and deadline limits.
+
+### 7.2 Resolution algorithm
+
+For each capability:
+
+1. intersect installed catalog with environment `allowed_packs`;
+2. resolve the ordered provider chain against advertised providers and
+   registered handlers;
+3. run preflight for binary/runtime dependencies;
+4. expose only available or explicitly unverified capabilities to the model;
+5. project unavailable reasons into `ContextWorkboard.capability_health`.
+
+Read-only capabilities may advance to the next provider after timeout or
+transport failure. Mutating/external-side-effect capabilities must stop after a
+possible effect and enter readback/cleanup handling.
+
+### 7.3 Provider interface
+
+```python
+CapabilityHandler(
+    arguments: Mapping[str, Any],
+    task: TaskSpec,
+    provider: CapabilityProviderKind,
+) -> Observation | Mapping[str, Any]
+```
+
+The interface stays semantic. Provider implementations own local path, remote
+endpoint, MCP naming and transport details.
+
+## 8. Dynamic Discovery and Activation
+
+The installed catalog, environment ceiling and active pack set are distinct.
+
+- Initial active packs come from adapter/request data intersected with the
+  environment ceiling.
+- `capability.search` searches descriptions and observed gaps.
+- Search returns manifest hash, provenance, dependency closure and matching
+  capability IDs.
+- Activation adds the dependency closure atomically inside the ceiling.
+- Active manifests are restored from durable observations/checkpoints on resume.
+- Inactive capabilities are not exposed as model callable tools.
+- Search/activation changes only the volatile context tail; it never rewrites
+  the stable prefix or historical events.
+
+## 9. Domain Pack Design
+
+Domain code is limited to:
+
+- declarative capability descriptors;
+- provider handlers;
+- pure domain primitives;
+- optional fixed-argv read-only CLI wrappers;
+- domain-specific tests and fixtures.
+
+Domain packs must not own:
+
+- Host stages or claim lifecycle;
+- settlement/repair DSL;
+- benchmark terminal decisions;
+- frontend state;
+- global target routing.
+
+### 9.1 Initial pack set
+
+| Pack | Required capabilities | Provider expectations |
+| --- | --- | --- |
+| web-api | HTTP, browser, OpenAPI/schema inspection, session handling | local process, platform API, MCP, Python |
+| exec-whitebox | shell, file read/write/patch, search, process/session | native/container/platform/MCP |
+| crypto | encodings, hashes, number theory, RSA/ECC helpers, z3/openssl optional | Python, native process, remote compute |
+| binary-re | file identity, strings, ELF, disassembly, symbols, mitigations, gdb/r2 optional | native/container/platform/MCP |
+| forensics | metadata, signatures, archives, pcap, disk/memory tools | native/container/platform/MCP |
+| ctf | archive inspection, flag-candidate scan, script execution | Python/native/platform |
+| host-ad | nmap, SMB, NetExec, impacket, credentials, AD discovery | native/platform/MCP |
+| mcp | approved remote tools/resources | remote MCP only |
+
+Domain outputs remain untrusted observations until evidence, Judge and
+objective authority close them.
+
+## 10. ChallengeSession
+
+Competition and headless execution require a first-class session object rather
+than a collection of process-local closures.
+
+### 10.1 Session fields
+
+- `session_id`, `challenge_id`, `run_id`;
+- task prompt and attachments;
+- environment profile and provider catalog snapshot;
+- adapter/evaluator contract snapshot;
+- workspace, artifact and SQLite paths;
+- wall-clock deadline, model/tool/token budgets;
+- cancellation token and process/container handles;
+- log retention and artifact retention policy;
+- terminal result and cleanup state.
+
+### 10.2 Lifecycle
+
+```text
+created
+  -> validated
+  -> environment_resolved
+  -> running
+       -> paused | recovering | awaiting_evaluator
+  -> succeeded | partial | failed | cancelled
+  -> cleaned
+```
+
+`cancelled` and `failed` must still run cleanup and flush durable evidence.
+
+### 10.3 Concurrency
+
+Support multiple sessions in one process with:
+
+- isolated run IDs and workspaces;
+- per-session deadlines and cancellation;
+- bounded model/tool concurrency;
+- no shared mutable capability active-set;
+- deterministic event ordering per run;
+- rate-limit/provider quota coordination at the platform boundary.
+
+## 11. Adapter, Evaluator and Oracle
+
+Adapters are declarative and contain no vulnerability reasoning.
+
+```yaml
+adapter_id: ...
+task_type: benchmark | ctf | web | ...
+objective: ...
+target: ...
+capability_packs: [...]
+outcome_contract: ...
+evaluator:
+  submission: ...
+  response: ...
+  oracle: optional
+termination:
+  mode: evaluator
+```
+
+Rules:
+
+- evaluator verdict is the only accepted benchmark/CTF success authority;
+- platform shape match is not proof of official acceptance;
+- every evaluator verdict/failure/pending state becomes model-visible feedback;
+- pending responses are bounded by deadline and poll contract;
+- unknown evaluator schema fails configuration validation, not Host execution;
+- adding a benchmark changes adapter data only.
+
+## 12. Model Context, Cache and Memory
+
+Mandatory context layout:
+
+```text
+stable prefix:
+  kernel rules
+  task objective + adapter contract
+  core tool protocol
+  stable capability manifest index
+
+append-only tail:
+  recent observations
+  evidence pointers
+  capability health
+  active pack additions
+  evaluator feedback
+  budget/deadline state
+```
+
+Rules:
+
+- inactive capability schemas are loaded only after activation;
+- observations retain bounded excerpts plus artifact pointers;
+- model context never contains artifact/evidence/observation IDs as required
+  user-maintained handles;
+- compact exceptional state from stable roots, not by rewriting history;
+- cache target remains `>=90%` for the Host/model loop where provider supports
+  prefix caching;
+- memory/knowledge are optional and never required for portable execution.
+
+## 13. Failure, Retry and Recovery
+
+All failures are typed:
+
+- invalid model action;
+- unavailable capability;
+- unavailable provider;
+- scope/policy denial;
+- approval pending/rejected;
+- timeout/transport/tool crash;
+- evaluator pending/rejected/unreachable;
+- protocol/provider failure;
+- cancellation/deadline;
+- cleanup unverified.
+
+Retry policy:
+
+- model protocol repair is bounded and feedback-driven;
+- read-only provider fallback is allowed only inside the declared chain;
+- mutation fallback is forbidden after a possible target effect;
+- transient remote failures use bounded backoff and idempotency keys;
+- resume loads events, checkpoint, active manifests, observations, approvals and
+  cleanup debt before selecting the next action;
+- exhausted budget/deadline is reported honestly.
+
+## 14. Security and Isolation
+
+- scope checks use complete target values, including scheme-less host:port/path;
+- evaluator/oracle endpoints are separately authorized;
+- secrets enter through environment/secret provider and never model context;
+- remote MCP tools are approved and scoped like native capabilities;
+- providers report effect class before execution;
+- mutations require baseline, compensating action and post-readback before
+  cleanup is considered complete;
+- session workspaces cannot escape artifact/workspace roots;
+- logs redact credentials and model keys;
+- competition containers default to least privilege and no external network
+  unless explicitly authorized.
+
+## 15. Packaging and Deployment Modes
+
+### Local Full
+
+Control plane + UI + SQLite/PostgreSQL + full local providers.
+
+### Container Portable
+
+Single-process CLI, SQLite, artifact volume, Python/curl/openssl core tools,
+optional domain layers, no UI/PostgreSQL/Docker dependency.
+
+### Platform Sandbox / MCP-only
+
+Thin model/state/report orchestrator; shell/browser/binary/evaluator provided by
+platform API or MCP. Missing capabilities are observations and may produce a
+truthful partial result.
+
+### Self-hosted API
+
+The same core runs behind a solve endpoint; challenge target and evaluator are
+compiled from an adapter.
+
+## 16. Proposed Code Organization
+
+| Responsibility | Existing owner | Target additions |
+| --- | --- | --- |
+| contracts | `packages/contracts/netsec_runtime_v3_contracts` | manifest/session/retention fields only if contracts require them |
+| kernel | `runtime_v3/kernel.py` | no domain logic; consume capability/observation ports |
+| tool runtime | `runtime_v3/tool_runtime.py` | provider-neutral execution; scope/effect/cleanup |
+| capability packs | `runtime_v3/capability_packs.py` | manifest validation, activation, provenance |
+| domain handlers | `runtime_v3/domain_packs.py`, `external_domain_tools.py` | domain blocks only |
+| provider adapters | `runtime_v3/providers.py` | local/container/platform/MCP/Python/QuickJS |
+| environment | `runtime_v3_environment.py` | profile parsing and capability report |
+| adapters/evaluator | `runtime_v3/adapters.py` | declarative submission/oracle response schemas |
+| product manager | `runtime_v3_execution.py` | orchestration only, no domain branches |
+| headless | `services/runtime-v3-cli` | ChallengeSession, deadline/cancel/artifacts/multi-run support |
+| evidence/report | `runtime_v3/evidence.py`, `reporting.py` | canonical evidence and report provenance |
+
+New implementation must remain behind the ownership limits in
+`21-runtime-architecture-map.md`.
+
+## 17. Implementation Slices
+
+### P3.0 Manifest and provenance — implemented
+
+- manifest hash/version/owner/source/dependencies;
+- duplicate/cycle/missing-dependency rejection;
+- search provenance and dependency-closure activation.
+
+Exit tests: manifest contract tests and search restoration.
+
+### P3.1 Provider matrix — partial
+
+Implement:
+
+- fake local/container/platform/MCP/Python/QuickJS providers;
+- missing-handler and missing-binary observations;
+- read-only fallback vs mutation no-fallback;
+- capability health projection and restoration.
+
+### P3.2 Dynamic catalog — partial
+
+Implement:
+
+- installed/ceiling/active set invariants;
+- activation/deactivation with dependency closure;
+- stable-prefix cache behavior under activation;
+- context-tail observation and resume restoration.
+
+### P3.3 Domain packs — experimental
+
+Complete vertical slices in order:
+
+1. web/API;
+2. generic exec/whitebox;
+3. crypto;
+4. binary/RE;
+5. forensics;
+6. CTF;
+7. host/AD.
+
+Each slice needs a real toy task, provider matrix, evidence path, Judge path,
+terminal path and capability-floor test.
+
+### P3.4 ChallengeSession — not complete
+
+Implement session lifecycle, deadlines, cancellation, isolation, cleanup,
+artifact/log retention, multi-run scheduling and restart recovery in the
+headless runtime.
+
+### P3.5 Adapter/oracle — partial
+
+Implement:
+
+- adapter schema validation and versioning;
+- evaluator/oracle feedback into model context;
+- pending/deadline/rejected/unreachable behavior;
+- adapter-only extension test using an unseen local fake benchmark.
+
+### P3.6 Portable packaging — partial
+
+Implement:
+
+- deterministic portable image/package;
+- SQLite/artifact-only startup;
+- MCP/platform provider mode;
+- image size/dependency manifest;
+- no UI/PostgreSQL/Kali-only binary assumption.
+
+### P3.7 Competition harness — not complete
+
+Implement:
+
+- task read/parse;
+- target and attachment discovery;
+- solve loop;
+- flag/solution extraction;
+- evaluator submission and feedback;
+- exit code/result/report/artifact collection.
+
+Cyber Arena, TSecBench and future benchmark adapters use this harness through
+task adapter data. No competition name enters kernel or Host contracts.
+
+### P3.8 Acceptance — blocking
+
+Phase 3 is complete only after P3.0-P3.7 exit gates, clean release, holdout and
+unseen challenge tests pass.
+
+## 18. Test Matrix
+
+| Layer | Required cases |
+| --- | --- |
+| manifest | hash stability, duplicate identity, dependency cycle, provenance |
+| environment | local/container/platform/MCP/hybrid capability reports |
+| providers | missing handler, missing binary, timeout, fallback, no-mutation fallback |
+| discovery | initial catalog, dynamic activation, ceiling denial, restore |
+| context | stable prefix, append-only tail, inactive schema omission, cache target |
+| domain | at least one toy task per domain through the same kernel |
+| evidence | evidence-bound claim and accepted finding identity |
+| evaluator | accepted/rejected/pending/unreachable and exact official verdict |
+| recovery | restart, expired lease, resume, cancellation, deadline, cleanup debt |
+| portability | no UI/PostgreSQL/Docker/Kali-only dependency in container mode |
+| adapter | unseen fake benchmark added without kernel/Judge/settlement edits |
+| routing | no benchmark/domain-specific branch in generic runtime |
+| package | reproducible build, version manifest and same-package smoke run |
+
+## 19. Exit Criteria
+
+Phase 3 passes only when:
+
+1. every slice has contract, fail-first, fake-provider and held-out evidence;
+2. `capability.search` and activation are dynamic and restorable;
+3. seven domain packs run through one AgentKernel/ToolRuntime/Judge/report chain;
+4. unseen adapter/challenge runs without kernel/Judge/settlement/command-parser
+   edits;
+5. missing capability/provider returns a typed observation and never crashes;
+6. cache/turn/cost metrics satisfy the frozen ratchet;
+7. clean release and holdout pass;
+8. portable CLI runs from one prompt/file to a truthful terminal result;
+9. no benchmark/target-specific literals exist in generic runtime;
+10. implementation and requirement ledger evidence are updated.
+
+## 20. Immediate Next Slice
+
+After this design is accepted, implement P3.1 provider matrix before adding more
+domain tools. The first deliverables are fake platform/MCP providers, environment
+profile matrix tests, capability-health restoration and mutation fallback tests.
+No live contest run is allowed to substitute for those gates.

@@ -4051,6 +4051,34 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R249 Phase 3 detailed implementation blueprint（2026-12-14）
+
+前置收口确认：
+
+- R248 code tag `runtime-v3-r248` / commit `eedb280af`；
+- release unit `3595 passed`、guard `174 passed`、holdout `154 passed`；
+- deterministic replay、frontend typecheck/build/bundle 和 package gate 通过；
+- worktree clean，未启动 live run。
+
+新增 `docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md`，把 Phase 3
+从原则清单升级为执行蓝图，固定：
+
+- model/platform 决策边界；
+- capability manifest/hash/provenance/依赖闭包；
+- ExecutionEnvironment 与 provider chain 解析；
+- dynamic catalog/active pack/preflight/restore；
+- seven-domain capability pack 与 provider 边界；
+- ChallengeSession 生命周期、隔离、deadline、cancel、cleanup 和保留策略；
+- declarative adapter/evaluator/oracle feedback；
+- stable context prefix、append-only tail、cache 和 portable memory；
+- provider/tool/evaluator/recovery 失败语义；
+- local full、container portable、platform sandbox、MCP-only、self-hosted API；
+- P3.0-P3.8 切片顺序、测试矩阵和 blocking exit criteria。
+
+当前实际状态明确区分：manifest/dynamic discovery 已实现；provider matrix、动态 catalog、
+domain depth、ChallengeSession、adapter/oracle、portable package 和 competition harness
+仍按蓝图逐片验收，不把现有 toy holdout 当成比赛级完成。
+
 ### R248 Control-plane maintainability closure（2026-12-14）
 
 按“评估完全合理、清晰、好维护”的标准继续拆分，不再只满足上一轮行数门：

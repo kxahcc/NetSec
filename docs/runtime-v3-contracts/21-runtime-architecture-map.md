@@ -3,6 +3,10 @@
 Authority: root `最终改进方案.md`, Phases 1-8 and the executable contracts in
 this directory.
 
+Phase 3 implementation must follow
+[22-phase-3-implementation-blueprint.md](22-phase-3-implementation-blueprint.md)
+for slice sequencing and acceptance evidence.
+
 ## Purpose
 
 This map defines where a change belongs. A target, benchmark or tool integration

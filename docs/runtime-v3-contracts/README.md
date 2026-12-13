@@ -26,6 +26,7 @@ executable companion specifications:
 - [19-phase-8-cutover.md](19-phase-8-cutover.md)
 - [20-production-readiness-audit.md](20-production-readiness-audit.md)
 - [21-runtime-architecture-map.md](21-runtime-architecture-map.md)
+- [22-phase-3-implementation-blueprint.md](22-phase-3-implementation-blueprint.md)
 - [requirement-ledger.json](requirement-ledger.json)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first
