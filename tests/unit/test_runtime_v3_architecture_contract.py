@@ -175,3 +175,20 @@ def test_runtime_v3_product_surface_is_not_inlined_in_create_app() -> None:
     assert "def authorized_scope(" in integration
     assert "register_runtime_v3_routes(" in integration
 
+
+def test_engagement_feature_route_group_is_composed_outside_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    composition = (CONTROL / "engagement_route_composition.py").read_text(
+        encoding="utf-8"
+    )
+    assert "register_engagement_feature_routes(" in app_source
+    for route_registrar in (
+        "register_engagement_web_traffic_routes",
+        "register_engagement_conversation_memory_routes",
+        "register_engagement_browser_session_routes",
+        "register_engagement_report_routes",
+        "register_engagement_misc_routes",
+    ):
+        assert route_registrar not in app_source
+        assert route_registrar in composition
+

@@ -3906,3 +3906,22 @@ import。`app_helpers.py` 从 14,869 行降至 13,520 行，两轮累计减少 1
 
 定向验证：全部 Runtime V3 unit、create_app、enhancement smoke 和 report/action consistency
 共 `316 passed`；Ruff、compileall、`git diff --check` 通过。
+
+### R230 Engagement feature route composition 拆分（2026-12-13）
+
+`create_app()` 仍直接装配 web traffic、conversation memory、PoC、browser session、learning、
+test identity、RoE、SPA、API contract、stage1、agent context、channel journal、canary、
+stage gate、asset、report、ZAP 和 misc 共 18 组 engagement routes。
+
+本轮新增 `engagement_route_composition.py`，以显式 `EngagementRouteCallbacks` 接收跨模块
+回调，并从 runtime dependency object 消费 stores/caches/settings：
+
+- `app.py` 不再 import 或直接调用这些 route registrar；
+- callback partial 的构造集中在 app 的一次调用点，责任边界清楚；
+- active store/cache 不再在 app 中重复展开成几十个局部变量；
+- 新增架构门禁止这组 route registrar 回流 `create_app`。
+
+规模：`app.py` 13,822 -> 13,711；`engagement_route_composition.py` 205 行。
+
+定向验证：Runtime V3 API/scope/execution/frontend/legacy、create_app、enhancement、mission report
+共 `59 passed`；Ruff、compileall、`git diff --check` 通过。

@@ -412,24 +412,6 @@ from .route_web_intel import register_web_intel_routes
 from .route_regression import register_regression_routes
 from .route_agent_conversations import register_agent_conversations_routes
 from .route_engagement_lifecycle import register_engagement_lifecycle_routes
-from .route_engagements_web_traffic import register_engagement_web_traffic_routes
-from .route_engagements_conversation_memory import register_engagement_conversation_memory_routes
-from .route_engagements_pocs import register_engagement_poc_routes
-from .route_engagements_browser_sessions import register_engagement_browser_session_routes
-from .route_engagements_learning import register_engagement_learning_routes
-from .route_engagements_test_identities import register_engagement_test_identity_routes
-from .route_engagements_roe import register_engagement_roe_routes
-from .route_engagements_spa_snapshots import register_engagement_spa_snapshot_routes
-from .route_engagements_api_contracts import register_engagement_api_contract_routes
-from .route_engagements_stage1 import register_engagement_stage1_routes
-from .route_engagements_agent_context import register_engagement_agent_context_routes
-from .route_engagements_channel_journal import register_engagement_channel_journal_routes
-from .route_engagements_canaries import register_engagement_canary_routes
-from .route_engagements_stage_gates import register_engagement_stage_gate_routes
-from .route_engagements_assets import register_engagement_asset_routes
-from .route_engagements_reports import register_engagement_report_routes
-from .route_engagements_zap_proxy import register_engagement_zap_proxy_routes
-from .route_engagements_misc import register_engagement_misc_routes
 from .route_platform import register_platform_routes
 
 logger = logging.getLogger("netsec.control_plane")
@@ -11270,11 +11252,6 @@ def create_app(
     knowledge_catalog_view_cache = _core.knowledge_catalog_view_cache
     engagements_view_cache = _core.engagements_view_cache
     daemon_engagements_view_cache = _core.daemon_engagements_view_cache
-    channel_graph_view_cache = _core.channel_graph_view_cache
-    report_writer_single_flight = _core.report_writer_single_flight
-    report_writer_single_flight_guard = _core.report_writer_single_flight_guard
-    analytics_view_cache = _core.analytics_view_cache
-    spans_view_cache = _core.spans_view_cache
     active_skill_learning_store = _core.active_skill_learning_store
     active_skill_registry = _core.active_skill_registry
     active_skill_draft_store = _core.active_skill_draft_store
@@ -13077,167 +13054,79 @@ def create_app(
         current_mission_projection=partial(current_mission_projection, runtime=runtime),
     )
 
-    register_engagement_web_traffic_routes(
-        app,
-        active_browser_session_store=active_browser_session_store,
-        active_channel_journal_store=active_channel_journal_store,
-        active_store=active_store,
-        active_web_traffic_store=active_web_traffic_store,
-        http_exchange_store=http_exchange_store,
+    from .engagement_route_composition import (
+        EngagementRouteCallbacks,
+        register_engagement_feature_routes,
     )
 
-    register_engagement_conversation_memory_routes(
+    runtime.http_exchange_store = http_exchange_store
+    register_engagement_feature_routes(
         app,
-        _memory_item_or_raise=partial(_memory_item_or_raise, active_knowledge_embedding_provider=active_knowledge_embedding_provider, active_store=active_store),
-        active_store=active_store,
-        current_engagement_conversation_memory=partial(current_engagement_conversation_memory, active_knowledge_embedding_provider=active_knowledge_embedding_provider, active_store=active_store),
-    )
-    register_engagement_poc_routes(
-        app,
-        active_canary_store=active_canary_store,
-        active_poc_store=active_poc_store,
-        active_store=active_store,
-    )
-
-    register_engagement_browser_session_routes(
-        app,
-        active_browser_session_store=active_browser_session_store,
-        active_store=active_store,
-    )
-
-
-    register_engagement_learning_routes(
-        app,
-        _distill_skill_draft_from_web_assessment=partial(_distill_skill_draft_from_web_assessment, runtime=runtime),
-        _regenerate_learning_recommendations=partial(_regenerate_learning_recommendations, active_channel_journal_store=active_channel_journal_store, active_learning_loop_store=active_learning_loop_store, active_store=active_store),
-        active_learning_loop_store=active_learning_loop_store,
-        active_store=active_store,
-    )
-
-    register_engagement_test_identity_routes(
-        app,
-        active_store=active_store,
-        active_test_identity_store=active_test_identity_store,
-    )
-
-    register_engagement_roe_routes(
-        app,
-        active_roe_store=active_roe_store,
-        active_store=active_store,
-    )
-
-    register_engagement_spa_snapshot_routes(
-        app,
-        active_spa_snapshot_store=active_spa_snapshot_store,
-        active_store=active_store,
-    )
-
-    register_engagement_api_contract_routes(
-        app,
-        active_api_contract_store=active_api_contract_store,
-        active_channel_journal_store=active_channel_journal_store,
-        active_store=active_store,
-    )
-
-    register_engagement_stage1_routes(
-        app,
-        active_store=active_store,
-    )
-
-    register_engagement_agent_context_routes(
-        app,
-        active_knowledge_catalog_store=active_knowledge_catalog_store,
-        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-        active_knowledge_registry=active_knowledge_registry,
-        active_knowledge_sql_store=active_knowledge_sql_store,
-        active_mcp_connector_store=active_mcp_connector_store,
-        active_model_config_store=active_model_config_store,
-        active_settings=active_settings,
-        active_skill_registry=active_skill_registry,
-        active_store=active_store,
-    )
-
-    register_engagement_channel_journal_routes(
-        app,
-        _regenerate_learning_recommendations=partial(_regenerate_learning_recommendations, active_channel_journal_store=active_channel_journal_store, active_learning_loop_store=active_learning_loop_store, active_store=active_store),
-        active_channel_journal_store=active_channel_journal_store,
-        active_store=active_store,
-    )
-
-    register_engagement_canary_routes(
-        app,
-        active_canary_store=active_canary_store,
-        active_store=active_store,
-    )
-
-    register_engagement_stage_gate_routes(
-        app,
-        active_capability_telemetry_store=active_capability_telemetry_store,
-        active_stage_gate_store=active_stage_gate_store,
-        active_store=active_store,
-    )
-    register_engagement_asset_routes(
-        app,
-        active_knowledge_graph_replica=active_knowledge_graph_replica,
-        active_store=active_store,
-    )
-
-    register_engagement_report_routes(
-        app,
-        _build_evidence_material_index=_build_evidence_material_index,
-        _resolve_report_view=partial(_resolve_report_view, active_store=active_store),
-        active_model_config_store=active_model_config_store,
-        active_store=active_store,
-        current_engagement_readiness=partial(current_engagement_readiness, active_knowledge_catalog_store=active_knowledge_catalog_store, active_knowledge_sql_store=active_knowledge_sql_store, active_mcp_connector_store=active_mcp_connector_store, active_model_config_store=active_model_config_store, active_settings=active_settings, active_skill_draft_store=active_skill_draft_store, active_skill_registry=active_skill_registry, active_store=active_store),
-        current_engagement_report=partial(current_engagement_report, runtime=runtime),
-    )
-
-    register_engagement_zap_proxy_routes(
-        app,
-        _zap_client=partial(_zap_client, active_settings=active_settings),
-        active_channel_journal_store=active_channel_journal_store,
-        active_proxy_session_store=active_proxy_session_store,
-        active_store=active_store,
-        http_exchange_store=http_exchange_store,
-    )
-
-    register_engagement_misc_routes(
-        app,
-        JSONResponse=JSONResponse,
-        _auto_cve_enrich_web_assessment=partial(_auto_cve_enrich_web_assessment, active_mcp_connector_store=active_mcp_connector_store, active_settings=active_settings, active_store=active_store, _cve_enrichment_inflight=_cve_enrichment_inflight),
-        _distill_skill_draft_from_web_assessment=partial(_distill_skill_draft_from_web_assessment, runtime=runtime),
-        _enqueue_report_writer=partial(_enqueue_report_writer, runtime=runtime),
-        _run_report_writer=partial(_run_report_writer, runtime=runtime),
-        _seed_one_click_root_urls=partial(_seed_one_click_root_urls, runtime=runtime),
-        _tenant_owner_from_request=partial(_tenant_owner_from_request, active_auth_backend=active_auth_backend, active_settings=active_settings),
-        _try_sync_asset_graph_neo4j=partial(_try_sync_asset_graph_neo4j, active_knowledge_graph_replica=active_knowledge_graph_replica, active_store=active_store, _asset_graph_sync_cooldown=_asset_graph_sync_cooldown),
-        active_capability_telemetry_store=active_capability_telemetry_store,
-        active_channel_journal_store=active_channel_journal_store,
-        active_knowledge_catalog_store=active_knowledge_catalog_store,
-        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-        active_knowledge_registry=active_knowledge_registry,
-        active_knowledge_sql_store=active_knowledge_sql_store,
-        active_mcp_connector_store=active_mcp_connector_store,
-        active_mcp_resource_caller=active_mcp_resource_caller,
-        active_model_config_store=active_model_config_store,
-        active_roe_store=active_roe_store,
-        active_settings=active_settings,
-        active_skill_registry=active_skill_registry,
-        active_store=active_store,
-        active_subagent_consistency_store=active_subagent_consistency_store,
-        analytics_view_cache=analytics_view_cache,
-        channel_graph_view_cache=channel_graph_view_cache,
-        conversations_view_cache=conversations_view_cache,
-        current_engagement_agent_runtime=partial(current_engagement_agent_runtime, active_model_config_store=active_model_config_store, active_store=active_store),
-        current_mission_projection=partial(current_mission_projection, runtime=runtime),
-        engagements_view_cache=engagements_view_cache,
-        daemon_engagements_view_cache=daemon_engagements_view_cache,
-        http_exchange_store=http_exchange_store,
-        missions_view_cache=missions_view_cache,
-        report_writer_single_flight=report_writer_single_flight,
-        report_writer_single_flight_guard=report_writer_single_flight_guard,
-        route_callbacks=runtime.route_callbacks,
-        spans_view_cache=spans_view_cache,
+        runtime,
+        EngagementRouteCallbacks(
+            memory_item_or_raise=partial(
+                _memory_item_or_raise,
+                active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+                active_store=active_store,
+            ),
+            distill_skill_draft=partial(
+                _distill_skill_draft_from_web_assessment,
+                runtime=runtime,
+            ),
+            regenerate_learning_recommendations=partial(
+                _regenerate_learning_recommendations,
+                active_channel_journal_store=active_channel_journal_store,
+                active_learning_loop_store=active_learning_loop_store,
+                active_store=active_store,
+            ),
+            build_evidence_material_index=_build_evidence_material_index,
+            resolve_report_view=partial(_resolve_report_view, active_store=active_store),
+            current_engagement_conversation_memory=partial(
+                current_engagement_conversation_memory,
+                active_knowledge_embedding_provider=active_knowledge_embedding_provider,
+                active_store=active_store,
+            ),
+            current_engagement_readiness=partial(
+                current_engagement_readiness,
+                active_knowledge_catalog_store=active_knowledge_catalog_store,
+                active_knowledge_sql_store=active_knowledge_sql_store,
+                active_mcp_connector_store=active_mcp_connector_store,
+                active_model_config_store=active_model_config_store,
+                active_settings=active_settings,
+                active_skill_draft_store=active_skill_draft_store,
+                active_skill_registry=active_skill_registry,
+                active_store=active_store,
+            ),
+            current_engagement_report=partial(current_engagement_report, runtime=runtime),
+            current_engagement_agent_runtime=partial(
+                current_engagement_agent_runtime,
+                active_model_config_store=active_model_config_store,
+                active_store=active_store,
+            ),
+            current_mission_projection=partial(current_mission_projection, runtime=runtime),
+            auto_cve_enrich_web_assessment=partial(
+                _auto_cve_enrich_web_assessment,
+                active_mcp_connector_store=active_mcp_connector_store,
+                active_settings=active_settings,
+                active_store=active_store,
+                _cve_enrichment_inflight=_cve_enrichment_inflight,
+            ),
+            enqueue_report_writer=partial(_enqueue_report_writer, runtime=runtime),
+            run_report_writer=partial(_run_report_writer, runtime=runtime),
+            seed_one_click_root_urls=partial(_seed_one_click_root_urls, runtime=runtime),
+            tenant_owner_from_request=partial(
+                _tenant_owner_from_request,
+                active_auth_backend=active_auth_backend,
+                active_settings=active_settings,
+            ),
+            try_sync_asset_graph_neo4j=partial(
+                _try_sync_asset_graph_neo4j,
+                active_knowledge_graph_replica=active_knowledge_graph_replica,
+                active_store=active_store,
+                _asset_graph_sync_cooldown=_asset_graph_sync_cooldown,
+            ),
+            zap_client=partial(_zap_client, active_settings=active_settings),
+        ),
     )
     register_platform_routes(
         app,
