@@ -50,6 +50,8 @@ def test_legacy_graph_host_and_worker_routes_are_deleted() -> None:
     assert not any(path.startswith("/engagements/") and "agent-framework" in path for path in paths)
     assert not any(path.startswith("/engagements/") and "host-runs" in path for path in paths)
     assert not any(path.startswith("/engagements/") and "agent-runtime" in path for path in paths)
+    assert not any(path.startswith("/engagements/") and "attack-chains" in path for path in paths)
+    assert not any(path.startswith("/engagements/") and "/actions" in path for path in paths)
     assert "/action-requests/{action_request_id}:decide" not in paths
 
 

@@ -564,7 +564,7 @@ def test_the_obligation_roles_are_served_before_the_plain_dispatch(
         graph_node_id="prove",
         title="Prove",
         agent_role="host_pentest",
-        netsec_service="netsec_legacy_v2_runtime.host_target_worker",
+        netsec_service="retired.runtime_v3_owns_execution",
     )
     from netsec_control_plane import obligation_runtime  # noqa: PLC0415
 

@@ -23,7 +23,6 @@ from .agent_framework_bridge import (
 from .conformance import ConformanceCapability, ConformanceReportResponse, build_conformance_report
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
-from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
 from .model_config import (
     LocalModelConfigStore,
     MODEL_AGENT_ROLES,
@@ -74,9 +73,6 @@ __all__ = [
     "ConformanceCapability",
     "ConformanceReportResponse",
     "InMemoryControlPlaneStore",
-    "GraphHostRunExecutor",
-    "HostRunExecutor",
-    "HostRunScheduler",
     "LocalModelConfigStore",
     "TargetSelectionResult",
     "WebAssessmentRecord",

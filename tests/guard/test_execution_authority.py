@@ -13,6 +13,8 @@ DELETED_ROUTES = (
     "route_engagements_hosts.py",
     "route_engagements_agent_graph.py",
     "route_engagements_agent_actions.py",
+    "route_engagements_attack_chains.py",
+    "route_engagements_actions.py",
 )
 RETIRED_DEPLOYMENTS = (
     "netsec-v2-agent-worker@.service",
@@ -23,7 +25,11 @@ RETIRED_DEPLOYMENTS = (
     "install-worker-pool-user-service.sh",
     "check-worker-pool-service.sh",
 )
-RETIRED_CONTROL_FILES = ("worker_pool_service_preflight.py",)
+RETIRED_CONTROL_FILES = (
+    "host_scheduler.py",
+    "worker_pool_service_preflight.py",
+    "worker_registry.py",
+)
 
 
 def test_legacy_execution_route_modules_are_physically_deleted() -> None:
@@ -79,6 +85,14 @@ def test_product_app_has_one_execution_authority() -> None:
         "register_engagement_agent_actions_routes",
         "register_agent_framework_routes",
         "register_workers_routes",
+        "register_engagement_attack_chain_routes",
+        "register_engagement_action_routes",
+        "GraphHostRunExecutor",
+        "HostRunExecutor",
+        "HostRunScheduler",
+        "WorkerRegistry",
+        "_materialize_asm_depth_runtime_task",
+        "_materialize_asm_depth_after_graph_run",
         "host-runs:prepare",
         "agent-runtime:scheduler-tick",
         "agent-runtime:dispatch",
@@ -88,6 +102,17 @@ def test_product_app_has_one_execution_authority() -> None:
     ):
         assert forbidden not in source
     assert "register_runtime_v3_routes" in source
+
+
+def test_legacy_attack_chain_and_action_governance_writes_cannot_return() -> None:
+    control = ROOT / "services" / "api" / "netsec_control_plane"
+    chains = (control / "attack_chains.py").read_text(encoding="utf-8")
+    for forbidden in (
+        "AgentRuntimeTaskCreateRequest",
+        "materialize_attack_chain_step_task",
+        "orchestrate_attack_chains",
+    ):
+        assert forbidden not in chains
 
 
 def test_app_imports_do_not_reintroduce_deleted_route_modules() -> None:

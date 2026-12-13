@@ -85,7 +85,6 @@ class ServerSettings(BaseModel):
     web_traffic_path: str = "runtime/state/web-traffic.json"
     poc_contracts_path: str = "runtime/state/poc-contracts.json"
     browser_sessions_path: str = "runtime/state/browser-sessions.json"
-    action_governance_path: str = "runtime/state/action-governance.json"
     cve_intel_path: str = "runtime/state/cve-intel.json"
     stage_gates_path: str = "runtime/state/stage-gates.json"
     roe_path: str = "runtime/state/roe.json"
@@ -156,7 +155,6 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "web_traffic_path": resolve_project_path(settings.web_traffic_path),
             "poc_contracts_path": resolve_project_path(settings.poc_contracts_path),
             "browser_sessions_path": resolve_project_path(settings.browser_sessions_path),
-            "action_governance_path": resolve_project_path(settings.action_governance_path),
             "cve_intel_path": resolve_project_path(settings.cve_intel_path),
             "stage_gates_path": resolve_project_path(settings.stage_gates_path),
             "roe_path": resolve_project_path(settings.roe_path),

@@ -41,7 +41,7 @@ from netsec_control_plane.regression_suite import (  # noqa: E402
 from netsec_control_plane.retention import RetentionPolicy, run_retention  # noqa: E402
 from netsec_control_plane.schedules import ScheduleRegistry, ScheduleRule, cron_matches, due_schedules  # noqa: E402
 from netsec_control_plane.secret_store import SecretStore  # noqa: E402
-from netsec_control_plane.worker_registry import WorkerRegistration, WorkerRegistry  # noqa: E402
+from netsec_legacy_v2_runtime.worker_registry import WorkerRegistration, WorkerRegistry  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]

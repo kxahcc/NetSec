@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
-from typing import Any, Iterable, Literal, Mapping, Sequence
+from typing import Any, Literal, Mapping, Sequence
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from types import SimpleNamespace
 from functools import partial
@@ -94,39 +94,7 @@ from netsec_web_intel_agent import (
     LocalWebSurfaceCommandRunner,
 )
 
-from .asm_depth import (
-    ASM_DEPTH_STATE_EVENT,
-    ASM_RUN_AGENT_PRIORITY,
-    ASM_RUN_AGENT_OBJECTIVE,
-    ASM_RUN_AGENT_ROLE,
-    ASM_RUN_AGENT_SOURCE,
-    ASM_RUN_AGENT_TITLE,
-    ASM_RUN_AGENT_WORKER_KIND,
-    AssetObservation,
-    AsmDepthState,
-    ReconPlan,
-    ScopeShape,
-    advance_asm_depth,
-    asm_depth_task_metadata,
-    asm_depth_state_from_task_metadata,
-    asm_run_agent_generation_count,
-    asm_run_agent_generation_task_id,
-    asm_run_agent_task_id,
-    asm_should_redispatch,
-    build_recon_plan,
-    cidr_is_a_range,
-    claimable_asm_run_agent_conflicts,
-    hypotheses_from_findings,
-    lease_is_live,
-    route_asset_lanes,
-    select_asm_run_agent_generation,
-    select_asm_run_agent_tasks,
-)
 from .agent_interrupts import signal_agent_task_interrupt
-from .agent_framework_bridge import (
-    EngagementAgentGraphRunRequest,
-    EngagementAgentGraphRunResponse,
-)
 from .agent_runtime import (
     AgentRuntimeSession,
     AgentRuntimeSnapshot,
@@ -157,7 +125,6 @@ from .event_emitter import emit_control_plane_event
 from .host_phase import project_host_run_phase
 from .hooks import HookRegistry
 from .schedules import ScheduleRegistry
-from .worker_registry import WorkerRegistry
 from .notifications import (
     NotificationOutbox,
     NotificationRegistry,
@@ -173,7 +140,6 @@ from .playbooks import PlaybookRegistry
 from .host_evidence import (
     collect_evidence_refs,
 )
-from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
 from .localization import (
     ResponseLanguage,
     normalize_response_language,
@@ -287,9 +253,6 @@ from .poc_contracts import (
 from .browser_sessions import (
     BrowserSessionStore,
 )
-from .action_governance import (
-    ActionGovernanceStore,
-)
 from .gate_policy import (
     GatePolicy,
 )
@@ -355,7 +318,6 @@ from .app_helpers import (
     _latest_event_of_type,
    _latest_graph_run_status,
     _latest_event_of_types,
-    _latest_operator_intake_event,
     _load_report_language,
     _mission_conversation_graph_run_id,
     _mission_conversation_id,
@@ -363,8 +325,6 @@ from .app_helpers import (
     _mount_console_entry_redirects,
     _mount_operator_console,
     _normalize_evidence_judgements,
-    _operator_intake_plan_from_event,
-    _passive_discovery_relations_from_events,
     _post_json_urllib,
     _projected_runtime_explicit_tasks,
     _readiness_cache_lock,
@@ -455,12 +415,10 @@ from .route_web_intel import register_web_intel_routes
 from .route_regression import register_regression_routes
 from .route_agent_conversations import register_agent_conversations_routes
 from .route_engagement_lifecycle import register_engagement_lifecycle_routes
-from .route_engagements_attack_chains import register_engagement_attack_chain_routes
 from .route_engagements_web_traffic import register_engagement_web_traffic_routes
 from .route_engagements_conversation_memory import register_engagement_conversation_memory_routes
 from .route_engagements_pocs import register_engagement_poc_routes
 from .route_engagements_browser_sessions import register_engagement_browser_session_routes
-from .route_engagements_actions import register_engagement_action_routes
 from .route_engagements_learning import register_engagement_learning_routes
 from .route_engagements_test_identities import register_engagement_test_identity_routes
 from .route_engagements_roe import register_engagement_roe_routes
@@ -1322,7 +1280,6 @@ def _build_core_services(
     active_web_traffic_store = WebTrafficStore(active_settings.web_traffic_path)
     active_poc_store = PoCStore(active_settings.poc_contracts_path)
     active_browser_session_store = BrowserSessionStore(active_settings.browser_sessions_path)
-    active_action_governance_store = ActionGovernanceStore(active_settings.action_governance_path)
     active_cve_intel_store = CveIntelStore(active_settings.cve_intel_path)
     active_stage_gate_store = StageGateStore(active_settings.stage_gates_path)
     active_roe_store = RoEStore(active_settings.roe_path)
@@ -1413,7 +1370,6 @@ def _build_core_services(
         active_web_traffic_store=active_web_traffic_store,
         active_poc_store=active_poc_store,
         active_browser_session_store=active_browser_session_store,
-        active_action_governance_store=active_action_governance_store,
         active_cve_intel_store=active_cve_intel_store,
         active_stage_gate_store=active_stage_gate_store,
         active_roe_store=active_roe_store,
@@ -10598,550 +10554,6 @@ class HostTargetMaterialization:
 
 
 
-# --- ASM depth run-agent materialization ------------------------------------
-#
-# Task 4's execution体: `asm_depth_assessment` is one product-graph node, and it
-# materializes exactly ONE durable ASM run-agent task per engagement.  The
-# nodes in asm_depth.ASM_STAGE_NODES are that task's *internal* state machine,
-# advanced one step per completed claim -- not one task per node.  Budget,
-# lease, heartbeat and checkpoints are the shared Agent Runtime ones, so this
-# reuses the Host run-agent mechanics instead of inventing a parallel set.
-
-_ASM_DEPTH_PHASE = "asm_depth_assessment"
-_ASM_DEPTH_TURN_EVENT = "agent_runtime.tool_loop_turn_recorded"
-
-
-def _asm_depth_state_from_events(events: Iterable[AgentEvent]) -> tuple[AsmDepthState | None, int, str]:
-    """Rebuild the durable ASM depth state from its advance events.
-
-    Returns ``(state, index_of_last_advance, event_id_of_last_advance)`` so the
-    caller can tell whether the worker completed a claim since that advance.
-    """
-
-    event_list = tuple(events)
-    for index in range(len(event_list) - 1, -1, -1):
-        event = event_list[index]
-        if str(getattr(event, "event_type", "")) != ASM_DEPTH_STATE_EVENT:
-            continue
-        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
-        raw_state = payload.get("state")
-        if not isinstance(raw_state, dict):
-            continue
-        try:
-            return AsmDepthState.model_validate(raw_state), index, str(event.event_id or "")
-        except ValueError:
-            continue
-    return None, -1, ""
-
-
-def _asm_depth_claims_since(
-    events: Iterable[AgentEvent],
-    *,
-    task_ids: Iterable[str],
-    since_index: int,
-) -> int:
-    """Count ASM run-agent tool-loop turns recorded after the last advance.
-
-    A turn is the unit of progress a worker reports; one new turn licenses the
-    internal state machine to move one node, and the count is recorded on the
-    advance event so "one node per claim" stays auditable.
-
-    Two earlier triggers were wrong and each one silently froze the machine:
-    counting only the newest generation's task id missed turns recorded on the
-    older generation, and gating on "no active lease" never fired because the
-    embedded worker re-claims the task immediately.  Filtering on a "settled"
-    turn status also never fired -- the worker reports its turns with
-    ``status=running`` for the whole claim.
-    """
-
-    event_list = tuple(events)
-    start = since_index + 1 if since_index >= 0 else 0
-    wanted = {str(item) for item in task_ids}
-    count = 0
-    for event in event_list[start:]:
-        if str(getattr(event, "event_type", "")) != _ASM_DEPTH_TURN_EVENT:
-            continue
-        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
-        if str(payload.get("task_id") or "") not in wanted:
-            continue
-        count += 1
-    return count
-
-
-def _asm_scope_shape(engagement: Any, assets: Sequence[Any]) -> ScopeShape:
-    """Observable scope shape only -- the same code for a lab URL and an org."""
-
-    roots = tuple(str(root or "") for root in (getattr(engagement.scope_snapshot, "allowed_roots", ()) or ()))
-    values = [str(getattr(asset, "value", "") or "") for asset in assets] + list(roots)
-    # Classify by the *value*, not by the discovery layer's asset_type label: a
-    # bare-IP target is routinely recorded as a "subdomain" asset (the host of
-    # the URL), and trusting that label pulled the domain lane and active
-    # subdomain bruteforce into a single-host lab scope.
-    has_url = any(str(value).startswith(("http://", "https://")) for value in values)
-    has_domain = any(_looks_like_domain(value) for value in values)
-    has_cidr = (
-        any(cidr_is_a_range(value) for value in values)
-    )
-    has_ip = any(_looks_like_ip_literal(value) for value in values)
-    has_asn_or_org = any(
-        str(value).strip().lower().startswith(("as", "asn")) and str(value).strip()[2:].isdigit()
-        for value in values
-    )
-    return ScopeShape(
-        has_url=has_url,
-        has_domain=has_domain,
-        has_ip=has_ip,
-        has_cidr=has_cidr,
-        has_asn_or_org=has_asn_or_org,
-        amount=len(assets) or 1,
-    )
-
-
-def _host_part(value: str) -> str:
-    """Strip scheme, path, and port so a value can be classified by its host."""
-
-    text = str(value or "").strip()
-    if not text:
-        return ""
-    if "://" in text:
-        text = text.split("://", 1)[1]
-    text = text.split("/", 1)[0]
-    if text.startswith("["):  # IPv6 literal
-        return text.split("]", 1)[0].lstrip("[")
-    if text.count(":") == 1:
-        text = text.split(":", 1)[0]
-    return text
-
-
-def _looks_like_domain(value: str) -> bool:
-    host = _host_part(value)
-    if not host or _looks_like_ip_literal(host):
-        return False
-    if "/" in host or " " in host:
-        return False
-    return "." in host and not host.replace(".", "").isdigit()
-
-
-def _looks_like_ip_literal(value: str) -> bool:
-    text = _host_part(value)
-    if not text:
-        return False
-    host = text.split("/")[0].split(":")[0]
-    parts = host.split(".")
-    if len(parts) == 4 and all(part.isdigit() and 0 <= int(part) <= 255 for part in parts):
-        return True
-    return ":" in text and all(char in "0123456789abcdefABCDEF:" for char in text)
-
-
-def _asm_depth_evidence_inputs(engagement_id: str, *, runtime) -> dict[str, Any]:
-    """Harvest gate inputs from the run's *recorded* artefacts.
-
-    The gates must be judged on evidence, not on optimism: ownership comes from
-    DNS/ownership relations that carry evidence refs, exposure comes from the
-    Web assessment's fingerprint artefacts, and hypotheses come from the
-    recorded candidate findings.  When a source is empty the gate records an
-    explicit skip with a reason instead of passing silently.
-    """
-
-    store = runtime.active_store
-    events = store.list_events(engagement_id)
-    relations = _passive_discovery_relations_from_events(events)
-    ownership_refs: list[str] = []
-    for relation in relations:
-        if str(getattr(relation, "relation_type", "")) not in {
-            "resolves_to",
-            "cname_to",
-            "certificate_names",
-            "observed_on",
-            "same_service_identity",
-        }:
-            continue
-        ownership_refs.extend(str(ref.evidence_id) for ref in (relation.evidence_refs or ()))
-
-    assessment = store.get_web_assessment(engagement_id)
-    findings = tuple(getattr(assessment, "candidate_findings", ()) or ()) if assessment is not None else ()
-    surface = getattr(assessment, "web_surface", None) if assessment is not None else None
-    has_fingerprint = bool(
-        surface is not None
-        and (
-            tuple(getattr(surface, "technologies", ()) or ())
-            or tuple(getattr(surface, "service_observations", ()) or ())
-            or tuple(getattr(surface, "services", ()) or ())
-        )
-    )
-    version_refs: list[str] = []
-    if has_fingerprint:
-        version_refs.extend(str(ref.evidence_id) for ref in (getattr(assessment, "evidence_refs", ()) or ()))
-        version_refs.extend(str(ref.evidence_id) for ref in (getattr(surface, "screenshots", ()) or ()))
-        for finding in findings:
-            version_refs.extend(str(ref.evidence_id) for ref in (finding.evidence_refs or ()))
-
-    return {
-        "ownership_evidence": tuple(dict.fromkeys(ownership_refs)),
-        "ownership_skip_reason": (
-            "" if ownership_refs else "no DNS/ownership/certificate relation in this run carried an evidence reference"
-        ),
-        "version_evidence": tuple(dict.fromkeys(version_refs)),
-        "version_skip_reason": (
-            "" if version_refs else "no fingerprint produced a version assertion backed by an artefact"
-        ),
-        "hypotheses": hypotheses_from_findings(findings),
-        "hypothesis_skip_reason": (
-            "" if findings else "no candidate finding survived the Web surface pass, so no testable hypothesis was formed"
-        ),
-    }
-
-
-def _asm_depth_lane_summary(engagement_id: str, *, runtime) -> dict[str, Any]:
-    """Route the approved assets across the five lanes for the run's metadata."""
-
-    store = runtime.active_store
-    assets = tuple(
-        asset
-        for asset in store.list_assets(engagement_id)
-        if str(getattr(asset, "status", "")) == "approved"
-    )
-    assessment = store.get_web_assessment(engagement_id)
-    assessed_ids = set(getattr(assessment, "asset_ids", ()) or ()) if assessment is not None else set()
-    surface = getattr(assessment, "web_surface", None) if assessment is not None else None
-    cdn_hint = bool(getattr(surface, "cdn", None)) if surface is not None else False
-    observations = tuple(
-        AssetObservation(
-            asset_id=str(getattr(asset, "asset_id", "")),
-            value=str(getattr(asset, "value", "")),
-            asset_type=str(getattr(asset, "asset_type", "")),
-            http_responded=(str(getattr(asset, "asset_id", "")) in assessed_ids) if assessed_ids else None,
-            resolved=None,
-            cdn_detected=cdn_hint and str(getattr(asset, "asset_id", "")) in assessed_ids,
-        )
-        for asset in assets
-    )
-    routing = route_asset_lanes(observations)
-    return {
-        "assignments": {lane: list(ids) for lane, ids in routing.assignments.items()},
-        "no_response_asset_ids": list(routing.no_response),
-        "criteria": routing.criteria,
-    }
-
-
-def _materialize_asm_depth_runtime_task(
-    *,
-    engagement_id: str,
-    actor_id: str,
-    reason: str,
-    runtime,
-) -> dict[str, Any]:
-    """Create or advance the single persistent ASM run-agent task.
-
-    Idempotent by construction: the task id is derived from the engagement, so
-    concurrent materializations converge on one durable task, and the internal
-    state machine advances at most one node per completed claim.
-    """
-
-    store = runtime.active_store
-    events = store.list_events(engagement_id)
-    snapshot = current_engagement_agent_runtime(
-        engagement_id,
-        active_model_config_store=runtime.active_model_config_store,
-        active_store=store,
-    )
-    existing = tuple(
-        task
-        for task in select_asm_run_agent_tasks(snapshot.tasks)
-        if str(getattr(task, "engagement_id", "")) == engagement_id
-    )
-    # Invariant: exactly one claimable ASM run-agent generation.  The repair
-    # path branches a failed run-agent into a `retry.*` task that inherits the
-    # metadata flag, so without this guard two generations could be claimed in
-    # parallel.  Supersede the older, unleased ones and record why.
-    authoritative = select_asm_run_agent_generation(existing)
-    for conflict in claimable_asm_run_agent_conflicts(existing):
-        emit_control_plane_event(store,
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=actor_id,
-            payload={
-                "task_id": str(getattr(conflict, "task_id", "")),
-                "update": {
-                    "status": "cancelled",
-                    "blockers": ["superseded_asm_run_agent_generation"],
-                    "next_action": "superseded_by_newer_asm_generation",
-                },
-            },
-        )
-    if authoritative is not None:
-        existing = tuple(
-            task
-            for task in existing
-            if str(getattr(task, "task_id", "")) == str(getattr(authoritative, "task_id", ""))
-        )
-    engagement = store.get_engagement(engagement_id)
-    assets = tuple(
-        asset
-        for asset in store.list_assets(engagement_id)
-        if str(getattr(asset, "status", "")) == "approved"
-    )
-    shape = _asm_scope_shape(engagement, assets)
-    # The plan's rationale is user-facing copy: keep the graph-run trigger (an
-    # internal id) out of it and record that on the events instead.
-    # The depth the operator/model asked for comes from the recorded intake plan;
-    # the plan itself clamps it to the observable floor, so a request can raise
-    # depth but never lower it.  Until this was wired the
-    # only production call passed ``decided_by="floor"`` and the model's choice
-    # was dead code -- ``requested_intensity`` had no caller at all.
-    _intake_plan = _operator_intake_plan_from_event(_latest_operator_intake_event(events))
-    _requested_intensity = str(getattr(_intake_plan, "requested_intensity", "") or "")
-    plan: ReconPlan = build_recon_plan(
-        shape,
-        requested_intensity=_requested_intensity or None,
-        decided_by="model" if _requested_intensity else "floor",
-        rationale=(
-            f"intake requested intensity {_requested_intensity!r}; clamped to the observable floor"
-            if _requested_intensity
-            else ""
-        ),
-    )
-    state, last_advance_index, _last_advance_event_id = _asm_depth_state_from_events(events)
-    if state is None and authoritative is not None:
-        # The first advance has no previous event: rebuild the initial machine
-        # from the task metadata, otherwise the machine never starts.
-        state = asm_depth_state_from_task_metadata(
-            getattr(authoritative, "metadata", {}),
-            engagement_id=engagement_id,
-            plan=plan,
-        )
-
-    created_task_ids: list[str] = []
-    advanced = False
-    if not existing:
-        state = state or AsmDepthState(
-            engagement_id=engagement_id,
-            intensity=plan.intensity,
-            lanes_required=plan.lanes_required,
-        )
-        task = AgentRuntimeTask(
-            task_id=asm_run_agent_task_id(engagement_id),
-            engagement_id=engagement_id,
-            agent_role=ASM_RUN_AGENT_ROLE,
-            title=ASM_RUN_AGENT_TITLE,
-            objective=ASM_RUN_AGENT_OBJECTIVE,
-            status="ready",
-            phase=_ASM_DEPTH_PHASE,
-            worker_kind=ASM_RUN_AGENT_WORKER_KIND,
-            priority=ASM_RUN_AGENT_PRIORITY,
-            target_asset_ids=tuple(str(asset.asset_id) for asset in assets),
-            next_action=state.node,
-            metadata=asm_depth_task_metadata(state, plan),
-        )
-        emit_control_plane_event(store,
-            engagement_id,
-            event_type="agent_runtime.task_created",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_task_created/1",
-                "task": task.model_dump(mode="json"),
-                "source": ASM_RUN_AGENT_SOURCE,
-                "reason": reason,
-            },
-        )
-        created_task_ids.append(task.task_id)
-    else:
-        task = existing[0]
-        gen_ids = {
-            str(getattr(item, "task_id", ""))
-            for item in select_asm_run_agent_tasks(snapshot.tasks)
-            if str(getattr(item, "engagement_id", "")) == engagement_id
-        } | {str(getattr(task, "task_id", ""))}
-        claims = _asm_depth_claims_since(events, task_ids=gen_ids, since_index=last_advance_index)
-        if state is not None and claims > 0 and not state.complete:
-            inputs = _asm_depth_evidence_inputs(engagement_id, runtime=runtime)
-            lane_summary = _asm_depth_lane_summary(engagement_id, runtime=runtime)
-            inputs["lane_results"] = {
-                lane: {"assets": ids} for lane, ids in lane_summary["assignments"].items()
-            }
-            next_state = advance_asm_depth(state, **inputs).model_copy(
-                update={"no_response_asset_ids": tuple(lane_summary["no_response_asset_ids"])}
-            )
-            emit_control_plane_event(store,
-                engagement_id,
-                event_type=ASM_DEPTH_STATE_EVENT,
-                actor=actor_id,
-                payload={
-                    "schema_version": "netsec.asm_depth_state/1",
-                    "engagement_id": engagement_id,
-                    "from_node": state.node,
-                    "to_node": next_state.node,
-                    "trigger": reason,
-                    "claims_since_last_advance": claims,
-                    "worker_lease_live": lease_is_live(getattr(task, "lease", None)),
-                    "recon_plan": plan.model_dump(mode="json"),
-                    "lane_routing": lane_summary,
-                    "state": next_state.model_dump(mode="json"),
-                },
-            )
-            state = next_state
-            advanced = True
-            emit_control_plane_event(store,
-                engagement_id,
-                event_type="agent_runtime.task_updated",
-                actor=actor_id,
-                payload={
-                    "task_id": task.task_id,
-                    "update": {
-                        "phase": _ASM_DEPTH_PHASE,
-                        "next_action": state.node,
-                        "status": "completed" if state.complete else "ready",
-                        "metadata": asm_depth_task_metadata(state, plan),
-                    },
-                },
-            )
-        elif state is not None:
-            # the ladder still has rungs this scope can answer, but the only
-            # run-agent generation is terminal -- no claim can arrive, so those
-            # rungs would be closed as "the run ended" while the run is still
-            # going.  Open the next claiming opportunity (bounded by the rung
-            # count, recorded on the event) instead of re-queueing a finished task.
-            generations = asm_run_agent_generation_count(events)
-            should_redispatch, redispatch_reason = asm_should_redispatch(
-                state=state,
-                authoritative_status=str(getattr(task, "status", "")),
-                lease_live=lease_is_live(getattr(task, "lease", None)),
-                generation_count=generations,
-            )
-            if should_redispatch:
-                generation = generations + 1
-                redispatch_task = AgentRuntimeTask(
-                    task_id=asm_run_agent_generation_task_id(engagement_id, generation),
-                    engagement_id=engagement_id,
-                    agent_role=ASM_RUN_AGENT_ROLE,
-                    title=ASM_RUN_AGENT_TITLE,
-                    objective=ASM_RUN_AGENT_OBJECTIVE,
-                    status="ready",
-                    phase=_ASM_DEPTH_PHASE,
-                    worker_kind=ASM_RUN_AGENT_WORKER_KIND,
-                    priority=ASM_RUN_AGENT_PRIORITY,
-                    target_asset_ids=tuple(str(asset.asset_id) for asset in assets),
-                    next_action=state.node,
-                    metadata={
-                        **asm_depth_task_metadata(state, plan),
-                        "asm_depth_redispatch_index": generation,
-                    },
-                )
-                emit_control_plane_event(store,
-                    engagement_id,
-                    event_type="agent_runtime.task_created",
-                    actor=actor_id,
-                    payload={
-                        "schema_version": "netsec.agent_runtime_task_created/1",
-                        "task": redispatch_task.model_dump(mode="json"),
-                        "source": ASM_RUN_AGENT_SOURCE,
-                        "reason": f"ASM depth redispatch generation {generation}: {redispatch_reason}",
-                    },
-                )
-                created_task_ids.append(redispatch_task.task_id)
-            # Keep the plan/lane view fresh without advancing the machine.
-            emit_control_plane_event(store,
-                engagement_id,
-                event_type="agent_runtime.task_updated",
-                actor=actor_id,
-                payload={
-                    "task_id": task.task_id,
-                    "update": {
-                        "phase": _ASM_DEPTH_PHASE,
-                        "next_action": state.node,
-                        "status": task.status,
-                        "metadata": asm_depth_task_metadata(state, plan),
-                    },
-                },
-            )
-
-    return {
-        "engagement_id": engagement_id,
-        "task_id": asm_run_agent_task_id(engagement_id),
-        "created": bool(created_task_ids),
-        "advanced": advanced,
-        "recon_plan": plan.model_dump(mode="json"),
-        "asm_depth_node": state.node if state is not None else "",
-        "max_run_agents": plan.max_run_agents,
-    }
-
-
-def _materialize_asm_depth_after_graph_run(
-    *,
-    engagement_id: str,
-    request: EngagementAgentGraphRunRequest,
-    graph_response: EngagementAgentGraphRunResponse,
-    runtime,
-) -> dict[str, Any] | None:
-    return _materialize_asm_depth_after_graph_run_impl(
-        engagement_id=engagement_id,
-        request=request,
-        graph_response=graph_response,
-        runtime=runtime,
-    )
-
-
-def _engagement_has_asm_run_agent(engagement_id: str, *, runtime) -> bool:
-    """True when this engagement already has the persistent ASM run-agent task."""
-
-    try:
-        snapshot = current_engagement_agent_runtime(
-            engagement_id,
-            active_model_config_store=runtime.active_model_config_store,
-            active_store=runtime.active_store,
-        )
-    except Exception:  # noqa: BLE001 - a missing snapshot simply means "no task yet"
-        return False
-    return bool(select_asm_run_agent_tasks(snapshot.tasks))
-
-
-def _materialize_asm_depth_after_graph_run_impl(
-    *,
-    engagement_id: str,
-    request: EngagementAgentGraphRunRequest,
-    graph_response: EngagementAgentGraphRunResponse,
-    runtime,
-) -> dict[str, Any] | None:
-    """Materialize the ASM run-agent once the graph has entered the depth node."""
-
-    # "interrupted" is the normal state once the run parks at the Stage 2
-    # target-selection human gate -- the ASM depth node has already been passed,
-    # so the run-agent must still be (re)materialized/advanced.  Only a failed
-    # graph run is skipped.
-    if str(graph_response.graph_run.status) not in {"completed", "interrupted"}:
-        return None
-    final_state = graph_response.graph_run.final_state
-    current_node = str(getattr(final_state, "current_node", ""))
-    if current_node not in {
-        _ASM_DEPTH_PHASE,
-        "web_surface_assessment",
-        "stage1_summary",
-        "target_selection",
-    } and not _engagement_has_asm_run_agent(engagement_id, runtime=runtime):
-        # The current-node gate exists to decide when to *create* the ASM
-        # run-agent.  Applying it to the advance step froze the ladder: the
-        # r11 run-agent recorded 7 turns while the graph was parked on other
-        # nodes, so no advance ran and /asm-depth still reported
-        # node=asset_classification / depth_status=pending at the end of a
-        # finished run.  Once the task exists, worker progress is what licenses
-        # an advance.
-        return None
-    try:
-        return _materialize_asm_depth_runtime_task(
-            engagement_id=engagement_id,
-            actor_id=request.actor_id,
-            reason="production_graph_reached_asm_depth",
-            runtime=runtime,
-        )
-    except Exception as exc:  # noqa: BLE001 - depth work must not break the graph result
-        logging.getLogger(__name__).warning("ASM depth materialization failed: %s", exc)
-        return {"engagement_id": engagement_id, "error": str(exc)}
-
-
-
-
-
-
 def _apply_operator_intake_amendment(
     request: OperatorIntakeAmendRequest, *, runtime
 ) -> tuple[OperatorIntakeAmendResponse, AgentEvent]:
@@ -11828,7 +11240,6 @@ def create_app(
     skill_learning_store: SkillLearningStore | None = None,
     knowledge_registry: KnowledgeRegistry | None = None,
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
-    host_run_executor: HostRunExecutor | None = None,
     model_config_store: LocalModelConfigStore | None = None,
     project_memory_store: LocalProjectMemoryStore | None = None,
     system_config_store: LocalSystemConfigStore | None = None,
@@ -11880,7 +11291,6 @@ def create_app(
     active_web_traffic_store = _core.active_web_traffic_store
     active_poc_store = _core.active_poc_store
     active_browser_session_store = _core.active_browser_session_store
-    active_action_governance_store = _core.active_action_governance_store
     active_cve_intel_store = _core.active_cve_intel_store
     active_stage_gate_store = _core.active_stage_gate_store
     active_roe_store = _core.active_roe_store
@@ -11924,8 +11334,6 @@ def create_app(
     active_knowledge_document_service = _knowledge.active_knowledge_document_service
     active_knowledge_refresh_service = _knowledge.active_knowledge_refresh_service
     knowledge_maintenance_daemon = _knowledge.knowledge_maintenance_daemon
-    active_host_executor = host_run_executor or GraphHostRunExecutor()
-    active_host_scheduler = HostRunScheduler(active_store, executor=active_host_executor)
     execution_core_registry = LangGraphExecutionCoreRegistry()
     if enable_background_services:
         threading.Thread(
@@ -12336,7 +11744,6 @@ def create_app(
     app.state.web_traffic_store = active_web_traffic_store
     app.state.poc_store = active_poc_store
     app.state.browser_session_store = active_browser_session_store
-    app.state.action_governance_store = active_action_governance_store
     app.state.cve_intel_store = active_cve_intel_store
     app.state.stage_gate_store = active_stage_gate_store
     app.state.roe_store = active_roe_store
@@ -12346,7 +11753,6 @@ def create_app(
     app.state.spa_snapshot_store = active_spa_snapshot_store
     app.state.api_contract_store = active_api_contract_store
     app.state.proxy_session_store = active_proxy_session_store
-    app.state.host_run_scheduler = active_host_scheduler
     _mount_operator_console(app)
     # Cancelling or restoring a project: the decision is an event, and cancelling also stops
     # every conversation of that project (one reusable pause rule, not a second copy).
@@ -13241,7 +12647,6 @@ def create_app(
     active_config_snapshot_store = ConfigSnapshotStore(
         Path.cwd() / "runtime" / "state" / "config-snapshots"
     )
-    active_worker_registry = WorkerRegistry()
     active_playbook_registry = PlaybookRegistry(
         Path.cwd() / "configs" / "playbooks.json",
         Path.cwd() / "runtime" / "state" / "playbooks.json",
@@ -13253,7 +12658,6 @@ def create_app(
         ("notification_outbox", active_notification_outbox),
         ("secret_store", active_secret_store),
         ("config_snapshot_store", active_config_snapshot_store),
-        ("worker_registry", active_worker_registry),
         ("playbook_registry", active_playbook_registry),
     ):
         setattr(app.state, key, value)
@@ -13277,8 +12681,6 @@ def create_app(
     runtime = SimpleNamespace()
     runtime.__dict__.update(_core.__dict__)
     runtime.__dict__.update(_knowledge.__dict__)
-    runtime.active_host_executor = active_host_executor
-    runtime.active_host_scheduler = active_host_scheduler
     runtime.execution_core_registry = execution_core_registry
     runtime.active_auth_backend = active_auth_backend
     runtime.active_hook_registry = active_hook_registry
@@ -14024,11 +13426,6 @@ def create_app(
         conversations_view_cache=conversations_view_cache,
         current_mission_projection=partial(current_mission_projection, runtime=runtime),
     )
-    register_engagement_attack_chain_routes(
-        app,
-        active_host_scheduler=active_host_scheduler,
-        active_store=active_store,
-    )
 
     register_engagement_web_traffic_routes(
         app,
@@ -14058,11 +13455,6 @@ def create_app(
         active_store=active_store,
     )
 
-    register_engagement_action_routes(
-        app,
-        active_action_governance_store=active_action_governance_store,
-        active_store=active_store,
-    )
 
     register_engagement_learning_routes(
         app,

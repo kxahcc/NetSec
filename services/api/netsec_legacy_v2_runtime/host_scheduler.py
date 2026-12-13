@@ -1,6 +1,6 @@
 from __future__ import annotations
 from __future__ import annotations
-from .event_emitter import emit_control_plane_event
+from netsec_control_plane.event_emitter import emit_control_plane_event
 
 import re
 from dataclasses import dataclass
@@ -15,12 +15,12 @@ from pydantic import BaseModel, ConfigDict
 
 from netsec_v2_contracts import ContractViolation, HostRunRecord, HostRunStatus
 
-from .agent_runtime import (
+from netsec_control_plane.agent_runtime import (
     AgentRuntimeTaskReleaseRequest,
     run_owned_tasks,
     task_with_release,
 )
-from .store import ControlPlaneStore
+from netsec_control_plane.store import ControlPlaneStore
 
 
 def utc_now() -> datetime:

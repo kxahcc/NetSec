@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane import EngagementCreateRequest, ServerSettings, SqlControlPlaneStore, create_app  # noqa: E402
 import netsec_control_plane.store as store_module  # noqa: E402
-from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
+from netsec_legacy_v2_runtime.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
 from netsec_control_plane.agent_runtime import AgentRuntimeTaskLease  # noqa: E402
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402

@@ -59,7 +59,9 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # deliberate V3 product capability backed by digest readback and tenant checks,
 # so the route drift alarm moves with it. The cursor-reconnect SSE projection is
 # the second deliberate Phase 6 capability.
-_EXPECTED_ROUTE_COUNT = 360
+# Runtime V3-only cutover removed the 13 legacy attack-chain/action-governance
+# endpoints; this remains a closed snapshot so any new product route is explicit.
+_EXPECTED_ROUTE_COUNT = 347
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure

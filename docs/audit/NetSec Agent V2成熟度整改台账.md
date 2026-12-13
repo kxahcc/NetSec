@@ -3827,3 +3827,34 @@ API 也仍能进入旧 Host 快照分支。
 - `runtime_ownership_audit`：PASS，10 owners，0 failures；
 - `test_release_gate.py`：21 passed；
 - Ruff 与 `git diff --check`：PASS。
+
+### R227 旧 Host/action 写入口物理退役（2026-12-13）
+
+V3-only 审计发现一个阻断性残留：虽然 worker CLI 和旧执行路由已删除，产品 app 仍注册
+attack-chain 与 action-governance 写接口，并实例化 `HostRunScheduler`、`GraphHostRunExecutor`
+和 `WorkerRegistry`。`attack-chains:advance` 可以把 Host run 标成 running，但旧 executor 只创建
+目录、不启动任何执行者，能够制造无人执行的僵尸 run。
+
+本轮完成：
+
+- 物理删除 `route_engagements_attack_chains.py` 和 `route_engagements_actions.py`；
+- 从 `create_app` 移除 `HostRunScheduler`、`GraphHostRunExecutor`、`HostRunExecutor` 和
+  `WorkerRegistry` 的 import、构造、state/runtime 投影与 route 注入；
+- 将 `host_scheduler.py`、`worker_registry.py` 迁入不打包的
+  `netsec_legacy_v2_runtime`；
+- `attack_chains.py` 只保留事件/历史链读取投影，删除
+  `materialize_attack_chain_step_task`、`orchestrate_attack_chains` 和 AgentRuntime task 创建依赖；
+- 删除 app 中已无调用者的 ASM depth run-agent materialization 约 540 行死链；
+- framework 中旧 service metadata 改为 `retired.runtime_v3_owns_execution`，不再指向 legacy
+  可执行模块；
+- product route snapshot 从 360 调整为 347，动作是删除 13 条旧写端点，不是新增豁免。
+
+新增行为与源码 guard：
+
+- product app 中不得出现旧 scheduler/registry 类名或其 route registration；
+- product 路径中的旧 scheduler/registry/route 文件必须不存在；
+- `/engagements/*/attack-chains*` 和 `/engagements/*/actions*` 必须从实际 route surface 消失；
+- `attack_chains.py` 不得重新拥有 task materialization/orchestration。
+
+定向验证：`103 passed, 1 skipped`；Ruff、compileall、legacy scheduler import 和
+`git diff --check` 通过。`app.py` 从 14,780 行降至 14,172 行。

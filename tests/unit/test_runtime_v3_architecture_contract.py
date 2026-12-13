@@ -24,9 +24,11 @@ RETIRED_CONTROL_EXECUTION_FILES = (
     "host_target_projection.py",
     "host_target_session.py",
     "host_target_worker.py",
+    "host_scheduler.py",
     "runner_helpers.py",
     "runner_tool_mixins.py",
     "worker_pool_runner.py",
+    "worker_registry.py",
 )
 RETIRED_FRAMEWORK_EXECUTION_FILES = (
     "host_target_adapters.py",
