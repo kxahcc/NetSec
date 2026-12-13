@@ -230,3 +230,12 @@ def test_platform_and_governance_route_groups_are_composed_outside_create_app() 
         assert route_registrar not in app_source
         assert route_registrar in composition
 
+
+def test_skill_selection_write_path_is_not_inlined_in_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    skills_source = (CONTROL / "route_skills.py").read_text(encoding="utf-8")
+    assert '"/engagements/{engagement_id}/skills:selection"' not in app_source
+    assert "def update_engagement_skill_selection(" not in app_source
+    assert "def select_engagement_skills(" in skills_source
+    assert '"/engagements/{engagement_id}/skills:selection"' in skills_source
+

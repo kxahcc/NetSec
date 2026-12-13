@@ -1,5 +1,4 @@
 from __future__ import annotations
-from __future__ import annotations
 from .event_emitter import emit_control_plane_event
 
 from urllib.parse import quote
@@ -37,6 +36,8 @@ from .missions import (
 from typing import Any
 from .app_helpers import (
     _engagement_skill_selection,
+    _mission_conversation_graph_run_id,
+    _mission_conversation_id,
     _recommend_skills_with_llm,
     _skill_draft_summary,
     _skill_name_from_ref,
@@ -46,6 +47,7 @@ from .app_helpers import (
     _skill_summary,
 )
 from .app_models import (
+    EngagementSkillSelectionRequest,
     EngagementSkillSelectionResponse,
     SkillAvailabilityRequest,
     SkillAvailabilityResponse,
@@ -63,6 +65,84 @@ from .app_models import (
     SkillResourceContentResponse,
     SkillSearchResponse,
 )
+
+
+def select_engagement_skills(
+    engagement_id: str,
+    request: EngagementSkillSelectionRequest,
+    *,
+    active_store: Any,
+    active_skill_registry: Any,
+    current_mission_projection: Any,
+) -> EngagementSkillSelectionResponse:
+    active_store.get_engagement(engagement_id)
+    mission_id = request.mission_id or stage1_mission_id(engagement_id)
+    conversation_id = request.conversation_id or runtime_conversation_id(
+        engagement_id, "supervisor"
+    )
+    approved_names = {
+        skill.name for skill in active_skill_registry.list_skills()
+    }
+    selected = tuple(
+        dict.fromkeys(ref.strip() for ref in request.skill_refs if ref.strip())
+    )
+    unknown = tuple(ref for ref in selected if ref not in approved_names)
+    if unknown:
+        raise ContractViolation(
+            "Only approved Skills can be attached to an engagement: "
+            + ", ".join(unknown)
+        )
+    projection = current_mission_projection(engagement_id)
+    mission = next(
+        (item for item in projection.missions if item.mission_id == mission_id),
+        None,
+    )
+    if mission is None and mission_id != stage1_mission_id(engagement_id):
+        raise ContractViolation(
+            f"unknown Mission {mission_id} for engagement {engagement_id}"
+        )
+    if mission is not None:
+        conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
+        graph_run_id = _mission_conversation_graph_run_id(
+            mission=mission,
+            projection=projection,
+            conversation_id=conversation_id,
+        )
+    else:
+        # Direct/legacy engagements may not carry a Stage-1 Mission yet. The
+        # selection event remains the durable attachment until one exists.
+        conversation_id = request.conversation_id or runtime_conversation_id(
+            engagement_id, "supervisor"
+        )
+        graph_run_id = graph_run_id_for(conversation_id, "")
+    event = emit_control_plane_event(
+        active_store,
+        engagement_id,
+        event_type="agent_context.skills_selected",
+        actor=request.actor_id,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+        graph_run_id=graph_run_id,
+        payload={
+            "schema_version": "netsec.mission_skill_selection/1",
+            "mission_id": mission_id,
+            "conversation_id": conversation_id,
+            "skill_refs": list(selected),
+            "loaded_skill_refs": list(selected),
+            "reason": request.reason,
+        },
+    )
+    return EngagementSkillSelectionResponse(
+        engagement_id=engagement_id,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+        skill_refs=selected,
+        event=event,
+    )
 
 
 
@@ -300,6 +380,21 @@ def register_skills_routes(
             conversation_id=conversation_id,
             skill_refs=visible_skill_refs,
             event=event if visible_skill_refs == skill_refs else None,
+        )
+    @app.put(
+        "/engagements/{engagement_id}/skills:selection",
+        response_model=EngagementSkillSelectionResponse,
+    )
+    def update_engagement_skill_selection(
+        engagement_id: str,
+        request: EngagementSkillSelectionRequest,
+    ) -> EngagementSkillSelectionResponse:
+        return select_engagement_skills(
+            engagement_id,
+            request,
+            active_store=active_store,
+            active_skill_registry=active_skill_registry,
+            current_mission_projection=current_mission_projection,
         )
     @app.get("/skills/drafts", response_model=SkillDraftListResponse)
     def list_skill_drafts() -> SkillDraftListResponse:

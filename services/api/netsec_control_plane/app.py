@@ -150,7 +150,6 @@ from .model_config import (
     LocalModelConfigStore,
 )
 from .mission_identity import (
-    graph_run_id_for,
     host_mission_id,
     runtime_conversation_id,
     stable_product_id,
@@ -351,8 +350,6 @@ from .app_models import (
     AgentRuntimeWorkerPoolRunnerListResponse,
     AgentRuntimeWorkerPoolStatusResponse,
     AgentToolLoopTurnRecord,
-    EngagementSkillSelectionRequest,
-    EngagementSkillSelectionResponse,
     SkillDraftDistillationResponse,
     _AppScopedViewCache,
 )
@@ -12702,73 +12699,8 @@ def create_app(
                 return JSONResponse(status_code=403, content={"detail": "viewer_role_read_only"})
         return await call_next(request)
 
-    @app.put(
-        "/engagements/{engagement_id}/skills:selection",
-        response_model=EngagementSkillSelectionResponse,
-    )
-    def update_engagement_skill_selection(
-        engagement_id: str,
-        request: EngagementSkillSelectionRequest,
-    ) -> EngagementSkillSelectionResponse:
-        runtime.active_store.get_engagement(engagement_id)
-        mission_id = request.mission_id or stage1_mission_id(engagement_id)
-        conversation_id = request.conversation_id or runtime_conversation_id(engagement_id, "supervisor")
-        approved_names = {skill.name for skill in runtime.active_skill_registry.list_skills()}
-        selected = tuple(dict.fromkeys(ref.strip() for ref in request.skill_refs if ref.strip()))
-        unknown = tuple(ref for ref in selected if ref not in approved_names)
-        if unknown:
-            raise ContractViolation(
-                "Only approved Skills can be attached to an engagement: " + ", ".join(unknown)
-            )
-        projection = current_mission_projection(engagement_id, runtime=runtime)
-        mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
-        if mission is None and mission_id != stage1_mission_id(engagement_id):
-            raise ContractViolation(f"unknown Mission {mission_id} for engagement {engagement_id}")
-        if mission is not None:
-            conversation_id = _mission_conversation_id(
-                mission=mission,
-                projection=projection,
-                requested_conversation_id=conversation_id,
-            )
-            graph_run_id = _mission_conversation_graph_run_id(
-                mission=mission,
-                projection=projection,
-                conversation_id=conversation_id,
-            )
-        else:
-            # Direct-Host or legacy Engagements may not carry a Stage-1
-            # Mission.  Selecting equipment for their default context must
-            # still be possible; the event itself is the durable attachment
-            # until such a Mission is projected.
-            conversation_id = request.conversation_id or runtime_conversation_id(
-                engagement_id, "supervisor"
-            )
-            graph_run_id = graph_run_id_for(conversation_id, "")
-        event = emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="agent_context.skills_selected",
-            actor=request.actor_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            payload={
-                "schema_version": "netsec.mission_skill_selection/1",
-                "mission_id": mission_id,
-                "conversation_id": conversation_id,
-                "skill_refs": list(selected),
-                "loaded_skill_refs": list(selected),
-                "reason": request.reason,
-            },
-        )
-        return EngagementSkillSelectionResponse(
-            engagement_id=engagement_id,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            skill_refs=selected,
-            event=event,
-        )
-
     from .admin_route_composition import AdminRouteCallbacks, register_admin_routes
+    from .route_skills import select_engagement_skills
 
     runtime_config_snapshot_callback = partial(
         runtime_config_snapshot,
@@ -12810,7 +12742,15 @@ def create_app(
             current_mission_report=partial(current_mission_report, runtime=runtime),
             current_engagement_report=partial(current_engagement_report, runtime=runtime),
             locate_mission=partial(locate_mission, runtime=runtime),
-            update_engagement_skill_selection=update_engagement_skill_selection,
+            update_engagement_skill_selection=partial(
+                select_engagement_skills,
+                active_store=active_store,
+                active_skill_registry=active_skill_registry,
+                current_mission_projection=partial(
+                    current_mission_projection,
+                    runtime=runtime,
+                ),
+            ),
             distill_skill_draft=partial(
                 _distill_skill_draft_from_web_assessment,
                 runtime=runtime,
