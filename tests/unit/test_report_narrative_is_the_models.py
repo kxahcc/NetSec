@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane import app as app_module  # noqa: E402
+from netsec_control_plane import report_writer_service as writer_module  # noqa: E402
 from netsec_control_plane.model_config import (  # noqa: E402
     LocalModelConfigStore,
     ModelProviderDefaults,
@@ -81,7 +82,7 @@ def _client_with_writer(
         create_app(store=InMemoryControlPlaneStore(), model_config_store=model_store)
     )
     writer = _ScriptedWriter(answers)
-    monkeypatch.setattr(app_module, "build_provider", lambda _config: writer)
+    monkeypatch.setattr(writer_module, "build_provider", lambda _config: writer)
     return client, writer
 
 
@@ -125,7 +126,7 @@ def _draft(client: TestClient, engagement_id: str) -> dict:
 def test_direct_report_writer_task_closes_through_the_visibility_helper() -> None:
     """Deferred work remains visible and success closes the same task row."""
 
-    source = (ROOT / "services" / "api" / "netsec_control_plane" / "app.py").read_text(
+    source = (ROOT / "services" / "api" / "netsec_control_plane" / "report_writer_service.py").read_text(
         encoding="utf-8"
     )
     assert '"deferred"' in source
@@ -144,8 +145,7 @@ def test_report_writer_finalizes_only_non_partial_reports(monkeypatch) -> None:
     )
     transitions: list[str] = []
 
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_snapshot_by_id",
         lambda _report_id, *, active_store: current,
     )
@@ -162,7 +162,7 @@ def test_report_writer_finalizes_only_non_partial_reports(monkeypatch) -> None:
         )
         return current
 
-    monkeypatch.setattr(app_module, "_transition_persisted_report", _transition)
+    monkeypatch.setattr(writer_module, "_transition_persisted_report", _transition)
 
     finalized = app_module._finalize_report_writer_draft_if_complete(
         current,
@@ -182,8 +182,7 @@ def test_report_writer_finalizes_only_non_partial_reports(monkeypatch) -> None:
         is_partial=True,
         partial_reason="Host settlement remains incomplete",
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_snapshot_by_id",
         lambda *_args, **_kwargs: pytest.fail("partial drafts must not be transitioned"),
     )

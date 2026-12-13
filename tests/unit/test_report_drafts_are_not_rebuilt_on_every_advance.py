@@ -15,6 +15,7 @@ Two pins, each of which fails without its fix:
 from __future__ import annotations
 
 import netsec_control_plane.app as app_module
+import netsec_control_plane.report_writer_service as writer_module
 from types import SimpleNamespace
 
 
@@ -161,23 +162,19 @@ def test_project_draft_waits_for_terminal_host_evidence_sync(monkeypatch) -> Non
         "host_evidence_sync_count": 0,
     }
     drafts: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_mission_projection",
         lambda *a, **k: _MissionReports(),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_lifecycle_projection",
         lambda *a, **k: _NoRevisions(),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_engagement_report",
         lambda *a, **k: SimpleNamespace(metrics=dict(live_metrics)),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_create_persisted_report_draft",
         lambda report, **kwargs: drafts.append(kwargs),
     )
@@ -203,11 +200,9 @@ def test_project_draft_waits_for_terminal_host_evidence_sync(monkeypatch) -> Non
 def _stub_maintenance(monkeypatch, rebuilds: list[str]) -> None:
     """Replace the two expensive reads with counters, leaving the gate in place."""
 
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_mission_projection",
         lambda *a, **k: rebuilds.append("projection") or _Empty(),
     )
-    monkeypatch.setattr(
-        app_module, "_report_lifecycle_projection", lambda *a, **k: _NoRevisions()
+    monkeypatch.setattr(writer_module, "_report_lifecycle_projection", lambda *a, **k: _NoRevisions()
     )

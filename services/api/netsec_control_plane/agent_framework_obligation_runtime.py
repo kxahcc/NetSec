@@ -1,8 +1,8 @@
 from __future__ import annotations
 # ruff: noqa: E402
 
-from __future__ import annotations
 import json
+import sys
 from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 from netsec_agent_framework import (
@@ -89,6 +89,21 @@ from .store import ControlPlaneStore
 
 
 # Obligation experiment/verdict lifecycle moved from the graph bridge.
+
+_COMPAT_DEFAULTS = {}
+
+
+def _bridge_hook(name: str, default):
+    original = _COMPAT_DEFAULTS.setdefault(name, default)
+    current = globals().get(name, default)
+    if current is not original and callable(current):
+        return current
+    bridge = sys.modules.get("netsec_control_plane.agent_framework_bridge")
+    candidate = getattr(bridge, name, None) if bridge is not None else None
+    if candidate is not None and candidate is not original and callable(candidate):
+        return candidate
+    return default
+
 
 def _record_host_lane_gap(
     *,
@@ -382,7 +397,9 @@ def _stage2_eligible_asset_ids(
     eligible target exists and the gate must stay parked instead of selecting nothing.
     """
 
-    return _stage2_eligible_selection(store, engagement_id, state)[0]
+    return _bridge_hook("_stage2_eligible_selection", _stage2_eligible_selection)(
+        store, engagement_id, state
+    )[0]
 
 
 def _stage2_eligible_selection(
@@ -1400,7 +1417,7 @@ def _verify_batch_obligations(
     if not candidates:
         # No batch was recorded; the single-obligation form picks for itself, and that
         # keeps the role working for a state that arrived without one.
-        return _verify_one_obligation(
+        return _bridge_hook("_verify_one_obligation", _verify_one_obligation)(
             store=store,
             engagement_id=engagement_id,
             ledger=ledger,
@@ -1418,7 +1435,7 @@ def _verify_batch_obligations(
         if record.terminal:
             # Already settled in this pass (or earlier): verify it once, not twice.
             continue
-        reading = _verify_one_obligation(
+        reading = _bridge_hook("_verify_one_obligation", _verify_one_obligation)(
             store=store,
             engagement_id=engagement_id,
             ledger=ledger,
@@ -1879,12 +1896,18 @@ def _with_obligation_roles(
             host_runs = (
                 tuple(list_host_runs(engagement_id)) if callable(list_host_runs) else ()
             )
-            eligible_ids, selection_source = _stage2_eligible_selection(
+            eligible_ids, selection_source = _bridge_hook(
+                "_stage2_eligible_selection",
+                _stage2_eligible_selection,
+            )(
                 store,
                 engagement_id,
                 global_state,
             )
-            stage1_status, stage1_detail = _stage1_completion(global_state)
+            stage1_status, stage1_detail = _bridge_hook(
+                "_stage1_completion",
+                _stage1_completion,
+            )(global_state)
             stage1_next_action = _stage1_next_action_code(stage1_status)
             # ``decide`` is the one-way boundary between the two product
             # sessions.  Every call to this node is a Stage-1 session exit:
@@ -1899,7 +1922,10 @@ def _with_obligation_roles(
                 # persistent session. This also keeps manual_review from silently
                 # falling through to prove while the operator has not selected a
                 # target.
-                _append_stage1_summary_event(
+                _bridge_hook(
+                    "_append_stage1_summary_event",
+                    _append_stage1_summary_event,
+                )(
                     store,
                     engagement_id,
                     global_state=global_state,
@@ -2108,7 +2134,10 @@ def _with_obligation_roles(
             if (
                 risk_mode == "open_mode"
                 and not host_runs
-                and _stage2_eligible_selection(store, engagement_id, handoff_state)[0]
+                and _bridge_hook(
+                    "_stage2_eligible_selection",
+                    _stage2_eligible_selection,
+                )(store, engagement_id, handoff_state)[0]
             ):
                 # Stage 1's decide is the two-stage boundary.  Letting the
                 # obligation selector consume this node first sent referenced
@@ -2620,6 +2649,12 @@ def _append_stage1_summary_event(
             "source_fingerprint": fingerprint,
         },
     )
+
+
+_COMPAT_DEFAULTS.setdefault("_stage2_eligible_selection", _stage2_eligible_selection)
+_COMPAT_DEFAULTS.setdefault("_verify_one_obligation", _verify_one_obligation)
+_COMPAT_DEFAULTS.setdefault("_stage1_completion", _stage1_completion)
+_COMPAT_DEFAULTS.setdefault("_append_stage1_summary_event", _append_stage1_summary_event)
 
 
 __all__ = ['HOST_LANE_ENTRY_GAP_EVENT', 'MISSION_HANDOFF_EVENT', 'OBLIGATION_VERDICT_REPEATED_EVENT', '_HOST_ONLY_ASSET_ID_PREFIXES', '_MAX_VERDICT_ATTEMPTS_PER_OBLIGATION', '_VERDICT_STATUSES', '_append_stage1_summary_event', '_close_handed_off_obligations', '_ensure_host_lane_run', '_experiments_for_obligation', '_handed_off_hosts', '_is_host_only_asset_id', '_obligation_close_gate', '_obligation_event_created_at', '_obligation_event_payload', '_obligation_event_type', '_obligation_id_from_claim_id', '_obligation_progress_refresher', '_previous_verdict_for_obligation', '_propose_hypotheses_once', '_prove_obligation_by_experiment', '_record_host_lane_gap', '_record_obligation_verdict', '_session_for_obligation_unit', '_stage1_completion', '_stage1_next_action_code', '_stage1_prioritized_selection', '_stage2_declared_selection', '_stage2_eligible_asset_ids', '_stage2_eligible_selection', '_state_mission_id', '_string_list', '_verdict_answer', '_verdict_attempts_by_obligation', '_verdict_from_model', '_verify_batch_obligations', '_verify_one_obligation', '_with_obligation_close_gate', '_with_obligation_roles', '_within_deep_test_quota']

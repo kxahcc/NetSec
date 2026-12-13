@@ -149,12 +149,26 @@ from .benchmark_oracle import (
 # ---------------------------------------------------------------------------
 
 logger = logging.getLogger("netsec.control_plane")
+_COMPAT_DEFAULTS = {}
 
 
 def _compat_hook(name: str, default):
+    original = _COMPAT_DEFAULTS.setdefault(name, default)
+    current = globals().get(name, default)
+    if current is not original and callable(current):
+        return current
     app_module = sys.modules.get("netsec_control_plane.app")
     candidate = getattr(app_module, name, None) if app_module is not None else None
-    return candidate if callable(candidate) else default
+    if candidate is not None and candidate is not original and callable(candidate):
+        return candidate
+    return default
+
+
+def _emit_control_plane_event(*args, **kwargs):
+    return _compat_hook("emit_control_plane_event", emit_control_plane_event)(
+        *args,
+        **kwargs,
+    )
 
 
 
@@ -489,7 +503,7 @@ def _append_report_lifecycle_event(
     if abs((generated_at - now).total_seconds()) > 300:
         report = report.model_copy(update={"generated_at": now})
     lifecycle = report_lifecycle_revision(report)
-    return emit_control_plane_event(active_store,
+    return _emit_control_plane_event(active_store,
         report.engagement_id,
         event_type=lifecycle_event_type(report.lifecycle_status),
         actor=actor_id,
@@ -1217,7 +1231,7 @@ def _benchmark_record_oracle_contract(
         payload["learned_from"] = learned_from
     if raw_rejection:
         payload["raw_rejection"] = str(raw_rejection)[:300]
-    appended = emit_control_plane_event(runtime.active_store,
+    appended = _emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type=_BENCHMARK_ORACLE_CONTRACT_EVENT,
         actor=actor_id,
@@ -1355,7 +1369,7 @@ def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *,
                 "verdict_message": outcome_result.verdict_message,
                 "verdict_source": outcome_result.verdict_source,
             }
-            emit_control_plane_event(runtime.active_store,
+            _emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.benchmark_submission",
                 actor=actor_id,
@@ -2093,7 +2107,7 @@ def _run_report_writer(
         ),
     }
     if not has_results_report:
-        emit_control_plane_event(runtime.active_store,
+        _emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.report_writer_deferred",
             actor=actor_id,
@@ -2113,7 +2127,7 @@ def _run_report_writer(
             "mission_report_ids": mission_report_ids,
         }
     if not has_audit_report:
-        emit_control_plane_event(runtime.active_store,
+        _emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.report_writer_deferred",
             actor=actor_id,
@@ -2132,7 +2146,7 @@ def _run_report_writer(
             "audit_report_id": "",
             "mission_report_ids": mission_report_ids,
         }
-    emit_control_plane_event(runtime.active_store,
+    _emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.report_writer_completed",
         actor=actor_id,
@@ -2183,7 +2197,7 @@ def _complete_report_writer_visibility_tasks(
             continue
         if str(task.status or "") in {"completed", "failed", "cancelled"}:
             continue
-        emit_control_plane_event(
+        _emit_control_plane_event(
             runtime.active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
@@ -2327,7 +2341,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                 not in {"planned", "ready", "running", "waiting_user", "deferred", "blocked"}
             ):
                 continue
-            emit_control_plane_event(
+            _emit_control_plane_event(
                 runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
@@ -2368,7 +2382,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                 "engagement_id": engagement_id,
             },
         }
-        emit_control_plane_event(runtime.active_store,
+        _emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.task_created",
             actor=actor_id,
@@ -2381,7 +2395,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         # this transition the embedded daemon can see a ready report_writer task
         # and start a second generic worker while the direct generation thread is
         # still inside its model call.
-        emit_control_plane_event(runtime.active_store,
+        _emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=actor_id,
@@ -2446,7 +2460,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                 )
                 try:
                     if task_status != "completed":
-                        emit_control_plane_event(runtime.active_store,
+                        _emit_control_plane_event(runtime.active_store,
                             engagement_id,
                             event_type="agent_runtime.task_updated",
                             actor=actor_id,
@@ -2485,7 +2499,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                     flush=True,
                 )
                 try:
-                    emit_control_plane_event(
+                    _emit_control_plane_event(
                         runtime.active_store,
                         engagement_id,
                         event_type="agent_runtime.task_updated",
@@ -2509,7 +2523,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             finally:
                 if not task_marked_terminal:
                     try:
-                        emit_control_plane_event(
+                        _emit_control_plane_event(
                             runtime.active_store,
                             engagement_id,
                             event_type="agent_runtime.task_updated",
@@ -2560,7 +2574,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         except Exception as exc:  # noqa: BLE001 - visibility row must not stay running
             if watermark:
                 _report_writer_watermarks.pop(engagement_id, None)
-            emit_control_plane_event(
+            _emit_control_plane_event(
                 runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
@@ -2636,7 +2650,7 @@ def _reconcile_interrupted_report_writer_tasks(
                 or not bool(metadata.get("report_writer_direct_launch"))
             ):
                 continue
-            emit_control_plane_event(
+            _emit_control_plane_event(
                 runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
@@ -2941,6 +2955,14 @@ def _is_report_maintenance_event(event: Any) -> bool:
             return True
     update = payload.get("update")
     return isinstance(update, Mapping) and bool(update.get("report_writer_completed"))
+
+
+_COMPAT_DEFAULTS.setdefault("emit_control_plane_event", emit_control_plane_event)
+_COMPAT_DEFAULTS.setdefault(
+    "current_engagement_agent_runtime",
+    current_engagement_agent_runtime,
+)
+_COMPAT_DEFAULTS.setdefault("_run_report_writer", _run_report_writer)
 
 
 __all__ = ['REPORT_WRITER_COMPONENT_OUTPUT_TOKENS', 'REPORT_WRITER_FINDING_MAX', '_BENCHMARK_ORACLE_CONTRACT_EVENT', '_BENCHMARK_PROOF_TEXT_LIMIT', '_REPORT_NARRATIVE_ATTEMPTS', '_REPORT_WATERMARK_PLUMBING_EVENTS', '_append_report_lifecycle_event', '_benchmark_channels', '_benchmark_closure_enabled', '_benchmark_proof_submission', '_benchmark_proof_text', '_benchmark_record_oracle_contract', '_benchmark_submission_payload', '_complete_report_writer_visibility_tasks', '_contract_from_event_payload', '_create_persisted_report_draft', '_current_open_report_at_source', '_deterministic_report_markdown', '_enqueue_report_writer', '_finalize_report_writer_draft_if_complete', '_host_target_report_readiness', '_is_report_maintenance_event', '_link_project_report_to_host_conversation', '_load_mission_report_scopes', '_maybe_auto_report_drafts', '_mission_report_scope_path', '_obligation_close_advisory', '_read_benchmark_artifact', '_reconcile_interrupted_report_writer_tasks', '_remember_mission_report_scope', '_report_draft_watermark', '_report_draft_watermarks', '_report_lifecycle_projection', '_report_material_regresses', '_report_material_signal', '_report_narrative_facts', '_report_result_signature', '_report_snapshot_by_id', '_report_with_full_markdown', '_report_writer_batches', '_report_writer_findings', '_report_writer_watermarks', '_resolve_engagement_report_language', '_resolve_report_view', '_run_report_writer', '_supersede_legacy_template_revisions', '_transition_persisted_report', '_with_report_narrative', '_write_report_markdown']

@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane import app as app_module  # noqa: E402
+from netsec_control_plane import report_writer_service as writer_module  # noqa: E402
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeTask,
     _apply_task_runtime_events,
@@ -44,13 +45,11 @@ def test_successful_report_writer_closes_all_stale_visibility_tasks(monkeypatch)
         SimpleNamespace(task_id="judge", worker_kind="evidence_judge", status="ready"),
     )
     emitted: list[dict] = []
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_engagement_agent_runtime",
         lambda *_args, **_kwargs: SimpleNamespace(tasks=tasks),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "emit_control_plane_event",
         lambda _store, _engagement_id, **payload: emitted.append(payload),
     )
@@ -75,8 +74,7 @@ def test_successful_report_writer_closes_all_stale_visibility_tasks(monkeypatch)
 
 def test_direct_completed_writer_closes_its_visibility_task(monkeypatch) -> None:
     closed: list[str] = []
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "emit_control_plane_event",
         lambda _store, _engagement_id, **payload: (
             closed.append(payload["payload"]["task_id"])
@@ -84,8 +82,7 @@ def test_direct_completed_writer_closes_its_visibility_task(monkeypatch) -> None
             else None
         ),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_engagement_agent_runtime",
         lambda *_args, **_kwargs: SimpleNamespace(
             tasks=(
@@ -171,30 +168,25 @@ def test_first_in_place_writer_revision_appends_without_snapshot_lookup(monkeypa
     appended: list[object] = []
     written: list[object] = []
 
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_lifecycle_projection",
         lambda **_kwargs: lifecycle,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "create_report_draft",
         lambda *_args, **_kwargs: (draft, lifecycle),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_snapshot_by_id",
         lambda *_args, **_kwargs: pytest.fail(
             "a first revision has no persisted snapshot to compare yet"
         ),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_append_report_lifecycle_event",
         lambda item, **_kwargs: appended.append(item),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_write_report_markdown",
         lambda item, **_kwargs: written.append(item),
     )
@@ -217,38 +209,31 @@ def test_first_in_place_writer_revision_appends_without_snapshot_lookup(monkeypa
 def test_empty_model_output_is_deferred_not_completed(monkeypatch) -> None:
     emitted: list[str] = []
 
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_load_report_language",
         lambda: "zh-CN",
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_benchmark_proof_submission",
         lambda *args, **kwargs: None,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_writer_dossier",
         lambda *args, **kwargs: {},
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_engagement_report",
         lambda *args, **kwargs: SimpleNamespace(),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_writer_full_markdown",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("model unavailable")),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_mission_projection",
         lambda *args, **kwargs: SimpleNamespace(missions=()),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "emit_control_plane_event",
         lambda *args, event_type, **kwargs: emitted.append(str(event_type)),
     )
@@ -274,7 +259,7 @@ def test_empty_model_output_is_deferred_not_completed(monkeypatch) -> None:
     )
 
     original_build_provider = app_module.build_provider
-    monkeypatch.setattr(app_module, "build_provider", lambda _config: SimpleNamespace())
+    monkeypatch.setattr(writer_module, "build_provider", lambda _config: SimpleNamespace())
     try:
         result = app_module._run_report_writer(
             "eng-report-empty",
@@ -282,7 +267,7 @@ def test_empty_model_output_is_deferred_not_completed(monkeypatch) -> None:
             include_missions=False,
         )
     finally:
-        monkeypatch.setattr(app_module, "build_provider", original_build_provider)
+        monkeypatch.setattr(writer_module, "build_provider", original_build_provider)
 
     assert result["status"] == "deferred"
     assert result["blockers"] == ["report_writer_model_body_missing"]
@@ -303,70 +288,59 @@ def test_model_failure_uses_complete_deterministic_report_fallback(
         report_id="reportdoc-fallback:r1",
         markdown="",
     )
-    monkeypatch.setattr(app_module, "_load_report_language", lambda: "zh-CN")
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module, "_load_report_language", lambda: "zh-CN")
+    monkeypatch.setattr(writer_module,
         "_benchmark_proof_submission",
         lambda *_args, **_kwargs: None,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_writer_dossier",
         lambda *_args, **_kwargs: {},
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_engagement_report",
         lambda *_args, **_kwargs: report,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_writer_full_markdown",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("balance")),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_deterministic_report_markdown",
         lambda _report: "# Fact report\n\n## 执行摘要\n\n完整确定性正文",
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_with_full_markdown",
         lambda item, markdown: SimpleNamespace(
             **{**vars(item), "markdown": markdown}
         ),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_create_persisted_report_draft",
         lambda item, **_kwargs: SimpleNamespace(
             report_id=f"{item.document_id}:r1",
             document_id=item.document_id,
         ),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_supersede_legacy_template_revisions",
         lambda **_kwargs: None,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_complete_report_writer_visibility_tasks",
         lambda *_args, **_kwargs: 0,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_mission_projection",
         lambda *_args, **_kwargs: SimpleNamespace(missions=()),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "emit_control_plane_event",
         lambda *_args, event_type, **kwargs: emitted.append(
             {"event_type": str(event_type), **kwargs}
         ),
     )
-    monkeypatch.setattr(app_module, "build_provider", lambda _config: SimpleNamespace())
+    monkeypatch.setattr(writer_module, "build_provider", lambda _config: SimpleNamespace())
 
     runtime = SimpleNamespace(
         active_store=_Store(),
@@ -413,14 +387,12 @@ def test_results_cannot_be_called_complete_when_audit_is_missing(
     emitted: list[str] = []
     generated_kinds: list[str] = []
 
-    monkeypatch.setattr(app_module, "_load_report_language", lambda: "zh-CN")
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module, "_load_report_language", lambda: "zh-CN")
+    monkeypatch.setattr(writer_module,
         "_benchmark_proof_submission",
         lambda *args, **kwargs: None,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_report_writer_dossier",
         lambda *args, **kwargs: {},
     )
@@ -433,8 +405,7 @@ def test_results_cannot_be_called_complete_when_audit_is_missing(
         report_id="reportdoc-test:r1",
         markdown="",
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_engagement_report",
         lambda *args, **kwargs: report,
     )
@@ -445,9 +416,8 @@ def test_results_cannot_be_called_complete_when_audit_is_missing(
             return "# Results\n\nmodel-authored body"
         raise RuntimeError("audit contract failed")
 
-    monkeypatch.setattr(app_module, "_report_writer_full_markdown", _generate)
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module, "_report_writer_full_markdown", _generate)
+    monkeypatch.setattr(writer_module,
         "_report_with_full_markdown",
         lambda result, _markdown: result,
     )
@@ -460,23 +430,19 @@ def test_results_cannot_be_called_complete_when_audit_is_missing(
             document_id="reportdoc-results",
         )
 
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_create_persisted_report_draft",
         _create_draft,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_supersede_legacy_template_revisions",
         lambda **kwargs: None,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_mission_projection",
         lambda *args, **kwargs: SimpleNamespace(missions=()),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "emit_control_plane_event",
         lambda *args, event_type, **kwargs: emitted.append(str(event_type)),
     )
@@ -500,8 +466,7 @@ def test_results_cannot_be_called_complete_when_audit_is_missing(
         active_settings=SimpleNamespace(),
         report_writer_single_flight_guard=SimpleNamespace(),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "build_provider",
         lambda _config: SimpleNamespace(),
     )
@@ -536,16 +501,14 @@ def test_explicit_regeneration_does_not_reuse_the_bad_open_body(monkeypatch) -> 
         markdown="stale body",
     )
 
-    monkeypatch.setattr(app_module, "_load_report_language", lambda: "zh-CN")
-    monkeypatch.setattr(app_module, "_benchmark_proof_submission", lambda *_a, **_k: None)
-    monkeypatch.setattr(app_module, "_report_writer_dossier", lambda *_a, **_k: {})
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module, "_load_report_language", lambda: "zh-CN")
+    monkeypatch.setattr(writer_module, "_benchmark_proof_submission", lambda *_a, **_k: None)
+    monkeypatch.setattr(writer_module, "_report_writer_dossier", lambda *_a, **_k: {})
+    monkeypatch.setattr(writer_module,
         "current_engagement_report",
         lambda *_a, **_k: report,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_current_open_report_at_source",
         lambda *_a, **_k: pytest.fail(
             "explicit regeneration must not carry forward the known-bad body"
@@ -556,32 +519,28 @@ def test_explicit_regeneration_does_not_reuse_the_bad_open_body(monkeypatch) -> 
         generated_kinds.append(kind)
         return f"# {kind}\n\nfresh model-authored body"
 
-    monkeypatch.setattr(app_module, "_report_writer_full_markdown", _generate)
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module, "_report_writer_full_markdown", _generate)
+    monkeypatch.setattr(writer_module,
         "_report_with_full_markdown",
         lambda result, markdown: SimpleNamespace(**{**vars(result), "markdown": markdown}),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_create_persisted_report_draft",
         lambda item, **_kwargs: SimpleNamespace(
             report_id=f"{item.document_id}:r1",
             document_id=item.document_id,
         ),
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "_supersede_legacy_template_revisions",
         lambda **_kwargs: None,
     )
-    monkeypatch.setattr(
-        app_module,
+    monkeypatch.setattr(writer_module,
         "current_mission_projection",
         lambda *_a, **_k: SimpleNamespace(missions=()),
     )
-    monkeypatch.setattr(app_module, "emit_control_plane_event", lambda *_a, **_k: None)
-    monkeypatch.setattr(app_module, "build_provider", lambda _config: SimpleNamespace())
+    monkeypatch.setattr(writer_module, "emit_control_plane_event", lambda *_a, **_k: None)
+    monkeypatch.setattr(writer_module, "build_provider", lambda _config: SimpleNamespace())
 
     runtime = SimpleNamespace(
         active_store=_Store(),
