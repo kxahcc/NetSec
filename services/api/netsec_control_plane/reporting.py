@@ -8,8 +8,6 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Literal, Mapping, Sequence
 from urllib.parse import parse_qs, urlparse
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from netsec_v2_contracts import (
     AgentEvent,
     Asset,
@@ -74,10 +72,15 @@ from .report_lifecycle import (
     report_document_id,
     report_revision_id,
 )
+from .reporting_models import (
+    REPORT_SCHEMA_VERSION,
+    EngagementReportResponse,
+    ReportSection,
+    readable_report_payload as readable_report_payload,
+)
 from .store import EngagementRecord, WebAssessmentRecord
 
 MAX_REPORT_ITEMS = 100
-REPORT_SCHEMA_VERSION = "netsec.report/1"
 
 
 _CAPABILITY_USAGE_EVENT_KEYS = {
@@ -267,95 +270,10 @@ def _canonical_hypothesis_metrics(
     }
 
 
-class ReportSection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    section_id: str
-    title: str
-    summary: str
-    items: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
 
 
-def readable_report_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """A stored report payload, with the fields older versions wrote dropped.
-
-    ``ReportSection.group`` was removed as dead -- no producer assigns it -- while snapshots
-    written before that still carry it, and the model forbids extras: validating such a payload
-    raised, and every reader of a *stored* report went down with it (measured 2026-09-22 on r22
-    and r25: ``GET /report?view=latest`` and ``POST /reports:draft`` both answered 500 with
-    thirteen ``sections.N.group`` errors).  Both readers call this now; the field is dropped at
-    the boundary rather than restored in the model, so nothing new writes it.
-    """
-
-    sections = payload.get("sections")
-    if isinstance(sections, list):
-        for section in sections:
-            if isinstance(section, dict):
-                section.pop("group", None)
-    return payload
 
 
-class EngagementReportResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: str = Field(default=REPORT_SCHEMA_VERSION)
-    engagement_id: str
-    report_level: Literal["mission_asm", "mission_host", "project"] = "project"
-    report_kind: Literal["results", "audit"] = "results"
-    aggregates_from: tuple[str, ...] = Field(default_factory=tuple)
-    mission_id: str = ""
-    conversation_id: str = ""
-    report_id: str
-    document_id: str
-    revision: int = Field(default=0, ge=0)
-    lifecycle_status: ReportLifecycleStatus = "live_summary"
-    source_report_id: str = ""
-    created_by: str = "system"
-    submitted_at: datetime | None = None
-    submitted_by: str = ""
-    reviewed_at: datetime | None = None
-    reviewed_by: str = ""
-    finalized_at: datetime | None = None
-    deleted_at: datetime | None = None
-    deleted_by: str = ""
-    review_notes: str = ""
-    supersedes_report_id: str = ""
-    superseded_by: str = ""
-    is_source_current: bool = True
-    #: True when this snapshot was taken while the engagement was still open
-    #: (a run paused for budget, a run still going, or unfinished work).  Design
-    # a budget stop may publish a *partial* report, but it must say
-    #: so and carry the watermark of what it covered.
-    is_partial: bool = False
-    partial_reason: str = ""
-    #: How many events this snapshot covers -- the watermark a reader can compare
-    #: against the run's event count once it continues.
-    covered_event_count: int = 0
-    generated_at: datetime
-    response_language: ResponseLanguage = "en-US"
-    title: str
-    executive_summary: str
-    narrative: str = ""
-    safety_boundary: tuple[str, ...]
-    source_sha256: str
-    markdown_sha256: str
-    # Floats belong here: the report publishes *ratios* (cache hit rate,
-    # confirmation ratio, applicability ratios).  Typing the mapping as
-    # ``int | bool | str`` passed for as long as every ratio happened to be 0 --
-    # an int -- and r19 (2026-09-16) was the first run with a non-zero one:
-    # ``model_authored_unit_ratio = 0.0652`` made every EngagementReportResponse
-    # raise ValidationError, so `host_report_recovery` failed on each pass and
-    # retried (5 passes / ~4 minutes of model calls) instead of ever delivering
-    # the report.  A metric whose value decides whether a report can be served
-    # must accept every type the producer writes.
-    metrics: dict[str, int | float | bool | str]
-    sections: tuple[ReportSection, ...]
-    markdown: str
-    #: Evidence id -> the number the reader sees.  Published once so the report writer (which
-    #: is handed this map as ``evidence_number_map`` in its dossier), the web evidence browser
-    #: and the rendered document cannot number the same evidence differently.  Left empty on
-    #: records written before this field existed; the renderer then falls back to its own order.
-    evidence_number_map: dict[str, int] = Field(default_factory=dict)
 
 
 def _dedupe_strings(values: Any) -> list[str]:

@@ -3985,3 +3985,21 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 规模：`run()` 995 -> 390 行。定向验证：kernel、termination、Judge、provider、ReAct、
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
+
+### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
+
+`reporting.py` 仍同时承载报告 DTO、旧 snapshot 兼容、事实投影、正文生成和 Markdown
+渲染。本轮先拆最稳定的数据契约层，新增 `reporting_models.py`：
+
+- `ReportSection`；
+- `EngagementReportResponse`；
+- `REPORT_SCHEMA_VERSION`；
+- `readable_report_payload` 的 legacy snapshot 字段清理边界。
+
+`reporting.py` 从新模块导入并继续 re-export，现有路由、存储、前端 contract 与测试 import
+保持不变。新增架构门禁止三个 DTO/兼容入口重新内联到聚合文件。
+
+规模：`reporting.py` 8,109 -> 8,027；`reporting_models.py` 75 行。定向验证：
+report maturity、legacy snapshot、finding text、ledger consistency、bounded projection、
+标题平台事实、报告 section 本地化与 architecture contract 共 `88 passed`；
+Ruff、compileall、`git diff --check` 通过。

@@ -309,3 +309,19 @@ def test_kernel_run_delegates_action_state_machines() -> None:
         assert f"self.{handler}(" in run_source
         assert f"def {handler}(" in source
 
+
+def test_report_models_are_not_inlined_in_the_reporting_aggregate() -> None:
+    reporting = (CONTROL / "reporting.py").read_text(encoding="utf-8")
+    models = (CONTROL / "reporting_models.py").read_text(encoding="utf-8")
+    assert "from .reporting_models import (" in reporting
+    for model_name in (
+        "ReportSection",
+        "EngagementReportResponse",
+        "readable_report_payload",
+    ):
+        assert f"class {model_name}(" not in reporting
+        assert f"def {model_name}(" not in reporting
+    assert "class ReportSection(BaseModel):" in models
+    assert "class EngagementReportResponse(BaseModel):" in models
+    assert "def readable_report_payload(" in models
+
