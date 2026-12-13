@@ -3974,11 +3974,14 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 
 本轮先按模型公开动作的稳定语义拆分，不改变事件顺序、checkpoint、异常归一化或终止规则：
 
+- `_decide_next_action`：control pause/cancel、capability/preflight、context、provider retry、
+  JSON 恢复以及 protocol/provider failure 预算；
 - `_handle_finish_action`：finish 前置条件、verifier 和 verification terminal/pause；
 - `_handle_solution_submission`：evaluator 提交、反馈 observation 与官方 verdict；
 - `_record_model_observation_action`：普通 observation 与 claim/Judge/verdict 路径；
 - `_execute_tool_action`：platform-only 参数拒绝、capability 拒绝、tool start/finish/failed；
-- 新增架构门要求 `run()` 保持不超过 600 行，并必须委托上述四个动作处理器。
+- 新增架构门要求 `run()` 保持不超过 450 行，并必须委托决策阶段和四个动作处理器。
 
-规模：`run()` 995 -> 556 行。定向验证：kernel、termination、Judge、recovery、
-fault recovery、vertical slice 共 `35 passed`；Ruff、compileall、`git diff --check` 通过。
+规模：`run()` 995 -> 390 行。定向验证：kernel、termination、Judge、provider、ReAct、
+recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
+Ruff、compileall、`git diff --check` 通过。

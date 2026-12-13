@@ -298,8 +298,9 @@ def test_kernel_run_delegates_action_state_machines() -> None:
         if isinstance(node, ast.FunctionDef) and node.name == "run"
     )
     run_source = ast.get_source_segment(source, run) or ""
-    assert run.end_lineno - run.lineno + 1 <= 600
+    assert run.end_lineno - run.lineno + 1 <= 450
     for handler in (
+        "_decide_next_action",
         "_handle_finish_action",
         "_handle_solution_submission",
         "_record_model_observation_action",

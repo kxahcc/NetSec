@@ -690,6 +690,210 @@ class AgentKernel:
             steps=tuple(self._steps_by_run.get(run_id, ())),
         )
 
+    def _decide_next_action(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+        consecutive_protocol_failures: int,
+        consecutive_provider_failures: int,
+    ) -> tuple[
+        AgentAction | None,
+        tuple[CapabilityDescriptor, ...],
+        int,
+        int,
+        KernelResult | None,
+    ]:
+        if self.control_check is not None:
+            requested_control = self.control_check(run_id, step)
+            if requested_control == "cancel":
+                return None, (), consecutive_protocol_failures, consecutive_provider_failures, self._terminal(
+                    task=task,
+                    run_id=run_id,
+                    status=RunStatus.CANCELLED,
+                    reason=TerminationReason.CANCELLED,
+                    step=step,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                    event_type=RunEventType.RUN_CANCELLED,
+                )
+            if requested_control == "pause":
+                return None, (), consecutive_protocol_failures, consecutive_provider_failures, self._pause(
+                    task=task,
+                    run_id=run_id,
+                    step=step,
+                    reason=TerminationReason.AWAITING_USER,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                )
+        capabilities = self._capabilities_for_task(task)
+        preflight_source = getattr(self.tools, "preflight_for_task", None)
+        capability_preflight = (
+            tuple(preflight_source(task)) if callable(preflight_source) else ()
+        )
+        context = self._context(
+            task,
+            run_id,
+            step,
+            observations,
+            capabilities,
+            latest_evaluator,
+            capability_preflight=capability_preflight,
+            pending_mutation_ids=tuple(
+                self._mutation_state(observations).get("pending", {})
+            ),
+        )
+        action: AgentAction | None = None
+        for attempt in range(self.provider_retry_limit + 1):
+            try:
+                raw_action = self.model.decide(context, capabilities)
+            except (ModelProtocolError,) as exc:
+                consecutive_protocol_failures += 1
+                observation = Observation(
+                    observation_id=(
+                        f"obs-{run_id}-{step}-protocol-"
+                        f"{consecutive_protocol_failures}"
+                    ),
+                    run_id=run_id,
+                    step=step,
+                    kind="model_protocol_error",
+                    status="error",
+                    error_code=ActionErrorCode.INVALID_ARGUMENT,
+                    retryable=True,
+                    budget_consumed=False,
+                    source_capability="model",
+                    trust_level="model",
+                    summary=(
+                        f"{exc} Repair: return exactly one complete JSON "
+                        "object for one allowed action; do not use markdown, "
+                        "prose, arrays, comments, trailing commas, or "
+                        "unescaped newlines inside strings."
+                    ),
+                )
+            except (ProviderUnavailableError, ConnectionError, OSError) as exc:
+                consecutive_provider_failures += 1
+                observation = Observation(
+                    observation_id=(
+                        f"obs-{run_id}-{step}-provider-"
+                        f"{consecutive_provider_failures}-{attempt}"
+                    ),
+                    run_id=run_id,
+                    step=step,
+                    kind="provider_error",
+                    status="error",
+                    error_code=ActionErrorCode.PROVIDER_ERROR,
+                    retryable=True,
+                    budget_consumed=False,
+                    source_capability="model",
+                    trust_level="model",
+                    summary=f"{type(exc).__name__}: {exc}",
+                )
+            except Exception as exc:  # noqa: BLE001
+                consecutive_provider_failures += 1
+                observation = Observation(
+                    observation_id=(
+                        f"obs-{run_id}-{step}-provider-"
+                        f"{consecutive_provider_failures}-unexpected"
+                    ),
+                    run_id=run_id,
+                    step=step,
+                    kind="provider_error",
+                    status="error",
+                    error_code=ActionErrorCode.PROVIDER_ERROR,
+                    retryable=False,
+                    budget_consumed=False,
+                    source_capability="model",
+                    trust_level="model",
+                    summary=f"{type(exc).__name__}: {exc}",
+                )
+            else:
+                try:
+                    action = decode_model_action(raw_action)
+                except ModelProtocolError as exc:
+                    consecutive_protocol_failures += 1
+                    observation = Observation(
+                        observation_id=(
+                            f"obs-{run_id}-{step}-protocol-"
+                            f"{consecutive_protocol_failures}"
+                        ),
+                        run_id=run_id,
+                        step=step,
+                        kind="model_protocol_error",
+                        status="error",
+                        error_code=ActionErrorCode.INVALID_ARGUMENT,
+                        retryable=True,
+                        budget_consumed=False,
+                        source_capability="model",
+                        trust_level="model",
+                        summary=(
+                            f"{exc} Repair: return exactly one complete JSON "
+                            "object for one allowed action; do not use markdown, "
+                            "prose, arrays, comments, trailing commas, or "
+                            "unescaped newlines inside strings."
+                        ),
+                    )
+                else:
+                    consecutive_provider_failures = 0
+                    consecutive_protocol_failures = 0
+                    break
+            model_usage = dict(getattr(self.model, "last_usage", {}) or {})
+            if model_usage:
+                observation = observation.model_copy(
+                    update={
+                        "payload": {
+                            **observation.payload,
+                            "usage": model_usage,
+                        }
+                    }
+                )
+            observations.append(observation)
+            self._record_observation(
+                run_id,
+                step,
+                observation,
+                next_step=step + 1,
+                observations=observations,
+            )
+            self._record_step(
+                run_id=run_id,
+                step=step,
+                status=(
+                    "protocol_error"
+                    if observation.error_code == ActionErrorCode.INVALID_ARGUMENT
+                    else "provider_error"
+                ),
+                observation_ids=(observation.observation_id,),
+                error_code=observation.error_code,
+                summary=observation.summary,
+            )
+            failures = (
+                consecutive_protocol_failures
+                if observation.error_code == ActionErrorCode.INVALID_ARGUMENT
+                else consecutive_provider_failures
+            )
+            if failures >= self.max_protocol_failures:
+                return None, capabilities, consecutive_protocol_failures, consecutive_provider_failures, self._terminal(
+                    task=task,
+                    run_id=run_id,
+                    status=RunStatus.FAILED,
+                    reason=TerminationReason.MODEL_PROTOCOL_FAILED,
+                    step=step,
+                    observations=observations,
+                )
+            if (
+                observation.error_code == ActionErrorCode.PROVIDER_ERROR
+                and observation.retryable
+                and attempt < self.provider_retry_limit
+            ):
+                continue
+            break
+        if action is None:
+            return None, capabilities, consecutive_protocol_failures, consecutive_provider_failures, None
+        return action, capabilities, consecutive_protocol_failures, consecutive_provider_failures, None
+
     def _handle_finish_action(
         self,
         *,
@@ -1827,189 +2031,23 @@ class AgentKernel:
         consecutive_protocol_failures = 0
         consecutive_provider_failures = 0
         for step in range(start_step, self.max_steps):
-            if self.control_check is not None:
-                requested_control = self.control_check(run_id, step)
-                if requested_control == "cancel":
-                    return self._terminal(
-                        task=task,
-                        run_id=run_id,
-                        status=RunStatus.CANCELLED,
-                        reason=TerminationReason.CANCELLED,
-                        step=step,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                        event_type=RunEventType.RUN_CANCELLED,
-                    )
-                if requested_control == "pause":
-                    return self._pause(
-                        task=task,
-                        run_id=run_id,
-                        step=step,
-                        reason=TerminationReason.AWAITING_USER,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-            capabilities = self._capabilities_for_task(task)
-            preflight_source = getattr(self.tools, "preflight_for_task", None)
-            capability_preflight = (
-                tuple(preflight_source(task)) if callable(preflight_source) else ()
-            )
-            context = self._context(
-                task,
-                run_id,
-                step,
-                observations,
+            (
+                action,
                 capabilities,
-                latest_evaluator,
-                capability_preflight=capability_preflight,
-                pending_mutation_ids=tuple(
-                    self._mutation_state(observations).get("pending", {})
-                ),
+                consecutive_protocol_failures,
+                consecutive_provider_failures,
+                decision_outcome,
+            ) = self._decide_next_action(
+                task=task,
+                run_id=run_id,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+                consecutive_protocol_failures=consecutive_protocol_failures,
+                consecutive_provider_failures=consecutive_provider_failures,
             )
-            action: AgentAction | None = None
-            for attempt in range(self.provider_retry_limit + 1):
-                try:
-                    raw_action = self.model.decide(context, capabilities)
-                except (ModelProtocolError,) as exc:
-                    consecutive_protocol_failures += 1
-                    observation = Observation(
-                        observation_id=(
-                            f"obs-{run_id}-{step}-protocol-"
-                            f"{consecutive_protocol_failures}"
-                        ),
-                        run_id=run_id,
-                        step=step,
-                        kind="model_protocol_error",
-                        status="error",
-                        error_code=ActionErrorCode.INVALID_ARGUMENT,
-                        retryable=True,
-                        budget_consumed=False,
-                        source_capability="model",
-                        trust_level="model",
-                        summary=(
-                            f"{exc} Repair: return exactly one complete JSON "
-                            "object for one allowed action; do not use markdown, "
-                            "prose, arrays, comments, trailing commas, or "
-                            "unescaped newlines inside strings."
-                        ),
-                    )
-                except (ProviderUnavailableError, ConnectionError, OSError) as exc:
-                    consecutive_provider_failures += 1
-                    observation = Observation(
-                        observation_id=(
-                            f"obs-{run_id}-{step}-provider-"
-                            f"{consecutive_provider_failures}-{attempt}"
-                        ),
-                        run_id=run_id,
-                        step=step,
-                        kind="provider_error",
-                        status="error",
-                        error_code=ActionErrorCode.PROVIDER_ERROR,
-                        retryable=True,
-                        budget_consumed=False,
-                        source_capability="model",
-                        trust_level="model",
-                        summary=f"{type(exc).__name__}: {exc}",
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    consecutive_provider_failures += 1
-                    observation = Observation(
-                        observation_id=(
-                            f"obs-{run_id}-{step}-provider-"
-                            f"{consecutive_provider_failures}-unexpected"
-                        ),
-                        run_id=run_id,
-                        step=step,
-                        kind="provider_error",
-                        status="error",
-                        error_code=ActionErrorCode.PROVIDER_ERROR,
-                        retryable=False,
-                        budget_consumed=False,
-                        source_capability="model",
-                        trust_level="model",
-                        summary=f"{type(exc).__name__}: {exc}",
-                    )
-                else:
-                    try:
-                        action = decode_model_action(raw_action)
-                    except ModelProtocolError as exc:
-                        consecutive_protocol_failures += 1
-                        observation = Observation(
-                            observation_id=(
-                                f"obs-{run_id}-{step}-protocol-"
-                                f"{consecutive_protocol_failures}"
-                            ),
-                            run_id=run_id,
-                            step=step,
-                            kind="model_protocol_error",
-                            status="error",
-                            error_code=ActionErrorCode.INVALID_ARGUMENT,
-                            retryable=True,
-                            budget_consumed=False,
-                            source_capability="model",
-                            trust_level="model",
-                            summary=(
-                                f"{exc} Repair: return exactly one complete JSON "
-                                "object for one allowed action; do not use markdown, "
-                                "prose, arrays, comments, trailing commas, or "
-                                "unescaped newlines inside strings."
-                            ),
-                        )
-                    else:
-                        consecutive_provider_failures = 0
-                        consecutive_protocol_failures = 0
-                        break
-                model_usage = dict(getattr(self.model, "last_usage", {}) or {})
-                if model_usage:
-                    observation = observation.model_copy(
-                        update={
-                            "payload": {
-                                **observation.payload,
-                                "usage": model_usage,
-                            }
-                        }
-                    )
-                observations.append(observation)
-                self._record_observation(
-                    run_id,
-                    step,
-                    observation,
-                    next_step=step + 1,
-                    observations=observations,
-                )
-                self._record_step(
-                    run_id=run_id,
-                    step=step,
-                    status=(
-                        "protocol_error"
-                        if observation.error_code == ActionErrorCode.INVALID_ARGUMENT
-                        else "provider_error"
-                    ),
-                    observation_ids=(observation.observation_id,),
-                    error_code=observation.error_code,
-                    summary=observation.summary,
-                )
-                failures = (
-                    consecutive_protocol_failures
-                    if observation.error_code == ActionErrorCode.INVALID_ARGUMENT
-                    else consecutive_provider_failures
-                )
-                if failures >= self.max_protocol_failures:
-                    return self._terminal(
-                        task=task,
-                        run_id=run_id,
-                        status=RunStatus.FAILED,
-                        reason=TerminationReason.MODEL_PROTOCOL_FAILED,
-                        step=step,
-                        observations=observations,
-                    )
-                if (
-                    observation.error_code == ActionErrorCode.PROVIDER_ERROR
-                    and observation.retryable
-                    and attempt < self.provider_retry_limit
-                ):
-                    continue
-                break
+            if decision_outcome is not None:
+                return decision_outcome
             if action is None:
                 continue
 
