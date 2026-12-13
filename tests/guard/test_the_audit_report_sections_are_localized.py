@@ -9,17 +9,25 @@ is in ``_ZH_SECTION_TEXT``.  `process_stats` used to do neither, so a Chinese au
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REPORTING = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "reporting.py"
+REPORTING_MODULES = (
+    REPORTING,
+    REPORTING.with_name("report_findings.py"),
+    REPORTING.with_name("report_markdown.py"),
+)
 TABLE_NAME = "_ZH_SECTION_TEXT"
 AUDIT_MARKER = "audit"
 
 
 def _tree() -> ast.Module:
     return ast.parse(REPORTING.read_text(encoding="utf-8"))
+
+
+def _trees() -> tuple[ast.Module, ...]:
+    return tuple(ast.parse(path.read_text(encoding="utf-8")) for path in REPORTING_MODULES)
 
 
 def _table_section_ids() -> set[str]:
@@ -70,21 +78,23 @@ def _audit_builder_names() -> list[str]:
 
 
 def _builder_takes_language(name: str) -> bool:
-    for node in ast.walk(_tree()):
-        if isinstance(node, ast.FunctionDef) and node.name == name:
-            return any(argument.arg == "response_language" for argument in node.args.args + node.args.kwonlyargs)
-    raise AssertionError(f"{name} is not defined in reporting.py")
+    for tree in _trees():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                return any(argument.arg == "response_language" for argument in node.args.args + node.args.kwonlyargs)
+    raise AssertionError(f"{name} is not defined in the reporting module family")
 
 
 def _builder_section_ids(name: str) -> set[str]:
     ids: set[str] = set()
-    for node in ast.walk(_tree()):
-        if not isinstance(node, ast.FunctionDef) or node.name != name:
-            continue
-        for child in ast.walk(node):
-            if isinstance(child, ast.keyword) and child.arg == "section_id":
-                if isinstance(child.value, ast.Constant) and isinstance(child.value.value, str):
-                    ids.add(child.value.value)
+    for tree in _trees():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef) or node.name != name:
+                continue
+            for child in ast.walk(node):
+                if isinstance(child, ast.keyword) and child.arg == "section_id":
+                    if isinstance(child.value, ast.Constant) and isinstance(child.value.value, str):
+                        ids.add(child.value.value)
     return ids
 
 

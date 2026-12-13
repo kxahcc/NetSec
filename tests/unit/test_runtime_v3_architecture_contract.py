@@ -356,3 +356,19 @@ def test_report_markdown_renderer_is_not_inlined_in_reporting() -> None:
         assert f"def {command}(" not in reporting
         assert f"def {command}(" in renderer
 
+
+def test_report_finding_projection_is_not_inlined_in_reporting() -> None:
+    reporting = (CONTROL / "reporting.py").read_text(encoding="utf-8")
+    findings = (CONTROL / "report_findings.py").read_text(encoding="utf-8")
+    assert "from .report_findings import (" in reporting
+    for command in (
+        "_candidate_finding_row",
+        "_host_finding_row",
+        "_host_finding_verification",
+        "_vulnerability_findings_section",
+        "_process_timeline_section",
+        "_finding_instance_key",
+    ):
+        assert f"def {command}(" not in reporting
+        assert f"def {command}(" in findings
+

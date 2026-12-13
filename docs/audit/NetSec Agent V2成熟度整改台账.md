@@ -3986,6 +3986,25 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
 
+### R237 Finding/verification fact projection 拆分（2026-12-13）
+
+继续从 `reporting.py` 删除已被 Markdown renderer 分离后的最大事实投影闭包，新增
+`report_findings.py`。本轮按 AST 传递依赖整体迁移 47 个函数和 7 个相关常量：
+
+- candidate/Host finding 行构造、severity/class 推导与 proof record 绑定；
+- finding instance identity、semantic merge、confirmed URL/auth-gated 去重；
+- vulnerability findings、process timeline 和 finding sections；
+- Host verification、string/payload 小工具与 report item bounding。
+
+`MAX_REPORT_ITEMS` 上移到 `reporting_models.py`，避免两个报告模块复制同一数值。审计报告本地化
+guard 从“只在 reporting.py 找 builder”改为“在 reporting 模块族找 builder”；验收规则本身不变，
+仍要求每个 audit builder 传入语言或使用 `_ZH_SECTION_TEXT`。新增架构门禁止 finding projection
+回流聚合文件。
+
+规模：`reporting.py` 7,044 -> 5,601；`report_findings.py` 1,655 行。定向验证：
+全部 report unit/guard 与 architecture contract 共 `259 passed`；
+Ruff、compileall、`git diff --check` 通过。
+
 ### R236 Markdown renderer 与 report aggregate 拆分（2026-12-13）
 
 `reporting.py` 仍混有 canonical fact projection 和纯 Markdown 格式化。本轮新增

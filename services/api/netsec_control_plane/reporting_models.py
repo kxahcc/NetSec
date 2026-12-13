@@ -9,6 +9,7 @@ from .localization import ResponseLanguage
 from .report_lifecycle import ReportLifecycleStatus
 
 REPORT_SCHEMA_VERSION = "netsec.report/1"
+MAX_REPORT_ITEMS = 100
 
 
 class ReportSection(BaseModel):
