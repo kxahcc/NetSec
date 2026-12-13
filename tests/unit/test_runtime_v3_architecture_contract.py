@@ -372,3 +372,19 @@ def test_report_finding_projection_is_not_inlined_in_reporting() -> None:
         assert f"def {command}(" not in reporting
         assert f"def {command}(" in findings
 
+
+def test_report_section_assembly_is_not_inlined_in_reporting() -> None:
+    reporting = (CONTROL / "reporting.py").read_text(encoding="utf-8")
+    sections = (CONTROL / "report_sections.py").read_text(encoding="utf-8")
+    assert "from .report_sections import (" in reporting
+    for command in (
+        "_executive_summary",
+        "_coverage_gap_section",
+        "_verification_consistency_section",
+        "_attack_surface_observations_section",
+        "_summary_section",
+        "_process_stats_section",
+    ):
+        assert f"def {command}(" not in reporting
+        assert f"def {command}(" in sections
+

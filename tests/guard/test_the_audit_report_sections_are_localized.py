@@ -17,6 +17,7 @@ REPORTING_MODULES = (
     REPORTING,
     REPORTING.with_name("report_findings.py"),
     REPORTING.with_name("report_markdown.py"),
+    REPORTING.with_name("report_sections.py"),
 )
 TABLE_NAME = "_ZH_SECTION_TEXT"
 AUDIT_MARKER = "audit"
@@ -31,23 +32,24 @@ def _trees() -> tuple[ast.Module, ...]:
 
 
 def _table_section_ids() -> set[str]:
-    for node in ast.walk(_tree()):
-        target = None
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target = node.targets[0]
-        elif isinstance(node, ast.AnnAssign):
-            target = node.target
-        else:
-            continue
-        if not isinstance(target, ast.Name) or target.id != TABLE_NAME:
-            continue
-        if not isinstance(node.value, ast.Dict):
-            continue
-        return {
-            key.value
-            for key in node.value.keys
-            if isinstance(key, ast.Constant) and isinstance(key.value, str)
-        }
+    for tree in _trees():
+        for node in ast.walk(tree):
+            target = None
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target = node.targets[0]
+            elif isinstance(node, ast.AnnAssign):
+                target = node.target
+            else:
+                continue
+            if not isinstance(target, ast.Name) or target.id != TABLE_NAME:
+                continue
+            if not isinstance(node.value, ast.Dict):
+                continue
+            return {
+                key.value
+                for key in node.value.keys
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+            }
     raise AssertionError(f"{TABLE_NAME} moved; update this guard with it")
 
 

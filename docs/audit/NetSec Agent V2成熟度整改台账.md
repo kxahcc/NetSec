@@ -3985,6 +3985,23 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 规模：`run()` 995 -> 390 行。定向验证：kernel、termination、Judge、provider、ReAct、
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
+### R238 Audit/coverage/summary section assembly 拆分（2026-12-13）
+
+继续把 `reporting.py` 中 24 个 audit/coverage/summary section builders 及其 3 个跨范围依赖迁入
+`report_sections.py`，包括：
+
+- executive summary、scope/asset/web-surface、attack-surface observations；
+- verification consistency、auth coverage、coverage gap、endpoint coverage；
+- partial report state、summary/process statistics；
+- stage reports、localization、safety boundary。
+
+相关 `_ZH_SECTION_TEXT`、risk/quota label 表、scanner label 表和 coverage row cap 随单一消费者
+迁移，并在 `reporting.py` re-export。审计报告本地化 guard 扩展为搜索
+reporting + report_sections 模块族，验收规则不变。新增架构门禁止 section assembly 回流聚合文件。
+
+规模：`reporting.py` 5,601 -> 4,018；`report_sections.py` 1,806 行。定向验证：
+全部 report unit/guard 与 architecture contract 共 `260 passed`；
+Ruff、compileall、`git diff --check` 通过。
 
 ### R237 Finding/verification fact projection 拆分（2026-12-13）
 
