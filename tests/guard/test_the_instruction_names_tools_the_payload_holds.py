@@ -51,7 +51,7 @@ INVARIANT_INSTRUCTION_SOURCES = (
 
 #: The role-scoped brief: the tools it names depend on the role and phase it is built for, so
 #: the rule is reachability for that role rather than residence.
-ROLE_BRIEF_SOURCE = ("services/api/netsec_control_plane/app_helpers.py", "_build_agent_prompt_brief")
+ROLE_BRIEF_SOURCE = ("services/api/netsec_control_plane/agent_context_service.py", "_build_agent_prompt_brief")
 HOST_TARGET_POLICY_SOURCE = (
     "services/api/netsec_legacy_v2_runtime/host_target_context.py",
     "_SYSTEM_POLICY",

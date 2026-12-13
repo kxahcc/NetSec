@@ -208,10 +208,10 @@ def test_model_context_does_not_expose_platform_handles() -> None:
 
 def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
     limits = {
-        "app.py": 10_000,
-        "app_helpers.py": 10_000,
-        "agent_framework_bridge.py": 6_000,
-        "agent_runtime.py": 3_500,
+        "app.py": 6_000,
+        "app_helpers.py": 5_200,
+        "agent_framework_bridge.py": 3_000,
+        "agent_runtime.py": 3_200,
     }
     for filename, limit in limits.items():
         lines = (CONTROL / filename).read_text(encoding="utf-8").splitlines()
@@ -231,8 +231,23 @@ def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
         "flow_state_projection.py",
         "mission_report_projection.py",
         "report_writer_projection.py",
+        "report_writer_service.py",
+        "agent_context_service.py",
+        "agent_framework_obligation_runtime.py",
+        "control_plane_runtime_services.py",
+        "stage1_web_services.py",
+        "agent_proposal_services.py",
     )
     assert all((CONTROL / name).is_file() for name in expected_modules)
+    for name in (
+        "report_writer_service.py",
+        "agent_context_service.py",
+        "agent_framework_obligation_runtime.py",
+        "control_plane_runtime_services.py",
+        "stage1_web_services.py",
+        "agent_proposal_services.py",
+    ):
+        assert len((CONTROL / name).read_text(encoding="utf-8").splitlines()) <= 4_000
 
 
 def test_engagement_feature_route_group_is_composed_outside_create_app() -> None:

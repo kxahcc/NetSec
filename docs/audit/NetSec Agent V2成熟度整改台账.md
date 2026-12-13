@@ -4002,6 +4002,22 @@ re-export。新增架构门禁止 context projection 回流。
 agent context golden/forced skills/knowledge、runtime projection、create_app、architecture
 共 `52 passed`；Ruff、compileall、`git diff --check` 通过。
 
+### R247 严格二次拆分与 Phase 3 冻结点（2026-12-14）
+
+按“10k 不是拆分标准”的要求继续拆分四个聚合文件：
+
+- `app.py`：9,802 -> 5,574 行；抽出 report writer service、runtime status/cockpit/readiness service；
+- `app_helpers.py`：9,884 -> 4,815 行；抽出 agent context、Stage1 web、agent proposal/tool catalog service；
+- `agent_framework_bridge.py`：5,118 -> 2,705 行；抽出 obligation/proof/verdict lifecycle；
+- `agent_runtime.py`：保持 2,955 行，仅作为 task/session/runtime contract facade；
+- 新 service 文件全部低于 4,000 行，最大 `agent_context_service.py` 3,090 行。
+
+新增严格架构上限：app 6,000、app_helpers 5,200、bridge 3,000、runtime 3,200；
+service 文件 4,000。Phase 3 第一轮实验能力冻结在标签 `runtime-v3-phase3-exp-1`，
+严格拆分完成和全量门通过前不再继续叠加能力。
+
+代表性 create_app/report/runtime/proposal/monkeypatch 回归 `81 passed`。
+
 ### R246 Phase 3 第一批跨域能力扩展（2026-12-14）
 
 在 `feat/runtime-v3-capability-expansion` 上新增 `domain_primitives.py`：

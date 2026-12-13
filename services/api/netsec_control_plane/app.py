@@ -1,32 +1,26 @@
 from __future__ import annotations
 
-import gc
-import hashlib
 import json
 import logging
 import os
-import re
 import threading
 import time
-import traceback
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Literal, Mapping
 from urllib.parse import parse_qs, quote, urlparse
 from types import SimpleNamespace
 from functools import partial
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
 from agent.core.config import apply_network_context_environment, load_app_config
-from agent.core.models import LLMConfig
-from agent.llm.factory import build_provider
 
 _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge-service"
 if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
@@ -60,7 +54,6 @@ from netsec_knowledge_service import (
     KnowledgeRegistry,
     KnowledgeStatus,
     KnowledgeSqlCatalogStore,
-    KnowledgeIndexRunRecord,
     LocalContentAddressedObjectStore,
     Neo4jKnowledgeGraph,
     OpenSearchKnowledgeIndex,
@@ -73,33 +66,23 @@ from netsec_knowledge_service import (
 from netsec_v2_contracts import (
     ActionRequest,
     ActionRequestStatus,
-    AgentActionCandidate,
-    AgentActionCandidateStatus,
     AgentEvent,
     AssetType,
     AssetStatus,
     ContractViolation,
     HostRunRecord,
     HostRunStatus,
-    AgentGraphRunRecord,
-    MissionType,
 )
 from netsec_web_intel_agent import DiscoveredAsset
-from netsec_web_intel_agent import (
-    LocalPassiveCommandRunner,
-    LocalWebSurfaceCommandRunner,
-)
 
 from .agent_interrupts import signal_agent_task_interrupt
 from .agent_runtime import (
-    AgentRuntimeSession,
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
     AgentRuntimeTaskReleaseRequest,
     build_agent_runtime_snapshot as _build_agent_runtime_snapshot_impl,
     build_runtime_explicit_tasks as _build_runtime_explicit_tasks_impl,
     task_with_release,
-    _task_is_projection_only,
 )
 
 build_agent_runtime_snapshot = _build_agent_runtime_snapshot_impl
@@ -112,12 +95,6 @@ from .interactions import (
 from .dns_interactions import DnsInteractionServer
 from .http_exchanges import HttpExchangeStore
 from .coverage_guidance import coverage_gap_guidance
-from .conversation_memory import (
-    ConversationMemoryQuery,
-    ConversationMemorySnapshot,
-    build_conversation_memory_snapshot,
-)
-from .context_planner import _required_tool_ids
 from .event_emitter import emit_control_plane_event
 from .host_phase import project_host_run_phase
 from .hooks import HookRegistry
@@ -136,10 +113,6 @@ from .playbooks import PlaybookRegistry
 
 from .host_evidence import (
     collect_evidence_refs,
-)
-from .localization import (
-    ResponseLanguage,
-    normalize_response_language,
 )
 from .project_memory import (
     LocalProjectMemoryStore,
@@ -180,38 +153,16 @@ from .operator_intake import (
     OperatorIntakeAmendRequest,
     OperatorIntakeAmendResponse,
     OperatorIntakePlan,
-    OperatorIntakeRequest,
 )
 from .operator_intake import plan_operator_intake_amendment
 from .operator_intake import _initial_discoveries
-from .readiness import ReadinessResponse, build_readiness_summary
 from .report_lifecycle import (
     REPORT_LIFECYCLE_EVENT_TYPES,
-    ReportLifecycleListResponse,
-    lifecycle_event_type,
     lifecycle_report_payload,
-    project_report_lifecycle,
-    report_document_id,
-    report_revision_id,
 )
-from .report_self_check import revise_report
-from .report_currentness import with_report_currentness
-from .reporting import (
-    EngagementReportResponse,
-    readable_report_payload,
-    apply_report_narrative,
-    apply_report_finding_texts,
-    _latest_host_obligation_rows,
-    _markdown_report,
-    create_report_draft,
-    report_lifecycle_revision,
-    transition_report,
-)
-from .report_export import findings_csv
 from .runtime_status import (
     build_runtime_metadata,
     control_plane_contract,
-    database_runtime_status,
 )
 from .server import ServerSettings, require_safe_bind, resolve_server_settings_paths
 from .system_config import (
@@ -247,9 +198,6 @@ from .gate_policy import (
 from .cve_intel import (
     CveIntelStore,
 )
-from .zap_bridge import (
-    ZapApiClient,
-)
 from .api_contracts import (
     ApiContractStore,
 )
@@ -265,7 +213,6 @@ from .roe import (
 from .capability_telemetry import CapabilityTelemetryStore
 from .learning_loop import (
     LearningLoopStore,
-    build_learning_recommendations,
 )
 from .subagent_consistency import (
     AgentConsistencyStore,
@@ -281,36 +228,19 @@ from .tool_capabilities import (
 from .app_helpers import (
     _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS,
     _llm_usage_from_ledger,
-    _READINESS_CACHE_MAX_AGE_SECONDS,
-    _readiness_cache,
     _accepted_evidence_ids_from_judgements,
-    _asset_graph_sync_payload,
     _build_agent_context_response,
-    _build_agent_safety_policy,
-    _build_flow_state,
     _build_knowledge_langchain_chat_model,
    _build_llm_intake_router_from_model_config,
-    _collect_runtime_dispatch_jobs,
     _collect_worker_pool_runners,
-    _compact_event_text,
     _dedupe_preserve_order,
-    _latest_event_of_type,
-   _latest_graph_run_status,
-    _latest_event_of_types,
-    _load_report_language,
     _mount_console_entry_redirects,
     _mount_operator_console,
-    _post_json_urllib,
-    _readiness_cache_lock,
     _require_configured_model_role,
     _runtime_secret_fingerprint,
     _runtime_task_knowledge_enabled,
     _stage1_action_lineage,
-    _stateful_event_signature,
-    _strings_from_any,
     _warmup_context_caches,
-    _write_cve_enrichment_artifact,
-    hook_model_call_sink as _hook_sink,
 
 )
 from .mission_report_projection import (
@@ -330,6 +260,100 @@ from .mission_report_projection import (
     current_mission_projection as current_mission_projection,
     current_mission_report as current_mission_report,
     locate_mission as locate_mission,
+)
+from .control_plane_runtime_services import (
+    _build_flow_state as _build_flow_state,
+    _MAX_HOST_TARGET_INPUT_EVIDENCE_IDS as _MAX_HOST_TARGET_INPUT_EVIDENCE_IDS,
+    _REF_SUCCESS_LEVELS as _REF_SUCCESS_LEVELS,
+    _agent_worker_status_snapshot as _agent_worker_status_snapshot,
+    _auto_cve_enrich_web_assessment as _auto_cve_enrich_web_assessment,
+    _compact_conversation_memory_for_prompt as _compact_conversation_memory_for_prompt,
+    _deferred_knowledge_reindex_loop as _deferred_knowledge_reindex_loop,
+    _host_target_obligations_for_target as _host_target_obligations_for_target,
+    _host_target_recorded_evidence_ids as _host_target_recorded_evidence_ids,
+    _host_target_response_language as _host_target_response_language,
+    _host_target_root_runtime_task as _host_target_root_runtime_task,
+    _ledger_has_accepted_deep_claim as _ledger_has_accepted_deep_claim,
+    _memory_item_or_raise as _memory_item_or_raise,
+    _model_stream_tail as _model_stream_tail,
+    _parse_int_query_value as _parse_int_query_value,
+    _regenerate_learning_recommendations as _regenerate_learning_recommendations,
+    _resolve_model_owner as _resolve_model_owner,
+    _runtime_assembly_citation_ref as _runtime_assembly_citation_ref,
+    _runtime_session_cockpit_next_action as _runtime_session_cockpit_next_action,
+    _runtime_session_cockpit_operations as _runtime_session_cockpit_operations,
+    _runtime_task_context_plan_summary as _runtime_task_context_plan_summary,
+    _runtime_task_context_role as _runtime_task_context_role,
+    _runtime_task_framework_assembly_summary as _runtime_task_framework_assembly_summary,
+    _runtime_worker_pool_recovery_recommendations as _runtime_worker_pool_recovery_recommendations,
+    _runtime_worker_pool_status as _runtime_worker_pool_status,
+    _skill_distiller_success_level as _skill_distiller_success_level,
+    _snapshot_config_before_change as _snapshot_config_before_change,
+    _tenant_owner_from_request as _tenant_owner_from_request,
+    _try_sync_asset_graph_neo4j as _try_sync_asset_graph_neo4j,
+    _visible_mission_list as _visible_mission_list,
+    _web_surface_bootstrap_lock as _web_surface_bootstrap_lock,
+    _zap_client as _zap_client,
+    cache_operator_intake_plan as cache_operator_intake_plan,
+    cached_operator_intake_plan as cached_operator_intake_plan,
+    current_engagement_conversation_memory as current_engagement_conversation_memory,
+    current_engagement_readiness as current_engagement_readiness,
+    current_mission_projection_with_events as current_mission_projection_with_events,
+    locate_conversation as locate_conversation,
+    operator_intake_cache_input as operator_intake_cache_input,
+    runtime_config_snapshot as runtime_config_snapshot,
+)
+from .report_writer_service import (
+    REPORT_WRITER_COMPONENT_OUTPUT_TOKENS as REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
+    REPORT_WRITER_FINDING_MAX as REPORT_WRITER_FINDING_MAX,
+    REPORT_WRITER_FINDING_LIMIT as REPORT_WRITER_FINDING_LIMIT,
+    _BENCHMARK_ORACLE_CONTRACT_EVENT as _BENCHMARK_ORACLE_CONTRACT_EVENT,
+    _BENCHMARK_PROOF_TEXT_LIMIT as _BENCHMARK_PROOF_TEXT_LIMIT,
+    _REPORT_NARRATIVE_ATTEMPTS as _REPORT_NARRATIVE_ATTEMPTS,
+    _REPORT_WATERMARK_PLUMBING_EVENTS as _REPORT_WATERMARK_PLUMBING_EVENTS,
+    _append_report_lifecycle_event as _append_report_lifecycle_event,
+    _benchmark_channels as _benchmark_channels,
+    _benchmark_closure_enabled as _benchmark_closure_enabled,
+    _benchmark_proof_submission as _benchmark_proof_submission,
+    _benchmark_proof_text as _benchmark_proof_text,
+    _benchmark_record_oracle_contract as _benchmark_record_oracle_contract,
+    _benchmark_submission_payload as _benchmark_submission_payload,
+    _complete_report_writer_visibility_tasks as _complete_report_writer_visibility_tasks,
+    _contract_from_event_payload as _contract_from_event_payload,
+    _create_persisted_report_draft as _create_persisted_report_draft,
+    _current_open_report_at_source as _current_open_report_at_source,
+    _deterministic_report_markdown as _deterministic_report_markdown,
+    _enqueue_report_writer as _enqueue_report_writer,
+    _finalize_report_writer_draft_if_complete as _finalize_report_writer_draft_if_complete,
+    _host_target_report_readiness as _host_target_report_readiness,
+    _is_report_maintenance_event as _is_report_maintenance_event,
+    _link_project_report_to_host_conversation as _link_project_report_to_host_conversation,
+    _load_mission_report_scopes as _load_mission_report_scopes,
+    _maybe_auto_report_drafts as _maybe_auto_report_drafts,
+    _mission_report_scope_path as _mission_report_scope_path,
+    _obligation_close_advisory as _obligation_close_advisory,
+    _read_benchmark_artifact as _read_benchmark_artifact,
+    _reconcile_interrupted_report_writer_tasks as _reconcile_interrupted_report_writer_tasks,
+    _remember_mission_report_scope as _remember_mission_report_scope,
+    _report_draft_watermark as _report_draft_watermark,
+    _report_draft_watermarks as _report_draft_watermarks,
+    _report_lifecycle_projection as _report_lifecycle_projection,
+    _report_material_regresses as _report_material_regresses,
+    _report_material_signal as _report_material_signal,
+    _report_narrative_facts as _report_narrative_facts,
+    _report_result_signature as _report_result_signature,
+    _report_snapshot_by_id as _report_snapshot_by_id,
+    _report_with_full_markdown as _report_with_full_markdown,
+    _report_writer_batches as _report_writer_batches,
+    _report_writer_findings as _report_writer_findings,
+    _report_writer_watermarks as _report_writer_watermarks,
+    _resolve_engagement_report_language as _resolve_engagement_report_language,
+    _resolve_report_view as _resolve_report_view,
+    _run_report_writer as _run_report_writer,
+    _supersede_legacy_template_revisions as _supersede_legacy_template_revisions,
+    _transition_persisted_report as _transition_persisted_report,
+    _with_report_narrative as _with_report_narrative,
+    _write_report_markdown as _write_report_markdown,
 )
 from .report_writer_projection import (
     REPORT_WRITER_CANDIDATE_FINDING_BATCH as REPORT_WRITER_CANDIDATE_FINDING_BATCH,
@@ -368,32 +392,20 @@ from .app_models import (
     ActionRequestProposalRequest,
     AgentContextRequest,
     AgentContextResponse,
-    AgentRuntimeDispatchDecision,
-    AgentRuntimeSessionCockpitOperation,
     AgentRuntimeSessionCockpitResponse,
-    AgentRuntimeWorkerPoolPolicy,
     AgentRuntimeWorkerPoolRunnerListResponse,
-    AgentRuntimeWorkerPoolStatusResponse,
-    AgentToolLoopTurnRecord,
     SkillDraftDistillationResponse,
     _AppScopedViewCache,
-)
-from .objective_scope import (
-    ObjectiveScope,
-    scope_obligation_ledger,
 )
 from .benchmark_oracle import (
     OracleContract,
     base_url_of,
     contract_from_events,
-    contract_from_mapping,
-    contract_signature,
     discover_oracle_contract,
     evaluate_success_signal,
     load_benchmark_profile,
     merge_contracts,
     probe_verdict,
-    recon_and_submit,
 )
 # ---------------------------------------------------------------------------
 # Compatibility re-exports: retired.
@@ -573,7 +585,6 @@ def _coerce_web_surface_service_observations(
 
 _passive_discovery_bootstrap_last: dict[str, float] = {}
 _PASSIVE_DISCOVERY_RERUN_COOLDOWN_SECONDS = 900.0
-_web_surface_bootstrap_lock = threading.Lock()
 _web_surface_probe_last_attempt: dict[str, float] = {}
 _web_surface_probe_attempted: dict[str, set[str]] = {}
 _web_surface_retry_until: dict[str, float] = {}
@@ -1330,359 +1341,28 @@ def _build_core_services(
     )
 
 
-def operator_intake_cache_input(
-    request: OperatorIntakeRequest,
-    *,
-    plan: OperatorIntakePlan | None = None,
-    confirmation: bool = False,
-) -> dict[str, Any]:
-    payload = {
-        name: getattr(request, name)
-        for name in OperatorIntakeRequest.model_fields
-    }
-    # ``stream_id`` identifies where live model output is tailed; it is not an
-    # input to the plan.  The Web creates it for the planner request and may
-    # omit it on confirmation, which made the cache input differ and silently
-    # replanned the operator's already-confirmed card.
-    payload.pop("stream_id", None)
-    payload["message"] = " ".join(str(payload.get("message") or "").split())
-    if plan is not None:
-        # The Web planner deliberately replaces the editable target chips
-        # with the canonical targets it showed to the operator and commits
-        # the generated engagement id.  Those are confirmations of the
-        # same plan, not new planning inputs.
-        canonical_targets = tuple(target.value for target in plan.targets)
-        submitted_targets = tuple(payload.get("explicit_targets") or ())
-        payload["explicit_targets"] = (
-            submitted_targets if confirmation and submitted_targets else canonical_targets
-        )
-        submitted_engagement_id = str(payload.get("engagement_id") or "")
-        payload["engagement_id"] = (
-            submitted_engagement_id
-            if confirmation
-            and submitted_engagement_id
-            and submitted_engagement_id != plan.engagement_request.engagement_id
-            else plan.engagement_request.engagement_id
-        )
-    else:
-        payload["explicit_targets"] = tuple(payload.get("explicit_targets") or ())
-    return payload
 
 
 
 
-def _report_material_signal(report: EngagementReportResponse) -> tuple:
-    """Finding-level signal used to decide whether a draft deserves a revision.
-
-    Revisions are frozen snapshots by design (`create_report_draft` freezes the
-    content and `transition_report` never mutates it), so "update in place" is
-    not available -- but re-minting a revision for every cosmetic/procedural
-    content diff is what produced, on a single Stage-1 run, 7 `report.draft_created`
-    events and 5 `report.superseded` ones.  Only a change in the *findings*
-    warrants a new frozen snapshot; process prose and counters do not.
-    """
-
-    by_id = {section.section_id: section for section in report.sections}
-    summary = by_id.get("summary")
-    highest_risk = "none"
-    candidates = 0
-    confirmed = 0
-    if summary is not None and summary.items:
-        row = summary.items[0]
-        highest_risk = str(row.get("highest_risk_level") or "none")
-        candidates = int(row.get("candidate_finding_count") or 0)
-        confirmed = int(row.get("confirmed_finding_count") or 0)
-    host_rows = len(by_id.get("host_validation").items) if by_id.get("host_validation") is not None else 0
-    web_rows = len(by_id.get("web_findings").items) if by_id.get("web_findings") is not None else 0
-    return (highest_risk, candidates, confirmed, web_rows, host_rows)
 
 
-def _report_material_regresses(
-    prior: EngagementReportResponse,
-    live: EngagementReportResponse,
-) -> bool:
-    """Whether an automatic refresh would replace a richer report with less evidence."""
-
-    risk_rank = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
-    prior_signal = _report_material_signal(prior)
-    live_signal = _report_material_signal(live)
-    if risk_rank.get(str(prior_signal[0]).lower(), 0) > risk_rank.get(str(live_signal[0]).lower(), 0):
-        return True
-    return any(
-        int(prior_signal[index] or 0) > int(live_signal[index] or 0)
-        for index in (1, 2, 3, 4)
-    )
 
 
-def _report_result_signature(report: EngagementReportResponse) -> str:
-    """Result-only fingerprint used to decide whether an open draft needs a
-    refresh.  Audit/process sections (events, stats, dispatch decisions)
-    are excluded so incidental event growth never spams new revisions."""
-    result_section_ids = {
-        "summary", "scope", "assets", "web_surface", "web_findings",
-        "host_validation", "judgement", "evidence", "remediation", "stage_reports",
-    }
-    parts = [report.executive_summary]
-    for section in report.sections:
-        if section.section_id in result_section_ids:
-            parts.append(section.model_dump_json())
-    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
 # How many finding rows the report writer is asked to describe.
 # Rows handed to the report writer in one model call (F90: the ask is batched,
 #: so this is a batch size, not a ceiling on how many rows get model text).
-REPORT_WRITER_FINDING_LIMIT = 8
 #: Hard safety bound on how many rows the facts bundle carries at all (the
 #: numbered-facts block is capped at 60 by ``report_self_check``; the row list
 #: stops at the same order of magnitude so a pathological run cannot blow up the
 #: prompt).  Every row inside this bound is described by the model.
-REPORT_WRITER_FINDING_MAX = 60
 
 
-def _report_writer_batches(
-    findings: Any,
-    *,
-    batch_size: int = REPORT_WRITER_FINDING_LIMIT,
-) -> list[tuple[Any, ...]]:
-    """Split the writer's row list into batches of ``batch_size``.
-
-    Returns at least one (possibly empty) batch so a report with no findings
-    still gets its narrative written.  Pure, so the "every row is offered to the
-    model" property is testable without a provider.
-    """
-
-    rows = tuple(item for item in (findings or ()) if isinstance(item, Mapping))
-    size = max(1, int(batch_size))
-    batches = [
-        tuple(rows[index : index + size]) for index in range(0, len(rows), size)
-    ]
-    return batches or [()]
 #: How many times the report writer is asked for the narrative in one draft pass.
 #: Bounded on purpose: the answer to "the model did not say it" is to ask the model
 #: again, and a writer that keeps failing must not turn the platform into the author.
-_REPORT_NARRATIVE_ATTEMPTS = 2
-
-
-def _report_writer_findings(by_id: dict[str, Any]) -> list[dict[str, Any]]:
-    """The finding rows the writer must describe, with the platform's baseline.
-
-    Confirmed rows first, then candidates: the writer owns the prose of every row
-    the report publishes, and the baseline fields travel with it so a disagreement
-    (class / CWE / severity) can be put back to the model instead of being decided
-    silently by a table.
-    """
-
-    rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for section_id in ("vulnerability_findings", "host_validation", "web_findings"):
-        section = by_id.get(section_id)
-        if section is None:
-            continue
-        ordered = [
-            item for item in section.items if str(item.get("status") or "").lower() == "confirmed"
-        ] + [item for item in section.items if str(item.get("status") or "").lower() != "confirmed"]
-        for item in ordered:
-            if not isinstance(item, dict):
-                continue
-            finding_id = str(item.get("finding_id") or "").strip()
-            if not finding_id or finding_id in seen:
-                continue
-            seen.add(finding_id)
-            rows.append(
-                {
-                    "finding_id": finding_id,
-                    "target": str(item.get("target") or "")[:200],
-                    "method": str(item.get("method") or "")[:16],
-                    "class_declared": str(item.get("category") or "")[:60],
-                    "cwe_declared": str(item.get("cwe") or "")[:32],
-                    "severity_declared": str(item.get("risk_level") or "")[:16],
-                    "evidence_ids": [
-                        str(entry) for entry in (item.get("evidence_ids") or [])[:3]
-                    ],
-                    "status": str(item.get("status") or ""),
-                }
-            )
-            if len(rows) >= REPORT_WRITER_FINDING_MAX:
-                return rows
-        if rows:
-            break
-    return rows
-
-
-def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
-    """Build the fact bundle for the report narrative from the live report only."""
-    by_id = {section.section_id: section for section in report.sections}
-    highest_risk = "none"
-    candidate_count = 0
-    confirmed_count = 0
-    summary_section = by_id.get("summary")
-    if summary_section is not None and summary_section.items:
-        row = summary_section.items[0]
-        highest_risk = str(row.get("highest_risk_level") or "none")
-        candidate_count = int(row.get("candidate_finding_count") or 0)
-        confirmed_count = int(row.get("confirmed_finding_count") or 0)
-    top_findings: list[dict[str, Any]] = []
-    # The real section ids are ``vulnerability_findings`` (all report levels)
-    # and ``attack_surface_observations``.  This looked up ``web_findings`` and
-    # ``host_validation``, which never exist, so every model-written report was
-    # told "top_findings is empty" and produced a hollow narrative that could
-    # not even contradict a wrong risk claim.
-    for section_id in ("vulnerability_findings", "host_validation", "web_findings"):
-        section = by_id.get(section_id)
-        if section is None:
-            continue
-        rows = [
-            item
-            for item in section.items
-            if isinstance(item, dict) and str(item.get("status") or "").lower() == "confirmed"
-        ] or [item for item in section.items if isinstance(item, dict)]
-        for item in rows[:6]:
-            top_findings.append(
-                {
-                    "title": str(
-                        item.get("title")
-                        or item.get("summary")
-                        or item.get("proof_refs")
-                        or "unnamed finding"
-                    )[:120],
-                    "risk_level": str(item.get("risk_level") or item.get("status") or "info"),
-                    "target": str(item.get("target") or "")[:160],
-                    "status": str(item.get("status") or ""),
-                }
-            )
-        if top_findings:
-            break
-    return {
-        "target_label": report.mission_id or report.engagement_id,
-        "confirmed_count": confirmed_count,
-        "candidate_count": candidate_count,
-        "highest_risk": highest_risk,
-        "evidence_count": int(report.metrics.get("evidence_ref_count") or 0),
-        "host_run_count": int(report.metrics.get("host_run_count") or 0),
-        "completed_host_run_count": int(report.metrics.get("completed_host_run_count") or 0),
-        "top_findings": tuple(top_findings),
-        # the writer describes each finding *row* in its own words.  It needs
-        # a stable key to join on and the platform's own baseline for that row, so
-        # a disagreement can be put back to the model instead of being decided by
-        # whichever table happened to be consulted first.
-        "findings": tuple(_report_writer_findings(by_id)),
-        # Report/ledger consistency (ledger R10): the narrative must be able to
-        # say "these two counts disagree and here is why" instead of presenting a
-        # confirmed total that the ledger cannot back.
-        "confirmed_rows_vs_ledger": {
-            "confirmed_row_count": int(report.metrics.get("report_ledger_confirmed_row_count") or 0),
-            "ledger_accepted_finding_count": int(
-                report.metrics.get("ledger_accepted_finding_claim_count") or 0
-            ),
-            "unmatched_row_count": int(report.metrics.get("report_ledger_unmatched_row_count") or 0),
-            "ledger_only_claim_count": int(
-                report.metrics.get("report_ledger_ledger_only_claim_count") or 0
-            ),
-            "consistent": bool(report.metrics.get("report_ledger_consistent")),
-            "guidance": (
-                "全体一致时可直接引用确认数；不一致时必须说明差异来源（历史行未经台账判定 / 台账确认被观测过滤），"
-                "不得只写确认总数。"
-                if str(report.metrics.get("report_ledger_consistent")) 
-                else "不一致：正文必须指出确认行的证据来源与台账的差异，不得暗示两者一致。"
-            ),
-        },
-    }
-
-
-
-
-def _mission_report_scope_path() -> Path:
-    return Path("runtime/state/mission-report-scopes.json")
-
-
-def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) -> EngagementReportResponse:
-    # The document's title and executive summary are platform facts: they come
-    # from the scope snapshot, not from prose.  This function used to *derive*
-    # them by scanning the writer's markdown, and the scan was neither
-    # fence-aware nor "first heading wins" -- so the last `# ` line anywhere in
-    # the body won.  On engagement eng_accept_20260917_dvwa_full_r22 the body
-    # carries a fenced bash block whose comment lines start with `# `, and the
-    # persisted deliverable ended up titled
-    # "响应头可见：Server: Apache/2.4.25 (Debian)…" with an executive summary of
-    # the literal string "## 执行摘要".  Both are operator-visible and both are
-    # exported.  The writer supplies the body; the platform supplies the facts.
-    return report.model_copy(
-        update={
-            # The structured rows stay part of the frozen revision.  Dropping
-            # them (the previous behaviour) left every persisted report with
-            # markdown only, so anything that reads rows -- the findings CSV,
-            # the observation module, an export -- saw an empty report as soon
-            # as a draft existed.  That is exactly the "CSV has only a header"
-            # defect the operator hit.
-            "narrative": "",
-            "markdown": markdown,
-            "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
-        }
-    )
-
-
-def _deterministic_report_markdown(
-    report: EngagementReportResponse,
-) -> str:
-    """Render a complete fact-only fallback from the structured report."""
-
-    try:
-        markdown = _markdown_report(report)
-    except Exception as exc:  # noqa: BLE001 - fallback must never hide the primary failure
-        print(
-            f"[report-writer] deterministic fallback render failed: "
-            f"{type(exc).__name__}: {exc}",
-            flush=True,
-        )
-        return ""
-    return _sanitize_report_internal_identifiers(str(markdown or "").strip())
-
-
-def _parse_int_query_value(
-    values: list[str] | None,
-    *,
-    default: int,
-    minimum: int,
-    maximum: int,
-) -> int:
-    if not values:
-        return default
-    try:
-        value = int(values[0])
-    except (TypeError, ValueError):
-        return default
-    return max(minimum, min(maximum, value))
-
-def _runtime_worker_pool_recovery_recommendations(
-    *,
-    snapshot: AgentRuntimeSnapshot,
-    stale_runner_count: int,
-    policy: AgentRuntimeWorkerPoolPolicy,
-) -> tuple[str, ...]:
-    recommendations: list[str] = []
-    expired_tasks = tuple(task for task in snapshot.tasks if task.lease is not None and task.lease.status == "expired")
-    if expired_tasks:
-        recommendations.append(
-            f"回收 {len(expired_tasks)} 个过期运行租约，并在任务会话里选择重试、继续或分叉。"
-        )
-    if stale_runner_count:
-        recommendations.append(
-            f"{stale_runner_count} 个后台执行器心跳已过期；重启守护进程或切换为 Web 手动触发。"
-        )
-    if policy.enabled and policy.paused:
-        recommendations.append("工作池已暂停；确认当前任务后从会话驾驶舱继续。")
-    blocked_or_deferred = tuple(
-        task
-        for task in snapshot.tasks
-        if task.status in {"blocked", "deferred", "failed"}
-        and not _task_is_projection_only(task)
-    )
-    if blocked_or_deferred:
-        recommendations.append(
-            f"{len(blocked_or_deferred)} 个任务需要查看阻塞项、证据与修复动作后恢复。"
-        )
-    return tuple(recommendations[:4])
 
 
 
@@ -1693,438 +1373,47 @@ def _runtime_worker_pool_recovery_recommendations(
 
 
 
-def _runtime_session_cockpit_operations(
-    engagement_id: str,
-    *,
-    session: AgentRuntimeSession,
-    tasks: tuple[AgentRuntimeTask, ...],
-    focus_task: AgentRuntimeTask,
-    worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
-    action_candidates: tuple[AgentActionCandidate, ...],
-    graph_run: AgentGraphRunRecord | None,
-) -> tuple[AgentRuntimeSessionCockpitOperation, ...]:
-    session_path = f"/engagements/{engagement_id}/agent-runtime/sessions/{session.session_id}"
-    task_path = f"/engagements/{engagement_id}/agent-runtime/tasks/{focus_task.task_id}"
-    terminal = focus_task.status in {"completed", "cancelled"}
-    actionable = focus_task.status in {"waiting_user", "blocked", "deferred", "failed", "cancelled"}
-    session_complete = session.status in {"completed", "failed"}
-    has_live_execution = any(
-        task.lease is not None
-        and task.lease.status == "active"
-        and task.status in {"leased", "running"}
-        for task in tasks
-    )
-    is_host_target_session = bool(
-        focus_task.metadata.get("host_target_loop")
-        and focus_task.host_run_id
-    )
-    return (
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="refresh_cockpit",
-            label="Refresh cockpit",
-            method="GET",
-            endpoint=f"{session_path}/cockpit?task_id={focus_task.task_id}",
-            tone="neutral",
-            reason="Reload the session aggregate without mutating runtime state.",
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="load_agent_envelope",
-            label="Load Agent envelope",
-            method="GET",
-            endpoint=f"{task_path}/execution-envelope?actor_id=web_console",
-            task_id=focus_task.task_id,
-            tone="primary",
-            reason="Inspect the LLM execution package, context sections, tool intents and evidence requirements.",
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="load_tool_loop",
-            label="Load tool-loop",
-            method="GET",
-            endpoint=f"{task_path}/tool-loop?limit=50",
-            task_id=focus_task.task_id,
-            tone="neutral",
-            reason="Review the append-only LLM/tool observation ledger for the focus task.",
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="pause_session",
-            label="Pause session",
-            endpoint=f"{session_path}:pause",
-            enabled=not session_complete and session.status != "paused",
-            tone="warn",
-            reason="Cooperatively pause open tasks in this long-running Agent session.",
-            request_template={
-                "actor_id": "operator",
-                "reason": "operator_paused_runtime_session",
-                "include_child_tasks": True,
-                "worker_pool_control": "pause",
-            },
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="continue_session",
-            label="Continue session",
-            endpoint=f"{session_path}:continue",
-            enabled=(
-                not session_complete
-                and not has_live_execution
-                and (session.status == "paused" or focus_task.status in {"waiting_user", "blocked", "deferred"})
-            ),
-            tone="primary",
-            reason="Return paused or waiting tasks to the runnable queue.",
-            request_template={
-                "actor_id": "operator",
-                "reason": "operator_continued_runtime_session",
-                "include_child_tasks": True,
-                "worker_pool_control": "resume",
-            },
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="fork_session",
-            label="Fork from focus task",
-            endpoint=f"/conversations/{session.conversation_id or session.session_id}:fork",
-            enabled=bool(
-                is_host_target_session
-                or (
-                    graph_run is not None
-                    and graph_run.backend == "langgraph"
-                    and graph_run.checkpoint_durable
-                    and graph_run.checkpoint_id
-                )
-            ),
-            tone="neutral",
-            task_id=focus_task.task_id,
-            reason=(
-                "Clone this Host target session from its durable target state "
-                "into an independent run and conversation."
-                if is_host_target_session
-                else "Create an independent Conversation and LangGraph thread from a durable checkpoint."
-            ),
-            request_template={
-                "actor_id": "operator",
-                "reason": "operator_forked_runtime_session",
-                "include_child_tasks": True,
-                "source_task_id": focus_task.task_id,
-                "worker_pool_control": "unchanged",
-            },
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="cancel_focus_task",
-            label="Cancel focus task",
-            endpoint=f"{task_path}:cancel",
-            enabled=not terminal,
-            tone="danger",
-            task_id=focus_task.task_id,
-            reason="Stop this task without mutating sibling tasks in the same session.",
-            request_template={
-                "actor_id": "operator",
-                "reason": "operator_cancelled_focus_task",
-                "metadata": {"controlled_from": "session_cockpit"},
-            },
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="retry_focus_task",
-            label="Retry / resume focus",
-            endpoint=f"{task_path}:retry",
-            enabled=actionable,
-            tone="primary" if actionable else "neutral",
-            task_id=focus_task.task_id,
-            reason="Create a retry/resume task after reviewing failure attribution and evidence gaps.",
-            request_template={
-                "actor_id": "operator",
-                "branch_mode": "retry" if focus_task.status == "failed" else "resume",
-                "status": "ready",
-                "reason": "operator_retried_focus_task",
-                "metadata": {"controlled_from": "session_cockpit"},
-            },
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="resume_worker_pool",
-            label="Resume maintenance workers",
-            method="PUT",
-            endpoint=f"/engagements/{engagement_id}/agent-runtime/worker-pool",
-            enabled=worker_pool_status.desired_state != "running",
-            tone="primary",
-            reason="Enable the advanced maintenance worker policy for explicitly selected runtime tasks.",
-            request_template={
-                "actor_id": "operator",
-                "enabled": True,
-                "paused": False,
-                "reason": "operator_resumed_worker_pool",
-            },
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="tick_worker_pool",
-            label="Tick maintenance workers",
-            endpoint=f"/engagements/{engagement_id}/agent-runtime/worker-pool:tick",
-            enabled=worker_pool_status.desired_state in {"running", "paused"},
-            tone="primary" if worker_pool_status.desired_state == "running" else "warn",
-            reason="Run one bounded worker-pool iteration and refresh the cockpit.",
-            request_template={
-                "actor_id": "worker_pool",
-                "force": worker_pool_status.desired_state == "paused",
-                "reason": "operator_ticked_worker_pool",
-            },
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="review_action_queue",
-            label="Review Action Queue",
-            method="GET",
-            endpoint=f"/engagements/{engagement_id}/agent-actions",
-            enabled=bool(action_candidates),
-            tone="warn" if action_candidates else "neutral",
-            action_id=action_candidates[0].action_id if action_candidates else "",
-            reason="Review pending human decisions, retries, failures or evidence-gap recovery actions.",
-        ),
-        AgentRuntimeSessionCockpitOperation(
-            operation_id="open_report",
-            label="Open report",
-            method="GET",
-            endpoint=f"/engagements/{engagement_id}/report",
-            enabled=True,
-            tone="neutral",
-            reason="Open the unified evidence/report view for the current engagement.",
-        ),
-    )
-
-
-def _runtime_session_cockpit_next_action(
-    *,
-    session: AgentRuntimeSession,
-    focus_task: AgentRuntimeTask,
-    latest_turn: AgentToolLoopTurnRecord | None,
-    worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
-    action_candidates: tuple[AgentActionCandidate, ...],
-) -> str:
-    """What the cockpit tells the operator to do next, as a code the console phrases.
-
-    This helper used to compose the sentence itself, and one of its branches pasted the model's
-    own action text after "Review Action Queue item <id>:".  The console cannot tell a platform
-    sentence from the model's words in this field, so it guessed; the platform publishes codes
-    now, and the model's words stay where they belong -- on the action item the phrase points at.
-    """
-
-    if session.status == "paused":
-        return "continue_or_fork_paused_session"
-    awaiting = next(
-        (action for action in action_candidates if action.status is AgentActionCandidateStatus.AWAITING_USER),
-        None,
-    )
-    if awaiting is not None:
-        return f"review_pending_action:{awaiting.action_id}"
-    if latest_turn is not None and latest_turn.next_action:
-        return latest_turn.next_action
-    if focus_task.next_action:
-        return focus_task.next_action
-    if focus_task.status in {"ready", "planned"}:
-        return "tick_pool_after_materialize"
-    if focus_task.status == "running":
-        return "inspect_leases_and_heartbeat"
-    return worker_pool_status.next_action
-
-def _compact_conversation_memory_for_prompt(memory: Any) -> list[dict[str, Any]]:
-    if memory is None:
-        return []
-    retained = getattr(memory, "retained_items", ()) or ()
-    rows: list[dict[str, Any]] = []
-    for item in retained[:12]:
-        rows.append(
-            {
-                "memory_id": str(getattr(item, "memory_id", "") or ""),
-                "channel": str(getattr(item, "channel", "") or ""),
-                "priority": str(getattr(item, "priority", "") or ""),
-                "summary": _compact_event_text(str(getattr(item, "summary", "") or ""), 500),
-                "tags": list(getattr(item, "tags", ()) or ())[:6],
-                "refs": list(getattr(item, "refs", ()) or ())[:8],
-            }
-        )
-    return rows
 
 
 
 
 
-def _runtime_task_context_plan_summary(context: AgentContextResponse) -> dict[str, Any]:
-    plan = context.context_plan
-    tool_preflight = plan.tool_preflight
-    return {
-        "schema_version": plan.schema_version,
-        "agent_role": plan.agent_role,
-        "current_phase": plan.current_phase,
-        "objective": plan.objective,
-        "query_focus": list(plan.query_focus[:12]),
-        "retrieval_lanes": [
-            {
-                "lane": lane.lane,
-                "status": lane.status,
-                "selected_refs": list(lane.selected_refs[:6]),
-                "next_action": lane.next_action,
-            }
-            for lane in plan.retrieval_lanes[:6]
-        ],
-        "tool_preflight": {
-            "bootstrap_tool_count": len(tool_preflight.bootstrap_tool_ids),
-            "native_callable_tool_count": len(tool_preflight.native_callable_tool_ids),
-            "external_mcp_tool_count": len(tool_preflight.external_mcp_tool_ids),
-            "bootstrap_tool_ids": list(tool_preflight.bootstrap_tool_ids[:12]),
-            "native_callable_tool_ids": list(tool_preflight.native_callable_tool_ids[:24]),
-            "external_mcp_tool_ids": list(tool_preflight.external_mcp_tool_ids[:12]),
-            "missing_required_tool_ids": list(tool_preflight.missing_required_tool_ids),
-            "gated_tool_ids": list(tool_preflight.gated_tool_ids),
-        },
-        "llm_contract": {
-            "model_route": plan.llm_contract.model_route,
-            "must_do": list(plan.llm_contract.must_do[:4]),
-            "must_not_do": list(plan.llm_contract.must_not_do[:4]),
-            "tool_call_policy": plan.llm_contract.tool_call_policy,
-        },
-        "warnings": list(plan.warnings[:8]),
-        "recommended_actions": list(plan.recommended_actions[:8]),
-    }
 
-def _runtime_assembly_citation_ref(value: Any) -> str:
-    if not isinstance(value, dict):
-        return ""
-    for key in ("source_id", "url", "title", "chunk_id"):
-        raw = value.get(key)
-        if raw:
-            return _compact_event_text(raw, 180)
-    return ""
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
 #: The level a reference states, as the prefix the platform wrote on it.  The refs a
 #: distiller task carries were produced by the proof loop with one of these prefixes, so
 #: the level is a fact in the data.
-_REF_SUCCESS_LEVELS: tuple[tuple[str, str], ...] = (
-    ("l5_impact", "l5_impact"),
-    ("l4_control", "l4_control"),
-    ("command_primitive", "command_primitive"),
-    ("l3_candidate", "l3_candidate"),
-    ("stage1_candidate", "stage1_candidate"),
-)
-
-
-def _skill_distiller_success_level(
-    task: AgentRuntimeTask,
-) -> Literal["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"]:
-    metadata = task.metadata if isinstance(task.metadata, dict) else {}
-    requested = str(metadata.get("success_level") or "").strip()
-    if requested in {"stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"}:
-        return requested  # type: ignore[return-value]
-    # The level comes from the references this task was handed, not from the words in its
-    # title or objective.  Matching prose decided the level before: an objective that
-    # merely said "session" or "control" -- ordinary English in a description of almost
-    # any web test -- filed the distilled skill at the command-primitive level.  A ref
-    # carries the level as the prefix the platform wrote on it, so it is read, not guessed.
-    refs = [str(item).strip().lower() for item in metadata.get("input_evidence_refs", ()) if str(item).strip()]
-    for prefix, level in _REF_SUCCESS_LEVELS:
-        if any(ref == prefix or ref.startswith(f"{prefix}:") for ref in refs):
-            return level  # type: ignore[return-value]
-    return "l3_candidate"
 
 
 
 
 
-def _host_target_root_runtime_task(snapshot: AgentRuntimeSnapshot, run_id: str) -> AgentRuntimeTask | None:
-    target_candidates = [
-        task
-        for task in snapshot.tasks
-        if task.host_run_id == run_id
-        and task.worker_kind == "host_pentest"
-        and bool(task.metadata.get("host_target_loop"))
-        and str(task.metadata.get("source") or "") != "derived_projection"
-    ]
-    if target_candidates:
-        return sorted(
-            target_candidates,
-            key=lambda task: (-task.priority, task.created_at, task.task_id),
-        )[0]
-    candidates = [
-        task
-        for task in snapshot.tasks
-        if task.host_run_id == run_id
-        and task.worker_kind == "host_pentest"
-        and task.metadata.get("source") != "host_stage_langgraph_materializer"
-        and str(task.metadata.get("source") or "") != "derived_projection"
-    ]
-    if not candidates:
-        return None
-    return sorted(candidates, key=lambda task: (-task.priority, task.created_at, task.task_id))[0]
 
 
 
 
-def _ledger_has_accepted_deep_claim(engagement_id: str, *, runtime: Any) -> bool:
-    """True when the judgement ledger holds an accepted claim at Command-Primitive
-    depth or deeper.
 
-    Design review 01 §4.2: routing to the high-risk gate follows *accepted
-    evidence*, not a model-declared reference, so the coordinator asks the
-    ledger instead of trusting ``command_primitive_refs``.
-    """
 
-    try:
-        from .judgement_ledger import (
-            DEPTH_COMMAND,
-            DEPTH_ORDER,
-            JUDGEMENT_LEDGER_EVENT_TYPE,
-            ledger_from_events,
-        )
-    except Exception:  # noqa: BLE001 - a missing module must not block the gate
-        return False
-    store = getattr(runtime, "active_store", None) or globals().get("active_store")
-    if store is None:
-        return False
-    # Read the *whole* stream when the store can provide it: a recent-events
-    # window silently drops an accepted claim made early in a long run, which
-    # would ask the operator for a gate the ledger had already satisfied
-    # (self-audit A-6).  The recent-events path stays as a bounded fallback and
-    # says so when it truncates.
-    events: Any = None
-    truncated_window = False
-    try:
-        events = store.list_events(engagement_id)
-    except Exception:  # noqa: BLE001 - fall through to the bounded window
-        events = None
-    if not events:
-        try:
-            events = store.list_recent_events(engagement_id, limit=5000)
-            truncated_window = len(events) >= 5000
-        except Exception:  # noqa: BLE001 - reading the ledger is best effort
-            return False
-    if truncated_window:
-        print(
-            f"[gate] ledger event window truncated for {engagement_id}: "
-            "only the most recent 5000 events were read",
-            flush=True,
-        )
-    # Progress and worker-report projections can carry a copy of the raw model
-    # response. The gate reads only the authoritative turn (or an explicit
-    # judgement event), so a projection can never resurrect a downgraded claim.
-    authoritative_event_types = {
-        JUDGEMENT_LEDGER_EVENT_TYPE,
-        "agent_runtime.tool_loop_turn_recorded",
-    }
-    payloads: tuple[dict[str, Any], ...] = tuple(
-        (
-            event.model_dump(mode="json")
-            if hasattr(event, "model_dump")
-            else dict(event)
-        )
-        for event in events
-        if str(
-            getattr(event, "event_type", None)
-            or (event.get("event_type") if isinstance(event, dict) else "")
-            or ""
-        )
-        in authoritative_event_types
-    )
-    ledger = ledger_from_events(payloads)
-    floor = DEPTH_ORDER.get(DEPTH_COMMAND, 0)
-    return any(
-        record.accepted_finding and DEPTH_ORDER.get(record.depth, 0) >= floor
-        for record in ledger.records.values()
-    )
 
 
 
@@ -2172,55 +1461,6 @@ def _audit_governance(event_type: str, payload: dict[str, Any], *, actor: str = 
 
 
 
-def _report_snapshot_by_id(report_id: str, *, active_store) -> EngagementReportResponse:
-    """The stored report a report id names, read with the fields older versions wrote.
-
-    ``ReportSection.group`` was removed as dead -- no producer assigned it -- but snapshots
-    written before that carry it, and the model forbids extras, so validating one raised and took
-    both the report page's fetch and the draft flow down with it (measured 2026-09-22 on r22/r25:
-    ``GET /report`` and ``POST /reports:draft`` both answered 500 with thirteen
-    ``sections.N.group`` errors).  Old records are read, never written: the cast below drops the
-    field at the boundary instead of re-adding it to the model.
-    """
-
-    scanned = 0
-    events_seen = 0
-    read_by_types_globally = getattr(
-        active_store,
-        "list_events_by_types_globally",
-        None,
-    )
-    if callable(read_by_types_globally):
-        report_events = read_by_types_globally(tuple(REPORT_LIFECYCLE_EVENT_TYPES))
-        events_seen = len(report_events)
-        payload = lifecycle_report_payload(report_events, report_id)
-        if payload is not None:
-            return EngagementReportResponse.model_validate(readable_report_payload(payload))
-    # In-memory/custom stores without a global typed index still use the
-    # generic fallback. Production SQL stores take the typed branch above:
-    # scanning every engagement's full event ledger made one persisted report
-    # read take ~15 seconds with 100+ historical engagements.
-    for engagement in active_store.list_engagements():
-        scanned += 1
-        events = active_store.list_events(engagement.engagement_id)
-        events_seen += len(events)
-        payload = lifecycle_report_payload(events, report_id)
-        if payload is not None:
-            return EngagementReportResponse.model_validate(readable_report_payload(payload))
-    # r22 (2026-09-17) raised this from inside report recovery and the message
-    # named only the id: no caller, no scope, so root-causing it meant guessing.
-    # The next occurrence must identify itself: which function asked, and how
-    # much history was searched.
-    caller = "unknown"
-    try:
-        stack = traceback.extract_stack()
-        caller = f"{Path(stack[-2].filename).name}:{stack[-2].lineno}:{stack[-2].name}"
-    except Exception:  # noqa: BLE001 - diagnostics must never mask the error
-        pass
-    raise ContractViolation(
-        f"unknown persisted report {report_id} "
-        f"(asked by {caller}; scanned {scanned} engagement(s), {events_seen} event(s))"
-    )
 
 
 
@@ -2295,7 +1535,6 @@ def _input_evidence_context_from_refs(
         "input_evidence_records": records,
     }
 
-_MAX_HOST_TARGET_INPUT_EVIDENCE_IDS = 256
 
 
 def _merge_host_target_input_evidence_ids(
@@ -2444,63 +1683,6 @@ def _knowledge_evidence_guidance(events: list[Any]) -> dict[str, Any]:
 
 
 
-def _append_report_lifecycle_event(
-    report: EngagementReportResponse,
-    *,
-    actor_id: str,
-    note: str = "",
-    active_store,
-) -> AgentEvent:
-    now = datetime.now(timezone.utc)
-    generated_at = report.generated_at
-    if generated_at.tzinfo is None:
-        generated_at = generated_at.replace(tzinfo=timezone.utc)
-    # A local clock serialized as UTC used to make a just-written draft appear
-    # hours in the future. Keep lifecycle ordering on the durable event clock.
-    if abs((generated_at - now).total_seconds()) > 300:
-        report = report.model_copy(update={"generated_at": now})
-    lifecycle = report_lifecycle_revision(report)
-    return emit_control_plane_event(active_store,
-        report.engagement_id,
-        event_type=lifecycle_event_type(report.lifecycle_status),
-        actor=actor_id,
-        mission_id=report.mission_id or None,
-        conversation_id=report.conversation_id or None,
-        payload={
-            "lifecycle": lifecycle.model_dump(mode="json"),
-            "report": report.model_dump(mode="json"),
-            "note": note,
-        },
-    )
-
-
-
-
-
-def _report_lifecycle_projection(
-    *,
-    engagement_id: str,
-    mission_id: str = "",
-    conversation_id: str = "",
-    document_id: str,
-    active_store,
-) -> ReportLifecycleListResponse:
-    read_by_types = getattr(active_store, "list_events_by_types", None)
-    events = (
-        read_by_types(
-            engagement_id,
-            tuple(REPORT_LIFECYCLE_EVENT_TYPES),
-        )
-        if callable(read_by_types)
-        else active_store.list_events(engagement_id)
-    )
-    return project_report_lifecycle(
-        tuple(events),
-        engagement_id=engagement_id,
-        mission_id=mission_id,
-        conversation_id=conversation_id,
-        document_id=document_id,
-    )
 
 
 
@@ -2508,86 +1690,11 @@ def _report_lifecycle_projection(
 
 
 
-def _supersede_legacy_template_revisions(
-    *,
-    engagement_id: str,
-    mission_id: str,
-    conversation_id: str,
-    mature_document_id: str,
-    superseded_by: str,
-    actor_id: str,
- active_store) -> int:
-    """Archive legacy deterministic-template drafts after a mature Report
-    Writer revision lands in a different document family.
 
-    The daemon auto-drafts are persisted under en-US document families
-    ("Auto draft after stage completion").  The mature Report Writer family
-    is created under the operator/UI language.  Both families stay open in
-    the Web lifecycle unless the template family is superseded, which made
-    the review panel show old template drafts next to the mature report
-    (observed: R10-D4 en-US results r1..r102).  Only auto-generated
-    template drafts are archived; operator drafts/in-review revisions are
-    never touched."""
-    archived = 0
-    for language in ("zh-CN", "en-US"):
-        for kind in ("results", "audit"):
-            document_id = report_document_id(
-                engagement_id,
-                mission_id,
-                conversation_id,
-                language,
-                kind,
-            )
-            if document_id == mature_document_id:
-                continue
-            try:
-                projection = _report_lifecycle_projection(
-                    engagement_id=engagement_id,
-                    mission_id=mission_id,
-                    conversation_id=conversation_id,
-                    document_id=document_id,
-                    active_store=active_store,
-                )
-            except Exception:  # noqa: BLE001 - best-effort archive
-                continue
-            for revision in projection.revisions:
-                if revision.status not in {"draft", "in_review"}:
-                    continue
-                created_by = str(revision.created_by or "")
-                review_notes = str(revision.review_notes or "")
-                # Only archive deterministic template drafts ("Auto draft").
-                # The Report Writer's mature revisions are also created by
-                # system/embedded_agent_worker, so created_by alone is not
-                # sufficient -- archiving them would make results/audit
-                # mature families supersede each other (observed in a regression
-                # regression run after B1).
-                if "Report Writer Agent" in review_notes:
-                    continue
-                if created_by not in {"embedded_agent_worker", "system"}:
-                    continue
-                if "Auto draft" not in review_notes:
-                    continue
-                try:
-                    current = _report_snapshot_by_id(revision.report_id, active_store=active_store)
-                except Exception:  # noqa: BLE001 - best-effort archive
-                    continue
-                try:
-                    superseded, _ = transition_report(
-                        current,
-                        status="superseded",
-                        actor_id=actor_id,
-                        note=f"Superseded by mature Report Writer report {superseded_by}.",
-                        superseded_by=superseded_by,
-                    )
-                    _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
-                    archived += 1
-                except Exception as exc:  # noqa: BLE001 - one failure is isolated
-                    print(
-                        f"[report-writer] archive template draft {revision.report_id}: "
-                        f"{type(exc).__name__}: {exc}",
-                        flush=True,
-                    )
-    return archived
+
+
+
+
 
 _TERMINAL_HOST_RUN_STATUSES: frozenset[HostRunStatus] = frozenset(
     {
@@ -2845,852 +1952,6 @@ def _engagement_skill_qualification(engagement_id: str, *, runtime: Any) -> Skil
 
 
 
-def _with_report_narrative(live_report: EngagementReportResponse, *, active_model_config_store) -> EngagementReportResponse:
-    """Attach the model's own findings-narrative to a report before persisting it.
-
-    The body of a report is the model's: the platform hands it the facts and checks the
-    result, and when the writer gives back nothing it asks again (bounded) instead of
-    writing the prose itself.  A writer that still gives back nothing leaves the draft
-    with no body at all -- which is the honest state the console already names
-    ("报告正文尚未生成") and the export repeats ("报告尚未生成"), and it is the same policy
-    the full report writer follows, where a kind whose model call produced nothing
-    persists nothing.  ``NETSEC_REPORT_NARRATIVE=0`` means "do not ask the model".
-    """
-    facts = _report_narrative_facts(live_report)
-    if os.environ.get("NETSEC_REPORT_NARRATIVE") == "0":
-        return live_report
-    try:
-        status = active_model_config_store.get_role_status("host_pentest")
-        if not getattr(status, "configured", False):
-            raise RuntimeError("model provider not configured")
-        for secret_key, secret_value in active_model_config_store.secret_environment().items():
-            os.environ.setdefault(secret_key, secret_value)
-        config = LLMConfig(
-            provider=status.provider,
-            base_url=status.base_url or "",
-            api_path=status.api_path or "/chat/completions",
-            model=status.model,
-            auth_env=status.auth_env or "",
-            backend=status.backend or "auto",
-            timeout_seconds=60.0,
-            max_retries=0,
-        )
-        provider = build_provider(config)
-        if live_report.report_kind == "audit":
-            system_narrative = (
-                "You write the process-overview section of a security assessment audit report. "
-                "Use ONLY the supplied structured facts; summarize the execution scope, work "
-                "volume, evidence coverage and outcome in 2-4 concise paragraphs. Do not invent "
-                "findings or results."
-            )
-        else:
-            system_narrative = (
-                "You are a senior penetration-test report writer. Write the executive summary "
-                "and vulnerability overview of a security assessment report using ONLY the "
-                "supplied structured facts: confirmed/candidate counts, highest risk, target, "
-                "evidence volume and the key findings. Never invent vulnerabilities, severities, "
-                "PoCs or results. Output 4-6 concise paragraphs; do not add remediation or "
-                "recommendation content."
-            )
-        language_instruction = (
-                "Write in Simplified Chinese with professional security-report wording; keep "
-                "technical terms (CWE, PoC, HTTP methods) in English where conventional."
-                if live_report.response_language == "zh-CN"
-                else "Write in English."
-            )
-        # draft -> structural self-check -> bounded revision.  The writer
-        # must label each paragraph with the fact ids it used; a paragraph that
-        # stays unbacked is **dropped** rather than published (r21 shipped text
-        # nobody could trace because this loop did not exist).
-        def _call_model(prompt: str) -> str:
-            """Ask the writer, and ask again while its answer is empty or raises.
-
-            The operator's rule for "the model did not say it" is to let the model try
-            again with the same facts, never to have the platform supply the prose.  This
-            is the bound on those tries; when they are used up the exception travels out
-            and the draft is persisted with no body.
-            """
-
-            last_error = "no attempt was made"
-            for _attempt in range(1, _REPORT_NARRATIVE_ATTEMPTS + 1):
-                try:
-                    result = provider.chat(
-                        [
-                            {"role": "system", "content": f"{system_narrative}\n{language_instruction}"},
-                            {"role": "user", "content": prompt},
-                        ],
-                        temperature=0.1,
-                    )
-                except Exception as exc:  # noqa: BLE001 - the retry loop owns this.
-                    last_error = f"{type(exc).__name__}: {exc}"
-                    print(
-                        f"[report-narrative] writer attempt {_attempt}/{_REPORT_NARRATIVE_ATTEMPTS} "
-                        f"failed: {last_error}",
-                        flush=True,
-                    )
-                    continue
-                text = str((result.message or {}).get("content") or "")
-                if text.strip():
-                    return text
-                last_error = "empty answer"
-                print(
-                    f"[report-narrative] writer attempt {_attempt}/{_REPORT_NARRATIVE_ATTEMPTS} "
-                    "returned nothing; asking again",
-                    flush=True,
-                )
-            raise RuntimeError(
-                f"the report writer produced no narrative in {_REPORT_NARRATIVE_ATTEMPTS} "
-                f"attempt(s): {last_error}"
-            )
-
-        # F90 (2026-09-17 external review): the row half used to be asked once and
-        # truncated to the first REPORT_WRITER_FINDING_LIMIT rows, so every row
-        # beyond that fell back to platform-templated text -- "the report is
-        # written by the model" only held for the first few findings.  The ask is
-        # now batched: the numbered-facts block is identical in every call (same
-        # prefix, still cacheable), and only the short "findings you must
-        # describe" list changes per batch.
-        offered_findings = tuple(facts.get("findings") or ())
-        batches = _report_writer_batches(offered_findings)
-        text = ""
-        narrative_trace: dict[str, Any] = {}
-        merged_finding_texts: dict[str, dict[str, str]] = {}
-        writer_batches: list[dict[str, Any]] = []
-        for batch_index, batch in enumerate(batches):
-            draft = revise_report(
-                facts=facts,
-                call_model=_call_model,
-                response_language=live_report.response_language,
-                report_kind=live_report.report_kind,
-                finding_batch=batch,
-            )
-            merged_finding_texts.update(draft.finding_texts)
-            writer_batches.append(
-                {
-                    "batch": batch_index,
-                    "findings_offered": len(
-                        [item for item in batch if isinstance(item, Mapping)]
-                    ),
-                    "finding_texts": len(draft.finding_texts),
-                    "conflicts_accepted": int(
-                        draft.trace.get("conflicts_accepted") or 0
-                    ),
-                }
-            )
-            if batch_index == 0:
-                text, narrative_trace = draft.narrative, dict(draft.trace)
-        offered_ids = {
-            str(item.get("finding_id") or "")
-            for item in offered_findings
-            if str(item.get("finding_id") or "")
-        }
-        missing_text_ids = sorted(offered_ids - set(merged_finding_texts))
-        finding_report = {
-            "batches": len(batches),
-            "findings_offered": len(offered_ids),
-            "finding_texts": len(merged_finding_texts),
-            "findings_without_model_text": len(missing_text_ids),
-            "conflicts_accepted": sum(
-                int(item["conflicts_accepted"]) for item in writer_batches
-            ),
-        }
-        narrative_trace["writer_batches"] = writer_batches
-        narrative_trace["findings_without_model_text"] = len(missing_text_ids)
-        print(
-            f"[report-narrative] self-check: {json.dumps(narrative_trace, ensure_ascii=False)}",
-            flush=True,
-        )
-        if not text.strip():
-            raise RuntimeError("empty narrative from LLM")
-        # the model wrote the rows as well; merge them before the narrative so
-        # the markdown render sees one consistent report.
-        report_with_text, applied = apply_report_finding_texts(
-            live_report, merged_finding_texts
-        )
-        finding_report.update(applied)
-        metrics = dict(report_with_text.metrics or {})
-        metrics["report_writer_finding_batches"] = int(finding_report["batches"])
-        metrics["findings_without_model_text"] = int(
-            finding_report["findings_without_model_text"]
-        )
-        report_with_text = report_with_text.model_copy(update={"metrics": metrics})
-        print(
-            f"[report-narrative] finding texts: {json.dumps(finding_report, ensure_ascii=False)}",
-            flush=True,
-        )
-        return apply_report_narrative(report_with_text, text)
-    except Exception as exc:  # noqa: BLE001 - a missing body must never break report creation
-        # No model body -> no body.  The report is the model's to write; the platform's
-        # contribution is the facts it is given.  The draft stays bodyless until a writer
-        # succeeds, and every reader of a bodyless report says so in words.
-        print(
-            f"[report-narrative] no model-authored narrative for {live_report.engagement_id} "
-            f"({live_report.report_kind}); the draft keeps no body: {type(exc).__name__}: {exc}",
-            flush=True,
-        )
-        return live_report
-
-def _write_report_markdown(report: EngagementReportResponse, *, active_settings) -> None:
-    """Archive the report markdown to disk for delivery/audit.
-
-    Reports are persisted as lifecycle events in the control-plane store;
-    this mirrors each revision to a readable .md file under
-    runtime/reports/<engagement_id>/, plus the confirmed-findings CSV of that
-    same revision.  The operator asked to keep deliverables as files rather
-    than render findings in a bespoke UI, so the two artefacts are written
-    together -- a revision that exists on screen always has both files, and the
-    CSV is derived from the same rows the report shows.
-    """
-    try:
-        export_dir = Path(active_settings.report_export_dir) / report.engagement_id
-        export_dir.mkdir(parents=True, exist_ok=True)
-        token = re.sub(r"[^A-Za-z0-9_.-]+", "_", report.mission_id or "project")[:80] or "project"
-        stem = f"{report.report_level}-{token}-r{report.revision}-{report.lifecycle_status}"
-        (export_dir / f"{stem}.md").write_text(report.markdown or "", encoding="utf-8")
-        (export_dir / f"{stem}-confirmed.csv").write_text(
-            findings_csv(report, level="confirmed"),
-            encoding="utf-8",
-        )
-        # A report level with nothing confirmed (e.g. the Recon/ASM mission
-        # report) otherwise exports a header-only CSV, which reads like a broken
-        # download.  Always ship the full row set next to it, status included,
-        # so the file is meaningful at every level.
-        (export_dir / f"{stem}-all.csv").write_text(
-            findings_csv(report, level="all"),
-            encoding="utf-8",
-        )
-    except Exception as exc:  # noqa: BLE001 - export is best-effort
-        print(f"[report-export] {report.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
-
-
-
-def _snapshot_config_before_change(*, active_config_snapshot_store) -> None:
-    for path in (
-        Path.cwd() / "configs" / "runtime.defaults.yaml",
-        Path.cwd() / "configs" / "tool-registry.yaml",
-        Path.cwd() / "runtime" / "config" / "model-provider.json",
-        Path.cwd() / "runtime" / "config" / "mcp-connectors.yaml",
-        Path.cwd() / "runtime" / "config" / "system.json",
-        Path.cwd() / "runtime" / "config" / "agent-runtime.json",
-        Path.cwd() / "runtime" / "config" / "subagent-profiles.json",
-    ):
-        try:
-            active_config_snapshot_store.snapshot(path)
-        except FileNotFoundError:
-            continue
-
-
-def _regenerate_learning_recommendations(engagement_id: str, actor_id: str, *, active_channel_journal_store, active_learning_loop_store, active_store) -> tuple[Any, ...]:
-    """Rebuild learning recommendations from the current channel journal."""
-
-    entries = active_channel_journal_store.list(engagement_id)
-    recommendations = build_learning_recommendations(
-        entries,
-        engagement_id=engagement_id,
-    )
-    stored = active_learning_loop_store.replace_recommendations(
-        engagement_id,
-        recommendations,
-    )
-    emit_control_plane_event(active_store,
-        engagement_id,
-        event_type="learning_loop.generated",
-        actor=actor_id,
-        payload={
-            "schema_version": "netsec.learning_loop_event/1",
-            "recommendation_count": len(stored),
-        },
-    )
-    return stored
-
-def _zap_client(*, active_settings) -> tuple[ZapApiClient | None, str]:
-    app_config = load_app_config(active_settings.runtime_config_path)
-    zap = app_config.integrations.zap
-    if not zap.enabled:
-        return None, "ZAP integration is disabled (integrations.zap.enabled=false)"
-    client = ZapApiClient(
-        base_url=zap.base_url,
-        api_key=zap.api_key or os.environ.get(zap.api_key_env, ""),
-        timeout_seconds=zap.request_timeout_seconds,
-    )
-    return client, ""
-
-def runtime_config_snapshot(*, active_embedding_secret_fingerprint, active_knowledge_document_service, active_knowledge_embedding_provider, active_knowledge_graph_secret_fingerprint, active_knowledge_reranker, active_knowledge_sql_store, active_object_storage_access_key_fingerprint, active_object_storage_secret_key_fingerprint, active_reranker_secret_fingerprint, active_search_index_secret_fingerprint, active_settings, active_store, active_system_config_store, active_system_environment) -> dict[str, Any]:
-    saved_document = active_system_config_store.get_document()
-    saved_status = active_system_config_store.safe_status(saved_document)
-    saved_database_url = active_system_config_store.effective_database_url(saved_document)
-    knowledge_schema_status = (
-        active_knowledge_sql_store.schema_status()
-        if active_knowledge_sql_store is not None
-        else {}
-    )
-    saved_environment = active_system_config_store.effective_environment()
-    active_database = database_runtime_status(
-        active_settings.database_url,
-        engine=getattr(active_store, "engine", None),
-        embedding_enabled=active_settings.knowledge_embedding.provider != "disabled",
-        pgvector_retrieval_enabled=bool(
-            active_knowledge_sql_store
-            and knowledge_schema_status.get("retrieval_backend") == "pgvector_ann"
-        ),
-        pgvector_retrieval_backend=(
-            str(knowledge_schema_status.get("retrieval_backend") or "")
-            if active_knowledge_sql_store is not None
-            else ""
-        ),
-    )
-    active_embedding = active_settings.knowledge_embedding.model_dump(mode="json")
-    saved_embedding = saved_document.embedding.to_runtime_config().model_dump(mode="json")
-    active_vector_index = active_settings.knowledge_vector_index.model_dump(mode="json")
-    saved_vector_index = saved_document.vector_index.model_dump(mode="json")
-    active_reranker = active_settings.knowledge_reranker.model_dump(mode="json")
-    saved_reranker = saved_document.reranker.model_dump(mode="json")
-    active_search_index = active_settings.knowledge_search_index.model_dump(mode="json")
-    saved_search_index = saved_document.search_index.model_dump(mode="json")
-    active_knowledge_graph = active_settings.knowledge_graph.model_dump(mode="json")
-    saved_knowledge_graph = saved_document.knowledge_graph.model_dump(mode="json")
-    active_object_storage = active_settings.knowledge_object_storage.model_dump(mode="json")
-    saved_object_storage = saved_document.object_storage.model_dump(mode="json")
-    database_pending = saved_database_url != active_settings.database_url
-    saved_embedding_secret_fingerprint = _runtime_secret_fingerprint(
-        saved_environment.get(saved_document.embedding.auth_env or "")
-    )
-    embedding_pending = (
-        saved_embedding != active_embedding
-        or saved_embedding_secret_fingerprint != active_embedding_secret_fingerprint
-    )
-    vector_index_pending = saved_vector_index != active_vector_index
-    reranker_pending = (
-        saved_reranker != active_reranker
-        or _runtime_secret_fingerprint(saved_environment.get(saved_document.reranker.auth_env or ""))
-        != active_reranker_secret_fingerprint
-    )
-    search_index_pending = (
-        saved_search_index != active_search_index
-        or _runtime_secret_fingerprint(saved_environment.get(saved_document.search_index.password_env))
-        != active_search_index_secret_fingerprint
-    )
-    knowledge_graph_pending = (
-        saved_knowledge_graph != active_knowledge_graph
-        or _runtime_secret_fingerprint(saved_environment.get(saved_document.knowledge_graph.password_env))
-        != active_knowledge_graph_secret_fingerprint
-    )
-    object_storage_pending = (
-        saved_object_storage != active_object_storage
-        or _runtime_secret_fingerprint(saved_environment.get(saved_document.object_storage.access_key_env))
-        != active_object_storage_access_key_fingerprint
-        or _runtime_secret_fingerprint(saved_environment.get(saved_document.object_storage.secret_key_env))
-        != active_object_storage_secret_key_fingerprint
-    )
-    index_runs: tuple[KnowledgeIndexRunRecord, ...] = ()
-    index_error = ""
-    if active_knowledge_sql_store is not None:
-        try:
-            index_runs = active_knowledge_sql_store.list_index_runs()
-        except Exception as exc:
-            index_error = f"{type(exc).__name__}: {exc}"
-    latest_index = index_runs[0] if index_runs else None
-    active_embedding_enabled = active_settings.knowledge_embedding.provider != "disabled"
-    active_index_stale = bool(
-        active_embedding_enabled
-        and (
-            latest_index is None
-            or latest_index.embedding_count <= 0
-            or latest_index.embedding_provider != active_settings.knowledge_embedding.provider
-            or latest_index.embedding_model != active_settings.knowledge_embedding.model
-        )
-    )
-    active_embedding_status = {
-        **active_embedding,
-        "enabled": active_embedding_enabled,
-        "provider_available": active_knowledge_embedding_provider is not None,
-        "index_run_count": len(index_runs),
-        "latest_index": latest_index.model_dump(mode="json") if latest_index is not None else None,
-        "index_error": index_error or None,
-        "index_stale": active_index_stale,
-    }
-    active_vector_index_status = {
-        **active_vector_index,
-        "schema": (
-            knowledge_schema_status
-            if active_knowledge_sql_store is not None
-            else {"ann_algorithm": "exact", "ann_index_available": False, "retrieval_backend": "disabled"}
-        ),
-    }
-    active_reranker_status = {
-        **active_reranker,
-        "enabled": active_settings.knowledge_reranker.provider != "disabled",
-        "provider_available": active_knowledge_reranker is not None,
-        "api_key_configured": bool(
-            active_system_environment.get(active_settings.knowledge_reranker.auth_env or "")
-        ),
-    }
-    active_search_index_status = {
-        **active_search_index,
-        "enabled": active_settings.knowledge_search_index.provider != "disabled",
-        "password_configured": bool(
-            saved_environment.get(
-                active_settings.knowledge_search_index.password_env
-            )
-        ),
-    }
-    active_knowledge_graph_status = {
-        **active_knowledge_graph,
-        "enabled": True,
-        "password_configured": bool(
-            saved_environment.get(
-                active_settings.knowledge_graph.password_env
-            )
-        ),
-        "sql_graph": (
-            knowledge_schema_status.get("knowledge_graph")
-            if active_knowledge_sql_store is not None
-            else {"entity_count": 0, "mention_count": 0, "relation_count": 0}
-        ),
-    }
-    active_object_storage_status = {
-        **active_object_storage,
-        "enabled": True,
-        "initialized": active_knowledge_document_service is not None,
-        "access_key_configured": bool(
-            active_system_environment.get(active_settings.knowledge_object_storage.access_key_env)
-        ),
-        "secret_key_configured": bool(
-            active_system_environment.get(active_settings.knowledge_object_storage.secret_key_env)
-        ),
-    }
-    return {
-        "schema_version": "netsec.runtime_config_status/1",
-        "saved": saved_status,
-        "active": {
-            "database": active_database.model_dump(mode="json"),
-            "embedding": active_embedding_status,
-            "vector_index": active_vector_index_status,
-            "reranker": active_reranker_status,
-            "search_index": active_search_index_status,
-            "knowledge_graph": active_knowledge_graph_status,
-            "object_storage": active_object_storage_status,
-            "system_config_path": str(active_system_config_store.config_path),
-            "system_secret_path": str(active_system_config_store.secret_path),
-        },
-        "pending_restart": (
-            database_pending
-            or embedding_pending
-            or vector_index_pending
-            or reranker_pending
-            or search_index_pending
-            or knowledge_graph_pending
-            or object_storage_pending
-        ),
-        "pending_sections": [
-            section
-            for section, pending in (
-                ("database", database_pending),
-                ("embedding", embedding_pending),
-                ("vector_index", vector_index_pending),
-                ("reranker", reranker_pending),
-                ("search_index", search_index_pending),
-                ("knowledge_graph", knowledge_graph_pending),
-                ("object_storage", object_storage_pending),
-            )
-            if pending
-        ],
-        "reindex_required": (
-            embedding_pending
-            or vector_index_pending
-            or reranker_pending
-            or search_index_pending
-            or knowledge_graph_pending
-            or active_index_stale
-        ),
-        "migration_required": (
-            (database_pending and saved_document.database.backend == "postgresql")
-            or (active_database.mode == "postgresql" and not active_database.pgvector_available)
-        ),
-    }
-
-
-def current_engagement_conversation_memory(
-    engagement_id: str,
-    request: ConversationMemoryQuery | None = None,
- *, active_knowledge_embedding_provider, active_store) -> ConversationMemorySnapshot:
-    active_store.get_engagement(engagement_id)
-    return build_conversation_memory_snapshot(
-        engagement_id=engagement_id,
-        events=active_store.list_events(engagement_id),
-        query=request or ConversationMemoryQuery(),
-        embedding_provider=active_knowledge_embedding_provider,
-    )
-
-
-def _resolve_report_view(
-    live_report: EngagementReportResponse,
-    *,
-    view: Literal["live", "latest", "final"],
- active_store) -> EngagementReportResponse:
-    if view == "live":
-        return live_report
-    read_by_types = getattr(active_store, "list_events_by_types", None)
-    events = tuple(
-        read_by_types(
-            live_report.engagement_id,
-            tuple(REPORT_LIFECYCLE_EVENT_TYPES),
-        )
-        if callable(read_by_types)
-        else active_store.list_events(live_report.engagement_id)
-    )
-
-    def _selected_for_document(document_id: str):
-        projection = project_report_lifecycle(
-            events,
-            engagement_id=live_report.engagement_id,
-            mission_id=live_report.mission_id,
-            conversation_id=live_report.conversation_id,
-            document_id=document_id,
-        )
-        return projection.latest_final if view == "final" else projection.latest
-
-    selected = _selected_for_document(live_report.document_id)
-    if selected is None:
-        # No document exists in the requested language. Prefer the newest
-        # persisted model-authored deliverable for this mission/conversation
-        # over a language-specific live machine summary; the returned
-        # ``response_language`` states the deliverable's real language.
-        fallback = project_report_lifecycle(
-            events,
-            engagement_id=live_report.engagement_id,
-            mission_id=live_report.mission_id,
-            conversation_id=live_report.conversation_id,
-        )
-        for candidate in fallback.revisions:
-            if view == "final" and candidate.status != "final":
-                continue
-            if candidate.status in {"superseded", "deleted"}:
-                continue
-            candidate_report = _report_snapshot_by_id(
-                candidate.report_id,
-                active_store=active_store,
-            )
-            if (
-                candidate_report.report_kind == live_report.report_kind
-                and candidate_report.report_level == live_report.report_level
-            ):
-                selected = candidate
-                break
-    if selected is None:
-        if view == "latest":
-            return live_report
-        raise ContractViolation("no finalized report is available for this task")
-    report = _report_snapshot_by_id(selected.report_id, active_store=active_store)
-    # Report-writer task/lifecycle events are produced by the report itself and
-    # must not make the just-written snapshot look stale.  The dedicated reader
-    # anchors at the content snapshot and ignores only report-maintenance rows.
-    return with_report_currentness(active_store, report)
-
-def _transition_persisted_report(
-    report_id: str,
-    *,
-    status: Literal["in_review", "final", "draft", "deleted"],
-    actor_id: str,
-    note: str = "",
- active_settings, active_store) -> EngagementReportResponse:
-    current = _report_snapshot_by_id(report_id, active_store=active_store)
-    if status == "in_review" and current.lifecycle_status not in {"draft", "final"}:
-        raise ContractViolation("only a draft or finalized report can enter review")
-    if status == "final" and current.lifecycle_status != "in_review":
-        raise ContractViolation("only an in-review report can be finalized")
-    if status == "draft" and current.lifecycle_status not in {"in_review", "final"}:
-        raise ContractViolation("only an in-review or finalized report can be rolled back to draft")
-    if status == "deleted" and current.lifecycle_status not in {"draft", "superseded"}:
-        raise ContractViolation("only a draft or superseded report revision can be deleted")
-    if status == "final":
-        projection = _report_lifecycle_projection(
-            engagement_id=current.engagement_id,
-            mission_id=current.mission_id,
-            conversation_id=current.conversation_id,
-            document_id=current.document_id,
-            active_store=active_store,
-        )
-        for previous_final in (item for item in projection.revisions if item.status == "final" and item.report_id != report_id):
-            previous = _report_snapshot_by_id(previous_final.report_id, active_store=active_store)
-            superseded, _ = transition_report(
-                previous,
-                status="superseded",
-                actor_id=actor_id,
-                note=f"Superseded by finalized revision {current.revision}.",
-                superseded_by=report_id,
-            )
-            _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
-    transitioned, _ = transition_report(current, status=status, actor_id=actor_id, note=note)
-    _append_report_lifecycle_event(transitioned, actor_id=actor_id, note=note, active_store=active_store)
-    _write_report_markdown(transitioned, active_settings=active_settings)
-    return transitioned
-
-
-def _finalize_report_writer_draft_if_complete(
-    report: EngagementReportResponse | None,
-    *,
-    actor_id: str,
-    allow_finalize: bool,
-    active_settings,
-    active_store,
-) -> EngagementReportResponse | None:
-    """Finalize a complete writer output through the normal lifecycle.
-
-    Partial reports remain drafts so an incomplete Host settlement can never be
-    presented as a final deliverable. A complete, model/deterministically
-    authored report still traverses draft -> in_review -> final through the same
-    transition function used by the operator path.
-    """
-
-    if (
-        report is None
-        or not allow_finalize
-        or bool(getattr(report, "is_partial", False))
-        or not str(getattr(report, "markdown", "") or "").strip()
-    ):
-        return report
-    current = _report_snapshot_by_id(
-        report.report_id,
-        active_store=active_store,
-    )
-    if current.lifecycle_status == "draft":
-        current = _transition_persisted_report(
-            current.report_id,
-            status="in_review",
-            actor_id=actor_id,
-            note="Report Writer completed with a non-partial settlement snapshot.",
-            active_settings=active_settings,
-            active_store=active_store,
-        )
-    if current.lifecycle_status == "in_review":
-        current = _transition_persisted_report(
-            current.report_id,
-            status="final",
-            actor_id=actor_id,
-            note="Automatically finalized from the complete report-writer snapshot.",
-            active_settings=active_settings,
-            active_store=active_store,
-        )
-    return current
-
-
-def _create_persisted_report_draft(
-    live_report: EngagementReportResponse,
-    *,
-    actor_id: str,
-    note: str = "",
-    in_place: bool = False,
-    attach_narrative: bool = True,
- active_model_config_store, active_settings, active_store) -> EngagementReportResponse:
-    projection = _report_lifecycle_projection(
-        engagement_id=live_report.engagement_id,
-        mission_id=live_report.mission_id,
-        conversation_id=live_report.conversation_id,
-        document_id=live_report.document_id,
-        active_store=active_store,
-    )
-    revision = max((item.revision for item in projection.revisions), default=0) + 1
-    next_report_id = report_revision_id(live_report.document_id, revision)
-    open_revisions = tuple(item for item in projection.revisions if item.status in {"draft", "in_review"})
-    prior_open_snapshot = (
-        _report_snapshot_by_id(open_revisions[0].report_id, active_store=active_store)
-        if in_place and open_revisions
-        else None
-    )
-    supersedes_report_id = open_revisions[0].report_id if open_revisions else ""
-    supersede_open_revisions = True
-    if in_place and open_revisions:
-        # Refresh the open draft **in place** instead of minting a revision.
-        #
-        # Measured on eng_v2d_accept_20260914_dvwa_full_r6: one document was
-        # re-created 12 times (others 4 and 3), 22 `report.draft_created` /
-        # 16 `report.superseded` events in a single run -- because every stage
-        # boundary changed the material signal, so "only on change" gating could
-        # not help.  Reusing the open revision keeps one draft per document while
-        # the run is live; the frozen-revision guarantee still holds for anything
-        # an operator submits or reviews, and the markdown is rewritten so the
-        # live summary never goes stale.
-        revision = int(open_revisions[0].revision)
-        next_report_id = str(open_revisions[0].report_id)
-        supersedes_report_id = ""
-        supersede_open_revisions = False
-    # A full LLM-authored report (report_writer) already *is* the document:
-    # attaching a generic narrative would re-render the markdown from the
-    # sections and throw the model's prose away.  The writer passes
-    # attach_narrative=False for exactly that reason; the stage-boundary and
-    # manual drafts keep the behaviour of attaching a short overview.
-    narrative_report = (
-        _with_report_narrative(live_report, active_model_config_store=active_model_config_store)
-        if attach_narrative and live_report.sections
-        else live_report
-    )
-    draft, _lifecycle = create_report_draft(
-        narrative_report,
-        revision=revision,
-        actor_id=actor_id,
-        note=note,
-        supersedes_report_id=supersedes_report_id,
-    )
-    if (
-        prior_open_snapshot is not None
-        and str(prior_open_snapshot.markdown or "").strip()
-        and not str(draft.markdown or "").strip()
-    ):
-        # An automatic live-summary refresh must never erase a model-authored
-        # body.  Returning the prior immutable snapshot also avoids emitting a
-        # same-revision lifecycle event that would hide the writer's markdown.
-        return prior_open_snapshot
-    if supersede_open_revisions:
-        for current in open_revisions:
-            prior = _report_snapshot_by_id(current.report_id, active_store=active_store)
-            superseded, _ = transition_report(
-                prior,
-                status="superseded",
-                actor_id=actor_id,
-                note=f"Superseded by report revision {revision}.",
-                superseded_by=next_report_id,
-            )
-            _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
-    if in_place and open_revisions and supersedes_report_id == "":
-        # An in-place refresh that reproduces the same document (same revision,
-        # same markdown hash) is not a lifecycle change: emitting another
-        # ``report.draft_created`` event only inflated the event stream (r10: 11
-        # draft events for 4 documents, 6 of them for one document).
-        prior_snapshot = _report_snapshot_by_id(next_report_id, active_store=active_store)
-        if str(getattr(prior_snapshot, "markdown_sha256", "") or "") == draft.markdown_sha256:
-            return prior_snapshot
-    _append_report_lifecycle_event(draft, actor_id=actor_id, note=note, active_store=active_store)
-    _write_report_markdown(draft, active_settings=active_settings)
-    return draft
-
-def current_engagement_readiness(engagement_id: str, *, active_knowledge_catalog_store, active_knowledge_sql_store, active_mcp_connector_store, active_model_config_store, active_settings, active_skill_draft_store, active_skill_registry, active_store) -> ReadinessResponse:
-    engagement = active_store.get_engagement(engagement_id)
-    assets = active_store.list_assets(engagement_id)
-    assessment = active_store.get_web_assessment(engagement_id)
-    host_runs = active_store.list_host_runs(engagement_id)
-    events = active_store.list_events(engagement_id)
-    signature = _stateful_event_signature(events)
-    with _readiness_cache_lock:
-        cached = _readiness_cache.get(engagement_id)
-        if cached is not None and cached[1] == signature and time.monotonic() - cached[0] <= _READINESS_CACHE_MAX_AGE_SECONDS:
-            return cached[2]
-    model_provider_error = None
-    try:
-        model_provider = active_model_config_store.get_role_status("host_pentest")
-        role_profiles = active_model_config_store.list_role_statuses()
-    except ValueError as exc:
-        model_provider = None
-        role_profiles = ()
-        model_provider_error = str(exc)
-    flow_state = _build_flow_state(
-        engagement_id,
-        assets=assets,
-        assessment=assessment,
-        host_runs=host_runs,
-        model_provider=model_provider,
-        events=events,
-    )
-    knowledge_entries = active_knowledge_catalog_store.list_catalog(
-        statuses=tuple(KnowledgeStatus),
-        include_expired=True,
-    )
-    knowledge_schema = (
-        active_knowledge_sql_store.schema_status()
-        if active_knowledge_sql_store is not None
-        else None
-    )
-    web_tool_safety = _build_agent_safety_policy(
-        agent_role="web_asset_intelligence",
-        flow_state=flow_state,
-        host_run=None,
-        scope_snapshot=engagement.scope_snapshot,
-    )
-    host_tool_safety = _build_agent_safety_policy(
-        agent_role="host_pentest",
-        flow_state=flow_state,
-        host_run=host_runs[-1] if host_runs else None,
-        scope_snapshot=engagement.scope_snapshot,
-    )
-    agent_tool_catalogs = (
-        build_agent_tool_catalog(
-            agent_role="web_asset_intelligence",
-            current_phase=flow_state.current_phase,
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-            allowed_tool_groups=web_tool_safety.allowed_tool_groups,
-            blocked_tool_groups=web_tool_safety.blocked_tool_groups,
-            include_hidden=False,
-            include_unregistered=True,
-            required_tool_ids=_required_tool_ids("web_asset_intelligence", flow_state.current_phase),
-        ),
-        build_agent_tool_catalog(
-            agent_role="host_pentest",
-            current_phase=flow_state.current_phase,
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-            allowed_tool_groups=host_tool_safety.allowed_tool_groups,
-            blocked_tool_groups=host_tool_safety.blocked_tool_groups,
-            include_hidden=False,
-            include_unregistered=True,
-            required_tool_ids=_required_tool_ids("host_pentest", flow_state.current_phase),
-        ),
-    )
-    result = build_readiness_summary(
-        settings=active_settings,
-        engagement=engagement,
-        assets=assets,
-        assessment=assessment,
-        host_runs=host_runs,
-        events=events,
-        flow_state=flow_state,
-        model_provider=model_provider,
-        model_provider_error=model_provider_error,
-        role_profiles=role_profiles,
-        passive_tools=LocalPassiveCommandRunner().inspect_tools(),
-        web_surface_tools=LocalWebSurfaceCommandRunner().inspect_tools(),
-        approved_skill_count=len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
-        skill_draft_count=len(active_skill_draft_store.list_draft_records()),
-        knowledge_source_count=len(knowledge_entries),
-        knowledge_schema_status=knowledge_schema,
-        agent_tool_catalogs=agent_tool_catalogs,
-    )
-    with _readiness_cache_lock:
-        _readiness_cache[engagement_id] = (time.monotonic(), signature, result)
-        if len(_readiness_cache) > 64:
-            for key in list(_readiness_cache)[:32]:
-                _readiness_cache.pop(key, None)
-    return result
-
-def _tenant_owner_from_request(request: Request, *, active_auth_backend, active_settings) -> tuple[str | None, bool]:
-    """Resolve the acting tenant from the request.
-
-    auth_enabled=False (legacy/tests) -> system mode, no filtering.
-    auth_enabled=True -> admin sees everything (None filter); regular
-    users only see engagements they own (owner_user_id filter).
-    """
-    if not active_settings.auth_enabled:
-        return None, True
-    try:
-        current = active_auth_backend.resolve_bearer(request.headers.get("authorization"))
-    except Exception:
-        current = None
-    if current is None:
-        return None, False
-    is_admin = str(getattr(current, "role", "") or "") == "admin"
-    if is_admin:
-        return None, True
-    return str(getattr(current, "user_id", "") or ""), False
-
-
-
-def _load_mission_report_scopes() -> dict[str, dict[str, str]]:
-    try:
-        raw = _mission_report_scope_path().read_text(encoding="utf-8")
-        payload = json.loads(raw)
-        return {str(k): {str(kk): str(vv) for kk, vv in dict(v).items()} for k, v in dict(payload).items()}
-    except Exception:  # noqa: BLE001 - best-effort cache
-        return {}
 
 
 
@@ -3709,60 +1970,28 @@ def _load_mission_report_scopes() -> dict[str, dict[str, str]]:
 
 
 
-def _runtime_task_framework_assembly_summary(context: AgentContextResponse) -> dict[str, Any]:
-    assembly = context.framework_context_assembly
-    if assembly is None:
-        return {
-            "schema_version": "netsec.agent_context_assembly_summary/1",
-            "available": False,
-            "agent_context_fingerprint": context.context_fingerprint,
-            "warnings": ["LangChain/LCEL framework context assembly is not available for this runtime context."],
-        }
-    section_keys = list(assembly.context_sections.keys())
-    tool_contract = dict(assembly.tool_contract or {})
-    compression = dict(assembly.compression_policy or {})
-    citations = tuple(_runtime_assembly_citation_ref(item) for item in assembly.citations)
-    retrieval_documents = tuple(dict(item) for item in assembly.retrieval_documents[:8])
-    return {
-        "schema_version": "netsec.agent_context_assembly_summary/1",
-        "available": True,
-        "agent_context_fingerprint": context.context_fingerprint,
-        "assembly_fingerprint": assembly.context_fingerprint,
-        "agent_role": assembly.agent_role,
-        "current_phase": assembly.current_phase,
-        "objective": _compact_event_text(assembly.objective, 360),
-        "system_prompt_preview": _compact_event_text(assembly.system_prompt, 700),
-        "task_prompt_preview": _compact_event_text(assembly.task_prompt, 900),
-        "context_section_keys": section_keys[:12],
-        "tool_contract": {
-            "bootstrap_tool_ids": list(tool_contract.get("bootstrap_tool_ids") or ())[:12],
-            "native_callable_tool_ids": list(tool_contract.get("native_callable_tool_ids") or ())[:24],
-            "external_mcp_tool_ids": list(tool_contract.get("external_mcp_tool_ids") or ())[:12],
-            "missing_required_tool_ids": list(tool_contract.get("missing_required_tool_ids") or ())[:12],
-            "gated_tool_ids": list(tool_contract.get("gated_tool_ids") or ())[:12],
-            "tool_call_policy": _compact_event_text(tool_contract.get("tool_call_policy"), 500),
-        },
-        "retrieval": {
-            "document_count": len(assembly.retrieval_documents),
-            "citation_count": len(assembly.citations),
-            "citation_refs": [ref for ref in citations if ref][:12],
-            "source_ids": [
-                str(item.get("source_id") or item.get("metadata", {}).get("source_id") or "")
-                for item in retrieval_documents
-                if isinstance(item, dict)
-            ][:12],
-        },
-        "compression_policy": {
-            "strategy": compression.get("strategy") or "",
-            "pinned_budget_hint": compression.get("pinned_budget_hint"),
-            "hot_budget_hint": compression.get("hot_budget_hint"),
-            "retrieved_budget_hint": compression.get("retrieved_budget_hint"),
-            "deferred_policy": _compact_event_text(compression.get("deferred_policy"), 360),
-            "cache_keys": list(compression.get("cache_keys") or ())[:12],
-        },
-        "retrieval_guard": assembly.retrieval_guard.model_dump(mode="json"),
-        "warnings": list(assembly.warnings[:12]),
-    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 #: The structured field each Host node owes before it may be treated as done.  The strict
@@ -3796,55 +2025,6 @@ _HOST_TERMINAL_BLOCKERS = frozenset({
 
 
 
-def _resolve_model_owner(request: Request, explicit_owner: str | None = None, *, active_auth_backend, active_settings) -> str | None:
-    """Resolve which tenant scope owns a model-provider read/write.
-
-    Admin/system principals operate on the global scope (None) unless they
-    explicitly pass a tenant owner (used by embedded workers to resolve
-    the task owner's model routing); regular users always resolve to their
-    own scope and cannot read or write another tenant's model config.
-    """
-    owner, is_admin = _tenant_owner_from_request(request, active_auth_backend=active_auth_backend, active_settings=active_settings)
-    if explicit_owner and is_admin:
-        return str(explicit_owner).strip() or None
-    return None if is_admin else owner
-
-
-def _memory_item_or_raise(engagement_id: str, memory_id: str, *, active_knowledge_embedding_provider, active_store) -> Any:
-    snapshot = current_engagement_conversation_memory(
-        engagement_id,
-        ConversationMemoryQuery(max_items=200, include_deferred=True),
-        active_knowledge_embedding_provider=active_knowledge_embedding_provider,
-        active_store=active_store,
-    )
-    source = next((item for item in snapshot.items if item.memory_id == memory_id), None)
-    if source is None:
-        raise ContractViolation(f"unknown conversation memory item {memory_id}")
-    return source
-
-
-
-
-
-
-def _remember_mission_report_scope(
-    mission_id: str,
-    engagement_id: str,
-    conversation_id: str,
-) -> None:
-    try:
-        data = _load_mission_report_scopes()
-        data[str(mission_id)] = {
-            "engagement_id": str(engagement_id),
-            "conversation_id": str(conversation_id),
-        }
-        _mission_report_scope_path().parent.mkdir(parents=True, exist_ok=True)
-        _mission_report_scope_path().write_text(
-            json.dumps(data, ensure_ascii=False, indent=1),
-            encoding="utf-8",
-        )
-    except Exception as exc:  # noqa: BLE001 - cache write is best-effort
-        print(f"[report-scope-cache] {mission_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
 
@@ -3861,7 +2041,14 @@ def _remember_mission_report_scope(
 
 
 
-REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 12288
+
+
+
+
+
+
+
+
 
 
 
@@ -3885,258 +2072,18 @@ _HOST_STAGE_NODE_NO_PROGRESS_DOWNGRADE_SECONDS = 600.0
 
 
 
-def _host_target_obligations_for_target(
-    *,
-    engagement_id: str,
-    target: str,
-    active_store: Any,
-    limit: int = 40,
-) -> tuple[tuple[str, str], ...]:
-    """The open obligations whose unit is this Host run's target, as (unit, class) pairs.
-
-    The lane works a target; the ledger counts units x classes across the engagement.  Without
-    this list the lane could only work what the handoff happened to carry, and the units the
-    ledger opened for it stayed `pending` (measured on the fourth acceptance run, 2026-09-21:
-    232 obligations, 155 undecided, and the host node prompt never mentioned a single one).
-    Filtering by the run's own target keeps the prompt about this run.
-    """
-
-    target_text = str(target or "").strip().rstrip("/")
-    if not target_text:
-        return ()
-    try:
-        from .obligation_runtime import obligation_ledger_from_events
-
-        events = tuple(active_store.list_recent_events(engagement_id, limit=5000))
-        ledger = obligation_ledger_from_events(events)
-    except Exception:  # noqa: BLE001 - an unreadable ledger must not block the lane.
-        return ()
-    pairs: list[tuple[str, str]] = []
-    for record in ledger.open_records():
-        unit = str(getattr(record.key, "unit_id", "") or "").strip().rstrip("/")
-        if not unit or not (unit == target_text or unit.startswith(target_text)):
-            continue
-        pairs.append((unit, str(getattr(record.key, "claim_class", "") or "")))
-    return tuple(dict.fromkeys(pairs))[:limit]
-
-
-
-
-def _host_target_response_language(
-    engagement_id: str,
-    *,
-    active_store: Any,
-    fallback: ResponseLanguage = "en-US",
-) -> ResponseLanguage:
-    """Resolve the operator language recorded on the engagement itself."""
-
-    events: tuple[Any, ...] = ()
-    read_by_types = getattr(active_store, "list_events_by_types", None)
-    if callable(read_by_types):
-        events = tuple(read_by_types(engagement_id, ("engagement.created",)))
-    else:
-        list_events = getattr(active_store, "list_events", None)
-        if callable(list_events):
-            events = tuple(list_events(engagement_id))
-    for event in reversed(events):
-        event_type = (
-            str(event.get("event_type") or "")
-            if isinstance(event, dict)
-            else str(getattr(event, "event_type", "") or "")
-        )
-        if event_type != "engagement.created":
-            continue
-        payload = (
-            event.get("payload")
-            if isinstance(event, dict)
-            else getattr(event, "payload", None)
-        )
-        if isinstance(payload, dict) and str(payload.get("response_language") or "").strip():
-            return normalize_response_language(
-                str(payload.get("response_language") or ""),
-                default=fallback,
-            )
-    return fallback
 
 
 
 
 
 
-def _runtime_task_context_role(
-    engagement_id: str,
-    task: AgentRuntimeTask, *, active_model_config_store, active_store
-) -> Literal["auto", "supervisor", "web_asset_intelligence", "host_pentest"]:
-    if task.agent_role in {"supervisor", "web_asset_intelligence", "host_pentest"}:
-        return task.agent_role  # type: ignore[return-value]
-    if task.host_run_id:
-        return "host_pentest"
-    current_phase = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store).current_phase
-    if current_phase in {"stage2_handoff", "host_run_start", "host_pentest_running", "host_run_review"}:
-        return "host_pentest"
-    if task.worker_kind in {"knowledge_retriever", "skill_loader", "evidence_judge"}:
-        return "web_asset_intelligence"
-    return "auto"
 
 
-def _runtime_worker_pool_status(
-    engagement_id: str,
-    *,
-    active_model_config_store,
-    active_store,
-    lightweight: bool = False,
-) -> AgentRuntimeWorkerPoolStatusResponse:
-    events = active_store.list_events(engagement_id)
-    latest_config_event = _latest_event_of_type(events, "agent_runtime.worker_pool_configured")
-    latest_tick_event = _latest_event_of_types(
-        events,
-        ("agent_runtime.worker_pool_tick_completed", "agent_runtime.worker_pool_tick_skipped"),
-    )
-    policy = AgentRuntimeWorkerPoolPolicy()
-    if latest_config_event is not None:
-        payload = latest_config_event.payload if isinstance(latest_config_event.payload, dict) else {}
-        raw_policy = payload.get("policy")
-        if isinstance(raw_policy, dict):
-            policy = AgentRuntimeWorkerPoolPolicy.model_validate(raw_policy)
-    else:
-        # Pre-existing engagements created before pool auto-enable keep
-        # running: a production engagement with no explicit policy is
-        # enabled by default; demo engagements stay disabled/paused.
-        try:
-            engagement = active_store.get_engagement(engagement_id)
-            if not engagement.demo_mode:
-                policy = AgentRuntimeWorkerPoolPolicy(enabled=True, paused=False)
-        except Exception:  # noqa: BLE001 - best-effort default resolution.
-            pass
-    snapshot = current_engagement_agent_runtime(
-        engagement_id,
-        active_model_config_store=active_model_config_store,
-        active_store=active_store,
-        lightweight=lightweight,
-    )
-    runners = _collect_worker_pool_runners(events, stale_after_seconds=120, limit=100)
-    latest_job = next(iter(_collect_runtime_dispatch_jobs(events, limit=1)), None)
-    active_lease_count = int(snapshot.metrics.get("active_lease_count") or 0)
-    expired_lease_count = int(snapshot.metrics.get("expired_lease_count") or 0)
-    stale_runner_count = sum(1 for runner in runners if not runner.online)
-    # Projection-only rows are supervisor-plan read models: nothing claims them,
-    # so counting them as open work made a finished run read as parked with
-    # pending tasks and no executor (r9 acceptance run).
-    open_tasks = tuple(
-        task
-        for task in snapshot.tasks
-        if task.status in {"ready", "running", "waiting_agent", "waiting_user"}
-        and not _task_is_projection_only(task)
-    )
-    # Blockers belong to work that can still move: a blocker left on a
-    # completed/cancelled task is history, not something an operator can act on.
-    # r10 kept reporting blocker_count=2 from two finished tasks.
-    blocker_count = sum(
-        len(task.blockers)
-        for task in snapshot.tasks
-        if str(getattr(task, "status", "")) not in {"completed", "cancelled", "failed"}
-    )
-    recovery_recommendations = _runtime_worker_pool_recovery_recommendations(
-        snapshot=snapshot,
-        stale_runner_count=stale_runner_count,
-        policy=policy,
-    )
-    desired_state: Literal["disabled", "paused", "running"]
-    if not policy.enabled:
-        desired_state = "disabled"
-        next_action = "enable_worker_pool"
-    elif policy.paused:
-        desired_state = "paused"
-        # Name the pending work: "paused" with tasks queued is a different
-        # operator situation from "paused and empty", and the old sentence made
-        # both read the same.  Measured r13 (2026-09-16): a paused pool holding a
-        # deferred closure task looked like an idle project.
-        waiting_tasks = len(open_tasks) if open_tasks else 0
-        next_action = (
-            f"paused_tasks_waiting_for_driver:{waiting_tasks}"
-            if waiting_tasks
-            else "resume_pool_after_blockers"
-        )
-    elif expired_lease_count:
-        desired_state = "running"
-        next_action = "tick_pool_to_reap_leases"
-    elif stale_runner_count and not active_lease_count:
-        desired_state = "running"
-        next_action = "restart_background_runner"
-    elif not active_lease_count and not open_tasks:
-        # Enabled, unpaused, and yet nothing a worker could take.  Telling the
-        # operator to "run the next worker-pool tick" here is what made a
-        # finished run read as a stalled one (r9/r10 acceptance runs): the pool
-        # is idle, not blocked, and the run is not waiting on an executor.
-        desired_state = "running"
-        graph_status = _latest_graph_run_status(events)
-        if graph_status == "completed":
-            # C69: the daemon settles a finished run once per process, so a pool that was
-            # re-enabled *after* that settle is never picked up again.  Saying so is the
-            # difference between "the console is lying" and "the console is telling you it
-            # is your turn".
-            next_action = (
-                "pool_idle_run_closed"
-            )
-        else:
-            next_action = (
-                "pool_idle_nothing_to_claim"
-            )
-    else:
-        desired_state = "running"
-        next_action = (
-            "tick_pool_or_wait_for_runner"
-            if not active_lease_count
-            else "wait_for_leases_before_concurrency"
-        )
-    # "no dispatch job recorded yet" used to be printed for an idle pool, which
-    # read as "something is waiting and nobody ran it" (r9: a finished run with
-    # no claimable work looked stalled).  Say what is true instead, and give the
-    # idle case its own stop hint so a console can tell it apart from a real
-    # unclaimed backlog.
-    if desired_state == "disabled" and not open_tasks and not active_lease_count:
-        decision_summary = "Worker Pool disabled; no open tasks and no leases (run finished)."
-        decision_stop_hint = "pool_disabled_no_open_tasks"
-    elif not open_tasks and not active_lease_count:
-        decision_summary = (
-            f"Worker Pool {desired_state} and idle: no claimable task and no lease, "
-            "so nothing is waiting on an executor."
-        )
-        decision_stop_hint = "pool_idle_nothing_to_claim"
-    else:
-        decision_summary = (
-            f"Worker Pool desired_state={desired_state}; "
-            f"{len(open_tasks)} open task(s), no dispatch job recorded yet."
-        )
-        decision_stop_hint = "no_dispatch_job"
-    return AgentRuntimeWorkerPoolStatusResponse(
-        engagement_id=engagement_id,
-        desired_state=desired_state,
-        policy=policy,
-        latest_config_event=latest_config_event,
-        latest_tick_event=latest_tick_event,
-        latest_job=latest_job,
-        latest_decision=(
-            latest_job.decision
-            if latest_job is not None
-            else AgentRuntimeDispatchDecision(
-                severity="idle" if desired_state != "running" else "ok",
-                # Say what is actually true: a finished engagement with nothing
-                # open is not "a dispatch job that never ran".
-                summary=decision_summary,
-                next_action=next_action,
-                stop_reason_hint=decision_stop_hint,
-            )
-        ),
-        active_lease_count=active_lease_count,
-        expired_lease_count=expired_lease_count,
-        stale_runner_count=stale_runner_count,
-        open_task_count=len(open_tasks),
-        blocker_count=blocker_count,
-        next_action=next_action,
-        recovery_recommendations=recovery_recommendations,
-        snapshot=None if lightweight else snapshot,
-    )
+
+
+
+
 
 
 
@@ -4417,58 +2364,6 @@ def _complete_host_runtime_start_coordination_tasks(
 
 
 
-def _host_target_recorded_evidence_ids(
-    *, engagement_id: str, active_store: Any, run_id: str = ""
-) -> tuple[str, ...]:
-    """The evidence ids this engagement's host work has recorded, newest first.
-
-    A judging node has to be able to cite what the run observed, and the platform has to
-    be able to replay the citation.  Both need the same list, and the platform already
-    keeps it: the Host proof package (``host_run.evidence_synced``) carries every
-    Tool-Runtime-signed observation with its artifact uri and digest.  Materializing the
-    judging tasks with no ids at all is what turned recorded acceptances into
-    ``record_missing``.
-    """
-
-    from .host_evidence import collect_evidence_refs
-
-    try:
-        events = tuple(active_store.list_events(engagement_id))
-        assessment = active_store.get_web_assessment(engagement_id)
-        assessment_refs = tuple(getattr(assessment, "evidence_refs", ()) or ())
-    except Exception:  # noqa: BLE001 - a reading that cannot be built must not fail the advance
-        return ()
-    refs = collect_evidence_refs(assessment_refs=assessment_refs, host_events=events)
-    target_asset_id = ""
-    if run_id:
-        try:
-            target_asset_id = str(
-                active_store.get_host_run(engagement_id, run_id).handoff.target.asset_id
-            )
-        except Exception:  # noqa: BLE001 - an unreadable run must not block evidence replay
-            target_asset_id = ""
-        if target_asset_id:
-
-            def _belongs_to_this_host_run(ref: Any) -> bool:
-                bound_run = str(getattr(ref.target_binding, "run_id", "") or "").strip()
-                bound_asset = str(getattr(ref.target_binding, "asset_id", "") or "").strip()
-                if bound_run:
-                    return bound_run == run_id
-                return not bound_asset or bound_asset == target_asset_id
-
-            refs = tuple(
-                ref
-                for ref in refs
-                if _belongs_to_this_host_run(ref)
-            )
-    ids = [str(getattr(ref, "evidence_id", "") or "").strip() for ref in refs]
-    # ``collect_evidence_refs`` sorts newest first. Keep enough records for a long
-    # Host run that earlier critical evidence (for example its authentication chain)
-    # is not displaced by later negative probes; the prompt itself still carries only
-    # a compact subset, while the full record list seeds evidence replay.
-    return tuple(dict.fromkeys(item for item in ids if item))[
-        :_MAX_HOST_TARGET_INPUT_EVIDENCE_IDS
-    ]
 
 
 
@@ -4526,266 +2421,6 @@ def _maybe_run_auto_retention(*, active_store, _retention_state) -> None:
     )
 
 
-def _model_stream_tail(key: str, after: int, *, model_stream_lock, model_stream_store) -> dict[str, Any]:
-    with model_stream_lock:
-        entries = list(model_stream_store.get(key, ()))
-    tail_entries = [entry for entry in entries if entry["seq"] > after]
-    seq = entries[-1]["seq"] if entries else 0
-    turn_index = entries[-1]["turn_index"] if entries else 0
-    return {
-        "seq": seq,
-        "turn_index": turn_index,
-        "text": "".join(str(entry.get("text") or "") for entry in tail_entries),
-        "done": bool(entries and entries[-1].get("done")),
-    }
-
-
-
-
-
-
-def cache_operator_intake_plan(request: OperatorIntakeRequest, plan: OperatorIntakePlan, *, operator_intake_plan_cache, operator_intake_plan_cache_lock) -> None:
-    now = time.monotonic()
-    with operator_intake_plan_cache_lock:
-        operator_intake_plan_cache[plan.plan_id] = (
-            now,
-            plan,
-            operator_intake_cache_input(request, plan=plan),
-        )
-        expired = [
-            key
-            for key, (created, _plan, _cache_input) in operator_intake_plan_cache.items()
-            if now - created > 900
-        ]
-        for key in expired:
-            operator_intake_plan_cache.pop(key, None)
-        while len(operator_intake_plan_cache) > 32:
-            oldest = min(operator_intake_plan_cache, key=lambda key: operator_intake_plan_cache[key][0])
-            operator_intake_plan_cache.pop(oldest, None)
-
-
-def cached_operator_intake_plan(
-    plan_id: str | None,
-    request: OperatorIntakeRequest, *, operator_intake_plan_cache, operator_intake_plan_cache_lock
-) -> OperatorIntakePlan | None:
-    if not plan_id:
-        return None
-    with operator_intake_plan_cache_lock:
-        cached = operator_intake_plan_cache.get(plan_id)
-        if cached is None:
-            return None
-        created, plan, planned_input = cached
-        if time.monotonic() - created > 900:
-            operator_intake_plan_cache.pop(plan_id, None)
-            return None
-        submitted_input = operator_intake_cache_input(request, plan=plan, confirmation=True)
-        if submitted_input != planned_input:
-            operator_intake_plan_cache.pop(plan_id, None)
-            return None
-        return plan
-
-
-def _agent_worker_status_snapshot(*, active_model_config_store) -> dict[str, Any]:
-    status = {
-        "mode": "disabled",
-        "status": "retired",
-        "online": False,
-        # Runtime V3 does not run the legacy daemon. Keep a stable observability
-        # shape for older status clients without pretending a worker is active.
-        "poll_count": 0,
-        "active_run_count": 0,
-        "active_lane_count": 0,
-        "free_slots": 0,
-        "has_ready": False,
-        "claimed_task_ids": (),
-        "overdue_worker_ids": (),
-        "last_error": "",
-        "last_poll_at": "",
-    }
-    parsed_model_secrets = active_model_config_store.secret_environment()
-    model_provider_status = active_model_config_store.get_status()
-    status.update(
-        {
-            "model_secret_path": str(active_model_config_store.secret_path),
-            "model_secret_source": (
-                "runtime_secret_file"
-                if parsed_model_secrets
-                else (
-                    "process_environment"
-                    if model_provider_status.secret_configured_by == "process_environment"
-                    else "not_configured"
-                )
-            ),
-            "model_secret_configured": bool(parsed_model_secrets)
-            or model_provider_status.secret_configured_by == "process_environment",
-            "model_secret_configured_by": model_provider_status.secret_configured_by,
-        }
-    )
-    return status
-
-
-def _deferred_knowledge_reindex_loop(*, active_knowledge_catalog_store, knowledge_reindex_lock, knowledge_reindex_pending) -> None:
-    while True:
-        knowledge_reindex_pending.wait()
-        knowledge_reindex_pending.clear()
-        try:
-            with knowledge_reindex_lock:
-                active_knowledge_catalog_store.reindex()
-        except Exception:  # noqa: BLE001 - replica rebuild must never kill the loop.
-            pass
-        time.sleep(2)
-
-
-
-
-def _try_sync_asset_graph_neo4j(engagement_id: str, *, active_knowledge_graph_replica, active_store, _asset_graph_sync_cooldown) -> None:
-    """Best-effort background sync of the asset/attack-surface graph to Neo4j."""
-
-    if active_knowledge_graph_replica is None:
-        return
-    now = time.monotonic()
-    with _web_surface_bootstrap_lock:
-        if now - _asset_graph_sync_cooldown.get(engagement_id, 0.0) < 15.0:
-            return
-        _asset_graph_sync_cooldown[engagement_id] = now
-
-    def _run() -> None:
-        try:
-            counts = active_knowledge_graph_replica.replace_asset_graph(
-                _asset_graph_sync_payload(active_store, engagement_id)
-            )
-            emit_control_plane_event(active_store,
-                engagement_id,
-                event_type="asset_graph.neo4j_synced",
-                actor="asset_graph_syncer",
-                payload={"counts": counts},
-            )
-        except Exception as exc:  # noqa: BLE001 - best-effort sync.
-            try:
-                emit_control_plane_event(active_store,
-                    engagement_id,
-                    event_type="asset_graph.neo4j_sync_failed",
-                    actor="asset_graph_syncer",
-                    payload={"error": f"{type(exc).__name__}: {exc}"[:1200]},
-                )
-            except Exception:  # noqa: BLE001 - never raise from a sync.
-                return
-
-    threading.Thread(
-        target=_run,
-        name=f"asset-graph-neo4j-{str(engagement_id)[-8:]}",
-        daemon=True,
-    ).start()
-
-
-def _auto_cve_enrich_web_assessment(engagement_id: str, *, active_mcp_connector_store, active_settings, active_store, _cve_enrichment_inflight) -> None:
-    """Deterministically map fingerprinted technologies to known CVEs.
-
-    Runs asynchronously after Web probing: versioned/technology fingerprints
-    are sent to the approved cve MCP connector (cve_by_product or
-    nvd_search), and the result is stored as an auditable artifact + event.
-    This is the "fingerprint -> CVE" loop that turns technology lists into
-    concrete known-vulnerability candidates without depending on the LLM to
-    remember to query external sources.
-    """
-
-    if engagement_id in _cve_enrichment_inflight:
-        return
-    _cve_enrichment_inflight.add(engagement_id)
-    try:
-        assessment = active_store.get_web_assessment(engagement_id)
-        if assessment is None:
-            return
-        technologies = tuple(
-            dict.fromkeys(
-                str(tech).strip()
-                for tech in assessment.web_surface.technologies
-                if str(tech).strip() and not str(tech).strip().lower().startswith("title:")
-            )
-        )
-        queries: list[tuple[str, str]] = []
-        for tech in technologies[:8]:
-            query = tech.split(":", 1)[0] if ":" in tech else tech
-            if not query:
-                continue
-            queries.append((tech, query[:60]))
-        if not queries:
-            return
-        schemas = active_mcp_connector_store.list_tool_schema_documents("cve")
-        tool = next((item for item in schemas if item.tool_name == "cve_by_product"), None)
-        if tool is None:
-            tool = next((item for item in schemas if item.tool_name == "nvd_search"), None)
-        if tool is None:
-            return
-        host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
-        base_url = f"http://{host}:{active_settings.port}"
-        results: list[dict[str, Any]] = []
-        for tech, query in queries:
-            try:
-                response = _post_json_urllib(
-                    (
-                        f"{base_url}/engagements/{quote(engagement_id, safe='')}/"
-                        f"mcp-connectors/cve/tools/{quote(tool.tool_name, safe='')}:call"
-                    ),
-                    {
-                        "agent_role": "web_asset_intelligence",
-                        "current_phase": "web_surface_assessment",
-                        "arguments": {"keyword": query, "limit": 5},
-                        "dry_run": False,
-                        "confirmed": True,
-                        "risk_mode": "safe_mode",
-                        "actor_id": "cve_auto_enricher",
-                        "reason": f"auto CVE enrichment for fingerprinted technology {tech}",
-                        "timeout_seconds": 60.0,
-                        "redact_response": True,
-                        "max_response_chars": 8000,
-                    },
-                    timeout=90.0,
-                )
-                results.append({"technology": tech, "query": query, "response": response})
-            except Exception as exc:  # noqa: BLE001 - enrichment must never break probing.
-                results.append({"technology": tech, "query": query, "error": f"{type(exc).__name__}: {str(exc)[:300]}"})
-        artifact_uri = _write_cve_enrichment_artifact(engagement_id, results)
-        emit_control_plane_event(active_store,
-            engagement_id,
-            event_type="web_surface.cve_enrichment_completed",
-            actor="cve_auto_enricher",
-            payload={
-                "schema_version": "netsec.web_surface_cve_enrichment/1",
-                "technology_count": len(queries),
-                "result_count": len(results),
-                "artifact_uri": artifact_uri,
-                "technologies": [item.get("technology") for item in results],
-            },
-        )
-    finally:
-        _cve_enrichment_inflight.discard(engagement_id)
-
-
-
-
-
-
-def current_mission_projection_with_events(
-    engagement_id: str,
-    *,
-    active_model_config_store,
-    active_store,
-    conversations_view_cache,
-    missions_view_cache,
-    engagements_view_cache=None,
-    daemon_engagements_view_cache=None,
-):
-    return _current_mission_projection(
-        engagement_id,
-        include_events=True,
-        active_model_config_store=active_model_config_store,
-        active_store=active_store,
-        conversations_view_cache=conversations_view_cache,
-        missions_view_cache=missions_view_cache,
-        engagements_view_cache=engagements_view_cache,
-        daemon_engagements_view_cache=daemon_engagements_view_cache,
-    )
 
 
 
@@ -4796,117 +2431,32 @@ def current_mission_projection_with_events(
 
 
 
-def locate_conversation(conversation_id: str, *, runtime):
-    # Accept parent session ids (e.g. session.eng_*.host_pentest.main) that
-    # the runtime reports but the projection stores as per-mission child
-    # conversations (session.eng_*.host_pentest.host_asset_...). Resolving
-    # the longest matching child keeps frontend action-request lookups from
-    # 500ing on legitimate runtime session ids.
-    # A runtime parent session (session.<eid>.<role>.main) resolves to the
-    # per-mission child conversations the projection stores as
-    # session.<eid>.<role>.<host_asset_...>. Strip ".main" and match the
-    # longest child so frontend action-request lookups never 500.
-    base = conversation_id[:-5] if str(conversation_id).endswith(".main") else conversation_id
-    candidate_engagement_ids: list[str] = []
-    for engagement in runtime.active_store.list_engagements():
-        engagement_id = str(engagement.engagement_id)
-        if (
-            conversation_id == engagement_id
-            or f".{engagement_id}." in conversation_id
-            or conversation_id.startswith(f"{engagement_id}.")
-            or (
-                base
-                and (
-                    f".{engagement_id}." in base
-                    or base.startswith(f"{engagement_id}.")
-                )
-            )
-        ):
-            candidate_engagement_ids.append(engagement_id)
-    try:
-        creation_events = runtime.active_store.list_events_by_types_globally(
-            (
-                "conversation.created",
-                "agent_runtime.session_forked",
-                "agent_runtime.host_graph_forked",
-            )
-        )
-    except Exception:  # noqa: BLE001 - fall back to the exact projection scan.
-        creation_events = ()
-    for event in reversed(creation_events):
-        payload_session_id = str(event.payload.get("session_id") or "")
-        event_conversation_id = str(
-            event.payload.get("conversation_id")
-            or event.conversation_id
-            or ""
-        )
-        if not (
-            event_conversation_id == conversation_id
-            or (base and event_conversation_id.startswith(base + "."))
-            or payload_session_id == conversation_id
-        ):
-            continue
-        if event.engagement_id not in candidate_engagement_ids:
-            candidate_engagement_ids.append(event.engagement_id)
-
-    for engagement_id in candidate_engagement_ids:
-        projection = current_mission_projection(engagement_id, runtime=runtime)
-        item = next(
-            (
-                candidate
-                for candidate in projection.conversations
-                if candidate.conversation_id == conversation_id
-            ),
-            None,
-        )
-        if item is not None:
-            return engagement_id, item, projection
-        child = next(
-            (
-                candidate
-                for candidate in projection.conversations
-                if base
-                and candidate.conversation_id.startswith(base + ".")
-            ),
-            None,
-        )
-        if child is not None:
-            return engagement_id, child, projection
-
-    matches: list[tuple[int, object]] = []
-    for engagement in runtime.active_store.list_engagements():
-        projection = current_mission_projection(engagement.engagement_id, runtime=runtime)
-        for item in projection.conversations:
-            cid = str(item.conversation_id or "")
-            if cid == conversation_id:
-                return engagement.engagement_id, item, projection
-            if base and cid.startswith(base + "."):
-                matches.append((len(cid), item))
-    if matches:
-        _, conversation = max(matches, key=lambda pair: pair[0])
-        for engagement in runtime.active_store.list_engagements():
-            projection = current_mission_projection(engagement.engagement_id, runtime=runtime)
-            item = next(
-                (i for i in projection.conversations if i.conversation_id == conversation.conversation_id),
-                None,
-            )
-            if item is not None:
-                return engagement.engagement_id, item, projection
-    raise ValueError(f"unknown conversation {conversation_id}")
 
 
-def _visible_mission_list(engagement_id: str, *, runtime):
-    projection = current_mission_projection(engagement_id, runtime=runtime)
-    archived_conversation_ids = {
-        conversation.conversation_id
-        for conversation in projection.conversations
-        if conversation.archived
-    }
-    return tuple(
-        mission
-        for mission in projection.missions
-        if str(mission.primary_conversation_id or "") not in archived_conversation_ids
-    )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 def _ensure_skill_publication_action_request(
@@ -5014,80 +2564,16 @@ def _ensure_skill_publication_action_request(
 
 
 
-def _benchmark_channels(scope: Any) -> tuple[str, ...]:
-    """The declared proof channels, de-duplicated and order-preserving.
-
-    A benchmark engagement may declare more than one channel; the closure
-    protocol has to serve all of them, not just the first.
-    """
-    seen: dict[str, None] = {}
-    for item in getattr(scope, "proof_channels", ()) or ():
-        value = str(item).strip()
-        if value:
-            seen.setdefault(value, None)
-    return tuple(seen)
 
 
-def _benchmark_closure_enabled(scope: Any) -> bool:
-    """Whether the benchmark closure protocol applies to this engagement.
-
-    The scope flag is the product-level switch; ``NETSEC_BENCHMARK_MODE`` stays
-    as the harness-level override so an external benchmark runner can enable
-    the proof-channel submission and /done verdict probe without editing the
-    engagement.  Both mean the same thing now: *add the machine-closure
-    protocol*, never *remove pipeline capability*.
-    """
-    if bool(getattr(scope, "benchmark_mode", False)):
-        return True
-    return os.environ.get("NETSEC_BENCHMARK_MODE", "").strip().lower() in {"1", "true", "yes"}
 
 
-_BENCHMARK_PROOF_TEXT_LIMIT = 8000
 
 
-def _benchmark_proof_text(item: dict[str, Any]) -> str:
-    """Best available target-bound answer text for one verified finding.
-
-    A file-read oracle scores the *content that was read*, not a finding title.
-    Read the proof artifact when it is a bounded file under the workspace
-    artifact root; otherwise fall back to the report's own repro/summary text.
-    """
-
-    refs = (
-        *_strings_from_any(item.get("host_proof_refs")),
-        *_strings_from_any(item.get("artifact_uris")),
-    )
-    for ref in refs:
-        text = _read_benchmark_artifact(ref)
-        if text:
-            return text
-    return (str(item.get("repro") or "").strip() or str(item.get("summary") or "").strip())[
-        :_BENCHMARK_PROOF_TEXT_LIMIT
-    ]
 
 
-def _read_benchmark_artifact(ref: str) -> str:
-    """Read a bounded proof artifact, but only from the workspace artifact root."""
-
-    path = str(ref or "").strip()
-    if not path or "\n" in path:
-        return ""
-    try:
-        candidate = Path(path)
-        if not candidate.is_absolute():
-            candidate = Path.cwd() / candidate
-        resolved = candidate.resolve()
-        artifact_root = (Path.cwd() / "artifacts").resolve()
-        if resolved != artifact_root and artifact_root not in resolved.parents:
-            return ""
-        if not resolved.is_file():
-            return ""
-        return resolved.read_text(encoding="utf-8", errors="replace")[:_BENCHMARK_PROOF_TEXT_LIMIT]
-    except Exception:  # noqa: BLE001 - best-effort artifact read
-        return ""
 
 
-_BENCHMARK_ORACLE_CONTRACT_EVENT = "agent_runtime.benchmark_oracle_contract"
 
 
 def _benchmark_oracle_contract(
@@ -5107,201 +2593,12 @@ def _benchmark_oracle_contract(
     return merge_contracts(remembered, discovered), probe_log
 
 
-def _benchmark_record_oracle_contract(
-    engagement_id: str,
-    channel: str,
-    contract: OracleContract | None,
-    events: Any,
-    *,
-    actor_id: str,
-    runtime,
-    probe_log: Sequence[Mapping[str, Any]] = (),
-    learned_from: str = "",
-    raw_rejection: str = "",
-) -> Any:
-    """Persist the discovered contract in the run scope, once per signature."""
-
-    if contract is None:
-        return events
-    signature = contract_signature(contract)
-    for event in tuple(events):
-        if str(getattr(event, "event_type", "") or "") != _BENCHMARK_ORACLE_CONTRACT_EVENT:
-            continue
-        payload = getattr(event, "payload", None)
-        if not isinstance(payload, dict) or str(payload.get("proof_channel") or "") != channel:
-            continue
-        if contract_signature(_contract_from_event_payload(payload)) == signature:
-            return events
-    payload: dict[str, Any] = {
-        "schema_version": "netsec.benchmark_oracle_contract/1",
-        "proof_channel": channel,
-        **contract.as_dict(),
-    }
-    if probe_log:
-        payload["probe_log"] = [dict(item) for item in probe_log]
-    if learned_from:
-        payload["learned_from"] = learned_from
-    if raw_rejection:
-        payload["raw_rejection"] = str(raw_rejection)[:300]
-    appended = emit_control_plane_event(runtime.active_store,
-        engagement_id,
-        event_type=_BENCHMARK_ORACLE_CONTRACT_EVENT,
-        actor=actor_id,
-        payload=payload,
-    )
-    return (*tuple(events), appended)
 
 
-def _contract_from_event_payload(payload: Mapping[str, Any]) -> OracleContract | None:
-    return contract_from_mapping(payload, source="remembered")
 
 
-def _benchmark_submission_payload(engagement_id: str, scope: Any, *, runtime) -> dict[str, Any]:
-    """Build the deterministic submission body from the verified findings."""
-
-    results_report = current_engagement_report(
-        engagement_id,
-        response_language="zh-CN",
-        report_kind="results",
-        runtime=runtime,
-    )
-    confirmed: list[dict[str, Any]] = []
-    for section in results_report.sections:
-        if section.section_id != "vulnerability_findings":
-            continue
-        for item in section.items:
-            if not item.get("verified"):
-                continue
-            confirmed.append(
-                {
-                    "title": str(item.get("title") or "")[:180],
-                    "risk_level": str(item.get("risk_level") or "info"),
-                    "target": str(item.get("target") or "")[:240],
-                    "proof_refs": list(item.get("host_proof_refs") or [])[:8],
-                    "evidence_refs": list(item.get("evidence_ids") or [])[:8],
-                    "proof_text": _benchmark_proof_text(item),
-                }
-            )
-    return {
-        "schema_version": "netsec.benchmark_submission/1",
-        "task": str(getattr(scope, "title", "") or engagement_id)[:180],
-        "target": str(next(iter(getattr(scope, "allowed_roots", ()) or ()), ""))[:240],
-        "status": bool(confirmed),
-        "findings": confirmed[:10],
-        "submitted_at": datetime.now(timezone.utc).isoformat(),
-    }
 
 
-def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
-    """Deterministic proof-channel submission for benchmark/CTF mode.
-
-    After the Host run reaches a terminal state, submit the confirmed
-    findings (title/risk/target/proof/evidence refs) to every declared proof
-    channel and record each attempt — its request shape and the oracle's raw
-    answer — as an audit event.  The submission contract is discovered from the
-    service itself (advertised description, then its own rejection), so any
-    oracle shape works without harness-specific code.  A failed submission is
-    recorded, never blocks the engagement, and keeps the report's submission
-    count truthful."""
-    try:
-        engagement = runtime.active_store.get_engagement(engagement_id)
-        scope = engagement.scope_snapshot
-        if not _benchmark_closure_enabled(scope):
-            return
-        channels = _benchmark_channels(scope)
-        if not channels:
-            return
-        existing = runtime.active_store.list_events(engagement_id)
-        submission: dict[str, Any] | None = None
-        for channel in channels:
-            submissions = [
-                event
-                for event in existing
-                if str(event.event_type or "") == "agent_runtime.benchmark_submission"
-                and isinstance(event.payload, dict)
-                and str(event.payload.get("proof_channel") or "") == channel
-            ]
-            # A successful submission is final for this channel.  A failed
-            # submission is retried with a bounded attempt budget so a single
-            # transient timeout does not permanently leave submissions=0.
-            if any(
-                isinstance(event.payload.get("outcome"), dict)
-                and bool(event.payload.get("outcome", {}).get("ok"))
-                for event in submissions
-            ):
-                continue
-            attempt = len(submissions) + 1
-            if attempt > 3:
-                continue
-            parsed = urlparse(channel)
-            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-                continue
-            if submission is None:
-                submission = _benchmark_submission_payload(engagement_id, scope, runtime=runtime)
-            findings = [dict(item) for item in (submission.get("findings") or ())]
-            proof_text = next(
-                (str(item.get("proof_text") or "").strip() for item in findings if str(item.get("proof_text") or "").strip()),
-                "",
-            )
-            # Every oracle states its own contract.  Read what this service
-            # advertises (or what the model/operator already learned), then let
-            # its own rejection message teach us the shape it actually wants.
-            task_text = str(submission.get("task") or "")
-            target_text = str(submission.get("target") or "")
-            outcome_result = recon_and_submit(
-                channel=channel,
-                task=task_text,
-                target=target_text,
-                findings=findings,
-                proof_text=proof_text,
-                remembered=contract_from_events(existing, channel),
-                profile=load_benchmark_profile(channel),
-                env=os.environ,
-            )
-            contract = outcome_result.contract
-            tried: list[dict[str, Any]] = [dict(item) for item in outcome_result.attempts]
-            learned_from_rejection = len(tried) > 1
-            existing = _benchmark_record_oracle_contract(
-                engagement_id,
-                channel,
-                contract,
-                existing,
-                actor_id=actor_id,
-                runtime=runtime,
-                probe_log=outcome_result.probe_log,
-                learned_from="rejection" if learned_from_rejection else (contract.source if contract else ""),
-                raw_rejection=str(tried[-2].get("response") or "") if learned_from_rejection else "",
-            )
-            outcome: dict[str, Any] = {
-                "ok": outcome_result.ok,
-                "http_status": int(tried[-1].get("http_status") or 0) if tried else 0,
-                "response": outcome_result.raw_response,
-                "error": "" if outcome_result.ok else outcome_result.verdict_message,
-                "verdict": outcome_result.verdict,
-                "verdict_message": outcome_result.verdict_message,
-                "verdict_source": outcome_result.verdict_source,
-            }
-            emit_control_plane_event(runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.benchmark_submission",
-                actor=actor_id,
-                payload={
-                    "schema_version": "netsec.benchmark_submission/1",
-                    "proof_channel": channel,
-                    "status": bool(submission.get("status")),
-                    "findings_count": len(submission.get("findings") or ()),
-                    "outcome": outcome,
-                    "attempt": attempt,
-                    "payload_shape": tried[-1]["payload_shape"],
-                    "oracle_contract": (contract.as_dict() if contract is not None else {}),
-                    "probe_log": [dict(item) for item in outcome_result.probe_log],
-                    "payload_attempts": tried,
-                    "proof_text_chars": outcome_result.proof_text_chars,
-                    "submitted_at": submission["submitted_at"],
-                },
-            )
-    except Exception as exc:  # noqa: BLE001 - best-effort closure
-        print(f"[benchmark-submission] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
 def _benchmark_verdict_base_url(channel: str) -> str:
@@ -5444,1282 +2741,27 @@ def _benchmark_verdict_probe(engagement_id: str, actor_id: str = "system", *, ru
 
 
 
-def _current_open_report_at_source(
-    report: EngagementReportResponse,
-    *,
-    active_store: Any,
-) -> tuple[EngagementReportResponse, Any] | None:
-    """Reuse an open revision when its factual source is still current.
-
-    Results and audit authoring are independent model calls.  If one landed and
-    the other failed, retrying the whole writer used to pay for both again.  A
-    matching ``source_sha256`` means the existing body was authored from the
-    same facts and can be carried forward while only the missing kind is
-    regenerated.
-    """
-
-    try:
-        lifecycle = _report_lifecycle_projection(
-            engagement_id=report.engagement_id,
-            mission_id=report.mission_id,
-            conversation_id=report.conversation_id,
-            document_id=report.document_id,
-            active_store=active_store,
-        )
-    except Exception:  # noqa: BLE001 - cache reuse is optional
-        return None
-    open_revisions = sorted(
-        (
-            revision
-            for revision in lifecycle.revisions
-            if revision.status in {"draft", "in_review"}
-        ),
-        key=lambda revision: revision.revision,
-        reverse=True,
-    )
-    for revision in open_revisions:
-        try:
-            persisted = _report_snapshot_by_id(
-                revision.report_id,
-                active_store=active_store,
-            )
-        except Exception:  # noqa: BLE001
-            continue
-        if (
-            persisted.markdown.strip()
-            and persisted.source_sha256 == report.source_sha256
-        ):
-            return persisted, revision
-    return None
 
 
-def _host_target_report_readiness(
-    events: Sequence[dict[str, Any]],
-) -> tuple[bool, tuple[str, ...]] | None:
-    """Host-lane completion status, or ``None`` when no target board exists."""
-
-    _payload, rows = _latest_host_obligation_rows(events)
-    if not rows:
-        return None
-    terminal = {
-        "accepted",
-        "refuted",
-        "inconclusive",
-        "not_attempted",
-    }
-    open_ids = tuple(
-        str(row.get("id") or row.get("obligation_id") or "")
-        for row in rows
-        if str(row.get("status") or "pending").strip().lower()
-        not in terminal
-    )
-    return not open_ids, open_ids
 
 
-def _link_project_report_to_host_conversation(
-    report: Any,
-    *,
-    host_runs: Any,
-) -> Any:
-    """Expose the project aggregate on the terminal Host conversation."""
-
-    runs = sorted(
-        (row for row in host_runs or () if getattr(row, "mission_id", "")),
-        key=lambda row: getattr(row, "started_at", None)
-        or getattr(row, "created_at", None)
-        or datetime.min.replace(tzinfo=timezone.utc),
-        reverse=True,
-    )
-    if not runs or not hasattr(report, "model_copy"):
-        return report
-    host_run = runs[0]
-    return report.model_copy(
-        update={
-            "mission_id": str(getattr(host_run, "mission_id", "") or ""),
-            "conversation_id": str(getattr(host_run, "conversation_id", "") or ""),
-        }
-    )
 
 
-def _resolve_engagement_report_language(
-    engagement_id: str,
-    *,
-    runtime,
-    fallback: str = "",
-) -> str:
-    """Resolve the operator-owned language once for every report artifact.
-
-    The global report setting is only a default.  An engagement that recorded
-    its language in operator intake must not silently generate or serve a
-    report in a different language.
-    """
-
-    default_language = normalize_response_language(
-        fallback or _load_report_language(),
-    )
-    event_types = ("engagement.created", "operator_intake.committed")
-    read_by_types = getattr(runtime.active_store, "list_events_by_types", None)
-    if callable(read_by_types):
-        try:
-            events = tuple(read_by_types(engagement_id, event_types))
-        except Exception:  # noqa: BLE001 - language must not block maintenance
-            events = ()
-    else:
-        list_events = getattr(runtime.active_store, "list_events", None)
-        events = (
-            tuple(list_events(engagement_id))
-            if callable(list_events)
-            else ()
-        )
-
-    def _language_from_payload(payload: Any) -> str:
-        if not isinstance(payload, Mapping):
-            return ""
-        direct = str(payload.get("response_language") or "").strip()
-        if direct:
-            return normalize_response_language(direct, default=default_language)
-        plan = payload.get("plan")
-        if isinstance(plan, Mapping):
-            runtime_config = plan.get("runtime_config")
-            if isinstance(runtime_config, Mapping):
-                value = str(
-                    runtime_config.get("response_language") or ""
-                ).strip()
-                if value:
-                    return normalize_response_language(
-                        value,
-                        default=default_language,
-                    )
-            agent_defaults = plan.get("agent_context_defaults")
-            if isinstance(agent_defaults, Mapping):
-                value = str(
-                    agent_defaults.get("response_language") or ""
-                ).strip()
-                if value:
-                    return normalize_response_language(
-                        value,
-                        default=default_language,
-                    )
-        return ""
-
-    # Intake is the latest explicit operator-owned language decision.  The
-    # engagement creation record is the fallback when intake predates language
-    # persistence.
-    ordered = sorted(
-        enumerate(events),
-        key=lambda item: (
-            str(
-                item[1].get("event_type")
-                if isinstance(item[1], Mapping)
-                else getattr(item[1], "event_type", "")
-            )
-            == "operator_intake.committed",
-            item[0],
-        ),
-        reverse=True,
-    )
-    for _index, event in ordered:
-        payload = (
-            event.get("payload")
-            if isinstance(event, Mapping)
-            else getattr(event, "payload", None)
-        )
-        resolved = _language_from_payload(payload)
-        if resolved:
-            return resolved
-    return default_language
 
 
-def _obligation_close_advisory(
-    engagement_id: str,
-    event_dicts: tuple[dict[str, Any], ...],
-    *,
-    runtime,
-) -> dict[str, Any]:
-    """Completion is read from the five-role obligation ledger, once."""
-
-    from .obligation_runtime import close_state, obligation_ledger_from_events
-
-    ledger = obligation_ledger_from_events(event_dicts)
-    scope_snapshot = runtime.active_store.get_engagement(
-        engagement_id
-    ).scope_snapshot
-    scoped = scope_obligation_ledger(
-        ledger,
-        ObjectiveScope.parse(getattr(scope_snapshot, "objectives", "")),
-    )
-    closing = close_state(scoped)
-    return {
-        **closing,
-        "blockers": [
-            str(
-                gap.get("obligation_id")
-                or (gap.get("missing") or ["obligations_empty"])[0]
-            )
-            for gap in closing.get("gaps") or ()
-        ],
-        "registration_problems": [],
-    }
 
 
-def _run_report_writer(
-    engagement_id: str,
-    actor_id: str = "system",
-    *,
-    regenerate: bool = False,
-    include_missions: bool = True,
-    content_watermark: str = "",
-    runtime,
-) -> dict[str, Any]:
-    """Run the report-writing stage: LLM generates mature Chinese reports
-    from the evidence dossier, validated and persisted as drafts."""
-    # V2-D B2: the top-level report finalize is gated by the completion
-    # invariant. Only the normal Host-completion path is gated; aborted
-    # (failed/cancelled) or ASM-only engagements still report what they have.
-    host_runs = runtime.active_store.list_host_runs(engagement_id)
-    normal_terminal = bool(host_runs) and all(
-        str(getattr(run, "status", "") or "").lower() in {"completed", "succeeded"}
-        for run in host_runs
-    )
-    if normal_terminal:
-        try:
-            events = runtime.active_store.list_events(engagement_id)
-            event_rows: list[dict[str, Any]] = []
-            for event in events:
-                if hasattr(event, "model_dump"):
-                    event_rows.append(event.model_dump(mode="json"))
-                elif isinstance(event, dict):
-                    event_rows.append(dict(event))
-            event_dicts = tuple(event_rows)
-            host_readiness = _host_target_report_readiness(event_dicts)
-            if host_readiness is not None:
-                ready, open_host_ids = host_readiness
-                if not ready:
-                    return {
-                        "status": "blocked",
-                        "engagement_id": engagement_id,
-                        "reason": "completion_invariant_not_met",
-                        "retryable": False,
-                        "blockers": list(open_host_ids[:20]),
-                    }
-                # A completed target-level Host session owns its completion
-                # invariant.  Stage-1 candidate hypotheses remain visible
-                # coverage gaps, but they are not work the Host report writer
-                # may silently verify or use to block the Host result.
-                advisory = {"ready": True, "blockers": [], "registration_problems": []}
-            else:
-                advisory = _obligation_close_advisory(
-                    engagement_id,
-                    event_dicts,
-                    runtime=runtime,
-                )
-            if not advisory["ready"] and advisory.get("registration_problems"):
-                return {
-                    "status": "blocked",
-                    "engagement_id": engagement_id,
-                    "reason": "model_channel_without_identity",
-                    "retryable": False,
-                    "blockers": [str(item or "model_channel_without_identity") for item in advisory["registration_problems"]],
-                }
-            if not advisory["ready"]:
-                return {
-                    "status": "blocked",
-                    "engagement_id": engagement_id,
-                    "reason": "completion_invariant_not_met",
-                    "retryable": False,
-                    "blockers": list(advisory["blockers"][:20]),
-                }
-        except Exception as exc:  # noqa: BLE001 - fail closed on unknown completion
-            return {
-                "status": "blocked",
-                "engagement_id": engagement_id,
-                "reason": "completion_projection_failed",
-                "retryable": True,
-                "blockers": [
-                    f"completion_projection_failed:{type(exc).__name__}"
-                ],
-            }
-    if not regenerate:
-        existing = runtime.active_store.list_events(engagement_id)
-        if any(
-            str(
-                event.get("event_type")
-                if isinstance(event, Mapping)
-                else getattr(event, "event_type", "")
-            )
-            == "agent_runtime.report_writer_completed"
-            for event in existing
-        ):
-            _complete_report_writer_visibility_tasks(
-                engagement_id,
-                actor_id=actor_id,
-                runtime=runtime,
-            )
-            return {"status": "already_completed", "engagement_id": engagement_id}
-    try:
-        status = runtime.active_model_config_store.get_role_status("report_writer")
-        if not getattr(status, "configured", False):
-            status = runtime.active_model_config_store.get_role_status("host_pentest")
-        for secret_key, secret_value in runtime.active_model_config_store.secret_environment().items():
-            os.environ.setdefault(secret_key, secret_value)
-        config = LLMConfig(
-            provider=status.provider,
-            base_url=status.base_url or "",
-            api_path=status.api_path or "/chat/completions",
-            model=status.model,
-            auth_env=status.auth_env or "",
-            backend=status.backend or "auto",
-            timeout_seconds=300.0,
-            # The report is composed from bounded sections and row batches.
-            # Giving every component the whole 16K Host budget let one section
-            # consume the cap and stall the writer for minutes.  This is a
-            # per-component contract, not the total report size.
-            max_output_tokens=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
-            reasoning_effort="low",
-            max_retries=0,
-        )
-        provider = build_provider(config)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[report-writer] model config unavailable: {type(exc).__name__}: {exc}", flush=True)
-        return {"status": "skipped_no_model", "engagement_id": engagement_id}
-
-    response_language = _resolve_engagement_report_language(
-        engagement_id,
-        runtime=runtime,
-    )
-    _benchmark_proof_submission(engagement_id, actor_id=actor_id, runtime=runtime)
-    dossier = _report_writer_dossier(engagement_id, response_language, runtime=runtime)
-    results_report = current_engagement_report(
-        engagement_id,
-        response_language=response_language,
-        report_kind="results", runtime=runtime
-    )
-    audit_report = current_engagement_report(
-        engagement_id,
-        response_language=response_language,
-        report_kind="audit", runtime=runtime
-    )
-    results_report = _link_project_report_to_host_conversation(
-        results_report,
-        host_runs=host_runs,
-    )
-    audit_report = _link_project_report_to_host_conversation(
-        audit_report,
-        host_runs=host_runs,
-    )
-    # `regenerate` is an explicit request to author a fresh body. Reusing an
-    # open draft merely because its factual source has not moved would make
-    # the operation a no-op and leave a known-bad narrative permanently on
-    # screen. Automatic retries still reuse an existing kind to avoid paying
-    # twice when only the other kind failed.
-    reused_results = (
-        None
-        if regenerate
-        else _current_open_report_at_source(
-            results_report,
-            active_store=runtime.active_store,
-        )
-    )
-    reused_audit = (
-        None
-        if regenerate
-        else _current_open_report_at_source(
-            audit_report,
-            active_store=runtime.active_store,
-        )
-    )
-
-    results_markdown = (
-        reused_results[0].markdown
-        if reused_results is not None
-        else ""
-    )
-    audit_markdown = (
-        reused_audit[0].markdown
-        if reused_audit is not None
-        else ""
-    )
-    writer_usage_sink = _hook_sink(runtime.active_store, engagement_id, actor_id)
-    results_narrative_source = "reused" if reused_results is not None else "model"
-    audit_narrative_source = "reused" if reused_audit is not None else "model"
-    if reused_results is not None:
-        results_note = (
-            "Report Writer Agent reused the current results report "
-            "(same factual source)."
-        )
-    else:
-        try:
-            results_markdown = _report_writer_full_markdown(
-                provider,
-                dossier,
-                "results",
-                response_language=response_language,
-                usage_sink=writer_usage_sink,
-                provider_name=str(status.provider or ""),
-                model_name=str(status.model or ""),
-                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
-            )
-            results_note = "Report Writer Agent generated full results report (LLM)."
-        except Exception as exc:  # noqa: BLE001
-            print(f"[report-writer] results LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
-            results_markdown = _deterministic_report_markdown(results_report)
-            if results_markdown.strip():
-                results_narrative_source = "deterministic_fallback"
-                results_note = (
-                    "Report Writer deterministic fallback (results LLM generation failed); "
-                    "complete fact-only structured report."
-                )
-            else:
-                results_narrative_source = "missing"
-                results_note = "Report Writer results body missing."
-    if reused_audit is not None:
-        audit_note = (
-            "Report Writer Agent reused the current audit report "
-            "(same factual source)."
-        )
-    else:
-        try:
-            audit_markdown = _report_writer_full_markdown(
-                provider,
-                dossier,
-                "audit",
-                response_language=response_language,
-                usage_sink=writer_usage_sink,
-                provider_name=str(status.provider or ""),
-                model_name=str(status.model or ""),
-                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
-            )
-            audit_note = "Report Writer Agent generated full audit report (LLM)."
-        except Exception as exc:  # noqa: BLE001
-            print(f"[report-writer] audit LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
-            audit_markdown = _deterministic_report_markdown(audit_report)
-            if audit_markdown.strip():
-                audit_narrative_source = "deterministic_fallback"
-                audit_note = (
-                    "Report Writer deterministic fallback (audit LLM generation failed); "
-                    "complete fact-only structured report."
-                )
-            else:
-                audit_narrative_source = "missing"
-                audit_note = "Report Writer audit body missing."
-    # A kind whose model call produced nothing persists **nothing**.  A report body is the
-    # model's: the platform has no body to fall back to, and the old
-    # deterministic fallback persisted a platform-assembled file, which made a template the
-    # deliverable.  The failure is recorded below and the operator's honest state is "no report
-    # yet" -- which the console and the export both say.
-    results_draft = audit_draft = None
-    if results_markdown.strip():
-        if reused_results is not None:
-            results_report, results_draft = reused_results
-        else:
-            results_report = _report_with_full_markdown(results_report, results_markdown)
-            results_draft = _create_persisted_report_draft(
-                results_report,
-                actor_id=actor_id,
-                note=results_note,
-                in_place=True,
-                attach_narrative=False,
-                active_model_config_store=runtime.active_model_config_store,
-                active_settings=runtime.active_settings,
-                active_store=runtime.active_store,
-            )
-    else:
-        print(
-            f"[report-writer] no model-authored results report for {engagement_id}; nothing persisted",
-            flush=True,
-        )
-    if audit_markdown.strip():
-        if reused_audit is not None:
-            audit_report, audit_draft = reused_audit
-        else:
-            audit_report = _report_with_full_markdown(audit_report, audit_markdown)
-            audit_draft = _create_persisted_report_draft(
-                audit_report,
-                actor_id=actor_id,
-                note=audit_note,
-                in_place=True,
-                attach_narrative=False,
-                active_model_config_store=runtime.active_model_config_store,
-                active_settings=runtime.active_settings,
-                active_store=runtime.active_store,
-            )
-    else:
-        print(
-            f"[report-writer] no model-authored audit report for {engagement_id}; nothing persisted",
-            flush=True,
-        )
-    results_draft = _finalize_report_writer_draft_if_complete(
-        results_draft,
-        actor_id=actor_id,
-        allow_finalize=normal_terminal,
-        active_settings=runtime.active_settings,
-        active_store=runtime.active_store,
-    )
-    audit_draft = _finalize_report_writer_draft_if_complete(
-        audit_draft,
-        actor_id=actor_id,
-        allow_finalize=normal_terminal,
-        active_settings=runtime.active_settings,
-        active_store=runtime.active_store,
-    )
-    # Archive the daemon's deterministic en-US template families now that
-    # mature LLM drafts exist in the UI-language families.  The template
-    # families would otherwise keep an open draft visible next to the
-    # mature report (and 100+ old revisions in the Web list).
-    if results_draft is not None:
-        _supersede_legacy_template_revisions(
-            engagement_id=engagement_id,
-            mission_id="",
-            conversation_id="",
-            mature_document_id=results_draft.document_id,
-            superseded_by=results_draft.report_id,
-            actor_id=actor_id,
-            active_store=runtime.active_store,
-        )
-    if audit_draft is not None:
-        _supersede_legacy_template_revisions(
-            engagement_id=engagement_id,
-            mission_id="",
-            conversation_id="",
-            mature_document_id=audit_draft.document_id,
-            superseded_by=audit_draft.report_id,
-            actor_id=actor_id,
-            active_store=runtime.active_store,
-        )
-    mission_report_ids: list[dict[str, Any]] = []
-    try:
-        projection = current_mission_projection(engagement_id, runtime=runtime)
-        missions = tuple(projection.missions) if include_missions else ()
-    except Exception as exc:  # noqa: BLE001 - best-effort mission reports
-        print(f"[report-writer] mission projection unavailable: {type(exc).__name__}: {exc}", flush=True)
-        missions = ()
-    for mission in missions:
-        mission_id = str(getattr(mission, "mission_id", "") or "")
-        if not mission_id:
-            continue
-        try:
-            mission_dossier = _report_writer_dossier(engagement_id, response_language, mission_id=mission_id, runtime=runtime)
-            mission_results = current_mission_report(
-                mission_id,
-                response_language=response_language,
-                report_kind="results", runtime=runtime
-            )
-            mission_audit = current_mission_report(
-                mission_id,
-                response_language=response_language,
-                report_kind="audit", runtime=runtime
-            )
-            # Same rule as the project level: no model body, nothing persisted for that kind.
-            mission_results_md = _report_writer_full_markdown(
-                provider,
-                mission_dossier,
-                "results",
-                response_language=response_language,
-                usage_sink=writer_usage_sink,
-                provider_name=str(status.provider or ""),
-                model_name=str(status.model or ""),
-                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
-            )
-            mission_audit_md = _report_writer_full_markdown(
-                provider,
-                mission_dossier,
-                "audit",
-                response_language=response_language,
-                usage_sink=writer_usage_sink,
-                provider_name=str(status.provider or ""),
-                model_name=str(status.model or ""),
-                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
-            )
-            mission_results_draft = mission_audit_draft = None
-            if mission_results_md.strip():
-                mission_results = _report_with_full_markdown(mission_results, mission_results_md)
-                mission_results_draft = _create_persisted_report_draft(
-                    mission_results,
-                    actor_id=actor_id,
-                    note="Report Writer Agent generated full mission results report (LLM).",
-                    in_place=True,
-                    attach_narrative=False,
-                    active_model_config_store=runtime.active_model_config_store,
-                    active_settings=runtime.active_settings,
-                    active_store=runtime.active_store,
-                )
-            else:
-                print(
-                    f"[report-writer] no model-authored mission results report for {mission_id}; nothing persisted",
-                    flush=True,
-                )
-            if mission_audit_md.strip():
-                mission_audit = _report_with_full_markdown(mission_audit, mission_audit_md)
-                mission_audit_draft = _create_persisted_report_draft(
-                    mission_audit,
-                    actor_id=actor_id,
-                    note="Report Writer Agent generated full mission audit report (LLM).",
-                    in_place=True,
-                    attach_narrative=False,
-                    active_model_config_store=runtime.active_model_config_store,
-                    active_settings=runtime.active_settings,
-                    active_store=runtime.active_store,
-                )
-            else:
-                print(
-                    f"[report-writer] no model-authored mission audit report for {mission_id}; nothing persisted",
-                    flush=True,
-                )
-            mission_results_draft = _finalize_report_writer_draft_if_complete(
-                mission_results_draft,
-                actor_id=actor_id,
-                allow_finalize=normal_terminal,
-                active_settings=runtime.active_settings,
-                active_store=runtime.active_store,
-            )
-            mission_audit_draft = _finalize_report_writer_draft_if_complete(
-                mission_audit_draft,
-                actor_id=actor_id,
-                allow_finalize=normal_terminal,
-                active_settings=runtime.active_settings,
-                active_store=runtime.active_store,
-            )
-            if mission_results_draft is not None:
-                _supersede_legacy_template_revisions(
-                    engagement_id=engagement_id,
-                    mission_id=mission_id,
-                    conversation_id=str(getattr(mission_results, "conversation_id", "") or ""),
-                    mature_document_id=mission_results_draft.document_id,
-                    superseded_by=mission_results_draft.report_id,
-                    actor_id=actor_id,
-                    active_store=runtime.active_store,
-                )
-            if mission_audit_draft is not None:
-                _supersede_legacy_template_revisions(
-                    engagement_id=engagement_id,
-                    mission_id=mission_id,
-                    conversation_id=str(getattr(mission_audit, "conversation_id", "") or ""),
-                    mature_document_id=mission_audit_draft.document_id,
-                    superseded_by=mission_audit_draft.report_id,
-                    actor_id=actor_id,
-                    active_store=runtime.active_store,
-                )
-            _remember_mission_report_scope(
-                mission_id,
-                mission_results.engagement_id,
-                mission_results.conversation_id,
-            )
-            mission_report_ids.append(
-                {
-                    "mission_id": mission_id,
-                    "mission_type": str(getattr(mission, "mission_type", "") or ""),
-                    "results_report_id": (
-                        mission_results_draft.report_id if mission_results_draft is not None else ""
-                    ),
-                    "audit_report_id": (
-                        mission_audit_draft.report_id if mission_audit_draft is not None else ""
-                    ),
-                }
-            )
-        except Exception as exc:  # noqa: BLE001 - one mission failure must not drop the project reports
-            print(f"[report-writer] mission {mission_id} generation failed: {type(exc).__name__}: {exc}", flush=True)
-    mission_results_report_ids = tuple(
-        str(item.get("results_report_id") or "")
-        for item in mission_report_ids
-        if str(item.get("results_report_id") or "").strip()
-    )
-    mission_audit_report_ids = tuple(
-        str(item.get("audit_report_id") or "")
-        for item in mission_report_ids
-        if str(item.get("audit_report_id") or "").strip()
-    )
-    has_results_report = results_draft is not None or bool(mission_results_report_ids)
-    has_audit_report = audit_draft is not None or bool(mission_audit_report_ids)
-    event_payload = {
-        "schema_version": "netsec.report_writer/3",
-        # Empty means "the model produced no body for this kind", which is a fact the reader
-        # has to be able to see: nothing was persisted and the export will say so.
-        "results_report_id": results_draft.report_id if results_draft is not None else "",
-        "audit_report_id": audit_draft.report_id if audit_draft is not None else "",
-        "mission_report_ids": mission_report_ids,
-        "results_narrative_source": results_narrative_source,
-        "audit_narrative_source": audit_narrative_source,
-        "language": response_language,
-        "content_watermark": content_watermark
-        or _report_draft_watermark(engagement_id, runtime=runtime),
-        "results_lifecycle_status": (
-            str(getattr(results_draft, "lifecycle_status", "") or "")
-            if results_draft is not None
-            else ""
-        ),
-        "results_is_partial": (
-            bool(getattr(results_draft, "is_partial", False))
-            if results_draft is not None
-            else True
-        ),
-        "results_partial_reason": (
-            str(getattr(results_draft, "partial_reason", "") or "")
-            if results_draft is not None
-            else "report_writer_results_body_missing"
-        ),
-    }
-    if not has_results_report:
-        emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="agent_runtime.report_writer_deferred",
-            actor=actor_id,
-            payload={
-                **event_payload,
-                "reason": "report_writer_model_body_missing",
-                "blockers": ["report_writer_model_body_missing"],
-            },
-        )
-        return {
-            "status": "deferred",
-            "reason": "report_writer_model_body_missing",
-            "blockers": ["report_writer_model_body_missing"],
-            "engagement_id": engagement_id,
-            "results_report_id": "",
-            "audit_report_id": event_payload["audit_report_id"],
-            "mission_report_ids": mission_report_ids,
-        }
-    if not has_audit_report:
-        emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="agent_runtime.report_writer_deferred",
-            actor=actor_id,
-            payload={
-                **event_payload,
-                "reason": "report_writer_audit_body_missing",
-                "blockers": ["report_writer_audit_body_missing"],
-            },
-        )
-        return {
-            "status": "deferred",
-            "reason": "report_writer_audit_body_missing",
-            "blockers": ["report_writer_audit_body_missing"],
-            "engagement_id": engagement_id,
-            "results_report_id": event_payload["results_report_id"],
-            "audit_report_id": "",
-            "mission_report_ids": mission_report_ids,
-        }
-    emit_control_plane_event(runtime.active_store,
-        engagement_id,
-        event_type="agent_runtime.report_writer_completed",
-        actor=actor_id,
-        payload=event_payload,
-    )
-    _complete_report_writer_visibility_tasks(
-        engagement_id,
-        actor_id=actor_id,
-        runtime=runtime,
-    )
-    return {
-        "status": "completed",
-        "engagement_id": engagement_id,
-        "results_report_id": results_draft.report_id if results_draft is not None else "",
-        "audit_report_id": audit_draft.report_id if audit_draft is not None else "",
-        "mission_report_ids": mission_report_ids,
-    }
 
 
-def _complete_report_writer_visibility_tasks(
-    engagement_id: str,
-    *,
-    actor_id: str,
-    runtime: Any,
-) -> int:
-    """Close every stale direct writer row after a successful authoring pass."""
-
-    try:
-        snapshot = current_engagement_agent_runtime(
-            engagement_id,
-            lightweight=True,
-            active_model_config_store=runtime.active_model_config_store,
-            active_store=runtime.active_store,
-        )
-    except Exception as exc:  # noqa: BLE001 - report content is authoritative
-        print(
-            f"[report-writer] visibility cleanup failed {engagement_id}: "
-            f"{type(exc).__name__}: {exc}",
-            flush=True,
-        )
-        return 0
-    closed = 0
-    for task in snapshot.tasks:
-        if str(task.worker_kind or "") != "report_writer":
-            continue
-        if str(task.status or "") in {"completed", "failed", "cancelled"}:
-            continue
-        emit_control_plane_event(
-            runtime.active_store,
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=actor_id,
-            payload={
-                "task_id": task.task_id,
-                "update": {
-                    "status": "completed",
-                    "blockers": [],
-                    "next_action": "report_writer_completed",
-                    "metadata": {
-                        "report_writer_completed": True,
-                        "report_writer_status": "completed",
-                        "retryable": False,
-                        "failure_category": "",
-                    },
-                },
-            },
-        )
-        closed += 1
-    return closed
 
 
-def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
-    """Queue and immediately launch the dedicated report-writing stage.
-
-    The report writer is a first-class orchestration role: it runs after
-    the Host run reaches a terminal state and the evidence is synced.  The
-    ready runtime task is created for visibility/audit, and generation is
-    launched directly in a background thread (single-flight per
-    engagement) instead of waiting for the next daemon poll -- the daemon
-    dispatch remains only an idempotent fallback."""
-    try:
-        # Only enqueue after the Host run reaches a terminal state, *or* while it
-        # is parked as ``paused``: decision 7 says a budget stop may publish what
-        # has been established so far, and the report marks itself partial (with
-        # the event watermark) so nobody reads it as final.  The ASM stage's
-        # graph completions still must not trigger a premature report -- that
-        # case has no host run at all.
-        host_runs = runtime.active_store.list_host_runs(engagement_id)
-        if not any(
-            str(run.status or "").lower()
-            in {
-                "completed",
-                "succeeded",
-                "budget_exhausted",
-                "failed",
-                "cancelled",
-                "paused",
-            }
-            for run in host_runs
-        ):
-            return
-        with runtime.report_writer_single_flight_guard:
-            writer_lock = runtime.report_writer_single_flight.setdefault(
-                engagement_id,
-                threading.Lock(),
-            )
-        if writer_lock.locked():
-            # A content-changing event can arrive while the current direct
-            # writer is still inside its model call.  Queueing another task and
-            # thread for the same engagement is redundant; the current writer's
-            # dossier is rebuilt from the event store at call time.
-            return
-        existing = runtime.active_store.list_events(engagement_id)
-        prior_writer_completed = any(
-            str(event.event_type or "") == "agent_runtime.report_writer_completed"
-            for event in existing
-        )
-        # One launch per content watermark.  A parked (`paused`) Host run is a state that may
-        # publish, so an advance during the park used to launch a fresh model pass each time:
-        # the same facts produced "Report Writer Agent generated full mission results report"
-        # (and the audit one) again and again.  Nothing new on the event stream means nothing
-        # new for the writer to say.
-        watermark = _report_draft_watermark(engagement_id, runtime=runtime)
-        if watermark and _report_writer_watermarks.get(engagement_id) == watermark:
-            return
-        prior_content_watermark = ""
-        completion_index = -1
-        for index in range(len(existing) - 1, -1, -1):
-            event = existing[index]
-            if str(event.event_type or "") != "agent_runtime.report_writer_completed":
-                continue
-            completion_index = index
-            payload = getattr(event, "payload", None)
-            if isinstance(payload, Mapping):
-                prior_content_watermark = str(
-                    payload.get("content_watermark") or ""
-                ).strip()
-            break
-        legacy_completion_watermark = ""
-        if completion_index >= 0 and not prior_content_watermark:
-            for event in reversed(existing[:completion_index]):
-                if _is_report_maintenance_event(event):
-                    continue
-                legacy_completion_watermark = str(
-                    getattr(event, "event_id", "") or ""
-                )
-                break
-        completed_watermark = prior_content_watermark or legacy_completion_watermark
-        if watermark and completed_watermark == watermark:
-            # The watermark is persisted on the completion event so a process
-            # restart does not mistake an already-reported fact stream for new
-            # work and spend another model pass on identical prose.
-            _report_writer_watermarks[engagement_id] = watermark
-            return
-        # A completed writer is not a terminal tombstone for the project.  A
-        # resumed Host run can add evidence or fail after the first draft.  A
-        # changed watermark must be allowed to author and persist a new
-        # revision; the old blanket "any completion" return left the visible
-        # report frozen at an earlier, now-false process state.
-        regenerate = prior_writer_completed
-        revision_key = hashlib.sha256(
-            str(watermark or "initial").encode("utf-8")
-        ).hexdigest()[:12]
-        task_id = f"task.report.writer.{engagement_id}.{revision_key}"
-        # A direct report task from a previous process can remain ready after
-        # the process dies.  The daemon then calls this enqueue route once per
-        # poll, and each call created another revision task while the old one
-        # stayed ready.  Supersede non-terminal report tasks when a new content
-        # watermark actually earns a new authoring pass.
-        try:
-            runtime_snapshot = current_engagement_agent_runtime(
-                engagement_id,
-                lightweight=True,
-                active_model_config_store=runtime.active_model_config_store,
-                active_store=runtime.active_store,
-            )
-        except Exception:  # noqa: BLE001 - cleanup is best-effort
-            runtime_snapshot = None
-        for stale_task in (
-            runtime_snapshot.tasks if runtime_snapshot is not None else ()
-        ):
-            if (
-                str(stale_task.task_id or "") == task_id
-                or str(stale_task.worker_kind or "") != "report_writer"
-                or str(stale_task.status or "").lower()
-                not in {"planned", "ready", "running", "waiting_user", "deferred", "blocked"}
-            ):
-                continue
-            emit_control_plane_event(
-                runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.task_updated",
-                actor=actor_id,
-                payload={
-                    "task_id": stale_task.task_id,
-                    "update": {
-                        "status": "cancelled",
-                        "next_action": "report_writer_superseded",
-                        "metadata": {
-                            "report_writer_completed": False,
-                            "report_writer_status": "superseded",
-                            "superseded_by_task_id": task_id,
-                        },
-                    },
-                },
-            )
-        task_payload = {
-            "task_id": task_id,
-            "engagement_id": engagement_id,
-            "agent_role": "report_writer",
-            "title": "Report Writer: mature results/audit reports",
-            "objective": "Generate mature results and audit reports for the project and its ASM/Host missions from the evidence dossier.",
-            # Direct execution owns this row from creation. A transient `ready`
-            # state let the daemon claim and then reap the same writer task while
-            # the direct thread was still generating the report.
-            "status": "running",
-            "phase": "report_writer",
-            "worker_kind": "report_writer",
-            "session_id": f"session.{engagement_id}.report_writer.main",
-            "conversation_id": f"session.{engagement_id}.report_writer.main",
-            "priority": 90,
-            "metadata": {
-                "source": "report_writer",
-                "report_writer": True,
-                "report_writer_direct_launch": True,
-                "execution_owner": "control_plane_direct",
-                "engagement_id": engagement_id,
-            },
-        }
-        emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="agent_runtime.task_created",
-            actor=actor_id,
-            mission_id=task_payload.get("mission_id") or None,
-            conversation_id=task_payload.get("conversation_id") or None,
-            graph_run_id=task_payload.get("graph_run_id") or None,
-            payload={"task": task_payload},
-        )
-        # The direct writer owns this visibility row while it is running. Without
-        # this transition the embedded daemon can see a ready report_writer task
-        # and start a second generic worker while the direct generation thread is
-        # still inside its model call.
-        emit_control_plane_event(runtime.active_store,
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=actor_id,
-            mission_id=task_payload.get("mission_id") or None,
-            conversation_id=task_payload.get("conversation_id") or None,
-            graph_run_id=task_payload.get("graph_run_id") or None,
-            payload={
-                "task_id": task_id,
-                "update": {
-                    "status": "running",
-                    "next_action": "direct_report_writer_running",
-                    "metadata": {
-                        "report_writer_direct_launch": True,
-                    },
-                },
-            },
-        )
-
-        def _run_report_writer_direct() -> None:
-            """Run the report writer once and mark the runtime task complete."""
-            task_marked_terminal = False
-            try:
-                with runtime.report_writer_single_flight_guard:
-                    lock = runtime.report_writer_single_flight.setdefault(engagement_id, threading.Lock())
-                with lock:
-                    # Mission reports are already authored by the embedded stage
-                    # worker at each mission boundary.  The project writer owns the
-                    # cross-mission results/audit documents only; re-projecting every
-                    # mission here duplicated model calls and could hold the direct
-                    # task open for several minutes after the project reports existed.
-                    result = _run_report_writer(
-                        engagement_id,
-                        actor_id=actor_id,
-                        include_missions=False,
-                        regenerate=regenerate,
-                        content_watermark=watermark,
-                        runtime=runtime,
-                    )
-                status = str((result or {}).get("status") or "")
-                if status not in {"completed", "already_completed", "skipped_no_model"}:
-                    print(f"[report-writer] direct run {engagement_id}: status={status}", flush=True)
-                if watermark and status not in {"completed", "already_completed"}:
-                    # A failed/deferred authoring pass did not publish the
-                    # current facts.  Release the launch latch so the next
-                    # scheduler pass can retry instead of silently preserving
-                    # an obsolete report forever.
-                    with runtime.report_writer_single_flight_guard:
-                        if _report_writer_watermarks.get(engagement_id) == watermark:
-                            _report_writer_watermarks.pop(engagement_id, None)
-                if status in {"completed", "already_completed"}:
-                    _complete_report_writer_visibility_tasks(
-                        engagement_id,
-                        actor_id=actor_id,
-                        runtime=runtime,
-                    )
-                task_status = (
-                    "completed"
-                    if status in {"completed", "already_completed"}
-                    else "blocked"
-                    if status in {"skipped_no_model", "blocked"}
-                    else "deferred"
-                )
-                try:
-                    if task_status != "completed":
-                        emit_control_plane_event(runtime.active_store,
-                            engagement_id,
-                            event_type="agent_runtime.task_updated",
-                            actor=actor_id,
-                            payload={
-                                "task_id": task_id,
-                                "update": {
-                                    "status": task_status,
-                                    "blockers": [
-                                        str(item)
-                                        for item in (result or {}).get("blockers", ())
-                                        if str(item)
-                                    ],
-                                    "next_action": str((result or {}).get("reason") or status),
-                                    "metadata": {
-                                        "report_writer_completed": False,
-                                        "report_writer_status": status,
-                                        "retryable": bool((result or {}).get("retryable", True)),
-                                        "failure_category": str((result or {}).get("reason") or ""),
-                                    },
-                                },
-                            },
-                        )
-                    task_marked_terminal = True
-                except Exception as exc:  # noqa: BLE001 - best-effort mark-complete
-                    print(
-                        f"[report-writer] mark-complete {task_id}: {type(exc).__name__}: {exc}",
-                        flush=True,
-                    )
-            except Exception as exc:  # noqa: BLE001 - one failure must not break the request
-                if watermark:
-                    with runtime.report_writer_single_flight_guard:
-                        if _report_writer_watermarks.get(engagement_id) == watermark:
-                            _report_writer_watermarks.pop(engagement_id, None)
-                print(
-                    f"[report-writer] background run failed {engagement_id}: {type(exc).__name__}: {exc}",
-                    flush=True,
-                )
-                try:
-                    emit_control_plane_event(
-                        runtime.active_store,
-                        engagement_id,
-                        event_type="agent_runtime.task_updated",
-                        actor=actor_id,
-                        payload={
-                            "task_id": task_id,
-                            "update": {
-                                "status": "deferred",
-                                "blockers": ["report_writer_background_failed"],
-                                "next_action": "retry_report_writer_after_reading_the_error",
-                                "metadata": {
-                                    "report_writer_completed": False,
-                                    "report_writer_status": "background_failed",
-                                },
-                            },
-                        },
-                    )
-                    task_marked_terminal = True
-                except Exception:  # noqa: BLE001 - preserve the original failure
-                    pass
-            finally:
-                if not task_marked_terminal:
-                    try:
-                        emit_control_plane_event(
-                            runtime.active_store,
-                            engagement_id,
-                            event_type="agent_runtime.task_updated",
-                            actor=actor_id,
-                            payload={
-                                "task_id": task_id,
-                                "update": {
-                                    "status": "deferred",
-                                    "blockers": ["report_writer_process_interrupted"],
-                                    "next_action": "retry_report_writer_after_process_interruption",
-                                    "metadata": {
-                                        "report_writer_completed": False,
-                                        "report_writer_status": "process_interrupted",
-                                    },
-                                },
-                            },
-                        )
-                    except Exception:  # noqa: BLE001 - preserve the original failure
-                        pass
-                # Report generation builds and discards a large dossier,
-                # markdown body and provider message graph.  Reclaim that cycle
-                # once the background writer exits instead of carrying it until
-                # an unrelated later allocation happens to trigger collection.
-                try:
-                    gc.collect()
-                    # glibc otherwise retains released report/knowledge arenas
-                    # as RSS even after the Python objects are unreachable.
-                    import ctypes
-
-                    libc = ctypes.CDLL("libc.so.6")
-                    libc.malloc_trim(0)
-                except Exception:  # noqa: BLE001 - cleanup is best-effort
-                    pass
-
-        if watermark:
-            # Latch on the watermark that authorised this launch, so the next advance of an
-            # unchanged event stream does not start another model pass.  Recorded here, not in
-            # the thread, because the point is to bound the *launches*.  Set it before starting
-            # the thread so an immediate failure cannot race its own release.
-            _report_writer_watermarks[engagement_id] = watermark
-        writer_thread = threading.Thread(
-            target=_run_report_writer_direct,
-            name=f"report-writer:{engagement_id[:12]}",
-            daemon=True,
-        )
-        try:
-            writer_thread.start()
-        except Exception as exc:  # noqa: BLE001 - visibility row must not stay running
-            if watermark:
-                _report_writer_watermarks.pop(engagement_id, None)
-            emit_control_plane_event(
-                runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.task_updated",
-                actor=actor_id,
-                payload={
-                    "task_id": task_id,
-                    "update": {
-                        "status": "deferred",
-                        "blockers": ["report_writer_thread_start_failed"],
-                        "next_action": "retry_report_writer_after_worker_capacity_recovers",
-                        "metadata": {
-                            "report_writer_completed": False,
-                            "report_writer_status": "thread_start_failed",
-                            "failure_category": type(exc).__name__,
-                        },
-                    },
-                },
-            )
-            print(
-                f"[report-writer] thread start failed {engagement_id}: "
-                f"{type(exc).__name__}: {exc}",
-                flush=True,
-            )
-    except Exception as exc:  # noqa: BLE001 - best-effort queue
-        print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
-def _reconcile_interrupted_report_writer_tasks(
-    *,
-    runtime: Any,
-    created_before: datetime | None = None,
-) -> None:
-    """Close direct writer tasks whose in-process thread died on restart."""
-
-    for engagement in runtime.active_store.list_engagements():
-        engagement_id = str(getattr(engagement, "engagement_id", "") or "")
-        if not engagement_id:
-            continue
-        try:
-            snapshot = current_engagement_agent_runtime(
-                engagement_id,
-                lightweight=True,
-                active_model_config_store=runtime.active_model_config_store,
-                active_store=runtime.active_store,
-            )
-        except Exception as exc:  # noqa: BLE001 - startup reconciliation is best effort
-            print(
-                f"[report-writer] startup reconciliation failed for {engagement_id}: "
-                f"{type(exc).__name__}: {exc}",
-                flush=True,
-            )
-            continue
-        for task in snapshot.tasks:
-            metadata = task.metadata if isinstance(task.metadata, dict) else {}
-            if created_before is not None:
-                try:
-                    task_created_at = datetime.fromisoformat(
-                        str(getattr(task, "created_at", "") or "").replace("Z", "+00:00")
-                    )
-                except (TypeError, ValueError):
-                    task_created_at = None
-                if task_created_at is not None and task_created_at >= created_before:
-                    # The startup reconcile thread can take minutes on large
-                    # runtimes. A writer launched after startup belongs to this
-                    # process and must not be mistaken for a restart orphan.
-                    continue
-            if (
-                str(task.worker_kind or "") != "report_writer"
-                or str(task.status or "") != "running"
-                or not bool(metadata.get("report_writer_direct_launch"))
-            ):
-                continue
-            emit_control_plane_event(
-                runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.task_updated",
-                actor="system",
-                payload={
-                    "task_id": task.task_id,
-                    "update": {
-                        "status": "deferred",
-                        "next_action": "retry_report_writer_after_restart",
-                        "blockers": ["report_writer_process_interrupted"],
-                        "metadata": {
-                            "report_writer_completed": False,
-                            "report_writer_status": "process_interrupted",
-                            "retryable": True,
-                        },
-                    },
-                },
-            )
-            with runtime.report_writer_single_flight_guard:
-                _report_writer_watermarks.pop(engagement_id, None)
 
 
 #: engagement id -> newest non-report event the open report drafts were refreshed against.
 #: In-process on purpose: after a restart the first call rebuilds once, which is cheaper than
 #: persisting the watermark and having it disagree with the event stream.
-_report_draft_watermarks: dict[str, str] = {}
 
 #: engagement id -> newest non-report event the report *writer* was last launched for.  The
 #: writer is a model pass that authors the results and audit reports; launching it again for
@@ -6727,289 +2769,18 @@ _report_draft_watermarks: dict[str, str] = {}
 #: whose Host run was parked `paused` (which is one of the states that may publish): every
 #: graph advance launched another writer pass, and each one minted a results and an audit
 #: draft.  The launch stays idempotent per content watermark instead.
-_report_writer_watermarks: dict[str, str] = {}
 
 #: Events a graph advance or stage projection writes by itself, whether or not they changed
 #: anything. The watermark skips exactly these: they moved it on every advance of a run whose facts
 #: were frozen, so the model writer re-ran every couple of minutes (measured on the fourth
 #: acceptance run, 2026-09-21: drafts at 09:48, 09:49, 09:51, 09:53, 09:54, 10:03 and 10:08).
 #: Deliberately narrow: a worker turn or a task update *can* carry news, so those stay in.
-_REPORT_WATERMARK_PLUMBING_EVENTS: frozenset[str] = frozenset(
-    {
-        "agent_framework.graph_run",
-        "agent_framework.service_handler_executed",
-        "agent_runtime.worker_pool_configured",
-        "agent_runtime.production_service_handler_completed",
-        # R170 showed that a late Stage-1 summary can arrive after the Host is
-        # already terminal and the report writer has completed. It is a
-        # projection of facts that were already in the handoff, not a new
-        # security fact, but moving the watermark made the completed writer
-        # reopen and author the same report a second time.
-        "stage1.prioritisation.recorded",
-        "stage1.summary",
-    }
-)
 
 
-def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
-    """Auto-maintain report drafts when a stage completes.
-
-    Reports are projections of durable state. At stage boundaries the
-    system freezes a draft so the operator can review/finalize it; a
-    second stage completion updates the live summary but does not spam new
-    draft revisions while one is already open.
-
-    The maintenance has one cheap gate in front of it, because the body below *rebuilds the
-    whole report* to compare it (``current_mission_report`` / ``current_engagement_report``
-    replay every event), and the graph advance calls it on *every* advance.  Measured
-    2026-09-21 on the live run: one advance did not finish inside 150s, a single ``/report``
-    read took 77s (91s on another engagement), and py-spy caught nine concurrent advance
-    handlers with several inside this rebuild -- one holding the GIL in a deepcopy.  A report
-    can only change when a non-report event arrives, so the gate is the newest event that is
-    not one of this maintenance's own writes.
-    """
-    response_language = _resolve_engagement_report_language(
-        engagement_id,
-        runtime=runtime,
-    )
-    watermark = _report_draft_watermark(engagement_id, runtime=runtime)
-    if watermark and _report_draft_watermarks.get(engagement_id) == watermark:
-        return
-    latch_watermark = True
-    try:
-        projection = current_mission_projection(engagement_id, runtime=runtime)
-        for mission in projection.missions:
-            conversation_id = mission.primary_conversation_id or ""
-            lifecycle = _report_lifecycle_projection(
-                engagement_id=engagement_id,
-                mission_id=mission.mission_id,
-                conversation_id=conversation_id,
-                document_id=report_document_id(engagement_id, mission.mission_id, conversation_id, response_language),
-                active_store=runtime.active_store,
-            )
-            open_revisions = tuple(item for item in lifecycle.revisions if item.status in {"draft", "in_review"})
-            if open_revisions:
-                # An open draft is refreshed only when the underlying
-                # content actually changed (e.g. ASM re-run added findings,
-                # Host terminal evidence synced).  Unchanged drafts are
-                # left alone to avoid revision spam.
-                prior = _report_snapshot_by_id(open_revisions[0].report_id, active_store=runtime.active_store)
-                live_refresh = current_mission_report(
-                    mission.mission_id,
-                    conversation_id=conversation_id,
-                    response_language=response_language, runtime=runtime
-                )
-                if _report_result_signature(prior) == _report_result_signature(live_refresh):
-                    continue
-                if _report_material_regresses(prior, live_refresh):
-                    continue
-                # ...but a *finding-level* change is what earns a new frozen
-                # revision.  Process prose, counters and event growth change the
-                # signature on every stage boundary, which is how one Stage-1 run
-                # produced 7 `report.draft_created` / 5 `report.superseded`
-                # events.  Measured live on eng_v2d_accept_20260914_dvwa_full_r3.
-                if _report_material_signal(prior) == _report_material_signal(live_refresh):
-                    continue
-                _create_persisted_report_draft(
-                    live_refresh,
-                    actor_id=actor_id,
-                    note="Auto draft refreshed in place on content change",
-                    in_place=True,
-                    active_model_config_store=runtime.active_model_config_store,
-                    active_settings=runtime.active_settings,
-                    active_store=runtime.active_store,
-                )
-                continue
-            if mission.report_status:
-                # Finalized/in-review reports are not auto-refreshed.
-                continue
-            terminal = mission.status in {"completed", "failed", "cancelled"}
-            if mission.mission_type is MissionType.HOST_PENTEST:
-                run_ids = set(mission.host_run_ids)
-                mission_runs = tuple(
-                    run
-                    for run in runtime.active_store.list_host_runs(engagement_id)
-                    if run.run_id in run_ids
-                )
-                terminal = bool(mission_runs) and all(
-                    str(getattr(run.status, "value", run.status))
-                    in {"succeeded", "budget_exhausted", "failed", "cancelled"}
-                    for run in mission_runs
-                )
-            if not terminal:
-                continue
-            live = current_mission_report(
-                mission.mission_id,
-                conversation_id=conversation_id,
-                response_language=response_language, runtime=runtime
-            )
-            _create_persisted_report_draft(
-                live,
-                actor_id=actor_id,
-                note="Auto draft after stage completion",
-                active_model_config_store=runtime.active_model_config_store,
-                active_settings=runtime.active_settings,
-                active_store=runtime.active_store,
-            )
-        # Project-level draft once the engagement has produced at least one
-        # persisted child report.
-        project_lifecycle = _report_lifecycle_projection(
-            engagement_id=engagement_id,
-            mission_id="",
-            conversation_id="",
-            document_id=report_document_id(engagement_id, "", "", response_language),
-            active_store=runtime.active_store,
-        )
-        open_project_revisions = tuple(item for item in project_lifecycle.revisions if item.status in {"draft", "in_review"})
-        project_in_place = False
-        if open_project_revisions:
-            prior = _report_snapshot_by_id(open_project_revisions[0].report_id, active_store=runtime.active_store)
-            live = current_engagement_report(engagement_id, response_language=response_language, runtime=runtime)
-            if _report_result_signature(prior) == _report_result_signature(live):
-                return
-            if _report_material_regresses(prior, live):
-                return
-            # Same rule as the mission-level branch: a finding-level change
-            # refreshes the open project draft *in place*; only prose/counter
-            # growth is ignored.  Creating a fresh revision here is what made one
-            # document collect 12 replacements in the r9 acceptance run (22
-            # `report.draft_created` events for a single project report).
-            if _report_material_signal(prior) == _report_material_signal(live):
-                return
-            project_in_place = True
-        else:
-            child_reports = sum(1 for mission in projection.missions if mission.report_status)
-            if child_reports == 0:
-                return
-            live = current_engagement_report(engagement_id, response_language=response_language, runtime=runtime)
-        metrics = live.metrics if isinstance(live.metrics, dict) else {}
-        host_run_count = int(metrics.get("host_run_count") or 0)
-        terminal_host_run_count = int(metrics.get("terminal_host_run_count") or 0)
-        host_evidence_sync_count = int(metrics.get("host_evidence_sync_count") or 0)
-        if host_run_count and terminal_host_run_count < host_run_count:
-            # Never freeze a project roll-up while a Host lane can still add
-            # findings.  The event that terminates the lane re-opens this gate.
-            latch_watermark = False
-            return
-        if terminal_host_run_count and not host_evidence_sync_count:
-            # A terminal Host report without its evidence package is a partial
-            # pre-sync projection.  Creating it as a draft made the UI show
-            # "0 confirmed" until an operator manually regenerated the report.
-            latch_watermark = False
-            return
-        _create_persisted_report_draft(
-            live,
-            actor_id=actor_id,
-            note="Auto project draft after stage reports (refreshed on content change)",
-            in_place=project_in_place,
-            active_model_config_store=runtime.active_model_config_store,
-            active_settings=runtime.active_settings,
-            active_store=runtime.active_store,
-        )
-    except Exception as exc:  # noqa: BLE001 - report maintenance is best-effort
-        print(f"[auto-report] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
-    finally:
-        # Latch the gate even when the body raised: a failing rebuild must not be retried on
-        # every later advance of the same unchanged event stream.
-        if watermark and latch_watermark:
-            _report_draft_watermarks[engagement_id] = watermark
 
 
-def _report_draft_watermark(engagement_id: str, *, runtime) -> str:
-    """The newest event that is not one of the report maintenance's own writes.
-
-    ``report.*`` events are what this maintenance produces, so counting them would make the
-    gate re-open on its own output -- a rebuild per advance, which is the shape being fixed.
-    The writer also writes an ``agent_runtime.task_created`` for its own task, and that is a
-    non-report event: counting it re-opened the writer's own gate (measured in the pin for
-    this rule, and it is the same shape in production).
-    """
-
-    try:
-        recent = runtime.active_store.list_recent_events(engagement_id, limit=256)
-    except Exception:  # noqa: BLE001 - an unreadable feed must not block the advance
-        return ""
-    # ``list_recent_events`` returns oldest -> newest (it reverses the descending query), so
-    # the newest candidate is the last one.  Iterating forward made the watermark stick on the
-    # oldest event in the window, which is the same as never re-opening the gate.
-    for event in reversed(recent):
-        if _is_report_maintenance_event(event):
-            continue
-        return str(getattr(event, "event_id", "") or "")
-    return ""
 
 
-def _is_report_maintenance_event(event: Any) -> bool:
-    """Whether this event was written by the report maintenance itself.
-
-    Two families, and both have to be excluded or the gate opens on its own output:
-    ``report.*`` (the drafts and their revisions) and the maintenance's own runtime task
-    (``agent_runtime.task_created`` carrying ``report_writer: True``).
-
-    A third family turned out to matter: the *plumbing* an advance writes while it moves the
-    graph.  None of it can change what a report says, but each one moved the watermark, so a
-    finished-but-still-advancing run re-ran the writer every couple of minutes -- measured on
-    the fourth acceptance run (2026-09-21), drafts at 09:48, 09:49, 09:51, 09:53, 09:54,
-    10:03 and 10:08 with the run's facts unchanged.  The watermark is supposed to move when
-    the run learns something, not when the scheduler ticks.
-    """
-
-    event_type = str(getattr(event, "event_type", "") or "")
-    if event_type.startswith("report."):
-        return True
-    if event_type.startswith("agent_runtime.report_writer_"):
-        return True
-    # Runtime lifecycle is scheduler/execution plumbing, not report content.
-    # In particular, the host completion path emits a final task_updated after
-    # the writer has already launched; counting it produced a second writer for
-    # the same facts.  Model/tool/context events from any Agent are likewise
-    # accounting rows.  Real security facts arrive as host.*, evidence.*,
-    # judgement.*, worker_reported or explicit asset/finding events.
-    if event_type.startswith(
-        (
-            "agent_framework.",
-            "agent_runtime.task_",
-            "agent_runtime.model_call_",
-            "agent_runtime.tool_",
-            "agent_runtime.context_",
-            "agent_runtime.scheduler_",
-            "agent_runtime.dispatch_",
-            "agent_runtime.worker_pool_",
-            "agent_runtime.production_service_handler_",
-            # LangGraph continuation and its service handler are execution
-            # plumbing. They do not add report facts, but R135 emitted both
-            # while the first report writer was finishing; the next poll then
-            # treated them as a new watermark and ran a second writer over the
-            # identical ledger.
-            "agent_framework.graph_run",
-            "agent_framework.service_handler_",
-        )
-    ):
-        return True
-    if event_type in _REPORT_WATERMARK_PLUMBING_EVENTS:
-        return True
-    payload = getattr(event, "payload", None)
-    if not isinstance(payload, Mapping):
-        return False
-    task_id = str(payload.get("task_id") or "").strip()
-    if task_id.startswith("task.report.writer.") or task_id == "control_plane_hook.report_writer":
-        # A direct writer run emits task/model lifecycle events for the same
-        # engagement while it is working.  Counting those as new content makes
-        # the writer re-open its own gate after every model call.
-        return True
-    if str(payload.get("worker_kind") or "").strip() == "report_writer":
-        return True
-    task = payload.get("task")
-    if isinstance(task, Mapping):
-        if str(task.get("task_id") or "").startswith("task.report.writer."):
-            return True
-        # The flag lives in the task's metadata, not on the task itself -- reading it from the
-        # top level is why the first version of this rule let the writer re-open its own gate.
-        metadata = task.get("metadata")
-        if isinstance(metadata, Mapping) and metadata.get("report_writer"):
-            return True
-    update = payload.get("update")
-    return isinstance(update, Mapping) and bool(update.get("report_writer_completed"))
 
 
 

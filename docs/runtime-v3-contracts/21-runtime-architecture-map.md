@@ -50,6 +50,12 @@ terminal state or mutate event payloads directly.
 | `services/api/.../runtime_v3_environment.py` | Single-source loader for V3 paths, context limits, memory policy, environment defaults and capability packs | Task-specific reasoning or active pack selection |
 | `services/api/.../runtime_v3_reconciliation.py` | One-way repair of the control-plane compatibility task from durable V3 truth | Writing execution state back into V3 |
 | `services/api/.../agent_model_builder.py` | LLM provider construction and bounded intake/hypothesis/verdict prompts | Task lifecycle, report acceptance, target exploration |
+| `services/api/.../agent_context_service.py` | Agent context assembly, knowledge/skill projection and operator-intake compatibility | Route composition, task mutation or acceptance |
+| `services/api/.../agent_proposal_services.py` | Proposal evaluation, tool catalog projection and evidence-learning persistence | Terminal state or Judge authority |
+| `services/api/.../stage1_web_services.py` | Stage1 correlation, web probe, coverage and session projections | Stage2 execution or graph orchestration |
+| `services/api/.../agent_framework_obligation_runtime.py` | Obligation experiment, verdict, proof and closure lifecycle | HTTP composition or UI projection |
+| `services/api/.../control_plane_runtime_services.py` | Runtime status, cockpit, readiness and worker-pool projections | Task mutation or run lifecycle ownership |
+| `services/api/.../report_writer_service.py` | Report writer enqueue/run/recovery, lifecycle events and benchmark submission orchestration | Judge acceptance or V3 execution truth |
 | `services/api/.../flow_state_projection.py` | Read-only flow-state, phase and LLM-usage projection | Route mutation or Host execution |
 | `services/api/.../asset_graph_projection.py` | Canonical asset-graph and service-label projection | Discovery execution or approval |
 | `services/api/.../agent_runtime_sessions.py` | Task-to-session/context projection | Task mutation, leases or terminal state |
@@ -91,6 +97,11 @@ The four historical aggregates (`app.py`, `app_helpers.py`,
 facades, not ownership sinks. Mechanical line-count guards block new behavior
 from being added there; new behavior belongs in the projection/service module
 that owns it.
+
+Strict aggregate ceilings are `app.py <= 6,000`, `app_helpers.py <= 5,200`,
+`agent_framework_bridge.py <= 3,000`, and `agent_runtime.py <= 3,200` lines.
+Extracted service modules have a separate 4,000-line ceiling and are expected
+to own one lifecycle/projection family rather than become replacement monoliths.
 
 ## Approval lifecycle
 

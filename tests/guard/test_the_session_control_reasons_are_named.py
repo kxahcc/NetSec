@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-APP = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py"
+APP = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "control_plane_runtime_services.py"
 COCKPIT_FUNCTION = "_runtime_session_cockpit_operations"
 REQUEST_BUILDER = REPO_ROOT / "apps" / "web" / "src" / "app" / "requestBuilders.ts"
 VOCABULARY = REPO_ROOT / "apps" / "web" / "src" / "product" / "run-vocabulary.ts"
