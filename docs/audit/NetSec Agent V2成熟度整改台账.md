@@ -4002,6 +4002,40 @@ re-export。新增架构门禁止 context projection 回流。
 agent context golden/forced skills/knowledge、runtime projection、create_app、architecture
 共 `52 passed`；Ruff、compileall、`git diff --check` 通过。
 
+### R245 Control-plane 巨型聚合文件物理拆分（2026-12-13）
+
+把四个历史聚合文件中的稳定闭包做原文物理迁移，保持所有调用方和 monkeypatch 兼容：
+
+- `app.py`：迁出 runtime tool-loop、report writer markdown 和
+  mission/report read projection；13,261 -> 9,802 行；
+- `app_helpers.py`：迁出 analytics、asset graph、flow state、LLM builders、
+  history/safety、tool-loop projection；13,502 -> 9,884 行；
+- `agent_framework_bridge.py`：迁出 candidate-asset resolution 与 stage2 selection；
+  5,398 -> 5,118 行；
+- `agent_runtime.py`：迁出 task-to-session/context projection；3,315 -> 2,955 行。
+
+新增独立模块：
+
+- `engagement_analytics.py`；
+- `asset_graph_projection.py`；
+- `flow_state_projection.py`；
+- `agent_model_builder.py`；
+- `agent_history_projection.py`；
+- `agent_safety_policy.py`；
+- `agent_tool_loop_projection.py`；
+- `report_writer_projection.py`；
+- `mission_report_projection.py`；
+- `agent_runtime_sessions.py`；
+- `agent_framework_asset_resolution.py`。
+
+兼容层继续 re-export 原有符号；report/bridge guard 只更新物理路径，验收语义不变。
+新增机械上限门：`app.py`/`app_helpers.py` 各 10,000 行，bridge 6,000 行，
+`agent_runtime.py` 3,500 行，防止新逻辑重新塞回聚合文件。
+
+定向验证：全部 `test_runtime_v3*.py` `346 passed`；报告、flow、asset graph、LLM builder、
+history、mission/report、create_app 与 body-text guard 聚合通过；Ruff、compileall、
+`git diff --check` 通过。未启动 live run。
+
 ### R244 Runtime V3 P0 ownership 收口（2026-12-13）
 
 本轮关闭 V3 四个 P0 架构缺口，并把修复限定在各自所有权边界内：

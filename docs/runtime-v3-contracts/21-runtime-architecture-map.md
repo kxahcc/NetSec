@@ -47,6 +47,12 @@ terminal state or mutate event payloads directly.
 | `services/api/.../runtime_v3_execution.py` | Product manager: provider/tool composition, lifecycle and recovery | Kernel invariants or benchmark literals |
 | `services/api/.../runtime_v3_environment.py` | Single-source loader for V3 paths, context limits, memory policy, environment defaults and capability packs | Task-specific reasoning or active pack selection |
 | `services/api/.../runtime_v3_reconciliation.py` | One-way repair of the control-plane compatibility task from durable V3 truth | Writing execution state back into V3 |
+| `services/api/.../agent_model_builder.py` | LLM provider construction and bounded intake/hypothesis/verdict prompts | Task lifecycle, report acceptance, target exploration |
+| `services/api/.../flow_state_projection.py` | Read-only flow-state, phase and LLM-usage projection | Route mutation or Host execution |
+| `services/api/.../asset_graph_projection.py` | Canonical asset-graph and service-label projection | Discovery execution or approval |
+| `services/api/.../agent_runtime_sessions.py` | Task-to-session/context projection | Task mutation, leases or terminal state |
+| `services/api/.../mission_report_projection.py` | Mission/report read projection and live-report cache | Report acceptance or runtime truth |
+| `services/api/.../report_writer_projection.py` | Frozen-fact report markdown assembly and bounded prompts | Evidence acceptance, terminal state or store mutation |
 | `services/api/.../route_runtime_v3.py` | Auth, request/response transport, stable API shape | Lifecycle inference or direct state mutation |
 | `apps/web/.../runtime-v3-*` | Stable ViewModel display and operator controls | Internal debt/settlement/repair DSL |
 
@@ -77,6 +83,12 @@ historical records.
 Model-visible context contains semantic evidence/memory summaries and
 availability indicators only. Observation, evidence, artifact and memory
 handles remain platform-internal and are automatically bound by the platform.
+
+The four historical aggregates (`app.py`, `app_helpers.py`,
+`agent_framework_bridge.py`, `agent_runtime.py`) remain import-compatible
+facades, not ownership sinks. Mechanical line-count guards block new behavior
+from being added there; new behavior belongs in the projection/service module
+that owns it.
 
 ## Approval lifecycle
 

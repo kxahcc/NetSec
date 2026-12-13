@@ -205,6 +205,35 @@ def test_model_context_does_not_expose_platform_handles() -> None:
     assert '"artifact_id":' not in context
 
 
+def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
+    limits = {
+        "app.py": 10_000,
+        "app_helpers.py": 10_000,
+        "agent_framework_bridge.py": 6_000,
+        "agent_runtime.py": 3_500,
+    }
+    for filename, limit in limits.items():
+        lines = (CONTROL / filename).read_text(encoding="utf-8").splitlines()
+        assert len(lines) <= limit, (
+            f"{filename} grew back to {len(lines)} lines; put new behavior in its "
+            "owned projection/service module instead of the compatibility aggregate"
+        )
+    expected_modules = (
+        "agent_framework_asset_resolution.py",
+        "agent_history_projection.py",
+        "agent_model_builder.py",
+        "agent_runtime_sessions.py",
+        "agent_safety_policy.py",
+        "agent_tool_loop_projection.py",
+        "asset_graph_projection.py",
+        "engagement_analytics.py",
+        "flow_state_projection.py",
+        "mission_report_projection.py",
+        "report_writer_projection.py",
+    )
+    assert all((CONTROL / name).is_file() for name in expected_modules)
+
+
 def test_engagement_feature_route_group_is_composed_outside_create_app() -> None:
     app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
     composition = (CONTROL / "engagement_route_composition.py").read_text(
