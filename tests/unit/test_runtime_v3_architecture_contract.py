@@ -248,3 +248,12 @@ def test_governance_auth_middleware_is_composed_outside_create_app() -> None:
     assert "def install_governance_auth_middleware(" in middleware
     assert "async def governance_auth_middleware(" in middleware
 
+
+def test_application_lifespan_is_composed_outside_create_app() -> None:
+    app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
+    lifespan = (CONTROL / "app_lifespan.py").read_text(encoding="utf-8")
+    assert "build_app_lifespan(" in app_source
+    assert "async def lifespan(_: FastAPI)" not in app_source
+    assert "def build_app_lifespan(" in lifespan
+    assert "async def lifespan(app: Any)" in lifespan
+

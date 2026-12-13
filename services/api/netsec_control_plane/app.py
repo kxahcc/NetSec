@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import gc
 import hashlib
 import json
@@ -11406,67 +11405,19 @@ def create_app(
     )
 
 
-    @contextlib.asynccontextmanager
-    async def lifespan(_: FastAPI):
-        if runtime.interaction_server is not None:
-            runtime.interaction_server.start()
-        if runtime.ldap_interaction_server is not None:
-            runtime.ldap_interaction_server.start()
-        if runtime.dns_interaction_server is not None:
-            runtime.dns_interaction_server.start()
-        if runtime.knowledge_maintenance_daemon is not None:
-            runtime.knowledge_maintenance_daemon.start()
-        knowledge_reindex_thread = threading.Thread(
-            target=partial(_deferred_knowledge_reindex_loop, active_knowledge_catalog_store=runtime.active_knowledge_catalog_store, knowledge_reindex_lock=runtime.knowledge_reindex_lock, knowledge_reindex_pending=runtime.knowledge_reindex_pending),
-            name="knowledge-deferred-reindex",
-            daemon=True,
-        )
-        knowledge_reindex_thread.start()
-        # Warm cold caches without blocking the port. The expensive stage cache
-        # is single-flight per label, so an early request shares the same build
-        # instead of racing a duplicate scan. Serving health quickly is more
-        # important than pre-building every status projection before the first
-        # request: the old synchronous warm-up kept the port unavailable for
-        # about ten seconds on the current deployment.
-        warm_cold_start = getattr(app.state, "warm_cold_start", None)
-        if callable(warm_cold_start):
-            threading.Thread(
-                target=warm_cold_start,
-                name="control-plane-cold-start-warm",
-                daemon=True,
-            ).start()
-            # Let the warm-up claim its first cache build before the port starts
-            # accepting requests.  Without this scheduling window the first live
-            # request can win the single-flight build and still pay the cold cost.
-            time.sleep(0.1)
-        report_writer_reconcile_cutoff = datetime.now(timezone.utc)
-        threading.Thread(
-            target=partial(
-                _reconcile_interrupted_report_writer_tasks,
-                runtime=runtime,
-                created_before=report_writer_reconcile_cutoff,
+    from .app_lifespan import AppLifecycleCallbacks, build_app_lifespan
+
+    lifespan = build_app_lifespan(
+        lambda: runtime,
+        AppLifecycleCallbacks(
+            deferred_knowledge_reindex_loop=(
+                _deferred_knowledge_reindex_loop
             ),
-            name="report-writer-startup-reconcile",
-            daemon=True,
-        ).start()
-        try:
-            yield
-        finally:
-            runtime.knowledge_reindex_pending.set()
-            knowledge_reindex_thread.join(timeout=2.0)
-            runtime.control_plane_worker_stop.set()
-            runtime.graph_continuation_executor.shutdown(
-                wait=False,
-                cancel_futures=True,
-            )
-            if runtime.dns_interaction_server is not None:
-                runtime.dns_interaction_server.stop()
-            if runtime.ldap_interaction_server is not None:
-                runtime.ldap_interaction_server.stop()
-            if runtime.interaction_server is not None:
-                runtime.interaction_server.stop()
-            if runtime.knowledge_maintenance_daemon is not None:
-                runtime.knowledge_maintenance_daemon.stop()
+            reconcile_interrupted_report_writer_tasks=(
+                _reconcile_interrupted_report_writer_tasks
+            ),
+        ),
+    )
     app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
