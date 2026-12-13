@@ -26,6 +26,7 @@ from .domain_primitives import (
     ctf_flag_scan,
     forensics_inspect,
 )
+from .external_domain_tools import build_external_domain_handlers
 from .providers import (
     BrowserAdapter,
     HttpAdapter,
@@ -471,6 +472,9 @@ def build_domain_pack_registry(
             provider,
             runner=process_runner,
         )
+    external_handlers = build_external_domain_handlers(
+        process_runner or LocalProcessRunner()
+    )
     process_sessions: dict[str, PersistentShellSession] = {}
     process_sessions_lock = RLock()
 
@@ -775,12 +779,52 @@ def build_domain_pack_registry(
                             "encoding": {"type": "string", "enum": ["ascii", "utf16le", "both"], "required": False},
                         },
                     ),
+                    _descriptor(
+                        "binary.disassemble",
+                        ("binary", "reverse"),
+                        "Disassemble a workspace binary with objdump using a fixed read-only command.",
+                        scope_type="workspace",
+                        metadata={"required_binary": "objdump"},
+                        input_schema={
+                            "path": {"type": "string", "required": True},
+                            "start_address": {"type": "string", "required": False},
+                            "stop_address": {"type": "string", "required": False},
+                        },
+                    ),
+                    _descriptor(
+                        "binary.symbols",
+                        ("binary", "reverse"),
+                        "List binary symbols and dynamic symbols with readelf.",
+                        scope_type="workspace",
+                        metadata={"required_binary": "readelf"},
+                        input_schema={"path": {"type": "string", "required": True}},
+                    ),
+                    _descriptor(
+                        "binary.security",
+                        ("binary", "reverse"),
+                        "Inspect binary exploit mitigations with checksec.",
+                        scope_type="workspace",
+                        metadata={"required_binary": "checksec"},
+                        input_schema={"path": {"type": "string", "required": True}},
+                    ),
                 ),
             ),
             {},
             capability_handlers={
                 "binary.inspect": {CapabilityProviderKind.PYTHON_RUNTIME: binary_inspect},
                 "binary.strings": {CapabilityProviderKind.PYTHON_RUNTIME: binary_strings},
+                "binary.disassemble": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["binary.disassemble"],
+                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["binary.disassemble"],
+                },
+                "binary.symbols": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["binary.symbols"],
+                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["binary.symbols"],
+                },
+                "binary.security": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["binary.security"],
+                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["binary.security"],
+                },
             },
         ),
         CapabilityPack(
@@ -800,9 +844,36 @@ def build_domain_pack_registry(
                             "base64": {"type": "string", "required": False},
                         },
                     ),
+                    _descriptor(
+                        "forensics.metadata",
+                        ("forensics", "metadata"),
+                        "Read bounded artifact metadata as JSON with exiftool.",
+                        scope_type="workspace",
+                        metadata={"required_binary": "exiftool"},
+                        input_schema={"path": {"type": "string", "required": True}},
+                    ),
+                    _descriptor(
+                        "forensics.pcap.summary",
+                        ("forensics", "network"),
+                        "Summarize a packet capture protocol hierarchy with tshark.",
+                        scope_type="workspace",
+                        metadata={"required_binary": "tshark"},
+                        input_schema={"path": {"type": "string", "required": True}},
+                    ),
                 ),
             ),
-            {CapabilityProviderKind.PYTHON_RUNTIME: forensics_inspect},
+            {},
+            capability_handlers={
+                "forensics.inspect": {CapabilityProviderKind.PYTHON_RUNTIME: forensics_inspect},
+                "forensics.metadata": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["forensics.metadata"],
+                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["forensics.metadata"],
+                },
+                "forensics.pcap.summary": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["forensics.pcap.summary"],
+                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["forensics.pcap.summary"],
+                },
+            },
         ),
         CapabilityPack(
             CapabilityPackDefinition(

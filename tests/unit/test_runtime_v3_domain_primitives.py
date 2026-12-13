@@ -170,7 +170,12 @@ def test_new_cross_domain_capabilities_are_discoverable(tmp_path: Path) -> None:
         "crypto.number_theory",
         "binary.inspect",
         "binary.strings",
+        "binary.disassemble",
+        "binary.symbols",
+        "binary.security",
         "forensics.inspect",
+        "forensics.metadata",
+        "forensics.pcap.summary",
         "ctf.archive.list",
         "ctf.flag.scan",
     } <= capability_ids

@@ -61,6 +61,8 @@ Current first-party pack depth includes:
 - encoding/hash/classical transforms and bounded number-theory operations in `crypto`;
 - binary identity, hashes, entropy, ELF metadata and bounded ASCII/UTF-16 strings in `binary-re`;
 - media identity, filesystem metadata and embedded-signature offsets in `forensics`;
+- fixed-argv external analysis for binary disassembly/symbols/mitigations and forensic metadata/PCAP
+  protocol hierarchy. Missing binaries remain explicit observation errors and do not crash the run;
 - safe ZIP/TAR listing and generic flag-candidate discovery in `ctf`. A flag candidate is an
   observation only and never an accepted result without an evaluator or verifier.
 
