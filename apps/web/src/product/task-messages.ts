@@ -52,7 +52,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   eval_report_not_accepted: "task.next.evalReportNotAccepted",
   no_work_look_for_more_surface: "task.next.noWorkLookForMoreSurface",
   work_selected_obligation: "task.next.workSelectedObligation",
-  adjust_maintenance_filters: "task.next.adjustMaintenanceFilters",
   inspect_leases_and_heartbeat: "task.next.inspectLeasesAndHeartbeat",
   tick_worker_or_inspect_reports: "task.next.tickWorkerOrInspectReports",
   run_new_dispatch: "task.next.runNewDispatch",
@@ -85,7 +84,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   // What a dispatch decision or a worker's own default asks for next.
   resolve_operator_gate: "task.next.resolveOperatorGate",
   review_deferred_lanes_and_retry: "task.next.reviewDeferredLanesAndRetry",
-  use_agent_worker_or_diagnostics: "task.next.useAgentWorkerOrDiagnostics",
   direct_report_writer_running: "task.next.directReportWriterRunning",
   enable_worker_pool: "task.next.enableWorkerPool",
   resume_pool_after_blockers: "task.next.resumePoolAfterBlockers",

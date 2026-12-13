@@ -101,7 +101,11 @@ def test_product_app_has_one_execution_authority() -> None:
         "_require_legacy_execution",
     ):
         assert forbidden not in source
-    assert "register_runtime_v3_routes" in source
+    integration = (
+        ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_app_integration.py"
+    ).read_text(encoding="utf-8")
+    assert "install_runtime_v3_product_surface" in source
+    assert "register_runtime_v3_routes" in integration
 
 
 def test_legacy_attack_chain_and_action_governance_writes_cannot_return() -> None:

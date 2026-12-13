@@ -1,6 +1,8 @@
 /** Historical task next-action codes retained so old run records still render. */
 
 export const LEGACY_TASK_NEXT_ACTION_CODE_KEYS: Record<string, string> = {
+  adjust_maintenance_filters: "task.next.adjustMaintenanceFilters",
+  use_agent_worker_or_diagnostics: "task.next.useAgentWorkerOrDiagnostics",
   host_run_terminal_task_closed: "task.next.hostRunTerminalTaskClosed",
   superseded_by_newer_asm_generation: "task.next.supersededByNewerAsmGeneration",
   superseded_before_execution: "task.next.supersededBeforeExecution",
