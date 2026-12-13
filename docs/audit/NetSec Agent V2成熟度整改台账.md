@@ -3944,3 +3944,41 @@ object 消费。`app.py` 不再 import 这 13 个 route registrar，也不重复
 
 定向验证：create_app、Runtime V3 API/scope/execution/frontend/legacy、mission report、interactions、
 knowledge usage 共 `66 passed`；Ruff、compileall、`git diff --check` 通过。
+
+### R232 Control-plane 组合边界最终收口（2026-12-13）
+
+继续删除 `create_app()` 的最后一批内联装配和旧聚合层入口：
+
+- platform/governance、hooks、schedules、notifications、secrets 路由进入
+  `platform_route_composition.py`；启动期 secret mirror 同属该组合边界；
+- Skill engagement selection 写路径移入 `route_skills.py`，由 engagement 与 mission
+  两个入口复用同一领域命令；
+- governance token middleware、多租户 owner/knowledge guard、应用 lifespan、
+  engagement WebSocket 和 ContractViolation handler 分别拥有独立模块；
+- `create_app()` 不再包含任何 `@app.*` 内联注册，新增架构门直接禁止回流；
+- 以跨仓库 AST 可达性图复核 `app_helpers.py`，只删除真正外部零引用、内部零调用且不在
+  `__all__` 的 `_tool_envelope_command`。
+
+该结构批次的 clean commit `1bfcc8850` 通过完整离线门：
+
+- release regression：unit `3556 passed`、guard `174 passed`、
+  deterministic replay `87/87`、frontend typecheck/build/bundle PASS、failures `0`；
+- holdout：`139 passed`；
+- wheel：416 entries，legacy runtime / scheduler / worker / retired action route
+  forbidden entries 为 `0`，新增组合模块全部入包。
+
+### R233 AgentKernel.run 动作状态机拆分（2026-12-13）
+
+`AgentKernel.run()` 原为 995 行，同时包含 provider retry、上下文构建、动作校验、
+Tool 执行、observation/claim/Judge、evaluator submission 和 finish verification。
+
+本轮先按模型公开动作的稳定语义拆分，不改变事件顺序、checkpoint、异常归一化或终止规则：
+
+- `_handle_finish_action`：finish 前置条件、verifier 和 verification terminal/pause；
+- `_handle_solution_submission`：evaluator 提交、反馈 observation 与官方 verdict；
+- `_record_model_observation_action`：普通 observation 与 claim/Judge/verdict 路径；
+- `_execute_tool_action`：platform-only 参数拒绝、capability 拒绝、tool start/finish/failed；
+- 新增架构门要求 `run()` 保持不超过 600 行，并必须委托上述四个动作处理器。
+
+规模：`run()` 995 -> 556 行。定向验证：kernel、termination、Judge、recovery、
+fault recovery、vertical slice 共 `35 passed`；Ruff、compileall、`git diff --check` 通过。

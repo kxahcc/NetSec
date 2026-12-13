@@ -288,3 +288,23 @@ def test_create_app_has_no_inline_app_decorators() -> None:
     assert "def install_exception_handlers(" in handlers
     assert '@app.exception_handler(ContractViolation)' in handlers
 
+
+def test_kernel_run_delegates_action_state_machines() -> None:
+    source = (RUNTIME / "kernel.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    run = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "run"
+    )
+    run_source = ast.get_source_segment(source, run) or ""
+    assert run.end_lineno - run.lineno + 1 <= 600
+    for handler in (
+        "_handle_finish_action",
+        "_handle_solution_submission",
+        "_record_model_observation_action",
+        "_execute_tool_action",
+    ):
+        assert f"self.{handler}(" in run_source
+        assert f"def {handler}(" in source
+

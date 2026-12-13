@@ -690,6 +690,533 @@ class AgentKernel:
             steps=tuple(self._steps_by_run.get(run_id, ())),
         )
 
+    def _handle_finish_action(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> KernelResult | None:
+        pending_mutation_ids = tuple(
+            self._mutation_state(observations).get("pending", {})
+        )
+        finish_decision = self.termination_evaluator.evaluate_finish(
+            task,
+            has_verifier=self.verifier is not None,
+            pending_mutation_ids=pending_mutation_ids,
+        )
+        if finish_decision.requires_evaluator:
+            observation = Observation(
+                observation_id=f"obs-{run_id}-{step}-evaluator-required",
+                run_id=run_id,
+                step=step,
+                kind="completion_blocked",
+                status="blocked",
+                source_capability="evaluator",
+                trust_level="platform",
+                summary=finish_decision.feedback,
+            )
+            observations.append(observation)
+            self._record_observation(
+                run_id,
+                step,
+                observation,
+                next_step=step + 1,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+            return None
+        if finish_decision.requires_cleanup:
+            observation = Observation(
+                observation_id=f"obs-{run_id}-{step}-cleanup-required",
+                run_id=run_id,
+                step=step,
+                kind="cleanup_required",
+                status="blocked",
+                cleanup_required=False,
+                source_capability="platform",
+                trust_level="platform",
+                summary=finish_decision.feedback,
+            )
+            observations.append(observation)
+            self._record_observation(
+                run_id,
+                step,
+                observation,
+                next_step=step + 1,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+            return None
+        if finish_decision.status is not None:
+            assert finish_decision.reason is not None
+            return self._terminal(
+                task=task,
+                run_id=run_id,
+                status=finish_decision.status,
+                reason=finish_decision.reason,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+        try:
+            verification = self.verifier.verify(
+                task, action, tuple(observations)
+            )
+        except Exception as exc:  # noqa: BLE001
+            observation = Observation(
+                observation_id=f"obs-{run_id}-{step}-verifier",
+                run_id=run_id,
+                step=step,
+                kind="verification_error",
+                status="error",
+                error_code=ActionErrorCode.PROVIDER_ERROR,
+                source_capability="verifier",
+                trust_level="platform",
+                summary=f"{type(exc).__name__}: {exc}",
+            )
+            observations.append(observation)
+            self._record_observation(
+                run_id,
+                step,
+                observation,
+                next_step=step + 1,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+            return None
+        terminal_decision = self.termination_evaluator.classify_verification(
+            verification.status,
+            verification.message,
+        )
+        if terminal_decision.status is not None:
+            assert terminal_decision.reason is not None
+            return self._terminal(
+                task=task,
+                run_id=run_id,
+                status=terminal_decision.status,
+                reason=terminal_decision.reason,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+        if terminal_decision.pause:
+            assert terminal_decision.reason is not None
+            return self._pause(
+                task=task,
+                run_id=run_id,
+                step=step,
+                reason=terminal_decision.reason,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-verification",
+            run_id=run_id,
+            step=step,
+            kind="verification",
+            status="error",
+            source_capability="verifier",
+            trust_level="platform",
+            summary=terminal_decision.feedback,
+            payload={
+                "evidence_refs": list(verification.evidence_refs),
+                "usage": dict(
+                    getattr(self.verifier, "last_usage", {}) or {}
+                ),
+                "verifier_decision": dict(
+                    getattr(self.verifier, "last_decision", {}) or {}
+                ),
+            },
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+        return None
+
+    def _handle_solution_submission(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> tuple[EvaluatorFeedback | None, KernelResult | None]:
+        if self.evaluator is None:
+            latest_evaluator = EvaluatorFeedback(
+                status="unreachable",
+                message="no evaluator configured",
+            )
+        else:
+            try:
+                latest_evaluator = self.evaluator.submit(
+                    task, action, tuple(observations)
+                )
+            except Exception as exc:  # noqa: BLE001
+                latest_evaluator = EvaluatorFeedback(
+                    status="unreachable",
+                    message=f"{type(exc).__name__}: {exc}",
+                )
+        self._append_event(
+            run_id,
+            RunEventType.EVALUATOR_FEEDBACK,
+            {
+                "feedback": latest_evaluator.model_dump(mode="json"),
+                "summary": latest_evaluator.message,
+            },
+            actor="evaluator",
+            idempotency_key=f"evaluator:{run_id}:{step}",
+        )
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-evaluator",
+            run_id=run_id,
+            step=step,
+            kind="evaluator",
+            status=(
+                "ok"
+                if latest_evaluator.status == "accepted"
+                else "pending"
+                if latest_evaluator.status == "pending"
+                else "error"
+            ),
+            error_code=(
+                ActionErrorCode.EVALUATOR_REJECTED
+                if latest_evaluator.status == "rejected"
+                else None
+            ),
+            source_capability="evaluator",
+            trust_level="operator",
+            summary=latest_evaluator.message,
+            payload={
+                "accepted": latest_evaluator.status == "accepted",
+                "submission_id": latest_evaluator.submission_id,
+                "score": latest_evaluator.score,
+            },
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+        evaluator_decision = self.termination_evaluator.classify_evaluator(
+            latest_evaluator.status,
+            latest_evaluator.message,
+        )
+        if evaluator_decision.status is not None:
+            assert evaluator_decision.reason is not None
+            return latest_evaluator, self._terminal(
+                task=task,
+                run_id=run_id,
+                status=evaluator_decision.status,
+                reason=evaluator_decision.reason,
+                step=step,
+                observations=observations,
+                answer=action.solution,
+                latest_evaluator=latest_evaluator,
+            )
+        if evaluator_decision.pause:
+            assert evaluator_decision.reason is not None
+            return latest_evaluator, self._pause(
+                task=task,
+                run_id=run_id,
+                step=step,
+                reason=evaluator_decision.reason,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+        return latest_evaluator, None
+
+    def _record_model_observation_action(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> None:
+        claim_evidence_refs = (
+            action.evidence_refs
+            or self._claim_evidence_refs(observations)
+        )
+        if (
+            self.judge is not None
+            and self.evidence_ledger is not None
+            and claim_evidence_refs
+        ):
+            try:
+                claim = self.evidence_ledger.submit_claim(
+                    run_id=run_id,
+                    step=step,
+                    summary=action.observation,
+                    evidence_refs=claim_evidence_refs,
+                )
+                self._append_event(
+                    run_id,
+                    RunEventType.CLAIM_SUBMITTED,
+                    {
+                        "claim": claim.model_dump(mode="json"),
+                        "summary": claim.summary,
+                    },
+                    actor="model",
+                    idempotency_key=f"claim:{claim.claim_id}",
+                )
+                evidence_payload = tuple(
+                    self.evidence_ledger.evidence(item).model_dump(mode="json")
+                    for item in claim.evidence_refs
+                )
+                decision = self.judge.judge(claim, evidence_payload)
+                verdict = self.evidence_ledger.ingest_judge_decision(
+                    claim,
+                    decision,
+                )
+                self._append_event(
+                    run_id,
+                    RunEventType.VERDICT_RECORDED,
+                    {
+                        "claim": claim.model_dump(mode="json"),
+                        "decision": decision.model_dump(mode="json"),
+                        "verdict": verdict.model_dump(mode="json"),
+                        "usage": dict(
+                            getattr(self.judge, "last_usage", {}) or {}
+                        ),
+                        "summary": decision.reason,
+                    },
+                    actor="judge",
+                    idempotency_key=f"verdict:{verdict.verdict_id}",
+                )
+                records = tuple(
+                    self.evidence_ledger.evidence(item)
+                    for item in verdict.evidence_refs
+                )
+                observation = Observation(
+                    observation_id=f"obs-{run_id}-{step}-verdict",
+                    run_id=run_id,
+                    step=step,
+                    kind="verdict",
+                    status=(
+                        "ok"
+                        if verdict.status == "accepted"
+                        else "pending"
+                        if verdict.status == "pending"
+                        else "error"
+                    ),
+                    source_capability="judge",
+                    trust_level="platform",
+                    summary=decision.reason or claim.summary,
+                    target=records[0].target if records else "",
+                    evidence_refs=tuple(
+                        EvidenceRef(
+                            evidence_id=item.evidence_id,
+                            observation_id=item.observation_id,
+                            artifact=item.artifact,
+                            target=item.target,
+                            kind=item.kind,
+                            summary=item.summary,
+                        )
+                        for item in records
+                    ),
+                    payload={
+                        "claim_id": claim.claim_id,
+                        "verdict_id": verdict.verdict_id,
+                        "verdict_status": verdict.status,
+                        "canonical_finding_id": verdict.canonical_finding_id,
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - claim feedback is recoverable
+                observation = Observation(
+                    observation_id=f"obs-{run_id}-{step}-claim-error",
+                    run_id=run_id,
+                    step=step,
+                    kind="claim_error",
+                    status="error",
+                    error_code=ActionErrorCode.INVALID_ARGUMENT,
+                    source_capability="judge",
+                    trust_level="platform",
+                    summary=f"{type(exc).__name__}: {exc}",
+                )
+            observations.append(observation)
+            stored = self._record_observation(
+                run_id,
+                step,
+                observation,
+                next_step=step + 1,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+            observations[-1] = stored
+            return
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-model",
+            run_id=run_id,
+            step=step,
+            kind="model_observation",
+            status="ok",
+            source_capability="",
+            trust_level="model",
+            summary=action.observation,
+            payload={"evidence_ref_ids": list(action.evidence_refs)},
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+        return
+
+    def _execute_tool_action(
+        self,
+        *,
+        run_id: str,
+        task: TaskSpec,
+        step: int,
+        action: AgentAction,
+        action_id: str,
+        rejected: bool,
+        pending: Mapping[str, Any] | None,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> None:
+        platform_only_arguments = platform_only_fields(action.arguments)
+        if platform_only_arguments:
+            observation = Observation(
+                observation_id=f"obs-{run_id}-{step}-internal-argument",
+                run_id=run_id,
+                step=step,
+                kind="model_protocol_error",
+                status="blocked",
+                error_code=ActionErrorCode.INVALID_ARGUMENT,
+                source_capability=action.tool_id,
+                trust_level="platform",
+                summary=(
+                    "tool arguments contain platform-only fields: "
+                    + ",".join(platform_only_arguments)
+                ),
+            )
+            observations.append(observation)
+            self._record_observation(
+                run_id,
+                step,
+                observation,
+                next_step=step + 1,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+            return
+        if rejected:
+            observation = Observation(
+                observation_id=f"obs-{run_id}-{step}-capability",
+                run_id=run_id,
+                step=step,
+                kind="capability_error",
+                status="blocked",
+                error_code=ActionErrorCode.CAPABILITY_UNAVAILABLE,
+                source_capability=action.tool_id,
+                trust_level="capability",
+                summary="capability is not enabled for this task",
+            )
+            observations.append(observation)
+            self._record_observation(
+                run_id,
+                step,
+                observation,
+                next_step=step + 1,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+            )
+            return
+        assert pending is not None
+        started_invocation = ToolInvocation.model_validate(
+            pending["invocation"]
+        ).model_copy(update={"status": "running"})
+        self._append_event(
+            run_id,
+            RunEventType.TOOL_STARTED,
+            {
+                "action_id": action_id,
+                "call_id": pending["call_id"],
+                "capability_id": action.tool_id,
+                "provider": self.provider_identity,
+                "invocation": started_invocation.model_dump(mode="json"),
+                "summary": "tool invocation started",
+            },
+            actor="capability",
+            idempotency_key=f"tool-start:{action_id}",
+            checkpoint=self._checkpoint(
+                run_id=run_id,
+                observations=observations,
+                next_step=step,
+                latest_evaluator=latest_evaluator,
+                pending_action=pending,
+            ),
+        )
+        try:
+            observation = self.tools.execute(run_id, step, action, task)
+            tool_event = RunEventType.TOOL_COMPLETED
+        except Exception as exc:  # noqa: BLE001
+            observation = self._tool_error_observation(
+                run_id=run_id,
+                step=step,
+                capability_id=action.tool_id,
+                error=exc,
+            )
+            tool_event = RunEventType.TOOL_FAILED
+        finished_invocation = started_invocation.model_copy(
+            update={
+                "status": (
+                    "completed"
+                    if tool_event == RunEventType.TOOL_COMPLETED
+                    else "failed"
+                ),
+                "completed_at": datetime.now(timezone.utc),
+                "error_code": observation.error_code,
+                "summary": observation.summary,
+            }
+        )
+        self._append_event(
+            run_id,
+            tool_event,
+            {
+                "action_id": action_id,
+                "call_id": pending["call_id"],
+                "capability_id": action.tool_id,
+                "observation_id": observation.observation_id,
+                "invocation": finished_invocation.model_dump(mode="json"),
+                "summary": observation.summary,
+            },
+            actor="capability",
+            idempotency_key=f"tool-finish:{action_id}",
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+        return
+
     def _close_snapshot(
         self,
         *,
@@ -1605,147 +2132,16 @@ class AgentKernel:
             )
 
             if action.kind == ActionKind.FINISH:
-                pending_mutation_ids = tuple(
-                    self._mutation_state(observations).get("pending", {})
-                )
-                finish_decision = self.termination_evaluator.evaluate_finish(
-                    task,
-                    has_verifier=self.verifier is not None,
-                    pending_mutation_ids=pending_mutation_ids,
-                )
-                if finish_decision.requires_evaluator:
-                    observation = Observation(
-                        observation_id=f"obs-{run_id}-{step}-evaluator-required",
-                        run_id=run_id,
-                        step=step,
-                        kind="completion_blocked",
-                        status="blocked",
-                        source_capability="evaluator",
-                        trust_level="platform",
-                        summary=finish_decision.feedback,
-                    )
-                    observations.append(observation)
-                    self._record_observation(
-                        run_id,
-                        step,
-                        observation,
-                        next_step=step + 1,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-                    continue
-                if finish_decision.requires_cleanup:
-                    observation = Observation(
-                        observation_id=f"obs-{run_id}-{step}-cleanup-required",
-                        run_id=run_id,
-                        step=step,
-                        kind="cleanup_required",
-                        status="blocked",
-                        cleanup_required=False,
-                        source_capability="platform",
-                        trust_level="platform",
-                        summary=finish_decision.feedback,
-                    )
-                    observations.append(observation)
-                    self._record_observation(
-                        run_id,
-                        step,
-                        observation,
-                        next_step=step + 1,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-                    continue
-                if finish_decision.status is not None:
-                    assert finish_decision.reason is not None
-                    return self._terminal(
-                        task=task,
-                        run_id=run_id,
-                        status=finish_decision.status,
-                        reason=finish_decision.reason,
-                        step=step,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-                try:
-                    verification = self.verifier.verify(
-                        task, action, tuple(observations)
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    observation = Observation(
-                        observation_id=f"obs-{run_id}-{step}-verifier",
-                        run_id=run_id,
-                        step=step,
-                        kind="verification_error",
-                        status="error",
-                        error_code=ActionErrorCode.PROVIDER_ERROR,
-                        source_capability="verifier",
-                        trust_level="platform",
-                        summary=f"{type(exc).__name__}: {exc}",
-                    )
-                    observations.append(observation)
-                    self._record_observation(
-                        run_id,
-                        step,
-                        observation,
-                        next_step=step + 1,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-                    continue
-                terminal_decision = self.termination_evaluator.classify_verification(
-                    verification.status,
-                    verification.message,
-                )
-                if terminal_decision.status is not None:
-                    assert terminal_decision.reason is not None
-                    return self._terminal(
-                        task=task,
-                        run_id=run_id,
-                        status=terminal_decision.status,
-                        reason=terminal_decision.reason,
-                        step=step,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-                if terminal_decision.pause:
-                    assert terminal_decision.reason is not None
-                    return self._pause(
-                        task=task,
-                        run_id=run_id,
-                        step=step,
-                        reason=terminal_decision.reason,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-                observation = Observation(
-                    observation_id=f"obs-{run_id}-{step}-verification",
+                outcome = self._handle_finish_action(
+                    task=task,
                     run_id=run_id,
                     step=step,
-                    kind="verification",
-                    status="error",
-                    source_capability="verifier",
-                    trust_level="platform",
-                    summary=terminal_decision.feedback,
-                    payload={
-                        "evidence_refs": list(verification.evidence_refs),
-                        "usage": dict(
-                            getattr(self.verifier, "last_usage", {}) or {}
-                        ),
-                        "verifier_decision": dict(
-                            getattr(self.verifier, "last_decision", {}) or {}
-                        ),
-                    },
-                )
-                observations.append(observation)
-                self._record_observation(
-                    run_id,
-                    step,
-                    observation,
-                    next_step=step + 1,
+                    action=action,
                     observations=observations,
                     latest_evaluator=latest_evaluator,
                 )
+                if outcome is not None:
+                    return outcome
                 continue
 
             if action.kind == ActionKind.ASK:
@@ -1759,345 +2155,37 @@ class AgentKernel:
                 )
 
             if action.kind == ActionKind.SUBMIT_SOLUTION:
-                if self.evaluator is None:
-                    latest_evaluator = EvaluatorFeedback(
-                        status="unreachable",
-                        message="no evaluator configured",
-                    )
-                else:
-                    try:
-                        latest_evaluator = self.evaluator.submit(
-                            task, action, tuple(observations)
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        latest_evaluator = EvaluatorFeedback(
-                            status="unreachable",
-                            message=f"{type(exc).__name__}: {exc}",
-                        )
-                self._append_event(
-                    run_id,
-                    RunEventType.EVALUATOR_FEEDBACK,
-                    {
-                        "feedback": latest_evaluator.model_dump(mode="json"),
-                        "summary": latest_evaluator.message,
-                    },
-                    actor="evaluator",
-                    idempotency_key=f"evaluator:{run_id}:{step}",
-                )
-                observation = Observation(
-                    observation_id=f"obs-{run_id}-{step}-evaluator",
+                latest_evaluator, outcome = self._handle_solution_submission(
+                    task=task,
                     run_id=run_id,
                     step=step,
-                    kind="evaluator",
-                    status=(
-                        "ok"
-                        if latest_evaluator.status == "accepted"
-                        else "pending"
-                        if latest_evaluator.status == "pending"
-                        else "error"
-                    ),
-                    error_code=(
-                        ActionErrorCode.EVALUATOR_REJECTED
-                        if latest_evaluator.status == "rejected"
-                        else None
-                    ),
-                    source_capability="evaluator",
-                    trust_level="operator",
-                    summary=latest_evaluator.message,
-                    payload={
-                        "accepted": latest_evaluator.status == "accepted",
-                        "submission_id": latest_evaluator.submission_id,
-                        "score": latest_evaluator.score,
-                    },
-                )
-                observations.append(observation)
-                self._record_observation(
-                    run_id,
-                    step,
-                    observation,
-                    next_step=step + 1,
+                    action=action,
                     observations=observations,
                     latest_evaluator=latest_evaluator,
                 )
-                evaluator_decision = self.termination_evaluator.classify_evaluator(
-                    latest_evaluator.status,
-                    latest_evaluator.message,
-                )
-                if evaluator_decision.status is not None:
-                    assert evaluator_decision.reason is not None
-                    return self._terminal(
-                        task=task,
-                        run_id=run_id,
-                        status=evaluator_decision.status,
-                        reason=evaluator_decision.reason,
-                        step=step,
-                        observations=observations,
-                        answer=action.solution,
-                        latest_evaluator=latest_evaluator,
-                    )
-                if evaluator_decision.pause:
-                    assert evaluator_decision.reason is not None
-                    return self._pause(
-                        task=task,
-                        run_id=run_id,
-                        step=step,
-                        reason=evaluator_decision.reason,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
+                if outcome is not None:
+                    return outcome
                 continue
 
             if action.kind == ActionKind.OBSERVATION:
-                claim_evidence_refs = (
-                    action.evidence_refs
-                    or self._claim_evidence_refs(observations)
-                )
-                if (
-                    self.judge is not None
-                    and self.evidence_ledger is not None
-                    and claim_evidence_refs
-                ):
-                    try:
-                        claim = self.evidence_ledger.submit_claim(
-                            run_id=run_id,
-                            step=step,
-                            summary=action.observation,
-                            evidence_refs=claim_evidence_refs,
-                        )
-                        self._append_event(
-                            run_id,
-                            RunEventType.CLAIM_SUBMITTED,
-                            {
-                                "claim": claim.model_dump(mode="json"),
-                                "summary": claim.summary,
-                            },
-                            actor="model",
-                            idempotency_key=f"claim:{claim.claim_id}",
-                        )
-                        evidence_payload = tuple(
-                            self.evidence_ledger.evidence(item).model_dump(mode="json")
-                            for item in claim.evidence_refs
-                        )
-                        decision = self.judge.judge(claim, evidence_payload)
-                        verdict = self.evidence_ledger.ingest_judge_decision(
-                            claim,
-                            decision,
-                        )
-                        self._append_event(
-                            run_id,
-                            RunEventType.VERDICT_RECORDED,
-                            {
-                                "claim": claim.model_dump(mode="json"),
-                                "decision": decision.model_dump(mode="json"),
-                                "verdict": verdict.model_dump(mode="json"),
-                                "usage": dict(
-                                    getattr(self.judge, "last_usage", {}) or {}
-                                ),
-                                "summary": decision.reason,
-                            },
-                            actor="judge",
-                            idempotency_key=f"verdict:{verdict.verdict_id}",
-                        )
-                        records = tuple(
-                            self.evidence_ledger.evidence(item)
-                            for item in verdict.evidence_refs
-                        )
-                        observation = Observation(
-                            observation_id=f"obs-{run_id}-{step}-verdict",
-                            run_id=run_id,
-                            step=step,
-                            kind="verdict",
-                            status=(
-                                "ok"
-                                if verdict.status == "accepted"
-                                else "pending"
-                                if verdict.status == "pending"
-                                else "error"
-                            ),
-                            source_capability="judge",
-                            trust_level="platform",
-                            summary=decision.reason or claim.summary,
-                            target=records[0].target if records else "",
-                            evidence_refs=tuple(
-                                EvidenceRef(
-                                    evidence_id=item.evidence_id,
-                                    observation_id=item.observation_id,
-                                    artifact=item.artifact,
-                                    target=item.target,
-                                    kind=item.kind,
-                                    summary=item.summary,
-                                )
-                                for item in records
-                            ),
-                            payload={
-                                "claim_id": claim.claim_id,
-                                "verdict_id": verdict.verdict_id,
-                                "verdict_status": verdict.status,
-                                "canonical_finding_id": verdict.canonical_finding_id,
-                            },
-                        )
-                    except Exception as exc:  # noqa: BLE001 - claim feedback is recoverable
-                        observation = Observation(
-                            observation_id=f"obs-{run_id}-{step}-claim-error",
-                            run_id=run_id,
-                            step=step,
-                            kind="claim_error",
-                            status="error",
-                            error_code=ActionErrorCode.INVALID_ARGUMENT,
-                            source_capability="judge",
-                            trust_level="platform",
-                            summary=f"{type(exc).__name__}: {exc}",
-                        )
-                    observations.append(observation)
-                    stored = self._record_observation(
-                        run_id,
-                        step,
-                        observation,
-                        next_step=step + 1,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-                    observations[-1] = stored
-                    continue
-                observation = Observation(
-                    observation_id=f"obs-{run_id}-{step}-model",
+                self._record_model_observation_action(
                     run_id=run_id,
                     step=step,
-                    kind="model_observation",
-                    status="ok",
-                    source_capability="",
-                    trust_level="model",
-                    summary=action.observation,
-                    payload={"evidence_ref_ids": list(action.evidence_refs)},
-                )
-                observations.append(observation)
-                self._record_observation(
-                    run_id,
-                    step,
-                    observation,
-                    next_step=step + 1,
+                    action=action,
                     observations=observations,
                     latest_evaluator=latest_evaluator,
                 )
                 continue
 
             if action.kind == ActionKind.TOOL:
-                platform_only_arguments = platform_only_fields(action.arguments)
-                if platform_only_arguments:
-                    observation = Observation(
-                        observation_id=f"obs-{run_id}-{step}-internal-argument",
-                        run_id=run_id,
-                        step=step,
-                        kind="model_protocol_error",
-                        status="blocked",
-                        error_code=ActionErrorCode.INVALID_ARGUMENT,
-                        source_capability=action.tool_id,
-                        trust_level="platform",
-                        summary=(
-                            "tool arguments contain platform-only fields: "
-                            + ",".join(platform_only_arguments)
-                        ),
-                    )
-                    observations.append(observation)
-                    self._record_observation(
-                        run_id,
-                        step,
-                        observation,
-                        next_step=step + 1,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-                    continue
-                if rejected:
-                    observation = Observation(
-                        observation_id=f"obs-{run_id}-{step}-capability",
-                        run_id=run_id,
-                        step=step,
-                        kind="capability_error",
-                        status="blocked",
-                        error_code=ActionErrorCode.CAPABILITY_UNAVAILABLE,
-                        source_capability=action.tool_id,
-                        trust_level="capability",
-                        summary="capability is not enabled for this task",
-                    )
-                    observations.append(observation)
-                    self._record_observation(
-                        run_id,
-                        step,
-                        observation,
-                        next_step=step + 1,
-                        observations=observations,
-                        latest_evaluator=latest_evaluator,
-                    )
-                    continue
-                assert pending is not None
-                started_invocation = ToolInvocation.model_validate(
-                    pending["invocation"]
-                ).model_copy(update={"status": "running"})
-                self._append_event(
-                    run_id,
-                    RunEventType.TOOL_STARTED,
-                    {
-                        "action_id": action_id,
-                        "call_id": pending["call_id"],
-                        "capability_id": action.tool_id,
-                        "provider": self.provider_identity,
-                        "invocation": started_invocation.model_dump(mode="json"),
-                        "summary": "tool invocation started",
-                    },
-                    actor="capability",
-                    idempotency_key=f"tool-start:{action_id}",
-                    checkpoint=self._checkpoint(
-                        run_id=run_id,
-                        observations=observations,
-                        next_step=step,
-                        latest_evaluator=latest_evaluator,
-                        pending_action=pending,
-                    ),
-                )
-                try:
-                    observation = self.tools.execute(run_id, step, action, task)
-                    tool_event = RunEventType.TOOL_COMPLETED
-                except Exception as exc:  # noqa: BLE001
-                    observation = self._tool_error_observation(
-                        run_id=run_id,
-                        step=step,
-                        capability_id=action.tool_id,
-                        error=exc,
-                    )
-                    tool_event = RunEventType.TOOL_FAILED
-                finished_invocation = started_invocation.model_copy(
-                    update={
-                        "status": (
-                            "completed"
-                            if tool_event == RunEventType.TOOL_COMPLETED
-                            else "failed"
-                        ),
-                        "completed_at": datetime.now(timezone.utc),
-                        "error_code": observation.error_code,
-                        "summary": observation.summary,
-                    }
-                )
-                self._append_event(
-                    run_id,
-                    tool_event,
-                    {
-                        "action_id": action_id,
-                        "call_id": pending["call_id"],
-                        "capability_id": action.tool_id,
-                        "observation_id": observation.observation_id,
-                        "invocation": finished_invocation.model_dump(mode="json"),
-                        "summary": observation.summary,
-                    },
-                    actor="capability",
-                    idempotency_key=f"tool-finish:{action_id}",
-                )
-                observations.append(observation)
-                self._record_observation(
-                    run_id,
-                    step,
-                    observation,
-                    next_step=step + 1,
+                self._execute_tool_action(
+                    run_id=run_id,
+                    task=task,
+                    step=step,
+                    action=action,
+                    action_id=action_id,
+                    rejected=rejected,
+                    pending=pending,
                     observations=observations,
                     latest_evaluator=latest_evaluator,
                 )
