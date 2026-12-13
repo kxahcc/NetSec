@@ -92,7 +92,11 @@ def test_evidence_is_redacted_and_internal_ids_are_not_projected_to_the_model() 
         ),
     )
 
-    assert context.evidence_pointers == ()
+    assert len(context.evidence_pointers) == 1
+    assert context.evidence_pointers[0]["evidence_id"] == "evidence-1"
+    assert context.evidence_pointers[0]["target"] == "http://target.test"
+    assert "[REDACTED]" in context.evidence_pointers[0]["summary"]
+    assert context.workboard.evidence_ids == ("evidence-1",)
     assert context.history[0]["has_evidence"] is True
     assert "observation_id" not in context.history[0]
     assert "evidence_ids" not in context.history[0]
@@ -135,11 +139,63 @@ def test_context_exposes_bounded_output_and_artifact_pointer() -> None:
 
     assert context.latest_observations[0]["output_excerpt"] == "HTTP 200\nproof-marker"
     assert context.latest_observations[0]["has_artifact"] is True
-    assert context.evidence_pointers == ()
+    assert len(context.evidence_pointers) == 1
+    pointer = context.evidence_pointers[0]
+    assert pointer["evidence_id"] == "evidence-1"
+    assert pointer["observation_id"] == "obs-1"
+    assert pointer["artifact_id"] == "artifact-1"
+    assert pointer["artifact_uri"] == "artifact://artifact-1"
+    assert context.workboard.evidence_ids == ("evidence-1",)
     assert context.history[0]["output_excerpt"] == "HTTP 200\nproof-marker"
     assert context.history[0]["has_evidence"] is True
     assert context.history[0]["has_artifact"] is True
     assert "artifact_ids" not in context.history[0]
+
+
+def test_evidence_pointers_are_newest_first_deduplicated_and_bounded() -> None:
+    def observation(
+        step: int,
+        *evidence_ids: str,
+    ) -> Observation:
+        return Observation(
+            observation_id=f"obs-{step}",
+            run_id="run-pointers",
+            step=step,
+            kind="tool",
+            summary=f"observation {step}",
+            evidence_refs=tuple(
+                EvidenceRef(
+                    evidence_id=evidence_id,
+                    observation_id=f"obs-{step}",
+                    target="http://target.test",
+                    kind="http_response",
+                    summary=f"evidence {evidence_id}",
+                )
+                for evidence_id in evidence_ids
+            ),
+        )
+
+    context = RuntimeV3ContextBuilder(evidence_pointer_limit=3).build(
+        run_id="run-pointers",
+        step=3,
+        task=TaskSpec(task_id="task-pointers", objective="Inspect target."),
+        observations=(
+            observation(0, "evidence-old", "evidence-reused"),
+            observation(1, "evidence-middle"),
+            observation(2, "evidence-reused", "evidence-new"),
+        ),
+        capabilities=(),
+    )
+
+    assert [
+        item["evidence_id"] for item in context.evidence_pointers
+    ] == ["evidence-new", "evidence-reused", "evidence-middle"]
+    assert context.workboard.evidence_ids == (
+        "evidence-new",
+        "evidence-reused",
+        "evidence-middle",
+    )
+    assert context.workboard.observation_ids == ("obs-0", "obs-1", "obs-2")
 
 
 def test_context_exposes_capability_health_without_hiding_unavailable_work() -> None:

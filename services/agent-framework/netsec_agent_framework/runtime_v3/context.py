@@ -114,6 +114,37 @@ class RuntimeV3ContextBuilder:
             for item in observations
         )
         evidence_pointers: list[dict[str, str]] = []
+        seen_evidence_ids: set[str] = set()
+        for observation in reversed(tuple(observations)):
+            for evidence in reversed(observation.evidence_refs):
+                if evidence.evidence_id in seen_evidence_ids:
+                    continue
+                seen_evidence_ids.add(evidence.evidence_id)
+                artifact = evidence.artifact
+                evidence_pointers.append(
+                    {
+                        "evidence_id": evidence.evidence_id,
+                        "observation_id": evidence.observation_id,
+                        "kind": evidence.kind,
+                        "target": _redact(evidence.target),
+                        "summary": _redact(
+                            evidence.summary[: self.summary_chars]
+                        ),
+                        "artifact_id": (
+                            artifact.artifact_id if artifact is not None else ""
+                        ),
+                        "artifact_uri": (
+                            artifact.uri if artifact is not None else ""
+                        ),
+                        "artifact_sha256": (
+                            artifact.sha256 if artifact is not None else ""
+                        ),
+                    }
+                )
+                if len(evidence_pointers) >= self.evidence_pointer_limit:
+                    break
+            if len(evidence_pointers) >= self.evidence_pointer_limit:
+                break
         latest_error = next(
             (
                 _redact(item.summary[: self.summary_chars])
@@ -183,6 +214,12 @@ class RuntimeV3ContextBuilder:
                 open_observation_count=len(recent),
                 latest_error=latest_error,
                 restoration_required=bool(pending_mutation_ids),
+                observation_ids=tuple(
+                    item.observation_id for item in recent
+                ),
+                evidence_ids=tuple(
+                    item["evidence_id"] for item in evidence_pointers
+                ),
                 capability_guidance=capability_guidance,
                 pending_feedback=(
                     (_redact(latest_evaluator_feedback.message),)
