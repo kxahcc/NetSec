@@ -340,3 +340,19 @@ def test_report_revision_mutations_are_not_inlined_in_reporting() -> None:
         assert f"def {command}(" not in reporting
         assert f"def {command}(" in revisions
 
+
+def test_report_markdown_renderer_is_not_inlined_in_reporting() -> None:
+    reporting = (CONTROL / "reporting.py").read_text(encoding="utf-8")
+    renderer = (CONTROL / "report_markdown.py").read_text(encoding="utf-8")
+    assert "from .report_markdown import (" in reporting
+    for command in (
+        "_markdown_report",
+        "_markdown_findings_blocks",
+        "_markdown_section",
+        "_markdown_table",
+        "_with_evidence_index",
+        "_evidence_numbering",
+    ):
+        assert f"def {command}(" not in reporting
+        assert f"def {command}(" in renderer
+

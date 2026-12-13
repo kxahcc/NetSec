@@ -3986,6 +3986,22 @@ Tool 执行、observation/claim/Judge、evaluator submission 和 finish verifica
 recovery、fault recovery、vertical slice、architecture contract 共 `74 passed`；
 Ruff、compileall、`git diff --check` 通过。
 
+### R236 Markdown renderer 与 report aggregate 拆分（2026-12-13）
+
+`reporting.py` 仍混有 canonical fact projection 和纯 Markdown 格式化。本轮新增
+`report_markdown.py`，迁移只消费已冻结 `EngagementReportResponse`/`ReportSection` 的层：
+
+- `_markdown_report`、`_markdown_section`、`_markdown_findings_blocks`、`_markdown_table`；
+- evidence token 识别、连续编号与证据索引回写；
+- report model label、section header 推导、表格 cell 渲染；
+- 中英文 risk/category 标签、field label 表和 `REPORT_HEADER_WORDS` 单一来源。
+
+`reporting.py` 继续 re-export 原有测试/调用符号；新增架构门禁止 renderer 回流聚合文件。
+
+规模：`reporting.py` 7,892 -> 7,044；`report_markdown.py` 915 行。定向验证：
+全部 report unit/guard 与 architecture contract 共 `259 passed`；
+Ruff、compileall、`git diff --check` 通过。
+
 ### R235 Report revision 与正文变更边界拆分（2026-12-13）
 
 继续从 `reporting.py` 拆出可审计的报告生命周期变更，新增 `report_revisions.py`：
