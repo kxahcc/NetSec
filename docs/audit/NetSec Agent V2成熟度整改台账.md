@@ -4051,6 +4051,36 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R254 P3.0A agent capability surface closure（2026-12-14）
+
+P3.0A 已从“只有 profile/Skill 数据契约”收口为可执行 Agent surface：
+
+- 新增模型语义动作 `reflect` 与 `delegate`；二者不是固定 workflow，也不指定下一工具；
+- reflection 以 model-owned、append-only observation 持久化，ContextWorkboard 只投影有界
+  reflection 数量、最近 reflection 与最新 reflection，支持保留矛盾观察后的修订假设；
+- 新增通用 `DelegationPort`，Kernel 只按 profile 数据执行角色 allowlist、depth、attempt
+  budget 和 child step budget 校验；策略拒绝、provider 缺失和 provider 失败均返回类型化
+  observation；
+- delegation 使用 accepted action checkpoint；进程恢复后未知 delegation 不重放，保留
+  side-effect/cleanup 风险并禁止静默成功；
+- 新增 control-plane Skill registry adapter，只加载 profile 显式引用的 approved Skill；
+  version/status/path/body/provenance fail closed，不把整个 Skill library 装入 context；
+- portable Runtime V3 不依赖 control-plane Skill registry；
+- 同一 Kernel/scripted model 以两份 profile/Skill/tool policy 数据反事实运行，证明角色、
+  Skill 和能力可见性由数据改变，stable-prefix identity 同步变化；
+- requirement ledger 新增 `V3-P3-DELEGATION-PORT`、`V3-P3-REFLECTION-STATE`、
+  `V3-P3-SKILL-REGISTRY-ADAPTER`、`V3-P3-CROSS-PROFILE-REPLAY` 并为 verified。
+
+验证：全部 Runtime V3 `377 passed`；release unit `3613 passed`；guard `180 passed`；
+deterministic replay `87/87`；frontend typecheck/build/bundle 通过；holdout `154 passed`。
+所有正式结果绑定 clean code commit `2edcd963d84462436f7b12ca8195cf12647ade91`，
+`dirty=false`，release `failures=[]`。报告：
+
+- `runtime/tmp/r254-agent-surface-release.json`
+- `runtime/tmp/r254-agent-surface-holdout.json`
+
+未启动 live run。P3.0A 可标记完成；下一阶段才进入 P3.1 Provider Matrix。
+
 ### R253 P3.0A initial agent surface implementation（2026-12-14）
 
 首个 Agent-first 代码切片已落地：
