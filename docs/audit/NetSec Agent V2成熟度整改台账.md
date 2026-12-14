@@ -4051,6 +4051,35 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R257 P3.3 domain Agent surfaces closure（2026-12-14）
+
+Domain packs 的 Agent-facing surface 已按声明式数据收口：
+
+- 新增 `configs/runtime-v3-domain-agents.yaml`，覆盖 web、API、whitebox、crypto、
+  reverse、forensics、CTF、host 八类 task；
+- 每类 surface 提供 role、mission、versioned Skill、domain tool policy、
+  context/reflection limit、memory policy 和 expected pack association；
+- profile/Skill metadata 继续受 no-workflow guard 约束；YAML 本体也由测试扫描禁止
+  `workflow`、`tool_sequence`、`next_tools` 等固定流程字段；
+- RunManager 只在 task/adapter 尚未提供 profile/skills 时注入 domain surface，显式
+  adapter/task surface 优先；
+- domain surface 不覆盖 task/adapter/environment 的 capability pack 选择；
+- portable Runtime 在 domain agent config 缺失时仍可运行；
+- capability-floor 测试验证八类 surface 的 role、Skill 和真实 pack capability 同时进入
+  模型上下文；
+- real provider 与 cross-domain holdout 仍通过同一 AgentKernel、ToolRuntime、evidence、
+  Judge、terminal 和 report 链，不增加 domain workflow branch。
+
+验证：Runtime V3 `402 passed`；domain/pack/real-holdout/docs/architecture 定向 `74 passed`；
+release unit `3637 passed`、guard `180 passed`、deterministic replay `87/87`、frontend
+typecheck/build/bundle 通过；holdout `154 passed`。正式结果绑定 clean code commit
+`09c6269d08eb09b1ad8699c250537a18b09342a6`，`dirty=false`，release `failures=[]`。报告：
+
+- `runtime/tmp/r257-domain-agent-surfaces-release.json`
+- `runtime/tmp/r257-domain-agent-surfaces-holdout.json`
+
+未启动 live run。P3.3 完成；下一阶段为 P3.4 ChallengeSession。
+
 ### R256 P3.2 dynamic catalog closure（2026-12-14）
 
 Dynamic catalog 已从 activation/restore 单轨补成完整生命周期：
