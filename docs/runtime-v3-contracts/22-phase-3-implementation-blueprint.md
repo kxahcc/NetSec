@@ -329,6 +329,133 @@ Rules:
 - unknown evaluator schema fails configuration validation, not Host execution;
 - adding a benchmark changes adapter data only.
 
+### 11.1 Why benchmark-specific static implementations are forbidden
+
+Benchmark integration must not grow a family of hand-written classes such as
+`BenchmarkAVerdict`, `BenchmarkBPoller` or `CTFSubmissionAdapter`. Those classes
+move version-specific quirks into runtime code and turn every new evaluator into
+a core patch.
+
+The implementation uses three layers:
+
+```text
+declarative AdapterContract
+  -> generic ProtocolInterpreter
+       -> transport implementation
+       -> bounded declarative mappings
+       -> normalized EvaluatorFeedback
+```
+
+Only the transport is executable code. Request shape, response fields, status
+vocabulary, polling and feedback mapping are data.
+
+### 11.2 Declarative protocol contract
+
+The contract must describe, without arbitrary code:
+
+- challenge source mode: inline task, local file, remote manifest or plugin;
+- attachment declarations and local path mapping;
+- submission endpoint, method, headers and authorization reference;
+- request encoding: JSON, form, multipart, raw text or raw bytes;
+- body field mapping from solution/task/adapter values;
+- response decoding: JSON, text, form or raw bytes;
+- extraction by JSON Pointer, header path, HTTP status or bounded regex;
+- value transforms: trim, lower/upper, boolean/int coercion, enum aliases,
+  first-match and bounded capture group;
+- normalized accepted/pending/rejected vocabulary;
+- retryable and transport-error classification;
+- submission ID, score, message and model-feedback paths;
+- oracle endpoint, poll timing, deadline and extraction map.
+
+No mapping may import Python, access the filesystem, execute a command or read a
+secret directly. Secret values are resolved by the platform and injected only
+into the transport request.
+
+### 11.3 Generic interpreter
+
+One `ProtocolInterpreter` owns:
+
+1. compile-time validation of the declarative contract;
+2. request rendering from a restricted mapping model;
+3. transport invocation through `SubmissionTransport`;
+4. response decoding and bounded path extraction;
+5. status normalization;
+6. typed `EvaluatorFeedback` creation;
+7. oracle polling and deadline handling;
+8. raw request/response artifact capture with secret redaction.
+
+The same interpreter handles benchmark, CTF, API, fuzz and future competition
+adapters. No branch may exist for a benchmark or challenge name.
+
+### 11.4 Transport plugin boundary
+
+An executable plugin is allowed only when the protocol cannot be represented by
+the declarative contract, for example:
+
+- gRPC/WebSocket-only submission;
+- signed proprietary protocol;
+- platform SDK-managed sandbox;
+- non-HTTP transport supplied by an MCP tool.
+
+The plugin implements only one of:
+
+```text
+ChallengeSource
+SubmissionTransport
+OracleTransport
+AttachmentFetcher
+```
+
+It returns normalized protocol data and cannot modify Kernel, Judge, settlement
+or model-command parsing. A plugin without golden contract fixtures is not
+releasable.
+
+### 11.5 Evaluator feedback path
+
+Every submission attempt produces:
+
+- immutable raw request/response artifact;
+- bounded redacted preview;
+- normalized `EvaluatorFeedback`;
+- `evaluator.feedback` event;
+- model-visible feedback observation;
+- provenance linking adapter version, contract hash, transport and timestamp.
+
+The model may revise its solution after rejected or actionable feedback.
+Pending/unreachable responses are not success and cannot terminate as accepted.
+
+### 11.6 Adapter conformance suite
+
+No adapter is accepted from a single happy-path submission. Required fixtures:
+
+- nested and flat JSON verdicts;
+- text or HTML verdicts with explicit bounded extraction;
+- status-code-only verdicts;
+- header-carried verdicts;
+- form and multipart submissions;
+- asynchronous pending then accepted/rejected oracle;
+- pending timeout, transport failure and malformed response;
+- non-2xx response with evaluator feedback body;
+- arbitrary unfamiliar field names supplied only through adapter data;
+- secret/header redaction;
+- repeated submission idempotency;
+- one neutral fake benchmark added with YAML + fixtures only.
+
+Mapping functions and extraction paths are fuzzed to reject crashes, unbounded
+regex or invalid feedback shapes.
+
+### 11.7 Current-to-target refactor
+
+Current `SubmissionContract`, `EvaluatorResponseContract` and `AdapterEvaluator`
+are a useful first slice but still center JSON path lookups and fixed HTTP
+semantics. They will be evolved, not replaced by benchmark-specific adapters:
+
+- contracts gain generic request/response encoding and mapping descriptors;
+- `AdapterEvaluator` delegates to `ProtocolInterpreter`;
+- adapter registry compiles and hashes every contract;
+- transport plugins remain opt-in and isolated;
+- the existing evaluator/no-false-success tests remain mandatory.
+
 ## 12. Model Context, Cache and Memory
 
 Mandatory context layout:

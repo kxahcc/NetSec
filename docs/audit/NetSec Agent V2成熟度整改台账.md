@@ -4070,6 +4070,10 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 - seven-domain capability pack 与 provider 边界；
 - ChallengeSession 生命周期、隔离、deadline、cancel、cleanup 和保留策略；
 - declarative adapter/evaluator/oracle feedback；
+- adapter 不按 benchmark 逐个静态编码：统一使用 `AdapterContract -> ProtocolInterpreter
+  -> SubmissionTransport/OracleTransport -> EvaluatorFeedback`；JSON/表单/文本/header/
+  status/multipart、同步/异步 oracle、reject/pending/unreachable 和反馈映射都由受限声明式
+  数据解释，只有非 HTTP/专有传输才允许 adapter-layer plugin；
 - stable context prefix、append-only tail、cache 和 portable memory；
 - provider/tool/evaluator/recovery 失败语义；
 - local full、container portable、platform sandbox、MCP-only、self-hosted API；
