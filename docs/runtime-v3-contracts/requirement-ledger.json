@@ -1074,7 +1074,7 @@
         "runtime/tmp/netsec-runtime-v3-portable.tar.gz"
       ],
       "blocking": true,
-      "notes": "P3.0A-P3.7 tags and clean release/holdout evidence are closed; 40/40 Phase 3 ledger entries are verified, portable artifact is deterministic and no live run is claimed as acceptance.",
+      "notes": "P3.0A-P3.7 tags and post-audit clean release/holdout evidence are closed; 49/49 Phase 3 ledger entries are verified, portable artifact is deterministic and no live run is claimed as acceptance.",
       "verification_scope": "product"
     },
     {

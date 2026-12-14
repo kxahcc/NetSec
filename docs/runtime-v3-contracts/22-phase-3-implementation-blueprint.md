@@ -947,7 +947,7 @@ unseen challenge tests pass.
 Acceptance evidence is fixed in
 `docs/gates/runtime-v3-phase3-acceptance.json` and
 `docs/runtime-v3-contracts/27-phase-3-acceptance.md`. The release-candidate code
-is `fb17c9e25a96e484ed72c5d3916c1e2f696b3cb3`; all P3.0A-P3.7 tags, release,
+is `380b3e180ff44841def96de7f54df187156011df`; all P3.0A-P3.7 tags, release,
 replay, frontend, holdout, requirement-ledger, unseen adapter/competition and
 portable-package gates passed without a live run.
 

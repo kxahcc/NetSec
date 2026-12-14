@@ -4051,6 +4051,40 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R262 Runtime V3 post-audit architecture closure（2026-12-14）
+
+用户要求重新核实架构后，审计发现并关闭了 Phase 3 绿色门禁之外的 8 个真实缺口：
+
+- domain Agent profile/Skill registry 从 control-plane 专属迁入 Runtime V3 shared core；
+  control-plane 与 headless/competition 使用同一份声明式 surface，portable archive 包含该 config；
+- ChallengeSession 默认使用可 kill 的子进程执行，模型/provider/tool 阻塞不能超过 wall deadline；
+- `cancel()` 对 succeeded/partial/failed/cancelled 终态为 no-op，不能把终态覆盖成 cancelling；
+- adapter protocol 扩展到 form、multipart、raw text/raw bytes，以及 nested JSON、JSON Pointer、
+  header、bounded regex、text/HTML response mapping；
+- 生产 RuntimeV3ExecutionBundle 注入 `InProcessDelegationPort`，child specialist 使用同一 Kernel、
+  role/profile/Skill 和 profile-filtered capabilities；
+- active control-plane SkillRegistry 接入 RunManager；显式
+  `hydrate_skills_from_registry` task 只加载 profile 引用的 approved Skill；
+- exec pack 新增真实 `quickjs.execute` provider handler，通过 process abstraction 调用 qjs；
+- portable dependency 精确锁定 `pydantic==2.12.4`、`PyYAML==6.0.3`；
+- competition attachment/hydration staging 在 terminal result extraction 后清理，session artifacts
+  和原始 task attachments 保持。
+
+这轮修复不是只改测试：所有路径都进入实际运行链，并新增 hard-kill blocked provider、cross-surface
+profile、adapter encodings/mapping、production delegation、Skill hydration、QuickJS provider、
+dependency pin 与 staging cleanup 回归。
+
+验证：Runtime V3 `433 passed`；release unit `3668 passed`、guard `180 passed`、deterministic
+replay `87/87`、frontend typecheck/build/bundle 通过；holdout `155 passed`。Phase 3 requirement
+ledger `49/49 verified`，blocking open `0`。正式结果绑定 clean code commit
+`380b3e180ff44841def96de7f54df187156011df`，`dirty=false`，release `failures=[]`。报告：
+
+- `runtime/tmp/r262-audit-closure-release.json`
+- `runtime/tmp/r262-audit-closure-holdout.json`
+
+Portable artifact 重建为 `102,506 bytes`、41 components，SHA-256
+`a304ce37d9e50d6c2d001c6aefb18415e28da70705d563ecc46c14868fa0759b`。未启动 live run。
+
 ### R261 P3.7 Competition harness closure（2026-12-14）
 
 Competition harness 已以声明式比赛任务落地，不含比赛名称或解题 workflow：

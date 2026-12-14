@@ -2,24 +2,24 @@
   "schema_version": "netsec.runtime_v3_phase3_acceptance/1",
   "phase": 3,
   "status": "passed",
-  "code_commit": "fb17c9e25a96e484ed72c5d3916c1e2f696b3cb3",
+  "code_commit": "380b3e180ff44841def96de7f54df187156011df",
   "dirty": false,
   "live_run_started": false,
   "requirement_ledger": {
-    "phase3_total": 41,
-    "phase3_verified": 41,
+    "phase3_total": 49,
+    "phase3_verified": 49,
     "blocking_non_verified": 0
   },
   "final_gates": {
-    "release_unit": 3660,
+    "release_unit": 3668,
     "guard": 180,
     "deterministic_replay": 87,
     "frontend_typecheck": "passed",
     "frontend_build_and_bundle_budget": "passed",
-    "holdout": 154,
+    "holdout": 155,
     "release_failures": 0,
-    "release_report": "runtime/tmp/r261-competition-harness-release.json",
-    "holdout_report": "runtime/tmp/r261-competition-harness-holdout.json"
+    "release_report": "runtime/tmp/r262-audit-closure-release.json",
+    "holdout_report": "runtime/tmp/r262-audit-closure-holdout.json"
   },
   "phase_tags": {
     "P3.0A": "runtime-v3-p3-agent-surface-2",
@@ -33,13 +33,13 @@
   },
   "portable_artifact": {
     "path": "runtime/tmp/netsec-runtime-v3-portable.tar.gz",
-    "sha256": "568af766ea40700002641b32c0f3f756d6abff07a32189926e1c7334f7f4e3c7",
-    "size_bytes": 94087,
-    "components": 38,
+    "sha256": "a304ce37d9e50d6c2d001c6aefb18415e28da70705d563ecc46c14868fa0759b",
+    "size_bytes": 102506,
+    "components": 41,
     "deterministic_rebuild": "passed"
   },
   "acceptance_evidence": {
-    "architecture_requirement_competition_portable_guard": 71,
+    "architecture_requirement_competition_portable_guard": 93,
     "phase3_docs": [
       "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md",
       "docs/runtime-v3-contracts/24-challenge-session.md",
