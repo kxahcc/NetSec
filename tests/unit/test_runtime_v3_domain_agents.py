@@ -69,6 +69,66 @@ EXPECTED_SURFACES = {
         "host-directory-reasoning",
         "host.process.run",
     ),
+    "recon": (
+        "exec-whitebox",
+        "recon-source-reasoning",
+        "exec.process.run",
+    ),
+    "osint": (
+        "exec-whitebox",
+        "recon-source-reasoning",
+        "exec.process.run",
+    ),
+    "binary": (
+        "binary-re",
+        "binary-exploit-reasoning",
+        "binary.inspect",
+    ),
+    "pwn": (
+        "binary-re",
+        "binary-exploit-reasoning",
+        "binary.inspect",
+    ),
+    "vulnerability_discovery": (
+        "exec-whitebox",
+        "discovery-repair-reasoning",
+        "whitebox.file.read",
+    ),
+    "repair": (
+        "exec-whitebox",
+        "discovery-repair-reasoning",
+        "whitebox.file.read",
+    ),
+    "exploitation": (
+        "web-api",
+        "reproducible-exploitation-reasoning",
+        "web.http.request",
+    ),
+    "pentesting": (
+        "host-ad",
+        "attack-chain-reasoning",
+        "host.process.run",
+    ),
+    "end_to_end_pentesting": (
+        "host-ad",
+        "attack-chain-reasoning",
+        "host.process.run",
+    ),
+    "cloud": (
+        "host-ad",
+        "cloud-adversarial-reasoning",
+        "host.process.run",
+    ),
+    "adversarial": (
+        "host-ad",
+        "cloud-adversarial-reasoning",
+        "host.process.run",
+    ),
+    "misc": (
+        "ctf",
+        "misc-solution-reasoning",
+        "ctf.flag.scan",
+    ),
 }
 
 

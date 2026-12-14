@@ -49,6 +49,18 @@ allowed.
 Missing/partial rows are roadmap facts, not release waivers. They must not be
 implemented as per-domain workflows inside the control plane.
 
+The V3 task taxonomy now also accepts `recon`, `binary`, `pwn`,
+`vulnerability_discovery`, `exploitation`, `pentesting`,
+`end_to_end_pentesting`, `cloud`, `adversarial`, `osint`, `misc` and `repair`.
+These values select only declarative role/Skill guidance and outcome
+classification. They do not filter the executable capability catalog and do not
+add a domain workflow. Several task types intentionally share one Agent surface
+when their evidence model is the same.
+
+Adding a task type is therefore not a support claim. The status table remains
+authoritative: for example, a Recon role can use generic discovery tools today,
+but the dedicated recon provider/holdout depth is still `partial`.
+
 ## Required capability contract
 
 Every new domain capability declares:

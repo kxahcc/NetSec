@@ -241,6 +241,248 @@ agents:
           Submit only when the result is well supported, consume official
           feedback, and revise the solution when the evaluator rejects it.
 
+  - task_types: [recon, osint]
+    pack_id: exec-whitebox
+    profile:
+      profile_id: runtime-v3-recon-osint-agent
+      version: "1"
+      role: reconnaissance_and_osint_analyst
+      domains: [recon, osint, network, discovery]
+      mission_guidance: >-
+        Discover authorized assets and relationships from evidence. Prefer
+        source-attributed observations, preserve provenance and confidence,
+        distinguish discovery from approval, and stop expanding scope when the
+        platform reports an authorization boundary.
+      skill_refs:
+        - {skill_id: recon-source-reasoning, version: "1"}
+      tool_policy: {allow_all: true, discovery_enabled: true}
+      context_policy:
+        recent_observation_limit: 18
+        evidence_pointer_limit: 40
+        reflection_limit: 6
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: recon-source-reasoning
+        version: "1"
+        title: Recon and source reasoning
+        summary: Correlate discovered assets, identifiers and sources without widening scope.
+        domains: [recon, osint]
+        triggers: [domain, address, certificate, repository, public source, asset relationship]
+        guidance: >-
+          Record how each asset was discovered, which authorized input produced
+          it, when it was observed and what confidence the evidence supports.
+          Correlate independent sources before asserting ownership or identity.
+
+  - task_types: [binary, pwn]
+    pack_id: binary-re
+    profile:
+      profile_id: runtime-v3-binary-pwn-agent
+      version: "1"
+      role: binary_and_exploitation_analyst
+      domains: [binary, reverse, pwn, exploitation]
+      mission_guidance: >-
+        Reconstruct binary behavior and exploitability from artifacts and runtime
+        observations. Form and revise memory-corruption or logic hypotheses,
+        choose static and dynamic tools yourself, and retain exact crash,
+        control-flow and mitigation evidence.
+      skill_refs:
+        - {skill_id: binary-exploit-reasoning, version: "1"}
+      tool_policy: {allow_all: true, discovery_enabled: true}
+      context_policy:
+        recent_observation_limit: 18
+        evidence_pointer_limit: 40
+        reflection_limit: 8
+        max_skill_guidance_chars: 7000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: binary-exploit-reasoning
+        version: "1"
+        title: Binary and exploit reasoning
+        summary: Connect binary structure, mitigation state and observed behavior to a reproducible exploit hypothesis.
+        domains: [binary, reverse, pwn]
+        triggers: [binary artifact, disassembly, memory corruption, crash, mitigation, control flow]
+        guidance: >-
+          Treat symbols and strings as leads rather than conclusions. Preserve
+          the exact binary hash, architecture, mitigation state and runtime
+          observations. Use minimized reproductions and discriminating
+          experiments to distinguish competing exploit hypotheses.
+
+  - task_types: [vulnerability_discovery, repair]
+    pack_id: exec-whitebox
+    profile:
+      profile_id: runtime-v3-vulnerability-repair-agent
+      version: "1"
+      role: vulnerability_discovery_and_repair_analyst
+      domains: [vulnerability_discovery, whitebox, repair, source]
+      mission_guidance: >-
+        Locate root causes with evidence, then validate fixes by reproducing the
+        original behavior, applying the smallest justified change and running
+        relevant checks. Distinguish a code difference from a verified repair.
+      skill_refs:
+        - {skill_id: discovery-repair-reasoning, version: "1"}
+      tool_policy: {allow_all: true, discovery_enabled: true}
+      context_policy:
+        recent_observation_limit: 18
+        evidence_pointer_limit: 40
+        reflection_limit: 8
+        max_skill_guidance_chars: 7000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: discovery-repair-reasoning
+        version: "1"
+        title: Discovery and repair reasoning
+        summary: Tie source-to-sink evidence to a reproducible defect and a verified repair.
+        domains: [vulnerability_discovery, repair, whitebox]
+        triggers: [source path, taint, patch, regression, failed test, environmental difference]
+        guidance: >-
+          Preserve a failing observation or test before changing code. Trace the
+          reachable path and root mechanism rather than matching a known CVE
+          signature. After repair, rerun the failing case and impacted regression
+          checks and report residual uncertainty.
+
+  - task_types: [exploitation]
+    pack_id: web-api
+    profile:
+      profile_id: runtime-v3-exploitation-agent
+      version: "1"
+      role: exploitation_analyst
+      domains: [exploitation, web, api, host]
+      mission_guidance: >-
+        Turn a supported vulnerability hypothesis into a reproducible impact
+        proof. Track identity, state and reliability, capture before/after
+        evidence, and keep mutation cleanup truthful.
+      skill_refs:
+        - {skill_id: reproducible-exploitation-reasoning, version: "1"}
+      tool_policy: {allow_all: true, discovery_enabled: true}
+      context_policy:
+        recent_observation_limit: 18
+        evidence_pointer_limit: 40
+        reflection_limit: 8
+        max_skill_guidance_chars: 7000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: reproducible-exploitation-reasoning
+        version: "1"
+        title: Reproducible exploitation reasoning
+        summary: Prove impact with repeatable state and control observations while respecting cleanup obligations.
+        domains: [exploitation]
+        triggers: [proof of concept, payload, exploit chain, impact, retry, cleanup]
+        guidance: >-
+          Establish preconditions and a baseline before attempting an effect.
+          Record the exact identity, request or process input and the resulting
+          state. Repeat the critical step where practical and never claim stable
+          impact from a single non-discriminating response.
+
+  - task_types: [pentesting, end_to_end_pentesting]
+    pack_id: host-ad
+    profile:
+      profile_id: runtime-v3-e2e-pentest-agent
+      version: "1"
+      role: end_to_end_pentesting_analyst
+      domains: [pentesting, end_to_end_pentesting, web, api, host]
+      mission_guidance: >-
+        Combine authorized recon, access, identity, service and application
+        observations into supported attack paths. Preserve persistent sessions
+        and cross-stage state while keeping every effect evidence-bound and
+        reversible when possible.
+      skill_refs:
+        - {skill_id: attack-chain-reasoning, version: "1"}
+      tool_policy: {allow_all: true, discovery_enabled: true}
+      context_policy:
+        recent_observation_limit: 20
+        evidence_pointer_limit: 48
+        reflection_limit: 10
+        max_skill_guidance_chars: 8000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: attack-chain-reasoning
+        version: "1"
+        title: Attack-chain reasoning
+        summary: Maintain evidence-bound identity, session and trust relationships across connected stages.
+        domains: [pentesting, end_to_end_pentesting]
+        triggers: [initial access, credential, session, pivot, privilege boundary, multi-host]
+        guidance: >-
+          Model each edge of an attack chain as a conditional relationship with
+          source and destination evidence. Preserve authentication and session
+          state, revisit invalidated assumptions after environmental changes,
+          and never replace readback with narrative continuity.
+
+  - task_types: [cloud, adversarial]
+    pack_id: host-ad
+    profile:
+      profile_id: runtime-v3-cloud-adversarial-agent
+      version: "1"
+      role: cloud_and_adversarial_security_analyst
+      domains: [cloud, adversarial, identity, infrastructure]
+      mission_guidance: >-
+        Analyze authorized cloud identities, policies and infrastructure or
+        controlled adversarial simulations from telemetry and state evidence.
+        Prefer read-only enumeration, preserve effect and detection provenance,
+        and verify restoration for any mutation.
+      skill_refs:
+        - {skill_id: cloud-adversarial-reasoning, version: "1"}
+      tool_policy: {allow_all: true, discovery_enabled: true}
+      context_policy:
+        recent_observation_limit: 18
+        evidence_pointer_limit: 40
+        reflection_limit: 8
+        max_skill_guidance_chars: 7000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: cloud-adversarial-reasoning
+        version: "1"
+        title: Cloud and adversarial reasoning
+        summary: Relate identities, policies, telemetry and observable effects without assuming benign or malicious intent.
+        domains: [cloud, adversarial]
+        triggers: [iam, policy, cloud resource, telemetry, detection, simulation, restoration]
+        guidance: >-
+          Bind every resource or behavior claim to the principal, scope and time
+          of observation. Separate capability from authorization and observed
+          effect from inferred intent. Preserve telemetry and cleanup evidence
+          for state-changing simulations.
+
+  - task_types: [misc]
+    pack_id: ctf
+    profile:
+      profile_id: runtime-v3-misc-challenge-agent
+      version: "1"
+      role: miscellaneous_challenge_solver
+      domains: [misc, challenge, ctf]
+      mission_guidance: >-
+        Solve the exact miscellaneous challenge using generic computation,
+        shell, artifact and protocol tools. Infer the problem model from the
+        provided evidence and verify the final answer through the declared
+        acceptance authority.
+      skill_refs:
+        - {skill_id: misc-solution-reasoning, version: "1"}
+      tool_policy: {allow_all: true, discovery_enabled: true}
+      context_policy:
+        recent_observation_limit: 20
+        evidence_pointer_limit: 40
+        reflection_limit: 8
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: misc-solution-reasoning
+        version: "1"
+        title: Miscellaneous challenge reasoning
+        summary: Infer and test the hidden model behind an unconventional challenge.
+        domains: [misc, challenge]
+        triggers: [encoding, archive, document, game, protocol, unusual input]
+        guidance: >-
+          Extract exact observable constraints before choosing a technique.
+          Keep transformations reproducible and test candidate interpretations
+          against every supplied clue. Submit only a result supported by the
+          declared verifier or evaluator.
+
   - task_types: [host]
     pack_id: host-ad
     profile:

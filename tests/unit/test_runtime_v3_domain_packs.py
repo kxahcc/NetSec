@@ -25,6 +25,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
+    CapabilityProviderKind,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     ModelVisibleContext,
@@ -451,6 +452,8 @@ def test_model_capability_schemas_and_catalog_are_dsl_free(tmp_path: Path) -> No
     assert "nmap" in {
         str(item["name"]) for item in shell.metadata["tool_catalog"]
     }
+    assert shell.effect_class.value == "external_side_effect"
+    assert shell.risk == "high"
     for capability in capabilities.values():
         keys = {str(key).casefold() for key in capability.input_schema}
         assert not keys & {
@@ -511,6 +514,85 @@ def test_exec_pack_honors_the_injected_execution_environment_runner(
     assert observation.status == "ok"
     assert observation.payload["stdout"] == "remote-environment-ok"
     assert runner.calls == [(["nmap", "-sV", "10.0.0.1"], None)]
+
+
+def test_shell_exec_honors_the_injected_container_runner(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    class ContainerRunner:
+        def __init__(self) -> None:
+            self.calls: list[tuple[list[str], str | None]] = []
+
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del env, input_text
+            self.calls.append((list(argv), cwd))
+            return ProcessResult(exit_code=0, stdout="container-shell-ok", stderr="")
+
+    runner = ContainerRunner()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_runner=runner,
+        process_provider=CapabilityProviderKind.CONTAINER_PROCESS,
+    )
+    task = TaskSpec(
+        task_id="task-container-shell",
+        objective="Run inside the declared container.",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    observation = registry.execute(
+        run_id="run-container-shell",
+        step=0,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="container",
+            kind=ExecutionEnvironmentKind.CONTAINER,
+            network_policy="container_policy",
+            limits={"available_providers": ["container_process"]},
+        ),
+        capability_id="shell.exec",
+        arguments={"command": "id"},
+    )
+
+    assert observation.status == "ok"
+    assert observation.payload["stdout"] == "container-shell-ok"
+    assert runner.calls == [(["/bin/sh", "-lc", "id"], str(workspace))]
+    registry.cleanup_runtime()
+
+
+def test_container_shell_without_a_runner_never_falls_back_to_the_host(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_provider=CapabilityProviderKind.CONTAINER_PROCESS,
+    )
+    task = TaskSpec(
+        task_id="task-container-missing-runner",
+        objective="Fail closed without a container runtime.",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    observation = registry.execute(
+        run_id="run-container-missing-runner",
+        step=0,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="container",
+            kind=ExecutionEnvironmentKind.CONTAINER,
+            network_policy="container_policy",
+            limits={"available_providers": ["container_process"]},
+        ),
+        capability_id="shell.exec",
+        arguments={"command": "echo must-not-run"},
+    )
+
+    assert observation.status == "blocked"
+    assert observation.error_code.value == "capability_unavailable"
+    assert "must-not-run" not in observation.summary
 
 
 def test_shell_exec_preserves_state_without_a_model_visible_session(

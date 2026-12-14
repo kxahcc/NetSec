@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import queue
 import shlex
 import subprocess
@@ -9,6 +10,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -67,6 +69,19 @@ class LocalProcessRunner:
             stderr=stderr[: self.output_limit],
         )
 
+    def open_shell(
+        self,
+        *,
+        cwd: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> "PersistentShellSession":
+        return PersistentShellSession(
+            cwd=cwd,
+            timeout_seconds=float(
+                self.timeout_seconds if timeout_seconds is None else timeout_seconds
+            ),
+        ).start()
+
     @staticmethod
     def _kill_tree(process: subprocess.Popen[str]) -> None:
         if process.poll() is not None:
@@ -99,6 +114,8 @@ class SshProcessRunner:
         port: int = 22,
         known_hosts_file: str,
         identity_file: str = "",
+        workspace: str | Path | None = None,
+        remote_workspace: str = "/workspace",
         timeout_seconds: float = 120,
         runner: LocalProcessRunner | None = None,
     ) -> None:
@@ -111,8 +128,32 @@ class SshProcessRunner:
         self.port = int(port)
         self.known_hosts_file = known_hosts_file.strip()
         self.identity_file = identity_file.strip()
+        self.workspace = Path(workspace).resolve() if workspace else None
+        self.remote_workspace = "/" + str(remote_workspace).strip().strip("/")
+        if self.remote_workspace == "/":
+            raise ValueError("remote workspace must not be root")
         self.runner = runner or LocalProcessRunner(
             timeout_seconds=timeout_seconds
+        )
+
+    def _remote_cwd(self, cwd: str | None) -> str | None:
+        if cwd is None or not str(cwd).strip():
+            return None
+        raw = str(cwd).strip()
+        if raw == self.remote_workspace or raw.startswith(self.remote_workspace + "/"):
+            return raw
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            return posixpath.join(self.remote_workspace, raw.replace("\\", "/"))
+        if self.workspace is None:
+            return raw
+        try:
+            relative = candidate.resolve().relative_to(self.workspace)
+        except (OSError, ValueError) as exc:
+            raise ValueError("SSH cwd is outside the task workspace") from exc
+        return posixpath.join(
+            self.remote_workspace,
+            relative.as_posix(),
         )
 
     def run(
@@ -124,8 +165,9 @@ class SshProcessRunner:
         input_text: str | None = None,
     ) -> ProcessResult:
         remote = shlex.join([str(item) for item in argv])
-        if cwd:
-            remote = f"cd -- {shlex.quote(cwd)} && {remote}"
+        remote_cwd = self._remote_cwd(cwd)
+        if remote_cwd:
+            remote = f"cd -- {shlex.quote(remote_cwd)} && {remote}"
         command = [
             "ssh",
             "-o",
@@ -146,6 +188,225 @@ class SshProcessRunner:
             input_text=input_text,
         )
 
+    def open_shell(
+        self,
+        *,
+        cwd: str | None = None,
+        timeout_seconds: float = 300,
+    ) -> "PersistentProcessSession":
+        """Open one persistent POSIX shell over the same SSH trust boundary."""
+
+        command = [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts_file}",
+            "-p",
+            str(self.port),
+        ]
+        if self.identity_file:
+            command.extend(("-i", self.identity_file))
+        remote_cwd = self._remote_cwd(cwd)
+        remote = (
+            f"cd -- {shlex.quote(remote_cwd)} && exec /bin/sh"
+            if remote_cwd
+            else "exec /bin/sh"
+        )
+        command.extend(
+            (
+                "--",
+                f"{self.user}@{self.host}" if self.user else self.host,
+                remote,
+            )
+        )
+        return PersistentProcessSession(
+            command,
+            timeout_seconds=timeout_seconds,
+            marker_command=lambda marker: f"echo {marker}:$?",
+        ).start()
+
+
+class ContainerProcessRunner:
+    """Run argv inside a least-privilege, task-scoped container.
+
+    The Host launches the container engine, but commands execute only inside the
+    container. The run workspace is the only writable bind mount; the image root
+    filesystem is read-only and host environment variables are not inherited.
+    """
+
+    def __init__(
+        self,
+        *,
+        engine: str,
+        image: str,
+        workspace: str | Path,
+        workspace_mount: str = "/workspace",
+        network_mode: str = "none",
+        user: str = "65532:65532",
+        memory: str = "1g",
+        cpus: str = "2",
+        pids_limit: int = 512,
+        tmpfs_size: str = "128m",
+        timeout_seconds: float = 120,
+        output_limit: int = 1_000_000,
+        env_allowlist: Sequence[str] = (),
+        runner: LocalProcessRunner | None = None,
+    ) -> None:
+        engine_value = str(engine).strip()
+        image_value = str(image).strip()
+        if not engine_value:
+            raise ValueError("container engine is required")
+        if not image_value:
+            raise ValueError("container image is required")
+        mount = "/" + str(workspace_mount).strip().strip("/")
+        if mount == "/":
+            raise ValueError("container workspace mount must not be root")
+        network = str(network_mode).strip() or "none"
+        if network == "host":
+            raise ValueError("host networking is not an allowed container boundary")
+        self.engine = engine_value
+        self.image = image_value
+        self.workspace = Path(workspace).resolve()
+        self.workspace_mount = mount
+        self.network_mode = network
+        self.user = str(user).strip()
+        self.memory = str(memory).strip()
+        self.cpus = str(cpus).strip()
+        self.pids_limit = int(pids_limit)
+        self.tmpfs_size = str(tmpfs_size).strip()
+        self.timeout_seconds = float(timeout_seconds)
+        self.output_limit = int(output_limit)
+        self.env_allowlist = frozenset(str(item) for item in env_allowlist)
+        self.runner = runner or LocalProcessRunner(
+            timeout_seconds=self.timeout_seconds,
+            output_limit=self.output_limit,
+        )
+
+    def _container_cwd(self, cwd: str | None) -> str:
+        if cwd is None or not str(cwd).strip():
+            return self.workspace_mount
+        raw = str(cwd).strip()
+        if raw == self.workspace_mount or raw.startswith(self.workspace_mount + "/"):
+            relative = raw[len(self.workspace_mount) :].lstrip("/")
+        else:
+            candidate = Path(raw)
+            if not candidate.is_absolute():
+                relative = raw
+            else:
+                try:
+                    relative = str(candidate.resolve().relative_to(self.workspace))
+                except (OSError, ValueError) as exc:
+                    raise ValueError(
+                        "container cwd is outside the task workspace"
+                    ) from exc
+        normalized = posixpath.normpath(relative.replace("\\", "/"))
+        if normalized in {"", "."}:
+            return self.workspace_mount
+        if normalized == ".." or normalized.startswith("../"):
+            raise ValueError("container cwd is outside the task workspace")
+        return posixpath.join(self.workspace_mount, normalized)
+
+    def _environment(self, env: Mapping[str, str] | None) -> list[str]:
+        requested = dict(env or {})
+        unexpected = sorted(set(requested) - self.env_allowlist)
+        if unexpected:
+            raise ValueError(
+                "container environment keys are not allowed: "
+                + ",".join(unexpected)
+            )
+        result: list[str] = []
+        for key in sorted(requested):
+            value = str(requested[key])
+            if not key or "=" in key or "\x00" in value:
+                raise ValueError("invalid container environment entry")
+            result.extend(("-e", f"{key}={value}"))
+        return result
+
+    def _container_command(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None,
+        env: Mapping[str, str] | None,
+        name: str = "",
+        interactive: bool = False,
+    ) -> list[str]:
+        command = [
+            self.engine,
+            "run",
+            "--rm",
+            "--init",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--pids-limit",
+            str(max(1, self.pids_limit)),
+            "--memory",
+            self.memory,
+            "--cpus",
+            self.cpus,
+            "--network",
+            self.network_mode,
+            "--tmpfs",
+            f"/tmp:rw,noexec,nosuid,nodev,size={self.tmpfs_size}",
+            "--mount",
+            f"type=bind,src={self.workspace},dst={self.workspace_mount}",
+            "--workdir",
+            self._container_cwd(cwd),
+        ]
+        if interactive:
+            command.append("-i")
+        if self.user:
+            command.extend(("--user", self.user))
+        if name:
+            command.extend(("--name", name))
+        command.extend(self._environment(env))
+        command.append(self.image)
+        command.extend(str(item) for item in argv)
+        return command
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        input_text: str | None = None,
+    ) -> ProcessResult:
+        if not argv:
+            raise ValueError("container argv must not be empty")
+        return self.runner.run(
+            self._container_command(argv, cwd=cwd, env=env),
+            input_text=input_text,
+        )
+
+    def open_shell(
+        self,
+        *,
+        cwd: str | None = None,
+        timeout_seconds: float = 300,
+    ) -> "PersistentProcessSession":
+        name = f"netsec-v3-{uuid.uuid4().hex[:20]}"
+        command = self._container_command(
+            ["/bin/sh"],
+            cwd=cwd,
+            env=None,
+            name=name,
+            interactive=True,
+        )
+        return PersistentProcessSession(
+            command,
+            timeout_seconds=timeout_seconds,
+            marker_command=lambda marker: f"echo {marker}:$?",
+            cleanup_command=[self.engine, "rm", "-f", name],
+        ).start()
+
 
 class PersistentProcessSession:
     """Long-lived process with serialized commands and marker-delimited reads."""
@@ -158,12 +419,14 @@ class PersistentProcessSession:
         env: Mapping[str, str] | None = None,
         timeout_seconds: float = 120,
         marker_command: Callable[[str], str] | None = None,
+        cleanup_command: Sequence[str] | None = None,
     ) -> None:
         self.argv = list(argv)
         self.cwd = cwd
         self.env = dict(env or {})
         self.timeout_seconds = timeout_seconds
         self.marker_command = marker_command or (lambda marker: marker)
+        self.cleanup_command = list(cleanup_command or ())
         self._process: subprocess.Popen[str] | None = None
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.RLock()
@@ -229,13 +492,19 @@ class PersistentProcessSession:
     def close(self) -> None:
         process = self._process
         self._process = None
-        if process is None:
-            return
-        LocalProcessRunner._kill_tree(process)
-        try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            process.kill()
+        if process is not None:
+            LocalProcessRunner._kill_tree(process)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        if self.cleanup_command:
+            subprocess.run(
+                self.cleanup_command,
+                capture_output=True,
+                check=False,
+            )
+            self.cleanup_command = []
 
 
 class PersistentShellSession(PersistentProcessSession):

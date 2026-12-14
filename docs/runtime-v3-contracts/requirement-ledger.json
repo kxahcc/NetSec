@@ -2528,6 +2528,79 @@
       "blocking": true,
       "notes": "Platform crashes and deadlines are recorded as platform_failed/deadline_exceeded instead of being mislabeled as provider failures.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-CONTAINER-PROCESS-RUNNER",
+      "phase": "2",
+      "owner": "execution-environment",
+      "status": "verified",
+      "design_section": "04-capability-and-environment; container current/docker execution boundaries",
+      "tests": [
+        "tests/unit/test_runtime_v3_providers.py",
+        "tests/unit/test_runtime_v3_domain_packs.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py",
+        "configs/runtime-v3-environment-profiles.yaml",
+        "scripts/runtime_v3_container_smoke.py"
+      ],
+      "blocking": true,
+      "notes": "Free-form shell follows the selected environment runner with no Host fallback. Docker mode applies a read-only root, workspace-only writable mount, dropped capabilities, resource limits, explicit network selection and an environment-key allow-list. A real Alpine smoke passed.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-REMOTE-WORKSPACE-MAPPING",
+      "phase": "2",
+      "owner": "execution-environment",
+      "status": "verified",
+      "design_section": "04-capability-and-environment; environment-independent workspace mapping",
+      "tests": [
+        "tests/unit/test_runtime_v3_providers.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py"
+      ],
+      "blocking": true,
+      "notes": "SSH commands map the task workspace to an explicit remote workspace and reject cwd values outside it, so domain capabilities do not learn runner-specific paths.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-DOMAIN-TAXONOMY-SURFACES",
+      "phase": "3",
+      "owner": "agent-surface",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; role and Skill taxonomy without domain workflows",
+      "tests": [
+        "tests/unit/test_runtime_v3_contracts.py",
+        "tests/unit/test_runtime_v3_domain_agents.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "configs/runtime-v3-domain-agents.yaml",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Recon, binary/pwn, vulnerability discovery/repair, exploitation, pentesting/E2E, cloud/adversarial, OSINT and miscellaneous task types project declarative role and Skill guidance without filtering the executable catalog or adding workflows.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-TASK-PACKAGE-SANITIZATION",
+      "phase": "5",
+      "owner": "product-api",
+      "status": "verified",
+      "design_section": "16-phase-5-task-benchmark-adapter; package staging safety",
+      "tests": ["tests/unit/test_runtime_v3_execution.py"],
+      "evidence": [
+        "services/api/netsec_control_plane/runtime_v3_execution.py"
+      ],
+      "blocking": true,
+      "notes": "Task package roots reject path escape and symlinks; package trees reject symbolic links, special files and oversized staging.",
+      "verification_scope": "product"
     }
   ]
 }

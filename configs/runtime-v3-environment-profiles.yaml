@@ -35,6 +35,15 @@ profiles:
       - forensics
       - ctf
     available_providers: [internal_service, container_process, python_runtime]
+    limits:
+      container:
+        # ``current`` means the agent process itself is already the isolated
+        # submission container. Use ``docker`` only when the control plane
+        # launches a separate per-run tool container.
+        mode: current
+        timeout_seconds: 120
+        output_limit: 1000000
+      approval_policy: auto
   competition-sandbox:
     kind: platform_sandbox
     network_policy: platform_policy
@@ -46,6 +55,8 @@ profiles:
     supports_persistent_workspace: false
     allowed_packs: [web-api, crypto, mcp]
     available_providers: [internal_service, platform_api, remote_mcp, quickjs_runtime]
+    limits:
+      approval_policy: auto
   mcp-only:
     kind: remote_mcp
     network_policy: platform_policy
@@ -57,4 +68,6 @@ profiles:
     supports_persistent_workspace: false
     allowed_packs: [mcp]
     available_providers: [internal_service, remote_mcp]
+    limits:
+      approval_policy: auto
 

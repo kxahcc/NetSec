@@ -17,10 +17,12 @@ from netsec_agent_framework.runtime_v3 import (
     AdapterRegistry,
     AgentKernel,
     ArtifactStore,
+    ContainerProcessRunner,
     EvidenceLedger,
     InMemoryApprovalGate,
     InProcessDelegationPort,
     LeaseConflict,
+    LocalProcessRunner,
     McpToolAdapter,
     ModelProviderAdapter,
     PolicyEngine,
@@ -35,6 +37,7 @@ from netsec_agent_framework.runtime_v3 import (
     model_visible_capabilities,
 )
 from netsec_runtime_v3_contracts import (
+    CapabilityProviderKind,
     ExecutionEnvironmentKind,
     ExecutionEnvironmentSpec,
     OutcomeContract,
@@ -654,6 +657,18 @@ class RuntimeV3RunManager:
                 "reverse": OutcomeKind.REVERSE,
                 "forensics": OutcomeKind.FORENSICS,
                 "host": OutcomeKind.HOST,
+                "recon": OutcomeKind.RECON,
+                "binary": OutcomeKind.BINARY,
+                "pwn": OutcomeKind.BINARY,
+                "vulnerability_discovery": OutcomeKind.VULNERABILITY_DISCOVERY,
+                "exploitation": OutcomeKind.EXPLOITATION,
+                "pentesting": OutcomeKind.PENTESTING,
+                "end_to_end_pentesting": OutcomeKind.PENTESTING,
+                "cloud": OutcomeKind.CLOUD,
+                "adversarial": OutcomeKind.ADVERSARIAL,
+                "osint": OutcomeKind.OSINT,
+                "misc": OutcomeKind.MISC,
+                "repair": OutcomeKind.REPAIR,
                 "general": OutcomeKind.OPEN_ENDED,
             }[request.task_type]
             task = TaskSpec(
@@ -664,7 +679,17 @@ class RuntimeV3RunManager:
                 outcome_contract=OutcomeContract(
                     outcome_id=f"outcome-{run_id}",
                     kind=outcome_kind,
-                    cleanup_required=request.task_type in {"web", "api", "host"},
+                    cleanup_required=request.task_type
+                    in {
+                        "web",
+                        "api",
+                        "host",
+                        "exploitation",
+                        "pentesting",
+                        "end_to_end_pentesting",
+                        "cloud",
+                        "adversarial",
+                    },
                     partial_allowed=True,
                 ),
             )
@@ -807,10 +832,15 @@ class RuntimeV3RunManager:
         workspace.mkdir(parents=True, exist_ok=True)
         self._seed_task_package(workspace, task)
         environment = self._environment_for_task(task=task, request=request)
+        process_runner = self._process_runner_for(
+            environment,
+            workspace=workspace,
+        )
         registry = build_domain_pack_registry(
             workspace=workspace,
             mcp_tools=self._mcp_tools(),
-            process_runner=self._process_runner_for(environment),
+            process_runner=process_runner,
+            process_provider=self._process_provider_for(environment),
             browser_driver=self._browser_driver_for(environment),
             allowed_pack_ids=_allowed_pack_ids(environment),
         )
@@ -888,11 +918,40 @@ class RuntimeV3RunManager:
         if self.package_directory is None:
             raise ValueError("task package support is not configured")
         root = self.package_directory.resolve()
-        source = (root / package_name).resolve()
+        source_entry = root / package_name
+        if source_entry.is_symlink():
+            raise ValueError("task package root must not be a symlink")
+        source = source_entry.resolve()
         if source.parent != root or not source.is_dir():
             raise ValueError(
                 "task package must be an existing directory under the package root"
             )
+        file_count = 0
+        total_bytes = 0
+        for current_root, directory_names, file_names in os.walk(
+            source,
+            followlinks=False,
+        ):
+            current = Path(current_root)
+            for name in (*directory_names, *file_names):
+                item = current / name
+                metadata = item.lstat()
+                if item.is_symlink():
+                    raise ValueError(
+                        "task package must not contain symbolic links"
+                    )
+                if item.is_dir():
+                    continue
+                if not item.is_file():
+                    raise ValueError(
+                        "task package may contain only regular files and directories"
+                    )
+                file_count += 1
+                total_bytes += int(metadata.st_size)
+                if file_count > 4096 or total_bytes > 2 * 1024 * 1024 * 1024:
+                    raise ValueError(
+                        "task package exceeds the local staging safety limit"
+                    )
         for item in source.iterdir():
             destination = workspace / item.name
             if item.is_dir():
@@ -977,20 +1036,70 @@ class RuntimeV3RunManager:
     @staticmethod
     def _process_runner_for(
         environment: ExecutionEnvironmentSpec,
-    ) -> SshProcessRunner | None:
+        *,
+        workspace: str | Path | None = None,
+    ) -> SshProcessRunner | ContainerProcessRunner | LocalProcessRunner | None:
         raw = environment.limits.get("remote_shell")
-        if raw is None:
+        if raw is not None:
+            if not isinstance(raw, Mapping):
+                raise ValueError("remote_shell environment limit must be an object")
+            return SshProcessRunner(
+                host=str(raw.get("host") or ""),
+                user=str(raw.get("user") or ""),
+                port=int(raw.get("port") or 22),
+                known_hosts_file=str(raw.get("known_hosts_file") or ""),
+                identity_file=str(raw.get("identity_file") or ""),
+                workspace=workspace,
+                remote_workspace=str(raw.get("remote_workspace") or "/workspace"),
+                timeout_seconds=float(raw.get("timeout_seconds") or 120),
+            )
+        if environment.kind != ExecutionEnvironmentKind.CONTAINER:
             return None
+        raw = environment.limits.get("container")
         if not isinstance(raw, Mapping):
-            raise ValueError("remote_shell environment limit must be an object")
-        return SshProcessRunner(
-            host=str(raw.get("host") or ""),
-            user=str(raw.get("user") or ""),
-            port=int(raw.get("port") or 22),
-            known_hosts_file=str(raw.get("known_hosts_file") or ""),
-            identity_file=str(raw.get("identity_file") or ""),
+            return None
+        mode = str(raw.get("mode") or "current").strip().lower()
+        if mode == "current":
+            return LocalProcessRunner(
+                timeout_seconds=float(raw.get("timeout_seconds") or 120),
+                output_limit=int(raw.get("output_limit") or 1_000_000),
+            )
+        if mode != "docker":
+            raise ValueError("container mode must be current or docker")
+        engine = str(raw.get("engine") or "docker").strip()
+        image = str(raw.get("image") or "").strip()
+        if not engine or not image or shutil.which(engine) is None:
+            return None
+        mount_workspace = Path(workspace).resolve() if workspace else Path(
+            environment.workspace or "."
+        ).resolve()
+        return ContainerProcessRunner(
+            engine=engine,
+            image=image,
+            workspace=mount_workspace,
+            workspace_mount=str(raw.get("workspace_mount") or "/workspace"),
+            network_mode=str(raw.get("network_mode") or "none"),
+            user=str(raw.get("user") or "65532:65532"),
+            memory=str(raw.get("memory") or "1g"),
+            cpus=str(raw.get("cpus") or "2"),
+            pids_limit=int(raw.get("pids_limit") or 512),
+            tmpfs_size=str(raw.get("tmpfs_size") or "128m"),
             timeout_seconds=float(raw.get("timeout_seconds") or 120),
+            output_limit=int(raw.get("output_limit") or 1_000_000),
+            env_allowlist=tuple(
+                str(item)
+                for item in raw.get("env_allowlist", ())
+                if str(item)
+            ),
         )
+
+    @staticmethod
+    def _process_provider_for(
+        environment: ExecutionEnvironmentSpec,
+    ) -> CapabilityProviderKind:
+        if environment.kind == ExecutionEnvironmentKind.CONTAINER:
+            return CapabilityProviderKind.CONTAINER_PROCESS
+        return CapabilityProviderKind.NATIVE_PROCESS
 
     @staticmethod
     def _browser_driver_for(

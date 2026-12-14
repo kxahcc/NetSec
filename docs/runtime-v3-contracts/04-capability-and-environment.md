@@ -73,6 +73,37 @@ operator-controlled VM trust mode; competitions and untrusted/multi-tenant use
 must select a container or platform-enforced environment rather than treating
 the local Kali as an implicit sandbox.
 
+`shell.exec`, `exec.process.run` and `host.process.run` always route through the
+execution-environment process runner. They do not silently fall back to a Host
+shell when a container runner is unavailable. The conservative effect class for
+free-form shell is `external_side_effect`; the platform does not parse command
+text to infer a weaker effect.
+
+### Container execution
+
+The runtime supports two container boundary modes under
+`limits.container.mode`:
+
+- `current`: the Agent process itself is already inside the submitted container.
+  It uses the local process runner inside that boundary. This is the portable
+  competition mode and is paired with `approval_policy: auto` only because the
+  outer platform owns isolation.
+- `docker`: the control plane launches a separate per-command or persistent tool
+  container with Docker/Podman-compatible arguments. The run workspace is the
+  only writable bind mount; the image root filesystem is read-only; Linux
+  capabilities are dropped; `no-new-privileges`, PID/memory/CPU limits and a
+  bounded `/tmp` tmpfs are applied. Host environment variables are not inherited
+  unless their names appear in the explicit `env_allowlist`.
+
+For `docker` mode the image and engine must be declared. Missing configuration or
+an unavailable engine produces capability-unavailable observations rather than a
+Host fallback. The mount source must be in a path shared with the container
+engine; deployments should keep it under the configured runtime workspace.
+
+Container/current mode does not imply that the development Kali is the submission
+environment. The outer competition container, its network and its mounted
+workspace remain the isolation authority.
+
 ## Preflight
 
 Before model action selection, the runtime emits one typed preflight row per
@@ -90,6 +121,17 @@ advance to the next viable provider in the declared chain. The rows are projecte
 model guidance and the volatile current-state tail. Unavailable capabilities are
 removed from the active model-facing capability list; the reason remains visible
 as an actionable observation instead of crashing the run.
+
+Remote SSH execution maps the local task workspace to
+`remote_shell.remote_workspace` (default `/workspace`). Relative task paths and
+absolute Host paths inside the task workspace become remote-relative paths;
+paths outside the mapped workspace fail closed. The model never needs to learn a
+runner-specific path convention.
+
+Declarative task packages are copied only from one direct child of the configured
+package root. Symbolic links, special files, path escape and packages above the
+staging safety envelope are rejected before any content reaches the run
+workspace.
 
 Provider resolution requires both an advertised provider and a registered
 handler. An environment claim without a handler is skipped. For read-only

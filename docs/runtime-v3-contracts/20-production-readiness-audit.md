@@ -201,11 +201,30 @@ now closed by fail-first tests:
 - Web/API product runs can stage a validated declarative task package into a
   run-specific workspace.
 
+The follow-up execution-environment slice now closes the previous missing
+container route:
+
+- `shell.exec` uses the selected environment runner instead of always opening a
+  Host shell;
+- container `docker` mode applies a read-only root, workspace-only writable bind,
+  dropped capabilities, `no-new-privileges`, resource limits, a bounded tmpfs and
+  `none`/explicit network selection;
+- container `current` mode represents the already-submitted Agent container and
+  does not imply Docker-in-Docker;
+- SSH runner calls map the task workspace to an explicit remote workspace and
+  reject outside paths;
+- free-form shell is conservatively classified as an external side effect;
+- task-package staging rejects symlinks, special files and path escape.
+
+An actual Docker smoke executed an Alpine command as UID/GID 65532, read the
+mounted workspace and wrote back through the bind mount without bypassing the
+container. Workspace paths must be under a directory shared with the container
+engine; the configured runtime workspace is the supported deployment location.
+
 Remaining release blockers are not represented as passed:
 
-- raw shell/process execution still needs an execution-environment-level network
-  and filesystem isolation mechanism; prompt/policy checks alone cannot prove
-  that a command never reaches another endpoint;
+- `operator_trusted` local-Kali execution is still an explicit trusted operator
+  boundary rather than an OS-level per-command egress allow-list;
 - no live provider/target run has certified the 90% cache floor, capability
   count or terminal success after these changes. The cached metrics baseline
   remains a bootstrap budget until a separately authorized acceptance run.

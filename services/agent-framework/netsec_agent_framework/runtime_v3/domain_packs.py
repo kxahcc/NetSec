@@ -229,6 +229,7 @@ def _descriptor(
     risk: str = "low",
     supports_cleanup: bool = False,
     metadata: Mapping[str, Any] | None = None,
+    provider_chain: tuple[CapabilityProviderKind, ...] | None = None,
 ) -> CapabilityDescriptor:
     return CapabilityDescriptor(
         capability_id=capability_id,
@@ -240,9 +241,11 @@ def _descriptor(
         risk=risk,
         supports_cleanup=supports_cleanup,
         metadata=dict(metadata or {}),
-        provider_chain=(
-            CapabilityProviderKind.PYTHON_RUNTIME,
+        provider_chain=provider_chain
+        or (
+            CapabilityProviderKind.CONTAINER_PROCESS,
             CapabilityProviderKind.NATIVE_PROCESS,
+            CapabilityProviderKind.PYTHON_RUNTIME,
         ),
     )
 
@@ -257,6 +260,47 @@ class McpToolAdapter:
     risk: str = "medium"
     scope_type: str = "none"
     effect_class: EffectClass = EffectClass.READ_ONLY
+
+
+class _RunnerShellSession:
+    """Fallback shell for a process runner without native session support."""
+
+    def __init__(self, runner, *, cwd: Path, timeout_seconds: float) -> None:
+        self.runner = runner
+        self.cwd = cwd
+        self.timeout_seconds = timeout_seconds
+        self.last_exit_code = 0
+
+    def run_line(self, line: str) -> str:
+        result = self.runner.run(
+            ["/bin/sh", "-lc", line],
+            cwd=str(self.cwd),
+        )
+        self.last_exit_code = int(result.exit_code)
+        return "\n".join(
+            item
+            for item in (str(result.stdout).rstrip(), str(result.stderr).rstrip())
+            if item
+        )
+
+    def close(self) -> None:
+        return None
+
+
+def _open_shell_session(runner, *, workspace: Path, timeout_seconds: float):
+    if runner is None:
+        return PersistentShellSession(
+            cwd=str(workspace),
+            timeout_seconds=timeout_seconds,
+        ).start()
+    opener = getattr(runner, "open_shell", None)
+    if callable(opener):
+        return opener(cwd=str(workspace), timeout_seconds=timeout_seconds)
+    return _RunnerShellSession(
+        runner,
+        cwd=workspace,
+        timeout_seconds=timeout_seconds,
+    )
 
 
 def _mcp_handler(tool: McpToolAdapter) -> Callable[..., Mapping[str, Any]]:
@@ -287,12 +331,19 @@ def build_domain_pack_registry(
     directory_query=None,
     mcp_tools=(),
     process_runner=None,
+    process_provider: CapabilityProviderKind | None = None,
     extra_packs: tuple[CapabilityPack, ...] = (),
     allowed_pack_ids: tuple[str, ...] | None = None,
 ) -> CapabilityPackRegistry:
     web_http_adapter = HttpAdapter(transport=http_transport)
     browser = _browser_handler(browser_driver)
     directory = _directory_handler(directory_query)
+    active_process_provider = process_provider or CapabilityProviderKind.NATIVE_PROCESS
+    active_process_runner = process_runner
+    if active_process_runner is None and (
+        active_process_provider == CapabilityProviderKind.NATIVE_PROCESS
+    ):
+        active_process_runner = LocalProcessRunner()
     http_sessions: dict[str, dict[str, dict[str, str]]] = {}
     http_sessions_lock = RLock()
 
@@ -471,7 +522,7 @@ def build_domain_pack_registry(
             arguments,
             task,
             provider,
-            runner=process_runner,
+            runner=active_process_runner,
         )
 
     def quickjs_execute(arguments, task, provider):
@@ -500,10 +551,15 @@ def build_domain_pack_registry(
                 "stderr": result.stderr,
             },
         }
-    external_handlers = build_external_domain_handlers(
-        process_runner or LocalProcessRunner()
+    external_handlers = (
+        build_external_domain_handlers(
+            active_process_runner,
+            workspace=workspace,
+        )
+        if active_process_runner is not None
+        else {}
     )
-    process_sessions: dict[str, PersistentShellSession] = {}
+    process_sessions: dict[str, Any] = {}
     process_sessions_lock = RLock()
 
     def cleanup_process_sessions() -> None:
@@ -523,10 +579,11 @@ def build_domain_pack_registry(
         with process_sessions_lock:
             session = process_sessions.get(key)
             if session is None:
-                session = PersistentShellSession(
-                    cwd=str(workspace),
+                session = _open_shell_session(
+                    active_process_runner,
+                    workspace=workspace,
                     timeout_seconds=float(arguments.get("timeout") or 300),
-                ).start()
+                )
                 process_sessions[key] = session
         output = session.run_line(str(arguments["command"]))
         exit_code = int(getattr(session, "last_exit_code", 0))
@@ -676,11 +733,16 @@ def build_domain_pack_registry(
                         "shell.exec",
                         ("shell", "exec"),
                         "Execute a shell command in the task-scoped Kali workspace. The platform returns raw output and does not parse or rewrite the command.",
-                        risk="medium",
+                        effect=EffectClass.EXTERNAL_SIDE_EFFECT,
+                        risk="high",
                         metadata={
                             "tool_catalog": PROFESSIONAL_TOOL_CATALOG,
                             "raw_execution": True,
                         },
+                        provider_chain=(
+                            CapabilityProviderKind.CONTAINER_PROCESS,
+                            CapabilityProviderKind.NATIVE_PROCESS,
+                        ),
                         input_schema={
                             "command": {"type": "string", "required": True},
                             "timeout": {"type": "number", "required": False},
@@ -698,6 +760,10 @@ def build_domain_pack_registry(
                             "tool_catalog": PROFESSIONAL_TOOL_CATALOG,
                             "raw_execution": True,
                         },
+                        provider_chain=(
+                            CapabilityProviderKind.CONTAINER_PROCESS,
+                            CapabilityProviderKind.NATIVE_PROCESS,
+                        ),
                         input_schema={
                             "argv": {"type": "array", "required": True},
                             "cwd": {"type": "string", "required": False},
@@ -730,13 +796,14 @@ def build_domain_pack_registry(
             ),
             {},
             capability_handlers={
-                    "shell.exec": {
-                        CapabilityProviderKind.PYTHON_RUNTIME: shell_exec,
-                    },
-                "exec.process.run": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: process,
-                    CapabilityProviderKind.NATIVE_PROCESS: process,
-                },
+                **(
+                    {
+                        "shell.exec": {active_process_provider: shell_exec},
+                        "exec.process.run": {active_process_provider: process},
+                    }
+                    if active_process_runner is not None
+                    else {}
+                ),
                 "whitebox.file.read": {
                     CapabilityProviderKind.PYTHON_RUNTIME: _file_read_handler,
                 },
@@ -833,7 +900,7 @@ def build_domain_pack_registry(
                         ("binary", "reverse"),
                         "Disassemble a workspace binary with objdump using a fixed read-only command.",
                         scope_type="workspace",
-                        metadata={"required_binary": "objdump"},
+                        metadata={"binary": "objdump"},
                         input_schema={
                             "path": {"type": "string", "required": True},
                             "start_address": {"type": "string", "required": False},
@@ -845,7 +912,7 @@ def build_domain_pack_registry(
                         ("binary", "reverse"),
                         "List binary symbols and dynamic symbols with readelf.",
                         scope_type="workspace",
-                        metadata={"required_binary": "readelf"},
+                        metadata={"binary": "readelf"},
                         input_schema={"path": {"type": "string", "required": True}},
                     ),
                     _descriptor(
@@ -853,7 +920,7 @@ def build_domain_pack_registry(
                         ("binary", "reverse"),
                         "Inspect binary exploit mitigations with checksec.",
                         scope_type="workspace",
-                        metadata={"required_binary": "checksec"},
+                        metadata={"binary": "checksec"},
                         input_schema={"path": {"type": "string", "required": True}},
                     ),
                 ),
@@ -862,18 +929,25 @@ def build_domain_pack_registry(
             capability_handlers={
                 "binary.inspect": {CapabilityProviderKind.PYTHON_RUNTIME: binary_inspect},
                 "binary.strings": {CapabilityProviderKind.PYTHON_RUNTIME: binary_strings},
-                "binary.disassemble": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["binary.disassemble"],
-                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["binary.disassemble"],
-                },
-                "binary.symbols": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["binary.symbols"],
-                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["binary.symbols"],
-                },
-                "binary.security": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["binary.security"],
-                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["binary.security"],
-                },
+                **(
+                    {
+                        "binary.disassemble": {
+                            active_process_provider: external_handlers[
+                                "binary.disassemble"
+                            ]
+                        },
+                        "binary.symbols": {
+                            active_process_provider: external_handlers["binary.symbols"]
+                        },
+                        "binary.security": {
+                            active_process_provider: external_handlers[
+                                "binary.security"
+                            ]
+                        },
+                    }
+                    if external_handlers
+                    else {}
+                ),
             },
         ),
         CapabilityPack(
@@ -898,7 +972,7 @@ def build_domain_pack_registry(
                         ("forensics", "metadata"),
                         "Read bounded artifact metadata as JSON with exiftool.",
                         scope_type="workspace",
-                        metadata={"required_binary": "exiftool"},
+                        metadata={"binary": "exiftool"},
                         input_schema={"path": {"type": "string", "required": True}},
                     ),
                     _descriptor(
@@ -906,7 +980,7 @@ def build_domain_pack_registry(
                         ("forensics", "network"),
                         "Summarize a packet capture protocol hierarchy with tshark.",
                         scope_type="workspace",
-                        metadata={"required_binary": "tshark"},
+                        metadata={"binary": "tshark"},
                         input_schema={"path": {"type": "string", "required": True}},
                     ),
                 ),
@@ -914,14 +988,22 @@ def build_domain_pack_registry(
             {},
             capability_handlers={
                 "forensics.inspect": {CapabilityProviderKind.PYTHON_RUNTIME: forensics_inspect},
-                "forensics.metadata": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["forensics.metadata"],
-                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["forensics.metadata"],
-                },
-                "forensics.pcap.summary": {
-                    CapabilityProviderKind.PYTHON_RUNTIME: external_handlers["forensics.pcap.summary"],
-                    CapabilityProviderKind.NATIVE_PROCESS: external_handlers["forensics.pcap.summary"],
-                },
+                **(
+                    {
+                        "forensics.metadata": {
+                            active_process_provider: external_handlers[
+                                "forensics.metadata"
+                            ]
+                        },
+                        "forensics.pcap.summary": {
+                            active_process_provider: external_handlers[
+                                "forensics.pcap.summary"
+                            ]
+                        },
+                    }
+                    if external_handlers
+                    else {}
+                ),
             },
         ),
         CapabilityPack(
@@ -1012,6 +1094,10 @@ def build_domain_pack_registry(
                             "effect_policy": PROCESS_EFFECT_POLICY,
                             "raw_execution": True,
                         },
+                        provider_chain=(
+                            CapabilityProviderKind.CONTAINER_PROCESS,
+                            CapabilityProviderKind.NATIVE_PROCESS,
+                        ),
                         input_schema={
                             "argv": {"type": "array", "required": True},
                             "cwd": {"type": "string", "required": False},
@@ -1037,7 +1123,11 @@ def build_domain_pack_registry(
             {},
             capability_handlers={
                 "host.process.run": {
-                    CapabilityProviderKind.NATIVE_PROCESS: process,
+                    **(
+                        {active_process_provider: process}
+                        if active_process_runner is not None
+                        else {}
+                    )
                 },
                 **(
                     {

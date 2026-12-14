@@ -142,3 +142,24 @@ def test_competition_profile_can_expose_a_quickjs_runtime(
     assert environment.kind == ExecutionEnvironmentKind.PLATFORM_SANDBOX
     assert "platform_api" in environment.limits["available_providers"]
     assert "quickjs_runtime" in environment.limits["available_providers"]
+
+
+def test_portable_container_profile_uses_the_current_container_boundary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES",
+        str(ROOT / "configs" / "runtime-v3-environment-profiles.yaml"),
+    )
+    config = tmp_path / "portable.yaml"
+    config.write_text(
+        "runtime:\n  environment:\n    profile: container-portable\n",
+        encoding="utf-8",
+    )
+
+    environment = load_execution_environment(config)
+
+    assert environment.kind == ExecutionEnvironmentKind.CONTAINER
+    assert environment.limits["container"]["mode"] == "current"
+    assert environment.limits["approval_policy"] == "auto"

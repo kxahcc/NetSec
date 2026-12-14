@@ -18,8 +18,10 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     AdapterRegistry,
     ArtifactStore,
     CapabilityRegistry,
+    ContainerProcessRunner,
     EvidenceLedger,
     InMemoryApprovalGate,
+    LocalProcessRunner,
     LeaseConflict,
     PolicyEngine,
     RuntimeV3SQLiteStore,
@@ -1058,6 +1060,72 @@ def test_product_runtime_builds_remote_shell_from_environment_limits() -> None:
     assert runner.known_hosts_file == "/workspace/known_hosts"
 
 
+def test_product_runtime_uses_current_container_boundary_for_portable_mode(
+    tmp_path: Path,
+) -> None:
+    environment = ExecutionEnvironmentSpec(
+        environment_id="portable-container",
+        kind=ExecutionEnvironmentKind.CONTAINER,
+        network_policy="container_policy",
+        limits={
+            "container": {
+                "mode": "current",
+                "timeout_seconds": 45,
+            }
+        },
+    )
+
+    runner = RuntimeV3RunManager._process_runner_for(
+        environment,
+        workspace=tmp_path,
+    )
+
+    assert isinstance(runner, LocalProcessRunner)
+    assert runner.timeout_seconds == 45
+    assert (
+        RuntimeV3RunManager._process_provider_for(environment)
+        == CapabilityProviderKind.CONTAINER_PROCESS
+    )
+
+
+def test_product_runtime_builds_isolated_container_runner_for_docker_mode(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "netsec_control_plane.runtime_v3_execution.shutil.which",
+        lambda _engine: "/usr/bin/docker",
+    )
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    environment = ExecutionEnvironmentSpec(
+        environment_id="docker-container",
+        kind=ExecutionEnvironmentKind.CONTAINER,
+        network_policy="container_policy",
+        limits={
+            "container": {
+                "mode": "docker",
+                "engine": "docker",
+                "image": "netsec/portable:test",
+                "network_mode": "none",
+                "workspace_mount": "/workspace",
+                "env_allowlist": ["SAFE_VALUE"],
+            }
+        },
+    )
+
+    runner = RuntimeV3RunManager._process_runner_for(
+        environment,
+        workspace=workspace,
+    )
+
+    assert isinstance(runner, ContainerProcessRunner)
+    assert runner.workspace == workspace.resolve()
+    assert runner.image == "netsec/portable:test"
+    assert runner.network_mode == "none"
+    assert runner.env_allowlist == frozenset({"SAFE_VALUE"})
+
+
 def test_product_runtime_exposes_optional_playwright_browser_driver() -> None:
     environment = ExecutionEnvironmentSpec(
         environment_id="browser-enabled",
@@ -1320,6 +1388,39 @@ def test_product_runtime_seeds_declarative_task_package_into_run_workspace(
             ),
             request,
         )
+    manager.store.close()
+
+
+def test_task_package_symlink_escape_is_rejected_before_staging(
+    tmp_path: Path,
+) -> None:
+    package_root = tmp_path / "packages"
+    package = package_root / "challenge-link"
+    package.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("must-not-stage", encoding="utf-8")
+    try:
+        (package / "outside").symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"directory symlinks unavailable: {type(exc).__name__}")
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspaces",
+        package_directory=package_root,
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    task = TaskSpec(
+        task_id="task-package-link",
+        objective="Reject package symlinks.",
+        metadata={"task_package": "challenge-link"},
+    )
+
+    with pytest.raises(ValueError, match="symbolic links"):
+        manager._seed_task_package(tmp_path / "staged", task)
+
     manager.store.close()
 
 

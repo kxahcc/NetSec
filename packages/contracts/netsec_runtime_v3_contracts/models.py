@@ -587,6 +587,18 @@ class TaskSpec(V3Model):
         "reverse",
         "forensics",
         "host",
+        "recon",
+        "binary",
+        "pwn",
+        "vulnerability_discovery",
+        "exploitation",
+        "pentesting",
+        "end_to_end_pentesting",
+        "cloud",
+        "adversarial",
+        "osint",
+        "misc",
+        "repair",
         "general",
     ] = "general"
     target: str = ""
@@ -742,6 +754,18 @@ class TaskAdapterSpec(V3Model):
         "reverse",
         "forensics",
         "host",
+        "recon",
+        "binary",
+        "pwn",
+        "vulnerability_discovery",
+        "exploitation",
+        "pentesting",
+        "end_to_end_pentesting",
+        "cloud",
+        "adversarial",
+        "osint",
+        "misc",
+        "repair",
         "general",
     ]
     objective: str = Field(min_length=1, max_length=10000)
@@ -861,6 +885,16 @@ class OutcomeKind(StrEnum):
     REVERSE = "reverse"
     FORENSICS = "forensics"
     HOST = "host"
+    RECON = "recon"
+    BINARY = "binary"
+    VULNERABILITY_DISCOVERY = "vulnerability_discovery"
+    EXPLOITATION = "exploitation"
+    PENTESTING = "pentesting"
+    CLOUD = "cloud"
+    ADVERSARIAL = "adversarial"
+    OSINT = "osint"
+    REPAIR = "repair"
+    MISC = "misc"
     OPEN_ENDED = "open_ended"
 
 
@@ -886,6 +920,10 @@ class OutcomeContract(V3Model):
             OutcomeKind.HOST,
             OutcomeKind.WEB,
             OutcomeKind.API,
+            OutcomeKind.EXPLOITATION,
+            OutcomeKind.PENTESTING,
+            OutcomeKind.CLOUD,
+            OutcomeKind.ADVERSARIAL,
         }:
             raise ValueError("cleanup requirement must use an effect-bearing outcome")
         return self

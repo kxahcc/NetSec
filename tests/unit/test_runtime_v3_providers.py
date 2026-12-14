@@ -16,6 +16,7 @@ import netsec_agent_framework.runtime_v3.providers as providers_module  # noqa: 
 from netsec_agent_framework.runtime_v3.errors import ToolTimeoutError  # noqa: E402
 from netsec_agent_framework.runtime_v3.providers import (  # noqa: E402
     BrowserAdapter,
+    ContainerProcessRunner,
     HttpAdapter,
     LocalProcessRunner,
     McpBridge,
@@ -41,6 +42,114 @@ def test_local_process_runner_honors_timeout() -> None:
         LocalProcessRunner(timeout_seconds=0.1).run(
             [sys.executable, "-c", "import time; time.sleep(2)"]
         )
+
+
+def test_container_process_runner_applies_a_least_privilege_boundary(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / "challenge").mkdir(parents=True)
+
+    class Recorder:
+        def __init__(self) -> None:
+            self.calls: list[list[str]] = []
+
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del cwd, env, input_text
+            self.calls.append(list(argv))
+            return providers_module.ProcessResult(
+                exit_code=0,
+                stdout="container-ok",
+                stderr="",
+            )
+
+    recorder = Recorder()
+    runner = ContainerProcessRunner(
+        engine="docker",
+        image="netsec/portable:test",
+        workspace=workspace,
+        network_mode="none",
+        env_allowlist=("SAFE_VALUE",),
+        runner=recorder,
+    )
+
+    result = runner.run(
+        ["sh", "-lc", "pwd"],
+        cwd="challenge",
+        env={"SAFE_VALUE": "allowed"},
+    )
+
+    assert result.stdout == "container-ok"
+    command = recorder.calls[0]
+    assert command[:2] == ["docker", "run"]
+    assert "--read-only" in command
+    assert command[command.index("--cap-drop") + 1] == "ALL"
+    assert command[command.index("--security-opt") + 1] == "no-new-privileges"
+    assert command[command.index("--network") + 1] == "none"
+    assert command[command.index("--workdir") + 1] == "/workspace/challenge"
+    assert f"type=bind,src={workspace.resolve()},dst=/workspace" in command
+    assert "SAFE_VALUE=allowed" in command
+    assert command[-4:] == ["netsec/portable:test", "sh", "-lc", "pwd"]
+
+
+def test_container_process_runner_rejects_workspace_and_env_escape(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    runner = ContainerProcessRunner(
+        engine="docker",
+        image="netsec/portable:test",
+        workspace=workspace,
+        env_allowlist=(),
+    )
+
+    with pytest.raises(ValueError, match="outside"):
+        runner.run(["true"], cwd="../escape")
+    with pytest.raises(ValueError, match="not allowed"):
+        runner.run(["true"], env={"HOST_TOKEN": "secret"})
+    with pytest.raises(ValueError, match="host networking"):
+        ContainerProcessRunner(
+            engine="docker",
+            image="netsec/portable:test",
+            workspace=workspace,
+            network_mode="host",
+        )
+
+
+def test_ssh_process_runner_maps_the_task_workspace_to_the_remote_path(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / "source").mkdir(parents=True)
+
+    class Recorder:
+        def __init__(self) -> None:
+            self.commands: list[list[str]] = []
+
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del cwd, env, input_text
+            self.commands.append(list(argv))
+            return providers_module.ProcessResult(
+                exit_code=0,
+                stdout="",
+                stderr="",
+            )
+
+    recorder = Recorder()
+    runner = SshProcessRunner(
+        host="target.test",
+        known_hosts_file="/workspace/known_hosts",
+        workspace=workspace,
+        remote_workspace="/challenge",
+        runner=recorder,
+    )
+
+    runner.run(["file", "sample.bin"], cwd=str(workspace / "source"))
+
+    assert "cd -- /challenge/source && file sample.bin" in recorder.commands[0]
+    with pytest.raises(ValueError, match="outside"):
+        runner.run(["true"], cwd=str(tmp_path / "outside"))
 
 
 def test_persistent_process_keeps_state_between_commands() -> None:

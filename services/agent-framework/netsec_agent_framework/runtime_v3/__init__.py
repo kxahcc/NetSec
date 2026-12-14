@@ -37,6 +37,7 @@ from .delegation import InProcessDelegationPort
 from .evidence import EvidenceLedger
 from .providers import (
     BrowserAdapter,
+    ContainerProcessRunner,
     HttpAdapter,
     LocalProcessRunner,
     McpBridge,
@@ -72,6 +73,7 @@ __all__ = [
     "AdapterRegistry",
     "ArtifactStore",
     "BrowserAdapter",
+    "ContainerProcessRunner",
     "CapabilityPack",
     "CapabilityPackRegistry",
     "CheckpointPort",
