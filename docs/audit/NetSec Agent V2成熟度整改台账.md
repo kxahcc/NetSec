@@ -4051,6 +4051,33 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R260 P3.6 Portable packaging closure（2026-12-14）
+
+Portable packaging 已形成可验证交付物，不再是“pyproject 里有一个 entrypoint”：
+
+- 新增 deterministic tar/gzip builder，归一化排序、uid/gid、owner、mtime 和 gzip mtime；
+- 相同 source 两次独立构建 byte-identical，当前压缩包低于 8 MiB 硬预算；
+- archive 只包含 V3 contracts、Agent Runtime V3、headless CLI、environment profiles、
+  entrypoint/Dockerfile/README；
+- 明确排除 Web UI、control-plane、PostgreSQL runtime、完整 Kali、Skills library 和仓库
+  artifacts；
+- `PORTABLE_MANIFEST.json` 记录 Python 版本、直接依赖、entrypoint、支持模式、排除项、
+  size budget，以及每个 component 的 size/SHA-256；
+- 从仓库外解包后单命令 CLI 使用 SQLite/artifacts 完成挑战，result/report 正常产出；
+- 解包 runtime 在 platform-sandbox + remote-MCP capability mode 下成功执行；
+- 包内自检确认 CLI/Runtime 从 archive import，不依赖 repository checkout。
+
+验证：portable/portability/CLI/docs/architecture 定向 `55 passed`；release unit
+`3656 passed`、guard `180 passed`、deterministic replay `87/87`、frontend
+typecheck/build/bundle 通过；holdout `154 passed`。正式结果绑定 clean code commit
+`801df68b192d56d94c54599359842dcd1c019ec2`，`dirty=false`，release `failures=[]`。
+报告：
+
+- `runtime/tmp/r260-portable-packaging-release.json`
+- `runtime/tmp/r260-portable-packaging-holdout.json`
+
+未启动 live run。P3.6 完成；下一阶段为 P3.7 Competition harness。
+
 ### R259 P3.5 Adapter/Oracle closure（2026-12-14）
 
 Adapter/Oracle 已按 fail-first 合同收口：
