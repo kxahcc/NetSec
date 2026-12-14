@@ -4051,6 +4051,29 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R253 P3.0A initial agent surface implementation（2026-12-14）
+
+首个 Agent-first 代码切片已落地：
+
+- 新增 `AgentProfileSpec`、`SkillManifest`、`SkillReference` 及 tool/context/memory/
+  delegation policies；
+- profile、Skill manifest 具备稳定内容 hash，并进入 runtime stable-prefix identity；
+- TaskSpec/TaskAdapterSpec 可携带嵌入式 profile/Skill 数据，缺失引用和重复 manifest
+  fail closed；
+- profile metadata/Skill metadata 禁止 `workflow`、`steps`、`tool_sequence` 等固定流程；
+- ContextBuilder 按 profile 只投影选中的 Skill，并应用 guidance/recent/evidence/memory
+  限额；
+- model-facing stable payload 包含 role brief、Skill methodology、tool policy 和任务成功语义；
+- Kernel 与 context 同时按 profile tool policy 裁剪 capability，隐藏能力不会出现在模型上下文；
+- profile memory policy 可关闭或限制跨步骤/跨 run 读取；
+- 新 guard `test_agent_surface_is_not_a_workflow.py` 防止 profile/Skill 退化成 workflow DSL。
+
+验证：agent surface/context/execution/kernel/task adapter/guard `76 passed`；
+全部 Runtime V3 回归 `368 passed`；guard/docs/plan/architecture `229 passed`；Ruff 通过。
+
+P3.0A 仍为 partial：泛化 delegation port、显式 reflection-state 观测、外部 Skill registry
+loader 和跨 profile golden replay 仍是后续验收项。
+
 ### R252 Phase 3 implementation readiness decision（2026-12-14）
 
 路线已经可以进入实现，但首个代码切片明确为 `P3.0A Agent capability surface`，不是继续堆

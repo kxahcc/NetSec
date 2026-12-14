@@ -17,6 +17,60 @@ class V3Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+_WORKFLOW_METADATA_KEYS = frozenset(
+    {
+        "workflow",
+        "workflows",
+        "steps",
+        "tool_sequence",
+        "tool_order",
+        "next_tools",
+        "required_tools",
+        "fixed_tools",
+        "solve_steps",
+    }
+)
+
+
+def _reject_workflow_metadata(value: Any) -> None:
+    if isinstance(value, Mapping):
+        for raw_key, item in value.items():
+            key = str(raw_key).strip().casefold().replace("-", "_")
+            if key in _WORKFLOW_METADATA_KEYS:
+                raise ValueError(
+                    "agent profile/skill metadata cannot define a fixed workflow"
+                )
+            _reject_workflow_metadata(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_workflow_metadata(item)
+
+
+def _validate_agent_profile_skills(
+    profile: AgentProfileSpec | None,
+    skills: tuple[SkillManifest, ...],
+) -> None:
+    available: dict[tuple[str, str], SkillManifest] = {}
+    for skill in skills:
+        key = (skill.skill_id, skill.version)
+        if key in available:
+            raise ValueError(
+                f"duplicate skill manifest: {skill.skill_id}@{skill.version}"
+            )
+        available[key] = skill
+    if profile is None:
+        return
+    missing = [
+        f"{ref.skill_id}@{ref.version}"
+        for ref in profile.skill_refs
+        if (ref.skill_id, ref.version) not in available
+    ]
+    if missing:
+        raise ValueError(
+            "agent profile references unavailable skills: " + ",".join(missing)
+        )
+
+
 class ActionKind(StrEnum):
     TOOL = "tool"
     OBSERVATION = "observation"
@@ -308,6 +362,121 @@ class CapabilityPreflightItem(V3Model):
     binary: str = ""
 
 
+class SkillResourceRef(V3Model):
+    uri: str = Field(min_length=1, max_length=2000)
+    title: str = ""
+    description: str = Field(default="", max_length=1000)
+
+
+class SkillManifest(V3Model):
+    schema_version: Literal["netsec.runtime_v3_skill_manifest/1"] = (
+        "netsec.runtime_v3_skill_manifest/1"
+    )
+    skill_id: str = Field(min_length=1, max_length=160)
+    version: str = Field(default="1", min_length=1, max_length=80)
+    title: str = Field(default="", max_length=240)
+    summary: str = Field(min_length=1, max_length=2000)
+    domains: tuple[str, ...] = Field(default_factory=tuple)
+    triggers: tuple[str, ...] = Field(default_factory=tuple)
+    guidance: str = Field(default="", max_length=16000)
+    resources: tuple[SkillResourceRef, ...] = Field(default_factory=tuple)
+    allowed_capability_ids: tuple[str, ...] = Field(default_factory=tuple)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def manifest_hash(self) -> str:
+        payload = self.model_dump(mode="json")
+        canonical = json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @model_validator(mode="after")
+    def reject_workflow_controls(self) -> SkillManifest:
+        _reject_workflow_metadata(self.metadata)
+        return self
+
+
+class SkillReference(V3Model):
+    skill_id: str = Field(min_length=1, max_length=160)
+    version: str = Field(default="1", min_length=1, max_length=80)
+
+
+class CapabilityAccessPolicy(V3Model):
+    allow_all: bool = True
+    discovery_enabled: bool = True
+    allowed_domains: tuple[str, ...] = Field(default_factory=tuple)
+    allowed_capability_ids: tuple[str, ...] = Field(default_factory=tuple)
+    denied_capability_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+    def allows(self, capability: CapabilityDescriptor) -> bool:
+        if capability.capability_id in self.denied_capability_ids:
+            return False
+        if "core" in capability.domains:
+            return True
+        if self.allow_all:
+            return True
+        return capability.capability_id in self.allowed_capability_ids or bool(
+            set(capability.domains) & set(self.allowed_domains)
+        )
+
+
+class ContextProfilePolicy(V3Model):
+    recent_observation_limit: int | None = Field(default=None, ge=1, le=100)
+    evidence_pointer_limit: int | None = Field(default=None, ge=1, le=100)
+    max_skill_guidance_chars: int = Field(default=4000, ge=1, le=16000)
+
+
+class MemoryProfilePolicy(V3Model):
+    mode: Literal["disabled", "read", "read_write"] = "disabled"
+    max_records: int = Field(default=8, ge=0, le=100)
+
+
+class DelegationPolicy(V3Model):
+    enabled: bool = False
+    allowed_roles: tuple[str, ...] = Field(default_factory=tuple)
+    max_depth: int = Field(default=1, ge=0, le=4)
+
+
+class AgentProfileSpec(V3Model):
+    schema_version: Literal["netsec.runtime_v3_agent_profile/1"] = (
+        "netsec.runtime_v3_agent_profile/1"
+    )
+    profile_id: str = Field(min_length=1, max_length=160)
+    version: str = Field(default="1", min_length=1, max_length=80)
+    role: str = Field(min_length=1, max_length=160)
+    domains: tuple[str, ...] = Field(default_factory=tuple)
+    mission_guidance: str = Field(default="", max_length=16000)
+    skill_refs: tuple[SkillReference, ...] = Field(default_factory=tuple)
+    tool_policy: CapabilityAccessPolicy = Field(default_factory=CapabilityAccessPolicy)
+    context_policy: ContextProfilePolicy = Field(default_factory=ContextProfilePolicy)
+    memory_policy: MemoryProfilePolicy = Field(default_factory=MemoryProfilePolicy)
+    delegation_policy: DelegationPolicy = Field(default_factory=DelegationPolicy)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def profile_hash(self) -> str:
+        payload = self.model_dump(mode="json")
+        canonical = json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @model_validator(mode="after")
+    def validate_agent_surface(self) -> AgentProfileSpec:
+        refs = [(item.skill_id, item.version) for item in self.skill_refs]
+        if len(refs) != len(set(refs)):
+            raise ValueError("agent profile skill references must be unique")
+        _reject_workflow_metadata(self.metadata)
+        return self
+
+
 class TaskSpec(V3Model):
     task_id: str = Field(min_length=1, max_length=200)
     objective: str = Field(min_length=1, max_length=10000)
@@ -326,6 +495,8 @@ class TaskSpec(V3Model):
     target: str = ""
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    agent_profile: AgentProfileSpec | None = None
+    skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
     adapter_id: str = ""
     environment_id: str = ""
     outcome_contract: OutcomeContract | None = None
@@ -342,6 +513,11 @@ class TaskSpec(V3Model):
             str(updated.get("task_type") or "general")
         )
         return updated
+
+    @model_validator(mode="after")
+    def validate_agent_profile_skills(self) -> TaskSpec:
+        _validate_agent_profile_skills(self.agent_profile, self.skills)
+        return self
 
 
 class SubmissionContract(V3Model):
@@ -425,6 +601,8 @@ class TaskAdapterSpec(V3Model):
     environment_id: str = ""
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    agent_profile: AgentProfileSpec | None = None
+    skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
     outcome_contract: OutcomeContract
     evaluator: EvaluatorContract | None = None
     termination: TerminationContract = Field(default_factory=TerminationContract)
@@ -432,6 +610,7 @@ class TaskAdapterSpec(V3Model):
 
     @model_validator(mode="after")
     def validate_adapter_authority(self) -> TaskAdapterSpec:
+        _validate_agent_profile_skills(self.agent_profile, self.skills)
         requires_evaluator = self.task_type in {"ctf", "benchmark"}
         if requires_evaluator and self.evaluator is None:
             raise ValueError("ctf/benchmark adapter requires evaluator authority")
@@ -458,6 +637,8 @@ class TaskAdapterSpec(V3Model):
             target=self.target,
             capability_ids=self.capability_ids,
             capability_packs=self.capability_packs,
+            agent_profile=self.agent_profile,
+            skills=self.skills,
             adapter_id=self.adapter_id,
             environment_id=self.environment_id,
             outcome_contract=self.outcome_contract,
@@ -705,6 +886,8 @@ class ModelVisibleContext(V3Model):
     success_conditions: tuple[str, ...] = Field(default_factory=tuple)
     requires_official_submission: bool = False
     completion_instruction: str = ""
+    agent_profile: AgentProfileSpec | None = None
+    skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
     allowed_actions: tuple[ActionKind, ...] = Field(
         default_factory=lambda: default_allowed_actions("general")
     )

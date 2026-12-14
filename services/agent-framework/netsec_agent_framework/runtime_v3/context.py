@@ -7,12 +7,14 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 from netsec_runtime_v3_contracts import (
+    AgentProfileSpec,
     CapabilityDescriptor,
     CapabilityPreflightItem,
     ContextWorkboard,
     EvaluatorFeedback,
     ModelVisibleContext,
     Observation,
+    SkillManifest,
     TaskSpec,
 )
 
@@ -70,6 +72,8 @@ class RuntimeV3ContextBuilder:
 
     def stable_prefix(self, task: TaskSpec) -> dict[str, str]:
         outcome = _task_outcome_projection(task)
+        profile = task.agent_profile
+        active_skills = _active_skills(task)
         prefix = {
             "objective": task.objective,
             "task_type": task.task_type,
@@ -81,6 +85,17 @@ class RuntimeV3ContextBuilder:
             ).lower(),
             "success_conditions": " | ".join(outcome["success_conditions"]),
             "completion_instruction": outcome["completion_instruction"],
+            "agent_profile_id": profile.profile_id if profile else "",
+            "agent_profile_version": profile.version if profile else "",
+            "agent_profile_hash": profile.profile_hash if profile else "",
+            "skill_manifests": json.dumps(
+                {
+                    f"{item.skill_id}@{item.version}": item.manifest_hash
+                    for item in active_skills
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
         }
         return {key: _redact(value) for key, value in prefix.items()}
 
@@ -98,7 +113,43 @@ class RuntimeV3ContextBuilder:
         memory_records: Sequence[dict[str, Any]] = (),
     ) -> ModelVisibleContext:
         outcome = _task_outcome_projection(task)
-        recent = tuple(observations[-self.recent_observation_limit :])
+        profile = task.agent_profile
+        active_skills = _active_skills(task)
+        visible_capabilities = _profile_visible_capabilities(
+            capabilities,
+            profile,
+        )
+        visible_capability_ids = {
+            item.capability_id for item in visible_capabilities
+        }
+        visible_preflight = tuple(
+            item
+            for item in capability_preflight
+            if item.capability_id in visible_capability_ids
+        )
+        recent_limit = (
+            profile.context_policy.recent_observation_limit
+            if profile is not None
+            and profile.context_policy.recent_observation_limit is not None
+            else self.recent_observation_limit
+        )
+        evidence_limit = (
+            profile.context_policy.evidence_pointer_limit
+            if profile is not None
+            and profile.context_policy.evidence_pointer_limit is not None
+            else self.evidence_pointer_limit
+        )
+        memory_limit = (
+            profile.memory_policy.max_records
+            if profile is not None
+            else self.memory_record_limit
+        )
+        max_skill_chars = (
+            profile.context_policy.max_skill_guidance_chars
+            if profile is not None
+            else 4000
+        )
+        recent = tuple(observations[-recent_limit:])
         history = tuple(
             {
                 "step": item.step,
@@ -140,9 +191,9 @@ class RuntimeV3ContextBuilder:
                         ),
                     }
                 )
-                if len(evidence_pointers) >= self.evidence_pointer_limit:
+                if len(evidence_pointers) >= evidence_limit:
                     break
-            if len(evidence_pointers) >= self.evidence_pointer_limit:
+            if len(evidence_pointers) >= evidence_limit:
                 break
         latest_error = next(
             (
@@ -154,11 +205,11 @@ class RuntimeV3ContextBuilder:
         )
         capability_guidance = (
             ("No capability provider is available for the active task.",)
-            if not capabilities
+            if not visible_capabilities
             else tuple(
                 f"{item.capability_id}: {item.status}"
                 + (f" ({item.reason})" if item.reason else "")
-                for item in capability_preflight
+                for item in visible_preflight
                 if item.status != "available"
             )
         )
@@ -181,6 +232,10 @@ class RuntimeV3ContextBuilder:
             success_conditions=outcome["success_conditions"],
             requires_official_submission=outcome["requires_official_submission"],
             completion_instruction=outcome["completion_instruction"],
+            agent_profile=profile,
+            skills=tuple(
+                _bounded_skill_manifest(item, max_skill_chars) for item in active_skills
+            ),
             allowed_actions=task.allowed_actions,
             stable_prefix_sha256=_canonical_sha256(self.stable_prefix(task)),
             history=history,
@@ -217,19 +272,23 @@ class RuntimeV3ContextBuilder:
                     ),
                     "created_at": str(item.get("created_at") or ""),
                 }
-                for item in memory_records[: self.memory_record_limit]
+                for item in memory_records[:memory_limit]
             ),
             available_capability_groups=tuple(
-                sorted({domain for item in capabilities for domain in item.domains})
+                sorted(
+                    {domain for item in visible_capabilities for domain in item.domains}
+                )
             ),
-            active_capabilities=tuple(item.capability_id for item in capabilities),
+            active_capabilities=tuple(
+                item.capability_id for item in visible_capabilities
+            ),
             latest_evaluator_feedback=latest_evaluator_feedback,
             workboard=ContextWorkboard(
                 open_observation_count=len(recent),
                 latest_error=latest_error,
                 restoration_required=bool(pending_mutation_ids),
                 evidence_pointer_count=len(evidence_pointers),
-                memory_record_count=len(memory_records[: self.memory_record_limit]),
+                memory_record_count=len(memory_records[:memory_limit]),
                 capability_guidance=capability_guidance,
                 pending_feedback=(
                     (_redact(latest_evaluator_feedback.message),)
@@ -237,7 +296,7 @@ class RuntimeV3ContextBuilder:
                     and latest_evaluator_feedback.status == "pending"
                     else ()
                 ),
-                capability_health=tuple(capability_preflight),
+                capability_health=visible_preflight,
             ),
             guidance=capability_guidance,
         )
@@ -281,3 +340,45 @@ def _task_outcome_projection(task: TaskSpec) -> dict[str, Any]:
         "requires_official_submission": evaluator_required,
         "completion_instruction": completion_instruction,
     }
+
+
+def _active_skills(task: TaskSpec) -> tuple[SkillManifest, ...]:
+    profile = task.agent_profile
+    if profile is None:
+        return tuple(task.skills)
+    by_ref = {(item.skill_id, item.version): item for item in task.skills}
+    return tuple(
+        by_ref[(ref.skill_id, ref.version)]
+        for ref in profile.skill_refs
+        if (ref.skill_id, ref.version) in by_ref
+    )
+
+
+def _bounded_skill_manifest(
+    skill: SkillManifest,
+    limit: int,
+) -> SkillManifest:
+    guidance = str(skill.guidance or "")
+    if len(guidance) <= limit:
+        return skill
+    suffix = "\n...[truncated]"
+    if limit <= len(suffix):
+        bounded = suffix[:limit]
+    else:
+        bounded = guidance[: limit - len(suffix)].rstrip() + suffix
+    return skill.model_copy(update={"guidance": bounded})
+
+
+def _profile_visible_capabilities(
+    capabilities: Sequence[CapabilityDescriptor],
+    profile: AgentProfileSpec | None,
+) -> tuple[CapabilityDescriptor, ...]:
+    if profile is None:
+        return tuple(capabilities)
+    policy = profile.tool_policy
+    return tuple(
+        item
+        for item in capabilities
+        if policy.allows(item)
+        and (policy.discovery_enabled or item.capability_id != "capability.search")
+    )

@@ -156,29 +156,47 @@ class AgentKernel:
         self._tasks: dict[str, TaskSpec] = {}
         self._steps_by_run: dict[str, list[AgentStep]] = {}
 
-    def _capabilities_for_task(self, task: TaskSpec) -> tuple[CapabilityDescriptor, ...]:
+    def _capabilities_for_task(
+        self, task: TaskSpec
+    ) -> tuple[CapabilityDescriptor, ...]:
         capability_source = getattr(self.tools, "capabilities_for_task", None)
         if callable(capability_source):
-            return tuple(capability_source(task))
-        if task.capability_ids:
+            resolved = tuple(capability_source(task))
+        elif task.capability_ids:
             wanted = set(task.capability_ids)
-            return tuple(
+            resolved = tuple(
                 item for item in self.capabilities if item.capability_id in wanted
             )
-        if task.capability_packs:
+        elif task.capability_packs:
             packs = {item.casefold() for item in task.capability_packs}
-            return tuple(
+            resolved = tuple(
                 item
                 for item in self.capabilities
                 if not item.domains
                 or bool({domain.casefold() for domain in item.domains} & packs)
             )
-        return self.capabilities
+        else:
+            resolved = tuple(self.capabilities)
+        profile = task.agent_profile
+        if profile is None:
+            return resolved
+        return tuple(
+            item
+            for item in resolved
+            if profile.tool_policy.allows(item)
+            and (
+                profile.tool_policy.discovery_enabled
+                or item.capability_id != "capability.search"
+            )
+        )
 
     def _cross_run_memory_allowed(self, task: TaskSpec) -> bool:
         """Keep competition tasks isolated unless the operator opts in per task."""
 
         if isinstance(self.memory, NullMemoryPort):
+            return False
+        profile = task.agent_profile
+        if profile is not None and profile.memory_policy.mode == "disabled":
             return False
         if task.task_type not in {"benchmark", "ctf"}:
             return True
@@ -250,9 +268,7 @@ class AgentKernel:
             payload = observation.payload
             mutation_id = str(payload.get("mutation_id") or "")
             cleanup_for = str(
-                payload.get("cleanup_for")
-                or payload.get("mutation_id")
-                or ""
+                payload.get("cleanup_for") or payload.get("mutation_id") or ""
             )
             cleanup_proof = (
                 str(payload.get("baseline_observation_id") or ""),
@@ -402,9 +418,7 @@ class AgentKernel:
                     stored_observation.payload.get("approval_status", "pending")
                 )
                 approval_source = str(
-                    stored_observation.payload.get(
-                        "approval_source", "operator"
-                    )
+                    stored_observation.payload.get("approval_source", "operator")
                 )
                 if approval_id not in existing_approval_ids:
                     self._append_event(
@@ -420,9 +434,7 @@ class AgentKernel:
                             "target": stored_observation.payload.get(
                                 "approval_target", stored_observation.target
                             ),
-                            "risk": stored_observation.payload.get(
-                                "approval_risk", ""
-                            ),
+                            "risk": stored_observation.payload.get("approval_risk", ""),
                             "source": approval_source,
                             "scope_hash": stored_observation.payload.get(
                                 "approval_scope_hash", ""
@@ -504,9 +516,7 @@ class AgentKernel:
                     actor="platform",
                     idempotency_key=f"mutation-started:{mutation_id}",
                 )
-            readback_id = str(
-                observation.payload.get("readback_observation_id") or ""
-            )
+            readback_id = str(observation.payload.get("readback_observation_id") or "")
             if mutation_id and readback_id:
                 self._append_event(
                     run_id,
@@ -549,9 +559,9 @@ class AgentKernel:
             run_id,
             RunEventType.OBSERVATION_RECORDED,
             {
-                    "observation": stored_observation.model_dump(mode="json"),
-                    "observation_id": stored_observation.observation_id,
-                    "summary": stored_observation.summary,
+                "observation": stored_observation.model_dump(mode="json"),
+                "observation_id": stored_observation.observation_id,
+                "summary": stored_observation.summary,
             },
             actor="platform",
             idempotency_key=f"observation:{observation.observation_id}",
@@ -695,9 +705,7 @@ class AgentKernel:
                 "verifier_decision": dict(
                     getattr(self.verifier, "last_decision", {}) or {}
                 ),
-                "verifier_usage": dict(
-                    getattr(self.verifier, "last_usage", {}) or {}
-                ),
+                "verifier_usage": dict(getattr(self.verifier, "last_usage", {}) or {}),
                 "summary": f"run closed: {status.value}/{reason.value}",
             },
             actor="platform",
@@ -746,24 +754,36 @@ class AgentKernel:
         if self.control_check is not None:
             requested_control = self.control_check(run_id, step)
             if requested_control == "cancel":
-                return None, (), consecutive_protocol_failures, consecutive_provider_failures, self._terminal(
-                    task=task,
-                    run_id=run_id,
-                    status=RunStatus.CANCELLED,
-                    reason=TerminationReason.CANCELLED,
-                    step=step,
-                    observations=observations,
-                    latest_evaluator=latest_evaluator,
-                    event_type=RunEventType.RUN_CANCELLED,
+                return (
+                    None,
+                    (),
+                    consecutive_protocol_failures,
+                    consecutive_provider_failures,
+                    self._terminal(
+                        task=task,
+                        run_id=run_id,
+                        status=RunStatus.CANCELLED,
+                        reason=TerminationReason.CANCELLED,
+                        step=step,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                        event_type=RunEventType.RUN_CANCELLED,
+                    ),
                 )
             if requested_control == "pause":
-                return None, (), consecutive_protocol_failures, consecutive_provider_failures, self._pause(
-                    task=task,
-                    run_id=run_id,
-                    step=step,
-                    reason=TerminationReason.AWAITING_USER,
-                    observations=observations,
-                    latest_evaluator=latest_evaluator,
+                return (
+                    None,
+                    (),
+                    consecutive_protocol_failures,
+                    consecutive_provider_failures,
+                    self._pause(
+                        task=task,
+                        run_id=run_id,
+                        step=step,
+                        reason=TerminationReason.AWAITING_USER,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                    ),
                 )
         capabilities = self._capabilities_for_task(task)
         preflight_source = getattr(self.tools, "preflight_for_task", None)
@@ -790,8 +810,7 @@ class AgentKernel:
                 consecutive_protocol_failures += 1
                 observation = Observation(
                     observation_id=(
-                        f"obs-{run_id}-{step}-protocol-"
-                        f"{consecutive_protocol_failures}"
+                        f"obs-{run_id}-{step}-protocol-{consecutive_protocol_failures}"
                     ),
                     run_id=run_id,
                     step=step,
@@ -911,13 +930,19 @@ class AgentKernel:
                 else consecutive_provider_failures
             )
             if failures >= self.max_protocol_failures:
-                return None, capabilities, consecutive_protocol_failures, consecutive_provider_failures, self._terminal(
-                    task=task,
-                    run_id=run_id,
-                    status=RunStatus.FAILED,
-                    reason=TerminationReason.MODEL_PROTOCOL_FAILED,
-                    step=step,
-                    observations=observations,
+                return (
+                    None,
+                    capabilities,
+                    consecutive_protocol_failures,
+                    consecutive_provider_failures,
+                    self._terminal(
+                        task=task,
+                        run_id=run_id,
+                        status=RunStatus.FAILED,
+                        reason=TerminationReason.MODEL_PROTOCOL_FAILED,
+                        step=step,
+                        observations=observations,
+                    ),
                 )
             if (
                 observation.error_code == ActionErrorCode.PROVIDER_ERROR
@@ -927,8 +952,20 @@ class AgentKernel:
                 continue
             break
         if action is None:
-            return None, capabilities, consecutive_protocol_failures, consecutive_provider_failures, None
-        return action, capabilities, consecutive_protocol_failures, consecutive_provider_failures, None
+            return (
+                None,
+                capabilities,
+                consecutive_protocol_failures,
+                consecutive_provider_failures,
+                None,
+            )
+        return (
+            action,
+            capabilities,
+            consecutive_protocol_failures,
+            consecutive_provider_failures,
+            None,
+        )
 
     def _handle_finish_action(
         self,
@@ -1003,9 +1040,7 @@ class AgentKernel:
                 latest_evaluator=latest_evaluator,
             )
         try:
-            verification = self.verifier.verify(
-                task, action, tuple(observations)
-            )
+            verification = self.verifier.verify(task, action, tuple(observations))
         except Exception as exc:  # noqa: BLE001
             observation = Observation(
                 observation_id=f"obs-{run_id}-{step}-verifier",
@@ -1064,9 +1099,7 @@ class AgentKernel:
             summary=terminal_decision.feedback,
             payload={
                 "evidence_refs": list(verification.evidence_refs),
-                "usage": dict(
-                    getattr(self.verifier, "last_usage", {}) or {}
-                ),
+                "usage": dict(getattr(self.verifier, "last_usage", {}) or {}),
                 "verifier_decision": dict(
                     getattr(self.verifier, "last_decision", {}) or {}
                 ),
@@ -1190,9 +1223,8 @@ class AgentKernel:
         observations: list[Observation],
         latest_evaluator: EvaluatorFeedback | None,
     ) -> None:
-        claim_evidence_refs = (
-            action.evidence_refs
-            or self._claim_evidence_refs(observations)
+        claim_evidence_refs = action.evidence_refs or self._claim_evidence_refs(
+            observations
         )
         if (
             self.judge is not None
@@ -1232,9 +1264,7 @@ class AgentKernel:
                         "claim": claim.model_dump(mode="json"),
                         "decision": decision.model_dump(mode="json"),
                         "verdict": verdict.model_dump(mode="json"),
-                        "usage": dict(
-                            getattr(self.judge, "last_usage", {}) or {}
-                        ),
+                        "usage": dict(getattr(self.judge, "last_usage", {}) or {}),
                         "summary": decision.reason,
                     },
                     actor="judge",
@@ -1476,12 +1506,8 @@ class AgentKernel:
             "task": task.model_dump(mode="json"),
             "status": status.value,
             "reason": reason.value,
-            "observations": [
-                item.model_dump(mode="json") for item in observations
-            ],
-            "evidence": [
-                item.model_dump(mode="json") for item in evidence_records
-            ],
+            "observations": [item.model_dump(mode="json") for item in observations],
+            "evidence": [item.model_dump(mode="json") for item in evidence_records],
             "findings": [item.model_dump(mode="json") for item in findings],
             "mutation_state": self._mutation_state(observations),
             "latest_evaluator": (
@@ -1961,33 +1987,29 @@ class AgentKernel:
             if callable(restore_tools):
                 restore_tools(existing, tuple(observations))
             if checkpoint:
-                available_observations = {
-                    item.observation_id for item in observations
-                }
-                missing_observations = set(
-                    checkpoint.observation_pointers
-                ) - available_observations
+                available_observations = {item.observation_id for item in observations}
+                missing_observations = (
+                    set(checkpoint.observation_pointers) - available_observations
+                )
                 available_evidence = {
                     evidence.evidence_id
                     for item in observations
                     for evidence in item.evidence_refs
                 }
-                missing_evidence = set(
-                    checkpoint.evidence_pointers
-                ) - available_evidence
+                missing_evidence = (
+                    set(checkpoint.evidence_pointers) - available_evidence
+                )
                 available_artifacts = {
                     artifact.artifact_id
                     for item in observations
                     for artifact in item.artifact_refs
                 }
-                missing_artifacts = set(
-                    checkpoint.artifact_pointers
-                ) - available_artifacts
+                missing_artifacts = (
+                    set(checkpoint.artifact_pointers) - available_artifacts
+                )
                 if missing_observations or missing_evidence or missing_artifacts:
                     missing = sorted(
-                        missing_observations
-                        | missing_evidence
-                        | missing_artifacts
+                        missing_observations | missing_evidence | missing_artifacts
                     )
                     raise RecoveryConflict(
                         "checkpoint references missing recovery objects: "
@@ -2051,9 +2073,7 @@ class AgentKernel:
                 observations=observations,
                 capabilities=capabilities,
             )
-            start_step = max(
-                start_step, int(pending_action.get("step") or 0) + 1
-            )
+            start_step = max(start_step, int(pending_action.get("step") or 0) + 1)
             if pause_after_recovery:
                 return self._pause(
                     task=task,
@@ -2136,7 +2156,9 @@ class AgentKernel:
                 idempotency_key=f"model:{run_id}:{step}",
             )
             available_ids = {item.capability_id for item in capabilities}
-            rejected = action.kind == ActionKind.TOOL and action.tool_id not in available_ids
+            rejected = (
+                action.kind == ActionKind.TOOL and action.tool_id not in available_ids
+            )
             pending = None
             if action.kind == ActionKind.TOOL:
                 invocation = ToolInvocation(
@@ -2166,7 +2188,9 @@ class AgentKernel:
                 }
             self._append_event(
                 run_id,
-                RunEventType.ACTION_REJECTED if rejected else RunEventType.ACTION_ACCEPTED,
+                RunEventType.ACTION_REJECTED
+                if rejected
+                else RunEventType.ACTION_ACCEPTED,
                 {
                     "action_id": action_id,
                     "kind": action.kind.value,
@@ -2274,4 +2298,3 @@ class AgentKernel:
             observations=observations,
             latest_evaluator=latest_evaluator,
         )
-

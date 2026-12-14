@@ -669,7 +669,7 @@ New implementation must remain behind the ownership limits in
 
 Exit tests: manifest contract tests and search restoration.
 
-### P3.0A Agent capability surface — next implementation slice
+### P3.0A Agent capability surface — partial
 
 This slice must land before more provider/domain handlers.
 
@@ -696,6 +696,30 @@ Exit tests:
 - profile/Skill data cannot introduce a target-specific tool sequence;
 - stable-prefix identity changes when profile/Skill versions change;
 - unavailable Skill/provider is a typed observation, not a crash.
+
+Implemented in the initial slice:
+
+- `AgentProfileSpec`, `SkillManifest`, tool/context/memory/delegation policies;
+- deterministic profile/Skill hashes;
+- Skill reference availability validation;
+- model-visible role/Skill projection;
+- profile tool-policy filtering in both context and kernel;
+- profile context/memory limits;
+- adapter compilation with embedded profile and Skill data;
+- no-workflow metadata guards and tests.
+
+Initial verification:
+
+- all Runtime V3 tests `368 passed`;
+- guard, docs layout, plan contract, requirement ledger and architecture `229 passed`;
+- profile/context/execution/kernel/task-adapter focused suite `76 passed`.
+
+Still required before marking the slice complete:
+
+- executable generic delegation port/subagent policy enforcement;
+- explicit reflection-state observation and budget behavior;
+- external Skill registry loader with provenance into V3 profiles;
+- cross-profile golden replay showing behavior changes from data without core edits.
 
 ### P3.1 Provider matrix — partial
 

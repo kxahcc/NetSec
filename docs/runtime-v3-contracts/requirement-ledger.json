@@ -546,6 +546,60 @@
       "verification_scope": "adapter"
     },
     {
+      "requirement_id": "V3-P3-AGENT-PROFILE",
+      "phase": "3",
+      "owner": "agent-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.0A Agent capability surface",
+      "tests": [
+        "tests/unit/test_runtime_v3_agent_surface.py",
+        "tests/guard/test_agent_surface_is_not_a_workflow.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md"
+      ],
+      "blocking": true,
+      "notes": "Versioned AgentProfileSpec carries role, domain, prompt, tool, context, memory and delegation policies without a fixed workflow.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-SKILL-MANIFEST",
+      "phase": "3",
+      "owner": "agent-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.0A Agent capability surface",
+      "tests": [
+        "tests/unit/test_runtime_v3_agent_surface.py",
+        "tests/guard/test_agent_surface_is_not_a_workflow.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md"
+      ],
+      "blocking": true,
+      "notes": "SkillManifest is versioned and hash-bound; guidance/resources are selected by profile without fixed tool order.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-AGENT-SURFACE-PROJECTION",
+      "phase": "3",
+      "owner": "agent-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.0A and section 12",
+      "tests": [
+        "tests/unit/test_runtime_v3_agent_surface.py",
+        "tests/unit/test_runtime_v3_context.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "services/api/netsec_control_plane/runtime_v3_model_runtime.py"
+      ],
+      "blocking": true,
+      "notes": "Selected role, Skills, profile limits and tool policy are projected into the stable model context; hidden capabilities are filtered from context and kernel.",
+      "verification_scope": "kernel"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",

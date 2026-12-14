@@ -213,6 +213,12 @@ class OpenAICompatibleModelCall:
             "outcome_kind": context.outcome_kind,
             "success_conditions": context.success_conditions,
             "requires_official_submission": context.requires_official_submission,
+            "agent_profile": (
+                context.agent_profile.model_dump(mode="json")
+                if context.agent_profile is not None
+                else None
+            ),
+            "skills": [item.model_dump(mode="json") for item in context.skills],
             "tools": capability_rows,
             "professional_commands": _professional_tool_catalog(capabilities),
             "action_shapes": protocols,
@@ -223,7 +229,9 @@ class OpenAICompatibleModelCall:
             "outcome requirements, real tool catalog, prior observations and evaluator "
             "feedback. In evaluated challenge mode, findings are intermediate work: "
             "the primary goal is the official flag/solution/proof and accepted "
-            "submission described by the task. Choose tools "
+            "submission described by the task. Use the role brief and on-demand Skill "
+            "methodology as guidance, but choose the plan, mechanism and tools "
+            "yourself. Choose tools "
             "and arguments yourself; the platform executes them without teaching you "
             "private workflow state. Professional CLI tools listed below are discovered "
             "through their normal help output and invoked through shell.exec or a native "
