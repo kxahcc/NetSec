@@ -825,11 +825,27 @@ Implemented agent-facing slices:
   chain;
 - portable Runtime remains functional when the domain profile config is absent.
 
-### P3.4 ChallengeSession — not complete
+### P3.4 ChallengeSession — implemented
 
 Implement session lifecycle, deadlines, cancellation, isolation, cleanup,
 artifact/log retention, multi-run scheduling and restart recovery in the
 headless runtime.
+
+Implemented semantics:
+
+- `ChallengeSessionManager` schedules a bounded number of full
+  `HeadlessRunner`/`AgentKernel` executions;
+- every session has a durable manifest and isolated SQLite, artifact and
+  workspace roots;
+- queued and running sessions support cooperative cancellation through the
+  kernel terminal control path;
+- wall-time limits produce a truthful failed session lifecycle when exceeded;
+- terminal success, partial, failure and cancellation all pass through the
+  configured workspace/artifact/database retention policy;
+- restart recovery resubmits queued/running manifests, never terminal sessions,
+  preserves pre-restart cancellation intent, and fails unavailable sources;
+- secret values are reloaded from the challenge source and never persisted in
+  the session manifest.
 
 ### P3.5 Adapter/oracle — partial
 

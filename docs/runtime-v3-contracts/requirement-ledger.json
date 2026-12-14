@@ -830,6 +830,57 @@
       "verification_scope": "kernel"
     },
     {
+      "requirement_id": "V3-P3-CHALLENGE-SESSION-LIFECYCLE",
+      "phase": "3",
+      "owner": "headless-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.4 ChallengeSession lifecycle",
+      "tests": [
+        "tests/unit/test_runtime_v3_challenge_session.py",
+        "tests/unit/test_runtime_v3_headless.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/24-challenge-session.md",
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/challenge_session.py",
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/headless.py"
+      ],
+      "blocking": true,
+      "notes": "A bounded manager owns queued/running/cancelling/terminal session states; queued and running cancellation, wall deadlines and truthful error/result manifests are durable.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-CHALLENGE-SESSION-ISOLATION",
+      "phase": "3",
+      "owner": "headless-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.4 isolation and retention",
+      "tests": [
+        "tests/unit/test_runtime_v3_challenge_session.py"
+      ],
+      "evidence": [
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/challenge_session.py"
+      ],
+      "blocking": true,
+      "notes": "Each session receives distinct SQLite, artifact and workspace roots; retention runs on every terminal path and preserves manifests/results while applying workspace/artifact/database policy.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-CHALLENGE-SESSION-RECOVERY",
+      "phase": "3",
+      "owner": "headless-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.4 restart recovery",
+      "tests": [
+        "tests/unit/test_runtime_v3_challenge_session.py"
+      ],
+      "evidence": [
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/challenge_session.py"
+      ],
+      "blocking": true,
+      "notes": "Restart recovery resubmits queued/running manifests, finalizes cancelling as cancelled, never revives terminal sessions, reloads secrets from source, and fails unavailable sources.",
+      "verification_scope": "adapter"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",

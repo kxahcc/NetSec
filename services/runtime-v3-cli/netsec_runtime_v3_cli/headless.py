@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -333,6 +334,7 @@ class HeadlessRunner:
         challenge: LoadedHeadlessChallenge,
         *,
         provider_builder: Callable[..., ProviderBundle] = build_provider_bundle,
+        cancel_event: threading.Event | None = None,
     ) -> HeadlessResult:
         config = challenge.config
         base = challenge.base_dir
@@ -370,53 +372,60 @@ class HeadlessRunner:
             raise HeadlessInfrastructureError(
                 f"event store initialization failed: {exc}"
             ) from exc
-        result = AgentKernel(
-            model=model,
-            tools=bundle.tools,
-            capabilities=bundle.capabilities,
-            verifier=bundle.verifier,
-            evaluator=evaluator,
-            judge=bundle.judge,
-            evidence_ledger=bundle.evidence_ledger or EvidenceLedger(),
-            event_store=store,
-            max_steps=config.limits.max_steps,
-        ).run(task, run_id=config.run_id)
-        view = RuntimeV3ViewModelProjector().project(config.run_id, store)
-        result_path = artifact_dir / "result.json"
-        report_path = artifact_dir / "report.md"
-        exit_code = exit_code_for(result.status)
-        payload = {
-            "schema_version": "netsec.runtime_v3_result/1",
-            "run_id": config.run_id,
-            "status": result.status.value,
-            "reason": result.reason.value,
-            "exit_code": exit_code,
-            "database_path": str(database_path),
-            "artifact_directory": str(artifact_dir),
-            "workspace": str(workspace),
-            "report_path": str(report_path),
-            "report_status": view.report.status,
-            "answer_present": bool(result.answer),
-            "step": result.step,
-        }
         try:
-            _atomic_write(
-                result_path,
-                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            result = AgentKernel(
+                model=model,
+                tools=bundle.tools,
+                capabilities=bundle.capabilities,
+                verifier=bundle.verifier,
+                evaluator=evaluator,
+                judge=bundle.judge,
+                evidence_ledger=bundle.evidence_ledger or EvidenceLedger(),
+                event_store=store,
+                max_steps=config.limits.max_steps,
+                control_check=(
+                    (lambda _run_id, _step: "cancel" if cancel_event.is_set() else None)
+                    if cancel_event is not None
+                    else None
+                ),
+            ).run(task, run_id=config.run_id)
+            view = RuntimeV3ViewModelProjector().project(config.run_id, store)
+            result_path = artifact_dir / "result.json"
+            report_path = artifact_dir / "report.md"
+            exit_code = exit_code_for(result.status)
+            payload = {
+                "schema_version": "netsec.runtime_v3_result/1",
+                "run_id": config.run_id,
+                "status": result.status.value,
+                "reason": result.reason.value,
+                "exit_code": exit_code,
+                "database_path": str(database_path),
+                "artifact_directory": str(artifact_dir),
+                "workspace": str(workspace),
+                "report_path": str(report_path),
+                "report_status": view.report.status,
+                "answer_present": bool(result.answer),
+                "step": result.step,
+            }
+            try:
+                _atomic_write(
+                    result_path,
+                    json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                )
+                _atomic_write(report_path, view.report.markdown)
+            except OSError as exc:
+                raise HeadlessPersistenceError(
+                    f"run completed but artifact persistence failed: {exc}"
+                ) from exc
+            return HeadlessResult(
+                run_id=config.run_id,
+                status=result.status,
+                reason=result.reason,
+                exit_code=exit_code,
+                database_path=str(database_path),
+                result_path=str(result_path),
+                report_path=str(report_path),
+                report_status=view.report.status,
             )
-            _atomic_write(report_path, view.report.markdown)
-        except OSError as exc:
-            raise HeadlessPersistenceError(
-                f"run completed but artifact persistence failed: {exc}"
-            ) from exc
-        store.close()
-        return HeadlessResult(
-            run_id=config.run_id,
-            status=result.status,
-            reason=result.reason,
-            exit_code=exit_code,
-            database_path=str(database_path),
-            result_path=str(result_path),
-            report_path=str(report_path),
-            report_status=view.report.status,
-        )
+        finally:
+            store.close()
