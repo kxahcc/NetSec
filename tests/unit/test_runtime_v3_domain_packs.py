@@ -49,7 +49,7 @@ class DiscoveryModel:
     ) -> AgentAction:
         active = {item.capability_id for item in capabilities}
         if self.phase == 0:
-            assert active == {"capability.search"}
+            assert active == {"capability.search", "artifact.read"}
             self.phase = 1
             return AgentAction(
                 kind=ActionKind.TOOL,
@@ -397,6 +397,41 @@ def test_shell_exec_runs_model_commands_without_session_dsl(
     assert second.status == "ok"
     assert "shell-first" in first.payload["stdout"]
     assert "shell-second" in second.payload["stdout"]
+
+
+def test_shell_exec_surfaces_nonzero_exit_without_losing_output(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    task = TaskSpec(
+        task_id="task-shell-exit",
+        objective="Observe a failed shell command.",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    command = (
+        r"cd Z:\definitely-not-a-real-path"
+        if os.name == "nt"
+        else "ls /definitely-not-a-real-path"
+    )
+    observation = registry.execute(
+        run_id="run-shell-exit",
+        step=0,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        capability_id="shell.exec",
+        arguments={"command": command},
+    )
+
+    assert observation.status == "error"
+    assert observation.payload["exit_code"] != 0
+    assert observation.payload["stdout"]
+    registry.cleanup_runtime()
 
 
 def test_model_capability_schemas_and_catalog_are_dsl_free(tmp_path: Path) -> None:

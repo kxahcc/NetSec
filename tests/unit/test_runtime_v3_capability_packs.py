@@ -104,11 +104,12 @@ def test_search_activates_a_pack_for_the_next_context() -> None:
 
     assert [item.capability_id for item in registry.capabilities_for_task(task)] == [
         "capability.search",
+        "artifact.read",
     ]
     assert [
         item.capability_id
         for item in registry.capabilities_for_task(task, include_hidden=True)
-    ] == ["capability.search", "mutation.verify_cleanup"]
+    ] == ["capability.search", "mutation.verify_cleanup", "artifact.read"]
     observation = registry.execute(
         run_id="run-1",
         step=0,
@@ -216,6 +217,7 @@ def test_environment_allow_list_separates_catalog_from_active_packs() -> None:
     assert [item.pack_id for item in registry.search("blocked")] == []
     assert [item.capability_id for item in registry.capabilities_for_task(task)] == [
         "capability.search",
+        "artifact.read",
         "fixture.read",
     ]
     try:
@@ -362,7 +364,7 @@ def test_catalog_restores_activation_and_deactivation_in_observation_order() -> 
     assert registry.active_pack_ids == ()
 
 
-def test_catalog_activation_changes_tail_but_not_stable_prefix() -> None:
+def test_catalog_activation_changes_the_visible_catalog_identity() -> None:
     definition = _pack_definition()
 
     def handler(arguments, task, provider):
@@ -410,7 +412,10 @@ def test_catalog_activation_changes_tail_but_not_stable_prefix() -> None:
     )
     after = context()
 
-    assert before.stable_prefix_sha256 == after.stable_prefix_sha256
+    # A newly activated capability is a real model-visible contract change, not
+    # hidden tail state. The one-time prefix change is intentional and must be
+    # surfaced so cache/ratchet reporting cannot claim the prompt stayed equal.
+    assert before.stable_prefix_sha256 != after.stable_prefix_sha256
     assert "fixture.read" not in before.active_capabilities
     assert "fixture.read" in after.active_capabilities
 

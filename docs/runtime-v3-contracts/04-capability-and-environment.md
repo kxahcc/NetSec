@@ -61,6 +61,18 @@ initial model context while still allowing a run to discover the capability it
 needs. Explicitly requesting a pack outside the environment ceiling fails
 closed.
 
+Task type and Agent profile never filter the executable catalog. They provide
+role guidance, Skills, reflection/context policy and report classification only.
+The task's declared pack set intersected with the environment ceiling is the one
+catalog authority.
+
+Raw shell/process capabilities require the execution environment to declare a
+trust boundary (`operator_trusted`, `container_policy` or `platform_policy`).
+Without that declaration they fail closed. `operator_trusted` is an explicit
+operator-controlled VM trust mode; competitions and untrusted/multi-tenant use
+must select a container or platform-enforced environment rather than treating
+the local Kali as an implicit sandbox.
+
 ## Preflight
 
 Before model action selection, the runtime emits one typed preflight row per

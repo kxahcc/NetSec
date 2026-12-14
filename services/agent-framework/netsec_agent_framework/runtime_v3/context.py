@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
     AgentProfileSpec,
@@ -32,7 +32,7 @@ _SCHEME_SECRET_PATTERN = re.compile(
 )
 
 
-def _canonical_sha256(value: dict[str, str]) -> str:
+def _canonical_sha256(value: Mapping[str, Any]) -> str:
     encoded = json.dumps(
         value,
         ensure_ascii=False,
@@ -63,6 +63,32 @@ def _bounded_excerpt(text: str, limit: int) -> str:
         + "\n...[truncated; run a narrower query if more detail is required]...\n"
         + (text[-tail:] if tail else "")
     )
+
+
+def _observation_history_item(
+    item: Observation,
+    *,
+    summary_chars: int,
+    output_excerpt_chars: int,
+) -> dict[str, Any]:
+    return {
+        "entry_type": "observation",
+        "step": item.step,
+        "kind": item.kind,
+        "status": item.status,
+        "error_code": item.error_code.value if item.error_code else "",
+        "summary": _redact(item.summary[:summary_chars]),
+        "output_excerpt": _redact(
+            _bounded_excerpt(
+                str(item.payload.get("output_excerpt") or ""),
+                output_excerpt_chars,
+            )
+        ),
+        "target": _redact(item.target),
+        "trust_level": "target" if item.trust_level == "capability" else item.trust_level,
+        "has_evidence": bool(item.evidence_refs),
+        "has_artifact": bool(item.artifact_refs),
+    }
 
 
 @dataclass(frozen=True)
@@ -114,6 +140,7 @@ class RuntimeV3ContextBuilder:
         latest_evaluator_feedback: EvaluatorFeedback | None = None,
         pending_mutation_ids: Sequence[str] = (),
         memory_records: Sequence[dict[str, Any]] = (),
+        transcript: Sequence[Mapping[str, Any]] = (),
     ) -> ModelVisibleContext:
         outcome = _task_outcome_projection(task)
         profile = task.agent_profile
@@ -122,6 +149,24 @@ class RuntimeV3ContextBuilder:
             capabilities,
             profile,
         )
+        stable_prefix_payload = {
+            **self.stable_prefix(task),
+            "capabilities": json.dumps(
+                [
+                    {
+                        "capability_id": item.capability_id,
+                        "description": item.description,
+                        "input_schema": item.input_schema,
+                        "domains": item.domains,
+                    }
+                    for item in visible_capabilities
+                ],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ),
+        }
         visible_capability_ids = {
             item.capability_id for item in visible_capabilities
         }
@@ -168,28 +213,57 @@ class RuntimeV3ContextBuilder:
             if item.kind == "reflection" and item.summary
         )
         recent_reflections = reflections[-reflection_limit:]
-        history = tuple(
-            {
-                "step": item.step,
-                "kind": item.kind,
-                "status": item.status,
-                "error_code": item.error_code.value if item.error_code else "",
-                "summary": _redact(item.summary[: self.summary_chars]),
-                "output_excerpt": _redact(
-                    _bounded_excerpt(
-                        str(item.payload.get("output_excerpt") or ""),
-                        self.output_excerpt_chars,
+        if transcript:
+            history_items: list[dict[str, Any]] = []
+            for raw in transcript:
+                entry_type = str(raw.get("entry_type") or "observation")
+                if entry_type == "action":
+                    action = raw.get("action")
+                    if not isinstance(action, Mapping):
+                        continue
+                    history_items.append(
+                        {
+                            "entry_type": "action",
+                            "step": int(raw.get("turn") or 0),
+                            "kind": str(action.get("kind") or ""),
+                            "content": _redact(
+                                _bounded_excerpt(
+                                    json.dumps(
+                                        action,
+                                        ensure_ascii=False,
+                                        sort_keys=True,
+                                        default=str,
+                                    ),
+                                    2000,
+                                )
+                            ),
+                        }
                     )
-                ),
-                "target": item.target,
-                "trust_level": (
-                    "target" if item.trust_level == "capability" else item.trust_level
-                ),
-                "has_evidence": bool(item.evidence_refs),
-                "has_artifact": bool(item.artifact_refs),
-            }
-            for item in observations
-        )
+                    continue
+                observation = raw.get("observation")
+                if not isinstance(observation, Mapping):
+                    continue
+                try:
+                    item = Observation.model_validate(observation)
+                except ValueError:
+                    continue
+                history_items.append(
+                    _observation_history_item(
+                        item,
+                        summary_chars=self.summary_chars,
+                        output_excerpt_chars=self.output_excerpt_chars,
+                    )
+                )
+            history = tuple(history_items)
+        else:
+            history = tuple(
+                _observation_history_item(
+                    item,
+                    summary_chars=self.summary_chars,
+                    output_excerpt_chars=self.output_excerpt_chars,
+                )
+                for item in observations
+            )
         evidence_pointers: list[dict[str, str]] = []
         seen_evidence_ids: set[str] = set()
         for observation in reversed(tuple(observations)):
@@ -206,6 +280,9 @@ class RuntimeV3ContextBuilder:
                         "artifact_available": artifact is not None,
                         "artifact_sha256": (
                             artifact.sha256 if artifact is not None else ""
+                        ),
+                        "artifact_ref": (
+                            artifact.artifact_id if artifact is not None else ""
                         ),
                     }
                 )
@@ -266,7 +343,7 @@ class RuntimeV3ContextBuilder:
                 _bounded_skill_manifest(item, max_skill_chars) for item in active_skills
             ),
             allowed_actions=task.allowed_actions,
-            stable_prefix_sha256=_canonical_sha256(self.stable_prefix(task)),
+            stable_prefix_sha256=_canonical_sha256(stable_prefix_payload),
             history=history,
             latest_observations=tuple(
                 {
@@ -407,12 +484,9 @@ def _profile_visible_capabilities(
     capabilities: Sequence[CapabilityDescriptor],
     profile: AgentProfileSpec | None,
 ) -> tuple[CapabilityDescriptor, ...]:
-    if profile is None:
-        return tuple(capabilities)
-    policy = profile.tool_policy
-    return tuple(
-        item
-        for item in capabilities
-        if policy.allows(item)
-        and (policy.discovery_enabled or item.capability_id != "capability.search")
-    )
+    del profile
+    # Role/profile data never narrows executable capabilities. The task's
+    # capability packs and the environment profile are the only catalog
+    # authority; otherwise task classification silently becomes a workflow
+    # switch and cross-domain work regresses.
+    return tuple(capabilities)

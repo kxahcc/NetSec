@@ -121,6 +121,9 @@ class ServerSettings(BaseModel):
     runtime_v3_workspace_directory: str = Field(
         default_factory=lambda: load_runtime_v3_defaults().workspace_directory
     )
+    runtime_v3_package_directory: str = Field(
+        default_factory=lambda: load_runtime_v3_defaults().package_directory
+    )
     runtime_v3_auto_recover: bool = Field(
         default_factory=lambda: os.environ.get("NETSEC_RUNTIME_V3_AUTO_RECOVER", "1") != "0"
     )
@@ -162,6 +165,9 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             ),
             "runtime_v3_workspace_directory": resolve_project_path(
                 settings.runtime_v3_workspace_directory
+            ),
+            "runtime_v3_package_directory": resolve_project_path(
+                settings.runtime_v3_package_directory
             ),
             "agent_runtime_config_path": resolve_project_path(settings.agent_runtime_config_path),
             "subagent_profile_config_path": resolve_project_path(settings.subagent_profile_config_path),

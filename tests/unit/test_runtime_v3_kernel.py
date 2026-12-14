@@ -14,13 +14,17 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
 )
-from netsec_agent_framework.runtime_v3.errors import ModelProtocolError  # noqa: E402
+from netsec_agent_framework.runtime_v3.errors import (  # noqa: E402
+    DeadlineExceededError,
+    ModelProtocolError,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     ArtifactRef,
     CapabilityDescriptor,
     EvaluatorFeedback,
+    EvidenceRef,
     ModelVisibleContext,
     Observation,
     RunEventType,
@@ -159,6 +163,100 @@ def test_kernel_runs_tool_observation_then_model_finish() -> None:
     assert result.status == RunStatus.SUCCEEDED
     assert result.reason == TerminationReason.OBJECTIVE_VERIFIED
     assert len(result.observations) == 2
+
+
+def test_kernel_projects_prior_actions_and_observations_into_next_context() -> None:
+    tools = RecordingTools(
+        [
+            Observation(
+                observation_id="obs-transcript-tool",
+                run_id="run-transcript",
+                step=0,
+                kind="tool",
+                summary="command output",
+            )
+        ]
+    )
+
+    class TrajectoryModel:
+        phase = 0
+
+        def decide(self, context, capabilities):
+            del capabilities
+            if self.phase == 0:
+                self.phase = 1
+                return AgentAction(
+                    kind=ActionKind.TOOL,
+                    tool_id="shell.execute",
+                    arguments={"command": "cat challenge.txt"},
+                )
+            assert context.history[0]["entry_type"] == "action"
+            assert "shell.execute" in context.history[0]["content"]
+            assert context.history[1]["entry_type"] == "observation"
+            return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+    result = AgentKernel(
+        model=TrajectoryModel(),
+        tools=tools,
+        capabilities=_capabilities(),
+        verifier=ConstantVerifier("accepted"),
+        max_steps=2,
+    ).run(_task("general"), run_id="run-transcript")
+
+    assert result.status == RunStatus.SUCCEEDED
+
+
+def test_claim_evidence_stops_at_previous_claim_boundary() -> None:
+    def evidence(name: str) -> EvidenceRef:
+        return EvidenceRef(
+            evidence_id=name,
+            observation_id=f"obs-{name}",
+            target="https://target.test",
+            kind="http_response",
+            summary=name,
+        )
+
+    observations = (
+        Observation(
+            observation_id="obs-old",
+            run_id="run-claim-window",
+            step=0,
+            kind="http_response",
+            evidence_refs=(evidence("old"),),
+        ),
+        Observation(
+            observation_id="obs-boundary",
+            run_id="run-claim-window",
+            step=1,
+            kind="verdict",
+        ),
+        Observation(
+            observation_id="obs-new",
+            run_id="run-claim-window",
+            step=2,
+            kind="http_response",
+            evidence_refs=(evidence("new"),),
+        ),
+    )
+
+    assert AgentKernel._claim_evidence_refs(observations) == ("new",)
+
+
+def test_kernel_reports_deadline_exhaustion_as_its_real_terminal_reason() -> None:
+    class DeadlineModel:
+        def decide(self, context, capabilities):
+            del context, capabilities
+            raise DeadlineExceededError("wall clock exhausted")
+
+    result = AgentKernel(
+        model=DeadlineModel(),
+        tools=RecordingTools([]),
+        capabilities=_capabilities(),
+        max_steps=2,
+    ).run(_task("general"), run_id="run-deadline")
+
+    assert result.status == RunStatus.FAILED
+    assert result.reason == TerminationReason.DEADLINE_EXCEEDED
 
 
 def test_same_content_artifact_can_be_bound_to_multiple_observations(

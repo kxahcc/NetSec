@@ -99,10 +99,20 @@ def _manifest(files: dict[str, Path]) -> dict[str, object]:
         "entrypoint": "./entrypoint.sh",
         "runtime_modes": [
             "sqlite_artifact_only",
+            "openai_compatible_provider",
             "native_or_container_when_available",
             "platform_api_provider",
             "remote_mcp_provider",
             "quickjs_or_python_runtime",
+        ],
+        "system_dependencies": [
+            "ca-certificates",
+            "curl",
+            "openssl",
+            "file",
+            "xxd",
+            "binutils",
+            "jq",
         ],
         "excluded": [
             "apps/web",

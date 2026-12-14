@@ -68,8 +68,20 @@ def _model_history_projection(history: object) -> list[dict[str, Any]]:
     for index, raw in enumerate(history, start=1):
         if not isinstance(raw, Mapping):
             continue
+        entry_type = str(raw.get("entry_type") or "observation")
+        if entry_type == "action":
+            projected.append(
+                {
+                    "entry_type": "action",
+                    "turn": raw.get("step", index),
+                    "kind": str(raw.get("kind") or "action"),
+                    "content": str(raw.get("content") or "")[:2000],
+                }
+            )
+            continue
         projected.append(
             {
+                "entry_type": "observation",
                 "turn": raw.get("step", index),
                 "kind": str(raw.get("kind") or ""),
                 "status": str(raw.get("status") or ""),
@@ -254,8 +266,16 @@ class OpenAICompatibleModelCall:
         for row in history_payload:
             messages.append(
                 {
-                    "role": "user",
-                    "content": "Observation: "
+                    "role": (
+                        "assistant"
+                        if str(row.get("entry_type") or "") == "action"
+                        else "user"
+                    ),
+                    "content": (
+                        "Action: "
+                        if str(row.get("entry_type") or "") == "action"
+                        else "Observation: "
+                    )
                     + json.dumps(row, ensure_ascii=False, sort_keys=True),
                 }
             )

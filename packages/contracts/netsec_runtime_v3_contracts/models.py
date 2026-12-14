@@ -163,6 +163,8 @@ class TerminationReason(StrEnum):
     BUDGET_EXHAUSTED = "budget_exhausted"
     POLICY_BLOCKED = "policy_blocked"
     PROVIDER_FAILED = "provider_failed"
+    PLATFORM_FAILED = "platform_failed"
+    DEADLINE_EXCEEDED = "deadline_exceeded"
     MODEL_PROTOCOL_FAILED = "model_protocol_failed"
     TOOL_FAILED = "tool_failed"
     CANCELLED = "cancelled"

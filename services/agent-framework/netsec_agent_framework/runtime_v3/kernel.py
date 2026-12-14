@@ -24,6 +24,7 @@ from netsec_runtime_v3_contracts import (
     RunCheckpoint,
     RunEvent,
     RunEventType,
+    RunLease,
     RunStatus,
     TaskSpec,
     TerminationReason,
@@ -46,6 +47,7 @@ from .memory import NullMemoryPort
 from .context import RuntimeV3ContextBuilder
 from .capabilities import capabilities_after_preflight
 from .errors import (
+    DeadlineExceededError,
     ModelProtocolError,
     PolicyBlockedError,
     ProviderUnavailableError,
@@ -136,6 +138,7 @@ class AgentKernel:
         control_check: Callable[[str, int], str | None] | None = None,
         memory: MemoryPort | None = None,
         context_builder: RuntimeV3ContextBuilder | None = None,
+        lease: RunLease | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -148,6 +151,7 @@ class AgentKernel:
         self.evidence_ledger = evidence_ledger
         self.event_store = event_store
         self.context_builder = context_builder or RuntimeV3ContextBuilder()
+        self.lease = lease
         self.max_steps = max(1, int(max_steps))
         self.build_identity = build_identity
         self.model_identity = model_identity
@@ -162,6 +166,7 @@ class AgentKernel:
         )
         self._tasks: dict[str, TaskSpec] = {}
         self._steps_by_run: dict[str, list[AgentStep]] = {}
+        self._transcripts: dict[str, list[dict[str, Any]]] = {}
 
     def _capabilities_for_task(
         self, task: TaskSpec
@@ -184,18 +189,12 @@ class AgentKernel:
             )
         else:
             resolved = tuple(self.capabilities)
-        profile = task.agent_profile
-        if profile is None:
-            return resolved
-        return tuple(
-            item
-            for item in resolved
-            if profile.tool_policy.allows(item)
-            and (
-                profile.tool_policy.discovery_enabled
-                or item.capability_id != "capability.search"
-            )
-        )
+        # Task type and role profile describe how the Agent should reason, not
+        # which capabilities exist. Capability availability is owned by the
+        # task's packs and the selected ExecutionEnvironment. Filtering here
+        # made a web task unable to use a shell tool, or a CTF task unable to
+        # inspect a binary, even when both were explicitly authorized.
+        return resolved
 
     def _cross_run_memory_allowed(self, task: TaskSpec) -> bool:
         """Keep competition tasks isolated unless the operator opts in per task."""
@@ -241,7 +240,77 @@ class AgentKernel:
             latest_evaluator_feedback=latest_evaluator,
             pending_mutation_ids=pending_mutation_ids,
             memory_records=memory_records,
+            transcript=tuple(self._transcripts.get(run_id, ())),
         )
+
+    def _record_transcript_action(
+        self,
+        run_id: str,
+        *,
+        step: int,
+        action_id: str,
+        action: AgentAction,
+    ) -> None:
+        rows = self._transcripts.setdefault(run_id, [])
+        if any(row.get("_id") == action_id for row in rows):
+            return
+        rows.append(
+            {
+                "_id": action_id,
+                "entry_type": "action",
+                "turn": step,
+                "action": action.model_dump(mode="json"),
+            }
+        )
+
+    def _record_transcript_observation(
+        self,
+        run_id: str,
+        observation: Observation,
+    ) -> None:
+        rows = self._transcripts.setdefault(run_id, [])
+        if any(row.get("_id") == observation.observation_id for row in rows):
+            return
+        rows.append(
+            {
+                "_id": observation.observation_id,
+                "entry_type": "observation",
+                "turn": observation.step,
+                "observation": observation.model_dump(mode="json"),
+            }
+        )
+
+    @staticmethod
+    def _restore_transcript(events: Sequence[RunEvent]) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for event in events:
+            if event.event_type == RunEventType.MODEL_DECISION:
+                action = event.payload.get("action")
+                if not isinstance(action, Mapping):
+                    continue
+                rows.append(
+                    {
+                        "_id": str(event.payload.get("action_id") or event.event_id),
+                        "entry_type": "action",
+                        "turn": int(event.payload.get("step") or event.sequence - 1),
+                        "action": dict(action),
+                    }
+                )
+            elif event.event_type == RunEventType.OBSERVATION_RECORDED:
+                observation = event.payload.get("observation")
+                if not isinstance(observation, Mapping):
+                    continue
+                rows.append(
+                    {
+                        "_id": str(
+                            event.payload.get("observation_id") or event.event_id
+                        ),
+                        "entry_type": "observation",
+                        "turn": int(observation.get("step") or event.sequence - 1),
+                        "observation": dict(observation),
+                    }
+                )
+        return rows
 
     def _append_event(
         self,
@@ -266,6 +335,7 @@ class AgentKernel:
             observation_id=str(payload.get("observation_id") or ""),
             evidence_id=str(payload.get("evidence_id") or ""),
             checkpoint=checkpoint,
+            lease=self.lease,
         )
 
     @staticmethod
@@ -303,12 +373,14 @@ class AgentKernel:
     def _claim_evidence_refs(
         observations: Sequence[Observation],
         *,
-        limit: int = 16,
+        limit: int = 8,
     ) -> tuple[str, ...]:
         selected: list[str] = []
         seen: set[str] = set()
         for observation in reversed(observations):
             if observation.kind in {"verdict", "model_observation", "claim_error"}:
+                if selected:
+                    break
                 continue
             for evidence in reversed(observation.evidence_refs):
                 if evidence.evidence_id in seen:
@@ -574,6 +646,7 @@ class AgentKernel:
             idempotency_key=f"observation:{observation.observation_id}",
             checkpoint=checkpoint,
         )
+        self._record_transcript_observation(run_id, stored_observation)
         if self.event_store is None:
             self.checkpoint.save(
                 run_id,
@@ -817,6 +890,44 @@ class AgentKernel:
         for attempt in range(self.provider_retry_limit + 1):
             try:
                 raw_action = self.model.decide(context, capabilities)
+            except DeadlineExceededError as exc:
+                observation = Observation(
+                    observation_id=f"obs-{run_id}-{step}-deadline",
+                    run_id=run_id,
+                    step=step,
+                    kind="deadline_exceeded",
+                    status="error",
+                    error_code=ActionErrorCode.TIMEOUT,
+                    retryable=False,
+                    budget_consumed=False,
+                    source_capability="model",
+                    trust_level="platform",
+                    summary=str(exc) or "operation deadline exceeded",
+                )
+                observations.append(observation)
+                self._record_observation(
+                    run_id,
+                    step,
+                    observation,
+                    next_step=step + 1,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                )
+                return (
+                    None,
+                    capabilities,
+                    consecutive_protocol_failures,
+                    consecutive_provider_failures,
+                    self._terminal(
+                        task=task,
+                        run_id=run_id,
+                        status=RunStatus.FAILED,
+                        reason=TerminationReason.DEADLINE_EXCEEDED,
+                        step=step,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                    ),
+                )
             except (ModelProtocolError,) as exc:
                 consecutive_protocol_failures += 1
                 observation = Observation(
@@ -2225,6 +2336,7 @@ class AgentKernel:
         if self.event_store is not None:
             self.event_store.create_run(run_id, task)
             existing = self.event_store.events(run_id)
+            self._transcripts[run_id] = self._restore_transcript(existing)
             self._steps_by_run[run_id] = self._restore_steps(existing)
             if self.evidence_ledger is not None:
                 self.evidence_ledger.restore_from_events(existing)
@@ -2452,12 +2564,19 @@ class AgentKernel:
                 run_id,
                 RunEventType.MODEL_DECISION,
                 {
+                    "step": step,
                     "action": action.model_dump(mode="json"),
                     "action_id": action_id,
                     "usage": model_usage,
                 },
                 actor="model",
                 idempotency_key=f"model:{run_id}:{step}",
+            )
+            self._record_transcript_action(
+                run_id,
+                step=step,
+                action_id=action_id,
+                action=action,
             )
             available_ids = {item.capability_id for item in capabilities}
             action_allowed = action.kind in task.allowed_actions

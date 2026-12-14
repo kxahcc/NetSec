@@ -339,3 +339,32 @@ def test_lease_enforces_one_active_writer(tmp_path: Path) -> None:
     store.release_lease(lease)
     replacement = store.acquire_lease("run-1", "worker-b")
     assert replacement.owner_id == "worker-b"
+
+
+def test_renewed_owner_can_continue_but_previous_owner_cannot_write_after_takeover(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    first = store.acquire_lease("run-1", "worker-a")
+    renewed = store.acquire_lease("run-1", "worker-a")
+    assert renewed.revision == first.revision + 1
+
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"owner": "worker-a"},
+        idempotency_key="worker-a-after-renew",
+        lease=first,
+    )
+    store.release_lease(renewed)
+    replacement = store.acquire_lease("run-1", "worker-b")
+    assert replacement.owner_id == "worker-b"
+
+    with pytest.raises(LeaseConflict):
+        store.append_event(
+            "run-1",
+            RunEventType.MODEL_DECISION,
+            {"owner": "worker-a"},
+            idempotency_key="stale-worker-a",
+            lease=first,
+        )

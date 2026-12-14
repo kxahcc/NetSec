@@ -178,6 +178,40 @@ SQLite compatibility, not a real model/tool solving path.
 The ledger verifier checks JSON shape, file existence and test paths. It cannot
 infer whether a test exercises the production consumer.
 
+## Post-audit remediation (2026-12-14)
+
+The follow-up full-system audit found implementation gaps that were not visible
+to the previous documentation/ledger checks. The following code-level gaps are
+now closed by fail-first tests:
+
+- task type and Agent profile no longer filter the executable capability catalog;
+- model action + observation history is append-only and projected with assistant
+  and user roles;
+- the product manager's lease is bound into Kernel event appends, and a previous
+  owner cannot write after takeover;
+- persistent shell observations carry the real non-zero exit code;
+- unknown MCP effects fail closed unless `readOnlyHint` is explicit;
+- truncated output is readable through `artifact.read` and opaque
+  `artifact_ref` paging;
+- evaluator/oracle endpoints use adapter-declared control scope rather than
+  being mixed into attack-target scope;
+- the Host page no longer renders legacy obligation/recovery panels;
+- the portable CLI includes an OpenAI-compatible provider and a real
+  tool/observation loop rather than only a scripted smoke path.
+- Web/API product runs can stage a validated declarative task package into a
+  run-specific workspace.
+
+Remaining release blockers are not represented as passed:
+
+- raw shell/process execution still needs an execution-environment-level network
+  and filesystem isolation mechanism; prompt/policy checks alone cannot prove
+  that a command never reaches another endpoint;
+- no live provider/target run has certified the 90% cache floor, capability
+  count or terminal success after these changes. The cached metrics baseline
+  remains a bootstrap budget until a separately authorized acceptance run.
+
+No live run was started by this remediation.
+
 ## Required production ledger semantics
 
 Every requirement must identify one verification scope:

@@ -150,7 +150,7 @@ class SubprocessHeadlessRunner:
                 break
             if time.monotonic() >= deadline:
                 forced_status = RunStatus.FAILED
-                forced_reason = TerminationReason.PROVIDER_FAILED
+                forced_reason = TerminationReason.DEADLINE_EXCEEDED
                 break
             time.sleep(0.05)
         if forced_status is not None:
@@ -168,7 +168,7 @@ class SubprocessHeadlessRunner:
             return HeadlessResult(
                 run_id=challenge.config.run_id,
                 status=forced_status,
-                reason=forced_reason or TerminationReason.PROVIDER_FAILED,
+                reason=forced_reason or TerminationReason.PLATFORM_FAILED,
                 exit_code=20,
                 database_path=str(database_path),
                 result_path=str(result_path),

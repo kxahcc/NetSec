@@ -83,6 +83,7 @@ def test_portable_bundle_is_deterministic_minimal_and_manifested(tmp_path: Path)
         assert not any("/netsec_control_plane/" in name for name in members)
         assert not any("psycopg" in name for name in members)
         assert not any(name.startswith(prefix + "skills/") for name in members)
+        assert prefix + "python/netsec_runtime_v3_cli/portable_model.py" in members
         for component in manifest["components"][:8]:
             content = archive.extractfile(prefix + component["path"]).read()
             assert hashlib.sha256(content).hexdigest() == component["sha256"]
@@ -94,6 +95,7 @@ def test_portable_bundle_is_deterministic_minimal_and_manifested(tmp_path: Path)
     ]
     assert manifest["entrypoint"] == "./entrypoint.sh"
     assert "remote_mcp_provider" in manifest["runtime_modes"]
+    assert "openai_compatible_provider" in manifest["runtime_modes"]
     assert "PostgreSQL runtime" in manifest["excluded"]
 
 

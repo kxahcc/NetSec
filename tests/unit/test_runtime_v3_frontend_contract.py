@@ -45,6 +45,10 @@ def test_host_workspace_starts_and_renders_runtime_v3_without_legacy_debt_ui() -
 
     assert "RuntimeV3RunPanel" in host_page
     assert "runtimeV3RunId" in host_page
+    assert "No Runtime V3 host run is selected" in host_page
+    assert "<ObligationBoard" not in host_page
+    assert "<HostRunEvidencePanel" not in host_page
+    assert "<HostRunRecoveryPanel" not in host_page
     assert "startRuntimeV3EngagementRun" in host_actions
     assert "createAgentRuntimeTask" not in host_actions
     assert "prepare_host_runs" not in host_actions

@@ -155,6 +155,7 @@ scope binding.
 | Change | Required location |
 | --- | --- |
 | New benchmark/CTF submission schema | task adapter/config |
+| New challenge files/attachments | task package under the configured package root |
 | New tool family or provider | capability pack/tool provider |
 | New native tool family | declarative capability descriptor plus provider handler; never a V2 ToolSpec bridge |
 | New terminal rule shared by all tasks | core contract + kernel tests + replay |
@@ -193,4 +194,23 @@ evaluation/report classification and cannot change the tool catalog. Dynamic sea
 projects the reason into the workboard. Persistent browser and shell resources
 are registered as pack cleanup hooks and are closed on terminal, cancel and
 manager-exit paths.
+
+Agent profiles are role/Skill/context data. Their tool policy is advisory and
+does not filter executable capabilities. The kernel, context and model prompt all
+consume the same task-pack/environment catalog, so changing `task_type` cannot
+silently remove shell, binary, web or crypto tools from an otherwise authorized
+run.
+
+The model transcript is an append-only action/observation stream. Prior actions
+are projected as assistant messages and observations as user messages. Artifact
+content remains outside the prompt and is read on demand through
+`artifact.read` and an opaque resource reference.
+
+Evaluator submission/oracle endpoints use a control-endpoint scope declared by
+the trusted adapter. This scope is not merged into target-tool scope and is not
+available to ordinary target capabilities.
+
+Each product run uses a task-specific workspace beneath the configured workspace
+root. A declared `task_package` is copied only from the configured package root;
+absolute paths and traversal are rejected before model execution.
 

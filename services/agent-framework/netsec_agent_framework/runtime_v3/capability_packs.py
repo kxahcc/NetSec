@@ -121,7 +121,23 @@ class CapabilityPackRegistry(CapabilityRegistry):
             provider_chain=(CapabilityProviderKind.INTERNAL_SERVICE,),
             metadata={"model_hidden": True},
         )
-        capabilities = (search, mutation_verify, *core_capabilities) + tuple(
+        artifact_read = CapabilityDescriptor(
+            capability_id="artifact.read",
+            domains=("core", "artifact"),
+            description=(
+                "Read a bounded slice from an artifact reference shown in the "
+                "latest evidence pointers. Use offset and limit for long output."
+            ),
+            input_schema={
+                "ref": {"type": "string", "required": True},
+                "offset": {"type": "integer", "required": False},
+                "limit": {"type": "integer", "required": False},
+            },
+            requires_scope=False,
+            scope_type="none",
+            provider_chain=(CapabilityProviderKind.INTERNAL_SERVICE,),
+        )
+        capabilities = (search, mutation_verify, artifact_read, *core_capabilities) + tuple(
             capability for pack in packs for capability in pack.definition.capabilities
         )
         super().__init__(capabilities, self._core_handlers)
@@ -148,6 +164,11 @@ class CapabilityPackRegistry(CapabilityRegistry):
             "mutation.verify_cleanup",
             CapabilityProviderKind.INTERNAL_SERVICE,
             self._mutation_cleanup_handler,
+        )
+        self.register_handler(
+            "artifact.read",
+            CapabilityProviderKind.INTERNAL_SERVICE,
+            self._artifact_read_handler,
         )
 
     @property
@@ -391,6 +412,19 @@ class CapabilityPackRegistry(CapabilityRegistry):
             "kind": "mutation_cleanup_error",
             "status": "blocked",
             "summary": "mutation cleanup verification requires ToolRuntime",
+        }
+
+    @staticmethod
+    def _artifact_read_handler(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ) -> Observation | Mapping[str, Any]:
+        del arguments, task, provider
+        return {
+            "kind": "artifact_read_error",
+            "status": "blocked",
+            "summary": "artifact reads require ToolRuntime",
         }
 
 

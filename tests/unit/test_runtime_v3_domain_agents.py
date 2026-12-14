@@ -92,7 +92,7 @@ def test_domain_agent_config_covers_every_vertical_slice_without_workflow() -> N
         assert surface.profile.skill_refs[0].skill_id == skill_id
         assert surface.skills[0].skill_id == skill_id
         assert surface.skills[0].manifest_hash
-        assert surface.profile.tool_policy.allow_all is False
+        assert surface.profile.tool_policy.allow_all is True
         assert surface.profile.memory_policy.mode == "disabled"
         assert surface.profile.context_policy.reflection_limit >= 6
         applied = registry.apply(

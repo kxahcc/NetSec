@@ -167,6 +167,7 @@ class PersistentProcessSession:
         self._process: subprocess.Popen[str] | None = None
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.RLock()
+        self.last_exit_code = 0
 
     def start(self) -> PersistentProcessSession:
         if self._process is not None:
@@ -211,7 +212,16 @@ class PersistentProcessSession:
                     raise ToolTimeoutError("persistent process timed out") from exc
                 if item is None:
                     raise RuntimeError("persistent process exited")
-                if item == marker or item.endswith(marker):
+                marker_index = item.find(marker)
+                if marker_index >= 0:
+                    marker_tail = item[marker_index + len(marker) :]
+                    if not marker_tail.startswith(":"):
+                        self.last_exit_code = 0
+                        break
+                    try:
+                        self.last_exit_code = int(marker_tail.split(":", 1)[1])
+                    except (TypeError, ValueError):
+                        self.last_exit_code = 1
                     break
                 output.append(item)
         return "\n".join(output)
@@ -251,7 +261,11 @@ class PersistentShellSession(PersistentProcessSession):
             cwd=cwd,
             env=env,
             timeout_seconds=timeout_seconds,
-            marker_command=lambda marker: f"echo {marker}",
+            marker_command=lambda marker: (
+                f"echo {marker}:%ERRORLEVEL%"
+                if os.name == "nt"
+                else f"echo {marker}:$?"
+            ),
         )
 
 

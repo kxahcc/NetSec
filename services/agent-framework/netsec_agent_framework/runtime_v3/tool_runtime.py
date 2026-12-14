@@ -60,6 +60,7 @@ class ToolRuntime:
         self.artifact_capture_limit = artifact_capture_limit
         self._mutations: dict[str, MutationRecord] = {}
         self._observations: dict[str, Observation] = {}
+        self._artifacts: dict[str, ArtifactRef] = {}
 
     def execute(
         self,
@@ -70,7 +71,14 @@ class ToolRuntime:
         capability_id: str,
         arguments: Mapping[str, Any],
     ) -> Observation:
-        if capability_id == "mutation.verify_cleanup":
+        if capability_id == "artifact.read":
+            observation = self._read_artifact(
+                run_id=run_id,
+                step=step,
+                task=task,
+                arguments=arguments,
+            )
+        elif capability_id == "mutation.verify_cleanup":
             observation = self._verify_mutation_cleanup(
                 run_id=run_id,
                 step=step,
@@ -87,6 +95,67 @@ class ToolRuntime:
             )
         self._observations[observation.observation_id] = observation
         return observation
+
+    def _read_artifact(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        task: TaskSpec,
+        arguments: Mapping[str, Any],
+    ) -> Observation:
+        capability = self._capability(task, "artifact.read")
+        if capability is None:
+            return self._error(
+                run_id,
+                step,
+                "artifact.read",
+                ActionErrorCode.CAPABILITY_UNAVAILABLE,
+                "artifact reads are not enabled for this task",
+            )
+        reference = str(arguments.get("ref") or "").strip()
+        artifact = self._artifacts.get(reference)
+        if artifact is None:
+            return self._error(
+                run_id,
+                step,
+                "artifact.read",
+                ActionErrorCode.INVALID_ARGUMENT,
+                "unknown artifact reference",
+            )
+        try:
+            content = self.artifacts.read(artifact)
+            offset = max(0, min(int(arguments.get("offset") or 0), len(content)))
+            limit = max(1, min(int(arguments.get("limit") or 8000), 64_000))
+        except (OSError, TypeError, ValueError) as exc:
+            return self._error(
+                run_id,
+                step,
+                "artifact.read",
+                ActionErrorCode.TOOL_CRASHED,
+                f"artifact read failed: {type(exc).__name__}: {exc}",
+            )
+        end = min(len(content), offset + limit)
+        text = content[offset:end].decode("utf-8", errors="replace").replace("\x00", "")
+        return Observation(
+            observation_id=f"obs-{run_id}-{step}-artifact-read",
+            run_id=run_id,
+            step=step,
+            kind="artifact_slice",
+            status="ok",
+            source_capability="artifact.read",
+            trust_level="platform",
+            target=task.target,
+            summary=f"artifact slice {offset}:{end} of {len(content)} bytes",
+            payload={
+                "ref": reference,
+                "offset": offset,
+                "next_offset": end if end < len(content) else None,
+                "total_size": len(content),
+                "truncated": end < len(content),
+                "content": _redact(text),
+            },
+        )
 
     def _execute(
         self,
@@ -105,6 +174,17 @@ class ToolRuntime:
                 capability_id,
                 ActionErrorCode.CAPABILITY_UNAVAILABLE,
                 "capability is not enabled for this task",
+            )
+        if capability.metadata.get("raw_execution") is True and (
+            self.environment.network_policy
+            not in {"operator_trusted", "container_policy", "platform_policy"}
+        ):
+            return self._error(
+                run_id,
+                step,
+                capability_id,
+                ActionErrorCode.POLICY_BLOCKED,
+                "raw execution requires an explicit execution-environment trust boundary",
             )
         target = self._target(arguments, capability, task)
         policy = self.policy.evaluate(capability, target)
@@ -303,6 +383,13 @@ class ToolRuntime:
     ) -> None:
         self._observations.update(
             {item.observation_id: item for item in observations}
+        )
+        self._artifacts.update(
+            {
+                artifact.artifact_id: artifact
+                for item in observations
+                for artifact in item.artifact_refs
+            }
         )
         self._restore_mutations(observations)
         restore_capabilities = getattr(self.registry, "restore_from_observations", None)
@@ -645,6 +732,7 @@ class ToolRuntime:
             media_type="application/octet-stream",
             summary=observation.summary[:500],
         )
+        self._artifacts[artifact.artifact_id] = artifact
         evidence_id = (
             "evidence-"
             + hashlib.sha256(

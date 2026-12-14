@@ -180,6 +180,7 @@ def test_context_exposes_bounded_output_and_artifact_pointer() -> None:
     assert len(context.evidence_pointers) == 1
     pointer = context.evidence_pointers[0]
     assert pointer["artifact_available"] is True
+    assert pointer["artifact_ref"] == "artifact-1"
     assert "artifact_id" not in pointer
     assert "artifact_uri" not in pointer
     assert context.workboard.evidence_pointer_count == 1
@@ -187,6 +188,46 @@ def test_context_exposes_bounded_output_and_artifact_pointer() -> None:
     assert context.history[0]["has_evidence"] is True
     assert context.history[0]["has_artifact"] is True
     assert "artifact_ids" not in context.history[0]
+
+
+def test_transcript_interleaves_actions_and_observations_without_internal_ids() -> None:
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-transcript",
+        step=2,
+        task=TaskSpec(task_id="task-transcript", objective="Preserve the trajectory."),
+        observations=(),
+        capabilities=(),
+        transcript=(
+            {
+                "entry_type": "action",
+                "turn": 0,
+                "action": {
+                    "kind": "tool",
+                    "tool_id": "shell.exec",
+                    "arguments": {"command": "echo token=super-secret"},
+                },
+            },
+            {
+                "entry_type": "observation",
+                "turn": 0,
+                "observation": Observation(
+                    observation_id="obs-transcript",
+                    run_id="run-transcript",
+                    step=0,
+                    kind="shell_result",
+                    summary="completed",
+                ).model_dump(mode="json"),
+            },
+        ),
+    )
+
+    assert [item["entry_type"] for item in context.history] == [
+        "action",
+        "observation",
+    ]
+    assert "shell.exec" in context.history[0]["content"]
+    assert "super-secret" not in str(context.history)
+    assert "observation_id" not in str(context.history)
 
 
 def test_evidence_pointers_are_newest_first_deduplicated_and_bounded() -> None:

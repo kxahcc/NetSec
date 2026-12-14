@@ -1,27 +1,33 @@
-"""Portable Runtime V3 headless CLI."""
+"""Portable Runtime V3 headless CLI.
 
-from .challenge_session import (
-    ChallengeSessionManager,
-    ChallengeSessionRecord,
-    SessionRetention,
-    SessionStatus,
-    SubprocessHeadlessRunner,
-)
-from .competition import (
-    CompetitionHarness,
-    CompetitionRunResult,
-    CompetitionTaskSpec,
-    competition_result_payload,
-    load_competition_task,
-)
-from .headless import (
-    HeadlessChallenge,
-    HeadlessInfrastructureError,
-    HeadlessPersistenceError,
-    HeadlessResult,
-    HeadlessRunner,
-    load_challenge,
-)
+Exports are lazy so importing the CLI bootstrap does not require contracts or the
+runtime package to be on ``sys.path`` before ``headless._ensure_runtime_paths``
+has run. This is required by the extracted portable archive and by direct CLI
+module loading.
+"""
+
+from importlib import import_module
+from typing import Any
+
+
+_LAZY_EXPORTS = {
+    "ChallengeSessionManager": (".challenge_session", "ChallengeSessionManager"),
+    "ChallengeSessionRecord": (".challenge_session", "ChallengeSessionRecord"),
+    "SessionRetention": (".challenge_session", "SessionRetention"),
+    "SessionStatus": (".challenge_session", "SessionStatus"),
+    "SubprocessHeadlessRunner": (".challenge_session", "SubprocessHeadlessRunner"),
+    "CompetitionHarness": (".competition", "CompetitionHarness"),
+    "CompetitionRunResult": (".competition", "CompetitionRunResult"),
+    "CompetitionTaskSpec": (".competition", "CompetitionTaskSpec"),
+    "competition_result_payload": (".competition", "competition_result_payload"),
+    "load_competition_task": (".competition", "load_competition_task"),
+    "HeadlessChallenge": (".headless", "HeadlessChallenge"),
+    "HeadlessInfrastructureError": (".headless", "HeadlessInfrastructureError"),
+    "HeadlessPersistenceError": (".headless", "HeadlessPersistenceError"),
+    "HeadlessResult": (".headless", "HeadlessResult"),
+    "HeadlessRunner": (".headless", "HeadlessRunner"),
+    "load_challenge": (".headless", "load_challenge"),
+}
 
 __all__ = [
     "ChallengeSessionManager",
@@ -41,3 +47,13 @@ __all__ = [
     "load_challenge",
     "load_competition_task",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attribute_name = target
+    value = getattr(import_module(module_name, __name__), attribute_name)
+    globals()[name] = value
+    return value

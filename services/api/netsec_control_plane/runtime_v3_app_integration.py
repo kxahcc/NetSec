@@ -271,6 +271,7 @@ def install_runtime_v3_product_surface(
                     scope_targets=scope_targets,
                     environment=environment,
                     adapter_id=adapter_id,
+                    task_package=str((metadata or {}).get("task_package") or ""),
                     metadata={
                         **(metadata or {}),
                         "control_plane_task_id": task_id,
@@ -343,7 +344,11 @@ def install_runtime_v3_product_surface(
             actor_id=request.actor_id,
             title=request.title,
             asset_ids=request.asset_ids,
-            metadata={**request.metadata, "max_steps": request.max_steps},
+            metadata={
+                **request.metadata,
+                "max_steps": request.max_steps,
+                "task_package": request.task_package,
+            },
         )
         return {
             **launched,
@@ -374,6 +379,7 @@ def install_runtime_v3_product_surface(
         database_path=active_settings.runtime_v3_database_path,
         artifact_directory=active_settings.runtime_v3_artifact_directory,
         workspace_directory=active_settings.runtime_v3_workspace_directory,
+        package_directory=active_settings.runtime_v3_package_directory,
         model_config_store=model_config_store,
         mcp_config_store=mcp_config_store,
         skill_registry=skill_registry,

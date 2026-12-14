@@ -9,6 +9,7 @@ from .event_store import (
     RuntimeV3SQLiteStore,
     TerminalStateConflict,
 )
+from .errors import DeadlineExceededError
 from .action_contract import (
     ACTION_PROTOCOLS,
     model_visible_capabilities,
@@ -84,6 +85,7 @@ __all__ = [
     "EventStorePort",
     "IdempotencyConflict",
     "DeclarativeTaskAdapter",
+    "DeadlineExceededError",
     "HttpAdapter",
     "InMemoryApprovalGate",
     "JudgePort",

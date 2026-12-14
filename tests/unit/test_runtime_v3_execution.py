@@ -35,6 +35,7 @@ from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
 )
+from netsec_control_plane.runtime_v3_bundle import mcp_effect_class  # noqa: E402
 from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
     OpenAICompatibleModelCall,
     parse_json_object as _parse_json_object,
@@ -412,6 +413,52 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
     assert "stable task prefix" not in calls[0]["messages"][1]["content"]
     assert '"unavailable_tools"' in calls[0]["messages"][1]["content"]
     assert "fixture.missing" in calls[0]["messages"][1]["content"]
+
+
+def test_model_call_projects_action_history_as_assistant_messages() -> None:
+    calls: list[list[dict[str, str]]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del kwargs
+            calls.append(messages)
+            return SimpleNamespace(
+                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+                usage={},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    call(
+        ModelVisibleContext(
+            run_id="run-action-history",
+            step=1,
+            objective="Preserve the model trajectory.",
+            history=(
+                {
+                    "entry_type": "action",
+                    "step": 0,
+                    "kind": "tool",
+                    "content": '{"kind":"tool","tool_id":"shell.exec"}',
+                },
+                {
+                    "entry_type": "observation",
+                    "step": 0,
+                    "kind": "shell_result",
+                    "status": "ok",
+                    "summary": "completed",
+                },
+            ),
+        ),
+        (),
+    )
+
+    roles = [item["role"] for item in calls[0]]
+    assert roles[1:3] == ["assistant", "user"]
+    assert "shell.exec" in calls[0][1]["content"]
 
 
 def test_model_prompt_exposes_professional_tools_without_private_dsl() -> None:
@@ -1113,7 +1160,7 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
     assert observation.status == "ok"
     assert observation.summary == "remote artifact inspected"
     assert observation.payload["content"] == "remote artifact inspected"
-    assert capability.effect_class.value == "read_only"
+    assert capability.effect_class.value == "external_side_effect"
     assert calls == [
         {
             "connector": "competition-tools",
@@ -1123,6 +1170,21 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
         }
     ]
     manager.store.close()
+
+
+def test_mcp_effect_is_fail_closed_without_explicit_read_only_hint() -> None:
+    connector = SimpleNamespace(risk_level="low")
+
+    assert (
+        mcp_effect_class(SimpleNamespace(annotations=None), connector)
+        is EffectClass.EXTERNAL_SIDE_EFFECT
+    )
+    assert (
+        mcp_effect_class(
+            SimpleNamespace(annotations={"readOnlyHint": True}), connector
+        )
+        is EffectClass.READ_ONLY
+    )
 
 
 def test_product_runtime_compiles_ctf_adapter_and_official_evaluator(
@@ -1178,7 +1240,6 @@ def test_product_runtime_compiles_ctf_adapter_and_official_evaluator(
         task_type="ctf",
         scope_targets=(
             "https://target.test/challenge",
-            "https://oracle.test/submit",
         ),
         environment=ExecutionEnvironmentSpec(
             environment_id="fixture-environment",
@@ -1208,6 +1269,88 @@ def test_product_runtime_compiles_ctf_adapter_and_official_evaluator(
             ),
         )
     manager.store.close()
+
+
+def test_product_runtime_seeds_declarative_task_package_into_run_workspace(
+    tmp_path: Path,
+) -> None:
+    package_root = tmp_path / "packages"
+    package = package_root / "challenge-a"
+    package.mkdir(parents=True)
+    (package / "challenge.txt").write_text("flag{fixture}", encoding="utf-8")
+    status = SimpleNamespace(
+        configured=True,
+        provider="provider-a",
+        model="model-a",
+        base_url="https://provider-a.test/v1",
+        api_path="/chat/completions",
+        auth_env="PROVIDER_A_KEY",
+        backend="openai",
+    )
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspaces",
+        package_directory=package_root,
+        model_status_provider=lambda _role: status,
+        secret_provider=lambda: {},
+        provider_factory=lambda _status: SimpleNamespace(),
+    )
+    request = RuntimeV3RunRequest(
+        objective="Read the packaged challenge.",
+        target="",
+        task_type="general",
+        task_package="challenge-a",
+    )
+    task = manager._task_for("run-package", request)
+    manager._production_bundle(task, request)
+
+    seeded = tmp_path / "workspaces" / task.task_id / "challenge.txt"
+    assert seeded.read_text(encoding="utf-8") == "flag{fixture}"
+
+    with pytest.raises(ValueError, match="package"):
+        manager._production_bundle(
+            task.model_copy(
+                update={
+                    "metadata": {
+                        **task.metadata,
+                        "task_package": "../escape",
+                    }
+                }
+            ),
+            request,
+        )
+    manager.store.close()
+
+
+def test_manager_reports_generic_platform_crash_without_mislabeling_provider(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspaces",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+
+    def broken_bundle(_task, _request):
+        raise RuntimeError("platform assembly exploded")
+
+    outcome = manager.run_sync(
+        RuntimeV3RunRequest(objective="Trigger a platform crash."),
+        run_id="run-platform-crash",
+        bundle_factory=broken_bundle,
+    )
+
+    assert outcome.status == RunStatus.FAILED
+    assert outcome.reason == TerminationReason.PLATFORM_FAILED
+    assert (
+        store.run_row("run-platform-crash")["terminal_reason"]
+        == "platform_failed"
+    )
+    store.close()
 
 
 def test_product_artifact_reader_returns_only_run_bound_verified_content(
@@ -1793,6 +1936,18 @@ def test_manager_approval_decision_is_durable(tmp_path: Path) -> None:
     approval_id = str(requested.payload["approval_id"])
     assert requested.payload["scope_hash"]
     assert requested.payload["expires_at"]
+
+    lease_deadline = time.monotonic() + 5
+    while True:
+        try:
+            probe = store.acquire_lease(run_id, "lease-release-probe")
+        except LeaseConflict:
+            if time.monotonic() >= lease_deadline:
+                raise
+            time.sleep(0.01)
+            continue
+        store.release_lease(probe)
+        break
 
     restarted = RuntimeV3RunManager(
         store=store,

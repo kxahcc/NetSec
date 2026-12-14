@@ -55,9 +55,21 @@ The current compressed bundle must remain below 8 MiB.
 - platform API providers;
 - remote MCP tools supplied as capability/provider data;
 - QuickJS-style execution where the platform supplies the runtime.
+- built-in OpenAI-compatible model provider selected by challenge data, with
+  API keys sourced from environment variables and no plugin required.
 
 Missing tools remain typed capability observations. No Kali path is installed or
 assumed by the portable core.
+
+The portable model path uses the same Kernel, ToolRuntime, event store, artifact
+store, domain profiles and append-only action/observation transcript as the full
+control plane. It is not a scripted-only smoke runtime. A plugin provider remains
+available for platform-specific transports.
+
+For the full Web/API product, challenge files are staged as package directories
+under `runtime.packages.directory`. A run declares only `task_package`; the
+platform validates the resolved directory remains directly under the package
+root and copies it into the run-specific workspace.
 
 ## Verification
 

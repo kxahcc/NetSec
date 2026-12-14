@@ -13,6 +13,10 @@ class ProviderUnavailableError(RuntimeV3Error):
     """A model provider is temporarily unavailable."""
 
 
+class DeadlineExceededError(RuntimeV3Error):
+    """The configured wall-time or operation deadline was exceeded."""
+
+
 class ToolTimeoutError(RuntimeV3Error):
     """A tool exceeded its execution deadline."""
 

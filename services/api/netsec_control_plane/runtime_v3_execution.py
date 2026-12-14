@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import logging
 import os
 import re
+import shutil
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -62,6 +64,9 @@ from .runtime_v3_domain_agents import (
 from .runtime_v3_model_runtime import OpenAICompatibleModelCall
 from .runtime_v3_skill_registry import RuntimeV3SkillRegistryAdapter
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -151,6 +156,7 @@ class RuntimeV3RunManager:
         store: RuntimeV3SQLiteStore,
         artifact_directory: str | Path,
         workspace_directory: str | Path,
+        package_directory: str | Path | None = None,
         model_status_provider: Callable[[str], Any],
         secret_provider: Callable[[], Mapping[str, str]],
         provider_factory: Callable[[Any], Any] | None = None,
@@ -166,6 +172,9 @@ class RuntimeV3RunManager:
         self.store = store
         self.artifact_directory = Path(artifact_directory)
         self.workspace_directory = Path(workspace_directory)
+        self.package_directory = (
+            Path(package_directory) if package_directory is not None else None
+        )
         self.model_status_provider = model_status_provider
         self.secret_provider = secret_provider
         self.provider_factory = provider_factory
@@ -219,7 +228,10 @@ class RuntimeV3RunManager:
                         self._lease_owner,
                         ttl_seconds=300,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 - surface as a deterministic stop
+                    logger.exception("runtime v3 lease renewal failed for %s", run_id)
+                    with self._lock:
+                        self._controls[run_id] = "cancel"
                     return
                 with self._lock:
                     self._leases[run_id] = renewed
@@ -303,6 +315,16 @@ class RuntimeV3RunManager:
             task = self.store.task(run_id)
             builder = self._bundle_factories.get(run_id) or self._production_bundle
             bundle = builder(task, request)
+            with self._lock:
+                current_lease = self._leases.get(run_id)
+            if current_lease is None:
+                current_lease = self.store.acquire_lease(
+                    run_id,
+                    self._lease_owner,
+                    ttl_seconds=300,
+                )
+                with self._lock:
+                    self._leases[run_id] = current_lease
             kernel = AgentKernel(
                 model=bundle.model,
                 tools=bundle.tools,
@@ -316,6 +338,7 @@ class RuntimeV3RunManager:
                 max_steps=request.max_steps,
                 memory=self.memory,
                 context_builder=self.context_builder,
+                lease=current_lease,
             )
             with self._lock:
                 self._kernels[run_id] = kernel
@@ -347,6 +370,7 @@ class RuntimeV3RunManager:
         resumable_failure = summary.status == RunStatus.FAILED and terminal_reason in {
             TerminationReason.PROVIDER_FAILED.value,
             TerminationReason.MODEL_PROTOCOL_FAILED.value,
+            TerminationReason.PLATFORM_FAILED.value,
         }
         budget_exhausted = (
             summary.status == RunStatus.PARTIAL
@@ -519,6 +543,7 @@ class RuntimeV3RunManager:
                 control_check=lambda run_id, step: self._controls.get(run_id),
                 memory=self.memory,
                 context_builder=self.context_builder,
+                lease=self._leases.get(spec.run_id),
             )
             with self._lock:
                 self._kernels[spec.run_id] = kernel
@@ -547,7 +572,7 @@ class RuntimeV3RunManager:
                         RunEventType.RUN_FINISHED,
                         {
                             "status": RunStatus.FAILED.value,
-                            "reason": TerminationReason.PROVIDER_FAILED.value,
+                            "reason": TerminationReason.PLATFORM_FAILED.value,
                             "summary": f"runtime v3 execution crashed: {type(exc).__name__}: {exc}",
                         },
                         actor="platform",
@@ -558,7 +583,7 @@ class RuntimeV3RunManager:
             outcome = RuntimeV3ExecutionOutcome(
                 run_id=spec.run_id,
                 status=RunStatus.FAILED,
-                reason=TerminationReason.PROVIDER_FAILED,
+                reason=TerminationReason.PLATFORM_FAILED,
                 turn_count=0,
                 evidence_count=0,
                 report_status="failed",
@@ -715,6 +740,7 @@ class RuntimeV3RunManager:
                     "engagement_id": request.engagement_id,
                     "scope_targets": list(request.scope_targets),
                     "max_steps": request.max_steps,
+                    "task_package": request.task_package,
                     "model_binding": model_binding,
                     "model_bindings": model_bindings,
                     "environment": environment.model_dump(mode="json"),
@@ -740,6 +766,7 @@ class RuntimeV3RunManager:
                 else None
             ),
             metadata=metadata,
+            task_package=str(metadata.get("task_package") or ""),
             max_steps=int(metadata.get("max_steps") or 96),
         )
 
@@ -776,9 +803,12 @@ class RuntimeV3RunManager:
         )
         self.workspace_directory.mkdir(parents=True, exist_ok=True)
         self.artifact_directory.mkdir(parents=True, exist_ok=True)
+        workspace = self.workspace_directory / _spec_safe(task.task_id)
+        workspace.mkdir(parents=True, exist_ok=True)
+        self._seed_task_package(workspace, task)
         environment = self._environment_for_task(task=task, request=request)
         registry = build_domain_pack_registry(
-            workspace=self.workspace_directory,
+            workspace=workspace,
             mcp_tools=self._mcp_tools(),
             process_runner=self._process_runner_for(environment),
             browser_driver=self._browser_driver_for(environment),
@@ -803,7 +833,7 @@ class RuntimeV3RunManager:
             environment=environment,
             policy=PolicyEngine(
                 scope=ScopeEnvelope(scope_targets),
-                workspace=self.workspace_directory,
+                workspace=workspace,
             ),
             artifacts=ArtifactStore(self.artifact_directory / _spec_safe(task.task_id)),
             approvals=approval_gate,
@@ -850,6 +880,25 @@ class RuntimeV3RunManager:
             ),
             delegation_port=delegation_port,
         )
+
+    def _seed_task_package(self, workspace: Path, task: TaskSpec) -> None:
+        package_name = str(task.metadata.get("task_package") or "").strip()
+        if not package_name:
+            return
+        if self.package_directory is None:
+            raise ValueError("task package support is not configured")
+        root = self.package_directory.resolve()
+        source = (root / package_name).resolve()
+        if source.parent != root or not source.is_dir():
+            raise ValueError(
+                "task package must be an existing directory under the package root"
+            )
+        for item in source.iterdir():
+            destination = workspace / item.name
+            if item.is_dir():
+                shutil.copytree(item, destination, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, destination)
 
     def _provider_from_binding(
         self,

@@ -50,6 +50,8 @@ def fallback_execution_environment() -> ExecutionEnvironmentSpec:
         supports_binary_execution=True,
         supports_long_running_process=True,
         supports_persistent_workspace=True,
+        network_policy="operator_trusted",
+        filesystem_policy="run_workspace",
     )
 
 
@@ -84,11 +86,12 @@ def mcp_effect_class(tool: Any, connector: Any):
             or annotations.get("openWorldHint", False)
         ):
             return EffectClass.EXTERNAL_SIDE_EFFECT
-    return (
-        EffectClass.EXTERNAL_SIDE_EFFECT
-        if str(getattr(connector, "risk_level", "low")) == "high"
-        else EffectClass.READ_ONLY
-    )
+    # Missing MCP annotations are unknown, not read-only. Treating unknown
+    # tools as read-only let medium/low-risk connectors bypass approval,
+    # mutation tracking and cleanup. Only an explicit readOnlyHint may downgrade
+    # an MCP call to read-only.
+    del connector
+    return EffectClass.EXTERNAL_SIDE_EFFECT
 
 
 def authorize_adapter_scope(
@@ -99,25 +102,36 @@ def authorize_adapter_scope(
 ) -> None:
     scope = ScopeEnvelope(scope_targets)
     required = (task.target,) if task.target else ()
-    if evaluator is not None:
-        submission = getattr(evaluator, "submission", None)
-        oracle = getattr(evaluator, "oracle", None)
-        required = tuple(
-            dict.fromkeys(
-                item
-                for item in (
-                    *required,
-                    str(getattr(submission, "url", "") or ""),
-                    str(getattr(oracle, "url", "") or ""),
-                )
-                if item
-            )
-        )
     denied = [target for target in required if not scope.authorize(target).allowed]
     if denied:
         raise ValueError(
-            "adapter target or evaluator endpoint is outside authorized scope: "
+            "adapter target is outside authorized engagement scope: "
             + ",".join(denied)
+        )
+    if evaluator is None:
+        return
+    evaluator_scope = ScopeEnvelope(
+        tuple(str(item) for item in getattr(evaluator, "scope_targets", ()) if item)
+    )
+    submission = getattr(evaluator, "submission", None)
+    oracle = getattr(evaluator, "oracle", None)
+    evaluator_targets = tuple(
+        item
+        for item in (
+            str(getattr(submission, "url", "") or ""),
+            str(getattr(oracle, "url", "") or ""),
+        )
+        if item
+    )
+    denied_control = [
+        target
+        for target in evaluator_targets
+        if not evaluator_scope.authorize(target).allowed
+    ]
+    if denied_control:
+        raise ValueError(
+            "adapter evaluator endpoint is outside its declared control scope: "
+            + ",".join(denied_control)
         )
 
 

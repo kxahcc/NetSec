@@ -529,11 +529,12 @@ def build_domain_pack_registry(
                 ).start()
                 process_sessions[key] = session
         output = session.run_line(str(arguments["command"]))
+        exit_code = int(getattr(session, "last_exit_code", 0))
         return {
             "kind": "shell_result",
-            "status": "ok",
-            "summary": output[:500],
-            "payload": {"stdout": output},
+            "status": "ok" if exit_code == 0 else "error",
+            "summary": (output[:500] if exit_code == 0 else f"shell exited {exit_code}\n{output[:460]}"),
+            "payload": {"stdout": output, "exit_code": exit_code},
         }
 
     web_caps = (
@@ -676,7 +677,10 @@ def build_domain_pack_registry(
                         ("shell", "exec"),
                         "Execute a shell command in the task-scoped Kali workspace. The platform returns raw output and does not parse or rewrite the command.",
                         risk="medium",
-                        metadata={"tool_catalog": PROFESSIONAL_TOOL_CATALOG},
+                        metadata={
+                            "tool_catalog": PROFESSIONAL_TOOL_CATALOG,
+                            "raw_execution": True,
+                        },
                         input_schema={
                             "command": {"type": "string", "required": True},
                             "timeout": {"type": "number", "required": False},
@@ -692,6 +696,7 @@ def build_domain_pack_registry(
                         metadata={
                             "effect_policy": PROCESS_EFFECT_POLICY,
                             "tool_catalog": PROFESSIONAL_TOOL_CATALOG,
+                            "raw_execution": True,
                         },
                         input_schema={
                             "argv": {"type": "array", "required": True},
@@ -1003,7 +1008,10 @@ def build_domain_pack_registry(
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
                         supports_cleanup=True,
-                        metadata={"effect_policy": PROCESS_EFFECT_POLICY},
+                        metadata={
+                            "effect_policy": PROCESS_EFFECT_POLICY,
+                            "raw_execution": True,
+                        },
                         input_schema={
                             "argv": {"type": "array", "required": True},
                             "cwd": {"type": "string", "required": False},

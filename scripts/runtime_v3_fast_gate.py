@@ -20,11 +20,13 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/agent-framework/netsec_agent_framework/runtime_v3/",
             "services/agent-framework/netsec_agent_framework/__init__.py",
             "services/api/netsec_control_plane/runtime_v3_execution.py",
+            "services/api/netsec_control_plane/runtime_v3_app_integration.py",
             "services/api/netsec_control_plane/runtime_v3_bundle.py",
             "services/api/netsec_control_plane/runtime_v3_model_runtime.py",
             "services/api/netsec_control_plane/runtime_v3_verification.py",
             "services/api/netsec_control_plane/runtime_v3_adapters.py",
             "services/api/netsec_control_plane/runtime_v3_environment.py",
+            "services/api/netsec_control_plane/server.py",
             "configs/runtime-v3.defaults.yaml",
             "configs/runtime-v3-environment-profiles.yaml",
             "configs/runtime-v3-adapters.yaml",
@@ -120,6 +122,10 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         ("scripts/runtime_v3_metrics_gate.py",),
         ("tests/unit/test_runtime_v3_metrics_gate.py",),
+    ),
+    (
+        ("scripts/runtime_v3_retention.py",),
+        ("tests/unit/test_runtime_v3_retention.py",),
     ),
     (
         (

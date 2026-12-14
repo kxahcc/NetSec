@@ -28,6 +28,7 @@ class RuntimeV3ContextDefaults:
 class RuntimeV3Defaults:
     database_path: str
     workspace_directory: str
+    package_directory: str
     artifact_directory: str
     memory_enabled: bool
     memory_backend: str
@@ -56,6 +57,9 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
     runtime = _runtime_config(path)
     database = runtime.get("database")
     workspace = runtime.get("workspace")
+    packages = runtime.get("packages") or {
+        "directory": "runtime/runtime-v3-packages"
+    }
     artifacts = runtime.get("artifacts")
     memory = runtime.get("memory")
     context = runtime.get("context")
@@ -63,6 +67,7 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
     for name, value in (
         ("runtime.database", database),
         ("runtime.workspace", workspace),
+        ("runtime.packages", packages),
         ("runtime.artifacts", artifacts),
         ("runtime.memory", memory),
         ("runtime.context", context),
@@ -87,6 +92,7 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
     paths = {
         "runtime.database.path": str(database.get("path") or "").strip(),
         "runtime.workspace.directory": str(workspace.get("directory") or "").strip(),
+        "runtime.packages.directory": str(packages.get("directory") or "").strip(),
         "runtime.artifacts.directory": str(artifacts.get("directory") or "").strip(),
         "runtime.memory.path": str(memory.get("path") or "").strip(),
     }
@@ -114,6 +120,7 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
     return RuntimeV3Defaults(
         database_path=paths["runtime.database.path"],
         workspace_directory=paths["runtime.workspace.directory"],
+        package_directory=paths["runtime.packages.directory"],
         artifact_directory=paths["runtime.artifacts.directory"],
         memory_enabled=bool(memory.get("enabled", False))
         and memory_backend != "none",

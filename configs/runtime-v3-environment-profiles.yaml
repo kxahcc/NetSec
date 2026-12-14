@@ -2,6 +2,8 @@ schema_version: netsec.runtime_v3_environment_profiles/1
 profiles:
   kali-full:
     kind: local_vm
+    network_policy: operator_trusted
+    filesystem_policy: run_workspace
     supports_shell: true
     supports_browser: true
     supports_binary_execution: true
@@ -18,6 +20,8 @@ profiles:
     available_providers: [internal_service, native_process, python_runtime]
   container-portable:
     kind: container
+    network_policy: container_policy
+    filesystem_policy: container_workspace
     supports_shell: true
     supports_browser: false
     supports_binary_execution: true
@@ -33,6 +37,8 @@ profiles:
     available_providers: [internal_service, container_process, python_runtime]
   competition-sandbox:
     kind: platform_sandbox
+    network_policy: platform_policy
+    filesystem_policy: platform_workspace
     supports_shell: false
     supports_browser: false
     supports_binary_execution: false
@@ -42,6 +48,8 @@ profiles:
     available_providers: [internal_service, platform_api, remote_mcp, quickjs_runtime]
   mcp-only:
     kind: remote_mcp
+    network_policy: platform_policy
+    filesystem_policy: platform_workspace
     supports_shell: false
     supports_browser: false
     supports_binary_execution: false

@@ -37,6 +37,7 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
     assert config["runtime"]["environment"]["kind"] == "local_vm"
     assert config["runtime"]["environment"]["allow_provider_fallback"] is True
     assert config["runtime"]["memory"]["enabled"] is False
+    assert config["runtime"]["packages"]["directory"] == "runtime/runtime-v3-packages"
     assert config["runtime"]["context"] == {
         "recent_observation_limit": 12,
         "evidence_pointer_limit": 24,
@@ -57,6 +58,7 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "environment",
         "database",
         "workspace",
+        "packages",
         "memory",
         "artifacts",
         "context",

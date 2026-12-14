@@ -41,8 +41,11 @@ Adapters may also declare `submission.body_mode: solution_json` when the
 official proof sink requires the model-authored JSON object as the top-level
 body. A separate `oracle` contract can poll an independent grader after proof
 delivery. In that mode a 2xx proof-sink response only proves delivery; success
-still requires an accepted oracle verdict. Both submission and oracle URLs are
-bound to the engagement scope.
+still requires an accepted oracle verdict. Submission and oracle URLs use a
+separate declarative control-endpoint scope. They do not have to be members of
+the attack-target scope, because official graders normally live on another
+origin. They must still be contained by the adapter's evaluator `scope_targets`,
+and target tools never inherit that control scope.
 
 Oracle polling is deadline-bounded, uses the remaining deadline as the request
 timeout cap, returns `pending` when the official verdict remains unavailable by

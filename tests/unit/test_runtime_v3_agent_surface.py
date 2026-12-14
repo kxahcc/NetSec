@@ -173,7 +173,7 @@ def test_context_projects_selected_role_skill_and_profile_limits() -> None:
             CapabilityPreflightItem(
                 capability_id="crypto.transform",
                 status="unavailable",
-                reason="hidden by profile policy",
+                reason="binary dependency unavailable",
             ),
         ),
     )
@@ -187,7 +187,8 @@ def test_context_projects_selected_role_skill_and_profile_limits() -> None:
     )
     assert "crypto" not in context.available_capability_groups
     assert [item.capability_id for item in context.workboard.capability_health] == [
-        "web.http"
+        "web.http",
+        "crypto.transform",
     ]
 
 
@@ -220,7 +221,7 @@ def test_profile_and_skill_versions_change_stable_prefix_identity() -> None:
     )
 
 
-def test_kernel_filters_capabilities_through_profile_policy() -> None:
+def test_kernel_does_not_turn_profile_policy_into_a_catalog_ceiling() -> None:
     skill = _skill()
     profile = _profile(skill=skill)
     task = TaskSpec(
@@ -255,7 +256,7 @@ def test_kernel_filters_capabilities_through_profile_policy() -> None:
         max_steps=1,
     ).run(task, run_id="run-kernel-profile")
 
-    assert seen == [("web.http",)]
+    assert seen == [("web.http", "crypto.transform")]
 
 
 def test_model_payload_contains_role_and_on_demand_skills() -> None:
@@ -681,8 +682,8 @@ def test_cross_profile_golden_replay_changes_agent_surface_as_data() -> None:
     web_context, crypto_context = model.contexts
     assert web_context.agent_profile.role == "web_security_analyst"
     assert crypto_context.agent_profile.role == "cryptography_analyst"
-    assert web_context.active_capabilities == ("web.http",)
-    assert crypto_context.active_capabilities == ("crypto.transform",)
+    assert web_context.active_capabilities == ("web.http", "crypto.transform")
+    assert crypto_context.active_capabilities == ("web.http", "crypto.transform")
     assert [item.skill_id for item in web_context.skills] == ["web-reasoning"]
     assert [item.skill_id for item in crypto_context.skills] == ["crypto-analysis"]
     assert web_context.stable_prefix_sha256 != crypto_context.stable_prefix_sha256

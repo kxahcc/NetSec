@@ -395,7 +395,6 @@ class RuntimeV3SQLiteStore:
                     if (
                         current_lease is None
                         or current_lease["owner_id"] != lease.owner_id
-                        or int(current_lease["revision"]) != lease.revision
                         or datetime.fromisoformat(current_lease["expires_at"]) <= now
                     ):
                         raise LeaseConflict("event append requires current run lease")
@@ -442,6 +441,7 @@ class RuntimeV3SQLiteStore:
                         not in {
                             TerminationReason.PROVIDER_FAILED.value,
                             TerminationReason.MODEL_PROTOCOL_FAILED.value,
+                            TerminationReason.PLATFORM_FAILED.value,
                             TerminationReason.BUDGET_EXHAUSTED.value,
                         }
                         or current_run is None

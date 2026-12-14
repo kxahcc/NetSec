@@ -33,16 +33,30 @@ _ensure_runtime_paths()
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     AdapterEvaluator,
     AgentKernel,
+    ArtifactStore,
     EvidenceLedger,
+    InMemoryApprovalGate,
+    ModelProviderAdapter,
+    PolicyEngine,
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
+    ScopeEnvelope,
+    ToolRuntime,
+    ToolRuntimeAdapter,
+    build_domain_pack_registry,
     default_runtime_v3_domain_agents,
 )
-from netsec_agent_framework.runtime_v3.errors import ProviderUnavailableError  # noqa: E402
+from netsec_agent_framework.runtime_v3.errors import (  # noqa: E402
+    DeadlineExceededError,
+    ProviderUnavailableError,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
     AgentAction,
     CapabilityDescriptor,
     EvaluatorFeedback,
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
     ModelVisibleContext,
     Observation,
     RunStatus,
@@ -169,7 +183,7 @@ class DeadlineModel:
         capabilities: tuple[CapabilityDescriptor, ...],
     ) -> AgentAction:
         if time.monotonic() >= self.deadline:
-            raise ProviderUnavailableError("headless wall-time limit exceeded")
+            raise DeadlineExceededError("headless wall-time limit exceeded")
         action = self.model.decide(context, capabilities)
         self.last_usage = dict(getattr(self.model, "last_usage", {}) or {})
         return action
@@ -289,6 +303,94 @@ def _plugin_bundle(
     )
 
 
+def _openai_compatible_bundle(
+    config: Mapping[str, Any],
+    *,
+    task: TaskSpec,
+    secrets: Mapping[str, str],
+    mcp_tools: tuple[dict[str, Any], ...],
+) -> ProviderBundle:
+    del mcp_tools
+    for key, value in secrets.items():
+        os.environ.setdefault(str(key), str(value))
+    from .portable_model import PortableActionModel, PortableObjectiveVerifier, PortableOpenAIProvider
+
+    base_url = str(config.get("base_url") or "").strip()
+    model_name = str(config.get("model") or "").strip()
+    if not base_url or not model_name:
+        raise ValueError("openai_compatible provider requires base_url and model")
+    provider = PortableOpenAIProvider(
+        base_url=base_url,
+        model=model_name,
+        api_path=str(config.get("api_path") or "/chat/completions"),
+        api_key_env=str(config.get("api_key_env") or ""),
+        headers=(
+            dict(config.get("headers") or {})
+            if isinstance(config.get("headers"), Mapping)
+            else None
+        ),
+        timeout_seconds=float(config.get("timeout_seconds") or 120),
+    )
+    base_dir = Path(str(config.get("_base_dir") or Path.cwd())).resolve()
+    workspace = Path(
+        str(config.get("_workspace_directory") or (base_dir / "workspace"))
+    ).resolve()
+    artifact_directory = Path(
+        str(config.get("_artifact_directory") or (base_dir / "artifacts"))
+    ).resolve()
+    workspace.mkdir(parents=True, exist_ok=True)
+    artifact_directory.mkdir(parents=True, exist_ok=True)
+    raw_environment = config.get("environment")
+    environment = (
+        ExecutionEnvironmentSpec.model_validate(raw_environment)
+        if isinstance(raw_environment, Mapping)
+        else ExecutionEnvironmentSpec(
+            environment_id="portable-openai",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            workspace=str(workspace),
+        )
+    )
+    if not environment.workspace:
+        environment = environment.model_copy(update={"workspace": str(workspace)})
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        allowed_pack_ids=(
+            tuple(str(item) for item in environment.limits.get("allowed_packs", ()))
+            if isinstance(environment.limits.get("allowed_packs"), (list, tuple))
+            else None
+        ),
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=environment,
+        policy=PolicyEngine(
+            scope=ScopeEnvelope((task.target,) if task.target else ()),
+            workspace=workspace,
+        ),
+        artifacts=ArtifactStore(artifact_directory / _spec_safe(task.task_id)),
+        approvals=InMemoryApprovalGate(
+            auto_approve=bool(config.get("auto_approve", True))
+        ),
+    )
+    ledger = EvidenceLedger()
+    return ProviderBundle(
+        model=ModelProviderAdapter(
+            call=PortableActionModel(provider),
+            max_attempts=2,
+        ),
+        tools=ToolRuntimeAdapter(runtime),
+        capabilities=registry.capabilities_for_task(task),
+        verifier=PortableObjectiveVerifier(provider),
+        evidence_ledger=ledger,
+    )
+
+
+def _spec_safe(value: str) -> str:
+    import re
+
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", value)[:120].strip("-") or "run"
+
+
 def build_provider_bundle(
     config: Mapping[str, Any],
     *,
@@ -299,6 +401,13 @@ def build_provider_bundle(
     provider_type = str(config.get("type") or "scripted")
     if provider_type == "scripted":
         return _scripted_bundle(
+            config,
+            task=task,
+            secrets=secrets,
+            mcp_tools=mcp_tools,
+        )
+    if provider_type in {"openai", "openai_compatible"}:
+        return _openai_compatible_bundle(
             config,
             task=task,
             secrets=secrets,
@@ -354,9 +463,24 @@ class HeadlessRunner:
                 f"filesystem initialization failed: {exc}"
             ) from exc
         task = config.task.compile_task(task_id=f"task-{config.run_id}")
+        if not bool(config.provider.get("operator_channel", False)):
+            task = task.model_copy(
+                update={
+                    "allowed_actions": tuple(
+                        action
+                        for action in task.allowed_actions
+                        if action is not ActionKind.ASK
+                    )
+                }
+            )
         task = (domain_agent_registry or default_runtime_v3_domain_agents()).apply(task)
         bundle = provider_builder(
-            config.provider,
+            {
+                **config.provider,
+                "_base_dir": str(base),
+                "_workspace_directory": str(workspace),
+                "_artifact_directory": str(artifact_dir),
+            },
             task=task,
             secrets=challenge.secret_values,
             mcp_tools=config.mcp_tools,

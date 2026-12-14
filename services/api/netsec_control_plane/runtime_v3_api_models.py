@@ -30,6 +30,7 @@ class RuntimeV3RunRequest(BaseModel):
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    task_package: str = Field(default="", max_length=160)
     max_steps: int = Field(default=96, ge=1, le=10000)
 
 
@@ -73,4 +74,5 @@ class RuntimeV3EngagementRunCreateRequest(BaseModel):
     title: str = Field(default="Runtime V3 execution", min_length=1, max_length=180)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    task_package: str = Field(default="", max_length=160)
     max_steps: int = Field(default=96, ge=1, le=10000)

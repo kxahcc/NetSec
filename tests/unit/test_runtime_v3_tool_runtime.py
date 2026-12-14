@@ -172,6 +172,90 @@ def test_runtime_auto_records_artifact_and_evidence_without_raw_body(
     assert observation.payload["output_excerpt_truncated"] is False
 
 
+def test_artifact_read_pages_saved_output_by_opaque_reference(
+    tmp_path: Path,
+) -> None:
+    registry = build_domain_pack_registry(
+        workspace=tmp_path,
+        http_transport=lambda _method, url, **_kwargs: {
+            "status": 200,
+            "headers": {},
+            "body": b"abcdefghij",
+            "url": url,
+        },
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+    )
+    task = TaskSpec(
+        task_id="task-artifact-read",
+        objective="Read saved output on demand.",
+        task_type="web",
+        target="https://target.test",
+        capability_packs=("web-api",),
+    )
+    first = runtime.execute(
+        run_id="run-artifact-read",
+        step=0,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": "https://target.test/data", "method": "GET"},
+    )
+    reference = first.artifact_refs[0].artifact_id
+
+    second = runtime.execute(
+        run_id="run-artifact-read",
+        step=1,
+        task=task,
+        capability_id="artifact.read",
+        arguments={"ref": reference, "offset": 2, "limit": 4},
+    )
+
+    assert second.status == "ok"
+    assert second.payload["content"] == "cdef"
+    assert second.payload["next_offset"] == 6
+    assert second.payload["truncated"] is True
+
+
+def test_raw_execution_requires_an_explicit_environment_trust_boundary(
+    tmp_path: Path,
+) -> None:
+    registry = build_domain_pack_registry(workspace=tmp_path)
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="unclassified",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+    )
+    task = TaskSpec(
+        task_id="task-unclassified-shell",
+        objective="Attempt raw execution without a declared boundary.",
+        task_type="general",
+        target="https://target.test",
+        capability_packs=("exec-whitebox",),
+    )
+
+    observation = runtime.execute(
+        run_id="run-unclassified-shell",
+        step=0,
+        task=task,
+        capability_id="shell.exec",
+        arguments={"command": "echo should-not-run"},
+    )
+
+    assert observation.status == "blocked"
+    assert observation.error_code == ActionErrorCode.POLICY_BLOCKED
+
+
 def test_scope_denial_prevents_provider_execution(tmp_path: Path) -> None:
     calls: list[str] = []
     runtime = _runtime(tmp_path, calls)

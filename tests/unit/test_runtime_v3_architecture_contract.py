@@ -10,6 +10,11 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_control_plane.runtime_v3_bundle import default_capability_packs  # noqa: E402
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    AgentKernel,
+    default_runtime_v3_domain_agents,
+)
+from netsec_runtime_v3_contracts import CapabilityDescriptor, TaskSpec  # noqa: E402
 
 
 RUNTIME = (
@@ -61,6 +66,49 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
         "host-ad",
         "ctf",
     )
+
+    capabilities = (
+        CapabilityDescriptor(
+            capability_id="web.http.request",
+            domains=("web", "http"),
+            description="web",
+        ),
+        CapabilityDescriptor(
+            capability_id="shell.exec",
+            domains=("shell", "exec"),
+            description="shell",
+        ),
+        CapabilityDescriptor(
+            capability_id="binary.inspect",
+            domains=("binary",),
+            description="binary",
+        ),
+    )
+
+    class AllCapabilities:
+        def capabilities_for_task(self, _task):
+            return capabilities
+
+    kernel = AgentKernel(
+        model=object(),
+        tools=AllCapabilities(),
+        capabilities=capabilities,
+    )
+    profiles = default_runtime_v3_domain_agents()
+    visible = []
+    for task_type in ("web", "ctf", "benchmark"):
+        task = profiles.apply(
+            TaskSpec(
+                task_id=f"task-{task_type}",
+                objective="Exercise the same authorized catalog.",
+                task_type=task_type,
+            )
+        )
+        visible.append(
+            tuple(item.capability_id for item in kernel._capabilities_for_task(task))
+        )
+
+    assert visible == [tuple(item.capability_id for item in capabilities)] * 3
 
 
 def test_kernel_does_not_import_legacy_host_worker_or_benchmark_modules() -> None:

@@ -14,10 +14,7 @@ agents:
         than tool names, payload patterns or assumed workflows.
       skill_refs:
         - {skill_id: web-evidence-reasoning, version: "1"}
-      tool_policy:
-        allow_all: false
-        discovery_enabled: true
-        allowed_domains: [web, http, browser]
+      tool_policy: {allow_all: true, discovery_enabled: true}
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32
@@ -52,10 +49,7 @@ agents:
         conclusion to exact request and response evidence.
       skill_refs:
         - {skill_id: api-contract-reasoning, version: "1"}
-      tool_policy:
-        allow_all: false
-        discovery_enabled: true
-        allowed_domains: [api, http]
+      tool_policy: {allow_all: true, discovery_enabled: true}
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32
@@ -90,10 +84,7 @@ agents:
         use general shell, Python and analysis tools as you judge appropriate.
       skill_refs:
         - {skill_id: whitebox-trace-reasoning, version: "1"}
-      tool_policy:
-        allow_all: false
-        discovery_enabled: true
-        allowed_domains: [whitebox, source, shell, exec]
+      tool_policy: {allow_all: true, discovery_enabled: true}
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32
@@ -127,10 +118,7 @@ agents:
         and verify results independently before concluding.
       skill_refs:
         - {skill_id: crypto-hypothesis-reasoning, version: "1"}
-      tool_policy:
-        allow_all: false
-        discovery_enabled: true
-        allowed_domains: [cryptography, crypto, compute]
+      tool_policy: {allow_all: true, discovery_enabled: true}
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32
@@ -164,10 +152,7 @@ agents:
         yourself, and validate claims with exact artifact evidence.
       skill_refs:
         - {skill_id: reverse-engineering-reasoning, version: "1"}
-      tool_policy:
-        allow_all: false
-        discovery_enabled: true
-        allowed_domains: [binary, reverse, shell, exec]
+      tool_policy: {allow_all: true, discovery_enabled: true}
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32
@@ -201,10 +186,7 @@ agents:
         records supporting each conclusion.
       skill_refs:
         - {skill_id: forensic-evidence-reasoning, version: "1"}
-      tool_policy:
-        allow_all: false
-        discovery_enabled: true
-        allowed_domains: [forensics, shell, exec]
+      tool_policy: {allow_all: true, discovery_enabled: true}
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32
@@ -238,10 +220,7 @@ agents:
         acceptance is required when a submission channel is declared.
       skill_refs:
         - {skill_id: ctf-solution-reasoning, version: "1"}
-      tool_policy:
-        allow_all: false
-        discovery_enabled: true
-        allowed_domains: [ctf, challenge, flags, shell, exec]
+      tool_policy: {allow_all: true, discovery_enabled: true}
       context_policy:
         recent_observation_limit: 20
         evidence_pointer_limit: 32
@@ -275,10 +254,7 @@ agents:
         effects with readback before concluding or cleaning up.
       skill_refs:
         - {skill_id: host-directory-reasoning, version: "1"}
-      tool_policy:
-        allow_all: false
-        discovery_enabled: true
-        allowed_domains: [host, active_directory, ad, shell, exec]
+      tool_policy: {allow_all: true, discovery_enabled: true}
       context_policy:
         recent_observation_limit: 16
         evidence_pointer_limit: 32
@@ -312,10 +288,7 @@ agents:
         official feedback to revise your approach.
       skill_refs:
         - {skill_id: ctf-solution-reasoning, version: "1"}
-      tool_policy:
-        allow_all: false
-        discovery_enabled: true
-        allowed_domains: [web, http, browser, api, shell, exec, whitebox, source, cryptography, crypto, compute, binary, reverse, forensics, ctf, challenge, flags, host, active_directory, ad, mcp, remote]
+      tool_policy: {allow_all: true, discovery_enabled: true}
       context_policy:
         recent_observation_limit: 20
         evidence_pointer_limit: 32

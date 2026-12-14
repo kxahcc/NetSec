@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-12T14:30:00+08:00",
+  "updated_at": "2026-12-14T20:00:00+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -2289,6 +2289,244 @@
       "evidence": ["services/api/netsec_control_plane/runtime_v3_execution.py"],
       "blocking": true,
       "notes": "Runtime V3 production composition cannot import ReviewedToolBridge, reviewed-* packs or runtime-v3-tool-migration.yaml. A deleted V2 catalog cannot be reintroduced as a model-facing second tool system.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-CAPABILITY-OWNERSHIP",
+      "phase": "3",
+      "owner": "runtime-architecture",
+      "status": "verified",
+      "design_section": "21-runtime-architecture-map; task type cannot change tool catalog",
+      "tests": [
+        "tests/unit/test_runtime_v3_architecture_contract.py",
+        "tests/unit/test_runtime_v3_agent_surface.py"
+      ],
+      "evidence": [
+        "configs/runtime-v3-domain-agents.yaml",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py"
+      ],
+      "blocking": true,
+      "notes": "Role/profile metadata never filters executable capabilities; task packs plus execution-environment ceiling are the only catalog authority.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-TRANSCRIPT-APPEND",
+      "phase": "3",
+      "owner": "context-runtime",
+      "status": "verified",
+      "design_section": "06-context-memory-and-trust; append-only action/observation transcript",
+      "tests": [
+        "tests/unit/test_runtime_v3_kernel.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "services/api/netsec_control_plane/runtime_v3_model_runtime.py"
+      ],
+      "blocking": true,
+      "notes": "Prior model actions are durable MODEL_DECISION events and are projected as assistant messages before the following observations.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-LEASE-APPEND",
+      "phase": "2",
+      "owner": "event-store",
+      "status": "verified",
+      "design_section": "03-events-checkpoint-recovery; production writes require current owner lease",
+      "tests": [
+        "tests/unit/test_runtime_v3_event_store.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/event_store.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py"
+      ],
+      "blocking": true,
+      "notes": "The manager binds its lease into AgentKernel; renewed owners may continue, while a previous owner is rejected after takeover.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-ARTIFACT-PAGING",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "06-context-memory-and-trust; artifact_ref paging",
+      "tests": [
+        "tests/unit/test_runtime_v3_tool_runtime.py",
+        "tests/unit/test_runtime_v3_context.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py"
+      ],
+      "blocking": true,
+      "notes": "Truncated output remains in artifacts and is readable through the model-visible artifact.read capability with offset/limit paging.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-MCP-EFFECT-FAIL-CLOSED",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "04-capability-and-environment; unknown effect fails closed",
+      "tests": ["tests/unit/test_runtime_v3_execution.py"],
+      "evidence": ["services/api/netsec_control_plane/runtime_v3_bundle.py"],
+      "blocking": true,
+      "notes": "MCP calls are external side effects unless the tool explicitly declares readOnlyHint.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-EVALUATOR-CONTROL-SCOPE",
+      "phase": "5",
+      "owner": "adapter-runtime",
+      "status": "verified",
+      "design_section": "16-phase-5-task-benchmark-adapter; separate control endpoint scope",
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "services/api/netsec_control_plane/runtime_v3_bundle.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/adapters.py"
+      ],
+      "blocking": true,
+      "notes": "Official submission and oracle URLs are checked against adapter-declared evaluator scope and are not merged into target tools' engagement scope.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-AUDIT-PORTABLE-REAL-MODEL",
+      "phase": "3",
+      "owner": "portable-runtime",
+      "status": "verified",
+      "design_section": "25-portable-packaging; OpenAI-compatible provider",
+      "tests": ["tests/unit/test_runtime_v3_headless.py"],
+      "evidence": [
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/portable_model.py",
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/headless.py"
+      ],
+      "blocking": true,
+      "notes": "The portable CLI runs a real OpenAI-compatible tool/observation loop with environment-sourced API keys and the same Kernel/ToolRuntime/event/artifact path.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-AUDIT-SHELL-EXIT-STATUS",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "02-action-observation-errors; non-zero process exit is observable",
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py",
+        "tests/unit/test_runtime_v3_providers.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py"
+      ],
+      "blocking": true,
+      "notes": "Persistent shell execution preserves command output and returns the actual exit code to the model observation.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-AUDIT-HOST-CURRENT-UI",
+      "phase": 6,
+      "owner": "frontend",
+      "status": "verified",
+      "design_section": "17-phase-6-api-frontend-migration; no legacy Host execution UI",
+      "tests": ["tests/unit/test_runtime_v3_frontend_contract.py"],
+      "evidence": ["apps/web/src/features/host/HostPage.tsx"],
+      "blocking": true,
+      "notes": "Host workspace renders Runtime V3 run state or an explicit empty state; legacy obligation and Host-recovery panels are no longer rendered.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-RETENTION",
+      "phase": "3",
+      "owner": "operations",
+      "status": "verified",
+      "design_section": "25-portable-packaging; terminal artifact/workspace retention",
+      "tests": ["tests/unit/test_runtime_v3_retention.py"],
+      "evidence": ["scripts/runtime_v3_retention.py"],
+      "blocking": true,
+      "notes": "Terminal run artifact/workspace directories can be pruned with dry-run statistics while SQLite event truth is preserved.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-UNATTENDED-NO-ASK",
+      "phase": "3",
+      "owner": "headless-runtime",
+      "status": "verified",
+      "design_section": "25-portable-packaging; unattended challenge operation",
+      "tests": ["tests/unit/test_runtime_v3_headless.py"],
+      "evidence": ["services/runtime-v3-cli/netsec_runtime_v3_cli/headless.py"],
+      "blocking": true,
+      "notes": "Headless and competition runs remove model ASK actions unless an operator channel is explicitly declared.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-UNIFIED-CAPABILITY-MATRIX",
+      "phase": "3",
+      "owner": "architecture",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; one Agent platform across security domains",
+      "tests": [
+        "tests/unit/test_docs_layout.py",
+        "tests/unit/test_runtime_v3_plan_contract.py"
+      ],
+      "evidence": ["docs/runtime-v3-contracts/28-unified-capability-matrix.md"],
+      "blocking": true,
+      "notes": "The authoritative matrix records implemented/partial/missing domains and forbids per-domain workflow branches; new domains extend roles, Skills, packs, providers and adapters.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-TASK-PACKAGE",
+      "phase": "5",
+      "owner": "product-api",
+      "status": "verified",
+      "design_section": "16-phase-5-task-benchmark-adapter; declarative task package",
+      "tests": ["tests/unit/test_runtime_v3_execution.py"],
+      "evidence": [
+        "services/api/netsec_control_plane/runtime_v3_api_models.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py",
+        "configs/runtime-v3.defaults.yaml"
+      ],
+      "blocking": true,
+      "notes": "Web/API runs may declare a task_package name; the platform validates it under the package root and copies it into the run-specific workspace.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-TRUST-BOUNDARY",
+      "phase": "2",
+      "owner": "execution-environment",
+      "status": "verified",
+      "design_section": "04-capability-and-environment; explicit raw-execution trust boundary",
+      "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
+      "evidence": [
+        "configs/runtime-v3.defaults.yaml",
+        "configs/runtime-v3-environment-profiles.yaml",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py"
+      ],
+      "blocking": true,
+      "notes": "Raw shell/process capabilities fail closed unless the environment declares operator, container or platform trust. The declared local trust mode remains distinct from competition/platform isolation.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-TERMINAL-REASON",
+      "phase": "2",
+      "owner": "runtime-lifecycle",
+      "status": "verified",
+      "design_section": "01-ownership-and-lifecycle; truthful terminal reason",
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_kernel.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py"
+      ],
+      "blocking": true,
+      "notes": "Platform crashes and deadlines are recorded as platform_failed/deadline_exceeded instead of being mislabeled as provider failures.",
       "verification_scope": "product"
     }
   ]

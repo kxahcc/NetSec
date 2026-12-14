@@ -1,18 +1,9 @@
 import { FileTextOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Space, Tag } from "antd";
+import { Alert, Button, Space } from "antd";
 
-import { ObligationBoard } from "../../components/obligation-board";
-import { HostRunEvidencePanel } from "../../components/host-run-evidence";
-import { HostRunRecoveryPanel } from "../../components/host-run-recovery";
 import { RuntimeV3RunPanel } from "../../components/runtime-v3-run-panel";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
-import { Panel } from "../../components/ui";
-import { classLabel } from "../../product/run-vocabulary";
-import type { ComponentProps } from "react";
-
-type RunRecoveryPanelProps = ComponentProps<typeof HostRunRecoveryPanel>;
-type HostRunEvidencePanelProps = ComponentProps<typeof HostRunEvidencePanel>;
 
 export function HostPage({
   L,
@@ -51,8 +42,8 @@ export function HostPage({
   onOpenSettings: () => void;
   onOpenReports: () => void;
   onRefresh: () => void;
-  hostEvidenceProps: HostRunEvidencePanelProps;
-  runRecoveryProps: RunRecoveryPanelProps;
+  hostEvidenceProps: unknown;
+  runRecoveryProps: unknown;
   selectedMissionId: string;
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
   onSelectEngagement: (engagementId: string) => void;
@@ -164,84 +155,12 @@ export function HostPage({
       {runtimeV3RunId ? (
         <RuntimeV3RunPanel runId={runtimeV3RunId} />
       ) : (
-        <>
-      <ObligationBoard
-        engagementId={engagementId}
-        missionId={selectedMissionId}
-        live={["prepared", "running"].includes(String(runRecoveryProps.selectedHostRun?.status || ""))}
-        onOpenCockpit={onOpenCockpit}
-      />
-      <Panel
-        title={L("hostCoverage.title")}
-        eyebrow={L("hostCoverage.eyebrow")}
-        span="span-12"
-        id="host-proof-coverage"
-      >
-        <p className="muted">{L("hostCoverage.hint")}</p>
-        <div className="host-evidence-summary">
-          <span>{L("hostCoverage.visited")} <strong>{display(visitedEndpoints)}/{display(discoveredEndpoints)}</strong></span>
-          <span>{L("hostCoverage.inputs")} <strong>{display(inputPoints)}</strong></span>
-          <span>{L("hostCoverage.mechanisms")} <strong>{display(mechanismDebt)}</strong></span>
-          <span>{L("hostCoverage.evidenceTriage")} <strong>{display(evidenceTriageDebt)}</strong></span>
-          <span>{L("hostCoverage.unvisited")} <strong>{display(endpointDebt)}</strong></span>
-          <span>{L("hostCoverage.proofDebt")} <strong>{display(proofDebt)}</strong></span>
-          <span>{L("hostCoverage.blocked")} <strong>{display(surfaceDebt)}</strong></span>
-          <span>{L("hostCoverage.candidates")} <strong>{display(candidates)}</strong></span>
-          <span>{L("hostCoverage.mutations")} <strong>{display(mutationDebt)}</strong></span>
-        </div>
-        {domainLedger ? (
-          <div className="host-evidence-summary" aria-label="canonical-domain-ledger">
-            <span>{L("hostCoverage.surfaceFacts")} <strong>{domainLedger.surface_fact_count || 0}</strong></span>
-            <span>{L("hostCoverage.hypotheses")} <strong>{domainLedger.mechanism_hypothesis_count || 0}</strong></span>
-            <span>{L("hostCoverage.proofAttempts")} <strong>{domainLedger.proof_attempt_count || 0}</strong></span>
-            <span>{L("hostCoverage.canonicalEvidence")} <strong>{domainLedger.evidence_count || 0}</strong></span>
-            <span>{L("hostCoverage.findings")} <strong>{domainLedger.finding_count || 0}</strong></span>
-            <span>{L("hostCoverage.coverageDebt")} <strong>{domainLedger.coverage_debt_count ?? coverageDebt.length}</strong></span>
-          </div>
-        ) : null}
         <Alert
           showIcon
-          type={proofNotStarted || !proofStateAvailable ? "info" : proofIncomplete ? "warning" : "success"}
-          message={L(
-            proofNotStarted
-              ? "hostCoverage.notStarted"
-              : !proofStateAvailable
-                ? "hostCoverage.unavailable"
-                : proofIncomplete
-                  ? "hostCoverage.open"
-                  : "hostCoverage.clean",
-          )}
-          description={L(
-            proofNotStarted
-              ? "hostCoverage.notStartedDetail"
-              : !proofStateAvailable
-                ? "hostCoverage.unavailableDetail"
-                : proofIncomplete
-                  ? "hostCoverage.openDetail"
-                  : "hostCoverage.cleanDetail",
-            {
-              value1: mechanismDebt,
-              value2: surfaceDebt,
-              value3: evidenceTriageDebt + candidates + mutationDebt + findingContractDebt + endpointDebt + proofDebt + targetUnreachableDebt,
-            },
-          )}
+          type="info"
+          message="No Runtime V3 host run is selected"
+          description="Create a Host assessment from approved assets. Runtime V3 owns execution, evidence, approval and terminal state; legacy obligation and Host recovery panels are no longer used here."
         />
-        {unresolvedMechanisms.length ? (
-          <Space wrap style={{ marginTop: 12 }}>
-            {unresolvedMechanisms.slice(0, 10).map((row, index) => {
-              const unit = (row.unit && typeof row.unit === "object" ? row.unit : row) as Record<string, unknown>;
-              return (
-                <Tag key={`${String(row.class || "mechanism")}-${String(unit.endpoint || "")}-${index}`}>
-                  {classLabel(L, String(row.class || ""))} · {String(unit.method || "")} {String(unit.endpoint || "")} {String(unit.name || "")}
-                </Tag>
-              );
-            })}
-          </Space>
-        ) : null}
-      </Panel>
-      <HostRunEvidencePanel {...hostEvidenceProps} />
-      <HostRunRecoveryPanel {...runRecoveryProps} />
-        </>
       )}
     </>
   );
