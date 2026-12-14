@@ -4051,6 +4051,33 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R261 P3.7 Competition harness closure（2026-12-14）
+
+Competition harness 已以声明式比赛任务落地，不含比赛名称或解题 workflow：
+
+- 新增 competition task schema：challenge id、prompt、optional target、local challenge
+  template、attachments、bounded extraction mode；
+- attachment 路径必须位于 task 目录内，拒绝 absolute/`..` 和缺失文件；
+- prompt/target 写入 hydrated challenge；附件 durable staging 后作为 workspace seed 注入
+  隔离 session；seed mapping 写入 session manifest，可随 restart recovery 重放；
+- 执行仍走 ChallengeSessionManager -> HeadlessRunner -> AgentKernel，不增加第二套 solve loop；
+- official evaluator acceptance 保持唯一比赛成功权威；regex/model-answer 只能抽取答案，不能把
+  rejected official result 改成 accepted；
+- normalized result 包含 accepted/answer/exit code/target/SQLite/result/report/artifacts/
+  attachments；
+- portable CLI 新增 `netsec competition --task ...`，端到端写出 competition result JSON；
+- unseen challenge id 仅作为数据使用，Kernel/Judge/settlement/command parser 无比赛分支。
+
+验证：Runtime V3 `425 passed`；competition/session/headless/portable/docs/architecture 定向
+`60 passed`；release unit `3660 passed`、guard `180 passed`、deterministic replay `87/87`、
+frontend typecheck/build/bundle 通过；holdout `154 passed`。正式结果绑定 clean code commit
+`fb17c9e25a96e484ed72c5d3916c1e2f696b3cb3`，`dirty=false`，release `failures=[]`。报告：
+
+- `runtime/tmp/r261-competition-harness-release.json`
+- `runtime/tmp/r261-competition-harness-holdout.json`
+
+未启动 live run。P3.7 完成；下一阶段为 P3.8 Phase 3 最终 acceptance。
+
 ### R260 P3.6 Portable packaging closure（2026-12-14）
 
 Portable packaging 已形成可验证交付物，不再是“pyproject 里有一个 entrypoint”：
