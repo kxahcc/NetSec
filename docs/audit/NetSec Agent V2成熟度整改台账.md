@@ -4051,6 +4051,20 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R252 Phase 3 implementation readiness decision（2026-12-14）
+
+路线已经可以进入实现，但首个代码切片明确为 `P3.0A Agent capability surface`，不是继续堆
+provider/domain handler：
+
+1. versioned `AgentProfileSpec`；
+2. versioned `SkillManifest`；
+3. adapter/task -> model-visible role/Skill/context projection；
+4. generic reflection/delegation hooks；
+5. profile/Skill provenance、stable-prefix 和 no-workflow guards。
+
+只有 P3.0A 通过后，才进入 P3.1 provider matrix。这样可以保证 provider/tool 是挂载在
+稳定的 agent surface 上，而不是反过来由工具和特殊场景驱动架构。
+
 ### R251 Agent-first capability architecture correction（2026-12-14）
 
 进一步修正 Phase 3 设计导向：能力增长的主入口不是静态协议映射或 harness

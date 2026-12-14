@@ -669,7 +669,39 @@ New implementation must remain behind the ownership limits in
 
 Exit tests: manifest contract tests and search restoration.
 
+### P3.0A Agent capability surface — next implementation slice
+
+This slice must land before more provider/domain handlers.
+
+Deliver:
+
+- versioned `AgentProfileSpec` with role, domain scope, prompt-policy reference,
+  skill references, tool-access policy, context policy, delegation policy and
+  memory policy;
+- versioned `SkillManifest` with semantic trigger/description metadata and
+  on-demand resource references;
+- a compiler from adapter/task data to model-visible role and skill projection;
+- generic context assembly for role brief, selected Skills, tool semantics and
+  task outcome requirements;
+- generic reflection/delegation hooks without fixed tool sequences;
+- provenance and compatibility tests for profiles and Skills.
+
+The profile may guide behavior but cannot encode a benchmark/target-specific
+workflow or bypass the model's action choice.
+
+Exit tests:
+
+- same kernel runs two profiles with different domain behavior from data only;
+- a new Skill changes available methodology without a kernel patch;
+- profile/Skill data cannot introduce a target-specific tool sequence;
+- stable-prefix identity changes when profile/Skill versions change;
+- unavailable Skill/provider is a typed observation, not a crash.
+
 ### P3.1 Provider matrix — partial
+
+Preceded by P3.0A below. Provider work starts only after agent-facing contracts
+exist, so providers are added to a stable capability surface rather than driving
+the architecture.
 
 Implement:
 
@@ -792,7 +824,8 @@ Phase 3 passes only when:
 
 ## 20. Immediate Next Slice
 
-After this design is accepted, implement P3.1 provider matrix before adding more
-domain tools. The first deliverables are fake platform/MCP providers, environment
-profile matrix tests, capability-health restoration and mutation fallback tests.
-No live contest run is allowed to substitute for those gates.
+After this design is accepted, implement P3.0A Agent capability surface before
+adding more providers or domain tools. The first deliverables are versioned
+profile/Skill contracts, role/context projection, generic delegation/reflection
+hooks and their no-workflow guards. P3.1 provider matrix follows on that stable
+surface. No live contest run is allowed to substitute for those gates.
