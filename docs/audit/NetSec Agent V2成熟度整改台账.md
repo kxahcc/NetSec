@@ -4091,6 +4091,11 @@ Agent capability model、thin harness 和 domain-slice 顺序。
 
 定向验证：context/execution/contracts/task-adapter `56 passed`；Ruff 通过。
 
+正式门禁在 clean code commit `bc8561ec0f4b3ce4e8a805a30165b925b4c4f9d6` 上通过：
+release unit `3596 passed`、guard `174 passed`、deterministic replay、
+frontend typecheck/build/bundle 全部通过，dirty=false，failures=[]；holdout
+`154 passed`，dirty=false。
+
 ### R249 Phase 3 detailed implementation blueprint（2026-12-14）
 
 前置收口确认：
