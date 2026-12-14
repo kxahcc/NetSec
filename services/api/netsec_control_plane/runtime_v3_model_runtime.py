@@ -194,8 +194,14 @@ class OpenAICompatibleModelCall:
         workboard = context_payload.get("workboard")
         capability_health: list[dict[str, Any]] = []
         restoration_required = False
+        reflection_count = 0
+        recent_reflections: list[str] = []
         if isinstance(workboard, dict):
             restoration_required = bool(workboard.get("restoration_required"))
+            reflection_count = int(workboard.get("reflection_count") or 0)
+            recent_reflections = [
+                str(item) for item in workboard.get("recent_reflections") or ()
+            ]
             capability_health = [
                 {
                     "name": str(item.get("capability_id") or ""),
@@ -258,6 +264,8 @@ class OpenAICompatibleModelCall:
             "memory": memory_records,
             "restoration_required": restoration_required,
             "unavailable_tools": capability_health,
+            "reflection_count": reflection_count,
+            "recent_reflections": recent_reflections,
             "guidance": guidance,
         }
         messages.append(

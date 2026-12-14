@@ -15,6 +15,19 @@ ACTION_PROTOCOLS: Mapping[ActionKind, dict[str, Any]] = {
         "kind": "observation",
         "observation": "natural-language fact supported by the observations",
     },
+    ActionKind.REFLECT: {
+        "kind": "reflect",
+        "reflection": (
+            "natural-language reflection on hypotheses, contradictions and the "
+            "next useful direction"
+        ),
+    },
+    ActionKind.DELEGATE: {
+        "kind": "delegate",
+        "role": "specialist role allowed by the agent profile",
+        "objective": "bounded outcome requested from the specialist",
+        "context": "optional relevant context the specialist should receive",
+    },
     ActionKind.SUBMIT_SOLUTION: {
         "kind": "submit_solution",
         "solution": "official submission body required by the objective",

@@ -669,7 +669,7 @@ New implementation must remain behind the ownership limits in
 
 Exit tests: manifest contract tests and search restoration.
 
-### P3.0A Agent capability surface — partial
+### P3.0A Agent capability surface — implemented
 
 This slice must land before more provider/domain handlers.
 
@@ -697,7 +697,7 @@ Exit tests:
 - stable-prefix identity changes when profile/Skill versions change;
 - unavailable Skill/provider is a typed observation, not a crash.
 
-Implemented in the initial slice:
+Implemented:
 
 - `AgentProfileSpec`, `SkillManifest`, tool/context/memory/delegation policies;
 - deterministic profile/Skill hashes;
@@ -707,6 +707,19 @@ Implemented in the initial slice:
 - profile context/memory limits;
 - adapter compilation with embedded profile and Skill data;
 - no-workflow metadata guards and tests.
+- generic `reflect` and `delegate` semantic actions in the model-visible action
+  protocol;
+- append-only reflection observations with bounded workboard projection for
+  contradictions and revised hypotheses;
+- a generic `DelegationPort` with profile role, depth, attempt-count and
+  per-child step-budget enforcement;
+- typed policy/unavailable/provider outcomes for delegation, and no replay of a
+  delegation with an unknown post-recovery outcome;
+- an on-demand control-plane adapter from approved `NetSecSkill` records to
+  versioned V3 manifests, preserving body hash, path, status and provenance
+  while keeping the portable runtime independent of the registry;
+- cross-profile golden replay using one kernel and scripted model with two role,
+  Skill and capability profiles supplied as data.
 
 Initial verification:
 
@@ -714,12 +727,9 @@ Initial verification:
 - guard, docs layout, plan contract, requirement ledger and architecture `229 passed`;
 - profile/context/execution/kernel/task-adapter focused suite `76 passed`.
 
-Still required before marking the slice complete:
-
-- executable generic delegation port/subagent policy enforcement;
-- explicit reflection-state observation and budget behavior;
-- external Skill registry loader with provenance into V3 profiles;
-- cross-profile golden replay showing behavior changes from data without core edits.
+The slice is complete only while its focused tests, all Runtime V3 tests, guard,
+clean release and holdout gates remain green. Provider and domain expansion
+starts in P3.1; it must not modify this surface to fit a named target.
 
 ### P3.1 Provider matrix — partial
 

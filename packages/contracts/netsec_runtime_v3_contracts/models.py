@@ -74,6 +74,8 @@ def _validate_agent_profile_skills(
 class ActionKind(StrEnum):
     TOOL = "tool"
     OBSERVATION = "observation"
+    REFLECT = "reflect"
+    DELEGATE = "delegate"
     SUBMIT_SOLUTION = "submit_solution"
     FINISH = "finish"
     ASK = "ask"
@@ -82,15 +84,38 @@ class ActionKind(StrEnum):
 BASE_MODEL_ACTIONS: tuple[ActionKind, ...] = (
     ActionKind.TOOL,
     ActionKind.OBSERVATION,
+    ActionKind.REFLECT,
     ActionKind.FINISH,
     ActionKind.ASK,
 )
 
 
-def default_allowed_actions(task_type: str) -> tuple[ActionKind, ...]:
+def default_allowed_actions(
+    task_type: str,
+    *,
+    delegation_enabled: bool = False,
+) -> tuple[ActionKind, ...]:
+    actions = [
+        ActionKind.TOOL,
+        ActionKind.OBSERVATION,
+        ActionKind.REFLECT,
+    ]
+    if delegation_enabled:
+        actions.append(ActionKind.DELEGATE)
     if task_type in {"benchmark", "ctf"}:
-        return (*BASE_MODEL_ACTIONS, ActionKind.SUBMIT_SOLUTION)
-    return BASE_MODEL_ACTIONS
+        actions.append(ActionKind.SUBMIT_SOLUTION)
+    actions.extend((ActionKind.FINISH, ActionKind.ASK))
+    return tuple(actions)
+
+
+def _agent_profile_delegation_enabled(value: Any) -> bool:
+    if isinstance(value, AgentProfileSpec):
+        return value.delegation_policy.enabled
+    if isinstance(value, Mapping):
+        policy = value.get("delegation_policy")
+        if isinstance(policy, Mapping):
+            return bool(policy.get("enabled", False))
+    return False
 
 
 class EffectClass(StrEnum):
@@ -427,6 +452,7 @@ class CapabilityAccessPolicy(V3Model):
 class ContextProfilePolicy(V3Model):
     recent_observation_limit: int | None = Field(default=None, ge=1, le=100)
     evidence_pointer_limit: int | None = Field(default=None, ge=1, le=100)
+    reflection_limit: int = Field(default=4, ge=1, le=20)
     max_skill_guidance_chars: int = Field(default=4000, ge=1, le=16000)
 
 
@@ -439,6 +465,38 @@ class DelegationPolicy(V3Model):
     enabled: bool = False
     allowed_roles: tuple[str, ...] = Field(default_factory=tuple)
     max_depth: int = Field(default=1, ge=0, le=4)
+    max_delegations: int = Field(default=4, ge=0, le=64)
+    max_steps_per_delegation: int = Field(default=12, ge=1, le=256)
+
+    @model_validator(mode="after")
+    def validate_roles(self) -> DelegationPolicy:
+        roles = tuple(item.strip() for item in self.allowed_roles if item.strip())
+        if len(roles) != len(set(roles)):
+            raise ValueError("delegation roles must be unique")
+        if roles != self.allowed_roles:
+            return self.model_copy(update={"allowed_roles": roles})
+        return self
+
+
+class DelegationBudget(V3Model):
+    max_steps: int = Field(ge=1, le=256)
+    remaining_parent_steps: int = Field(default=0, ge=0)
+
+
+class DelegationRequest(V3Model):
+    role: str = Field(min_length=1, max_length=160)
+    objective: str = Field(min_length=1, max_length=8000)
+    context: str = Field(default="", max_length=8000)
+
+
+class DelegationResult(V3Model):
+    status: Literal["completed", "partial", "failed", "blocked", "unavailable"]
+    summary: str = Field(min_length=1, max_length=8000)
+    key_findings: tuple[str, ...] = Field(default_factory=tuple)
+    steps_used: int = Field(default=0, ge=0)
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    model_identity: str = ""
 
 
 class AgentProfileSpec(V3Model):
@@ -501,6 +559,7 @@ class TaskSpec(V3Model):
     environment_id: str = ""
     outcome_contract: OutcomeContract | None = None
     allowed_actions: tuple[ActionKind, ...] = Field(default_factory=tuple)
+    delegation_depth: int = Field(default=0, ge=0, le=4)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")
@@ -510,7 +569,10 @@ class TaskSpec(V3Model):
             return value
         updated = dict(value)
         updated["allowed_actions"] = default_allowed_actions(
-            str(updated.get("task_type") or "general")
+            str(updated.get("task_type") or "general"),
+            delegation_enabled=_agent_profile_delegation_enabled(
+                updated.get("agent_profile")
+            ),
         )
         return updated
 
@@ -791,6 +853,10 @@ class AgentAction(V3Model):
     tool_id: str = ""
     arguments: dict[str, Any] = Field(default_factory=dict)
     observation: str = ""
+    reflection: str = Field(default="", max_length=4000)
+    role: str = Field(default="", max_length=160)
+    objective: str = Field(default="", max_length=8000)
+    context: str = Field(default="", max_length=8000)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     solution: str = ""
     finish_reason: str = ""
@@ -802,6 +868,12 @@ class AgentAction(V3Model):
             raise ValueError("tool action requires tool_id")
         if self.kind == ActionKind.OBSERVATION and not self.observation:
             raise ValueError("observation action requires observation")
+        if self.kind == ActionKind.REFLECT and not self.reflection:
+            raise ValueError("reflect action requires reflection")
+        if self.kind == ActionKind.DELEGATE and not self.role:
+            raise ValueError("delegate action requires role")
+        if self.kind == ActionKind.DELEGATE and not self.objective:
+            raise ValueError("delegate action requires objective")
         if self.kind == ActionKind.SUBMIT_SOLUTION and not self.solution:
             raise ValueError("submit_solution action requires solution")
         if self.kind == ActionKind.FINISH and not self.finish_reason:
@@ -871,6 +943,9 @@ class ContextWorkboard(V3Model):
     cleanup_pending: tuple[str, ...] = Field(default_factory=tuple)
     capability_guidance: tuple[str, ...] = Field(default_factory=tuple)
     pending_feedback: tuple[str, ...] = Field(default_factory=tuple)
+    reflection_count: int = Field(default=0, ge=0)
+    latest_reflection: str = ""
+    recent_reflections: tuple[str, ...] = Field(default_factory=tuple)
     capability_health: tuple[CapabilityPreflightItem, ...] = Field(
         default_factory=tuple
     )
@@ -909,7 +984,10 @@ class ModelVisibleContext(V3Model):
             return value
         updated = dict(value)
         updated["allowed_actions"] = default_allowed_actions(
-            str(updated.get("task_type") or "general")
+            str(updated.get("task_type") or "general"),
+            delegation_enabled=_agent_profile_delegation_enabled(
+                updated.get("agent_profile")
+            ),
         )
         return updated
 

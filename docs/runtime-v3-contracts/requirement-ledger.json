@@ -600,6 +600,77 @@
       "verification_scope": "kernel"
     },
     {
+      "requirement_id": "V3-P3-DELEGATION-PORT",
+      "phase": "3",
+      "owner": "agent-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.0A generic delegation",
+      "tests": [
+        "tests/unit/test_runtime_v3_agent_surface.py",
+        "tests/unit/test_runtime_v3_fault_recovery.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/ports.py"
+      ],
+      "blocking": true,
+      "notes": "The model may choose a semantic delegate action; the platform enforces profile roles, depth, attempt and step budgets, and never replays an unknown delegation after recovery.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-REFLECTION-STATE",
+      "phase": "3",
+      "owner": "agent-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.0A generic reflection",
+      "tests": [
+        "tests/unit/test_runtime_v3_agent_surface.py",
+        "tests/unit/test_runtime_v3_context.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "services/api/netsec_control_plane/runtime_v3_model_runtime.py"
+      ],
+      "blocking": true,
+      "notes": "Model-authored reflections are append-only observations with bounded workboard projection; contradictions and revised hypotheses remain visible without selecting mandatory tools.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-SKILL-REGISTRY-ADAPTER",
+      "phase": "3",
+      "owner": "control-plane",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.0A external Skill registry",
+      "tests": [
+        "tests/unit/test_runtime_v3_skill_registry_adapter.py"
+      ],
+      "evidence": [
+        "services/api/netsec_control_plane/runtime_v3_skill_registry.py"
+      ],
+      "blocking": true,
+      "notes": "Only profile-referenced approved Skills are loaded; body/version/status/path/provenance are preserved or fail closed, and the portable runtime has no registry dependency.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-CROSS-PROFILE-REPLAY",
+      "phase": "3",
+      "owner": "agent-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.0A cross-profile golden replay",
+      "tests": [
+        "tests/unit/test_runtime_v3_agent_surface.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py"
+      ],
+      "blocking": true,
+      "notes": "One kernel and scripted model run two profiles as data and produce different role, Skill and capability visibility with distinct stable-prefix hashes.",
+      "verification_scope": "kernel"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",

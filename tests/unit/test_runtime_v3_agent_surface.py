@@ -12,9 +12,16 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_agent_framework.runtime_v3 import AgentKernel, RuntimeV3ContextBuilder
-from netsec_control_plane.runtime_v3_model_runtime import OpenAICompatibleModelCall
-from netsec_runtime_v3_contracts import (
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    AgentKernel,
+    RuntimeV3ContextBuilder,
+    model_action_protocols,
+    validate_action_registry,
+)
+from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
+    OpenAICompatibleModelCall,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     AgentProfileSpec,
@@ -24,14 +31,19 @@ from netsec_runtime_v3_contracts import (
     CapabilityPreflightItem,
     ContextProfilePolicy,
     DelegationPolicy,
+    DelegationRequest,
+    DelegationResult,
     MemoryProfilePolicy,
     ModelVisibleContext,
+    Observation,
     OutcomeContract,
     OutcomeKind,
+    RunStatus,
     SkillManifest,
     SkillReference,
     TaskAdapterSpec,
     TaskSpec,
+    VerificationResult,
 )
 
 
@@ -279,6 +291,8 @@ def test_model_payload_contains_role_and_on_demand_skills() -> None:
     assert '"skills"' in system
     assert "web_security_analyst" in system
     assert "Use the role brief and on-demand Skill methodology" in system
+    assert '"kind": "reflect"' in system
+    assert '"kind": "delegate"' in system
 
 
 def test_adapter_compiles_profile_and_skills_as_data() -> None:
@@ -299,3 +313,373 @@ def test_adapter_compiles_profile_and_skills_as_data() -> None:
     task = adapter.compile_task(task_id="task-adapter-profile")
     assert task.agent_profile == profile
     assert task.skills == (skill,)
+
+
+class _SequenceModel:
+    def __init__(self, actions: list[AgentAction]) -> None:
+        self.actions = list(actions)
+        self.contexts: list[ModelVisibleContext] = []
+
+    def decide(self, context, capabilities):
+        del capabilities
+        self.contexts.append(context)
+        return self.actions.pop(0)
+
+
+class _AcceptedVerifier:
+    def verify(self, task, action, observations):
+        del task, action, observations
+        return VerificationResult(status="accepted")
+
+
+class _EmptyTools:
+    def execute(self, run_id, step, action, task):
+        del action, task
+        return Observation(
+            observation_id=f"obs-{run_id}-{step}-empty",
+            run_id=run_id,
+            step=step,
+            kind="tool",
+            summary="no tool fixture was needed",
+        )
+
+
+class _RecordingDelegationPort:
+    def __init__(self, result: DelegationResult) -> None:
+        self.result = result
+        self.calls: list[dict[str, object]] = []
+
+    def delegate(self, **kwargs):
+        self.calls.append(dict(kwargs))
+        return self.result
+
+
+def test_profile_data_controls_reflection_and_delegation_actions() -> None:
+    enabled_profile = AgentProfileSpec(
+        profile_id="lead-enabled",
+        role="lead_security_agent",
+        delegation_policy=DelegationPolicy(
+            enabled=True,
+            allowed_roles=("web_specialist",),
+            max_depth=1,
+            max_delegations=2,
+            max_steps_per_delegation=8,
+        ),
+    )
+    disabled_profile = enabled_profile.model_copy(
+        update={"delegation_policy": DelegationPolicy(enabled=False)}
+    )
+
+    enabled = TaskSpec(
+        task_id="actions-enabled",
+        objective="Inspect.",
+        agent_profile=enabled_profile,
+    )
+    disabled = TaskSpec(
+        task_id="actions-disabled",
+        objective="Inspect.",
+        agent_profile=disabled_profile,
+    )
+
+    assert ActionKind.REFLECT in enabled.allowed_actions
+    assert ActionKind.DELEGATE in enabled.allowed_actions
+    assert ActionKind.REFLECT in disabled.allowed_actions
+    assert ActionKind.DELEGATE not in disabled.allowed_actions
+
+    validate_action_registry()
+    protocols = model_action_protocols((ActionKind.REFLECT, ActionKind.DELEGATE))
+    assert protocols[0]["kind"] == "reflect"
+    assert protocols[1]["kind"] == "delegate"
+    assert {"role", "objective", "context"} <= set(protocols[1])
+
+
+def test_reflection_preserves_contradiction_and_revised_hypothesis() -> None:
+    model = _SequenceModel(
+        [
+            AgentAction(
+                kind=ActionKind.REFLECT,
+                reflection=(
+                    "Hypothesis: the login form is injectable. "
+                    "Contradiction: the first response returned a validation error."
+                ),
+            ),
+            AgentAction(kind=ActionKind.TOOL, tool_id="web.http"),
+            AgentAction(
+                kind=ActionKind.REFLECT,
+                reflection=(
+                    "Revised hypothesis: test the alternate parameter encoding "
+                    "before rejecting the injection mechanism."
+                ),
+            ),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="reflection complete"),
+        ]
+    )
+    task = TaskSpec(
+        task_id="reflection-task",
+        objective="Reason about contradictory web observations.",
+        task_type="web",
+        allowed_actions=(
+            ActionKind.TOOL,
+            ActionKind.REFLECT,
+            ActionKind.FINISH,
+        ),
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=_EmptyTools(),
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="web.http",
+                domains=("web",),
+                description="HTTP request",
+            ),
+        ),
+        verifier=_AcceptedVerifier(),
+        max_steps=5,
+    ).run(task, run_id="run-reflection")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert model.contexts[1].workboard.reflection_count == 1
+    assert "first response returned a validation error" in (
+        model.contexts[1].workboard.latest_reflection
+    )
+    assert model.contexts[3].workboard.reflection_count == 2
+    assert "alternate parameter encoding" in (
+        model.contexts[3].workboard.latest_reflection
+    )
+    reflections = [
+        item for item in result.observations if item.kind == "reflection"
+    ]
+    assert len(reflections) == 2
+    assert all(item.trust_level == "model" for item in reflections)
+
+
+def test_kernel_executes_generic_delegation_port_under_profile_policy() -> None:
+    profile = AgentProfileSpec(
+        profile_id="lead",
+        role="lead_security_agent",
+        delegation_policy=DelegationPolicy(
+            enabled=True,
+            allowed_roles=("web_specialist",),
+            max_depth=1,
+            max_delegations=2,
+            max_steps_per_delegation=8,
+        ),
+    )
+    task = TaskSpec(
+        task_id="delegation-task",
+        objective="Assess the authorized web target.",
+        task_type="web",
+        agent_profile=profile,
+    )
+    model = _SequenceModel(
+        [
+            AgentAction(
+                kind=ActionKind.DELEGATE,
+                role="web_specialist",
+                objective="Check the authorization boundary on the profile endpoint.",
+                context="Use the existing target authorization and report exact evidence.",
+            ),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="delegation consumed"),
+        ]
+    )
+    port = _RecordingDelegationPort(
+        DelegationResult(
+            status="completed",
+            summary="The specialist confirmed the boundary and returned supporting facts.",
+            key_findings=("authorization boundary is enforced",),
+            steps_used=3,
+        )
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=None,
+        capabilities=(),
+        verifier=_AcceptedVerifier(),
+        delegation_port=port,
+        max_steps=4,
+    ).run(task, run_id="run-delegation")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert len(port.calls) == 1
+    call = port.calls[0]
+    assert isinstance(call["request"], DelegationRequest)
+    assert call["request"].role == "web_specialist"
+    assert call["depth"] == 1
+    assert call["budget"].max_steps == 8
+    delegated = next(
+        item for item in result.observations if item.kind == "delegation_result"
+    )
+    assert delegated.payload["delegation_status"] == "completed"
+    assert delegated.payload["steps_used"] == 3
+
+
+def test_delegation_policy_block_and_missing_port_are_typed_observations() -> None:
+    profile = AgentProfileSpec(
+        profile_id="lead",
+        role="lead_security_agent",
+        delegation_policy=DelegationPolicy(
+            enabled=True,
+            allowed_roles=("web_specialist",),
+            max_depth=0,
+            max_delegations=1,
+            max_steps_per_delegation=4,
+        ),
+    )
+    task = TaskSpec(
+        task_id="blocked-delegation",
+        objective="Do not escape delegation policy.",
+        agent_profile=profile,
+    )
+    model = _SequenceModel(
+        [
+            AgentAction(
+                kind=ActionKind.DELEGATE,
+                role="web_specialist",
+                objective="Inspect.",
+            ),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="policy observed"),
+        ]
+    )
+    port = _RecordingDelegationPort(
+        DelegationResult(status="completed", summary="must not run")
+    )
+
+    result = AgentKernel(
+        model=model,
+        tools=None,
+        capabilities=(),
+        verifier=_AcceptedVerifier(),
+        delegation_port=port,
+        max_steps=3,
+    ).run(task, run_id="run-blocked-delegation")
+
+    assert port.calls == []
+    blocked = next(
+        item
+        for item in result.observations
+        if item.kind == "delegation_policy_blocked"
+    )
+    assert blocked.status == "blocked"
+    assert "max_depth" in blocked.summary
+
+    available_task = TaskSpec(
+        task_id="missing-port",
+        objective="Observe unavailable delegation.",
+        agent_profile=profile.model_copy(
+            update={
+                "delegation_policy": profile.delegation_policy.model_copy(
+                    update={"max_depth": 1}
+                )
+            }
+        ),
+    ).model_copy(update={"delegation_depth": 0})
+    unavailable_model = _SequenceModel(
+        [
+            AgentAction(
+                kind=ActionKind.DELEGATE,
+                role="web_specialist",
+                objective="Inspect.",
+            ),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="unavailable observed"),
+        ]
+    )
+    unavailable = AgentKernel(
+        model=unavailable_model,
+        tools=None,
+        capabilities=(),
+        verifier=_AcceptedVerifier(),
+        max_steps=3,
+    ).run(available_task, run_id="run-unavailable-delegation")
+    assert any(
+        item.kind == "delegation_unavailable" and item.status == "blocked"
+        for item in unavailable.observations
+    )
+
+
+def test_cross_profile_golden_replay_changes_agent_surface_as_data() -> None:
+    web_skill = _skill(guidance="Validate web evidence before making a claim.")
+    crypto_skill = SkillManifest(
+        skill_id="crypto-analysis",
+        version="1",
+        title="Cryptographic analysis",
+        summary="Analyze cryptographic challenge material.",
+        domains=("crypto",),
+        guidance="Check algebraic structure before choosing an attack.",
+    )
+    web_profile = AgentProfileSpec(
+        profile_id="web-profile",
+        role="web_security_analyst",
+        domains=("web",),
+        skill_refs=(SkillReference(skill_id=web_skill.skill_id, version="1"),),
+        tool_policy=CapabilityAccessPolicy(
+            allow_all=False,
+            allowed_domains=("web",),
+        ),
+    )
+    crypto_profile = AgentProfileSpec(
+        profile_id="crypto-profile",
+        role="cryptography_analyst",
+        domains=("crypto",),
+        skill_refs=(SkillReference(skill_id=crypto_skill.skill_id, version="1"),),
+        tool_policy=CapabilityAccessPolicy(
+            allow_all=False,
+            allowed_domains=("crypto",),
+        ),
+    )
+    model = _SequenceModel(
+        [
+            AgentAction(kind=ActionKind.FINISH, finish_reason="web replay complete"),
+            AgentAction(kind=ActionKind.FINISH, finish_reason="crypto replay complete"),
+        ]
+    )
+    kernel = AgentKernel(
+        model=model,
+        tools=None,
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="web.http",
+                domains=("web",),
+                description="HTTP",
+            ),
+            CapabilityDescriptor(
+                capability_id="crypto.transform",
+                domains=("crypto",),
+                description="Cryptographic transform",
+            ),
+        ),
+        verifier=_AcceptedVerifier(),
+        max_steps=2,
+    )
+
+    kernel.run(
+        TaskSpec(
+            task_id="web-replay",
+            objective="Replay web profile.",
+            task_type="web",
+            agent_profile=web_profile,
+            skills=(web_skill,),
+        ),
+        run_id="run-web-profile",
+    )
+    kernel.run(
+        TaskSpec(
+            task_id="crypto-replay",
+            objective="Replay crypto profile.",
+            task_type="cryptography",
+            agent_profile=crypto_profile,
+            skills=(crypto_skill,),
+        ),
+        run_id="run-crypto-profile",
+    )
+
+    web_context, crypto_context = model.contexts
+    assert web_context.agent_profile.role == "web_security_analyst"
+    assert crypto_context.agent_profile.role == "cryptography_analyst"
+    assert web_context.active_capabilities == ("web.http",)
+    assert crypto_context.active_capabilities == ("crypto.transform",)
+    assert [item.skill_id for item in web_context.skills] == ["web-reasoning"]
+    assert [item.skill_id for item in crypto_context.skills] == ["crypto-analysis"]
+    assert web_context.stable_prefix_sha256 != crypto_context.stable_prefix_sha256

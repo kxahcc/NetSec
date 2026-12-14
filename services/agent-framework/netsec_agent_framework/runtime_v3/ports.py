@@ -6,6 +6,9 @@ from netsec_runtime_v3_contracts import (
     AgentAction,
     CapabilityDescriptor,
     Claim,
+    DelegationBudget,
+    DelegationRequest,
+    DelegationResult,
     EvaluatorFeedback,
     JudgeDecision,
     ModelVisibleContext,
@@ -36,6 +39,20 @@ class ToolPort(Protocol):
         action: AgentAction,
         task: TaskSpec,
     ) -> Observation: ...
+
+
+class DelegationPort(Protocol):
+    def delegate(
+        self,
+        *,
+        request: DelegationRequest,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        depth: int,
+        budget: DelegationBudget,
+        observations: tuple[Observation, ...],
+    ) -> DelegationResult | Mapping[str, Any]: ...
 
 
 class CheckpointPort(Protocol):

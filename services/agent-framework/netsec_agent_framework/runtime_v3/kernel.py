@@ -13,6 +13,9 @@ from netsec_runtime_v3_contracts import (
     AgentAction,
     CapabilityDescriptor,
     CapabilityPreflightItem,
+    DelegationBudget,
+    DelegationRequest,
+    DelegationResult,
     EffectClass,
     EvidenceRef,
     EvaluatorFeedback,
@@ -30,6 +33,7 @@ from netsec_runtime_v3_contracts import (
 
 from .ports import (
     CheckpointPort,
+    DelegationPort,
     EvaluatorPort,
     EventStorePort,
     JudgePort,
@@ -116,6 +120,7 @@ class AgentKernel:
         checkpoint: CheckpointPort | None = None,
         verifier: VerifierPort | None = None,
         evaluator: EvaluatorPort | None = None,
+        delegation_port: DelegationPort | None = None,
         judge: JudgePort | None = None,
         evidence_ledger: EvidenceLedger | None = None,
         event_store: EventStorePort | None = None,
@@ -137,6 +142,7 @@ class AgentKernel:
         self.checkpoint = checkpoint or _NullCheckpoint()
         self.verifier = verifier
         self.evaluator = evaluator
+        self.delegation_port = delegation_port
         self.judge = judge
         self.evidence_ledger = evidence_ledger
         self.event_store = event_store
@@ -1353,6 +1359,265 @@ class AgentKernel:
         )
         return
 
+    def _record_reflection_action(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> None:
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-reflection",
+            run_id=run_id,
+            step=step,
+            kind="reflection",
+            status="ok",
+            source_capability="",
+            trust_level="model",
+            summary=action.reflection,
+            target="",
+            payload={"budget_remaining": max(0, self.max_steps - step - 1)},
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+
+    def _record_action_policy_block(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> None:
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-action-policy",
+            run_id=run_id,
+            step=step,
+            kind="action_policy_blocked",
+            status="blocked",
+            error_code=ActionErrorCode.POLICY_BLOCKED,
+            source_capability="platform",
+            trust_level="platform",
+            summary=(
+                f"action {action.kind.value!r} is not enabled for this task; "
+                "choose another action from the model-visible action surface"
+            ),
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+
+    def _record_delegation_block(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+        summary: str,
+        kind: str = "delegation_policy_blocked",
+    ) -> None:
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-{kind.replace('_', '-')}",
+            run_id=run_id,
+            step=step,
+            kind=kind,
+            status="blocked",
+            error_code=(
+                ActionErrorCode.POLICY_BLOCKED
+                if kind == "delegation_policy_blocked"
+                else ActionErrorCode.CAPABILITY_UNAVAILABLE
+            ),
+            source_capability="delegation",
+            trust_level="platform",
+            summary=summary,
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+
+    def _handle_delegation_action(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> None:
+        profile = task.agent_profile
+        if profile is None or not profile.delegation_policy.enabled:
+            self._record_delegation_block(
+                run_id=run_id,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+                summary="delegation is not enabled by the agent profile",
+            )
+            return
+        policy = profile.delegation_policy
+        if action.role not in policy.allowed_roles:
+            self._record_delegation_block(
+                run_id=run_id,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+                summary=(
+                    f"delegation role {action.role!r} is not allowed by the "
+                    "agent profile"
+                ),
+            )
+            return
+        depth = int(task.delegation_depth)
+        if depth >= policy.max_depth:
+            self._record_delegation_block(
+                run_id=run_id,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+                summary=(
+                    f"delegation depth {depth} reached profile max_depth "
+                    f"{policy.max_depth}"
+                ),
+            )
+            return
+        attempts = sum(
+            1
+            for item in observations
+            if item.payload.get("delegation_attempt") is True
+        )
+        if attempts >= policy.max_delegations:
+            self._record_delegation_block(
+                run_id=run_id,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+                summary=(
+                    f"delegation budget exhausted: {attempts} of "
+                    f"{policy.max_delegations} attempts used"
+                ),
+            )
+            return
+        if self.delegation_port is None:
+            self._record_delegation_block(
+                run_id=run_id,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+                summary=(
+                    "no delegation provider is available in this execution "
+                    "environment; continue with the currently available tools"
+                ),
+                kind="delegation_unavailable",
+            )
+            return
+
+        budget = DelegationBudget(
+            max_steps=policy.max_steps_per_delegation,
+            remaining_parent_steps=max(0, self.max_steps - step - 1),
+        )
+        request = DelegationRequest(
+            role=action.role,
+            objective=action.objective,
+            context=action.context,
+        )
+        try:
+            raw = self.delegation_port.delegate(
+                request=request,
+                task=task,
+                run_id=run_id,
+                step=step,
+                depth=depth + 1,
+                budget=budget,
+                observations=tuple(observations),
+            )
+            result = (
+                raw
+                if isinstance(raw, DelegationResult)
+                else DelegationResult.model_validate(raw)
+            )
+        except Exception as exc:  # noqa: BLE001 - delegation failure is recoverable
+            observation = Observation(
+                observation_id=f"obs-{run_id}-{step}-delegation-error",
+                run_id=run_id,
+                step=step,
+                kind="delegation_error",
+                status="error",
+                error_code=ActionErrorCode.PROVIDER_ERROR,
+                source_capability="delegation",
+                trust_level="platform",
+                summary=f"{type(exc).__name__}: {exc}",
+                payload={
+                    "delegation_attempt": True,
+                    "delegation_role": action.role,
+                    "delegation_depth": depth + 1,
+                },
+            )
+        else:
+            summary = result.summary
+            if result.key_findings:
+                summary += "\nKey findings:\n" + "\n".join(
+                    f"- {item}" for item in result.key_findings
+                )
+            observation = Observation(
+                observation_id=f"obs-{run_id}-{step}-delegation-result",
+                run_id=run_id,
+                step=step,
+                kind="delegation_result",
+                status=(
+                    "ok"
+                    if result.status in {"completed", "partial"}
+                    else "blocked"
+                    if result.status in {"blocked", "unavailable"}
+                    else "error"
+                ),
+                source_capability="delegation",
+                trust_level="platform",
+                summary=summary[:4000],
+                payload={
+                    "delegation_attempt": True,
+                    "delegation_status": result.status,
+                    "delegation_role": action.role,
+                    "delegation_depth": depth + 1,
+                    "steps_used": result.steps_used,
+                    "prompt_tokens": result.prompt_tokens,
+                    "completion_tokens": result.completion_tokens,
+                    "model_identity": result.model_identity,
+                },
+            )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+
     def _execute_tool_action(
         self,
         *,
@@ -1625,6 +1890,40 @@ class AgentKernel:
                 latest_evaluator=feedback,
             )
             return observation, feedback, True
+
+        if kind == "delegation":
+            observation = Observation(
+                observation_id=f"obs-{run_id}-{step}-delegation-recovery",
+                run_id=run_id,
+                step=step,
+                kind="recovery_required",
+                status="unknown",
+                retryable=False,
+                side_effect_possible=True,
+                cleanup_required=True,
+                source_capability="delegation",
+                trust_level="platform",
+                summary=(
+                    "A delegated sub-agent had an unknown outcome after process "
+                    "recovery. Do not replay it blindly; inspect the current target "
+                    "state and any returned artifacts before deciding the next action."
+                ),
+                target=task.target,
+                payload={
+                    "action_id": action_id,
+                    "delegation_attempt": True,
+                    "delegation_role": str(pending_action.get("role") or ""),
+                },
+            )
+            observations.append(observation)
+            self._record_observation(
+                run_id,
+                step,
+                observation,
+                next_step=step + 1,
+                observations=observations,
+            )
+            return observation, None, False
 
         capability_id = str(pending_action.get("capability_id") or "")
         capability = next(
@@ -2156,11 +2455,13 @@ class AgentKernel:
                 idempotency_key=f"model:{run_id}:{step}",
             )
             available_ids = {item.capability_id for item in capabilities}
-            rejected = (
-                action.kind == ActionKind.TOOL and action.tool_id not in available_ids
+            action_allowed = action.kind in task.allowed_actions
+            rejected = not action_allowed or (
+                action.kind == ActionKind.TOOL
+                and action.tool_id not in available_ids
             )
             pending = None
-            if action.kind == ActionKind.TOOL:
+            if not rejected and action.kind == ActionKind.TOOL:
                 invocation = ToolInvocation(
                     invocation_id=f"tool-{action_id}",
                     run_id=run_id,
@@ -2179,11 +2480,19 @@ class AgentKernel:
                     "action": action.model_dump(mode="json"),
                     "invocation": invocation.model_dump(mode="json"),
                 }
-            elif action.kind == ActionKind.SUBMIT_SOLUTION:
+            elif not rejected and action.kind == ActionKind.SUBMIT_SOLUTION:
                 pending = {
                     "kind": "evaluator_submission",
                     "step": step,
                     "action_id": action_id,
+                    "action": action.model_dump(mode="json"),
+                }
+            elif not rejected and action.kind == ActionKind.DELEGATE:
+                pending = {
+                    "kind": "delegation",
+                    "step": step,
+                    "action_id": action_id,
+                    "role": action.role,
                     "action": action.model_dump(mode="json"),
                 }
             self._append_event(
@@ -2195,7 +2504,9 @@ class AgentKernel:
                     "action_id": action_id,
                     "kind": action.kind.value,
                     "summary": (
-                        "capability is not enabled for this task"
+                        "action is not enabled for this task"
+                        if not action_allowed
+                        else "capability is not enabled for this task"
                         if rejected
                         else f"accepted {action.kind.value} action"
                     ),
@@ -2220,14 +2531,30 @@ class AgentKernel:
                 status="rejected" if rejected else "accepted",
                 action_id=action_id,
                 error_code=(
-                    ActionErrorCode.CAPABILITY_UNAVAILABLE if rejected else None
+                    ActionErrorCode.POLICY_BLOCKED
+                    if not action_allowed
+                    else ActionErrorCode.CAPABILITY_UNAVAILABLE
+                    if rejected
+                    else None
                 ),
                 summary=(
-                    "capability is not enabled for this task"
+                    "action is not enabled for this task"
+                    if not action_allowed
+                    else "capability is not enabled for this task"
                     if rejected
                     else f"accepted {action.kind.value} action"
                 ),
             )
+
+            if not action_allowed:
+                self._record_action_policy_block(
+                    run_id=run_id,
+                    step=step,
+                    action=action,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                )
+                continue
 
             if action.kind == ActionKind.FINISH:
                 outcome = self._handle_finish_action(
@@ -2267,6 +2594,27 @@ class AgentKernel:
 
             if action.kind == ActionKind.OBSERVATION:
                 self._record_model_observation_action(
+                    run_id=run_id,
+                    step=step,
+                    action=action,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                )
+                continue
+
+            if action.kind == ActionKind.REFLECT:
+                self._record_reflection_action(
+                    run_id=run_id,
+                    step=step,
+                    action=action,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+                )
+                continue
+
+            if action.kind == ActionKind.DELEGATE:
+                self._handle_delegation_action(
+                    task=task,
                     run_id=run_id,
                     step=step,
                     action=action,

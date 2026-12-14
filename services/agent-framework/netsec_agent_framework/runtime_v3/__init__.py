@@ -44,6 +44,7 @@ from .scope import PolicyEngine, ScopeEnvelope
 from .tool_runtime import ToolRuntime, ToolRuntimeAdapter
 from .ports import (
     CheckpointPort,
+    DelegationPort,
     EvaluatorPort,
     EventStorePort,
     JudgePort,
@@ -69,6 +70,7 @@ __all__ = [
     "CheckpointConflict",
     "CapabilityRegistry",
     "CapabilityToolAdapter",
+    "DelegationPort",
     "EventStoreError",
     "EvaluatorPort",
     "EvidenceLedger",

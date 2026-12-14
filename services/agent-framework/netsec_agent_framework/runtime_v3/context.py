@@ -149,7 +149,18 @@ class RuntimeV3ContextBuilder:
             if profile is not None
             else 4000
         )
+        reflection_limit = (
+            profile.context_policy.reflection_limit
+            if profile is not None
+            else 4
+        )
         recent = tuple(observations[-recent_limit:])
+        reflections = tuple(
+            _redact(item.summary[: self.summary_chars])
+            for item in observations
+            if item.kind == "reflection" and item.summary
+        )
+        recent_reflections = reflections[-reflection_limit:]
         history = tuple(
             {
                 "step": item.step,
@@ -296,6 +307,11 @@ class RuntimeV3ContextBuilder:
                     and latest_evaluator_feedback.status == "pending"
                     else ()
                 ),
+                reflection_count=len(reflections),
+                latest_reflection=(
+                    reflections[-1] if reflections else ""
+                ),
+                recent_reflections=recent_reflections,
                 capability_health=visible_preflight,
             ),
             guidance=capability_guidance,

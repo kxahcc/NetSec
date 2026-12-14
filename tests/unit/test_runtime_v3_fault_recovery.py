@@ -154,6 +154,53 @@ def test_restart_never_replays_a_pending_mutating_tool(tmp_path: Path) -> None:
     assert RunEventType.TOOL_COMPLETED not in event_types
 
 
+def test_restart_never_replays_a_pending_delegation(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "delegation-events.sqlite3")
+    task = _task()
+    store.create_run("run-delegation", task)
+    pending = {
+        "kind": "delegation",
+        "step": 0,
+        "action_id": "action-delegation",
+        "role": "web_specialist",
+        "action": AgentAction(
+            kind=ActionKind.DELEGATE,
+            role="web_specialist",
+            objective="Inspect the authorized target.",
+        ).model_dump(mode="json"),
+    }
+    store.append_event(
+        "run-delegation",
+        RunEventType.RUN_STARTED,
+        {"task_id": task.task_id},
+        idempotency_key="run-started",
+        checkpoint=RunCheckpoint(
+            run_id="run-delegation",
+            event_sequence=0,
+            pending_action=pending,
+        ),
+    )
+
+    result = AgentKernel(
+        model=QueueModel(
+            [AgentAction(kind=ActionKind.FINISH, finish_reason="unknown delegation")]
+        ),
+        tools=QueueTools([]),
+        capabilities=_capability(),
+        verifier=AcceptedVerifier(),
+        event_store=store,
+        max_steps=2,
+    ).run(task, run_id="run-delegation")
+
+    recovered = next(
+        item for item in result.observations if item.kind == "recovery_required"
+    )
+    assert recovered.side_effect_possible is True
+    assert recovered.cleanup_required is True
+    assert recovered.payload["delegation_attempt"] is True
+    assert result.status == RunStatus.PARTIAL
+
+
 def test_cleanup_readback_is_required_before_success() -> None:
     tools = QueueTools(
         [
