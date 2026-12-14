@@ -18,6 +18,8 @@ from netsec_runtime_v3_contracts import (
     TaskSpec,
 )
 
+from .capabilities import capabilities_after_preflight
+
 
 _SECRET_PATTERN = re.compile(
     r"(?i)\b(api[_-]?key|authorization|cookie|password|secret|token)\b"
@@ -127,6 +129,10 @@ class RuntimeV3ContextBuilder:
             for item in capability_preflight
             if item.capability_id in visible_capability_ids
         )
+        active_capabilities = capabilities_after_preflight(
+            visible_capabilities,
+            visible_preflight,
+        )
         recent_limit = (
             profile.context_policy.recent_observation_limit
             if profile is not None
@@ -214,15 +220,16 @@ class RuntimeV3ContextBuilder:
             ),
             "",
         )
+        preflight_guidance = tuple(
+            f"{item.capability_id}: {item.status}"
+            + (f" ({item.reason})" if item.reason else "")
+            for item in visible_preflight
+            if item.status != "available"
+        )
         capability_guidance = (
-            ("No capability provider is available for the active task.",)
-            if not visible_capabilities
-            else tuple(
-                f"{item.capability_id}: {item.status}"
-                + (f" ({item.reason})" if item.reason else "")
-                for item in visible_preflight
-                if item.status != "available"
-            )
+            (*preflight_guidance, "No capability provider is available for the active task.")
+            if not active_capabilities
+            else preflight_guidance
         )
         if pending_mutation_ids:
             capability_guidance = (
@@ -287,11 +294,11 @@ class RuntimeV3ContextBuilder:
             ),
             available_capability_groups=tuple(
                 sorted(
-                    {domain for item in visible_capabilities for domain in item.domains}
+                    {domain for item in active_capabilities for domain in item.domains}
                 )
             ),
             active_capabilities=tuple(
-                item.capability_id for item in visible_capabilities
+                item.capability_id for item in active_capabilities
             ),
             latest_evaluator_feedback=latest_evaluator_feedback,
             workboard=ContextWorkboard(

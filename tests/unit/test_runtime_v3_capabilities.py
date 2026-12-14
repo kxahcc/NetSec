@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -351,3 +353,219 @@ def test_invalid_arguments_fail_before_provider_execution() -> None:
 
     assert observation.error_code == ActionErrorCode.INVALID_ARGUMENT
     assert observation.status == "error"
+
+
+@pytest.mark.parametrize(
+    ("provider", "environment_kind", "providers"),
+    [
+        (
+            CapabilityProviderKind.NATIVE_PROCESS,
+            ExecutionEnvironmentKind.LOCAL_VM,
+            ("native_process",),
+        ),
+        (
+            CapabilityProviderKind.CONTAINER_PROCESS,
+            ExecutionEnvironmentKind.CONTAINER,
+            ("container_process",),
+        ),
+        (
+            CapabilityProviderKind.PLATFORM_API,
+            ExecutionEnvironmentKind.PLATFORM_SANDBOX,
+            ("platform_api",),
+        ),
+        (
+            CapabilityProviderKind.REMOTE_MCP,
+            ExecutionEnvironmentKind.REMOTE_MCP,
+            ("remote_mcp",),
+        ),
+        (
+            CapabilityProviderKind.PYTHON_RUNTIME,
+            ExecutionEnvironmentKind.LOCAL_VM,
+            ("python_runtime",),
+        ),
+        (
+            CapabilityProviderKind.QUICKJS_RUNTIME,
+            ExecutionEnvironmentKind.PLATFORM_SANDBOX,
+            ("quickjs_runtime",),
+        ),
+    ],
+)
+def test_provider_matrix_runs_the_same_semantic_capability(
+    provider: CapabilityProviderKind,
+    environment_kind: ExecutionEnvironmentKind,
+    providers: tuple[str, ...],
+) -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.compute",
+        domains=("fixture",),
+        description="Run a provider-neutral computation.",
+        provider_chain=(provider,),
+    )
+
+    def handler(arguments, task, selected_provider):
+        del arguments, task
+        return {
+            "kind": "fixture_result",
+            "status": "ok",
+            "summary": selected_provider.value,
+        }
+
+    registry = CapabilityRegistry((capability,), {provider: handler})
+    environment = ExecutionEnvironmentSpec(
+        environment_id=f"matrix-{provider.value}",
+        kind=environment_kind,
+        limits={"available_providers": list(providers)},
+    )
+    task = _task(capability_packs=("fixture",))
+
+    resolution = registry.resolve("fixture.compute", environment)
+    preflight = registry.preflight(task, environment)
+    observation = registry.execute(
+        run_id="run-matrix",
+        step=0,
+        task=task,
+        environment=environment,
+        capability_id="fixture.compute",
+        arguments={},
+    )
+
+    assert resolution.available is True
+    assert resolution.selected_provider == provider
+    assert preflight[0].status == "available"
+    assert observation.status == "ok"
+    assert observation.summary == provider.value
+
+
+def test_preflight_and_resolution_skip_missing_local_binary_to_remote_fallback() -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.remote-fallback",
+        domains=("fixture",),
+        description="Use a local binary or an unverified remote provider.",
+        provider_chain=(
+            CapabilityProviderKind.NATIVE_PROCESS,
+            CapabilityProviderKind.REMOTE_MCP,
+        ),
+        metadata={"binary": "definitely-missing-runtime-v3-binary"},
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.NATIVE_PROCESS: lambda *_: {},
+            CapabilityProviderKind.REMOTE_MCP: lambda *_: {},
+        },
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="hybrid-binary-fallback",
+        kind=ExecutionEnvironmentKind.HYBRID,
+        limits={"available_providers": ["native_process", "remote_mcp"]},
+    )
+    task = _task(capability_packs=("fixture",))
+
+    item = registry.preflight(task, environment)[0]
+    resolution = registry.resolve("fixture.remote-fallback", environment)
+
+    assert item.status == "unverified"
+    assert item.selected_provider == CapabilityProviderKind.REMOTE_MCP
+    assert "remote provider" in item.reason
+    assert resolution.selected_provider == CapabilityProviderKind.REMOTE_MCP
+
+
+def test_container_binary_probe_is_unverified_not_host_checked() -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.container-binary",
+        domains=("fixture",),
+        description="Use a container-local binary.",
+        provider_chain=(CapabilityProviderKind.CONTAINER_PROCESS,),
+        metadata={"binary": "definitely-missing-on-host"},
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {CapabilityProviderKind.CONTAINER_PROCESS: lambda *_: {}},
+    )
+
+    item = registry.preflight(
+        _task(capability_packs=("fixture",)),
+        ExecutionEnvironmentSpec(
+            environment_id="container-probe",
+            kind=ExecutionEnvironmentKind.CONTAINER,
+            limits={"available_providers": ["container_process"]},
+        ),
+    )[0]
+
+    assert item.status == "unverified"
+    assert item.selected_provider == CapabilityProviderKind.CONTAINER_PROCESS
+    assert "container provider" in item.reason
+
+
+def test_environment_can_disable_read_only_provider_fallback() -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.read",
+        domains=("fixture",),
+        description="Read through a fallback chain.",
+        provider_chain=(
+            CapabilityProviderKind.NATIVE_PROCESS,
+            CapabilityProviderKind.PYTHON_RUNTIME,
+        ),
+    )
+    calls: list[str] = []
+
+    def native(arguments, task, provider):
+        del arguments, task
+        calls.append(provider.value)
+        raise TimeoutError("native timed out")
+
+    def python(arguments, task, provider):
+        del arguments, task
+        calls.append(provider.value)
+        return {"kind": "fixture_result", "status": "ok", "summary": "fallback"}
+
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.NATIVE_PROCESS: native,
+            CapabilityProviderKind.PYTHON_RUNTIME: python,
+        },
+    )
+    observation = registry.execute(
+        run_id="run-no-fallback",
+        step=0,
+        task=_task(capability_packs=("fixture",)),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="no-read-fallback",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            limits={
+                "available_providers": ["native_process", "python_runtime"],
+                "allow_provider_fallback": False,
+            },
+        ),
+        capability_id="fixture.read",
+        arguments={},
+    )
+
+    assert calls == [CapabilityProviderKind.NATIVE_PROCESS.value]
+    assert observation.error_code == ActionErrorCode.TIMEOUT
+    assert observation.payload["provider_attempts"] == [
+        {
+            "provider": CapabilityProviderKind.NATIVE_PROCESS.value,
+            "status": "timeout",
+            "error": "native timed out",
+        }
+    ]
+
+
+def test_invalid_provider_ordering_and_environment_claims_fail_closed() -> None:
+    with pytest.raises(ValueError, match="duplicate provider"):
+        CapabilityDescriptor(
+            capability_id="fixture.duplicate-provider",
+            description="Invalid duplicate fallback.",
+            provider_chain=(
+                CapabilityProviderKind.NATIVE_PROCESS,
+                CapabilityProviderKind.NATIVE_PROCESS,
+            ),
+        )
+
+    with pytest.raises(ValueError, match="unknown provider"):
+        ExecutionEnvironmentSpec(
+            environment_id="invalid-provider",
+            limits={"available_providers": ["imaginary_provider"]},
+        )

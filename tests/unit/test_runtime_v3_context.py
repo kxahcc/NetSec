@@ -235,7 +235,7 @@ def test_evidence_pointers_are_newest_first_deduplicated_and_bounded() -> None:
     assert "observation_id" not in str(dumped)
 
 
-def test_context_exposes_capability_health_without_hiding_unavailable_work() -> None:
+def test_context_hides_unavailable_tools_but_exposes_actionable_health() -> None:
     context = RuntimeV3ContextBuilder().build(
         run_id="run-1",
         step=0,
@@ -260,6 +260,7 @@ def test_context_exposes_capability_health_without_hiding_unavailable_work() -> 
     )
 
     assert context.workboard.capability_health[0].status == "unavailable"
+    assert context.active_capabilities == ()
     assert "native.nmap_scan: unavailable" in context.guidance[0]
     assert "nmap" in context.guidance[0]
 

@@ -44,6 +44,7 @@ from .ports import (
 )
 from .memory import NullMemoryPort
 from .context import RuntimeV3ContextBuilder
+from .capabilities import capabilities_after_preflight
 from .errors import (
     ModelProtocolError,
     PolicyBlockedError,
@@ -791,7 +792,7 @@ class AgentKernel:
                         latest_evaluator=latest_evaluator,
                     ),
                 )
-        capabilities = self._capabilities_for_task(task)
+        all_capabilities = self._capabilities_for_task(task)
         preflight_source = getattr(self.tools, "preflight_for_task", None)
         capability_preflight = (
             tuple(preflight_source(task)) if callable(preflight_source) else ()
@@ -801,12 +802,16 @@ class AgentKernel:
             run_id,
             step,
             observations,
-            capabilities,
+            all_capabilities,
             latest_evaluator,
             capability_preflight=capability_preflight,
             pending_mutation_ids=tuple(
                 self._mutation_state(observations).get("pending", {})
             ),
+        )
+        capabilities = capabilities_after_preflight(
+            all_capabilities,
+            capability_preflight,
         )
         action: AgentAction | None = None
         for attempt in range(self.provider_retry_limit + 1):

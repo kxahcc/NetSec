@@ -683,3 +683,119 @@ def test_cross_profile_golden_replay_changes_agent_surface_as_data() -> None:
     assert [item.skill_id for item in web_context.skills] == ["web-reasoning"]
     assert [item.skill_id for item in crypto_context.skills] == ["crypto-analysis"]
     assert web_context.stable_prefix_sha256 != crypto_context.stable_prefix_sha256
+
+
+def test_kernel_does_not_offer_preflight_unavailable_tools_to_the_model() -> None:
+    class PreflightTools:
+        def preflight_for_task(self, task):
+            del task
+            return (
+                CapabilityPreflightItem(
+                    capability_id="fixture.present",
+                    status="available",
+                ),
+                CapabilityPreflightItem(
+                    capability_id="fixture.missing-binary",
+                    status="unavailable",
+                    reason="required binary is not installed: missing-tool",
+                    binary="missing-tool",
+                ),
+            )
+
+    class Model:
+        def __init__(self) -> None:
+            self.calls: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+
+        def decide(self, context, capabilities):
+            self.calls.append(
+                (
+                    context.active_capabilities,
+                    tuple(item.capability_id for item in capabilities),
+                )
+            )
+            return AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+
+    model = Model()
+    AgentKernel(
+        model=model,
+        tools=PreflightTools(),
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="fixture.present",
+                domains=("fixture",),
+                description="Present fixture.",
+            ),
+            CapabilityDescriptor(
+                capability_id="fixture.missing-binary",
+                domains=("fixture",),
+                description="Unavailable fixture.",
+                metadata={"binary": "missing-tool"},
+            ),
+        ),
+        verifier=_AcceptedVerifier(),
+        max_steps=1,
+    ).run(
+        TaskSpec(
+            task_id="preflight-filter",
+            objective="Observe the provider health surface.",
+        ),
+        run_id="run-preflight-filter",
+    )
+
+    assert model.calls == [(("fixture.present",), ("fixture.present",))]
+
+
+def test_provider_health_is_recomputed_and_projected_after_resume() -> None:
+    class PreflightTools:
+        def preflight_for_task(self, task):
+            del task
+            return (
+                CapabilityPreflightItem(
+                    capability_id="fixture.unavailable",
+                    status="unavailable",
+                    reason="required binary is not installed: missing-tool",
+                    binary="missing-tool",
+                ),
+            )
+
+    class Model:
+        def __init__(self) -> None:
+            self.contexts: list[ModelVisibleContext] = []
+            self.actions = [
+                AgentAction(kind=ActionKind.ASK, question="Continue?"),
+                AgentAction(kind=ActionKind.FINISH, finish_reason="resumed"),
+            ]
+
+        def decide(self, context, capabilities):
+            del capabilities
+            self.contexts.append(context)
+            return self.actions.pop(0)
+
+    model = Model()
+    task = TaskSpec(
+        task_id="provider-health-resume",
+        objective="Verify provider health across resume.",
+    )
+    kernel = AgentKernel(
+        model=model,
+        tools=PreflightTools(),
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="fixture.unavailable",
+                domains=("fixture",),
+                description="Unavailable fixture.",
+            ),
+        ),
+        verifier=_AcceptedVerifier(),
+        max_steps=2,
+    )
+
+    first = kernel.run(task, run_id="run-provider-health")
+    second = kernel.run(task, run_id="run-provider-health")
+
+    assert first.status == RunStatus.PAUSED
+    assert second.status == RunStatus.SUCCEEDED
+    assert len(model.contexts) == 2
+    for context in model.contexts:
+        assert context.active_capabilities == ()
+        assert context.workboard.capability_health[0].status == "unavailable"

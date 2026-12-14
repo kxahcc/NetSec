@@ -39,7 +39,7 @@ profiles:
     supports_long_running_process: false
     supports_persistent_workspace: false
     allowed_packs: [web-api, crypto, mcp]
-    available_providers: [internal_service, platform_api, remote_mcp]
+    available_providers: [internal_service, platform_api, remote_mcp, quickjs_runtime]
   mcp-only:
     kind: remote_mcp
     supports_shell: false

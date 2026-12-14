@@ -731,7 +731,7 @@ The slice is complete only while its focused tests, all Runtime V3 tests, guard,
 clean release and holdout gates remain green. Provider and domain expansion
 starts in P3.1; it must not modify this surface to fit a named target.
 
-### P3.1 Provider matrix — partial
+### P3.1 Provider matrix — implemented
 
 Preceded by P3.0A below. Provider work starts only after agent-facing contracts
 exist, so providers are added to a stable capability surface rather than driving
@@ -743,6 +743,21 @@ Implement:
 - missing-handler and missing-binary observations;
 - read-only fallback vs mutation no-fallback;
 - capability health projection and restoration.
+
+Implemented semantics:
+
+- the same semantic capability executes through fake native, container,
+  platform-API, remote-MCP, Python-runtime and QuickJS-runtime providers;
+- environment provider claims and capability provider chains reject unknown,
+  empty or duplicate values at contract validation;
+- preflight advances past a locally unavailable binary to a remote/container or
+  other provider that owns its own dependency verification;
+- `unavailable` capabilities remain as bounded health guidance but are removed
+  from both active capability IDs and model tool schemas;
+- provider health is deterministically recomputed after resume;
+- `allow_provider_fallback=false` prevents read-only fallback, while mutation or
+  external-effect capabilities never fall back after a possible effect;
+- provider attempts remain visible in the normalized observation payload.
 
 ### P3.2 Dynamic catalog — partial
 

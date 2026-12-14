@@ -70,9 +70,11 @@ active capability. Preflight verifies:
 - a handler exists for that provider;
 - a required local binary is discoverable through `PATH`.
 
-Remote providers return `unverified` for binary-dependent capabilities because
-their filesystem is not the local filesystem. Locally missing binaries return
-`unavailable`. The rows are projected into `ContextWorkboard.capability_health`,
+Providers whose filesystem/runtime is not the Host filesystem (container,
+platform API, remote MCP and QuickJS runtime) return `unverified` for
+binary-dependent capabilities and own the final dependency check. Host-owned
+providers return `unavailable` for missing binaries, allowing preflight to
+advance to the next viable provider in the declared chain. The rows are projected into `ContextWorkboard.capability_health`,
 model guidance and the volatile current-state tail. Unavailable capabilities are
 removed from the active model-facing capability list; the reason remains visible
 as an actionable observation instead of crashing the run.

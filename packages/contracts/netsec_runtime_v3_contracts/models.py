@@ -323,6 +323,31 @@ class ExecutionEnvironmentSpec(V3Model):
     supports_persistent_workspace: bool = False
     limits: dict[str, Any] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def validate_provider_claims(self) -> ExecutionEnvironmentSpec:
+        raw = self.limits.get("available_providers")
+        if raw is not None:
+            if not isinstance(raw, (list, tuple, set)):
+                raise ValueError("available_providers must be a list")
+            normalized: list[str] = []
+            for item in raw:
+                value = str(item).strip().lower()
+                try:
+                    CapabilityProviderKind(value)
+                except ValueError as exc:
+                    raise ValueError(f"unknown provider: {value}") from exc
+                if value in normalized:
+                    raise ValueError(f"duplicate provider: {value}")
+                normalized.append(value)
+            if normalized != list(raw):
+                self = self.model_copy(
+                    update={"limits": {**self.limits, "available_providers": normalized}}
+                )
+        fallback = self.limits.get("allow_provider_fallback")
+        if fallback is not None and not isinstance(fallback, bool):
+            raise ValueError("allow_provider_fallback must be boolean")
+        return self
+
 
 class CapabilityDescriptor(V3Model):
     capability_id: str = Field(min_length=1, max_length=160)
@@ -341,6 +366,14 @@ class CapabilityDescriptor(V3Model):
     timeout_seconds: int = Field(default=120, ge=1, le=86400)
     cost_class: Literal["free", "local", "metered"] = "local"
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_provider_chain(self) -> CapabilityDescriptor:
+        if not self.provider_chain:
+            raise ValueError("capability provider chain must not be empty")
+        if len(self.provider_chain) != len(set(self.provider_chain)):
+            raise ValueError("capability provider chain contains a duplicate provider")
+        return self
 
 
 class CapabilityPackDefinition(V3Model):

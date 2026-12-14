@@ -120,19 +120,78 @@ def _advertised_providers(environment: ExecutionEnvironmentSpec) -> set[str]:
             }
         )
     elif environment.kind == ExecutionEnvironmentKind.PLATFORM_SANDBOX:
-        providers.add(CapabilityProviderKind.PLATFORM_API.value)
+        providers.update(
+            {
+                CapabilityProviderKind.PLATFORM_API.value,
+                CapabilityProviderKind.QUICKJS_RUNTIME.value,
+            }
+        )
     elif environment.kind == ExecutionEnvironmentKind.REMOTE_MCP:
         providers.add(CapabilityProviderKind.REMOTE_MCP.value)
     elif environment.kind == ExecutionEnvironmentKind.HYBRID:
         providers.update(
             {
                 CapabilityProviderKind.NATIVE_PROCESS.value,
+                CapabilityProviderKind.CONTAINER_PROCESS.value,
                 CapabilityProviderKind.PLATFORM_API.value,
                 CapabilityProviderKind.REMOTE_MCP.value,
                 CapabilityProviderKind.PYTHON_RUNTIME.value,
+                CapabilityProviderKind.QUICKJS_RUNTIME.value,
             }
         )
     return providers
+
+
+def capabilities_after_preflight(
+    capabilities: Sequence[CapabilityDescriptor],
+    preflight: Sequence[CapabilityPreflightItem],
+) -> tuple[CapabilityDescriptor, ...]:
+    """Return only capabilities the model may currently invoke.
+
+    ``unverified`` remains visible because a remote/container provider, rather
+    than the local Host, owns the final dependency check. ``unavailable`` stays
+    in the health projection but never appears as a tool schema or active ID.
+    """
+
+    status_by_id = {
+        item.capability_id: item.status for item in preflight
+    }
+    return tuple(
+        item
+        for item in capabilities
+        if status_by_id.get(item.capability_id, "available") != "unavailable"
+    )
+
+
+def _provider_dependency_status(
+    capability: CapabilityDescriptor,
+    provider: CapabilityProviderKind,
+) -> tuple[bool, str, str]:
+    binary = str(capability.metadata.get("binary") or "").strip()
+    if not binary or binary in {
+        "internal",
+        "netsec-control-plane",
+        "netsec-web-traffic",
+    }:
+        return True, "", binary
+    if provider in {
+        CapabilityProviderKind.NATIVE_PROCESS,
+        CapabilityProviderKind.PYTHON_RUNTIME,
+    }:
+        if shutil.which(binary) is None:
+            return False, f"required binary is not installed: {binary}", binary
+        return True, "", binary
+    provider_label = {
+        CapabilityProviderKind.CONTAINER_PROCESS: "container provider",
+        CapabilityProviderKind.PLATFORM_API: "platform provider",
+        CapabilityProviderKind.REMOTE_MCP: "remote provider",
+        CapabilityProviderKind.QUICKJS_RUNTIME: "QuickJS runtime provider",
+    }.get(provider, "selected provider")
+    return (
+        True,
+        f"binary availability is verified by the {provider_label}",
+        binary,
+    )
 
 
 class CapabilityRegistry:
@@ -166,14 +225,6 @@ class CapabilityRegistry:
         environment: ExecutionEnvironmentSpec,
     ) -> tuple[CapabilityPreflightItem, ...]:
         items: list[CapabilityPreflightItem] = []
-        advertised = _advertised_providers(environment)
-        remote_only = bool(advertised) and advertised.issubset(
-            {
-                CapabilityProviderKind.REMOTE_MCP.value,
-                CapabilityProviderKind.PLATFORM_API.value,
-                CapabilityProviderKind.INTERNAL_SERVICE.value,
-            }
-        )
         for capability in self.capabilities_for_task(task):
             candidates = self._provider_candidates(capability, environment)
             if not candidates:
@@ -185,35 +236,36 @@ class CapabilityRegistry:
                     )
                 )
                 continue
-            provider = candidates[0][0]
-            binary = str(capability.metadata.get("binary") or "").strip()
-            if binary and not remote_only and binary not in {
-                "internal",
-                "netsec-control-plane",
-                "netsec-web-traffic",
-            }:
-                executable = shutil.which(binary)
-                if executable is None:
-                    items.append(
-                        CapabilityPreflightItem(
-                            capability_id=capability.capability_id,
-                            status="unavailable",
-                            selected_provider=provider,
-                            reason=f"required binary is not installed: {binary}",
-                            binary=binary,
-                        )
-                    )
+            selected: tuple[CapabilityProviderKind, str, str] | None = None
+            unavailable_reason = "all provider dependencies are unavailable"
+            for provider, _handler in candidates:
+                available, reason, binary = _provider_dependency_status(
+                    capability,
+                    provider,
+                )
+                if not available:
+                    unavailable_reason = reason
                     continue
+                selected = (provider, reason, binary)
+                break
+            if selected is None:
+                items.append(
+                    CapabilityPreflightItem(
+                        capability_id=capability.capability_id,
+                        status="unavailable",
+                        selected_provider=candidates[0][0],
+                        reason=unavailable_reason,
+                        binary=str(capability.metadata.get("binary") or "").strip(),
+                    )
+                )
+                continue
+            provider, reason, binary = selected
             items.append(
                 CapabilityPreflightItem(
                     capability_id=capability.capability_id,
-                    status="unverified" if remote_only and binary else "available",
+                    status="unverified" if reason else "available",
                     selected_provider=provider,
-                    reason=(
-                        "binary availability is verified by the remote provider"
-                        if remote_only and binary
-                        else ""
-                    ),
+                    reason=reason,
                     binary=binary,
                 )
             )
@@ -272,7 +324,8 @@ class CapabilityRegistry:
                 available=False,
                 unavailable_reason="capability is not registered",
             )
-        candidates = self._provider_candidates(capability, environment)
+        advertised_candidates = self._provider_candidates(capability, environment)
+        candidates = self._viable_provider_candidates(capability, environment)
         if candidates:
             return CapabilityResolution(
                 capability_id=capability_id,
@@ -280,14 +333,18 @@ class CapabilityRegistry:
                 available=True,
                 selected_provider=candidates[0][0],
             )
+        unavailable_reason = (
+            "no provider passed dependency preflight: "
+            + ",".join(item.value for item in capability.provider_chain)
+            if advertised_candidates
+            else "no provider in chain has an available handler: "
+            + ",".join(item.value for item in capability.provider_chain)
+        )
         return CapabilityResolution(
             capability_id=capability_id,
             environment_id=environment.environment_id,
             available=False,
-            unavailable_reason=(
-                "no provider in chain has an available handler: "
-                + ",".join(item.value for item in capability.provider_chain)
-            ),
+            unavailable_reason=unavailable_reason,
         )
 
     def _provider_candidates(
@@ -306,6 +363,17 @@ class CapabilityRegistry:
             if handler is not None:
                 candidates.append((provider, handler))
         return tuple(candidates)
+
+    def _viable_provider_candidates(
+        self,
+        capability: CapabilityDescriptor,
+        environment: ExecutionEnvironmentSpec,
+    ) -> tuple[tuple[CapabilityProviderKind, CapabilityHandler], ...]:
+        return tuple(
+            (provider, handler)
+            for provider, handler in self._provider_candidates(capability, environment)
+            if _provider_dependency_status(capability, provider)[0]
+        )
 
     def execute(
         self,
@@ -332,14 +400,22 @@ class CapabilityRegistry:
             resolve_effect_class(capability, arguments)
             == EffectClass.READ_ONLY
         )
-        candidates = self._provider_candidates(capability, environment)
+        allow_provider_fallback = (
+            environment.limits.get("allow_provider_fallback", True) is not False
+        )
+        advertised_candidates = self._provider_candidates(capability, environment)
+        candidates = self._viable_provider_candidates(capability, environment)
         if not candidates:
             return self._error_observation(
                 run_id,
                 step,
                 capability_id,
                 ActionErrorCode.CAPABILITY_UNAVAILABLE,
-                "no provider in chain has an available handler",
+                (
+                    "no provider passed dependency preflight"
+                    if advertised_candidates
+                    else "no provider in chain has an available handler"
+                ),
             )
         missing = tuple(
             name
@@ -369,7 +445,7 @@ class CapabilityRegistry:
                         "error": str(exc) or "capability timed out",
                     }
                 )
-                if has_fallback and effect_is_read_only:
+                if has_fallback and effect_is_read_only and allow_provider_fallback:
                     continue
                 return self._error_observation(
                     run_id,
@@ -377,7 +453,12 @@ class CapabilityRegistry:
                     capability_id,
                     ActionErrorCode.TIMEOUT,
                     str(exc) or "capability timed out",
-                ).model_copy(update={"retryable": True})
+                ).model_copy(
+                    update={
+                        "retryable": True,
+                        "payload": {"provider_attempts": attempts},
+                    }
+                )
             except OSError as exc:
                 attempts.append(
                     {
@@ -386,7 +467,7 @@ class CapabilityRegistry:
                         "error": f"{type(exc).__name__}: {exc}",
                     }
                 )
-                if has_fallback and effect_is_read_only:
+                if has_fallback and effect_is_read_only and allow_provider_fallback:
                     continue
                 return self._error_observation(
                     run_id,
@@ -394,7 +475,12 @@ class CapabilityRegistry:
                     capability_id,
                     ActionErrorCode.TRANSPORT_ERROR,
                     f"{type(exc).__name__}: {exc}",
-                ).model_copy(update={"retryable": True})
+                ).model_copy(
+                    update={
+                        "retryable": True,
+                        "payload": {"provider_attempts": attempts},
+                    }
+                )
             except Exception as exc:  # noqa: BLE001 - deterministic tool failure
                 return self._error_observation(
                     run_id,
@@ -402,6 +488,8 @@ class CapabilityRegistry:
                     capability_id,
                     ActionErrorCode.TOOL_CRASHED,
                     f"{type(exc).__name__}: {exc}",
+                ).model_copy(
+                    update={"payload": {"provider_attempts": attempts}}
                 )
             observation = self._normalize_observation(
                 result,
@@ -423,6 +511,7 @@ class CapabilityRegistry:
             if (
                 has_fallback
                 and effect_is_read_only
+                and allow_provider_fallback
                 and observation.status in {"error", "blocked", "unknown"}
                 and observation.provider_fallback_allowed
                 and not observation.side_effect_possible

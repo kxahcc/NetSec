@@ -671,6 +671,61 @@
       "verification_scope": "kernel"
     },
     {
+      "requirement_id": "V3-P3-PROVIDER-MATRIX",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.1 provider matrix",
+      "tests": [
+        "tests/unit/test_runtime_v3_capabilities.py",
+        "tests/unit/test_runtime_v3_environment_config.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py",
+        "configs/runtime-v3-environment-profiles.yaml"
+      ],
+      "blocking": true,
+      "notes": "The same semantic capability runs through native, container, platform API, remote MCP, Python and QuickJS fake providers; environment provider claims and chains fail closed when unknown, empty or duplicated.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-PREFLIGHT-AVAILABILITY",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.1 preflight and capability health",
+      "tests": [
+        "tests/unit/test_runtime_v3_capabilities.py",
+        "tests/unit/test_runtime_v3_context.py",
+        "tests/unit/test_runtime_v3_agent_surface.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py"
+      ],
+      "blocking": true,
+      "notes": "Local missing binaries advance to a provider that owns dependency verification; unavailable capabilities remain visible only as bounded health guidance, never as model tool schemas or active IDs, and health is recomputed after resume.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-FALLBACK-SAFETY",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.1 fallback safety",
+      "tests": [
+        "tests/unit/test_runtime_v3_capabilities.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py"
+      ],
+      "blocking": true,
+      "notes": "Read-only timeout/transport fallback is environment-controlled; mutation/external-effect failures never fall back after a possible effect, and provider attempts remain observable.",
+      "verification_scope": "kernel"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",

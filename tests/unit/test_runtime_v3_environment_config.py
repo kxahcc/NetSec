@@ -121,3 +121,24 @@ def test_named_environment_profile_controls_providers_and_packs(
         "internal_service",
         "remote_mcp",
     ]
+
+
+def test_competition_profile_can_expose_a_quickjs_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES",
+        str(ROOT / "configs" / "runtime-v3-environment-profiles.yaml"),
+    )
+    config = tmp_path / "competition.yaml"
+    config.write_text(
+        "runtime:\n  environment:\n    profile: competition-sandbox\n",
+        encoding="utf-8",
+    )
+
+    environment = load_execution_environment(config)
+
+    assert environment.kind == ExecutionEnvironmentKind.PLATFORM_SANDBOX
+    assert "platform_api" in environment.limits["available_providers"]
+    assert "quickjs_runtime" in environment.limits["available_providers"]
