@@ -4051,6 +4051,35 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R255 P3.1 provider matrix closure（2026-12-14）
+
+Provider matrix 已按 fail-first 合同收口：
+
+- same semantic capability 通过 fake native/container/platform API/remote MCP/Python/
+  QuickJS provider 运行，provider identity 不进入 Agent 决策合同；
+- environment `available_providers` 与 capability `provider_chain` 在契约层拒绝未知、
+  空链和重复 provider；
+- preflight 不再把本地缺 binary 当作整个 capability 不可用，而是按声明顺序推进到由
+  container/platform/remote/QuickJS 自己验证依赖的下一 provider；
+- `unavailable` capability 仅保留在 bounded `capability_health` 和 guidance 中，已从
+  model tool schemas 与 `active_capabilities` 移除；
+- provider health 在 pause/resume 后确定性重算并继续投影；
+- `allow_provider_fallback=false` 真正阻止 read-only timeout/transport fallback；
+  mutation/external-side-effect capability 仍永不 fallback；
+- provider attempts 保留在 normalized observation payload，便于失败审计；
+- `competition-sandbox` profile 可声明 QuickJS runtime，而不改变 Kernel。
+
+验证：Runtime V3 `391 passed`；provider/portability/tool-runtime/execution/capability-pack/
+architecture 定向 `114 passed`；release unit `3626 passed`、guard `180 passed`、
+deterministic replay `87/87`、frontend typecheck/build/bundle 通过；holdout `154 passed`。
+正式结果绑定 clean code commit `f396bb08d109506403da7432bf7524ef2c99654e`，
+`dirty=false`，release `failures=[]`。报告：
+
+- `runtime/tmp/r255-provider-matrix-release.json`
+- `runtime/tmp/r255-provider-matrix-holdout.json`
+
+未启动 live run。P3.1 完成；下一阶段为 P3.2 Dynamic Catalog。
+
 ### R254 P3.0A agent capability surface closure（2026-12-14）
 
 P3.0A 已从“只有 profile/Skill 数据契约”收口为可执行 Agent surface：
