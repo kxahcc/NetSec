@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import posixpath
 from dataclasses import dataclass
@@ -23,10 +24,25 @@ class _Target:
     host: str
     port: int | None
     path: str
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network | None = None
+    wildcard_suffix: str = ""
 
 
 def _target(value: str) -> _Target:
     raw = value.strip()
+    if "://" not in raw:
+        try:
+            network = ipaddress.ip_network(raw, strict=False)
+        except ValueError:
+            network = None
+        if network is not None:
+            return _Target(
+                scheme="",
+                host=str(network.network_address),
+                port=None,
+                path="/",
+                network=network,
+            )
     candidate = raw if "://" in raw else "//" + raw
     parsed = urlsplit(candidate)
     host = (parsed.hostname or "").casefold()
@@ -44,6 +60,7 @@ def _target(value: str) -> _Target:
         host=host,
         port=port,
         path=path,
+        wildcard_suffix=(host[2:] if host.startswith("*.") else ""),
     )
 
 
@@ -61,9 +78,29 @@ class ScopeEnvelope:
         except ValueError as exc:
             return PolicyDecision(False, str(exc))
         for allowed in self._targets:
-            if allowed.host != candidate.host:
+            if allowed.network is not None:
+                if candidate.network is not None:
+                    if not candidate.network.subnet_of(allowed.network):
+                        continue
+                else:
+                    try:
+                        address = ipaddress.ip_address(candidate.host)
+                    except ValueError:
+                        continue
+                    if address not in allowed.network:
+                        continue
+            elif allowed.wildcard_suffix:
+                if (
+                    candidate.host == allowed.wildcard_suffix
+                    or not candidate.host.endswith("." + allowed.wildcard_suffix)
+                ):
+                    continue
+            elif allowed.host != candidate.host:
                 continue
-            if allowed.port != candidate.port:
+            if allowed.port != candidate.port and not (
+                allowed.port is None
+                and (allowed.network is not None or bool(allowed.wildcard_suffix))
+            ):
                 continue
             if allowed.scheme and allowed.scheme != candidate.scheme:
                 continue
@@ -122,6 +159,8 @@ class PolicyEngine:
         values = sorted(
             {
                 (item.scheme, item.host, item.port, item.path)
+                + (str(item.network) if item.network is not None else "",)
+                + (item.wildcard_suffix,)
                 for item in self.scope._targets
             }
         )

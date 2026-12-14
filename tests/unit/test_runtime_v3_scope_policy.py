@@ -39,6 +39,26 @@ def test_scheme_less_host_port_scope_is_parsed_without_collapsing_port() -> None
     assert scope.authorize("target.test:9001/base/child").allowed is False
 
 
+def test_cidr_scope_allows_only_addresses_inside_the_network() -> None:
+    scope = ScopeEnvelope(("192.0.2.0/24",))
+
+    assert scope.authorize("192.0.2.15:443").allowed is True
+    assert scope.authorize("https://192.0.2.200/api").allowed is True
+    assert scope.authorize("192.0.2.64/27").allowed is True
+    assert scope.authorize("192.0.3.1").allowed is False
+    assert scope.authorize("198.51.100.1").allowed is False
+
+
+def test_wildcard_domain_scope_does_not_authorize_the_apex_or_suffix_tricks() -> None:
+    scope = ScopeEnvelope(("https://*.example.test/app",))
+
+    assert scope.authorize("https://api.example.test/app/items").allowed is True
+    assert scope.authorize("https://deep.api.example.test/app").allowed is True
+    assert scope.authorize("https://example.test/app").allowed is False
+    assert scope.authorize("https://notexample.test/app").allowed is False
+    assert scope.authorize("https://example.test.evil/app").allowed is False
+
+
 def test_empty_scope_denies_all_scoped_targets() -> None:
     decision = ScopeEnvelope(()).authorize("https://target.test")
 

@@ -219,6 +219,22 @@ def test_recon_dns_provider_uses_the_real_handler(monkeypatch) -> None:
     assert observation.payload["addresses"] == ["target.test"]
 
 
+def test_recon_network_expansion_is_bounded_and_scope_compatible() -> None:
+    registry = build_domain_pack_registry(workspace=ROOT / "runtime" / "tmp")
+
+    observation = _execute(
+        registry,
+        capability_id="recon.network.expand",
+        arguments={"target": "192.0.2.0/30", "limit": 10},
+        pack="recon",
+        task_type="recon",
+    )
+
+    assert observation.status == "ok"
+    assert observation.payload["hosts"] == ["192.0.2.1", "192.0.2.2"]
+    assert observation.payload["network"] == "192.0.2.0/30"
+
+
 def test_osint_entity_and_api_schema_providers_preserve_structured_evidence() -> None:
     registry = build_domain_pack_registry(workspace=ROOT / "runtime" / "tmp")
 
@@ -261,6 +277,59 @@ def test_osint_entity_and_api_schema_providers_preserve_structured_evidence() ->
     }
 
 
+def test_cloud_iam_and_kubernetes_analysis_are_structured() -> None:
+    registry = build_domain_pack_registry(workspace=ROOT / "runtime" / "tmp")
+    iam = _execute(
+        registry,
+        capability_id="cloud.iam.policy.analyze",
+        arguments={
+            "data": json.dumps(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": {
+                        "Effect": "Allow",
+                        "Action": "s3:*",
+                        "Resource": "*",
+                    },
+                }
+            )
+        },
+        pack="cloud",
+        task_type="cloud",
+    )
+    k8s = _execute(
+        registry,
+        capability_id="cloud.k8s.manifest.inspect",
+        arguments={
+            "data": (
+                "apiVersion: apps/v1\n"
+                "kind: Deployment\n"
+                "metadata: {name: risky, namespace: prod}\n"
+                "spec:\n"
+                "  template:\n"
+                "    spec:\n"
+                "      hostNetwork: true\n"
+                "      containers:\n"
+                "        - name: app\n"
+                "          image: app:latest\n"
+                "          securityContext: {privileged: true, runAsUser: 0}\n"
+            )
+        },
+        pack="cloud",
+        task_type="cloud",
+    )
+
+    statement = iam.payload["statements"][0]
+    assert statement["wildcard_action"] is True
+    assert statement["wildcard_resource"] is True
+    assert k8s.payload["objects"][0]["name"] == "risky"
+    assert set(k8s.payload["objects"][0]["findings"]) == {
+        "container_runs_as_root",
+        "host_network",
+        "privileged_container",
+    }
+
+
 def test_repair_provider_writes_replaces_and_runs_tests(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -297,6 +366,34 @@ def test_repair_provider_writes_replaces_and_runs_tests(tmp_path: Path) -> None:
     assert (workspace / "app" / "config.txt").read_text(encoding="utf-8") == "mode=fixed\n"
     assert tested.payload["stdout"] == "fixture-output"
     assert runner.calls[-1][0] == ["python3", "-m", "pytest", "-q"]
+
+
+def test_repair_provider_applies_a_validated_unified_diff(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    target = workspace / "app.py"
+    target.write_text("value = 1\nprint(value)\n", encoding="utf-8")
+    registry = build_domain_pack_registry(workspace=workspace)
+    patch = (
+        "--- a/app.py\n"
+        "+++ b/app.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        "-value = 1\n"
+        "+value = 2\n"
+        " print(value)\n"
+    )
+
+    observation = _execute(
+        registry,
+        capability_id="repair.patch.apply",
+        arguments={"path": "app.py", "patch": patch},
+        pack="repair",
+        task_type="repair",
+    )
+
+    assert observation.status == "ok"
+    assert observation.payload["hunks"] == 1
+    assert target.read_text(encoding="utf-8") == "value = 2\nprint(value)\n"
 
 
 def test_pwn_cloud_discovery_and_timeline_providers_are_executable(tmp_path: Path) -> None:

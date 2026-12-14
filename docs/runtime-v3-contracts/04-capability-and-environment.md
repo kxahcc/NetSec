@@ -117,6 +117,13 @@ without an explicit account/cluster boundary. The model receives the semantic
 resource value; internal obligation, settlement and finding identifiers remain
 platform-owned.
 
+Network scope also accepts explicit CIDR ranges and `*.` wildcard domains for
+recon tasks. CIDR authorization checks the parsed IP address against the full
+network and allows an explicit candidate port; nested CIDRs are allowed only
+when contained by the authorized network. Wildcard authorization covers
+subdomains at any depth but never the apex domain or a suffix-confusion host.
+Ordinary exact scopes retain their original scheme/host/port/path semantics.
+
 ## Preflight
 
 Before model action selection, the runtime emits one typed preflight row per

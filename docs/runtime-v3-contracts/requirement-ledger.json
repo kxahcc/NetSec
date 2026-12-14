@@ -2643,6 +2643,25 @@
       "blocking": true,
       "notes": "Recon, OSINT, cloud, repair, vulnerability discovery, binary/pwn, API schema, adversarial and forensics timeline now have installed pack descriptors and executable provider handlers. Partial depth remains explicit rather than being mislabeled as production maturity.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-CAPABILITY-DEPTH-WAVE1",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; Wave 1 cross-domain provider depth",
+      "tests": [
+        "tests/unit/test_runtime_v3_extended_security_packs.py",
+        "tests/unit/test_runtime_v3_scope_policy.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/extended_security_packs.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/scope.py",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Wave 1 adds CIDR/wildcard network scope, bounded recon expansion, reverse DNS, structured IAM and Kubernetes manifest analysis, and validated unified-diff repair while preserving the shared Kernel and evidence contracts.",
+      "verification_scope": "product"
     }
   ]
 }

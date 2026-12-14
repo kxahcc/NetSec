@@ -4051,6 +4051,22 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R266 capability depth wave 1（2026-12-15）
+
+架构入口完成后，本轮开始补领域深度，仍不启动 live run：
+
+- Network scope 增加 CIDR、嵌套 CIDR 和 `*.domain` 授权；普通 exact scope 的
+  scheme/host/port/path 语义保持不变，wildcard 不授权 apex 或后缀混淆域名。
+- Recon 增加 reverse DNS、bounded CIDR expansion 和 TLS SAN names。
+- Cloud 增加 IAM policy 结构化分析和 Kubernetes manifest privilege/host namespace/
+  hostPath/root/service-account 风险投影。
+- Repair 增加统一 diff 应用 provider；只接受上下文完全匹配的 hunk，拒绝重叠、
+  越界和不匹配 patch。
+- Pwn cyclic pattern 改为真正的 de Bruijn 序列，而不是三段拼接近似。
+
+验证：Runtime V3 全量 `469 passed, 1 skipped`；新增 scope/provider 定向测试通过；
+Ruff 通过。未启动 live run。
+
 ### R265 capability architecture before live evaluation（2026-12-15）
 
 本轮按“先把能力架构支持做完，再谈 live 质量”推进，不再用靶场结果驱动领域

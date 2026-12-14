@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 import socket
@@ -104,6 +105,28 @@ def _process_result(result: Any, *, kind: str) -> Mapping[str, Any]:
     }
 
 
+def _debruijn(alphabet: str, order: int) -> str:
+    """Generate a deterministic de Bruijn sequence over the supplied alphabet."""
+
+    k = len(alphabet)
+    a = [0] * (k * order)
+    sequence: list[int] = []
+
+    def generate(t: int, period: int) -> None:
+        if t > order:
+            if order % period == 0:
+                sequence.extend(a[1 : period + 1])
+            return
+        a[t] = a[t - period]
+        generate(t + 1, period)
+        for value in range(a[t - period] + 1, k):
+            a[t] = value
+            generate(t + 1, t)
+
+    generate(1, 1)
+    return "".join(alphabet[index] for index in sequence)
+
+
 def build_extended_security_packs(
     *,
     workspace: Path,
@@ -164,6 +187,60 @@ def build_extended_security_packs(
             "payload": {"host": host, "port": port, "addresses": addresses},
         }
 
+    def dns_reverse(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ):
+        del task, provider
+        target = str(arguments["target"])
+        host, _port = _target_parts(target)
+        try:
+            name, aliases, addresses = socket.gethostbyaddr(host)
+        except OSError:
+            return {
+                "kind": "dns_reverse",
+                "status": "unknown",
+                "target": target,
+                "summary": "no reverse DNS record observed",
+                "payload": {"address": host, "hostname": "", "aliases": []},
+            }
+        return {
+            "kind": "dns_reverse",
+            "status": "ok",
+            "target": target,
+            "summary": f"reverse DNS resolved {host}",
+            "payload": {
+                "address": host,
+                "hostname": name,
+                "aliases": list(aliases),
+                "addresses": list(addresses),
+            },
+        }
+
+    def network_expand(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ):
+        del task, provider
+        target = str(arguments["target"])
+        network = ipaddress.ip_network(target, strict=False)
+        limit = max(1, min(int(arguments.get("limit") or 256), 4096))
+        hosts = [str(address) for address in list(network.hosts())[:limit]]
+        return {
+            "kind": "network_expansion",
+            "status": "ok",
+            "target": target,
+            "summary": f"expanded {len(hosts)} host(s) from {network}",
+            "payload": {
+                "network": str(network),
+                "hosts": hosts,
+                "limit": limit,
+                "truncated": network.num_addresses - 2 > len(hosts),
+            },
+        }
+
     def tls_inspect(
         arguments: Mapping[str, Any],
         task: TaskSpec,
@@ -191,6 +268,16 @@ def build_extended_security_packs(
                 "version": version,
                 "cipher": cipher,
                 "certificate": certificate,
+                "dns_names": sorted(
+                    {
+                        str(value)
+                        for kind, value in (certificate or {}).get(
+                            "subjectAltName",
+                            (),
+                        )
+                        if str(kind).casefold() == "dns"
+                    }
+                ),
             },
         }
 
@@ -276,6 +363,133 @@ def build_extended_security_packs(
         result = process_runner.run(argv, cwd=str(workspace))
         return _process_result(result, kind="cloud_cli")
 
+    def iam_policy_analyze(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ):
+        del task, provider
+        raw = (
+            _workspace_path(workspace, arguments["path"]).read_text(
+                encoding="utf-8",
+                errors="replace",
+            )
+            if arguments.get("path")
+            else str(arguments.get("data") or "")
+        )
+        document = json.loads(raw)
+        if not isinstance(document, Mapping):
+            raise ValueError("IAM policy must decode to an object")
+        statements = document.get("Statement", document.get("statement", []))
+        if isinstance(statements, Mapping):
+            statements = [statements]
+        if not isinstance(statements, list):
+            raise ValueError("IAM policy Statement must be an object or list")
+        rows = []
+        for statement in statements:
+            if not isinstance(statement, Mapping):
+                continue
+            actions = statement.get("Action", statement.get("action", []))
+            resources = statement.get("Resource", statement.get("resource", []))
+            if isinstance(actions, str):
+                actions = [actions]
+            if isinstance(resources, str):
+                resources = [resources]
+            rows.append(
+                {
+                    "sid": str(statement.get("Sid") or ""),
+                    "effect": str(statement.get("Effect") or "Allow"),
+                    "actions": [str(item) for item in actions or ()],
+                    "not_actions": list(statement.get("NotAction") or ()),
+                    "resources": [str(item) for item in resources or ()],
+                    "not_resources": list(statement.get("NotResource") or ()),
+                    "principal": statement.get("Principal") or {},
+                    "condition": statement.get("Condition") or {},
+                    "wildcard_action": any("*" in str(item) for item in actions or ()),
+                    "wildcard_resource": any(
+                        "*" in str(item) for item in resources or ()
+                    ),
+                }
+            )
+        return {
+            "kind": "iam_policy",
+            "status": "ok",
+            "summary": f"analyzed {len(rows)} IAM statement(s)",
+            "payload": {"version": document.get("Version") or "", "statements": rows},
+        }
+
+    def k8s_manifest_inspect(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ):
+        del task, provider
+        raw = (
+            _workspace_path(workspace, arguments["path"]).read_text(
+                encoding="utf-8",
+                errors="replace",
+            )
+            if arguments.get("path")
+            else str(arguments.get("data") or "")
+        )
+        documents = [
+            item for item in yaml.safe_load_all(raw) if isinstance(item, Mapping)
+        ]
+        workloads = []
+        for document in documents:
+            spec = document.get("spec")
+            pod_spec = (
+                spec.get("template", {}).get("spec")
+                if isinstance(spec, Mapping)
+                else {}
+            )
+            if not isinstance(pod_spec, Mapping):
+                pod_spec = (
+                    spec
+                    if isinstance(spec, Mapping) and "containers" in spec
+                    else {}
+                )
+            findings = []
+            for container in pod_spec.get("containers") or []:
+                if not isinstance(container, Mapping):
+                    continue
+                security = container.get("securityContext") or {}
+                if security.get("privileged") is True:
+                    findings.append("privileged_container")
+                if security.get("runAsUser") == 0:
+                    findings.append("container_runs_as_root")
+            if pod_spec.get("hostNetwork") is True:
+                findings.append("host_network")
+            if pod_spec.get("hostPID") is True:
+                findings.append("host_pid")
+            for volume in pod_spec.get("volumes") or []:
+                if isinstance(volume, Mapping) and volume.get("hostPath"):
+                    findings.append("host_path")
+            metadata = document.get("metadata")
+            workloads.append(
+                {
+                    "api_version": str(document.get("apiVersion") or ""),
+                    "kind": str(document.get("kind") or ""),
+                    "name": str(metadata.get("name") if isinstance(metadata, Mapping) else ""),
+                    "namespace": str(
+                        (metadata.get("namespace") or "default")
+                        if isinstance(metadata, Mapping)
+                        else "default"
+                    ),
+                    "service_account": str(pod_spec.get("serviceAccountName") or ""),
+                    "automount_service_account_token": pod_spec.get(
+                        "automountServiceAccountToken"
+                    ),
+                    "findings": sorted(set(findings)),
+                }
+            )
+        return {
+            "kind": "k8s_manifests",
+            "status": "ok",
+            "summary": f"inspected {len(workloads)} Kubernetes object(s)",
+            "payload": {"objects": workloads},
+        }
+
     def repair_write(
         arguments: Mapping[str, Any],
         task: TaskSpec,
@@ -323,6 +537,79 @@ def build_extended_security_packs(
             "payload": {
                 "path": str(path),
                 "occurrences": actual,
+                "sha256": hashlib.sha256(updated.encode("utf-8")).hexdigest(),
+            },
+        }
+
+    def repair_patch_apply(
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+        provider: CapabilityProviderKind,
+    ):
+        del task, provider
+        path = _workspace_path(workspace, arguments["path"])
+        patch_text = str(arguments.get("patch") or "")
+        original = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        result: list[str] = []
+        cursor = 0
+        hunk_count = 0
+        index = 0
+        lines = patch_text.splitlines(keepends=True)
+        while index < len(lines):
+            line = lines[index]
+            index += 1
+            if not line.startswith("@@"):
+                continue
+            match = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+            if match is None:
+                raise ValueError("invalid unified diff hunk header")
+            old_start = int(match.group(1))
+            start = max(0, old_start - 1)
+            if start < cursor or start > len(original):
+                raise ValueError("diff hunks overlap or exceed the source file")
+            expected: list[str] = []
+            replacement: list[str] = []
+            while index < len(lines) and not lines[index].startswith("@@"):
+                hunk_line = lines[index]
+                index += 1
+                if hunk_line.startswith("\\ No newline at end of file"):
+                    if expected and expected[-1].endswith("\n"):
+                        expected[-1] = expected[-1].rstrip("\n")
+                    if replacement and replacement[-1].endswith("\n"):
+                        replacement[-1] = replacement[-1].rstrip("\n")
+                    continue
+                prefix = hunk_line[:1]
+                body = hunk_line[1:]
+                if prefix == " ":
+                    expected.append(body)
+                    replacement.append(body)
+                elif prefix == "-":
+                    expected.append(body)
+                elif prefix == "+":
+                    replacement.append(body)
+                elif hunk_line.startswith("---") or hunk_line.startswith("+++"):
+                    continue
+                elif hunk_line.strip():
+                    raise ValueError("unsupported unified diff line")
+            result.extend(original[cursor:start])
+            if original[start : start + len(expected)] != expected:
+                raise ValueError("diff context does not match the workspace file")
+            result.extend(replacement)
+            cursor = start + len(expected)
+            hunk_count += 1
+        if hunk_count == 0:
+            raise ValueError("patch contains no unified diff hunks")
+        result.extend(original[cursor:])
+        updated = "".join(result)
+        path.write_text(updated, encoding="utf-8")
+        return {
+            "kind": "workspace_patch",
+            "status": "ok",
+            "target": str(path),
+            "summary": f"applied {hunk_count} diff hunk(s) to {path.name}",
+            "payload": {
+                "path": str(path),
+                "hunks": hunk_count,
                 "sha256": hashlib.sha256(updated.encode("utf-8")).hexdigest(),
             },
         }
@@ -433,12 +720,9 @@ def build_extended_security_packs(
         if len(alphabet) < 3 or len(set(alphabet)) != len(alphabet):
             raise ValueError("pattern alphabet requires at least three unique symbols")
         length = max(1, min(int(arguments.get("length") or 64), 1_000_000))
-        value = "".join(
-            alphabet[(index // (len(alphabet) ** 2)) % len(alphabet)]
-            + alphabet[(index // len(alphabet)) % len(alphabet)]
-            + alphabet[index % len(alphabet)]
-            for index in range((length + 2) // 3)
-        )[:length]
+        order = min(3, len(alphabet))
+        cycle = _debruijn(alphabet, order)
+        value = cycle[:length]
         return {
             "kind": "pwn_pattern",
             "status": "ok",
@@ -554,6 +838,23 @@ def build_extended_security_packs(
                         },
                     ),
                     _descriptor(
+                        "recon.dns.reverse",
+                        ("recon", "dns"),
+                        "Resolve a reverse-DNS name for an authorized address.",
+                        scope_type="network",
+                        input_schema={"target": {"type": "string", "required": True}},
+                    ),
+                    _descriptor(
+                        "recon.network.expand",
+                        ("recon", "network", "asset"),
+                        "Expand an authorized CIDR into a bounded host list.",
+                        scope_type="network",
+                        input_schema={
+                            "target": {"type": "string", "required": True},
+                            "limit": {"type": "integer", "required": False},
+                        },
+                    ),
+                    _descriptor(
                         "recon.tcp.probe",
                         ("recon", "network"),
                         "Probe one authorized TCP endpoint.",
@@ -578,6 +879,10 @@ def build_extended_security_packs(
             {},
             capability_handlers={
                 "recon.dns.resolve": {CapabilityProviderKind.PYTHON_RUNTIME: dns_resolve},
+                "recon.dns.reverse": {CapabilityProviderKind.PYTHON_RUNTIME: dns_reverse},
+                "recon.network.expand": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: network_expand
+                },
                 "recon.tls.inspect": {CapabilityProviderKind.PYTHON_RUNTIME: tls_inspect},
                 "recon.tcp.probe": {CapabilityProviderKind.PYTHON_RUNTIME: tcp_probe},
                 "recon.http.probe": {CapabilityProviderKind.PYTHON_RUNTIME: http_get},
@@ -644,14 +949,42 @@ def build_extended_security_packs(
                             "argv": {"type": "array", "required": True},
                         },
                     ),
+                    _descriptor(
+                        "cloud.iam.policy.analyze",
+                        ("cloud", "iam", "policy"),
+                        "Normalize IAM statements and identify wildcard action/resource grants.",
+                        scope_type="none",
+                        input_schema={
+                            "data": {"type": "string", "required": False},
+                            "path": {"type": "string", "required": False},
+                        },
+                    ),
+                    _descriptor(
+                        "cloud.k8s.manifest.inspect",
+                        ("cloud", "kubernetes", "manifest"),
+                        "Inspect Kubernetes manifests for privilege, host namespace, hostPath and identity exposure.",
+                        scope_type="none",
+                        input_schema={
+                            "data": {"type": "string", "required": False},
+                            "path": {"type": "string", "required": False},
+                        },
+                    ),
                 ),
             ),
             {},
-            capability_handlers=(
-                {"cloud.cli.run": {process_provider: cloud_cli}}
-                if process_runner is not None
-                else {}
-            ),
+            capability_handlers={
+                **(
+                    {"cloud.cli.run": {process_provider: cloud_cli}}
+                    if process_runner is not None
+                    else {}
+                ),
+                "cloud.iam.policy.analyze": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: iam_policy_analyze
+                },
+                "cloud.k8s.manifest.inspect": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: k8s_manifest_inspect
+                },
+            },
         ),
         CapabilityPack(
             CapabilityPackDefinition(
@@ -689,6 +1022,18 @@ def build_extended_security_packs(
                         },
                     ),
                     _descriptor(
+                        "repair.patch.apply",
+                        ("repair", "source", "patch"),
+                        "Apply a bounded unified diff to a workspace file after exact context validation.",
+                        scope_type="workspace",
+                        effect=EffectClass.MUTATING,
+                        risk="medium",
+                        input_schema={
+                            "path": {"type": "string", "required": True},
+                            "patch": {"type": "string", "required": True},
+                        },
+                    ),
+                    _descriptor(
                         "repair.test.run",
                         ("repair", "testing"),
                         "Run a test or verification command in the workspace.",
@@ -708,6 +1053,9 @@ def build_extended_security_packs(
                 "repair.file.write": {CapabilityProviderKind.PYTHON_RUNTIME: repair_write},
                 "repair.file.replace": {
                     CapabilityProviderKind.PYTHON_RUNTIME: repair_replace
+                },
+                "repair.patch.apply": {
+                    CapabilityProviderKind.PYTHON_RUNTIME: repair_patch_apply
                 },
                 **(
                     {"repair.test.run": dict(process_handlers)}

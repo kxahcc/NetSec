@@ -28,7 +28,7 @@ allowed.
 
 | Domain | Current V3 status | Existing surface | Next extension |
 | --- | --- | --- | --- |
-| Recon | partial | recon pack DNS/TLS/TCP/HTTP handlers, shell/CLI discovery, source/artifact reads | asset graph, CIDR/ASN/domain-scope expansion and scanner packs |
+| Recon | partial | recon pack DNS/reverse-DNS/TLS/TCP/HTTP, CIDR/wildcard scope and bounded network expansion | persistent asset graph, ASN expansion and scanner packs |
 | Web Security | implemented | HTTP, cookies/session, browser, source/file, shell | deeper browser/WebSocket/gRPC packs |
 | API Security | implemented as Web subdomain | HTTP/API sessions plus OpenAPI/Swagger schema inspection | GraphQL/async API discovery pack |
 | Cryptography | implemented | transforms, number theory, Python/OpenSSL/CLI | Z3/Sage-backed provider pack and crypto holdouts |
@@ -38,12 +38,12 @@ allowed.
 | Exploitation | partial | shell/HTTP/browser, evidence, evaluator, proof flows | exploit-session and reliability providers |
 | Pentesting | partial | Web/API/Host/AD pieces and evidence ledger | cross-host attack graph and credential/session packs |
 | End-to-End Pentesting | partial | persistent HTTP/browser/shell, checkpoint/events | multi-identity, pivot and attack-chain providers |
-| Cloud Security | partial | resource-scoped aws/az/gcloud/kubectl CLI provider | provider-specific IAM/resource graphs, read-only command classification and fixtures |
+| Cloud Security | partial | resource-scoped cloud CLI, IAM policy analysis, Kubernetes manifest security analysis | live provider inventory graphs, read-only command classification and fixtures |
 | Adversarial Security | partial | network-scoped command provider and workspace telemetry timeline | detection telemetry, C2/tunnel simulation and cleanup packs |
 | Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary, file timeline | disk/memory/browser/registry packs |
 | OSINT | partial | source-attributed HTTP fetch and entity extraction | source registry, reputation and dedicated OSINT/MCP providers |
 | Misc | implemented via generic tools | shell/Python/QuickJS, archive, flag candidates, artifacts | challenge-specific provider packs only when required |
-| End-to-End Repair | partial | workspace write/replace, source index/search, patch diff and test execution | structured patch application and build/regression graph |
+| End-to-End Repair | partial | workspace write/replace, validated unified diff, source index/search, patch diff and test execution | build/regression graph and repair-specific holdouts |
 | Host / AD | implemented for bounded fixtures | host process, directory lookup, shell, evidence | deeper LDAP/Kerberos/SMB/WinRM providers |
 
 Missing/partial rows are roadmap facts, not release waivers. They must not be
