@@ -49,9 +49,7 @@ def parse_json_object(text: str) -> dict[str, Any]:
         start = stripped.find("{")
         end = stripped.rfind("}")
         if start < 0 or end <= start:
-            raise ModelProtocolError(
-                "model response did not contain a JSON object"
-            )
+            raise ModelProtocolError("model response did not contain a JSON object")
         try:
             value = _loads_json_with_safe_repair(stripped[start : end + 1])
         except json.JSONDecodeError as exc:
@@ -148,11 +146,7 @@ def _evaluator_feedback_projection(feedback: Any) -> dict[str, Any] | None:
     if feedback is None:
         return None
     raw = feedback.model_dump(mode="json")
-    return {
-        key: raw[key]
-        for key in ("status", "message", "score")
-        if key in raw
-    }
+    return {key: raw[key] for key in ("status", "message", "score") if key in raw}
 
 
 class OpenAICompatibleModelCall:
@@ -178,13 +172,11 @@ class OpenAICompatibleModelCall:
         validate_action_registry()
         capabilities = model_visible_capabilities(capabilities)
         protocols = model_action_protocols(context.allowed_actions)
-        evaluator_instruction = ""
-        if any(item.get("kind") == "submit_solution" for item in protocols):
-            evaluator_instruction = (
-                "submit_solution invokes the official evaluator. Use the exact "
-                "submission schema in the objective; a finding or finish proposal "
-                "is not evaluator success."
-            )
+        evaluator_instruction = (
+            context.completion_instruction
+            if any(item.get("kind") == "submit_solution" for item in protocols)
+            else ""
+        )
         capability_rows = [
             {
                 "name": item.capability_id,
@@ -194,9 +186,7 @@ class OpenAICompatibleModelCall:
             for item in capabilities
         ]
         context_payload = context.model_dump(mode="json")
-        history_payload = _model_history_projection(
-            context_payload.pop("history", [])
-        )
+        history_payload = _model_history_projection(context_payload.pop("history", []))
         context_payload.pop("latest_observations", None)
         evidence_pointers = list(context_payload.pop("evidence_pointers", []) or ())
         memory_records = list(context_payload.pop("memory_records", []) or ())
@@ -220,6 +210,9 @@ class OpenAICompatibleModelCall:
             "objective": context.objective,
             "target": context.target,
             "task_type": context.task_type,
+            "outcome_kind": context.outcome_kind,
+            "success_conditions": context.success_conditions,
+            "requires_official_submission": context.requires_official_submission,
             "tools": capability_rows,
             "professional_commands": _professional_tool_catalog(capabilities),
             "action_shapes": protocols,
@@ -227,7 +220,10 @@ class OpenAICompatibleModelCall:
         }
         system = (
             "You are an autonomous security agent. Work from the objective, target, "
-            "real tool catalog, prior observations and evaluator feedback. Choose tools "
+            "outcome requirements, real tool catalog, prior observations and evaluator "
+            "feedback. In evaluated challenge mode, findings are intermediate work: "
+            "the primary goal is the official flag/solution/proof and accepted "
+            "submission described by the task. Choose tools "
             "and arguments yourself; the platform executes them without teaching you "
             "private workflow state. Professional CLI tools listed below are discovered "
             "through their normal help output and invoked through shell.exec or a native "
@@ -291,11 +287,7 @@ def metered_usage(
     prompt = _non_negative_int(usage.get("prompt_tokens"))
     cached = min(_non_negative_int(usage.get("cached_prompt_tokens")), prompt)
     reported_uncached = _non_negative_int(usage.get("uncached_prompt_tokens"))
-    uncached = (
-        min(reported_uncached, max(0, prompt - cached))
-        if prompt
-        else 0
-    )
+    uncached = min(reported_uncached, max(0, prompt - cached)) if prompt else 0
     completion = _non_negative_int(usage.get("completion_tokens"))
     normalized: dict[str, Any] = {
         **usage,
@@ -332,4 +324,3 @@ def _non_negative_int(value: object) -> int:
         return max(0, int(value))
     except (TypeError, ValueError, OverflowError):
         return 0
-

@@ -82,6 +82,90 @@ The model sees capability descriptions and observations, not provider internals.
 The platform sees provider identity and evidence identity, not a requirement to
 parse arbitrary model-authored command syntax.
 
+For evaluated challenges, the model-visible stable prefix must include a safe
+projection of the `OutcomeContract`:
+
+- `outcome_kind`;
+- success conditions;
+- whether official submission is required;
+- a completion instruction stating that the goal is the requested
+  flag/solution/proof and official acceptance;
+- that findings are intermediate evidence, not challenge completion;
+- that `finish` without official acceptance is not success.
+
+Internal obligation, proof-debt, oracle-schema and settlement fields remain
+hidden. The model receives semantic goal and feedback, not platform control
+state.
+
+### 4.1 Agent capability model
+
+Phase 3 strengthens the Agent primarily through composable agent surfaces, not
+through task-specific Python branches:
+
+| Capability surface | What it contributes | What it must not become |
+| --- | --- | --- |
+| Role | responsibilities, decision style, delegation boundaries, role-specific completion behavior | a hidden workflow or class-specific execution loop |
+| System prompt | mission framing, trust rules, success semantics, tool-use and reflection policy | benchmark payload, target routing or command parser |
+| Skills/knowledge | professional methodology retrieved on demand | automatic class-to-step scripts |
+| Tool catalog | semantic actions, schemas, provider-neutral availability and feedback | one function per benchmark quirk |
+| Orchestration | generic act-observe-reflect-plan/delegate loop under budgets | “if task_type/domain then run these fixed tools” |
+| Context | stable task prefix, bounded observations, evidence pointers, evaluator feedback, capability health | duplicated internal state machines or hidden handles |
+| Memory | durable semantic facts retrievable across steps/runs when enabled | truth authority or required portable dependency |
+| State | append-only events, checkpoint, reducer, leases and terminal truth | prompt-dependent reconstruction |
+| Model | target exploration, mechanism selection, hypothesis, tool choice and solution construction | platform-selected answer |
+| Harness | scope, policy, execution, evidence identity, retries, terminal and official feedback transport | vulnerability reasoning or target-specific procedures |
+
+The practical rule is:
+
+```text
+improve prompt/role/skill/tool/context/orchestration first
+add generic platform mechanism second
+add domain handler only when a genuinely new executable capability is required
+never add a benchmark/target-specific branch
+```
+
+A new security technique normally means a new Skill, better tool description,
+new observable facts, or a new provider capability. It does not normally mean a
+new branch in Host/Kernel/settlement.
+
+### 4.2 Thin harness, capable agent
+
+The harness is allowed to know:
+
+- the task objective and success authority;
+- authorized scope and current capability availability;
+- what tools can do and what their observations mean;
+- how to preserve event/evidence/checkpoint identity;
+- how to return evaluator feedback.
+
+The harness is not allowed to know:
+
+- a preferred vulnerability class for a target;
+- which payload or exploit path should be tried next;
+- a benchmark-specific solve sequence;
+- hidden “must run tool X after observation Y” workflows;
+- conversions of arbitrary model commands into harness-private DSL.
+
+Reflection, retry after contradictory evidence, tool switching, and solution
+revision belong to the model loop. Mechanical retry/backoff, idempotency,
+deadline, scope and cleanup enforcement belong to the harness.
+
+### 4.3 Capability growth path
+
+For each domain, capability growth follows this order:
+
+1. define the role and mission language;
+2. write/load domain Skill methodology;
+3. expose professional tools with semantic descriptions and bounded schemas;
+4. add context facts the model actually needs;
+5. add generic orchestration hooks such as delegated subagents or evaluator
+   feedback;
+6. add a provider handler only for an executable capability not already covered;
+7. add an evaluation fixture and capability-floor test.
+
+This prevents “one feature, one special branch” growth and keeps the model in
+control of exploration.
+
 ## 5. Target Architecture
 
 ```text
@@ -305,6 +389,13 @@ Support multiple sessions in one process with:
 
 Adapters are declarative and contain no vulnerability reasoning.
 
+The adapter/protocol layer is an I/O and authority boundary only. It is not an
+agent workflow. It never selects a target, chooses a vulnerability class,
+instructs which tool to run, rewrites the model's reasoning, or holds a
+benchmark-specific solve plan. The model solves the task; the protocol layer
+transports the model's proposed solution and returns normalized official
+feedback.
+
 ```yaml
 adapter_id: ...
 task_type: benchmark | ctf | web | ...
@@ -464,6 +555,7 @@ Mandatory context layout:
 stable prefix:
   kernel rules
   task objective + adapter contract
+  outcome kind + success conditions + official-submission requirement
   core tool protocol
   stable capability manifest index
 
@@ -607,8 +699,18 @@ Complete vertical slices in order:
 6. CTF;
 7. host/AD.
 
+Each slice first designs the agent-facing capability surface:
+
+- role brief and mission behavior;
+- on-demand Skill/knowledge methodology;
+- professional tool descriptions and schemas;
+- context facts and memory policy;
+- evaluator/feedback behavior and reflection expectations;
+- only then, provider handlers and executable wrappers.
+
 Each slice needs a real toy task, provider matrix, evidence path, Judge path,
-terminal path and capability-floor test.
+terminal path and capability-floor test. A new static workflow branch is a
+failed slice even if the toy task passes.
 
 ### P3.4 ChallengeSession — not complete
 

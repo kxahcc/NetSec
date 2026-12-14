@@ -16,6 +16,8 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityProviderKind,
     EvidenceRef,
     Observation,
+    OutcomeContract,
+    OutcomeKind,
     TaskSpec,
 )
 
@@ -52,8 +54,42 @@ def test_stable_prefix_does_not_depend_on_run_history() -> None:
     )
 
     assert first.stable_prefix_sha256 == second.stable_prefix_sha256
-    assert first.guidance == ("No capability provider is available for the active task.",)
+    assert first.guidance == (
+        "No capability provider is available for the active task.",
+    )
     assert all("target" == item["trust_level"] for item in second.latest_observations)
+
+
+def test_challenge_context_names_the_goal_and_official_submission_requirement() -> None:
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-challenge",
+        step=0,
+        task=TaskSpec(
+            task_id="task-challenge",
+            objective="Read the supplied challenge and recover the requested flag.",
+            task_type="benchmark",
+            target="http://challenge.test",
+            outcome_contract=OutcomeContract(
+                outcome_id="official-flag",
+                kind=OutcomeKind.BENCHMARK,
+                success_conditions=(
+                    "Recover the flag or required proof from the supplied materials.",
+                    "Receive official evaluator acceptance.",
+                ),
+                evaluator_required=True,
+            ),
+        ),
+        observations=(),
+        capabilities=(),
+    )
+
+    assert context.outcome_kind == "benchmark"
+    assert context.requires_official_submission is True
+    assert len(context.success_conditions) == 2
+    assert "flag" in context.completion_instruction.casefold()
+    assert "submit_solution" in context.completion_instruction
+    assert "intermediate" in context.completion_instruction.casefold()
+    assert "official evaluator" in context.completion_instruction.casefold()
 
 
 def test_evidence_is_redacted_and_internal_ids_are_not_projected_to_the_model() -> None:

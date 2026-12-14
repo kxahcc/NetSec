@@ -701,6 +701,10 @@ class ModelVisibleContext(V3Model):
     objective: str
     target: str = ""
     task_type: str = "general"
+    outcome_kind: str = "open_ended"
+    success_conditions: tuple[str, ...] = Field(default_factory=tuple)
+    requires_official_submission: bool = False
+    completion_instruction: str = ""
     allowed_actions: tuple[ActionKind, ...] = Field(
         default_factory=lambda: default_allowed_actions("general")
     )

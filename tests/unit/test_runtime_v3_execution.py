@@ -231,7 +231,9 @@ def test_model_json_parser_accepts_fenced_action_and_rejects_plain_text() -> Non
 
 
 def test_model_json_parser_repairs_safe_llm_json_syntax() -> None:
-    raw = '{"kind":"observation","observation":"line one\nline two","evidence_refs":[],}'
+    raw = (
+        '{"kind":"observation","observation":"line one\nline two","evidence_refs":[],}'
+    )
     assert _parse_json_object(raw) == {
         "kind": "observation",
         "observation": "line one\nline two",
@@ -277,6 +279,10 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
     assert '"tools"' in calls[0]["messages"][0]["content"]
     assert '"professional_commands"' in calls[0]["messages"][0]["content"]
     assert '"objective"' in calls[0]["messages"][0]["content"]
+    assert '"outcome_kind"' in calls[0]["messages"][0]["content"]
+    assert '"requires_official_submission"' in calls[0]["messages"][0]["content"]
+    assert "findings are intermediate work" in calls[0]["messages"][0]["content"]
+    assert "official flag/solution/proof" in calls[0]["messages"][0]["content"]
     assert '"objective"' not in calls[0]["messages"][1]["content"]
     assert {
         key: call.last_usage[key]
@@ -597,7 +603,9 @@ def test_model_call_uses_an_append_only_history_prefix() -> None:
     assert cached_tokens / total_tokens >= 0.9
 
 
-def test_model_call_projects_semantic_evidence_and_memory_without_platform_ids() -> None:
+def test_model_call_projects_semantic_evidence_and_memory_without_platform_ids() -> (
+    None
+):
     calls: list[list[dict[str, str]]] = []
 
     class Provider:
@@ -768,7 +776,9 @@ def test_runtime_manager_preflights_resume_before_reopening_terminal_state(
         manager.resume("run-invalid-adapter", reason="retry")
 
     assert store.run_row("run-invalid-adapter")["terminal_reason"] == "provider_failed"
-    assert store.events("run-invalid-adapter")[-1].event_type == RunEventType.RUN_FINISHED
+    assert (
+        store.events("run-invalid-adapter")[-1].event_type == RunEventType.RUN_FINISHED
+    )
 
 
 def test_runtime_manager_can_adopt_an_orphaned_resumed_run(
@@ -935,7 +945,10 @@ def test_product_runtime_honors_the_run_environment_and_persists_it(
     resumed_request = manager._request_from_stored_task("run-environment")
 
     assert task.environment_id == "competition-sandbox"
-    assert bundle.tools.runtime.environment.kind == ExecutionEnvironmentKind.PLATFORM_SANDBOX
+    assert (
+        bundle.tools.runtime.environment.kind
+        == ExecutionEnvironmentKind.PLATFORM_SANDBOX
+    )
     assert bundle.tools.runtime.environment.environment_id == "competition-sandbox"
     assert resumed_request.environment == environment.model_copy(
         update={"workspace": str((tmp_path / "workspace").resolve())}
@@ -969,9 +982,7 @@ def test_environment_profile_is_an_allow_list_not_the_active_pack_set(
 
     assert task.capability_packs == ("web-api", "exec-whitebox")
 
-    disallowed = request.model_copy(
-        update={"capability_packs": ("crypto",)}
-    )
+    disallowed = request.model_copy(update={"capability_packs": ("crypto",)})
     with pytest.raises(ValueError, match="not allowed"):
         manager._task_for("run-disallowed-pack", disallowed)
     manager.store.close()
@@ -1497,7 +1508,9 @@ def test_objective_verifier_enforces_required_evidence_kinds() -> None:
     class ProviderMustNotRun:
         def chat(self, messages, **kwargs):
             del messages, kwargs
-            raise AssertionError("provider must not run when required evidence is absent")
+            raise AssertionError(
+                "provider must not run when required evidence is absent"
+            )
 
     verifier = ModelBackedOutcomeVerifier(
         ledger,
@@ -1582,7 +1595,9 @@ def test_manager_pause_resume_releases_and_reacquires_the_lease(
     run_id = manager.start(request, run_id="v3-pause", bundle_factory=factory)
     assert entered.wait(timeout=5)
     paused_summaries = []
-    pauser = threading.Thread(target=lambda: paused_summaries.append(manager.pause(run_id)))
+    pauser = threading.Thread(
+        target=lambda: paused_summaries.append(manager.pause(run_id))
+    )
     pauser.start()
     deadline = time.monotonic() + 5
     while manager._controls.get(run_id) != "pause" and time.monotonic() < deadline:
@@ -1640,9 +1655,7 @@ def test_single_writer_lease_and_cancel_control(tmp_path: Path) -> None:
         second.start(request, run_id=run_id)
 
     cancelled = []
-    canceller = threading.Thread(
-        target=lambda: cancelled.append(first.cancel(run_id))
-    )
+    canceller = threading.Thread(target=lambda: cancelled.append(first.cancel(run_id)))
     canceller.start()
     deadline = time.monotonic() + 5
     while first._controls.get(run_id) != "cancel" and time.monotonic() < deadline:
@@ -1712,7 +1725,9 @@ def test_manager_approval_decision_is_durable(tmp_path: Path) -> None:
     registry = CapabilityRegistry(
         (capability,),
         {
-            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: Observation(
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments,
+            task,
+            provider: Observation(
                 observation_id="obs-write",
                 run_id="placeholder",
                 step=0,

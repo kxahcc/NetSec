@@ -4051,6 +4051,46 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R251 Agent-first capability architecture correction（2026-12-14）
+
+进一步修正 Phase 3 设计导向：能力增长的主入口不是静态协议映射或 harness
+特殊判断，而是 agent surfaces：
+
+- role 与责任边界；
+- system prompt 与 success semantics；
+- 可检索 Skill/knowledge；
+- 语义化工具与真实 schema；
+- generic ReAct/plan/reflect/delegate orchestration；
+- 稳定 prefix、append-only observations、evidence pointers 和 evaluator feedback；
+- memory 与 durable event/checkpoint state；
+- model-owned exploration/mechanism/solution decisions。
+
+Harness 只保留机械责任：scope、policy、provider resolution、tool execution、
+evidence identity、retry/deadline、terminal、cleanup、official verdict transport。
+不得按偶发场景继续增加目标、漏洞类别、payload、benchmark 或工具顺序分支。
+
+Adapter/evaluator protocol 被明确限定为 I/O 与官方权威边界：它把题目、材料和模型提交
+转成环境协议，把官方反馈归一化回模型；它不选择漏洞、不编排 solve workflow、不教模型
+下一步使用哪个安全工具。Phase 3 domain slice 必须先设计 role/Skill/tool/context/memory，
+最后才增加真正缺失的 provider handler；以静态 workflow 通过 toy task 视为失败。
+
+蓝图已更新 `docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md` 的
+Agent capability model、thin harness 和 domain-slice 顺序。
+
+### R250 Challenge goal is model-visible（2026-12-14）
+
+修正 benchmark/CTF 模式中“只找漏洞”的语义缺口：
+
+- `ModelVisibleContext` 新增安全投影 `outcome_kind`、`success_conditions`、
+  `requires_official_submission`、`completion_instruction`；
+- `RuntimeV3ContextBuilder` 从 `OutcomeContract` 生成稳定任务完成语义，使模型明确知道
+  目标是官方 flag/answer/solution/proof 和 accepted submission；
+- 模型提示明确 findings 是中间产物，`finish` 不能替代 official evaluator acceptance；
+- adapter/oracle 的内部 schema、obligation、proof debt、settlement 仍不会暴露给模型；
+- stable-prefix hash 绑定 outcome semantic projection，adapter 目标变化不会悄悄复用旧缓存。
+
+定向验证：context/execution/contracts/task-adapter `56 passed`；Ruff 通过。
+
 ### R249 Phase 3 detailed implementation blueprint（2026-12-14）
 
 前置收口确认：
