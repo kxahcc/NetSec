@@ -2346,6 +2346,7 @@ def create_app(
         active_settings=active_settings,
         model_config_store=active_model_config_store,
         mcp_config_store=active_mcp_connector_store,
+        skill_registry=active_skill_registry,
         owner_resolver=lambda http_request: _tenant_owner_from_request(
             http_request,
             active_auth_backend=active_auth_backend,

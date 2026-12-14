@@ -180,6 +180,8 @@ data, not a workflow:
   mandatory solve stages;
 - the control-plane run manager applies a surface only when the task/adapter did
   not already provide its own profile and Skill data;
+- the headless runner applies the same shared registry, and the portable bundle
+  includes the domain Agent config;
 - surface association does not override the task/adapter/environment pack-set
   contract;
 - the portable Runtime core has no dependency on this config and remains

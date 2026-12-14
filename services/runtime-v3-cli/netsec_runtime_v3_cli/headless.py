@@ -36,6 +36,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     EvidenceLedger,
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
+    default_runtime_v3_domain_agents,
 )
 from netsec_agent_framework.runtime_v3.errors import ProviderUnavailableError  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
@@ -338,6 +339,7 @@ class HeadlessRunner:
         *,
         provider_builder: Callable[..., ProviderBundle] = build_provider_bundle,
         cancel_event: threading.Event | None = None,
+        domain_agent_registry: Any | None = None,
     ) -> HeadlessResult:
         config = challenge.config
         base = challenge.base_dir
@@ -352,6 +354,7 @@ class HeadlessRunner:
                 f"filesystem initialization failed: {exc}"
             ) from exc
         task = config.task.compile_task(task_id=f"task-{config.run_id}")
+        task = (domain_agent_registry or default_runtime_v3_domain_agents()).apply(task)
         bundle = provider_builder(
             config.provider,
             task=task,

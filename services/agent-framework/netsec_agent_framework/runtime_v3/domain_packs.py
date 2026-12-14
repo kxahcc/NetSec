@@ -27,6 +27,7 @@ from .domain_primitives import (
     forensics_inspect,
 )
 from .external_domain_tools import build_external_domain_handlers
+from .errors import ToolTimeoutError
 from .providers import (
     BrowserAdapter,
     HttpAdapter,
@@ -472,6 +473,33 @@ def build_domain_pack_registry(
             provider,
             runner=process_runner,
         )
+
+    def quickjs_execute(arguments, task, provider):
+        del task, provider
+        runner = process_runner or LocalProcessRunner()
+        try:
+            result = runner.run(
+                ["qjs", "-e", str(arguments["script"])],
+                cwd=str(workspace),
+            )
+        except ToolTimeoutError as exc:
+            return {
+                "kind": "quickjs_error",
+                "status": "error",
+                "error_code": "timeout",
+                "retryable": True,
+                "summary": str(exc),
+            }
+        return {
+            "kind": "quickjs_result",
+            "status": "ok" if result.exit_code == 0 else "error",
+            "summary": (result.stdout or result.stderr or "quickjs completed")[:500],
+            "payload": {
+                "exit_code": result.exit_code,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+            },
+        }
     external_handlers = build_external_domain_handlers(
         process_runner or LocalProcessRunner()
     )
@@ -680,6 +708,19 @@ def build_domain_pack_registry(
                             "path": {"type": "string", "required": True},
                         },
                     ),
+                    CapabilityDescriptor(
+                        capability_id="quickjs.execute",
+                        domains=("quickjs", "compute", "exec"),
+                        description=(
+                            "Execute a bounded JavaScript snippet in the configured "
+                            "QuickJS runtime."
+                        ),
+                        input_schema={
+                            "script": {"type": "string", "required": True},
+                        },
+                        provider_chain=(CapabilityProviderKind.QUICKJS_RUNTIME,),
+                        metadata={"binary": "qjs"},
+                    ),
                 ),
             ),
             {},
@@ -693,6 +734,9 @@ def build_domain_pack_registry(
                 },
                 "whitebox.file.read": {
                     CapabilityProviderKind.PYTHON_RUNTIME: _file_read_handler,
+                },
+                "quickjs.execute": {
+                    CapabilityProviderKind.QUICKJS_RUNTIME: quickjs_execute,
                 },
             },
             cleanup=cleanup_process_sessions,

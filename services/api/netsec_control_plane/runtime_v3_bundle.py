@@ -29,6 +29,7 @@ class RuntimeV3ExecutionBundle:
     evidence_ledger: EvidenceLedger
     approval_gate: InMemoryApprovalGate
     evaluator: Any = None
+    delegation_port: Any = None
 
 
 def default_capability_packs() -> tuple[str, ...]:

@@ -148,14 +148,19 @@ def test_competition_harness_reads_task_attachments_and_official_result(
     assert Path(result.report_path).is_file()
     assert result.artifact_paths
     assert model.contexts[0].target == "https://competition-target.test/challenge"
+    assert model.contexts[0].agent_profile is not None
+    assert model.contexts[0].agent_profile.profile_id == "runtime-v3-benchmark-agent"
+    assert [item.skill_id for item in model.contexts[0].skills] == [
+        "ctf-solution-reasoning"
+    ]
     assert "Read the attached artifact" in model.contexts[0].objective
     assert "files/challenge.bin" in model.contexts[0].objective
     assert Path(session.workspace_seed["files/challenge.bin"]).as_posix().endswith(
         "files/challenge.bin"
     )
-    assert Path(session.workspace_seed["files/challenge.bin"]).read_bytes() == (
-        attachment.read_bytes()
-    )
+    assert ".competition" in session.workspace_seed["files/challenge.bin"]
+    assert not Path(session.workspace_seed["files/challenge.bin"]).exists()
+    assert attachment.read_bytes() == b"competition-attachment-marker"
     payload = competition_result_payload(result)
     assert payload["schema_version"] == "netsec.runtime_v3_competition_result/1"
     assert payload["accepted"] is True

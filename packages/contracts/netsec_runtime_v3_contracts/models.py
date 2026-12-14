@@ -49,6 +49,8 @@ def _reject_workflow_metadata(value: Any) -> None:
 def _validate_agent_profile_skills(
     profile: AgentProfileSpec | None,
     skills: tuple[SkillManifest, ...],
+    *,
+    allow_missing: bool = False,
 ) -> None:
     available: dict[tuple[str, str], SkillManifest] = {}
     for skill in skills:
@@ -59,6 +61,8 @@ def _validate_agent_profile_skills(
             )
         available[key] = skill
     if profile is None:
+        return
+    if allow_missing:
         return
     missing = [
         f"{ref.skill_id}@{ref.version}"
@@ -611,7 +615,11 @@ class TaskSpec(V3Model):
 
     @model_validator(mode="after")
     def validate_agent_profile_skills(self) -> TaskSpec:
-        _validate_agent_profile_skills(self.agent_profile, self.skills)
+        _validate_agent_profile_skills(
+            self.agent_profile,
+            self.skills,
+            allow_missing=self.metadata.get("hydrate_skills_from_registry") is True,
+        )
         return self
 
 
@@ -621,7 +629,19 @@ class SubmissionContract(V3Model):
     method: Literal["POST", "PUT"] = "POST"
     headers: dict[str, str] = Field(default_factory=dict)
     body_template: dict[str, Any] = Field(default_factory=dict)
-    body_mode: Literal["template", "solution_json"] = "template"
+    body_mode: Literal[
+        "template",
+        "solution_json",
+        "form",
+        "multipart",
+        "raw_text",
+        "raw_bytes",
+    ] = "template"
+    content_type: str = Field(default="", max_length=200)
+    raw_body: str = Field(default="", max_length=1000000)
+    raw_body_base64: str = Field(default="", max_length=1400000)
+    solution_file_field: str = Field(default="", max_length=160)
+    solution_filename: str = Field(default="solution.txt", max_length=240)
     timeout_seconds: int = Field(default=30, ge=1, le=3600)
 
 
@@ -635,6 +655,7 @@ class EvaluatorResponseContract(V3Model):
     submission_id_path: str = "submission_id"
     accepted_http_statuses: tuple[int, ...] = (200,)
     accept_http_status_when_status_missing: bool = False
+    body_decoder: Literal["auto", "json", "text"] = "auto"
 
     @model_validator(mode="after")
     def validate_status_vocabulary(self) -> EvaluatorResponseContract:
@@ -736,7 +757,11 @@ class TaskAdapterSpec(V3Model):
 
     @model_validator(mode="after")
     def validate_adapter_authority(self) -> TaskAdapterSpec:
-        _validate_agent_profile_skills(self.agent_profile, self.skills)
+        _validate_agent_profile_skills(
+            self.agent_profile,
+            self.skills,
+            allow_missing=self.metadata.get("hydrate_skills_from_registry") is True,
+        )
         requires_evaluator = self.task_type in {"ctf", "benchmark"}
         if requires_evaluator and self.evaluator is None:
             raise ValueError("ctf/benchmark adapter requires evaluator authority")

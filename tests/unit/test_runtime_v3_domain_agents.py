@@ -63,6 +63,7 @@ EXPECTED_SURFACES = {
         "forensics.inspect",
     ),
     "ctf": ("ctf", "ctf-solution-reasoning", "ctf.flag.scan"),
+    "benchmark": ("ctf", "ctf-solution-reasoning", "ctf.flag.scan"),
     "host": (
         "host-ad",
         "host-directory-reasoning",

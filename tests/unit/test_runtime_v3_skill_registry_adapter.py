@@ -12,14 +12,23 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "skill-service"))
 
-from netsec_agent_framework.runtime_v3 import RuntimeV3ContextBuilder  # noqa: E402
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    AdapterRegistry,
+    RuntimeV3ContextBuilder,
+    RuntimeV3SQLiteStore,
+)
 from netsec_control_plane.runtime_v3_skill_registry import (  # noqa: E402
     RuntimeV3SkillLoadError,
     RuntimeV3SkillRegistryAdapter,
 )
+from netsec_control_plane.runtime_v3_api_models import RuntimeV3RunRequest  # noqa: E402
+from netsec_control_plane.runtime_v3_execution import RuntimeV3RunManager  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     AgentProfileSpec,
+    OutcomeContract,
+    OutcomeKind,
     SkillReference,
+    TaskAdapterSpec,
     TaskSpec,
 )
 from netsec_skill_service import NetSecSkill, SkillReview, SkillStatus  # noqa: E402
@@ -156,3 +165,50 @@ def test_registry_adapter_wraps_unsupported_manifest_shapes() -> None:
         RuntimeV3SkillRegistryAdapter(_OnDemandRegistry((malformed,))).load_profile(
             profile
         )
+
+
+def test_run_manager_hydrates_requested_external_skills_from_registry(
+    tmp_path: Path,
+) -> None:
+    record = _record(body="Registry methodology loaded on demand.")
+    profile = AgentProfileSpec(
+        profile_id="registry-managed-profile",
+        role="web_security_analyst",
+        skill_refs=(SkillReference(skill_id="evidence-review", version="2.1.0"),),
+    )
+    adapter = TaskAdapterSpec(
+        adapter_id="registry-managed-adapter",
+        task_type="web",
+        objective="Use externally managed Skill methodology.",
+        agent_profile=profile,
+        skills=(),
+        outcome_contract=OutcomeContract(
+            outcome_id="registry-managed-outcome",
+            kind=OutcomeKind.WEB,
+        ),
+        metadata={"hydrate_skills_from_registry": True},
+    )
+    adapters = AdapterRegistry()
+    adapters.register(adapter)
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "registry-managed.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+        adapter_registry=adapters,
+        skill_registry=_OnDemandRegistry((record,)),
+    )
+
+    task = manager._task_for(
+        "registry-managed-run",
+        RuntimeV3RunRequest(
+            objective="Use the managed adapter.",
+            task_type="web",
+            adapter_id="registry-managed-adapter",
+        ),
+    )
+
+    assert [item.skill_id for item in task.skills] == ["evidence-review"]
+    assert task.skills[0].guidance == record.body
+    manager.store.close()

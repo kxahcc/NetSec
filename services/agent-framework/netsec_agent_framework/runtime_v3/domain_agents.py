@@ -1,0 +1,136 @@
+"""Declarative domain-facing Agent profiles shared by every runtime surface."""
+
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import get_args
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from netsec_runtime_v3_contracts import AgentProfileSpec, SkillManifest, TaskSpec
+
+
+DOMAIN_AGENT_SCHEMA_VERSION = "netsec.runtime_v3_domain_agents/1"
+CONFIG_RELATIVE_PATH = Path("configs") / "runtime-v3-domain-agents.yaml"
+_TASK_TYPES = frozenset(get_args(TaskSpec.model_fields["task_type"].annotation))
+
+
+def _default_config_path() -> Path:
+    configured = os.environ.get("NETSEC_RUNTIME_V3_DOMAIN_AGENT_CONFIG")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / CONFIG_RELATIVE_PATH
+        if candidate.is_file():
+            return candidate
+    return Path(__file__).resolve().parents[2] / CONFIG_RELATIVE_PATH
+
+
+class DomainAgentSurface(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    task_types: tuple[str, ...] = Field(min_length=1)
+    pack_id: str = Field(min_length=1, max_length=160)
+    profile: AgentProfileSpec
+    skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
+
+    @model_validator(mode="after")
+    def validate_surface(self) -> DomainAgentSurface:
+        unknown = tuple(item for item in self.task_types if item not in _TASK_TYPES)
+        if unknown:
+            raise ValueError("unknown domain task types: " + ",".join(unknown))
+        if len(self.task_types) != len(set(self.task_types)):
+            raise ValueError("domain task types must be unique")
+        for task_type in self.task_types:
+            TaskSpec(
+                task_id=f"validate-domain-surface-{task_type}",
+                objective="Validate the declarative domain Agent surface.",
+                task_type=task_type,
+                agent_profile=self.profile,
+                skills=self.skills,
+            )
+        return self
+
+
+class RuntimeV3DomainAgentRegistry:
+    def __init__(self, surfaces: tuple[DomainAgentSurface, ...]) -> None:
+        by_type: dict[str, DomainAgentSurface] = {}
+        profile_ids: set[str] = set()
+        for surface in surfaces:
+            if surface.profile.profile_id in profile_ids:
+                raise ValueError(
+                    "domain Agent profile ids must be unique: "
+                    + surface.profile.profile_id
+                )
+            profile_ids.add(surface.profile.profile_id)
+            for task_type in surface.task_types:
+                if task_type in by_type:
+                    raise ValueError(
+                        f"domain task type has multiple Agent surfaces: {task_type}"
+                    )
+                by_type[task_type] = surface
+        self._surfaces = tuple(surfaces)
+        self._by_task_type = by_type
+
+    @property
+    def surfaces(self) -> tuple[DomainAgentSurface, ...]:
+        return self._surfaces
+
+    def resolve(self, task_type: str) -> DomainAgentSurface | None:
+        return self._by_task_type.get(task_type)
+
+    def apply(self, task: TaskSpec) -> TaskSpec:
+        if task.agent_profile is not None or task.skills:
+            return task
+        surface = self.resolve(task.task_type)
+        if surface is None:
+            return task
+        return task.model_copy(
+            update={
+                "agent_profile": surface.profile,
+                "skills": surface.skills,
+            }
+        )
+
+
+@lru_cache(maxsize=8)
+def _load_domain_agent_registry_cached(
+    path: str,
+    *,
+    optional: bool,
+) -> RuntimeV3DomainAgentRegistry:
+    config_path = Path(path)
+    if not config_path.exists():
+        if optional:
+            return RuntimeV3DomainAgentRegistry(())
+        raise FileNotFoundError(config_path)
+    payload = yaml.safe_load(config_path.read_text(encoding="utf-8-sig")) or {}
+    if not isinstance(payload, dict):
+        raise ValueError("runtime v3 domain Agent config must be an object")
+    if payload.get("schema_version") != DOMAIN_AGENT_SCHEMA_VERSION:
+        raise ValueError("unsupported runtime v3 domain Agent config schema")
+    raw_agents = payload.get("agents")
+    if not isinstance(raw_agents, (list, tuple)):
+        raise ValueError("runtime v3 domain Agent config requires an agents list")
+    return RuntimeV3DomainAgentRegistry(
+        tuple(DomainAgentSurface.model_validate(item) for item in raw_agents)
+    )
+
+
+def load_runtime_v3_domain_agents(
+    path: str | Path | None = None,
+    *,
+    optional: bool = False,
+) -> RuntimeV3DomainAgentRegistry:
+    config_path = Path(path).expanduser().resolve() if path else _default_config_path()
+    return _load_domain_agent_registry_cached(
+        str(config_path),
+        optional=optional,
+    )
+
+
+def default_runtime_v3_domain_agents() -> RuntimeV3DomainAgentRegistry:
+    return load_runtime_v3_domain_agents(optional=True)

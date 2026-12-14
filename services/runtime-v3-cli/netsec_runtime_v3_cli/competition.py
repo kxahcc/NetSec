@@ -107,8 +107,14 @@ def load_competition_task(path: str | Path) -> LoadedCompetitionTask:
 
 
 class CompetitionHarness:
-    def __init__(self, sessions: ChallengeSessionManager) -> None:
+    def __init__(
+        self,
+        sessions: ChallengeSessionManager,
+        *,
+        cleanup_staging: bool = True,
+    ) -> None:
         self.sessions = sessions
+        self.cleanup_staging = cleanup_staging
 
     def run(
         self,
@@ -178,7 +184,7 @@ class CompetitionHarness:
             else ()
         )
         exit_code_value = record.result.get("exit_code")
-        return CompetitionRunResult(
+        result = CompetitionRunResult(
             challenge_id=task.spec.challenge_id,
             session_id=record.session_id,
             status=record.status.value,
@@ -193,6 +199,9 @@ class CompetitionHarness:
             attachment_paths=tuple(relative for relative, _ in task.attachment_paths),
             error=record.error,
         )
+        if self.cleanup_staging:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+        return result
 
     @staticmethod
     def _extract_answer(

@@ -78,11 +78,13 @@ def test_sessions_are_isolated_bounded_and_retain_results(tmp_path: Path) -> Non
         manager.submit(source, session_id="session-b")
         first = manager.wait("session-a", timeout=20)
         second = manager.wait("session-b", timeout=20)
+        cancelled_after_terminal = manager.cancel("session-a")
     finally:
         manager.close()
 
     assert first.status == SessionStatus.SUCCEEDED
     assert second.status == SessionStatus.SUCCEEDED
+    assert cancelled_after_terminal.status == SessionStatus.SUCCEEDED
     first_db = Path(first.result["database_path"]).resolve()
     second_db = Path(second.result["database_path"]).resolve()
     assert first_db != second_db
@@ -182,6 +184,41 @@ def test_session_deadline_is_recorded_as_failed_lifecycle(tmp_path: Path) -> Non
     finally:
         manager.close()
 
+    assert record.status == SessionStatus.FAILED
+    assert "deadline exceeded" in record.error
+
+
+def test_subprocess_runner_hard_kills_a_blocked_model_provider(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source = _challenge(
+        tmp_path / "hard-deadline.yaml",
+        run_id="hard-deadline",
+        wall_time=1,
+        max_steps=2,
+    )
+    payload = yaml.safe_load(source.read_text(encoding="utf-8"))
+    payload["provider"] = {
+        "type": "python_module",
+        "module": "runtime_v3_blocking_provider",
+        "attribute": "build_provider",
+    }
+    source.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(ROOT / "tests" / "fixtures"))
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions-hard",
+        max_workers=1,
+        recover_on_start=False,
+    )
+    started = time.monotonic()
+    try:
+        manager.submit(source, session_id="hard-deadline")
+        record = manager.wait("hard-deadline", timeout=10)
+    finally:
+        manager.close()
+
+    assert time.monotonic() - started < 8
     assert record.status == SessionStatus.FAILED
     assert "deadline exceeded" in record.error
 

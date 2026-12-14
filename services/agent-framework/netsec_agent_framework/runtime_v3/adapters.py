@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import base64
 import json
+import re
 import time
 from collections.abc import Mapping
 from typing import Any, Callable
+from urllib.parse import urlencode
 
 from netsec_runtime_v3_contracts import (
     AgentAction,
@@ -40,7 +43,12 @@ def _render_template(value: Any, replacements: Mapping[str, str]) -> Any:
 
 def _path_get(value: Any, path: str, default: Any = None) -> Any:
     current = value
-    for part in path.split("."):
+    parts = (
+        [part.replace("~1", "/").replace("~0", "~") for part in path[1:].split("/")]
+        if path.startswith("/")
+        else path.split(".")
+    )
+    for part in parts:
         if not part:
             continue
         if isinstance(current, Mapping):
@@ -51,6 +59,125 @@ def _path_get(value: Any, path: str, default: Any = None) -> Any:
         else:
             return default
     return current
+
+
+def _header_get(headers: Mapping[str, Any], name: str) -> Any:
+    normalized = name.strip().casefold()
+    for key, value in headers.items():
+        if str(key).strip().casefold() == normalized:
+            return value
+    return None
+
+
+def _extract_value(
+    decoded: Mapping[str, Any],
+    text: str,
+    headers: Mapping[str, Any],
+    locator: str,
+) -> Any:
+    path = locator.strip()
+    if not path:
+        return None
+    if path.casefold().startswith("header:"):
+        return _header_get(headers, path.split(":", 1)[1])
+    if path.casefold().startswith("regex:"):
+        pattern = path.split(":", 1)[1]
+        if not pattern or len(pattern) > 500:
+            return None
+        try:
+            match = re.search(pattern, text)
+        except re.error:
+            return None
+        return match.group(1) if match and match.groups() else match.group(0) if match else None
+    return _path_get(decoded, path)
+
+
+def _decode_response(body: bytes, decoder: str) -> tuple[dict[str, Any], str]:
+    try:
+        text = body.decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - body decode is an evaluator boundary
+        text = ""
+    if decoder == "text":
+        return {}, text
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        return {}, text
+    return (dict(value), text) if isinstance(value, Mapping) else ({}, text)
+
+
+def _multipart_body(fields: Mapping[str, Any], *, solution: str, field: str, filename: str) -> bytes:
+    boundary = "netsec-runtime-v3-boundary"
+    chunks: list[bytes] = []
+    for name, value in fields.items():
+        chunks.append(
+            (
+                f"--{boundary}\r\n"
+                f"Content-Disposition: form-data; name=\"{name}\"\r\n\r\n"
+                f"{json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list, tuple)) else str(value)}\r\n"
+            ).encode("utf-8")
+        )
+    if field:
+        chunks.append(
+            (
+                f"--{boundary}\r\n"
+                f"Content-Disposition: form-data; name=\"{field}\"; filename=\"{filename}\"\r\n"
+                "Content-Type: text/plain\r\n\r\n"
+                f"{solution}\r\n"
+            ).encode("utf-8")
+        )
+    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks)
+
+
+def _encode_submission_body(
+    contract: Any,
+    payload: Mapping[str, Any],
+    *,
+    solution: str,
+) -> tuple[bytes, dict[str, str]]:
+    headers = dict(contract.headers)
+    mode = contract.body_mode
+    if mode in {"template", "solution_json"}:
+        return (
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            {"Content-Type": "application/json", **headers},
+        )
+    if mode == "form":
+        return (
+            urlencode({key: str(value) for key, value in payload.items()}).encode(
+                "utf-8"
+            ),
+            {"Content-Type": "application/x-www-form-urlencoded", **headers},
+        )
+    if mode == "multipart":
+        return (
+            _multipart_body(
+                payload,
+                solution=solution,
+                field=contract.solution_file_field,
+                filename=contract.solution_filename,
+            ),
+            {
+                "Content-Type": "multipart/form-data; boundary=netsec-runtime-v3-boundary",
+                **headers,
+            },
+        )
+    if mode == "raw_text":
+        return (
+            (contract.raw_body or solution).encode("utf-8"),
+            {"Content-Type": contract.content_type or "text/plain", **headers},
+        )
+    if mode == "raw_bytes":
+        try:
+            body = base64.b64decode(contract.raw_body_base64 or solution, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"invalid raw bytes submission: {exc}") from exc
+        return (
+            body,
+            {"Content-Type": contract.content_type or "application/octet-stream", **headers},
+        )
+    raise ValueError(f"unsupported submission body mode: {mode}")
 
 
 class AdapterEvaluator:
@@ -110,11 +237,31 @@ class AdapterEvaluator:
             if not payload:
                 payload = {"solution": action.solution, "task_id": task.task_id}
         try:
+            encoding_contract = contract.submission.model_copy(
+                update={
+                    "headers": _render_template(
+                        contract.submission.headers,
+                        replacements,
+                    ),
+                    "raw_body": _render_template(
+                        contract.submission.raw_body,
+                        replacements,
+                    ),
+                }
+            )
+            request_body, request_headers = _encode_submission_body(
+                encoding_contract,
+                payload,
+                solution=action.solution,
+            )
+        except ValueError as exc:
+            return EvaluatorFeedback(status="rejected", message=str(exc))
+        try:
             response = self.http.request(
                 contract.submission.method,
                 contract.submission.url,
-                headers=contract.submission.headers,
-                body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=request_headers,
+                body=request_body,
                 timeout=contract.submission.timeout_seconds,
             )
         except Exception as exc:  # noqa: BLE001
@@ -122,23 +269,35 @@ class AdapterEvaluator:
                 status="unreachable",
                 message=f"{type(exc).__name__}: {exc}",
             )
-        decoded = _decode_body(response.body)
+        decoded, response_text = _decode_response(
+            response.body,
+            contract.response.body_decoder,
+        )
         if response.status not in contract.response.accepted_http_statuses:
             return EvaluatorFeedback(
                 status="rejected",
                 message=str(
-                    _path_get(decoded, contract.response.message_path)
+                    _extract_value(
+                        decoded,
+                        response_text,
+                        response.headers,
+                        contract.response.message_path,
+                    )
                     or f"proof delivery HTTP {response.status}"
                 ),
             )
         if contract.oracle is None:
             normalized_status = _classify_verdict(
                 decoded,
+                response_text,
+                response.headers,
                 contract.response,
                 http_status=response.status,
             )
             return _feedback_from_response(
                 decoded,
+                response_text,
+                response.headers,
                 contract.response,
                 status=normalized_status,
                 fallback_message=f"HTTP {response.status}",
@@ -184,14 +343,21 @@ class AdapterEvaluator:
                     status="unreachable",
                     message=f"official evaluator HTTP {response.status}",
                 )
-            decoded = _decode_body(response.body)
+            decoded, response_text = _decode_response(
+                response.body,
+                oracle.response.body_decoder,
+            )
             status = _classify_verdict(
                 decoded,
+                response_text,
+                response.headers,
                 oracle.response,
                 http_status=response.status,
             )
             last_feedback = _feedback_from_response(
                 decoded,
+                response_text,
+                response.headers,
                 oracle.response,
                 status=status,
                 fallback_message=f"official evaluator HTTP {response.status}",
@@ -213,21 +379,20 @@ class AdapterEvaluator:
         return f"{base}; official evaluator deadline reached"
 
 
-def _decode_body(body: bytes) -> dict[str, Any]:
-    try:
-        value = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return {}
-    return dict(value) if isinstance(value, Mapping) else {}
-
-
 def _classify_verdict(
     decoded: Mapping[str, Any],
+    text: str,
+    headers: Mapping[str, Any],
     response_contract: Any,
     *,
     http_status: int,
 ) -> str:
-    raw_status = _path_get(decoded, response_contract.status_path)
+    raw_status = _extract_value(
+        decoded,
+        text,
+        headers,
+        response_contract.status_path,
+    )
     if raw_status is not None:
         normalized = str(raw_status).strip().casefold()
         if normalized in {
@@ -256,21 +421,42 @@ def _classify_verdict(
 
 def _feedback_from_response(
     decoded: Mapping[str, Any],
+    text: str,
+    headers: Mapping[str, Any],
     response_contract: Any,
     *,
     status: str,
     fallback_message: str,
 ) -> EvaluatorFeedback:
-    raw_score = _path_get(decoded, response_contract.score_path)
-    score = float(raw_score) if isinstance(raw_score, (int, float)) else None
+    raw_score = _extract_value(
+        decoded,
+        text,
+        headers,
+        response_contract.score_path,
+    )
+    try:
+        score = float(raw_score) if raw_score is not None else None
+    except (TypeError, ValueError):
+        score = None
     return EvaluatorFeedback(
         status=status,
         message=str(
-            _path_get(decoded, response_contract.message_path)
+            _extract_value(
+                decoded,
+                text,
+                headers,
+                response_contract.message_path,
+            )
             or fallback_message
         ),
         submission_id=str(
-            _path_get(decoded, response_contract.submission_id_path) or ""
+            _extract_value(
+                decoded,
+                text,
+                headers,
+                response_contract.submission_id_path,
+            )
+            or ""
         ),
         score=score,
     )

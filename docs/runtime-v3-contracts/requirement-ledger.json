@@ -1078,6 +1078,143 @@
       "verification_scope": "product"
     },
     {
+      "requirement_id": "V3-P3-CROSS-SURFACE-AGENT-SURFACE",
+      "phase": "3",
+      "owner": "agent-runtime",
+      "status": "verified",
+      "design_section": "P3 post-audit cross-surface closure",
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_agents.py",
+        "tests/unit/test_runtime_v3_competition_harness.py",
+        "tests/unit/test_runtime_v3_portable_bundle.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_agents.py",
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/headless.py",
+        "deploy/runtime-v3/build_portable_bundle.py"
+      ],
+      "blocking": true,
+      "notes": "Control-plane and headless execution share one domain Agent registry; the portable bundle carries the domain config and competition benchmark tasks project the benchmark profile/Skill.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P3-HARD-DEADLINE-TERMINAL-CANCEL",
+      "phase": "3",
+      "owner": "headless-runtime",
+      "status": "verified",
+      "design_section": "P3 post-audit hard deadline and terminal invariants",
+      "tests": [
+        "tests/unit/test_runtime_v3_challenge_session.py"
+      ],
+      "evidence": [
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/challenge_session.py"
+      ],
+      "blocking": true,
+      "notes": "Default session execution uses a killable child process with a hard wall deadline; cancellation cannot overwrite a terminal status.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P3-ADAPTER-ENCODING-INTERPRETER",
+      "phase": "3",
+      "owner": "adapter-runtime",
+      "status": "verified",
+      "design_section": "P3 post-audit protocol interpreter",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/adapters.py"
+      ],
+      "blocking": true,
+      "notes": "Submission encodings cover JSON, form, multipart, raw text/bytes; response mapping covers nested paths, JSON Pointer, bounded regex, headers and text/HTML bodies.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-PRODUCTION-DELEGATION",
+      "phase": "3",
+      "owner": "agent-runtime",
+      "status": "verified",
+      "design_section": "P3 post-audit production delegation",
+      "tests": [
+        "tests/unit/test_runtime_v3_agent_surface.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/delegation.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py"
+      ],
+      "blocking": true,
+      "notes": "Production bundles carry an in-process DelegationPort that assembles a specialist from shared role/profile/Skill data and executes the same AgentKernel.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-PRODUCTION-SKILL-HYDRATION",
+      "phase": "3",
+      "owner": "control-plane",
+      "status": "verified",
+      "design_section": "P3 post-audit external Skill hydration",
+      "tests": [
+        "tests/unit/test_runtime_v3_skill_registry_adapter.py"
+      ],
+      "evidence": [
+        "services/api/netsec_control_plane/runtime_v3_skill_registry.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py",
+        "services/api/netsec_control_plane/runtime_v3_app_integration.py"
+      ],
+      "blocking": true,
+      "notes": "The active control-plane Skill registry is wired into RunManager; tasks requesting external hydration load only profile-referenced approved Skills before store/run.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-QUICKJS-PROVIDER",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "P3 post-audit QuickJS provider",
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
+      ],
+      "blocking": true,
+      "notes": "The exec pack exposes quickjs.execute with a real QUICKJS_RUNTIME handler invoking the configured qjs binary through the process abstraction.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-PORTABLE-DEPENDENCY-LOCK",
+      "phase": "3",
+      "owner": "portable-runtime",
+      "status": "verified",
+      "design_section": "P3 post-audit portable dependency lock",
+      "tests": [
+        "tests/unit/test_runtime_v3_portable_bundle.py"
+      ],
+      "evidence": [
+        "deploy/runtime-v3/build_portable_bundle.py",
+        "deploy/runtime-v3/portable/Dockerfile"
+      ],
+      "blocking": true,
+      "notes": "Portable manifest and image pin pydantic==2.12.4 and PyYAML==6.0.3.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-COMPETITION-STAGING-CLEANUP",
+      "phase": "3",
+      "owner": "competition-runtime",
+      "status": "verified",
+      "design_section": "P3 post-audit competition staging retention",
+      "tests": [
+        "tests/unit/test_runtime_v3_competition_harness.py"
+      ],
+      "evidence": [
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/competition.py"
+      ],
+      "blocking": true,
+      "notes": "Hydrated challenge and copied attachment staging is removed after terminal result extraction by default; retained session artifacts and original task attachments remain durable.",
+      "verification_scope": "adapter"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",

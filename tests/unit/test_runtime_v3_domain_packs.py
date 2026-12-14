@@ -679,3 +679,42 @@ def test_every_domain_capability_exposes_an_executable_input_schema(
 
     assert capabilities
     assert all(item.input_schema for item in capabilities)
+
+
+def test_quickjs_runtime_provider_executes_through_the_domain_pack(
+    tmp_path: Path,
+) -> None:
+    calls: list[tuple[list[str], str | None]] = []
+
+    class Runner:
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del env, input_text
+            calls.append((list(argv), cwd))
+            return ProcessResult(exit_code=0, stdout="42", stderr="")
+
+    registry = build_domain_pack_registry(
+        workspace=tmp_path,
+        process_runner=Runner(),
+    )
+    task = TaskSpec(
+        task_id="quickjs-task",
+        objective="Execute JavaScript.",
+        task_type="general",
+        capability_packs=("exec-whitebox",),
+    )
+    observation = registry.execute(
+        run_id="quickjs-run",
+        step=0,
+        task=task,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="quickjs-platform",
+            kind=ExecutionEnvironmentKind.PLATFORM_SANDBOX,
+            limits={"available_providers": ["quickjs_runtime"]},
+        ),
+        capability_id="quickjs.execute",
+        arguments={"script": "6 * 7"},
+    )
+
+    assert observation.status == "ok"
+    assert observation.payload["stdout"] == "42"
+    assert calls == [(["qjs", "-e", "6 * 7"], str(tmp_path))]

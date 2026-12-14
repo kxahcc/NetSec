@@ -17,6 +17,7 @@ from netsec_agent_framework.runtime_v3 import (
     ArtifactStore,
     EvidenceLedger,
     InMemoryApprovalGate,
+    InProcessDelegationPort,
     LeaseConflict,
     McpToolAdapter,
     ModelProviderAdapter,
@@ -59,6 +60,7 @@ from .runtime_v3_domain_agents import (
     default_runtime_v3_domain_agents,
 )
 from .runtime_v3_model_runtime import OpenAICompatibleModelCall
+from .runtime_v3_skill_registry import RuntimeV3SkillRegistryAdapter
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
 
 
@@ -159,6 +161,7 @@ class RuntimeV3RunManager:
         memory: Any | None = None,
         context_builder: Any | None = None,
         domain_agent_registry: RuntimeV3DomainAgentRegistry | None = None,
+        skill_registry: Any | None = None,
     ) -> None:
         self.store = store
         self.artifact_directory = Path(artifact_directory)
@@ -174,6 +177,11 @@ class RuntimeV3RunManager:
         self.context_builder = context_builder
         self.domain_agent_registry = (
             domain_agent_registry or default_runtime_v3_domain_agents()
+        )
+        self.skill_registry_adapter = (
+            RuntimeV3SkillRegistryAdapter(skill_registry)
+            if skill_registry is not None
+            else None
         )
         self._threads: dict[str, threading.Thread] = {}
         self._runtimes: dict[str, ToolRuntime] = {}
@@ -302,6 +310,7 @@ class RuntimeV3RunManager:
                 verifier=bundle.verifier,
                 judge=bundle.judge,
                 evaluator=bundle.evaluator,
+                delegation_port=bundle.delegation_port,
                 evidence_ledger=bundle.evidence_ledger,
                 event_store=self.store,
                 max_steps=request.max_steps,
@@ -503,6 +512,7 @@ class RuntimeV3RunManager:
                 verifier=bundle.verifier,
                 judge=bundle.judge,
                 evaluator=bundle.evaluator,
+                delegation_port=bundle.delegation_port,
                 evidence_ledger=bundle.evidence_ledger,
                 event_store=self.store,
                 max_steps=request.max_steps,
@@ -634,6 +644,22 @@ class RuntimeV3RunManager:
                 ),
             )
         task = self.domain_agent_registry.apply(task)
+        if task.metadata.get("hydrate_skills_from_registry") is True:
+            if task.agent_profile is None:
+                raise ValueError(
+                    "external Skill hydration requires an agent profile"
+                )
+            if self.skill_registry_adapter is None:
+                raise ValueError(
+                    "external Skill hydration is requested but no registry is configured"
+                )
+            task = task.model_copy(
+                update={
+                    "skills": self.skill_registry_adapter.load_profile(
+                        task.agent_profile
+                    )
+                }
+            )
         model_bindings = _freeze_role_bindings(self.model_status_provider)
         model_binding = model_bindings["planner"]
         environment = self._environment_for_task(request=request)
@@ -782,19 +808,28 @@ class RuntimeV3RunManager:
             artifacts=ArtifactStore(self.artifact_directory / _spec_safe(task.task_id)),
             approvals=approval_gate,
         )
+        planner_model = ModelProviderAdapter(
+            call=OpenAICompatibleModelCall(
+                planner_provider,
+                provider_identity=planner_provider_id,
+                model_identity=planner_model_id,
+            ),
+            max_attempts=2,
+        )
+        runtime_tools = ToolRuntimeAdapter(runtime)
+        capabilities = model_visible_capabilities(
+            registry.capabilities_for_task(task)
+        )
+        delegation_port = InProcessDelegationPort(
+            model=planner_model,
+            tools=runtime_tools,
+            capabilities=capabilities,
+            domain_agents=self.domain_agent_registry,
+        )
         return RuntimeV3ExecutionBundle(
-            model=ModelProviderAdapter(
-                call=OpenAICompatibleModelCall(
-                    planner_provider,
-                    provider_identity=planner_provider_id,
-                    model_identity=planner_model_id,
-                ),
-                max_attempts=2,
-            ),
-            tools=ToolRuntimeAdapter(runtime),
-            capabilities=model_visible_capabilities(
-                registry.capabilities_for_task(task)
-            ),
+            model=planner_model,
+            tools=runtime_tools,
+            capabilities=capabilities,
             verifier=ModelBackedOutcomeVerifier(
                 ledger,
                 verifier_provider,
@@ -813,6 +848,7 @@ class RuntimeV3RunManager:
                 if task.adapter_id
                 else None
             ),
+            delegation_port=delegation_port,
         )
 
     def _provider_from_binding(

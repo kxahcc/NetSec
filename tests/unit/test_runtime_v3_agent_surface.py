@@ -14,7 +14,9 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     AgentKernel,
+    InProcessDelegationPort,
     RuntimeV3ContextBuilder,
+    load_runtime_v3_domain_agents,
     model_action_protocols,
     validate_action_registry,
 )
@@ -30,6 +32,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityProviderKind,
     CapabilityPreflightItem,
     ContextProfilePolicy,
+    DelegationBudget,
     DelegationPolicy,
     DelegationRequest,
     DelegationResult,
@@ -799,3 +802,60 @@ def test_provider_health_is_recomputed_and_projected_after_resume() -> None:
     for context in model.contexts:
         assert context.active_capabilities == ()
         assert context.workboard.capability_health[0].status == "unavailable"
+
+
+def test_in_process_delegation_uses_shared_domain_profile_and_kernel() -> None:
+    domain_agents = load_runtime_v3_domain_agents()
+
+    class ChildModel:
+        def __init__(self) -> None:
+            self.contexts = []
+            self.actions = [
+                AgentAction(
+                    kind=ActionKind.REFLECT,
+                    reflection="The delegated fixture requires a concise result.",
+                ),
+                AgentAction(
+                    kind=ActionKind.FINISH,
+                    finish_reason="delegated result ready",
+                ),
+            ]
+
+        def decide(self, context, capabilities):
+            del capabilities
+            self.contexts.append(context)
+            return self.actions.pop(0)
+
+    model = ChildModel()
+    port = InProcessDelegationPort(
+        model=model,
+        tools=None,
+        capabilities=(),
+        domain_agents=domain_agents,
+    )
+    parent = TaskSpec(
+        task_id="parent-delegation",
+        objective="Delegate a focused web review.",
+        task_type="web",
+    )
+    result = port.delegate(
+        request=DelegationRequest(
+            role="web_security_analyst",
+            objective="Review the authorized web fixture.",
+            context="Return the strongest evidence-backed observation.",
+        ),
+        task=parent,
+        run_id="parent-run",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=3, remaining_parent_steps=4),
+        observations=(),
+    )
+
+    assert result.status == "partial"
+    assert "delegated fixture" in result.summary
+    assert model.contexts[0].agent_profile is not None
+    assert model.contexts[0].agent_profile.role == "web_security_analyst"
+    assert [item.skill_id for item in model.contexts[0].skills] == [
+        "web-evidence-reasoning"
+    ]

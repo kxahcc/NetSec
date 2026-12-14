@@ -612,3 +612,133 @@ def test_adapter_registry_rejects_programmatic_duplicate_ids() -> None:
     registry.register(spec)
     with pytest.raises(ValueError, match="duplicate runtime v3 adapter"):
         registry.register(spec)
+
+
+@pytest.mark.parametrize(
+    ("body_mode", "body_template", "expected_fragment"),
+    [
+        ("form", {"odd_field": "{{solution}}"}, b"odd_field=answer+value"),
+        (
+            "multipart",
+            {"meta": "{{task_id}}"},
+            b"name=\"meta\"",
+        ),
+        ("raw_text", {}, b"answer value"),
+    ],
+)
+def test_form_multipart_and_raw_submission_encodings(
+    body_mode: str,
+    body_template: dict[str, str],
+    expected_fragment: bytes,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def transport(method: str, url: str, **kwargs: Any):
+        captured.update(kwargs)
+        return {
+            "status": 200,
+            "headers": {"X-Verdict": "FOUND"},
+            "body": b"plain delivery acknowledged",
+            "url": url,
+        }
+
+    evaluator = EvaluatorContract(
+        evaluator_id=f"encoding-{body_mode}",
+        submission=SubmissionContract(
+            url="https://oracle.test/submit",
+            body_mode=body_mode,
+            body_template=body_template,
+            raw_body="{{solution}}" if body_mode == "raw_text" else "",
+            solution_file_field="proof" if body_mode == "multipart" else "",
+        ),
+        response=EvaluatorResponseContract(
+            status_path="header:X-Verdict",
+            accepted_values=("FOUND",),
+            message_path="regex:delivery (\\w+)",
+            body_decoder="text",
+        ),
+        scope_targets=("https://oracle.test",),
+    )
+    spec = _spec("benchmark").model_copy(update={"evaluator": evaluator})
+    feedback = DeclarativeTaskAdapter(spec, transport=transport).evaluator_port().submit(
+        spec.compile_task(task_id="encoding-task"),
+        AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="answer value"),
+        (),
+    )
+
+    assert feedback.status == "accepted"
+    assert feedback.message == "acknowledged"
+    assert expected_fragment in captured["body"]
+
+
+def test_json_pointer_and_bounded_text_regex_response_mapping() -> None:
+    transport_calls = 0
+
+    def transport(method: str, url: str, **kwargs: Any):
+        nonlocal transport_calls
+        del method, kwargs
+        transport_calls += 1
+        if transport_calls == 1:
+            return {
+                "status": 200,
+                "headers": {},
+                "body": b'{"outer":{"result":"PASS","detail":"pointer mapped"}}',
+                "url": url,
+            }
+        return {
+            "status": 200,
+            "headers": {},
+            "body": b"<html>VERDICT: REJECTED; reason: text mapping</html>",
+            "url": url,
+        }
+
+    pointer = _spec("benchmark").model_copy(
+        update={
+            "evaluator": EvaluatorContract(
+                evaluator_id="pointer",
+                submission=SubmissionContract(url="https://oracle.test/submit"),
+                response=EvaluatorResponseContract(
+                    status_path="/outer/result",
+                    accepted_values=("PASS",),
+                    message_path="/outer/detail",
+                ),
+                scope_targets=("https://oracle.test",),
+            )
+        }
+    )
+    pointer_feedback = DeclarativeTaskAdapter(
+        pointer, transport=transport
+    ).evaluator_port().submit(
+        pointer.compile_task(task_id="pointer-task"),
+        AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="answer"),
+        (),
+    )
+    text = _spec("benchmark").model_copy(
+        update={
+            "evaluator": EvaluatorContract(
+                evaluator_id="text-regex",
+                submission=SubmissionContract(url="https://oracle.test/submit"),
+                response=EvaluatorResponseContract(
+                    status_path=r"regex:VERDICT:\s*(\w+)",
+                    accepted_values=("ACCEPTED",),
+                    pending_values=("PENDING",),
+                    rejected_values=("REJECTED",),
+                    message_path=r"regex:reason:\s*([^<]+)",
+                    body_decoder="text",
+                ),
+                scope_targets=("https://oracle.test",),
+            )
+        }
+    )
+    text_feedback = DeclarativeTaskAdapter(
+        text, transport=transport
+    ).evaluator_port().submit(
+        text.compile_task(task_id="text-task"),
+        AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="answer"),
+        (),
+    )
+
+    assert pointer_feedback.status == "accepted"
+    assert pointer_feedback.message == "pointer mapped"
+    assert text_feedback.status == "rejected"
+    assert text_feedback.message == "text mapping"

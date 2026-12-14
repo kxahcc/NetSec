@@ -26,6 +26,13 @@ from .outcomes import outcome_contract_for_task
 from .provider import ModelProviderAdapter
 from .memory import InMemoryMemoryPort, NullMemoryPort, SQLiteMemoryPort
 from .domain_packs import McpToolAdapter, build_domain_pack_registry
+from .domain_agents import (
+    DomainAgentSurface,
+    RuntimeV3DomainAgentRegistry,
+    default_runtime_v3_domain_agents,
+    load_runtime_v3_domain_agents,
+)
+from .delegation import InProcessDelegationPort
 from .evidence import EvidenceLedger
 from .providers import (
     BrowserAdapter,
@@ -109,5 +116,10 @@ __all__ = [
     "ToolRuntimeAdapter",
     "outcome_contract_for_task",
     "build_domain_pack_registry",
+    "DomainAgentSurface",
+    "InProcessDelegationPort",
+    "RuntimeV3DomainAgentRegistry",
+    "default_runtime_v3_domain_agents",
+    "load_runtime_v3_domain_agents",
 ]
 

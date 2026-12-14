@@ -30,7 +30,7 @@ the Skills library and repository artifacts.
 
 - schema/bundle version;
 - Python requirement;
-- direct dependencies;
+- direct dependencies pinned to `pydantic==2.12.4` and `PyYAML==6.0.3`;
 - entrypoint;
 - supported runtime modes;
 - exclusions;

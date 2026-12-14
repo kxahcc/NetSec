@@ -89,8 +89,8 @@ def test_portable_bundle_is_deterministic_minimal_and_manifested(tmp_path: Path)
 
     assert manifest["python_requires"] == ">=3.13"
     assert manifest["dependencies"] == [
-        {"name": "pydantic", "constraint": ">=2"},
-        {"name": "PyYAML", "constraint": ">=6"},
+        {"name": "pydantic", "constraint": "==2.12.4"},
+        {"name": "PyYAML", "constraint": "==6.0.3"},
     ]
     assert manifest["entrypoint"] == "./entrypoint.sh"
     assert "remote_mcp_provider" in manifest["runtime_modes"]

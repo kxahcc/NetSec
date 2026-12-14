@@ -73,10 +73,12 @@ Each challenge retains its own `max_steps` and wall-time limit. The manager
 records a terminal failed lifecycle with `deadline exceeded` when a non-cancelled
 run returns at or after its wall-time deadline.
 
-Cancellation first cancels a queued future. A running session receives a
-cooperative cancel token checked by `AgentKernel.control_check`; the run closes
-through the normal terminal/cancellation path and the session manifest records
-the normalized result.
+Cancellation first cancels a queued future. Production session execution uses a
+killable child process: a blocked model/provider/tool cannot outlive the session
+wall deadline. Cancellation sends the normal cooperative signal first and kills
+the child if needed. The run closes through the terminal/cancellation path and
+the session manifest records the normalized result. Cancelling a terminal session
+is a no-op and cannot overwrite its terminal status.
 
 ## Retention
 

@@ -298,3 +298,40 @@ agents:
           Distinguish reachability, authentication, authorization and effect.
           Verify state-changing access with post-action readback and preserve a
           truthful cleanup state.
+  - task_types: [benchmark]
+    pack_id: ctf
+    profile:
+      profile_id: runtime-v3-benchmark-agent
+      version: "1"
+      role: evaluated_challenge_solver
+      domains: [benchmark, challenge]
+      mission_guidance: >-
+        Solve the exact evaluated challenge. The official evaluator or oracle is
+        the only success authority. Findings, candidates and local checks are
+        intermediate evidence; submit the requested solution or proof and use
+        official feedback to revise your approach.
+      skill_refs:
+        - {skill_id: ctf-solution-reasoning, version: "1"}
+      tool_policy:
+        allow_all: false
+        discovery_enabled: true
+        allowed_domains: [web, http, browser, api, shell, exec, whitebox, source, cryptography, crypto, compute, binary, reverse, forensics, ctf, challenge, flags, host, active_directory, ad, mcp, remote]
+      context_policy:
+        recent_observation_limit: 20
+        evidence_pointer_limit: 32
+        reflection_limit: 8
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: ctf-solution-reasoning
+        version: "1"
+        title: CTF solution reasoning
+        summary: Pursue the exact challenge answer and official acceptance semantics.
+        domains: [ctf, challenge]
+        triggers: [attachment, challenge prompt, flag, solution, submission]
+        guidance: >-
+          Determine the requested result and validation channel from the task.
+          Treat candidate flags and vulnerability observations as provisional.
+          Submit only when the result is well supported, consume official
+          feedback, and revise the solution when the evaluator rejects it.

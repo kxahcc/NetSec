@@ -19,7 +19,8 @@ docker run --rm -v "$PWD:/work" netsec-runtime-v3 run --task challenge.yaml
 ```
 
 Runtime state is SQLite plus filesystem artifacts/workspace paths declared by
-the challenge. Python 3.13+, `pydantic>=2` and `PyYAML>=6` are required.
+the challenge. The acceptance environment pins Python 3.13,
+`pydantic==2.12.4` and `PyYAML==6.0.3`.
 
 ## Supported environment modes
 

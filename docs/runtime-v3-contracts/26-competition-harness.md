@@ -56,6 +56,10 @@ isolated workspace without reading model memory or a target-specific solve plan.
 Secrets remain referenced by the challenge secret source and are never written
 into the competition result.
 
+After a session reaches a terminal state and the result has been extracted, the
+temporary `.competition/<challenge>/attachments` stage is removed by default. The
+original task attachments and retained session artifacts remain the durable data.
+
 ## Verification
 
 Tests cover:

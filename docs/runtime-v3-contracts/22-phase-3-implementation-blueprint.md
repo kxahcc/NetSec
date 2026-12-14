@@ -823,6 +823,8 @@ Implemented agent-facing slices:
 - the existing real provider holdouts execute all eight domain fixtures through
   the same AgentKernel, ToolRuntime, evidence ledger, Judge and terminal/report
   chain;
+- control-plane and headless surfaces share one domain profile registry, and the
+  portable bundle includes that config;
 - portable Runtime remains functional when the domain profile config is absent.
 
 ### P3.4 ChallengeSession — implemented
@@ -839,6 +841,8 @@ Implemented semantics:
   workspace roots;
 - queued and running sessions support cooperative cancellation through the
   kernel terminal control path;
+- production sessions execute in a killable child process so blocked providers
+  cannot exceed the wall deadline;
 - wall-time limits produce a truthful failed session lifecycle when exceeded;
 - terminal success, partial, failure and cancellation all pass through the
   configured workspace/artifact/database retention policy;
@@ -871,6 +875,9 @@ Implemented semantics:
   acceptance;
 - an unseen fake benchmark reaches official acceptance with adapter data and
   transport only, without Kernel/Judge/settlement edits.
+- request encodings include JSON, form, multipart, raw text and raw bytes;
+- response mapping supports nested JSON paths, JSON Pointer, bounded regex,
+  header-carried values and text/HTML bodies;
 
 ### P3.6 Portable packaging — implemented
 
@@ -891,6 +898,7 @@ Implemented semantics:
   and per-file hashes;
 - two clean builds from identical sources are byte-identical and remain below
   the 8 MiB compressed budget;
+- portable dependency versions are pinned exactly in both manifest and image;
 - extraction and CLI execution are tested from outside the repository using
   SQLite/artifacts only;
 - platform-sandbox plus remote-MCP capability execution is tested from the
@@ -925,6 +933,8 @@ Implemented semantics:
   session exit/result semantics;
 - unseen challenge IDs work as data; no competition name enters Kernel/Judge/
   settlement or command parsing.
+- durable hydration/attachment staging is cleaned after terminal result
+  extraction while retained session artifacts remain available.
 
 Cyber Arena, TSecBench and future benchmark adapters use this harness through
 task adapter data. No competition name enters kernel or Host contracts.

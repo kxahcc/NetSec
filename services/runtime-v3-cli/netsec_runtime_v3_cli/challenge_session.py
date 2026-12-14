@@ -6,6 +6,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -15,7 +17,12 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Mapping
 
+import yaml
+import netsec_agent_framework
+import netsec_runtime_v3_contracts
 from pydantic import BaseModel, ConfigDict, Field
+
+from netsec_runtime_v3_contracts import RunStatus, TerminationReason
 
 from .headless import (
     HeadlessInfrastructureError,
@@ -82,6 +89,114 @@ class ChallengeSessionRecord(BaseModel):
     workspace_seed: dict[str, str] = Field(default_factory=dict)
 
 
+class SubprocessHeadlessRunner:
+    """Run one challenge in a killable child process with a hard wall deadline."""
+
+    def run(
+        self,
+        challenge: LoadedHeadlessChallenge,
+        *,
+        provider_builder: Any,
+        cancel_event: threading.Event,
+    ) -> HeadlessResult:
+        del provider_builder
+        runtime_config = challenge.base_dir / ".runtime-challenge.yaml"
+        runtime_config.write_text(
+            yaml.safe_dump(
+                challenge.config.model_dump(mode="json"),
+                sort_keys=True,
+                allow_unicode=True,
+            ),
+            encoding="utf-8",
+        )
+        command = [
+            sys.executable,
+            "-m",
+            "netsec_runtime_v3_cli.cli",
+            "run",
+            "--task",
+            str(runtime_config),
+        ]
+        python_paths = (
+            Path(__file__).resolve().parents[1],
+            Path(netsec_agent_framework.__file__).resolve().parents[1],
+            Path(netsec_runtime_v3_contracts.__file__).resolve().parents[1],
+        )
+        environment = dict(os.environ)
+        existing_paths = environment.get("PYTHONPATH", "")
+        environment["PYTHONPATH"] = os.pathsep.join(
+            dict.fromkeys(
+                (
+                    *(str(path) for path in python_paths),
+                    *((existing_paths,) if existing_paths else ()),
+                )
+            )
+        )
+        process = subprocess.Popen(
+            command,
+            cwd=challenge.base_dir,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline = time.monotonic() + challenge.config.limits.wall_time_seconds
+        forced_status: RunStatus | None = None
+        forced_reason: TerminationReason | None = None
+        while process.poll() is None:
+            if cancel_event.is_set():
+                forced_status = RunStatus.CANCELLED
+                forced_reason = TerminationReason.CANCELLED
+                break
+            if time.monotonic() >= deadline:
+                forced_status = RunStatus.FAILED
+                forced_reason = TerminationReason.PROVIDER_FAILED
+                break
+            time.sleep(0.05)
+        if forced_status is not None:
+            process.kill()
+        stdout, stderr = process.communicate()
+        database_path = (
+            challenge.base_dir / challenge.config.paths.database
+        ).resolve()
+        artifact_dir = (
+            challenge.base_dir / challenge.config.paths.artifacts
+        ).resolve()
+        result_path = artifact_dir / "result.json"
+        report_path = artifact_dir / "report.md"
+        if forced_status is not None:
+            return HeadlessResult(
+                run_id=challenge.config.run_id,
+                status=forced_status,
+                reason=forced_reason or TerminationReason.PROVIDER_FAILED,
+                exit_code=20,
+                database_path=str(database_path),
+                result_path=str(result_path),
+                report_path=str(report_path),
+                report_status="failed"
+                if forced_status == RunStatus.FAILED
+                else "pending",
+            )
+        try:
+            payload = json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            raise HeadlessInfrastructureError(
+                "headless subprocess returned invalid JSON: "
+                f"{stdout[-500:]}; stderr={stderr[-500:]}"
+            ) from exc
+        return HeadlessResult(
+            run_id=str(payload["run_id"]),
+            status=RunStatus(str(payload["status"])),
+            reason=TerminationReason(str(payload["reason"])),
+            exit_code=int(payload["exit_code"]),
+            database_path=str(payload["database_path"]),
+            result_path=str(payload["result_path"]),
+            report_path=str(payload["report_path"]),
+            report_status=str(payload["report_status"]),
+            answer=str(payload.get("answer") or ""),
+        )
+
+
 class ChallengeSessionManager:
     """Bounded multi-session scheduler with isolated durable session manifests."""
 
@@ -90,13 +205,18 @@ class ChallengeSessionManager:
         root: str | Path,
         *,
         max_workers: int = 2,
-        runner: HeadlessRunner | None = None,
+        runner: Any | None = None,
         provider_builder: Any = build_provider_bundle,
         recover_on_start: bool = True,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
-        self.runner = runner or HeadlessRunner()
+        if runner is not None:
+            self.runner = runner
+        elif provider_builder is build_provider_bundle:
+            self.runner = SubprocessHeadlessRunner()
+        else:
+            self.runner = HeadlessRunner()
         self.provider_builder = provider_builder
         self._executor = ThreadPoolExecutor(
             max_workers=max(1, int(max_workers)),
@@ -350,6 +470,9 @@ class ChallengeSessionManager:
             if session_id not in self._records:
                 record = self._read_record(self._manifest_path(session_id))
                 self._records[session_id] = record
+            current = self._records[session_id]
+            if current.status in TERMINAL_SESSION_STATUSES:
+                return current
             event = self._cancel_events.setdefault(session_id, threading.Event())
             event.set()
             future = self._futures.get(session_id)

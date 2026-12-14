@@ -44,6 +44,9 @@ _FILES = {
     "configs/runtime-v3-environment-profiles.yaml": ROOT
     / "configs"
     / "runtime-v3-environment-profiles.yaml",
+    "configs/runtime-v3-domain-agents.yaml": ROOT
+    / "configs"
+    / "runtime-v3-domain-agents.yaml",
     "README.md": ROOT / "deploy" / "runtime-v3" / "portable" / "README.md",
     "Dockerfile": ROOT / "deploy" / "runtime-v3" / "portable" / "Dockerfile",
     "entrypoint.sh": ROOT / "deploy" / "runtime-v3" / "portable" / "entrypoint.sh",
@@ -90,8 +93,8 @@ def _manifest(files: dict[str, Path]) -> dict[str, object]:
         "bundle_version": BUNDLE_VERSION,
         "python_requires": ">=3.13",
         "dependencies": [
-            {"name": "pydantic", "constraint": ">=2"},
-            {"name": "PyYAML", "constraint": ">=6"},
+            {"name": "pydantic", "constraint": "==2.12.4"},
+            {"name": "PyYAML", "constraint": "==6.0.3"},
         ],
         "entrypoint": "./entrypoint.sh",
         "runtime_modes": [

@@ -5,6 +5,7 @@ from .challenge_session import (
     ChallengeSessionRecord,
     SessionRetention,
     SessionStatus,
+    SubprocessHeadlessRunner,
 )
 from .competition import (
     CompetitionHarness,
@@ -35,6 +36,7 @@ __all__ = [
     "HeadlessRunner",
     "SessionRetention",
     "SessionStatus",
+    "SubprocessHeadlessRunner",
     "competition_result_payload",
     "load_challenge",
     "load_competition_task",
