@@ -1,0 +1,70 @@
+# Runtime V3 Portable Packaging
+
+Status: implemented.  
+Authority: root `最终改进方案.md`, Phase 3 blueprint P3.6 and this document.
+
+## Artifact
+
+`deploy/runtime-v3/build_portable_bundle.py` builds:
+
+```text
+netsec-runtime-v3-portable.tar.gz
+  python/
+    netsec_runtime_v3_contracts/
+    netsec_agent_framework/__init__.py
+    netsec_agent_framework/runtime_v3/
+    netsec_runtime_v3_cli/
+  configs/runtime-v3-environment-profiles.yaml
+  entrypoint.sh
+  Dockerfile
+  README.md
+  PORTABLE_MANIFEST.json
+```
+
+The archive excludes Web UI, control-plane service, PostgreSQL runtime, full Kali,
+the Skills library and repository artifacts.
+
+## Manifest
+
+`PORTABLE_MANIFEST.json` records:
+
+- schema/bundle version;
+- Python requirement;
+- direct dependencies;
+- entrypoint;
+- supported runtime modes;
+- exclusions;
+- size budget;
+- size and SHA-256 for every archived source file.
+
+The manifest itself is covered by the archive SHA returned by the build CLI.
+
+## Determinism
+
+Sources are sorted, tar metadata is normalized (uid/gid 0, empty owner names,
+mtime 0), and gzip uses mtime 0 with fixed compression. Two independent builds
+from identical sources are byte-identical.
+
+The current compressed bundle must remain below 8 MiB.
+
+## Runtime modes
+
+- SQLite plus filesystem artifacts/workspace;
+- Python-only calculation, HTTP and script tasks;
+- native/container providers if the containing image adds those binaries;
+- platform API providers;
+- remote MCP tools supplied as capability/provider data;
+- QuickJS-style execution where the platform supplies the runtime.
+
+Missing tools remain typed capability observations. No Kali path is installed or
+assumed by the portable core.
+
+## Verification
+
+The package gate extracts the archive into a clean directory and runs:
+
+1. the `netsec run --task challenge.yaml` CLI with SQLite/artifacts;
+2. import-path checks proving CLI and runtime load from the bundle;
+3. a platform-sandbox/remote-MCP capability execution;
+4. archive hash equality across two builds;
+5. manifest/file hash and exclusion checks.

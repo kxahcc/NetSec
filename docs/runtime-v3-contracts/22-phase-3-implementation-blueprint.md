@@ -872,7 +872,7 @@ Implemented semantics:
 - an unseen fake benchmark reaches official acceptance with adapter data and
   transport only, without Kernel/Judge/settlement edits.
 
-### P3.6 Portable packaging — partial
+### P3.6 Portable packaging — implemented
 
 Implement:
 
@@ -881,6 +881,22 @@ Implement:
 - MCP/platform provider mode;
 - image size/dependency manifest;
 - no UI/PostgreSQL/Kali-only binary assumption.
+
+Implemented semantics:
+
+- a deterministic normalized tar/gzip builder emits a minimal portable archive;
+- the archive contains only V3 contracts, the Runtime V3 kernel/provider core,
+  the headless CLI, environment profiles, entrypoint and Dockerfile;
+- `PORTABLE_MANIFEST.json` records dependencies, exclusions, modes, size budget
+  and per-file hashes;
+- two clean builds from identical sources are byte-identical and remain below
+  the 8 MiB compressed budget;
+- extraction and CLI execution are tested from outside the repository using
+  SQLite/artifacts only;
+- platform-sandbox plus remote-MCP capability execution is tested from the
+  extracted package;
+- Web UI, control-plane/PostgreSQL runtime, full Kali and the Skills library are
+  absent and are not import dependencies.
 
 ### P3.7 Competition harness — not complete
 

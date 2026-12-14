@@ -951,6 +951,59 @@
       "verification_scope": "adapter"
     },
     {
+      "requirement_id": "V3-P3-PORTABLE-BUNDLE",
+      "phase": "3",
+      "owner": "portable-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.6 portable artifact",
+      "tests": [
+        "tests/unit/test_runtime_v3_portable_bundle.py",
+        "tests/unit/test_runtime_v3_cli_packaging.py"
+      ],
+      "evidence": [
+        "deploy/runtime-v3/build_portable_bundle.py",
+        "deploy/runtime-v3/portable/Dockerfile",
+        "docs/runtime-v3-contracts/25-portable-packaging.md"
+      ],
+      "blocking": true,
+      "notes": "The bundle contains only V3 contracts/runtime/CLI/config/entrypoint and excludes Web UI, control plane, PostgreSQL, full Kali, Skills library and repository artifacts.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-PORTABLE-RUNTIME-MODES",
+      "phase": "3",
+      "owner": "portable-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.6 runtime modes",
+      "tests": [
+        "tests/unit/test_runtime_v3_portable_bundle.py",
+        "tests/unit/test_runtime_v3_portability.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py"
+      ],
+      "blocking": true,
+      "notes": "An extracted bundle runs a SQLite/artifact-only CLI challenge and executes platform-sandbox/remote-MCP capability mode without the repository, Web UI or Kali toolchain.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-PORTABLE-DETERMINISM",
+      "phase": "3",
+      "owner": "portable-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.6 determinism and manifest",
+      "tests": [
+        "tests/unit/test_runtime_v3_portable_bundle.py"
+      ],
+      "evidence": [
+        "deploy/runtime-v3/build_portable_bundle.py"
+      ],
+      "blocking": true,
+      "notes": "Normalized tar/gzip metadata yields byte-identical clean builds; the manifest records dependencies, exclusions, modes, size budget and every component hash under an 8 MiB budget.",
+      "verification_scope": "adapter"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",
