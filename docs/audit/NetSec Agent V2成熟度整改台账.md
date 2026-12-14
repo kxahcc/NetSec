@@ -4051,6 +4051,36 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R259 P3.5 Adapter/Oracle closure（2026-12-14）
+
+Adapter/Oracle 已按 fail-first 合同收口：
+
+- adapter config、evaluator response schema、schema version、response status vocabulary
+  在数据边界 fail closed；accepted/pending/rejected 词表重叠直接拒绝；
+- programmatic AdapterRegistry 也会拒绝重复 adapter id；
+- 裸 HTTP 200 不再被当作官方接受；只有显式
+  `accept_http_status_when_status_missing=true` 才允许 transport-only acceptance；
+- oracle HTTP 错误即使 body 出现 acceptance-like 内容也只记录 unreachable；
+- oracle polling 每个请求受 remaining deadline 约束，deadline 到期返回 pending，不伪造成功；
+- ModelVisibleContext 新增独立 evaluator feedback DTO，只暴露
+  status/message/submission_id/score，不再把 internal observation/artifact handle 混入模型上下文；
+- rejected/unreachable feedback 可进入下一 model turn 并驱动修正后重交；
+- 新增 unseen fake benchmark，使用全新 verdict path/vocabulary，仅靠 adapter data + generic
+  transport 完成 official acceptance，没有 Kernel/Judge/settlement 特判。
+
+定向回归同时暴露并修复了一个真实实现缺陷：此前 evaluator feedback 在非空状态下会把内部
+`observation_id` 带入 `ModelVisibleContext`，触发模型边界 fail closed；现由独立 DTO 彻底隔离。
+
+验证：Runtime V3 `418 passed`；adapter/config/context/docs/architecture 定向 `49 passed`；
+release unit `3653 passed`、guard `180 passed`、deterministic replay `87/87`、frontend
+typecheck/build/bundle 通过；holdout `154 passed`。正式结果绑定 clean code commit
+`c371b9b45ef2dd8e2c9f33f06ad11fdb769a1f07`，`dirty=false`，release `failures=[]`。报告：
+
+- `runtime/tmp/r259-adapter-oracle-release.json`
+- `runtime/tmp/r259-adapter-oracle-holdout.json`
+
+未启动 live run。P3.5 完成；下一阶段为 P3.6 Portable Packaging。
+
 ### R258 P3.4 ChallengeSession lifecycle closure（2026-12-14）
 
 ChallengeSession 已作为现有 HeadlessRunner/AgentKernel 之上的生命周期层落地：
