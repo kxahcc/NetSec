@@ -75,6 +75,15 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "forensics",
         "host-ad",
         "ctf",
+        "recon",
+        "osint",
+        "cloud",
+        "repair",
+        "vulnerability-discovery",
+        "binary-pwn",
+        "api-schema",
+        "adversarial",
+        "forensics-timeline",
     )
 
 

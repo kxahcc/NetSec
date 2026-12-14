@@ -34,6 +34,7 @@ class DomainAgentSurface(BaseModel):
 
     task_types: tuple[str, ...] = Field(min_length=1)
     pack_id: str = Field(min_length=1, max_length=160)
+    supporting_pack_ids: tuple[str, ...] = Field(default_factory=tuple)
     profile: AgentProfileSpec
     skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
 
@@ -44,6 +45,9 @@ class DomainAgentSurface(BaseModel):
             raise ValueError("unknown domain task types: " + ",".join(unknown))
         if len(self.task_types) != len(set(self.task_types)):
             raise ValueError("domain task types must be unique")
+        pack_ids = (self.pack_id, *self.supporting_pack_ids)
+        if len(pack_ids) != len(set(pack_ids)):
+            raise ValueError("domain Agent capability packs must be unique")
         for task_type in self.task_types:
             TaskSpec(
                 task_id=f"validate-domain-surface-{task_type}",

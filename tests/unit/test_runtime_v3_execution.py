@@ -1037,6 +1037,32 @@ def test_environment_profile_is_an_allow_list_not_the_active_pack_set(
     manager.store.close()
 
 
+def test_resource_scope_targets_survive_product_task_compilation(
+    tmp_path: Path,
+) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Audit an authorized cloud account.",
+        task_type="cloud",
+        resource_scope_targets=("aws:account:123456789012",),
+        capability_packs=("cloud",),
+    )
+
+    task = manager._task_for("run-resource-scope", request)
+
+    assert task.resource_scope_targets == ("aws:account:123456789012",)
+    assert task.metadata["resource_scope_targets"] == [
+        "aws:account:123456789012"
+    ]
+    manager.store.close()
+
+
 def test_product_runtime_builds_remote_shell_from_environment_limits() -> None:
     environment = ExecutionEnvironmentSpec(
         environment_id="remote-kali",

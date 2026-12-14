@@ -27,6 +27,7 @@ from .domain_primitives import (
     forensics_inspect,
 )
 from .external_domain_tools import build_external_domain_handlers
+from .extended_security_packs import build_extended_security_packs
 from .errors import ToolTimeoutError
 from .providers import (
     BrowserAdapter,
@@ -133,6 +134,16 @@ PROFESSIONAL_TOOL_CATALOG = (
     {"name": "impacket", "domain": "host", "usage": "Windows protocol tooling via installed impacket examples"},
     {"name": "smbclient", "domain": "host", "usage": "SMB access; use smbclient --help"},
     {"name": "evil-winrm", "domain": "host", "usage": "WinRM shell when authorized; use evil-winrm -h"},
+    {"name": "aws", "domain": "cloud", "usage": "AWS resource and IAM inspection through the authorized account profile"},
+    {"name": "az", "domain": "cloud", "usage": "Azure resource and IAM inspection through the authorized subscription profile"},
+    {"name": "gcloud", "domain": "cloud", "usage": "Google Cloud resource and IAM inspection through the authorized project profile"},
+    {"name": "kubectl", "domain": "cloud", "usage": "Kubernetes resource inspection through the authorized cluster context"},
+    {"name": "semgrep", "domain": "whitebox", "usage": "language-aware source analysis; use semgrep --help"},
+    {"name": "osv-scanner", "domain": "whitebox", "usage": "dependency vulnerability scanning; use osv-scanner --help"},
+    {"name": "ghidra", "domain": "reverse", "usage": "headless reverse engineering when installed"},
+    {"name": "jadx", "domain": "reverse", "usage": "APK/DEX decompilation; use jadx --help"},
+    {"name": "volatility3", "domain": "forensics", "usage": "memory-image analysis when installed"},
+    {"name": "sleuthkit", "domain": "forensics", "usage": "disk-image inspection through installed SleuthKit commands"},
 )
 
 
@@ -1141,6 +1152,14 @@ def build_domain_pack_registry(
             },
         ),
     ]
+    packs.extend(
+        build_extended_security_packs(
+            workspace=workspace,
+            http_adapter=web_http_adapter,
+            process_runner=active_process_runner,
+            process_provider=active_process_provider,
+        )
+    )
     packs.extend(extra_packs)
     return CapabilityPackRegistry(
         packs,

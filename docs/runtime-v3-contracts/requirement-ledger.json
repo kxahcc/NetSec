@@ -2601,6 +2601,48 @@
       "blocking": true,
       "notes": "Task package roots reject path escape and symlinks; package trees reject symbolic links, special files and oversized staging.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-RESOURCE-SCOPE",
+      "phase": "2",
+      "owner": "policy",
+      "status": "verified",
+      "design_section": "04-capability-and-environment; exact or hierarchical resource scope",
+      "tests": [
+        "tests/unit/test_runtime_v3_extended_security_packs.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/scope.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py",
+        "services/api/netsec_control_plane/runtime_v3_app_integration.py"
+      ],
+      "blocking": true,
+      "notes": "Cloud and Kubernetes capabilities use an exact or hierarchical resource scope. Empty or mismatched resource scope fails closed before provider execution, and resource scope survives request/task/adapter compilation.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-EXTENDED-CAPABILITY-PACKS",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; architecture support for every security direction",
+      "tests": [
+        "tests/unit/test_runtime_v3_extended_security_packs.py",
+        "tests/unit/test_runtime_v3_domain_agents.py",
+        "tests/unit/test_runtime_v3_capability_packs.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/extended_security_packs.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
+        "configs/runtime-v3.defaults.yaml",
+        "configs/runtime-v3-environment-profiles.yaml",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Recon, OSINT, cloud, repair, vulnerability discovery, binary/pwn, API schema, adversarial and forensics timeline now have installed pack descriptors and executable provider handlers. Partial depth remains explicit rather than being mislabeled as production maturity.",
+      "verification_scope": "product"
     }
   ]
 }

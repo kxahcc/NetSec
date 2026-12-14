@@ -38,6 +38,7 @@ class RuntimeV3RunRequest(BaseModel):
         "general",
     ] = "general"
     scope_targets: tuple[str, ...] = Field(default_factory=tuple)
+    resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None
@@ -90,6 +91,7 @@ class RuntimeV3EngagementRunCreateRequest(BaseModel):
         "general",
     ] = "web"
     asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None

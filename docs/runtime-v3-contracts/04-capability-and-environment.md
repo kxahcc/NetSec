@@ -104,6 +104,19 @@ Container/current mode does not imply that the development Kali is the submissio
 environment. The outer competition container, its network and its mounted
 workspace remain the isolation authority.
 
+### Resource scope
+
+Cloud, Kubernetes and other non-network resource capabilities use
+`scope_type: resource` with `resource_scope_targets` declared on the task or
+adapter. Authorization is exact or hierarchical prefix match, for example
+`aws:account:123...` authorizes a child role/resource below that account and
+denies another account. Empty resource scope denies all resource capabilities.
+
+This prevents Cloud/K8s tools from borrowing an unrelated URL scope or running
+without an explicit account/cluster boundary. The model receives the semantic
+resource value; internal obligation, settlement and finding identifiers remain
+platform-owned.
+
 ## Preflight
 
 Before model action selection, the runtime emits one typed preflight row per

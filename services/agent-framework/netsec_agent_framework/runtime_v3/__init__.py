@@ -49,7 +49,7 @@ from .providers import (
 from .reporting import RuntimeReportBuilder
 from .viewmodel import RuntimeV3ViewModelProjector
 from .termination import RuntimeTerminationEvaluator
-from .scope import PolicyEngine, ScopeEnvelope
+from .scope import PolicyEngine, ResourceScopeEnvelope, ScopeEnvelope
 from .tool_runtime import ToolRuntime, ToolRuntimeAdapter
 from .ports import (
     CheckpointPort,
@@ -115,6 +115,7 @@ __all__ = [
     "RuntimeReportBuilder",
     "RuntimeTerminationEvaluator",
     "ScopeEnvelope",
+    "ResourceScopeEnvelope",
     "TerminalStateConflict",
     "ToolRuntime",
     "ToolRuntimeAdapter",

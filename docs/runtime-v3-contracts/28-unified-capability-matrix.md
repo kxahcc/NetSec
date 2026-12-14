@@ -28,26 +28,48 @@ allowed.
 
 | Domain | Current V3 status | Existing surface | Next extension |
 | --- | --- | --- | --- |
-| Recon | partial | HTTP, shell/CLI discovery, source/artifact reads | recon pack, asset graph adapter, scope-aware DNS/port/cert providers |
+| Recon | partial | recon pack DNS/TLS/TCP/HTTP handlers, shell/CLI discovery, source/artifact reads | asset graph, CIDR/ASN/domain-scope expansion and scanner packs |
 | Web Security | implemented | HTTP, cookies/session, browser, source/file, shell | deeper browser/WebSocket/gRPC packs |
-| API Security | implemented as Web subdomain | HTTP/API schemas and persistent sessions | OpenAPI/GraphQL/async API discovery pack |
+| API Security | implemented as Web subdomain | HTTP/API sessions plus OpenAPI/Swagger schema inspection | GraphQL/async API discovery pack |
 | Cryptography | implemented | transforms, number theory, Python/OpenSSL/CLI | Z3/Sage-backed provider pack and crypto holdouts |
 | Reverse Engineering | partial | file inspection, strings, ELF symbols/disassembly, shell, r2/gdb | PE/Mach-O/APK/JADX/Ghidra provider packs |
-| Binary Security / Pwn | partial | shell/exec, binary inspection/security, artifact readback | pwn debugging, mitigation, cyclic/ROP/process packs |
-| Vulnerability Discovery | partial | whitebox reads, shell, HTTP, artifact/evidence | taint/index/schema/fuzz/patch-diff providers |
+| Binary Security / Pwn | partial | binary inspection/security, cyclic patterns, ROP discovery, process execution | heap/debugger automation and exploit reliability packs |
+| Vulnerability Discovery | partial | whitebox reads, source index/search, patch diff, shell, HTTP | taint/index/fuzz and build/test graph providers |
 | Exploitation | partial | shell/HTTP/browser, evidence, evaluator, proof flows | exploit-session and reliability providers |
 | Pentesting | partial | Web/API/Host/AD pieces and evidence ledger | cross-host attack graph and credential/session packs |
 | End-to-End Pentesting | partial | persistent HTTP/browser/shell, checkpoint/events | multi-identity, pivot and attack-chain providers |
-| Cloud Security | missing | no dedicated pack/provider | AWS/Azure/GCP/IAM/K8s read-only capability packs |
-| Adversarial Security | missing | generic shell only | authorized simulation/detection telemetry packs |
-| Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary | disk/memory/browser/registry/timeline packs |
-| OSINT | missing | no dedicated provider | source-attributed OSINT/MCP packs |
+| Cloud Security | partial | resource-scoped aws/az/gcloud/kubectl CLI provider | provider-specific IAM/resource graphs, read-only command classification and fixtures |
+| Adversarial Security | partial | network-scoped command provider and workspace telemetry timeline | detection telemetry, C2/tunnel simulation and cleanup packs |
+| Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary, file timeline | disk/memory/browser/registry packs |
+| OSINT | partial | source-attributed HTTP fetch and entity extraction | source registry, reputation and dedicated OSINT/MCP providers |
 | Misc | implemented via generic tools | shell/Python/QuickJS, archive, flag candidates, artifacts | challenge-specific provider packs only when required |
-| End-to-End Repair | partial | whitebox/source reads, shell, artifact and evidence | patch/test/diff/regression capability pack |
+| End-to-End Repair | partial | workspace write/replace, source index/search, patch diff and test execution | structured patch application and build/regression graph |
 | Host / AD | implemented for bounded fixtures | host process, directory lookup, shell, evidence | deeper LDAP/Kerberos/SMB/WinRM providers |
 
 Missing/partial rows are roadmap facts, not release waivers. They must not be
 implemented as per-domain workflows inside the control plane.
+
+## Architecture support closure
+
+Every listed direction now has a composed architecture path. The baseline packs
+installed by `build_domain_pack_registry` include:
+
+`recon`, `osint`, `cloud`, `repair`, `vulnerability-discovery`, `binary-pwn`,
+`api-schema`, `adversarial`, `forensics-timeline`, `web-api`, `exec-whitebox`,
+`crypto`, `binary-re`, `forensics`, `host-ad`, `ctf` and approved remote-MCP
+tool packs.
+
+This closes the previous "task type exists but no pack" gap. It does not upgrade
+every partial row to full production depth. The distinction is intentional:
+architecture support means a real handler/provider, schema and evidence path
+exist; production maturity additionally requires domain-specific depth,
+fixtures, holdouts and real model end-to-end evidence.
+
+Cloud resources use the `resource` scope type rather than borrowing URL scope.
+Resource authorization is exact or hierarchical prefix match and fails closed
+when no resource scope is declared. The model-visible contract remains semantic
+(`resource`, `provider`, `argv`); it never receives internal obligation or
+settlement identifiers.
 
 The V3 task taxonomy now also accepts `recon`, `binary`, `pwn`,
 `vulnerability_discovery`, `exploitation`, `pentesting`,

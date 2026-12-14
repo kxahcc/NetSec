@@ -4051,6 +4051,34 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R265 capability architecture before live evaluation（2026-12-15）
+
+本轮按“先把能力架构支持做完，再谈 live 质量”推进，不再用靶场结果驱动领域
+补丁。Kernel 主循环未新增领域分支；变化集中在 contracts、scope、capability
+packs、providers 和 declarative Agent surfaces。
+
+完成内容：
+
+- 新增通用 `resource` scope。Cloud/K8s 使用 `resource_scope_targets` 的精确或
+  层级前缀授权，空 scope/跨账号/跨集群在 provider 执行前 fail closed。
+- 新增并安装 9 个 baseline packs：`recon`、`osint`、`cloud`、`repair`、
+  `vulnerability-discovery`、`binary-pwn`、`api-schema`、`adversarial`、
+  `forensics-timeline`。
+- Recon 具备 DNS/TLS/TCP/HTTP handler；OSINT 具备 source-attributed HTTP 和实体抽取；
+  Cloud 具备 resource-scoped aws/az/gcloud/kubectl provider；Repair 具备 workspace
+  write/replace/test/diff；Discovery 具备 source index/search/diff；Pwn 具备 cyclic
+  pattern、ROP 和 process；API 具备 OpenAPI/Swagger 结构化检查；Adversarial 具备
+  高风险命令和 timeline；Forensics 增加文件时间线。
+- Domain Agent surface 增加 primary/supporting capability pack 元数据。Role 仍不
+  过滤执行目录，新 pack 只扩大发现和执行能力。
+- 专业工具目录加入 aws、az、gcloud、kubectl、semgrep、osv-scanner、ghidra、jadx、
+  volatility3 和 SleuthKit，模型可发现真实 CLI，而不是只知道模糊领域名称。
+- 能力矩阵不再存在 `missing` 行：缺失项降为 `partial baseline`。这表示架构路径和
+  provider 已存在，不表示领域深度、fixture/holdout 或 live 质量已经完成。
+
+验证：Runtime V3 全量 `464 passed, 1 skipped`；holdout 测试体 `161 passed`（工作树
+未提交时 gate 因 dirty 拒绝通过，合同本身无失败）；Ruff 通过。未启动 live run。
+
 ### R264 execution environment and cross-domain Agent surfaces（2026-12-15）
 
 本阶段修复了统一 Agent 平台迁移中的一个确定性缺陷：模型调用

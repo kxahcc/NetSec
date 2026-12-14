@@ -81,9 +81,40 @@ class ScopeEnvelope:
         return PolicyDecision(False, "target is outside the authorized scope")
 
 
+class ResourceScopeEnvelope:
+    """Exact or hierarchical authorization for non-network resources."""
+
+    def __init__(self, targets: tuple[str, ...] | list[str]) -> None:
+        self._targets = tuple(
+            dict.fromkeys(
+                item.strip().strip("/")
+                for item in targets
+                if item and item.strip().strip("/")
+            )
+        )
+
+    def authorize(self, value: str) -> PolicyDecision:
+        if not self._targets:
+            return PolicyDecision(False, "empty resource scope denies all targets")
+        candidate = value.strip().strip("/")
+        if not candidate:
+            return PolicyDecision(False, "resource target is required")
+        for allowed in self._targets:
+            if candidate == allowed or candidate.startswith(allowed + "/"):
+                return PolicyDecision(True, normalized_target=candidate)
+        return PolicyDecision(False, "resource is outside the authorized scope")
+
+
 class PolicyEngine:
-    def __init__(self, *, scope: ScopeEnvelope, workspace: Path | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        scope: ScopeEnvelope,
+        resource_scopes: tuple[str, ...] | list[str] = (),
+        workspace: Path | None = None,
+    ) -> None:
         self.scope = scope
+        self.resource_scopes = ResourceScopeEnvelope(tuple(resource_scopes))
         self.workspace = workspace.resolve() if workspace else None
 
     @property
@@ -93,6 +124,10 @@ class PolicyEngine:
                 (item.scheme, item.host, item.port, item.path)
                 for item in self.scope._targets
             }
+        )
+        values.extend(
+            ("resource", target, 0, "/")
+            for target in self.resource_scopes._targets
         )
         return hashlib.sha256(
             json.dumps(values, separators=(",", ":"), default=str).encode("utf-8")
@@ -116,4 +151,6 @@ class PolicyEngine:
             except (OSError, ValueError):
                 return PolicyDecision(False, "path is outside the workspace")
             return PolicyDecision(True, normalized_target=str(path))
+        if capability.scope_type == "resource":
+            return self.resource_scopes.authorize(target)
         return PolicyDecision(False, "unsupported scope type")

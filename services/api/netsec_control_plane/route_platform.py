@@ -477,6 +477,7 @@ def register_platform_routes(
                     target=primary_target,
                     task_type=task_type,
                     scope_targets=scope_targets,
+                    resource_scope_targets=(),
                     mission_id=stage1_mission_id(record.engagement_id),
                     conversation_id=conversation_id,
                     actor_id=request.actor_id,

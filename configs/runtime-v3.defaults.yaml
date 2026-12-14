@@ -36,4 +36,13 @@ runtime:
       - forensics
       - host-ad
       - ctf
+      - recon
+      - osint
+      - cloud
+      - repair
+      - vulnerability-discovery
+      - binary-pwn
+      - api-schema
+      - adversarial
+      - forensics-timeline
 

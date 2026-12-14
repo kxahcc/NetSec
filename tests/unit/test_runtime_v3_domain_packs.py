@@ -452,6 +452,9 @@ def test_model_capability_schemas_and_catalog_are_dsl_free(tmp_path: Path) -> No
     assert "nmap" in {
         str(item["name"]) for item in shell.metadata["tool_catalog"]
     }
+    assert {"aws", "kubectl", "semgrep", "ghidra", "volatility3"} <= {
+        str(item["name"]) for item in shell.metadata["tool_catalog"]
+    }
     assert shell.effect_class.value == "external_side_effect"
     assert shell.risk == "high"
     for capability in capabilities.values():

@@ -70,34 +70,34 @@ EXPECTED_SURFACES = {
         "host.process.run",
     ),
     "recon": (
-        "exec-whitebox",
+        "recon",
         "recon-source-reasoning",
-        "exec.process.run",
+        "recon.dns.resolve",
     ),
     "osint": (
-        "exec-whitebox",
+        "recon",
         "recon-source-reasoning",
-        "exec.process.run",
+        "osint.http.read",
     ),
     "binary": (
-        "binary-re",
+        "binary-pwn",
         "binary-exploit-reasoning",
         "binary.inspect",
     ),
     "pwn": (
-        "binary-re",
+        "binary-pwn",
         "binary-exploit-reasoning",
         "binary.inspect",
     ),
     "vulnerability_discovery": (
-        "exec-whitebox",
+        "vulnerability-discovery",
         "discovery-repair-reasoning",
-        "whitebox.file.read",
+        "discovery.source.index",
     ),
     "repair": (
-        "exec-whitebox",
+        "vulnerability-discovery",
         "discovery-repair-reasoning",
-        "whitebox.file.read",
+        "repair.file.write",
     ),
     "exploitation": (
         "web-api",
@@ -115,14 +115,14 @@ EXPECTED_SURFACES = {
         "host.process.run",
     ),
     "cloud": (
-        "host-ad",
+        "cloud",
         "cloud-adversarial-reasoning",
-        "host.process.run",
+        "cloud.cli.run",
     ),
     "adversarial": (
-        "host-ad",
+        "cloud",
         "cloud-adversarial-reasoning",
-        "host.process.run",
+        "adversarial.command.run",
     ),
     "misc": (
         "ctf",
@@ -201,13 +201,19 @@ def test_domain_agent_profiles_project_role_skills_and_expected_capabilities(
     builder = RuntimeV3ContextBuilder()
 
     for task_type, (pack_id, skill_id, capability_id) in EXPECTED_SURFACES.items():
+        surface_for_task = surfaces.resolve(task_type)
+        assert surface_for_task is not None
+        task_packs = (
+            surface_for_task.pack_id,
+            *surface_for_task.supporting_pack_ids,
+        )
         task = surfaces.apply(
             TaskSpec(
                 task_id=f"task-domain-{task_type}",
                 objective=f"Reason about the authorized {task_type} fixture.",
                 task_type=task_type,
                 target="directory://fixture" if task_type == "host" else "",
-                capability_packs=(pack_id,),
+                capability_packs=task_packs,
             )
         )
         capabilities = registry.capabilities_for_task(task)

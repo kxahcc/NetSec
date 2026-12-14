@@ -65,6 +65,15 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
         "forensics",
         "host-ad",
         "ctf",
+        "recon",
+        "osint",
+        "cloud",
+        "repair",
+        "vulnerability-discovery",
+        "binary-pwn",
+        "api-schema",
+        "adversarial",
+        "forensics-timeline",
     )
 
     capabilities = (

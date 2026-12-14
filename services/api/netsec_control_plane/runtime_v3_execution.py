@@ -676,6 +676,7 @@ class RuntimeV3RunManager:
                 objective=request.objective,
                 task_type=request.task_type,
                 target=request.target,
+                resource_scope_targets=request.resource_scope_targets,
                 outcome_contract=OutcomeContract(
                     outcome_id=f"outcome-{run_id}",
                     kind=outcome_kind,
@@ -764,6 +765,9 @@ class RuntimeV3RunManager:
                     **task.metadata,
                     "engagement_id": request.engagement_id,
                     "scope_targets": list(request.scope_targets),
+                    "resource_scope_targets": list(
+                        request.resource_scope_targets
+                    ),
                     "max_steps": request.max_steps,
                     "task_package": request.task_package,
                     "model_binding": model_binding,
@@ -783,6 +787,7 @@ class RuntimeV3RunManager:
             target=task.target,
             task_type=task.task_type,
             scope_targets=tuple(metadata.get("scope_targets") or ()),
+            resource_scope_targets=task.resource_scope_targets,
             capability_packs=task.capability_packs,
             adapter_id=task.adapter_id,
             environment=(
@@ -863,6 +868,7 @@ class RuntimeV3RunManager:
             environment=environment,
             policy=PolicyEngine(
                 scope=ScopeEnvelope(scope_targets),
+                resource_scopes=task.resource_scope_targets,
                 workspace=workspace,
             ),
             artifacts=ArtifactStore(self.artifact_directory / _spec_safe(task.task_id)),

@@ -17,6 +17,15 @@ profiles:
       - forensics
       - host-ad
       - ctf
+      - recon
+      - osint
+      - cloud
+      - repair
+      - vulnerability-discovery
+      - binary-pwn
+      - api-schema
+      - adversarial
+      - forensics-timeline
     available_providers: [internal_service, native_process, python_runtime]
   container-portable:
     kind: container
@@ -34,6 +43,15 @@ profiles:
       - binary-re
       - forensics
       - ctf
+      - recon
+      - osint
+      - cloud
+      - repair
+      - vulnerability-discovery
+      - binary-pwn
+      - api-schema
+      - adversarial
+      - forensics-timeline
     available_providers: [internal_service, container_process, python_runtime]
     limits:
       container:

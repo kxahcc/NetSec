@@ -784,7 +784,7 @@ class ToolRuntime:
         capability: CapabilityDescriptor,
         task: TaskSpec,
     ) -> str:
-        for key in ("target", "url", "uri", "path", "host"):
+        for key in ("target", "url", "uri", "path", "host", "resource"):
             value = arguments.get(key)
             if value:
                 return str(value)

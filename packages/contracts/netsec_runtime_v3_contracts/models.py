@@ -363,7 +363,7 @@ class CapabilityDescriptor(V3Model):
     output_kinds: tuple[str, ...] = Field(default_factory=tuple)
     effect_class: EffectClass = EffectClass.READ_ONLY
     requires_scope: bool = True
-    scope_type: Literal["none", "network", "workspace"] = "network"
+    scope_type: Literal["none", "network", "workspace", "resource"] = "network"
     supports_cleanup: bool = False
     provider_chain: tuple[CapabilityProviderKind, ...] = Field(
         default_factory=lambda: (CapabilityProviderKind.NATIVE_PROCESS,)
@@ -602,6 +602,7 @@ class TaskSpec(V3Model):
         "general",
     ] = "general"
     target: str = ""
+    resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     agent_profile: AgentProfileSpec | None = None
@@ -771,6 +772,7 @@ class TaskAdapterSpec(V3Model):
     objective: str = Field(min_length=1, max_length=10000)
     operator_context: str = Field(default="", max_length=10000)
     target: str = ""
+    resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     environment_id: str = ""
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
@@ -812,6 +814,7 @@ class TaskAdapterSpec(V3Model):
             objective=objective,
             task_type=self.task_type,
             target=self.target,
+            resource_scope_targets=self.resource_scope_targets,
             capability_ids=self.capability_ids,
             capability_packs=self.capability_packs,
             agent_profile=self.agent_profile,
