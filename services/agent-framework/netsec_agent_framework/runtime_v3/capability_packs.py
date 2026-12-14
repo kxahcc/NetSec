@@ -74,18 +74,26 @@ class CapabilityPackRegistry(CapabilityRegistry):
                 + ",".join(missing_dependencies)
             )
         self._validate_dependency_graph()
-        self._allowed_pack_ids = (
-            frozenset(str(item) for item in allowed_pack_ids) & installed_pack_ids
+        requested_allowed = (
+            frozenset(str(item) for item in allowed_pack_ids)
             if allowed_pack_ids is not None
             else frozenset(installed_pack_ids)
         )
+        unknown_allowed = sorted(requested_allowed - installed_pack_ids)
+        if unknown_allowed:
+            raise ValueError(
+                "capability environment allow-list packs are not installed: "
+                + ",".join(unknown_allowed)
+            )
+        self._allowed_pack_ids = requested_allowed
         self._core_capabilities = tuple(core_capabilities)
         self._core_handlers = dict(core_handlers or {})
+        self._active_pack_roots: set[str] = set()
         self._active_pack_ids: set[str] = set()
+        self._deactivated_pack_ids: set[str] = set()
         self._lock = RLock()
         for pack_id in initial_pack_ids:
-            if str(pack_id) in self._allowed_pack_ids:
-                self._activate_pack_closure_locked(str(pack_id))
+            self._activate_pack_closure_locked(str(pack_id))
         search = CapabilityDescriptor(
             capability_id="capability.search",
             domains=("core",),
@@ -148,6 +156,10 @@ class CapabilityPackRegistry(CapabilityRegistry):
             return tuple(sorted(self._active_pack_ids))
 
     @property
+    def installed_pack_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._packs))
+
+    @property
     def allowed_pack_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._allowed_pack_ids))
 
@@ -158,6 +170,27 @@ class CapabilityPackRegistry(CapabilityRegistry):
         with self._lock:
             self._activate_pack_closure_locked(pack_id)
         return pack
+
+    def deactivate_pack(self, pack_id: str) -> tuple[str, ...]:
+        """Deactivate one root pack and prune its exclusive dependency closure."""
+
+        with self._lock:
+            if pack_id not in self._packs:
+                raise ValueError(f"capability pack is not installed: {pack_id}")
+            if pack_id not in self._allowed_pack_ids:
+                raise ValueError(f"capability pack is not allowed: {pack_id}")
+            before = set(self._active_pack_ids)
+            candidate_roots = set(self._active_pack_roots)
+            candidate_roots.discard(pack_id)
+            candidate_active = self._dependency_closure_locked(candidate_roots)
+            if pack_id in candidate_active:
+                raise ValueError(
+                    f"capability pack is still required by an active pack: {pack_id}"
+                )
+            self._active_pack_roots = candidate_roots
+            self._active_pack_ids = candidate_active
+            self._deactivated_pack_ids.add(pack_id)
+            return tuple(sorted(before - candidate_active))
 
     @property
     def active_pack_manifests(self) -> tuple[dict[str, Any], ...]:
@@ -173,11 +206,20 @@ class CapabilityPackRegistry(CapabilityRegistry):
             for observation in observations:
                 raw = observation.payload.get("activated_packs")
                 if not isinstance(raw, (list, tuple)):
-                    continue
+                    raw = ()
                 for pack_id in raw:
                     if _readable_pack_id(pack_id) and pack_id in self._packs:
                         try:
                             self._activate_pack_closure_locked(str(pack_id))
+                        except ValueError:
+                            continue
+                deactivated = observation.payload.get("deactivated_packs")
+                if not isinstance(deactivated, (list, tuple)):
+                    continue
+                for pack_id in deactivated:
+                    if _readable_pack_id(pack_id) and pack_id in self._packs:
+                        try:
+                            self.deactivate_pack(str(pack_id))
                         except ValueError:
                             continue
 
@@ -230,10 +272,14 @@ class CapabilityPackRegistry(CapabilityRegistry):
         include_hidden: bool = False,
     ) -> tuple[CapabilityDescriptor, ...]:
         with self._lock:
+            for pack_id in task.capability_packs:
+                normalized = str(pack_id)
+                if (
+                    normalized in self._allowed_pack_ids
+                    and normalized not in self._deactivated_pack_ids
+                ):
+                    self._activate_pack_closure_locked(normalized)
             active = set(self._active_pack_ids)
-        if task.capability_packs:
-            requested = {str(item) for item in task.capability_packs}
-            active.update(requested & set(self._allowed_pack_ids))
         selected: list[CapabilityDescriptor] = [
             item for item in self._capabilities.values() if "core" in item.domains
         ]
@@ -278,10 +324,19 @@ class CapabilityPackRegistry(CapabilityRegistry):
 
     def _activate_pack_closure_locked(self, pack_id: str) -> tuple[str, ...]:
         if pack_id not in self._packs:
-            raise KeyError(pack_id)
+            raise ValueError(f"capability pack is not installed: {pack_id}")
         if pack_id not in self._allowed_pack_ids:
             raise ValueError(f"capability pack is not allowed: {pack_id}")
-        activated: list[str] = []
+        before = set(self._active_pack_ids)
+        candidate_roots = {*self._active_pack_roots, pack_id}
+        candidate_active = self._dependency_closure_locked(candidate_roots)
+        self._active_pack_roots = candidate_roots
+        self._active_pack_ids = candidate_active
+        self._deactivated_pack_ids.discard(pack_id)
+        return tuple(sorted(candidate_active - before))
+
+    def _dependency_closure_locked(self, roots: set[str]) -> set[str]:
+        active: set[str] = set()
 
         def visit(current: str, trail: tuple[str, ...]) -> None:
             if current in trail:
@@ -289,19 +344,20 @@ class CapabilityPackRegistry(CapabilityRegistry):
                     "capability pack dependency cycle: "
                     + " -> ".join((*trail, current))
                 )
-            pack = self._packs[current]
+            pack = self._packs.get(current)
+            if pack is None:
+                raise ValueError(f"capability pack is not installed: {current}")
             if current not in self._allowed_pack_ids:
                 raise ValueError(
                     f"capability pack dependency is not allowed: {current}"
                 )
             for dependency in pack.definition.dependencies:
                 visit(dependency, (*trail, current))
-            if current not in self._active_pack_ids:
-                self._active_pack_ids.add(current)
-                activated.append(current)
+            active.add(current)
 
-        visit(pack_id, ())
-        return tuple(activated)
+        for root in sorted(roots):
+            visit(root, ())
+        return active
 
     def _validate_dependency_graph(self) -> None:
         visiting: set[str] = set()

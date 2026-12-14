@@ -726,6 +726,56 @@
       "verification_scope": "kernel"
     },
     {
+      "requirement_id": "V3-P3-CATALOG-INVARIANTS",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.2 dynamic catalog",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_packs.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py"
+      ],
+      "blocking": true,
+      "notes": "Installed, environment-ceiling and active pack sets are explicit and enforce active subset allowed subset installed; unknown allowed or initial packs fail before execution.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-CATALOG-DEACTIVATION",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.2 dependency closure",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_packs.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py"
+      ],
+      "blocking": true,
+      "notes": "Activation tracks explicit roots and atomically installs dependency closures; deactivation prunes only exclusive dependencies and refuses to remove a dependency still required by an active root.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-CATALOG-RESTORE-CONTEXT",
+      "phase": "3",
+      "owner": "capability-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.2 context and resume",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_packs.py",
+        "tests/unit/test_runtime_v3_context.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py"
+      ],
+      "blocking": true,
+      "notes": "Activation/deactivation observations restore in event order; activation changes only volatile active capability tail state while the task stable-prefix hash remains stable.",
+      "verification_scope": "kernel"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",

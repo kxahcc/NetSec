@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     CapabilityPackRegistry,
+    RuntimeV3ContextBuilder,
 )
 from netsec_agent_framework.runtime_v3.capability_packs import CapabilityPack  # noqa: E402
 from netsec_control_plane.runtime_v3_bundle import default_capability_packs  # noqa: E402
@@ -282,3 +283,221 @@ def test_manifest_rejects_duplicate_ids_and_missing_dependencies() -> None:
             assert message in str(exc)
         else:
             raise AssertionError("invalid capability manifests must fail closed")
+
+
+def test_catalog_deactivation_uses_dependency_closure_atomically() -> None:
+    base = _pack_definition()
+    dependent = CapabilityPackDefinition(
+        pack_id="dependent-pack",
+        domains=("fixture",),
+        description="Depends on the fixture pack.",
+        dependencies=("fixture-pack",),
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="dependent.read",
+                domains=("fixture",),
+                description="Read dependent fixture data.",
+                provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            ),
+        ),
+    )
+
+    def handler(arguments, task, provider):
+        del arguments, task, provider
+        return {"kind": "fixture", "status": "ok", "summary": "fixture"}
+
+    registry = CapabilityPackRegistry(
+        (
+            CapabilityPack(base, {CapabilityProviderKind.PYTHON_RUNTIME: handler}),
+            CapabilityPack(dependent, {CapabilityProviderKind.PYTHON_RUNTIME: handler}),
+        ),
+        initial_pack_ids=("dependent-pack",),
+    )
+
+    assert registry.active_pack_ids == ("dependent-pack", "fixture-pack")
+    try:
+        registry.deactivate_pack("fixture-pack")
+    except ValueError as exc:
+        assert "still required" in str(exc)
+    else:
+        raise AssertionError("an active dependent must keep its dependency")
+    assert registry.active_pack_ids == ("dependent-pack", "fixture-pack")
+
+    removed = registry.deactivate_pack("dependent-pack")
+
+    assert removed == ("dependent-pack", "fixture-pack")
+    assert registry.active_pack_ids == ()
+
+
+def test_catalog_restores_activation_and_deactivation_in_observation_order() -> None:
+    definition = _pack_definition()
+    registry = CapabilityPackRegistry(
+        (
+            CapabilityPack(
+                definition,
+                {CapabilityProviderKind.PYTHON_RUNTIME: lambda *_: {}},
+            ),
+        )
+    )
+
+    registry.restore_from_observations(
+        (
+            Observation(
+                observation_id="obs-activate",
+                run_id="run-catalog",
+                step=0,
+                kind="capability_catalog",
+                payload={"activated_packs": ["fixture-pack"]},
+            ),
+            Observation(
+                observation_id="obs-deactivate",
+                run_id="run-catalog",
+                step=1,
+                kind="capability_catalog",
+                payload={"deactivated_packs": ["fixture-pack"]},
+            ),
+        )
+    )
+
+    assert registry.active_pack_ids == ()
+
+
+def test_catalog_activation_changes_tail_but_not_stable_prefix() -> None:
+    definition = _pack_definition()
+
+    def handler(arguments, task, provider):
+        del arguments, task, provider
+        return {"kind": "fixture", "status": "ok", "summary": "fixture"}
+
+    registry = CapabilityPackRegistry(
+        (
+            CapabilityPack(
+                definition,
+                {CapabilityProviderKind.PYTHON_RUNTIME: handler},
+            ),
+        )
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="catalog-local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+    )
+    task = TaskSpec(
+        task_id="catalog-tail",
+        objective="Find the fixture read capability.",
+        task_type="general",
+    )
+    builder = RuntimeV3ContextBuilder()
+
+    def context():
+        capabilities = registry.capabilities_for_task(task)
+        return builder.build(
+            run_id="run-catalog-tail",
+            step=0,
+            task=task,
+            observations=(),
+            capabilities=capabilities,
+            capability_preflight=registry.preflight(task, environment),
+        )
+
+    before = context()
+    registry.execute(
+        run_id="run-catalog-tail",
+        step=0,
+        task=task,
+        environment=environment,
+        capability_id="capability.search",
+        arguments={"query": "fixture read"},
+    )
+    after = context()
+
+    assert before.stable_prefix_sha256 == after.stable_prefix_sha256
+    assert "fixture.read" not in before.active_capabilities
+    assert "fixture.read" in after.active_capabilities
+
+
+def test_catalog_initial_and_ceiling_invariants_fail_closed() -> None:
+    installed = CapabilityPack(_pack_definition(), {})
+    blocked = CapabilityPack(
+        CapabilityPackDefinition(
+            pack_id="blocked-pack",
+            domains=("blocked",),
+            description="Installed but outside the environment ceiling.",
+        ),
+        {},
+    )
+
+    try:
+        CapabilityPackRegistry((installed,), allowed_pack_ids=("missing-pack",))
+    except ValueError as exc:
+        assert "not installed" in str(exc)
+    else:
+        raise AssertionError("an allowed pack must be installed")
+
+    try:
+        CapabilityPackRegistry((installed,), initial_pack_ids=("missing-pack",))
+    except ValueError as exc:
+        assert "not installed" in str(exc)
+    else:
+        raise AssertionError("an initial pack must be installed")
+
+    try:
+        CapabilityPackRegistry(
+            (installed, blocked),
+            allowed_pack_ids=("fixture-pack",),
+            initial_pack_ids=("blocked-pack",),
+        )
+    except ValueError as exc:
+        assert "not allowed" in str(exc)
+    else:
+        raise AssertionError("an initial pack must remain inside the ceiling")
+
+    valid = CapabilityPackRegistry(
+        (installed, blocked),
+        allowed_pack_ids=("fixture-pack",),
+        initial_pack_ids=("fixture-pack",),
+    )
+    assert set(valid.active_pack_ids) <= set(valid.allowed_pack_ids)
+    assert set(valid.allowed_pack_ids) <= set(valid.installed_pack_ids)
+
+
+def test_disallowed_dependency_activation_is_atomic() -> None:
+    base = _pack_definition()
+    dependent = CapabilityPackDefinition(
+        pack_id="dependent-pack",
+        domains=("fixture",),
+        description="Depends on a base pack outside the ceiling.",
+        dependencies=("fixture-pack",),
+    )
+    registry = CapabilityPackRegistry(
+        (CapabilityPack(base, {}), CapabilityPack(dependent, {})),
+        allowed_pack_ids=("dependent-pack",),
+    )
+
+    try:
+        registry.activate_pack("dependent-pack")
+    except ValueError as exc:
+        assert "dependency is not allowed" in str(exc)
+    else:
+        raise AssertionError("a disallowed dependency must block activation")
+
+    assert registry.active_pack_ids == ()
+
+
+def test_deactivated_task_pack_does_not_reactivate_on_context_projection() -> None:
+    registry = CapabilityPackRegistry(
+        (CapabilityPack(_pack_definition(), {}),),
+    )
+    task = TaskSpec(
+        task_id="task-deactivated-catalog",
+        objective="Project the deactivated catalog.",
+        capability_packs=("fixture-pack",),
+    )
+
+    assert "fixture.read" in {
+        item.capability_id for item in registry.capabilities_for_task(task)
+    }
+    registry.deactivate_pack("fixture-pack")
+    projected = registry.capabilities_for_task(task)
+
+    assert "fixture.read" not in {item.capability_id for item in projected}
+    assert registry.active_pack_ids == ()

@@ -759,7 +759,7 @@ Implemented semantics:
   external-effect capabilities never fall back after a possible effect;
 - provider attempts remain visible in the normalized observation payload.
 
-### P3.2 Dynamic catalog — partial
+### P3.2 Dynamic catalog — implemented
 
 Implement:
 
@@ -767,6 +767,21 @@ Implement:
 - activation/deactivation with dependency closure;
 - stable-prefix cache behavior under activation;
 - context-tail observation and resume restoration.
+
+Implemented semantics:
+
+- the catalog enforces `active_pack_ids ⊆ allowed_pack_ids ⊆ installed_pack_ids`
+  and rejects unknown allowed/initial packs before execution;
+- activation tracks explicit root packs and recomputes the full dependency
+  closure atomically;
+- deactivation removes a root and prunes only dependencies no longer required by
+  another active root; trying to remove a dependency still required by an active
+  root fails closed without partial state mutation;
+- a task's deactivated initial pack is not silently reactivated during later
+  context projection;
+- activation/deactivation observations restore in event order on resume;
+- activation changes active capabilities in the volatile context tail while the
+  task stable-prefix hash remains unchanged.
 
 ### P3.3 Domain packs — experimental
 

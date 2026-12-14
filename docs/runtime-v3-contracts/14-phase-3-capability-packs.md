@@ -31,6 +31,14 @@ Pack order:
 - `capability.search` is a normal semantic tool action;
 - search matches pack/domain/capability descriptions against an observed gap;
 - the selected pack becomes active for subsequent kernel steps;
+- active packs are always a subset of the environment ceiling and installed
+  catalog;
+- activation records explicit roots and atomically adds their dependency
+  closure; deactivation removes a root and prunes only dependencies that are no
+  longer required by another active root;
+- disabling a dependency still required by an active root fails closed without
+  partial catalog mutation;
+- activation/deactivation observations restore in event order;
 - the next model context exposes the new capability IDs;
 - no target name, benchmark name, fixed URL or payload can trigger activation.
 
