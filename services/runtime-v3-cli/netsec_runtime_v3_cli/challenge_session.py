@@ -13,7 +13,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -79,6 +79,7 @@ class ChallengeSessionRecord(BaseModel):
     updated_at: str
     result: dict[str, Any] = Field(default_factory=dict)
     error: str = ""
+    workspace_seed: dict[str, str] = Field(default_factory=dict)
 
 
 class ChallengeSessionManager:
@@ -165,6 +166,7 @@ class ChallengeSessionManager:
             config=loaded.config.model_copy(update={"paths": paths}),
             base_dir=session_dir,
             secret_values=loaded.secret_values,
+            source_path=loaded.source_path,
         )
 
     def submit(
@@ -174,6 +176,7 @@ class ChallengeSessionManager:
         session_id: str = "",
         retention: SessionRetention | None = None,
         resume: bool = False,
+        workspace_seed: Mapping[str, str | Path] | None = None,
     ) -> ChallengeSessionRecord:
         source = Path(source_path).expanduser().resolve()
         loaded = load_challenge(source)
@@ -189,6 +192,14 @@ class ChallengeSessionManager:
         session_dir.mkdir(parents=True, exist_ok=True)
         existing = self._read_record(manifest) if resume and manifest.exists() else None
         timestamp = _now()
+        seed_values = (
+            {
+                str(relative): str(Path(source).expanduser().resolve())
+                for relative, source in workspace_seed.items()
+            }
+            if workspace_seed is not None
+            else (existing.workspace_seed if existing is not None else {})
+        )
         record = ChallengeSessionRecord(
             session_id=chosen_id,
             challenge_id=challenge_id,
@@ -201,6 +212,7 @@ class ChallengeSessionManager:
             ),
             created_at=existing.created_at if existing is not None else timestamp,
             updated_at=timestamp,
+            workspace_seed=seed_values,
         )
         cancel_event = threading.Event()
         isolated = self._isolated_challenge(loaded, session_dir)
@@ -224,10 +236,13 @@ class ChallengeSessionManager:
         self._update(session_id, status=SessionStatus.RUNNING, error="")
         with self._lock:
             loaded = self._loaded[session_id]
-            retention = self._records[session_id].retention
+            current = self._records[session_id]
+            retention = current.retention
+            workspace_seed = dict(current.workspace_seed)
             started = time.monotonic()
             self._started_monotonic[session_id] = started
         try:
+            self._seed_workspace(session_id, workspace_seed)
             result = self.runner.run(
                 loaded,
                 provider_builder=self.provider_builder,
@@ -272,6 +287,7 @@ class ChallengeSessionManager:
                 "result_path": result.result_path,
                 "report_path": result.report_path,
                 "report_status": result.report_status,
+                "answer": result.answer,
             },
             error=error,
         )
@@ -299,6 +315,35 @@ class ChallengeSessionManager:
             shutil.rmtree(session_dir / "artifacts", ignore_errors=True)
         if not retention.keep_database_on_terminal:
             shutil.rmtree(session_dir / "state", ignore_errors=True)
+
+    def _seed_workspace(
+        self,
+        session_id: str,
+        workspace_seed: Mapping[str, str],
+    ) -> None:
+        if not workspace_seed:
+            return
+        workspace = self._session_dir(session_id) / "workspace"
+        workspace.mkdir(parents=True, exist_ok=True)
+        root = workspace.resolve()
+        for relative, source_value in workspace_seed.items():
+            relative_path = Path(relative)
+            if relative_path.is_absolute() or ".." in relative_path.parts:
+                raise HeadlessInfrastructureError(
+                    f"unsafe workspace seed path: {relative}"
+                )
+            source = Path(source_value)
+            if not source.is_file():
+                raise HeadlessInfrastructureError(
+                    f"workspace seed source is unavailable: {source}"
+                )
+            destination = (workspace / relative_path).resolve()
+            if not destination.is_relative_to(root):
+                raise HeadlessInfrastructureError(
+                    f"workspace seed escapes session root: {relative}"
+                )
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
 
     def cancel(self, session_id: str) -> ChallengeSessionRecord:
         with self._lock:

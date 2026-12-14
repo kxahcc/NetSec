@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "runtime-v3-cli"))
+
+from netsec_agent_framework.runtime_v3 import EvidenceLedger  # noqa: E402
+from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
+from netsec_runtime_v3_cli.challenge_session import ChallengeSessionManager  # noqa: E402
+from netsec_runtime_v3_cli.competition import (  # noqa: E402
+    CompetitionHarness,
+    competition_result_payload,
+    load_competition_task,
+)
+from netsec_runtime_v3_cli.headless import ProviderBundle  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
+    AgentAction,
+    EvaluatorFeedback,
+    VerificationResult,
+)
+
+
+class SubmitModel:
+    def __init__(self) -> None:
+        self.contexts = []
+
+    def decide(self, context, capabilities):
+        del capabilities
+        self.contexts.append(context)
+        return AgentAction(
+            kind=ActionKind.SUBMIT_SOLUTION,
+            solution="FLAG{competition-fixture}",
+        )
+
+
+class AcceptedVerifier:
+    def verify(self, task, action, observations):
+        del task, action, observations
+        return VerificationResult(status="accepted")
+
+
+class AcceptedEvaluator:
+    def submit(self, task, action, observations):
+        del task, action, observations
+        return EvaluatorFeedback(
+            status="accepted",
+            message="official competition acceptance",
+            submission_id="submission-competition",
+            score=1.0,
+        )
+
+
+class NoTools:
+    def execute(self, run_id, step, action, task):
+        raise AssertionError("tool execution is not configured")
+
+
+def _write_competition(tmp_path: Path) -> tuple[Path, SubmitModel, Path]:
+    attachment = tmp_path / "files" / "challenge.bin"
+    attachment.parent.mkdir()
+    attachment.write_bytes(b"competition-attachment-marker")
+    challenge = {
+        "schema_version": "netsec.runtime_v3_headless/1",
+        "run_id": "competition-challenge",
+        "task": {
+            "adapter_id": "competition-adapter",
+            "task_type": "benchmark",
+            "objective": "Template objective replaced by the competition prompt.",
+            "target": "https://template.invalid",
+            "outcome_contract": {
+                "outcome_id": "competition-outcome",
+                "kind": "benchmark",
+                "evaluator_required": True,
+            },
+            "evaluator": {
+                "evaluator_id": "competition-evaluator",
+                "submission": {"url": "https://oracle.test/submit"},
+                "scope_targets": ["https://oracle.test"],
+            },
+            "termination": {"mode": "evaluator", "partial_allowed": True},
+        },
+        "provider": {"type": "scripted", "actions": []},
+        "limits": {"max_steps": 2, "wall_time_seconds": 30},
+    }
+    challenge_path = tmp_path / "challenge.yaml"
+    challenge_path.write_text(yaml.safe_dump(challenge), encoding="utf-8")
+    task = {
+        "schema_version": "netsec.runtime_v3_competition_task/1",
+        "challenge_id": "unseen-arena-2027-web-01",
+        "prompt": "Read the attached artifact and submit the official answer.",
+        "target": "https://competition-target.test/challenge",
+        "challenge_file": "challenge.yaml",
+        "attachments": ["files/challenge.bin"],
+        "extraction": {"mode": "official_evaluator"},
+    }
+    task_path = tmp_path / "competition.yaml"
+    task_path.write_text(yaml.safe_dump(task), encoding="utf-8")
+    return task_path, SubmitModel(), attachment
+
+
+def test_competition_harness_reads_task_attachments_and_official_result(
+    tmp_path: Path,
+) -> None:
+    task_path, model, attachment = _write_competition(tmp_path)
+
+    def provider_builder(provider, *, task, secrets, mcp_tools):
+        del provider, task, secrets, mcp_tools
+        return ProviderBundle(
+            model=model,
+            tools=NoTools(),
+            verifier=AcceptedVerifier(),
+            evaluator=AcceptedEvaluator(),
+            evidence_ledger=EvidenceLedger(),
+        )
+
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions",
+        max_workers=1,
+        provider_builder=provider_builder,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionHarness(manager).run(
+            task_path,
+            session_id="competition-session",
+        )
+        session = manager.get("competition-session")
+    finally:
+        manager.close()
+
+    assert result.accepted is True
+    assert result.answer == "FLAG{competition-fixture}"
+    assert result.exit_code == 0
+    assert result.target == "https://competition-target.test/challenge"
+    assert result.attachment_paths == ("files/challenge.bin",)
+    assert Path(result.database_path).is_file()
+    assert Path(result.result_path).is_file()
+    assert Path(result.report_path).is_file()
+    assert result.artifact_paths
+    assert model.contexts[0].target == "https://competition-target.test/challenge"
+    assert "Read the attached artifact" in model.contexts[0].objective
+    assert "files/challenge.bin" in model.contexts[0].objective
+    assert Path(session.workspace_seed["files/challenge.bin"]).as_posix().endswith(
+        "files/challenge.bin"
+    )
+    assert Path(session.workspace_seed["files/challenge.bin"]).read_bytes() == (
+        attachment.read_bytes()
+    )
+    payload = competition_result_payload(result)
+    assert payload["schema_version"] == "netsec.runtime_v3_competition_result/1"
+    assert payload["accepted"] is True
+
+
+def test_competition_task_rejects_attachment_escape_and_missing_files(tmp_path: Path) -> None:
+    escaped = tmp_path.parent / "outside.bin"
+    escaped.write_bytes(b"outside")
+    task = {
+        "schema_version": "netsec.runtime_v3_competition_task/1",
+        "challenge_id": "unsafe-task",
+        "prompt": "Reject unsafe attachments.",
+        "challenge_file": "challenge.yaml",
+        "attachments": ["../outside.bin"],
+    }
+    task_path = tmp_path / "competition.yaml"
+    task_path.write_text(yaml.safe_dump(task), encoding="utf-8")
+    (tmp_path / "challenge.yaml").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="stay under"):
+        load_competition_task(task_path)
+
+    task["attachments"] = ["missing.bin"]
+    task_path.write_text(yaml.safe_dump(task), encoding="utf-8")
+    with pytest.raises(ValueError, match="not an authorized local file"):
+        load_competition_task(task_path)
+
+
+def test_cli_runs_competition_task_end_to_end(tmp_path: Path, capsys) -> None:
+    challenge = {
+        "schema_version": "netsec.runtime_v3_headless/1",
+        "run_id": "competition-cli",
+        "task": {
+            "adapter_id": "competition-cli-adapter",
+            "task_type": "benchmark",
+            "objective": "Submit the official flag.",
+            "outcome_contract": {
+                "outcome_id": "competition-cli-outcome",
+                "kind": "benchmark",
+                "evaluator_required": True,
+            },
+            "evaluator": {
+                "evaluator_id": "competition-cli-evaluator",
+                "submission": {"url": "https://oracle.test/submit"},
+                "scope_targets": ["https://oracle.test"],
+            },
+            "termination": {"mode": "evaluator", "partial_allowed": True},
+        },
+        "provider": {
+            "type": "scripted",
+            "actions": [
+                {"kind": "submit_solution", "solution": "FLAG{cli-competition}"}
+            ],
+            "evaluator_status": "accepted",
+        },
+        "limits": {"max_steps": 2, "wall_time_seconds": 30},
+    }
+    (tmp_path / "challenge.yaml").write_text(
+        yaml.safe_dump(challenge),
+        encoding="utf-8",
+    )
+    task = {
+        "schema_version": "netsec.runtime_v3_competition_task/1",
+        "challenge_id": "competition-cli-task",
+        "prompt": "Run the CLI competition harness.",
+        "challenge_file": "challenge.yaml",
+        "extraction": {"mode": "official_evaluator"},
+    }
+    task_path = tmp_path / "competition.yaml"
+    task_path.write_text(yaml.safe_dump(task), encoding="utf-8")
+
+    exit_code = cli_main(
+        [
+            "competition",
+            "--task",
+            str(task_path),
+            "--sessions-dir",
+            str(tmp_path / "sessions"),
+            "--session-id",
+            "cli-session",
+        ]
+    )
+    payload = json.loads(capsys.readouterr().out)
+
+    assert exit_code == 0
+    assert payload["accepted"] is True
+    assert payload["answer"] == "FLAG{cli-competition}"
+    assert Path(payload["database_path"]).is_file()
+
+
+def test_regex_extraction_can_derive_flag_from_official_solution(tmp_path: Path) -> None:
+    task_path, model, _attachment = _write_competition(tmp_path)
+    task_payload = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    task_payload["extraction"] = {
+        "mode": "regex",
+        "pattern": r"FLAG\{[^}]{1,100}\}",
+    }
+    task_path.write_text(yaml.safe_dump(task_payload), encoding="utf-8")
+
+    def provider_builder(provider, *, task, secrets, mcp_tools):
+        del provider, task, secrets, mcp_tools
+        return ProviderBundle(
+            model=model,
+            tools=NoTools(),
+            verifier=AcceptedVerifier(),
+            evaluator=AcceptedEvaluator(),
+            evidence_ledger=EvidenceLedger(),
+        )
+
+    manager = ChallengeSessionManager(
+        tmp_path / "sessions-regex",
+        max_workers=1,
+        provider_builder=provider_builder,
+        recover_on_start=False,
+    )
+    try:
+        result = CompetitionHarness(manager).run(
+            task_path,
+            session_id="regex-session",
+        )
+    finally:
+        manager.close()
+
+    assert result.accepted is True
+    assert result.answer == "FLAG{competition-fixture}"

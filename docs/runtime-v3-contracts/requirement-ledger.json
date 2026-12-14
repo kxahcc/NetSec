@@ -1004,6 +1004,57 @@
       "verification_scope": "adapter"
     },
     {
+      "requirement_id": "V3-P3-COMPETITION-TASK",
+      "phase": "3",
+      "owner": "competition-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.7 competition task",
+      "tests": [
+        "tests/unit/test_runtime_v3_competition_harness.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/26-competition-harness.md",
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/competition.py"
+      ],
+      "blocking": true,
+      "notes": "Declarative competition tasks validate prompt, optional target, local challenge template, traversal-safe attachments and bounded solution extraction without benchmark-specific solve logic.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-COMPETITION-RESULT",
+      "phase": "3",
+      "owner": "competition-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.7 competition result",
+      "tests": [
+        "tests/unit/test_runtime_v3_competition_harness.py",
+        "tests/unit/test_runtime_v3_challenge_session.py"
+      ],
+      "evidence": [
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/competition.py",
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/challenge_session.py"
+      ],
+      "blocking": true,
+      "notes": "Attachments are durably staged and workspace-seeded; the normal isolated session/Kernel path returns official acceptance, answer, exit code, SQLite/result/report paths and artifact collection with restart-safe seed mappings.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-COMPETITION-CLI",
+      "phase": "3",
+      "owner": "competition-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.7 competition CLI",
+      "tests": [
+        "tests/unit/test_runtime_v3_competition_harness.py"
+      ],
+      "evidence": [
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/cli.py"
+      ],
+      "blocking": true,
+      "notes": "The portable `netsec competition` command runs a task through ChallengeSessionManager and emits the normalized competition result and exit code without competition-name branches.",
+      "verification_scope": "adapter"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",

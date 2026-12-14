@@ -898,7 +898,7 @@ Implemented semantics:
 - Web UI, control-plane/PostgreSQL runtime, full Kali and the Skills library are
   absent and are not import dependencies.
 
-### P3.7 Competition harness — not complete
+### P3.7 Competition harness — implemented
 
 Implement:
 
@@ -908,6 +908,23 @@ Implement:
 - flag/solution extraction;
 - evaluator submission and feedback;
 - exit code/result/report/artifact collection.
+
+Implemented semantics:
+
+- a declarative competition manifest supplies prompt, optional target, a local
+  headless challenge template, attachments and a bounded extraction mode;
+- attachments are traversal-checked, durably staged and copied into the isolated
+  session workspace; seed mappings persist for restart recovery;
+- the prompt/target are projected into the challenge and the normal
+  ChallengeSessionManager/HeadlessRunner/AgentKernel path executes the task;
+- official evaluator acceptance remains final authority; model-answer and regex
+  extraction cannot convert rejected official results into success;
+- answer, exit code, SQLite/result/report paths, artifacts and attachments are
+  returned in one normalized competition result;
+- the portable CLI exposes `netsec competition --task ...` and uses the same
+  session exit/result semantics;
+- unseen challenge IDs work as data; no competition name enters Kernel/Judge/
+  settlement or command parsing.
 
 Cyber Arena, TSecBench and future benchmark adapters use this harness through
 task adapter data. No competition name enters kernel or Host contracts.

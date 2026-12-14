@@ -6,6 +6,13 @@ from .challenge_session import (
     SessionRetention,
     SessionStatus,
 )
+from .competition import (
+    CompetitionHarness,
+    CompetitionRunResult,
+    CompetitionTaskSpec,
+    competition_result_payload,
+    load_competition_task,
+)
 from .headless import (
     HeadlessChallenge,
     HeadlessInfrastructureError,
@@ -18,6 +25,9 @@ from .headless import (
 __all__ = [
     "ChallengeSessionManager",
     "ChallengeSessionRecord",
+    "CompetitionHarness",
+    "CompetitionRunResult",
+    "CompetitionTaskSpec",
     "HeadlessChallenge",
     "HeadlessInfrastructureError",
     "HeadlessPersistenceError",
@@ -25,5 +35,7 @@ __all__ = [
     "HeadlessRunner",
     "SessionRetention",
     "SessionStatus",
+    "competition_result_payload",
     "load_challenge",
+    "load_competition_task",
 ]

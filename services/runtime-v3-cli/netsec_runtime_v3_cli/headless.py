@@ -85,6 +85,7 @@ class LoadedHeadlessChallenge:
     config: HeadlessChallenge
     base_dir: Path
     secret_values: Mapping[str, str]
+    source_path: str = ""
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,7 @@ class HeadlessResult:
     result_path: str
     report_path: str
     report_status: str
+    answer: str = ""
 
 
 class ProviderFactory(Protocol):
@@ -234,6 +236,7 @@ def load_challenge(path: str | Path) -> LoadedHeadlessChallenge:
         config=config,
         base_dir=challenge_path.parent,
         secret_values=secrets,
+        source_path=str(challenge_path),
     )
 
 
@@ -405,6 +408,7 @@ class HeadlessRunner:
                 "report_path": str(report_path),
                 "report_status": view.report.status,
                 "answer_present": bool(result.answer),
+                "answer": result.answer,
                 "step": result.step,
             }
             try:
@@ -426,6 +430,7 @@ class HeadlessRunner:
                 result_path=str(result_path),
                 report_path=str(report_path),
                 report_status=view.report.status,
+                answer=result.answer,
             )
         finally:
             store.close()
