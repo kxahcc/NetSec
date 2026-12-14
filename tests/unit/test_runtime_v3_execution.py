@@ -127,7 +127,7 @@ class FixtureTools:
         return (
             CapabilityDescriptor(
                 capability_id="fixture.read",
-                domains=("fixture",),
+                domains=("web", "fixture"),
                 description="Read fixture evidence.",
                 scope_type="none",
                 requires_scope=False,

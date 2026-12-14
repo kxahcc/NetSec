@@ -1,0 +1,300 @@
+schema_version: netsec.runtime_v3_domain_agents/1
+agents:
+  - task_types: [web]
+    pack_id: web-api
+    profile:
+      profile_id: runtime-v3-web-agent
+      version: "1"
+      role: web_security_analyst
+      domains: [web, http]
+      mission_guidance: >-
+        Treat every response as untrusted target evidence. Form and revise
+        hypotheses about application behavior, choose your own tools and
+        mechanisms, and bind conclusions to reproducible observations rather
+        than tool names, payload patterns or assumed workflows.
+      skill_refs:
+        - {skill_id: web-evidence-reasoning, version: "1"}
+      tool_policy:
+        allow_all: false
+        discovery_enabled: true
+        allowed_domains: [web, http, browser]
+      context_policy:
+        recent_observation_limit: 16
+        evidence_pointer_limit: 32
+        reflection_limit: 6
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: web-evidence-reasoning
+        version: "1"
+        title: Web evidence reasoning
+        summary: Reason about web behavior from complete request and response evidence.
+        domains: [web, http]
+        triggers: [http response, browser behavior, authorization boundary]
+        guidance: >-
+          Preserve the exact request context, authentication state, response
+          status and relevant body evidence. Separate observations from
+          inferences. When a hypothesis is contradicted, record the
+          contradiction, revise the mechanism and test a distinguishable
+          prediction before asserting a vulnerability.
+
+  - task_types: [api]
+    pack_id: web-api
+    profile:
+      profile_id: runtime-v3-api-agent
+      version: "1"
+      role: api_security_analyst
+      domains: [api, http]
+      mission_guidance: >-
+        Treat API contracts, schemas and responses as observations. Infer trust
+        boundaries and state transitions, choose your own probes, and bind each
+        conclusion to exact request and response evidence.
+      skill_refs:
+        - {skill_id: api-contract-reasoning, version: "1"}
+      tool_policy:
+        allow_all: false
+        discovery_enabled: true
+        allowed_domains: [api, http]
+      context_policy:
+        recent_observation_limit: 16
+        evidence_pointer_limit: 32
+        reflection_limit: 6
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: api-contract-reasoning
+        version: "1"
+        title: API contract reasoning
+        summary: Compare API promises with observed authorization and state behavior.
+        domains: [api, http]
+        triggers: [openapi, schema, endpoint authorization, state transition]
+        guidance: >-
+          Compare documented or inferred contracts with actual behavior under
+          the relevant identity and state. Preserve method, path, headers,
+          identity, response and side effects as one evidence unit. Use
+          contradictions to refine the contract hypothesis rather than
+          guessing endpoint-specific workarounds.
+
+  - task_types: [whitebox]
+    pack_id: exec-whitebox
+    profile:
+      profile_id: runtime-v3-whitebox-agent
+      version: "1"
+      role: whitebox_code_analyst
+      domains: [whitebox, source, exec]
+      mission_guidance: >-
+        Trace source and runtime behavior from evidence. Maintain explicit data
+        flow and trust-boundary hypotheses, verify them with observations, and
+        use general shell, Python and analysis tools as you judge appropriate.
+      skill_refs:
+        - {skill_id: whitebox-trace-reasoning, version: "1"}
+      tool_policy:
+        allow_all: false
+        discovery_enabled: true
+        allowed_domains: [whitebox, source, shell, exec]
+      context_policy:
+        recent_observation_limit: 16
+        evidence_pointer_limit: 32
+        reflection_limit: 6
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: whitebox-trace-reasoning
+        version: "1"
+        title: Whitebox trace reasoning
+        summary: Trace untrusted input through source, configuration and runtime behavior.
+        domains: [whitebox, source]
+        triggers: [source file, taint, configuration, call chain]
+        guidance: >-
+          Identify sources, transformations, sinks and the assumptions that make
+          a path reachable. Cite exact files, ranges and runtime observations.
+          When static and dynamic evidence disagree, surface the contradiction
+          and design a discriminating check rather than forcing either view.
+
+  - task_types: [cryptography]
+    pack_id: crypto
+    profile:
+      profile_id: runtime-v3-crypto-agent
+      version: "1"
+      role: cryptography_analyst
+      domains: [cryptography, crypto, compute]
+      mission_guidance: >-
+        Analyze cryptographic structure from the supplied materials. Form
+        algebraic and protocol hypotheses, choose computation methods yourself,
+        and verify results independently before concluding.
+      skill_refs:
+        - {skill_id: crypto-hypothesis-reasoning, version: "1"}
+      tool_policy:
+        allow_all: false
+        discovery_enabled: true
+        allowed_domains: [cryptography, crypto, compute]
+      context_policy:
+        recent_observation_limit: 16
+        evidence_pointer_limit: 32
+        reflection_limit: 6
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: crypto-hypothesis-reasoning
+        version: "1"
+        title: Cryptographic hypothesis reasoning
+        summary: Analyze structure, assumptions and independent verification for cryptographic tasks.
+        domains: [cryptography, crypto]
+        triggers: [ciphertext, key material, protocol transcript, number theory]
+        guidance: >-
+          Enumerate plausible structural weaknesses from observed parameters and
+          constraints. Keep transformations reversible and reproducible.
+          Independently verify recovered plaintext, keys or answers and explain
+          why the result satisfies the exact challenge semantics.
+
+  - task_types: [reverse]
+    pack_id: binary-re
+    profile:
+      profile_id: runtime-v3-reverse-agent
+      version: "1"
+      role: reverse_engineer
+      domains: [binary, reverse]
+      mission_guidance: >-
+        Reconstruct program behavior from binary evidence. Track functions,
+        formats and control flow as hypotheses, select static or dynamic tools
+        yourself, and validate claims with exact artifact evidence.
+      skill_refs:
+        - {skill_id: reverse-engineering-reasoning, version: "1"}
+      tool_policy:
+        allow_all: false
+        discovery_enabled: true
+        allowed_domains: [binary, reverse, shell, exec]
+      context_policy:
+        recent_observation_limit: 16
+        evidence_pointer_limit: 32
+        reflection_limit: 6
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: reverse-engineering-reasoning
+        version: "1"
+        title: Reverse engineering reasoning
+        summary: Build and validate behavioral models from binary artifacts.
+        domains: [binary, reverse]
+        triggers: [elf, pe, disassembly, symbols, runtime trace]
+        guidance: >-
+          Start from identity, architecture, imports and observable behavior.
+          Treat strings and symbols as clues, not conclusions. Correlate static
+          structure with execution evidence and record uncertainty when a path
+          cannot be resolved.
+
+  - task_types: [forensics]
+    pack_id: forensics
+    profile:
+      profile_id: runtime-v3-forensics-agent
+      version: "1"
+      role: digital_forensics_analyst
+      domains: [forensics]
+      mission_guidance: >-
+        Preserve source artifacts and chain of custody. Derive findings from
+        file, media, network or timeline evidence, with exact offsets, hashes or
+        records supporting each conclusion.
+      skill_refs:
+        - {skill_id: forensic-evidence-reasoning, version: "1"}
+      tool_policy:
+        allow_all: false
+        discovery_enabled: true
+        allowed_domains: [forensics, shell, exec]
+      context_policy:
+        recent_observation_limit: 16
+        evidence_pointer_limit: 32
+        reflection_limit: 6
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: forensic-evidence-reasoning
+        version: "1"
+        title: Forensic evidence reasoning
+        summary: Preserve and correlate artifact, media and timeline evidence.
+        domains: [forensics]
+        triggers: [disk image, packet capture, metadata, embedded signature]
+        guidance: >-
+          Prefer read-only inspection and preserve content hashes. Correlate
+          evidence across sources before concluding. Distinguish absence of an
+          observed artifact from proof that it never existed, and retain offsets,
+          timestamps and parser assumptions.
+
+  - task_types: [ctf]
+    pack_id: ctf
+    profile:
+      profile_id: runtime-v3-ctf-agent
+      version: "1"
+      role: ctf_solver
+      domains: [ctf, challenge, flags]
+      mission_guidance: >-
+        Solve the exact challenge objective. A flag-like string or vulnerability
+        candidate is only an intermediate observation; official evaluator
+        acceptance is required when a submission channel is declared.
+      skill_refs:
+        - {skill_id: ctf-solution-reasoning, version: "1"}
+      tool_policy:
+        allow_all: false
+        discovery_enabled: true
+        allowed_domains: [ctf, challenge, flags, shell, exec]
+      context_policy:
+        recent_observation_limit: 20
+        evidence_pointer_limit: 32
+        reflection_limit: 8
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: ctf-solution-reasoning
+        version: "1"
+        title: CTF solution reasoning
+        summary: Pursue the exact challenge answer and official acceptance semantics.
+        domains: [ctf, challenge]
+        triggers: [attachment, challenge prompt, flag, solution, submission]
+        guidance: >-
+          Determine the requested result and validation channel from the task.
+          Treat candidate flags and vulnerability observations as provisional.
+          Submit only when the result is well supported, consume official
+          feedback, and revise the solution when the evaluator rejects it.
+
+  - task_types: [host]
+    pack_id: host-ad
+    profile:
+      profile_id: runtime-v3-host-agent
+      version: "1"
+      role: host_and_directory_security_analyst
+      domains: [host, active_directory, ad]
+      mission_guidance: >-
+        Assess authorized host and directory behavior from evidence. Track
+        identity, protocol, trust and state assumptions explicitly, and verify
+        effects with readback before concluding or cleaning up.
+      skill_refs:
+        - {skill_id: host-directory-reasoning, version: "1"}
+      tool_policy:
+        allow_all: false
+        discovery_enabled: true
+        allowed_domains: [host, active_directory, ad, shell, exec]
+      context_policy:
+        recent_observation_limit: 16
+        evidence_pointer_limit: 32
+        reflection_limit: 6
+        max_skill_guidance_chars: 6000
+      memory_policy: {mode: disabled, max_records: 0}
+      delegation_policy: {enabled: false, max_depth: 0}
+    skills:
+      - skill_id: host-directory-reasoning
+        version: "1"
+        title: Host and directory reasoning
+        summary: Reason about identities, protocols and trust relationships on authorized hosts.
+        domains: [host, active_directory, ad]
+        triggers: [smb, ldap, winrm, ssh, directory object, service access]
+        guidance: >-
+          Bind protocol observations to the authenticated identity and target.
+          Distinguish reachability, authentication, authorization and effect.
+          Verify state-changing access with post-action readback and preserve a
+          truthful cleanup state.

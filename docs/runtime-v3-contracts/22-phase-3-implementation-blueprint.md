@@ -783,7 +783,7 @@ Implemented semantics:
 - activation changes active capabilities in the volatile context tail while the
   task stable-prefix hash remains unchanged.
 
-### P3.3 Domain packs — experimental
+### P3.3 Domain packs — implemented
 
 Complete vertical slices in order:
 
@@ -807,6 +807,23 @@ Each slice first designs the agent-facing capability surface:
 Each slice needs a real toy task, provider matrix, evidence path, Judge path,
 terminal path and capability-floor test. A new static workflow branch is a
 failed slice even if the toy task passes.
+
+Implemented agent-facing slices:
+
+- `configs/runtime-v3-domain-agents.yaml` defines role, mission, Skill,
+  tool-policy, context/reflection and memory data for web, API, whitebox,
+  cryptography, reverse, forensics, CTF and host;
+- profiles and Skills are versioned/hash-bound and selected only when the task or
+  adapter did not already provide their own surface;
+- domain surface data records its expected capability-pack association but does
+  not override task/adapter/environment pack selection and never chooses tools,
+  payloads or stages;
+- every slice has a capability-floor assertion that its expected role, Skill and
+  real pack capability are model-visible;
+- the existing real provider holdouts execute all eight domain fixtures through
+  the same AgentKernel, ToolRuntime, evidence ledger, Judge and terminal/report
+  chain;
+- portable Runtime remains functional when the domain profile config is absent.
 
 ### P3.4 ChallengeSession — not complete
 

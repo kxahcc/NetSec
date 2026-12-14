@@ -167,6 +167,28 @@ cryptography, reverse, forensics, CTF and host tasks all run through the same
 AgentKernel, ToolRuntime, evidence ledger, Judge and report chain. Capability
 selection is supplied as data; task type does not add a kernel branch.
 
+## Domain Agent surfaces
+
+The checked-in `configs/runtime-v3-domain-agents.yaml` is declarative profile
+data, not a workflow:
+
+- web, API, whitebox, cryptography, reverse, forensics, CTF and host each select
+  a role, mission brief, Skills, domain tool policy, context/reflection limits,
+  memory policy and expected capability-pack association;
+- profiles and Skills contribute methodology, trust rules and success semantics;
+- they do not contain fixed tool order, target routing, payload rules or
+  mandatory solve stages;
+- the control-plane run manager applies a surface only when the task/adapter did
+  not already provide its own profile and Skill data;
+- surface association does not override the task/adapter/environment pack-set
+  contract;
+- the portable Runtime core has no dependency on this config and remains
+  functional when it is absent.
+
+Capability-floor tests verify each surface projects its expected role, Skill and
+at least one real capability from its pack. The same Kernel/Judge/terminal path
+still executes all domain fixtures.
+
 ## Exit gate
 
 Phase 3 is `passed` only when search/activation is dynamic, seven domain packs

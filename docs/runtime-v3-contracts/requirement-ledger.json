@@ -776,6 +776,60 @@
       "verification_scope": "kernel"
     },
     {
+      "requirement_id": "V3-P3-DOMAIN-AGENT-SURFACES",
+      "phase": "3",
+      "owner": "domain-packs",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.3 domain Agent surfaces",
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_agents.py"
+      ],
+      "evidence": [
+        "configs/runtime-v3-domain-agents.yaml",
+        "services/api/netsec_control_plane/runtime_v3_domain_agents.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py"
+      ],
+      "blocking": true,
+      "notes": "Eight task-class surfaces provide role, mission, versioned Skills, tool policy, context/reflection limits, memory policy and expected pack association as data; explicit adapter/task profiles and pack selection take precedence, and the portable runtime works without the config.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-DOMAIN-CAPABILITY-FLOOR",
+      "phase": "3",
+      "owner": "domain-packs",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.3 capability floor",
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_agents.py",
+        "tests/unit/test_runtime_v3_domain_packs.py"
+      ],
+      "evidence": [
+        "configs/runtime-v3-domain-agents.yaml",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
+      ],
+      "blocking": true,
+      "notes": "Every domain surface projects its expected role, Skill and at least one real executable capability from its pack; all domain capabilities expose input schemas.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-DOMAIN-KERNEL-HOLDOUT",
+      "phase": "3",
+      "owner": "domain-packs",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.3 vertical-slice holdout",
+      "tests": [
+        "tests/unit/test_runtime_v3_cross_domain_holdout.py",
+        "tests/unit/test_runtime_v3_real_domain_holdout.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py"
+      ],
+      "blocking": true,
+      "notes": "Web, API, whitebox, cryptography, reverse, forensics, CTF and host fixtures traverse one AgentKernel/ToolRuntime/evidence/Judge/report chain without domain branches.",
+      "verification_scope": "kernel"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",

@@ -54,6 +54,10 @@ from .runtime_v3_bundle import (
     spec_safe as _spec_safe,
     validate_adapter_task_contract as _validate_adapter_task_contract,
 )
+from .runtime_v3_domain_agents import (
+    RuntimeV3DomainAgentRegistry,
+    default_runtime_v3_domain_agents,
+)
 from .runtime_v3_model_runtime import OpenAICompatibleModelCall
 from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
 
@@ -154,6 +158,7 @@ class RuntimeV3RunManager:
         adapter_registry: AdapterRegistry | None = None,
         memory: Any | None = None,
         context_builder: Any | None = None,
+        domain_agent_registry: RuntimeV3DomainAgentRegistry | None = None,
     ) -> None:
         self.store = store
         self.artifact_directory = Path(artifact_directory)
@@ -167,6 +172,9 @@ class RuntimeV3RunManager:
         self.adapter_registry = adapter_registry or AdapterRegistry()
         self.memory = memory
         self.context_builder = context_builder
+        self.domain_agent_registry = (
+            domain_agent_registry or default_runtime_v3_domain_agents()
+        )
         self._threads: dict[str, threading.Thread] = {}
         self._runtimes: dict[str, ToolRuntime] = {}
         self._kernels: dict[str, AgentKernel] = {}
@@ -625,6 +633,7 @@ class RuntimeV3RunManager:
                     partial_allowed=True,
                 ),
             )
+        task = self.domain_agent_registry.apply(task)
         model_bindings = _freeze_role_bindings(self.model_status_provider)
         model_binding = model_bindings["planner"]
         environment = self._environment_for_task(request=request)

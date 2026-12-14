@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    EvidenceLedger,
+    InMemoryApprovalGate,
+    RuntimeV3ContextBuilder,
+    RuntimeV3SQLiteStore,
+    build_domain_pack_registry,
+)
+from netsec_control_plane.runtime_v3_domain_agents import (  # noqa: E402
+    DEFAULT_DOMAIN_AGENT_CONFIG,
+    load_runtime_v3_domain_agents,
+)
+from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
+    RuntimeV3ExecutionBundle,
+    RuntimeV3RunManager,
+    RuntimeV3RunRequest,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
+    AgentAction,
+    CapabilityDescriptor,
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
+    RunStatus,
+    TaskSpec,
+    VerificationResult,
+)
+
+
+EXPECTED_SURFACES = {
+    "web": ("web-api", "web-evidence-reasoning", "web.http.request"),
+    "api": ("web-api", "api-contract-reasoning", "api.http.request"),
+    "whitebox": (
+        "exec-whitebox",
+        "whitebox-trace-reasoning",
+        "whitebox.file.read",
+    ),
+    "cryptography": (
+        "crypto",
+        "crypto-hypothesis-reasoning",
+        "crypto.transform",
+    ),
+    "reverse": (
+        "binary-re",
+        "reverse-engineering-reasoning",
+        "binary.inspect",
+    ),
+    "forensics": (
+        "forensics",
+        "forensic-evidence-reasoning",
+        "forensics.inspect",
+    ),
+    "ctf": ("ctf", "ctf-solution-reasoning", "ctf.flag.scan"),
+    "host": (
+        "host-ad",
+        "host-directory-reasoning",
+        "host.process.run",
+    ),
+}
+
+
+class AcceptedVerifier:
+    def verify(self, task, action, observations):
+        del task, action, observations
+        return VerificationResult(status="accepted")
+
+
+def test_domain_agent_config_covers_every_vertical_slice_without_workflow() -> None:
+    registry = load_runtime_v3_domain_agents(DEFAULT_DOMAIN_AGENT_CONFIG)
+
+    assert {task_type for surface in registry.surfaces for task_type in surface.task_types} == set(
+        EXPECTED_SURFACES
+    )
+    for task_type, (pack_id, skill_id, _capability_id) in EXPECTED_SURFACES.items():
+        surface = registry.resolve(task_type)
+        assert surface is not None
+        assert surface.pack_id == pack_id
+        assert surface.profile.profile_hash
+        assert surface.profile.skill_refs[0].skill_id == skill_id
+        assert surface.skills[0].skill_id == skill_id
+        assert surface.skills[0].manifest_hash
+        assert surface.profile.tool_policy.allow_all is False
+        assert surface.profile.memory_policy.mode == "disabled"
+        assert surface.profile.context_policy.reflection_limit >= 6
+        applied = registry.apply(
+            TaskSpec(
+                task_id=f"task-{task_type}",
+                objective="Apply the domain Agent surface.",
+                task_type=task_type,
+            )
+        )
+        assert applied.capability_packs == ()
+        assert applied.agent_profile == surface.profile
+
+    payload = yaml.safe_load(DEFAULT_DOMAIN_AGENT_CONFIG.read_text(encoding="utf-8"))
+
+    def keys(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                yield str(key).casefold()
+                yield from keys(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from keys(child)
+
+    forbidden = {
+        "workflow",
+        "steps",
+        "tool_sequence",
+        "tool_order",
+        "next_tools",
+        "required_tools",
+        "fixed_tools",
+        "solve_steps",
+    }
+    assert not (set(keys(payload)) & forbidden)
+
+
+def test_domain_agent_profiles_project_role_skills_and_expected_capabilities(
+    tmp_path: Path,
+) -> None:
+    surfaces = load_runtime_v3_domain_agents(DEFAULT_DOMAIN_AGENT_CONFIG)
+    registry = build_domain_pack_registry(workspace=tmp_path / "workspace")
+    environment = ExecutionEnvironmentSpec(
+        environment_id="domain-agent-local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+    )
+    builder = RuntimeV3ContextBuilder()
+
+    for task_type, (pack_id, skill_id, capability_id) in EXPECTED_SURFACES.items():
+        task = surfaces.apply(
+            TaskSpec(
+                task_id=f"task-domain-{task_type}",
+                objective=f"Reason about the authorized {task_type} fixture.",
+                task_type=task_type,
+                target="directory://fixture" if task_type == "host" else "",
+                capability_packs=(pack_id,),
+            )
+        )
+        capabilities = registry.capabilities_for_task(task)
+        context = builder.build(
+            run_id=f"run-domain-{task_type}",
+            step=0,
+            task=task,
+            observations=(),
+            capabilities=capabilities,
+            capability_preflight=registry.preflight(task, environment),
+        )
+
+        assert context.agent_profile == surfaces.resolve(task_type).profile
+        assert [item.skill_id for item in context.skills] == [skill_id]
+        assert capability_id in context.active_capabilities
+        assert context.stable_prefix_sha256
+
+
+def test_domain_agent_registry_preserves_explicit_adapter_profile(tmp_path: Path) -> None:
+    registry = load_runtime_v3_domain_agents(DEFAULT_DOMAIN_AGENT_CONFIG)
+    custom = registry.resolve("web").profile.model_copy(
+        update={"profile_id": "adapter-owned-profile", "role": "adapter_role"}
+    )
+    web_skill = registry.resolve("web").skills[0]
+    task = TaskSpec(
+        task_id="custom-profile",
+        objective="Keep the adapter-owned profile.",
+        task_type="web",
+        agent_profile=custom,
+        skills=(web_skill,),
+    )
+
+    assert registry.apply(task) is task
+
+
+def test_run_manager_applies_domain_profile_without_kernel_changes(tmp_path: Path) -> None:
+    captured = []
+
+    class Model:
+        def decide(self, context, capabilities):
+            del capabilities
+            captured.append(context)
+            return AgentAction(kind=ActionKind.FINISH, finish_reason="domain surface")
+
+    class Judge:
+        def judge(self, claim, evidence):
+            raise AssertionError("no claim should be needed for this surface test")
+
+    store = RuntimeV3SQLiteStore(tmp_path / "domain-agents.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+
+    outcome = manager.run_sync(
+        RuntimeV3RunRequest(
+            objective="Inspect the authorized web fixture.",
+            task_type="web",
+            capability_packs=("web-api",),
+        ),
+        run_id="run-domain-agent-manager",
+        bundle_factory=lambda task, request: RuntimeV3ExecutionBundle(
+            model=Model(),
+            tools=None,
+            capabilities=(
+                CapabilityDescriptor(
+                    capability_id="web.http.request",
+                    domains=("web", "http"),
+                    description="HTTP request",
+                ),
+            ),
+            verifier=AcceptedVerifier(),
+            judge=Judge(),
+            evidence_ledger=EvidenceLedger(),
+            approval_gate=InMemoryApprovalGate(),
+        ),
+    )
+
+    task = store.task("run-domain-agent-manager")
+    assert outcome.status == RunStatus.SUCCEEDED
+    assert task.agent_profile.profile_id == "runtime-v3-web-agent"
+    assert [item.skill_id for item in task.skills] == ["web-evidence-reasoning"]
+    assert captured[0].agent_profile.profile_id == "runtime-v3-web-agent"
+    assert [item.skill_id for item in captured[0].skills] == ["web-evidence-reasoning"]
+    store.close()
+
+
+def test_domain_agent_registry_is_optional_for_portable_runtime(tmp_path: Path) -> None:
+    registry = load_runtime_v3_domain_agents(
+        tmp_path / "missing-domain-agents.yaml",
+        optional=True,
+    )
+
+    assert registry.surfaces == ()
+    task = TaskSpec(
+        task_id="portable-no-domain-config",
+        objective="Run without domain profile data.",
+        task_type="web",
+    )
+    assert registry.apply(task) is task
