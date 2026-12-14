@@ -4074,6 +4074,11 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 P3.0A 仍为 partial：泛化 delegation port、显式 reflection-state 观测、外部 Skill registry
 loader 和跨 profile golden replay 仍是后续验收项。
 
+正式门禁在 clean code commit `e3992d67e76be6f872f1422c47e1c3244b05bda4` 上通过：
+release unit `3603 passed`、guard `174 passed`、deterministic replay、
+frontend typecheck/build/bundle 全部通过，dirty=false，failures=[]；holdout
+`154 passed`，dirty=false。未启动 live run。
+
 ### R252 Phase 3 implementation readiness decision（2026-12-14）
 
 路线已经可以进入实现，但首个代码切片明确为 `P3.0A Agent capability surface`，不是继续堆
