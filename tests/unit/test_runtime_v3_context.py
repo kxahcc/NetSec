@@ -15,6 +15,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     CapabilityPreflightItem,
     CapabilityProviderKind,
     EvidenceRef,
+    EvaluatorFeedback,
     Observation,
     OutcomeContract,
     OutcomeKind,
@@ -263,6 +264,29 @@ def test_context_hides_unavailable_tools_but_exposes_actionable_health() -> None
     assert context.active_capabilities == ()
     assert "native.nmap_scan: unavailable" in context.guidance[0]
     assert "nmap" in context.guidance[0]
+
+
+def test_evaluator_feedback_is_projected_without_internal_handle_fields() -> None:
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-feedback",
+        step=2,
+        task=TaskSpec(task_id="feedback-task", objective="Consume oracle feedback."),
+        observations=(),
+        capabilities=(),
+        latest_evaluator_feedback=EvaluatorFeedback(
+            status="rejected",
+            message="candidate was rejected",
+            submission_id="submission-public",
+            score=0.0,
+            observation_id="internal-observation",
+        ),
+    )
+
+    assert context.latest_evaluator_feedback is not None
+    assert context.latest_evaluator_feedback.status == "rejected"
+    dumped = context.model_dump(mode="json")
+    assert "observation_id" not in str(dumped)
+    assert "submission-public" in str(dumped)
 
 
 def test_context_guides_model_through_pending_mutation_cleanup() -> None:

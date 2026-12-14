@@ -146,7 +146,11 @@ def _evaluator_feedback_projection(feedback: Any) -> dict[str, Any] | None:
     if feedback is None:
         return None
     raw = feedback.model_dump(mode="json")
-    return {key: raw[key] for key in ("status", "message", "score") if key in raw}
+    return {
+        key: raw[key]
+        for key in ("status", "message", "submission_id", "score")
+        if key in raw
+    }
 
 
 class OpenAICompatibleModelCall:

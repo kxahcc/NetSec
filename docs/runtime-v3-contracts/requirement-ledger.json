@@ -881,6 +881,76 @@
       "verification_scope": "adapter"
     },
     {
+      "requirement_id": "V3-P3-ADAPTER-SCHEMA",
+      "phase": "3",
+      "owner": "adapter-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.5 adapter schema",
+      "tests": [
+        "tests/unit/test_runtime_v3_adapter_config.py",
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md",
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/api/netsec_control_plane/runtime_v3_adapters.py"
+      ],
+      "blocking": true,
+      "notes": "Adapter config, evaluator response schema, schema version and duplicate IDs fail closed at the data boundary; status vocabularies cannot overlap.",
+      "verification_scope": "adapter"
+    },
+    {
+      "requirement_id": "V3-P3-ORACLE-AUTHORITY",
+      "phase": "3",
+      "owner": "adapter-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.5 official authority",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/adapters.py"
+      ],
+      "blocking": true,
+      "notes": "Bare HTTP success is not acceptance unless explicitly opted in; pending/deadline/rejected/unknown/unreachable remain non-success, and oracle HTTP errors cannot be reinterpreted from accepted-looking bodies.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-EVALUATOR-FEEDBACK",
+      "phase": "3",
+      "owner": "adapter-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.5 evaluator feedback",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py",
+        "tests/unit/test_runtime_v3_context.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "services/api/netsec_control_plane/runtime_v3_model_runtime.py"
+      ],
+      "blocking": true,
+      "notes": "Official status/message/submission id/score feedback reaches the next model turn without observation/artifact handles; rejected and unreachable outcomes can drive a corrected resubmission.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P3-UNSEEN-ADAPTER",
+      "phase": "3",
+      "owner": "adapter-runtime",
+      "status": "verified",
+      "design_section": "22-phase-3-implementation-blueprint; P3.5 adapter-only extension",
+      "tests": [
+        "tests/unit/test_runtime_v3_task_adapters.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/adapters.py"
+      ],
+      "blocking": true,
+      "notes": "An unseen fake benchmark with novel verdict paths/vocabulary reaches official acceptance using adapter data and transport only, with no Kernel, Judge or settlement change.",
+      "verification_scope": "adapter"
+    },
+    {
       "requirement_id": "V3-P3-DYNAMIC-DISCOVERY",
       "phase": "3",
       "owner": "capability-runtime",

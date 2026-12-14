@@ -157,18 +157,32 @@ class AdapterEvaluator:
             message="official evaluator pending",
         )
         while True:
+            elapsed = time.monotonic() - started
+            remaining = oracle.max_wait_seconds - elapsed
+            if remaining <= 0:
+                return last_feedback.model_copy(
+                    update={
+                        "status": "pending",
+                        "message": self._deadline_message(last_feedback.message),
+                    }
+                )
             try:
                 response = self.http.request(
                     oracle.method,
                     oracle.url,
                     headers=oracle.headers,
                     body=(json.dumps(body, ensure_ascii=False).encode("utf-8") if body else None),
-                    timeout=oracle.timeout_seconds,
+                    timeout=max(0.1, min(oracle.timeout_seconds, remaining)),
                 )
             except Exception as exc:  # noqa: BLE001
                 return EvaluatorFeedback(
                     status="unreachable",
                     message=f"official evaluator unavailable: {type(exc).__name__}: {exc}",
+                )
+            if response.status not in oracle.response.accepted_http_statuses:
+                return EvaluatorFeedback(
+                    status="unreachable",
+                    message=f"official evaluator HTTP {response.status}",
                 )
             decoded = _decode_body(response.body)
             status = _classify_verdict(
@@ -188,13 +202,15 @@ class AdapterEvaluator:
                 return last_feedback.model_copy(
                     update={
                         "status": "pending",
-                        "message": (
-                            last_feedback.message
-                            or "official evaluator remained pending until timeout"
-                        ),
+                        "message": self._deadline_message(last_feedback.message),
                     }
                 )
             time.sleep(max(0.0, oracle.poll_interval_seconds))
+
+    @staticmethod
+    def _deadline_message(message: str) -> str:
+        base = message.strip() or "official evaluator remained pending"
+        return f"{base}; official evaluator deadline reached"
 
 
 def _decode_body(body: bytes) -> dict[str, Any]:
@@ -231,6 +247,7 @@ def _classify_verdict(
             return "rejected"
     if (
         raw_status is None
+        and response_contract.accept_http_status_when_status_missing
         and http_status in response_contract.accepted_http_statuses
     ):
         return "accepted"
@@ -288,6 +305,8 @@ class AdapterRegistry:
         *,
         transport: EvaluatorTransport | None = None,
     ) -> None:
+        if spec.adapter_id in self._adapters:
+            raise ValueError(f"duplicate runtime v3 adapter: {spec.adapter_id}")
         self._adapters[spec.adapter_id] = DeclarativeTaskAdapter(
             spec,
             transport=transport,

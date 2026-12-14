@@ -25,12 +25,33 @@ accepted/pending/rejected/unknown mapping is explicit and independently scoped.
 Only accepted creates evaluator success; pending pauses; all other values cannot
 complete successfully.
 
+HTTP status is not an official verdict by default. A missing status field remains
+`unknown` even for HTTP 200. A transport-only evaluator may accept an HTTP status
+only when its response contract explicitly sets
+`accept_http_status_when_status_missing: true`. Accepted, pending and rejected
+vocabularies must not overlap.
+
+Official evaluator feedback is projected to the next model turn through a
+model-visible DTO (`status`, `message`, `submission_id`, `score`) without internal
+observation/artifact handles. Rejected, unknown and unreachable feedback remains
+available for the Agent to revise its solution while budget remains; pending
+pauses through the normal evaluator-pending terminal path.
+
 Adapters may also declare `submission.body_mode: solution_json` when the
 official proof sink requires the model-authored JSON object as the top-level
 body. A separate `oracle` contract can poll an independent grader after proof
 delivery. In that mode a 2xx proof-sink response only proves delivery; success
 still requires an accepted oracle verdict. Both submission and oracle URLs are
 bound to the engagement scope.
+
+Oracle polling is deadline-bounded, uses the remaining deadline as the request
+timeout cap, returns `pending` when the official verdict remains unavailable by
+deadline, and treats non-accepted oracle HTTP statuses as `unreachable` rather
+than reinterpreting an HTTP error body as success.
+
+Unknown adapter config/response fields and unsupported schema versions fail at
+the configuration boundary. Duplicate adapter IDs fail both in YAML loading and
+programmatic registry registration.
 
 ## Compatibility
 

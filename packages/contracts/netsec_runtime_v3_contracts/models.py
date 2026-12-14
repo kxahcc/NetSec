@@ -634,6 +634,37 @@ class EvaluatorResponseContract(V3Model):
     score_path: str = "score"
     submission_id_path: str = "submission_id"
     accepted_http_statuses: tuple[int, ...] = (200,)
+    accept_http_status_when_status_missing: bool = False
+
+    @model_validator(mode="after")
+    def validate_status_vocabulary(self) -> EvaluatorResponseContract:
+        groups = {
+            "accepted": {
+                str(item).strip().casefold()
+                for item in self.accepted_values
+                if str(item).strip()
+            },
+            "pending": {
+                str(item).strip().casefold()
+                for item in self.pending_values
+                if str(item).strip()
+            },
+            "rejected": {
+                str(item).strip().casefold()
+                for item in self.rejected_values
+                if str(item).strip()
+            },
+        }
+        names = tuple(groups)
+        for index, left in enumerate(names):
+            for right in names[index + 1 :]:
+                overlap = groups[left] & groups[right]
+                if overlap:
+                    raise ValueError(
+                        "evaluator status vocabularies overlap: "
+                        f"{left}/{right}=" + ",".join(sorted(overlap))
+                    )
+        return self
 
 
 class EvaluatorOracleContract(V3Model):
@@ -777,6 +808,13 @@ class EvaluatorFeedback(V3Model):
     score: float | None = None
     observation_id: str = ""
     raw_artifact: ArtifactRef | None = None
+
+
+class ModelVisibleEvaluatorFeedback(V3Model):
+    status: Literal["accepted", "rejected", "pending", "unknown", "unreachable"]
+    message: str = ""
+    submission_id: str = ""
+    score: float | None = None
 
 
 class VerificationResult(V3Model):
@@ -1006,7 +1044,7 @@ class ModelVisibleContext(V3Model):
     memory_records: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     available_capability_groups: tuple[str, ...] = Field(default_factory=tuple)
     active_capabilities: tuple[str, ...] = Field(default_factory=tuple)
-    latest_evaluator_feedback: EvaluatorFeedback | None = None
+    latest_evaluator_feedback: ModelVisibleEvaluatorFeedback | None = None
     workboard: ContextWorkboard = Field(default_factory=ContextWorkboard)
     guidance: tuple[str, ...] = Field(default_factory=tuple)
 

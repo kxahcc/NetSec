@@ -847,7 +847,7 @@ Implemented semantics:
 - secret values are reloaded from the challenge source and never persisted in
   the session manifest.
 
-### P3.5 Adapter/oracle — partial
+### P3.5 Adapter/oracle — implemented
 
 Implement:
 
@@ -855,6 +855,22 @@ Implement:
 - evaluator/oracle feedback into model context;
 - pending/deadline/rejected/unreachable behavior;
 - adapter-only extension test using an unseen local fake benchmark.
+
+Implemented semantics:
+
+- adapter/response schemas, schema versions and duplicate IDs fail at the data
+  boundary;
+- HTTP 200 without an explicit official status no longer means acceptance;
+  HTTP-only acceptance requires a contract opt-in;
+- accepted/pending/rejected vocabularies cannot overlap;
+- rejected and unreachable feedback reaches the next model turn through a DTO
+  stripped of internal observation/artifact handles;
+- pending pauses through evaluator authority;
+- oracle requests are capped by the remaining poll deadline, deadline expiry is
+  pending, and oracle HTTP errors are unreachable even if the body resembles an
+  acceptance;
+- an unseen fake benchmark reaches official acceptance with adapter data and
+  transport only, without Kernel/Judge/settlement edits.
 
 ### P3.6 Portable packaging — partial
 

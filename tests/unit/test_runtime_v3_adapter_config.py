@@ -78,3 +78,43 @@ def test_duplicate_adapter_ids_fail_closed(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="duplicate runtime v3 adapter"):
         load_adapter_registry(config)
+
+
+def test_unknown_adapter_or_response_schema_fails_at_config_boundary(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "adapters.yaml"
+    config.write_text(
+        "schema_version: netsec.runtime_v3_adapters/1\n"
+        "adapters:\n"
+        "  - adapter_id: schema-fixture\n"
+        "    task_type: ctf\n"
+        "    objective: Invalid evaluator schema.\n"
+        "    outcome_contract:\n"
+        "      outcome_id: schema-outcome\n"
+        "      kind: ctf\n"
+        "      evaluator_required: true\n"
+        "    evaluator:\n"
+        "      evaluator_id: schema-oracle\n"
+        "      submission:\n"
+        "        url: https://oracle.test/submit\n"
+        "      response:\n"
+        "        unknown_response_field: forbidden\n"
+        "      scope_targets: [https://oracle.test]\n"
+        "    termination:\n"
+        "      mode: evaluator\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="unknown_response_field"):
+        load_adapter_registry(config)
+
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "netsec.runtime_v3_adapters/1",
+            "netsec.runtime_v3_adapters/999",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unsupported runtime v3 adapter config schema"):
+        load_adapter_registry(config)

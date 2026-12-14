@@ -13,6 +13,7 @@ from netsec_runtime_v3_contracts import (
     ContextWorkboard,
     EvaluatorFeedback,
     ModelVisibleContext,
+    ModelVisibleEvaluatorFeedback,
     Observation,
     SkillManifest,
     TaskSpec,
@@ -240,6 +241,16 @@ class RuntimeV3ContextBuilder:
                     "perform a fresh read to confirm the result."
                 ),
             )
+        evaluator_feedback = (
+            ModelVisibleEvaluatorFeedback(
+                status=latest_evaluator_feedback.status,
+                message=_redact(latest_evaluator_feedback.message[: self.summary_chars]),
+                submission_id=_redact(latest_evaluator_feedback.submission_id),
+                score=latest_evaluator_feedback.score,
+            )
+            if latest_evaluator_feedback is not None
+            else None
+        )
         return ModelVisibleContext(
             run_id=run_id,
             step=step,
@@ -300,7 +311,7 @@ class RuntimeV3ContextBuilder:
             active_capabilities=tuple(
                 item.capability_id for item in active_capabilities
             ),
-            latest_evaluator_feedback=latest_evaluator_feedback,
+            latest_evaluator_feedback=evaluator_feedback,
             workboard=ContextWorkboard(
                 open_observation_count=len(recent),
                 latest_error=latest_error,
@@ -309,9 +320,9 @@ class RuntimeV3ContextBuilder:
                 memory_record_count=len(memory_records[:memory_limit]),
                 capability_guidance=capability_guidance,
                 pending_feedback=(
-                    (_redact(latest_evaluator_feedback.message),)
-                    if latest_evaluator_feedback
-                    and latest_evaluator_feedback.status == "pending"
+                    (evaluator_feedback.message,)
+                    if evaluator_feedback
+                    and evaluator_feedback.status == "pending"
                     else ()
                 ),
                 reflection_count=len(reflections),

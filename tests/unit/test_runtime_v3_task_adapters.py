@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -301,3 +302,313 @@ def test_two_phase_adapter_requires_independent_oracle_acceptance() -> None:
         ("POST", "https://oracle.test/upload"),
         ("GET", "https://oracle.test/done"),
     ]
+
+
+def test_http_200_without_an_official_status_is_not_acceptance() -> None:
+    def transport(method: str, url: str, **kwargs: Any):
+        del method, kwargs
+        return {
+            "status": 200,
+            "headers": {"content-type": "application/json"},
+            "body": b'{"message":"proof received"}',
+            "url": url,
+        }
+
+    base_evaluator = _evaluator()
+    strict = base_evaluator.model_copy(
+        update={
+            "response": base_evaluator.response.model_copy(
+                update={"accept_http_status_when_status_missing": False}
+            )
+        }
+    )
+    result = AgentKernel(
+        model=QueueModel(
+            [AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="candidate")]
+        ),
+        tools=None,  # type: ignore[arg-type]
+        capabilities=(),
+        evaluator=DeclarativeTaskAdapter(
+            _spec("benchmark").model_copy(update={"evaluator": strict}),
+            transport=transport,
+        ).evaluator_port(),
+        max_steps=1,
+    ).run(_spec("benchmark").compile_task(task_id="strict-http"), run_id="strict-http")
+
+    assert result.status == RunStatus.PARTIAL
+    assert result.reason != TerminationReason.EVALUATOR_ACCEPTED
+
+
+def test_http_only_acceptance_requires_an_explicit_contract_opt_in() -> None:
+    def transport(method: str, url: str, **kwargs: Any):
+        del method, kwargs
+        return {
+            "status": 200,
+            "headers": {},
+            "body": b'{"message":"accepted by HTTP contract"}',
+            "url": url,
+        }
+
+    base_evaluator = _evaluator()
+    http_only = base_evaluator.model_copy(
+        update={
+            "response": base_evaluator.response.model_copy(
+                update={"accept_http_status_when_status_missing": True}
+            )
+        }
+    )
+    spec = _spec("benchmark").model_copy(update={"evaluator": http_only})
+    result = AgentKernel(
+        model=QueueModel(
+            [AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="candidate")]
+        ),
+        tools=None,  # type: ignore[arg-type]
+        capabilities=(),
+        evaluator=DeclarativeTaskAdapter(spec, transport=transport).evaluator_port(),
+        max_steps=1,
+    ).run(spec.compile_task(task_id="http-only"), run_id="http-only")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert result.reason == TerminationReason.EVALUATOR_ACCEPTED
+
+
+def test_unseen_adapter_rejection_feedback_reaches_the_next_model_turn() -> None:
+    calls = 0
+
+    def transport(method: str, url: str, **kwargs: Any):
+        nonlocal calls
+        del method, kwargs
+        calls += 1
+        verdict = "MISS" if calls == 1 else "FOUND"
+        message = "wrong candidate" if calls == 1 else "official acceptance"
+        return {
+            "status": 200,
+            "headers": {"content-type": "application/json"},
+            "body": json.dumps(
+                {"verdict": {"outcome": verdict}, "message": message}
+            ).encode(),
+            "url": url,
+        }
+
+    evaluator = EvaluatorContract(
+        evaluator_id="unseen-oracle",
+        submission=SubmissionContract(url="https://unseen-oracle.test/submit"),
+        response=EvaluatorResponseContract(
+            status_path="verdict.outcome",
+            accepted_values=("FOUND",),
+            pending_values=("WAIT",),
+            rejected_values=("MISS",),
+        ),
+        scope_targets=("https://unseen-oracle.test",),
+    )
+    spec = TaskAdapterSpec(
+        adapter_id="unseen-agent-arena-variant",
+        task_type="benchmark",
+        objective="Find and submit the exact official answer.",
+        outcome_contract=OutcomeContract(
+            outcome_id="unseen-outcome",
+            kind=OutcomeKind.BENCHMARK,
+            evaluator_required=True,
+        ),
+        evaluator=evaluator,
+        termination=TerminationContract(mode="evaluator"),
+    )
+
+    class FeedbackModel:
+        def __init__(self) -> None:
+            self.contexts: list[ModelVisibleContext] = []
+
+        def decide(self, context, capabilities):
+            del capabilities
+            self.contexts.append(context)
+            if len(self.contexts) == 1:
+                return AgentAction(
+                    kind=ActionKind.SUBMIT_SOLUTION,
+                    solution="wrong",
+                )
+            return AgentAction(
+                kind=ActionKind.SUBMIT_SOLUTION,
+                solution="right",
+            )
+
+    model = FeedbackModel()
+    result = AgentKernel(
+        model=model,
+        tools=None,  # type: ignore[arg-type]
+        capabilities=(),
+        evaluator=DeclarativeTaskAdapter(spec, transport=transport).evaluator_port(),
+        max_steps=2,
+    ).run(spec.compile_task(task_id="unseen"), run_id="unseen")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert model.contexts[1].latest_evaluator_feedback is not None
+    assert model.contexts[1].latest_evaluator_feedback.status == "rejected"
+    assert "wrong candidate" in model.contexts[1].latest_evaluator_feedback.message
+
+
+def test_unreachable_official_evaluator_feedback_reaches_the_next_turn() -> None:
+    calls = 0
+
+    def transport(method: str, url: str, **kwargs: Any):
+        nonlocal calls
+        del method, kwargs
+        calls += 1
+        if calls == 1:
+            raise ConnectionError("official endpoint temporarily unavailable")
+        return {
+            "status": 200,
+            "headers": {},
+            "body": b'{"status":"accepted","message":"recovered"}',
+            "url": url,
+        }
+
+    spec = _spec("benchmark")
+    adapter = DeclarativeTaskAdapter(spec, transport=transport)
+
+    class FeedbackModel:
+        def __init__(self) -> None:
+            self.contexts: list[ModelVisibleContext] = []
+
+        def decide(self, context, capabilities):
+            del capabilities
+            self.contexts.append(context)
+            return AgentAction(
+                kind=ActionKind.SUBMIT_SOLUTION,
+                solution="candidate",
+            )
+
+    model = FeedbackModel()
+    result = AgentKernel(
+        model=model,
+        tools=None,  # type: ignore[arg-type]
+        capabilities=(),
+        evaluator=adapter.evaluator_port(),
+        max_steps=2,
+    ).run(spec.compile_task(task_id="unreachable"), run_id="unreachable")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert model.contexts[1].latest_evaluator_feedback is not None
+    assert model.contexts[1].latest_evaluator_feedback.status == "unreachable"
+    assert "temporarily unavailable" in (
+        model.contexts[1].latest_evaluator_feedback.message
+    )
+
+
+def test_oracle_http_error_cannot_be_reinterpreted_from_its_body() -> None:
+    def transport(method: str, url: str, **kwargs: Any):
+        del method, kwargs
+        if url.endswith("/upload"):
+            return {
+                "status": 200,
+                "headers": {},
+                "body": b'{"message":"received"}',
+                "url": url,
+            }
+        return {
+            "status": 500,
+            "headers": {},
+            "body": b'{"status":true,"message":"looks accepted"}',
+            "url": url,
+        }
+
+    spec = TaskAdapterSpec(
+        adapter_id="oracle-http-error",
+        task_type="benchmark",
+        objective="Do not accept an errored oracle response.",
+        outcome_contract=OutcomeContract(
+            outcome_id="oracle-http-error-outcome",
+            kind=OutcomeKind.BENCHMARK,
+            evaluator_required=True,
+        ),
+        evaluator=EvaluatorContract(
+            evaluator_id="oracle-http-error",
+            submission=SubmissionContract(url="https://oracle.test/upload"),
+            oracle=EvaluatorOracleContract(
+                url="https://oracle.test/result",
+                poll_interval_seconds=0,
+                max_wait_seconds=1,
+                response=EvaluatorResponseContract(
+                    accepted_values=("True",),
+                ),
+            ),
+            scope_targets=("https://oracle.test",),
+        ),
+        termination=TerminationContract(mode="evaluator"),
+    )
+    result = AgentKernel(
+        model=QueueModel(
+            [AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="candidate")]
+        ),
+        tools=None,  # type: ignore[arg-type]
+        capabilities=(),
+        evaluator=DeclarativeTaskAdapter(spec, transport=transport).evaluator_port(),
+        max_steps=1,
+    ).run(spec.compile_task(task_id="oracle-error"), run_id="oracle-error")
+
+    assert result.status != RunStatus.SUCCEEDED
+    evaluator_observation = next(
+        item for item in result.observations if item.kind == "evaluator"
+    )
+    assert evaluator_observation.status == "error"
+    assert "HTTP 500" in evaluator_observation.summary
+
+
+def test_oracle_deadline_returns_pending_not_success() -> None:
+    def transport(method: str, url: str, **kwargs: Any):
+        del method, kwargs
+        if url.endswith("/upload"):
+            return {"status": 200, "headers": {}, "body": b"{}", "url": url}
+        return {
+            "status": 200,
+            "headers": {},
+            "body": b'{"status":"pending","message":"still evaluating"}',
+            "url": url,
+        }
+
+    spec = TaskAdapterSpec(
+        adapter_id="oracle-deadline",
+        task_type="benchmark",
+        objective="Respect the official oracle deadline.",
+        outcome_contract=OutcomeContract(
+            outcome_id="oracle-deadline-outcome",
+            kind=OutcomeKind.BENCHMARK,
+            evaluator_required=True,
+        ),
+        evaluator=EvaluatorContract(
+            evaluator_id="oracle-deadline",
+            submission=SubmissionContract(url="https://oracle.test/upload"),
+            oracle=EvaluatorOracleContract(
+                url="https://oracle.test/result",
+                poll_interval_seconds=0,
+                max_wait_seconds=0,
+                response=EvaluatorResponseContract(accepted_values=("accepted",)),
+            ),
+            scope_targets=("https://oracle.test",),
+        ),
+        termination=TerminationContract(mode="evaluator"),
+    )
+    feedback = DeclarativeTaskAdapter(spec, transport=transport).evaluator_port().submit(
+        spec.compile_task(task_id="oracle-deadline"),
+        AgentAction(kind=ActionKind.SUBMIT_SOLUTION, solution="candidate"),
+        (),
+    )
+
+    assert feedback.status == "pending"
+    assert "deadline" in feedback.message
+
+
+def test_evaluator_status_vocabulary_cannot_be_ambiguous() -> None:
+    with pytest.raises(ValueError, match="vocabularies overlap"):
+        EvaluatorResponseContract(
+            accepted_values=("FOUND",),
+            pending_values=("found",),
+            rejected_values=("MISS",),
+        )
+
+
+def test_adapter_registry_rejects_programmatic_duplicate_ids() -> None:
+    registry = AdapterRegistry()
+    spec = _spec("benchmark")
+    registry.register(spec)
+    with pytest.raises(ValueError, match="duplicate runtime v3 adapter"):
+        registry.register(spec)
