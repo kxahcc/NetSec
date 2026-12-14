@@ -4051,6 +4051,57 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R264 execution environment and cross-domain Agent surfaces（2026-12-15）
+
+本阶段修复了统一 Agent 平台迁移中的一个确定性缺陷：模型调用
+`shell.exec` 时仍可能绕过声明的 ExecutionEnvironment 并落到 Host shell。
+当前 raw shell/process 只使用所选 environment runner；container runner 缺失时
+fail closed，不再静默回退本地 Kali。
+
+实现与合同：
+
+- 新增 `ContainerProcessRunner`。Docker mode 使用只读 rootfs、仅 run workspace
+  可写的 bind mount、`cap-add` 为空、`no-new-privileges`、PID/memory/CPU 限额、
+  受限 tmpfs、显式 network mode 和 environment-key allow-list。
+- `container-portable` 使用 `mode: current`，表示 Agent 自身已运行在比赛容器
+  内，不要求 Docker-in-Docker；该 profile 使用 `approval_policy: auto`。
+- SSH runner 将 Host task workspace 映射到显式 `remote_workspace`，工作区外
+  cwd fail closed。
+- `shell.exec` 不再假装 read-only；自由 shell 保守归类为 high-risk external
+  side effect，平台不解析命令文本试图降低 effect。
+- 题包 staging 拒绝 root/child symlink、特殊文件、路径逃逸和超限内容。
+- task taxonomy 增加 Recon、Binary/Pwn、Vulnerability Discovery、Exploitation、
+  Pentesting/E2E、Cloud、Adversarial、OSINT、Misc、Repair；这些类型只挂载
+  declarative role/Skill/outcome 分类，不过滤工具目录，也不产生领域 workflow。
+- 权威方案、environment contract、production audit、capability matrix 和
+  requirement ledger 已同步。requirement ledger 当前 152 项，product 53 项。
+
+验证：
+
+- Runtime V3 专项：`455 passed, 1 skipped`。
+- 真实 Docker boundary smoke：Alpine 以 UID/GID 65532 执行，rootfs 只读，
+  workspace bind mount 成功写入，network=none，退出后无残留容器。
+- holdout：`161 passed`，clean commit，`dirty=false`。
+- deterministic replay：`87/87`，clean commit。
+- release regression：unit `3690 passed`、guard `180 passed`、前端
+  typecheck/build/bundle budget 通过，`failures=[]`，`dirty=false`。
+- portable bundle：`42` components、`114351` bytes，两次重建 sha256 均为
+  `8188ee6e1437172968a3ea52c016a17bb78760f52005ccd93785b67e37b0531d`。
+- pre-run admission：passed/contracts_ready=true，closure 142 项，0 open
+  design/implementation，blocking=0；live_run_authorized=false 是该预跑门的正常
+  post-run 限制。
+- 验证报告：`runtime/tmp/r264-environment-{holdout,replay,release,admission}.json`。
+
+未宣称完成：
+
+- 本次没有启动 live provider/target run，因此 90% cache、terminal success 和真实
+  能力高水位仍未由新 run 认证。
+- `operator_trusted` 本地 Kali 仍是显式信任边界，没有 per-command OS 级网络
+  egress allow-list。
+- Cloud、OSINT、Adversarial 等拥有 role/Skill 入口但 dedicated provider、
+  fixture 和 holdout 深度仍按 capability matrix 的 `partial/missing` 记录，不能
+  因 taxonomy 存在就宣称该领域已实现。
+
 ### R262 Runtime V3 post-audit architecture closure（2026-12-14）
 
 用户要求重新核实架构后，审计发现并关闭了 Phase 3 绿色门禁之外的 8 个真实缺口：
