@@ -4051,6 +4051,29 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R256 P3.2 dynamic catalog closure（2026-12-14）
+
+Dynamic catalog 已从 activation/restore 单轨补成完整生命周期：
+
+- catalog 显式维护 installed、environment ceiling、active 三层集合；
+- 构造时拒绝 not-installed allowed pack / initial pack，以及 initial pack 超出环境 ceiling；
+- activation 维护 explicit roots，依赖闭包在提交前完整计算，失败不会留下部分 active 状态；
+- deactivation 删除 root 并只裁剪不再被其他 active root 需要的 exclusive dependencies；
+- 尝试停用仍被 active dependent 需要的 dependency 会 fail closed；
+- 暂停后按 observation 顺序恢复 activation/deactivation，不把旧 deactivation 静默覆盖；
+- 已停用的 task initial pack 不会在下一次 context projection 中偷偷复活；
+- activation 改变 active capabilities 的 volatile tail，不改变 task stable-prefix hash。
+
+验证：Runtime V3 `397 passed`；docs/requirement/architecture/catalog 定向 `52 passed`；
+release unit `3632 passed`、guard `180 passed`、deterministic replay `87/87`、frontend
+typecheck/build/bundle 通过；holdout `154 passed`。正式结果绑定 clean code commit
+`a973a9cb4ca510cd73106502664ad6cc8c36e9a7`，`dirty=false`，release `failures=[]`。报告：
+
+- `runtime/tmp/r256-dynamic-catalog-release.json`
+- `runtime/tmp/r256-dynamic-catalog-holdout.json`
+
+未启动 live run。P3.2 完成；下一阶段为 P3.3 Domain Packs 的 agent-facing vertical-slice 复核。
+
 ### R255 P3.1 provider matrix closure（2026-12-14）
 
 Provider matrix 已按 fail-first 合同收口：
