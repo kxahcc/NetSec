@@ -4051,6 +4051,36 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R258 P3.4 ChallengeSession lifecycle closure（2026-12-14）
+
+ChallengeSession 已作为现有 HeadlessRunner/AgentKernel 之上的生命周期层落地：
+
+- `ChallengeSessionManager` 使用 bounded thread pool 调度多个独立 session；
+- 每 session 写 durable `session.json`，状态覆盖 queued/running/cancelling/
+  succeeded/partial/failed/cancelled；
+- SQLite、artifacts、workspace 全部重写到 session isolation root，相同 challenge/run
+  配置并发运行不会共享执行状态；
+- queued future 可直接取消，running Kernel 通过 cooperative `control_check` 进入正常
+  cancelled terminal 路径；
+- wall-time limit 超时在 session 生命周期中记录为 failed + deadline error；
+- success/partial/failure/cancel 都执行 retention policy：默认保留 manifest、result/report
+  和 SQLite，清理 workspace，也支持显式保留或删除策略；
+- restart recovery 重新提交 queued/running manifest，终态不复活，cancelling 在重启后
+  保持 cancelled，source 缺失则失败；
+- secret 值不写 manifest，恢复时从挑战 source 重新加载；HeadlessRunner 在所有执行出口
+  关闭 event store。
+
+验证：Runtime V3 `408 passed`；challenge-session/headless/docs/architecture 定向
+`53 passed`；release unit `3643 passed`、guard `180 passed`、deterministic replay
+`87/87`、frontend typecheck/build/bundle 通过；holdout `154 passed`。正式结果绑定 clean
+code commit `5d5a1a63531f9513e7a4b8437cf99bd940494283`，`dirty=false`，release
+`failures=[]`。报告：
+
+- `runtime/tmp/r258-challenge-session-release.json`
+- `runtime/tmp/r258-challenge-session-holdout.json`
+
+未启动 live run。P3.4 完成；下一阶段为 P3.5 Adapter/Oracle closure。
+
 ### R257 P3.3 domain Agent surfaces closure（2026-12-14）
 
 Domain packs 的 Agent-facing surface 已按声明式数据收口：
