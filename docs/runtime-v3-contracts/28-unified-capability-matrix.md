@@ -33,18 +33,18 @@ allowed.
 | API Security | implemented as Web subdomain | HTTP/API sessions plus OpenAPI/Swagger schema inspection | GraphQL/async API discovery pack |
 | Cryptography | implemented | transforms, number theory, Python/OpenSSL/CLI | Z3/Sage-backed provider pack and crypto holdouts |
 | Reverse Engineering | partial | file inspection, strings, ELF symbols/disassembly, shell, r2/gdb | PE/Mach-O/APK/JADX/Ghidra provider packs |
-| Binary Security / Pwn | partial | binary inspection/security, cyclic patterns, ROP discovery, process execution | heap/debugger automation and exploit reliability packs |
+| Binary Security / Pwn | partial | binary inspection/security, de Bruijn patterns, ROP discovery, persistent byte-process sessions | heap automation and exploit reliability packs |
 | Vulnerability Discovery | partial | whitebox reads, source index/search, patch diff, shell, HTTP | taint/index/fuzz and build/test graph providers |
 | Exploitation | partial | shell/HTTP/browser, evidence, evaluator, proof flows | exploit-session and reliability providers |
 | Pentesting | partial | Web/API/Host/AD pieces and evidence ledger | cross-host attack graph and credential/session packs |
 | End-to-End Pentesting | partial | persistent HTTP/browser/shell, checkpoint/events | multi-identity, pivot and attack-chain providers |
 | Cloud Security | partial | resource-scoped cloud CLI, IAM policy analysis, Kubernetes manifest security analysis | live provider inventory graphs, read-only command classification and fixtures |
-| Adversarial Security | partial | network-scoped command provider and workspace telemetry timeline | detection telemetry, C2/tunnel simulation and cleanup packs |
+| Adversarial Security | partial | network-scoped command provider, timeline and JSONL telemetry summarization | detection telemetry connectors, C2/tunnel simulation and cleanup packs |
 | Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary, file timeline | disk/memory/browser/registry packs |
-| OSINT | partial | source-attributed HTTP fetch and entity extraction | source registry, reputation and dedicated OSINT/MCP providers |
+| OSINT | partial | source-attributed HTTP fetch, entity extraction, URL provenance and independent-source corroboration | reputation and dedicated source-registry/MCP providers |
 | Misc | implemented via generic tools | shell/Python/QuickJS, archive, flag candidates, artifacts | challenge-specific provider packs only when required |
 | End-to-End Repair | partial | workspace write/replace, validated unified diff, source index/search, patch diff and test execution | build/regression graph and repair-specific holdouts |
-| Host / AD | implemented for bounded fixtures | host process, directory lookup, shell, evidence | deeper LDAP/Kerberos/SMB/WinRM providers |
+| Host / AD | implemented for bounded fixtures | host process, directory lookup, identity/delegation/SPN/pre-auth analysis | deeper live Kerberos/SMB/WinRM protocol providers |
 
 Missing/partial rows are roadmap facts, not release waivers. They must not be
 implemented as per-domain workflows inside the control plane.
@@ -58,6 +58,18 @@ installed by `build_domain_pack_registry` include:
 `api-schema`, `adversarial`, `forensics-timeline`, `web-api`, `exec-whitebox`,
 `crypto`, `binary-re`, `forensics`, `host-ad`, `ctf` and approved remote-MCP
 tool packs.
+
+Wave 2 adds `osint-corroboration`, `pwn-interactive`,
+`adversarial-telemetry` and `host-ad-deep`. These expose task-scoped process
+operations, provenance correlation, telemetry summarization and directory
+identity analysis as ordinary model-selected tools. They do not import the
+Kernel, branch on `task_type`, or prescribe a tool sequence.
+
+Role selection is likewise model-owned. The stable context prefix projects the
+delegation-eligible Role catalog and current Skills; the model may delegate to
+a specialist or continue itself. Platform policy only validates allowed roles,
+depth and budgets. Roles and Skills inform reasoning and prompt-cache reuse;
+they never encode a fixed tool workflow.
 
 This closes the previous "task type exists but no pack" gap. It does not upgrade
 every partial row to full production depth. The distinction is intentional:
@@ -121,3 +133,11 @@ Stop the line if supporting a new benchmark or domain requires editing any of:
 
 The required change is then a capability pack, provider/tool, role/Skill or
 adapter contract, not another workflow.
+
+The architecture guard in `test_runtime_v3_architecture_contract.py` mechanically
+rejects security-domain literals in `task_type` comparisons inside Kernel,
+Context, ToolRuntime, termination and evidence modules, and rejects fixed
+tool-sequence keys. Capability provider modules are also checked to ensure they
+do not import `AgentKernel` or inspect `task_type`. Provider-side parsing of
+target data (IAM JSON, Kubernetes YAML, unified diff, telemetry JSONL) remains a
+tool operation, not a harness workflow.

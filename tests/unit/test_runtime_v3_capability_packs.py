@@ -84,6 +84,10 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "api-schema",
         "adversarial",
         "forensics-timeline",
+        "osint-corroboration",
+        "pwn-interactive",
+        "adversarial-telemetry",
+        "host-ad-deep",
     )
 
 

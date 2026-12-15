@@ -74,6 +74,10 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
         "api-schema",
         "adversarial",
         "forensics-timeline",
+        "osint-corroboration",
+        "pwn-interactive",
+        "adversarial-telemetry",
+        "host-ad-deep",
     )
 
     capabilities = (
@@ -131,6 +135,67 @@ def test_kernel_does_not_import_legacy_host_worker_or_benchmark_modules() -> Non
         "netsec_legacy_v2_runtime.runner_tool_mixins",
     }
     assert imports.isdisjoint(forbidden)
+
+
+def test_core_loop_has_no_security_domain_branches_or_tool_sequences() -> None:
+    domain_types = {
+        "recon",
+        "osint",
+        "cloud",
+        "repair",
+        "pwn",
+        "vulnerability_discovery",
+        "exploitation",
+        "pentesting",
+        "end_to_end_pentesting",
+        "adversarial",
+        "cryptography",
+        "reverse",
+        "forensics",
+        "whitebox",
+        "host",
+    }
+    workflow_keys = {
+        "workflow",
+        "tool_sequence",
+        "tool_order",
+        "next_tools",
+        "required_tools",
+        "fixed_tools",
+    }
+    violations: list[tuple[str, str]] = []
+    for name in (
+        "kernel.py",
+        "context.py",
+        "tool_runtime.py",
+        "termination.py",
+        "evidence.py",
+        "action_contract.py",
+    ):
+        tree = ast.parse((RUNTIME / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                value = node.value.casefold().strip()
+                if value in workflow_keys:
+                    violations.append((name, value))
+            if not isinstance(node, ast.Compare):
+                continue
+            if "task_type" not in ast.dump(node).casefold():
+                continue
+            for child in ast.walk(node):
+                if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                    value = child.value.casefold().strip()
+                    if value in domain_types:
+                        violations.append((name, f"task_type={value}"))
+    assert violations == []
+
+
+def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:
+    for name in ("extended_security_packs.py", "advanced_security_packs.py"):
+        path = RUNTIME / name
+        source = path.read_text(encoding="utf-8")
+        assert "task_type" not in source
+        assert "AgentKernel" not in source
 
 
 def test_core_runtime_contains_no_benchmark_or_target_specific_branches() -> None:

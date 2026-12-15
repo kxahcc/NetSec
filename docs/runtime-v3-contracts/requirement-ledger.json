@@ -2662,6 +2662,66 @@
       "blocking": true,
       "notes": "Wave 1 adds CIDR/wildcard network scope, bounded recon expansion, reverse DNS, structured IAM and Kubernetes manifest analysis, and validated unified-diff repair while preserving the shared Kernel and evidence contracts.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-CAPABILITY-DEPTH-WAVE2",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; Wave 2 dynamic and provenance capability depth",
+      "tests": [
+        "tests/unit/test_runtime_v3_advanced_security_packs.py",
+        "tests/unit/test_runtime_v3_providers.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/advanced_security_packs.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Wave 2 adds task-scoped interactive byte-process sessions, OSINT URL provenance and independent-source corroboration, JSONL telemetry summarization, and AD identity/delegation analysis as capability tools.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-NO-DOMAIN-WORKFLOW-GUARD",
+      "phase": "3",
+      "owner": "architecture",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; model-owned decisions and domain-neutral core",
+      "tests": [
+        "tests/unit/test_runtime_v3_architecture_contract.py"
+      ],
+      "evidence": [
+        "tests/unit/test_runtime_v3_architecture_contract.py",
+        "docs/runtime-v3-contracts/20-production-readiness-audit.md",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "The core-loop guard rejects security-domain task_type branches and fixed tool-sequence keys in Kernel/Context/ToolRuntime/termination/evidence, and provider modules cannot import AgentKernel or inspect task_type. Target-data parsing remains inside model-selected tools.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-ROLE-CATALOG-DELEGATION",
+      "phase": "3",
+      "owner": "agent-surface",
+      "status": "verified",
+      "design_section": "06-context-memory-and-trust; stable role catalog and model-owned delegation",
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_agents.py",
+        "tests/unit/test_runtime_v3_agent_surface.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_headless.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_agents.py",
+        "services/api/netsec_control_plane/runtime_v3_model_runtime.py",
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/headless.py"
+      ],
+      "blocking": true,
+      "notes": "The stable system prefix exposes the delegation-eligible Role catalog with profile/domain/task/summary/Skill metadata. Domain profiles enable bounded delegation without selecting a role or workflow for the model; the platform validates allowlist, depth and budgets.",
+      "verification_scope": "product"
     }
   ]
 }

@@ -10,7 +10,13 @@ from typing import get_args
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from netsec_runtime_v3_contracts import AgentProfileSpec, SkillManifest, TaskSpec
+from netsec_runtime_v3_contracts import (
+    ActionKind,
+    AgentProfileSpec,
+    AgentRoleSummary,
+    SkillManifest,
+    TaskSpec,
+)
 
 
 DOMAIN_AGENT_SCHEMA_VERSION = "netsec.runtime_v3_domain_agents/1"
@@ -63,6 +69,7 @@ class RuntimeV3DomainAgentRegistry:
     def __init__(self, surfaces: tuple[DomainAgentSurface, ...]) -> None:
         by_type: dict[str, DomainAgentSurface] = {}
         profile_ids: set[str] = set()
+        roles: set[str] = set()
         for surface in surfaces:
             if surface.profile.profile_id in profile_ids:
                 raise ValueError(
@@ -70,6 +77,12 @@ class RuntimeV3DomainAgentRegistry:
                     + surface.profile.profile_id
                 )
             profile_ids.add(surface.profile.profile_id)
+            if surface.profile.role in roles:
+                raise ValueError(
+                    "domain Agent roles must be unique: "
+                    + surface.profile.role
+                )
+            roles.add(surface.profile.role)
             for task_type in surface.task_types:
                 if task_type in by_type:
                     raise ValueError(
@@ -83,6 +96,19 @@ class RuntimeV3DomainAgentRegistry:
     def surfaces(self) -> tuple[DomainAgentSurface, ...]:
         return self._surfaces
 
+    def role_catalog(self) -> tuple[AgentRoleSummary, ...]:
+        return tuple(
+            AgentRoleSummary(
+                role=surface.profile.role,
+                profile_id=surface.profile.profile_id,
+                domains=surface.profile.domains,
+                task_types=surface.task_types,
+                summary=" ".join(surface.profile.mission_guidance.split())[:600],
+                skills=tuple(item.skill_id for item in surface.skills),
+            )
+            for surface in self._surfaces
+        )
+
     def resolve(self, task_type: str) -> DomainAgentSurface | None:
         return self._by_task_type.get(task_type)
 
@@ -92,10 +118,22 @@ class RuntimeV3DomainAgentRegistry:
         surface = self.resolve(task.task_type)
         if surface is None:
             return task
+        allowed_actions = list(task.allowed_actions)
+        if (
+            surface.profile.delegation_policy.enabled
+            and ActionKind.DELEGATE not in allowed_actions
+        ):
+            finish_index = (
+                allowed_actions.index(ActionKind.FINISH)
+                if ActionKind.FINISH in allowed_actions
+                else len(allowed_actions)
+            )
+            allowed_actions.insert(finish_index, ActionKind.DELEGATE)
         return task.model_copy(
             update={
                 "agent_profile": surface.profile,
                 "skills": surface.skills,
+                "allowed_actions": tuple(allowed_actions),
             }
         )
 

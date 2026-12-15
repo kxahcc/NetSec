@@ -154,6 +154,7 @@ def test_domain_agent_config_covers_every_vertical_slice_without_workflow() -> N
         assert surface.skills[0].manifest_hash
         assert surface.profile.tool_policy.allow_all is True
         assert surface.profile.memory_policy.mode == "disabled"
+        assert surface.profile.delegation_policy.enabled is True
         assert surface.profile.context_policy.reflection_limit >= 6
         applied = registry.apply(
             TaskSpec(
@@ -164,6 +165,7 @@ def test_domain_agent_config_covers_every_vertical_slice_without_workflow() -> N
         )
         assert applied.capability_packs == ()
         assert applied.agent_profile == surface.profile
+        assert ActionKind.DELEGATE in applied.allowed_actions
 
     payload = yaml.safe_load(DEFAULT_DOMAIN_AGENT_CONFIG.read_text(encoding="utf-8"))
 
@@ -198,7 +200,9 @@ def test_domain_agent_profiles_project_role_skills_and_expected_capabilities(
         environment_id="domain-agent-local",
         kind=ExecutionEnvironmentKind.LOCAL_VM,
     )
-    builder = RuntimeV3ContextBuilder()
+    builder = RuntimeV3ContextBuilder().with_role_catalog(
+        surfaces.role_catalog()
+    )
 
     for task_type, (pack_id, skill_id, capability_id) in EXPECTED_SURFACES.items():
         surface_for_task = surfaces.resolve(task_type)
@@ -228,8 +232,55 @@ def test_domain_agent_profiles_project_role_skills_and_expected_capabilities(
 
         assert context.agent_profile == surfaces.resolve(task_type).profile
         assert [item.skill_id for item in context.skills] == [skill_id]
+        assert {item.role for item in context.available_roles} == {
+            surface.profile.role for surface in surfaces.surfaces
+        }
         assert capability_id in context.active_capabilities
         assert context.stable_prefix_sha256
+
+
+def test_role_catalog_is_stable_prefix_not_volatile_history() -> None:
+    surfaces = load_runtime_v3_domain_agents(DEFAULT_DOMAIN_AGENT_CONFIG)
+    task = surfaces.apply(
+        TaskSpec(
+            task_id="task-role-catalog",
+            objective="Select a specialist role when useful.",
+            task_type="pentesting",
+        )
+    )
+    catalog = surfaces.role_catalog()
+    builder = RuntimeV3ContextBuilder().with_role_catalog(catalog)
+
+    step_zero = builder.build(
+        run_id="run-role-catalog",
+        step=0,
+        task=task,
+        observations=(),
+        capabilities=(),
+    )
+    step_one = builder.build(
+        run_id="run-role-catalog",
+        step=1,
+        task=task,
+        observations=(),
+        capabilities=(),
+    )
+    changed_catalog = (
+        catalog[0].model_copy(update={"summary": "changed role summary"}),
+        *catalog[1:],
+    )
+    changed = RuntimeV3ContextBuilder().with_role_catalog(changed_catalog).build(
+        run_id="run-role-catalog",
+        step=0,
+        task=task,
+        observations=(),
+        capabilities=(),
+    )
+
+    assert len(step_zero.available_roles) == len(catalog)
+    assert step_zero.available_roles == step_one.available_roles
+    assert step_zero.stable_prefix_sha256 == step_one.stable_prefix_sha256
+    assert changed.stable_prefix_sha256 != step_zero.stable_prefix_sha256
 
 
 def test_domain_agent_registry_preserves_explicit_adapter_profile(tmp_path: Path) -> None:

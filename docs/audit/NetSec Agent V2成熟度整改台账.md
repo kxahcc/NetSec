@@ -4051,6 +4051,30 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R267 capability depth wave 2 and stable Role catalog（2026-12-15）
+
+本轮继续在统一平台内补能力与上下文，不新增领域 workflow：
+
+- 新增 task-scoped interactive byte process，Local/Container/SSH runner 都可提供
+  长生命周期进程；模型只看到 start/send/receive/exchange/close，不持有内部
+  session id，cleanup 由运行结束统一关闭。
+- OSINT 增加 canonical source profile 和独立来源 corroboration confidence；
+  明确 confidence 只表示来源互相支持，不表示事实为真。
+- Adversarial 增加 JSONL telemetry provider/action/outcome/notable event 汇总。
+- Host/AD 增加 identity analysis，识别 SPN、AS-REP、constrained/RBCD/
+  unconstrained delegation、adminCount 和 password-not-required。
+- 新增 `AgentRoleSummary` 并进入 `ModelVisibleContext.available_roles`。Role 目录
+  包含 role/profile/domains/task types/summary/Skill ids，位于 stable system
+  prefix 并参与 hash，以兼顾模型选择与 prompt cache。
+- Domain profiles 启用 bounded delegation：16 个公开 Role 可被模型选择，
+  allowlist/depth/budget 由平台校验；模型自行决定是否委派及委派给谁。
+- 新增机械 guard：Kernel/Context/ToolRuntime/termination/evidence 禁止对安全
+  领域 `task_type` 分支或固定工具序列；capability provider 禁止 import
+  AgentKernel 或读取 `task_type`。
+
+验证：Runtime V3 全量 `478 passed, 1 skipped`；Role catalog、delegation、portable
+headless、provider 和架构 guard 定向测试通过；Ruff 通过。未启动 live run。
+
 ### R266 capability depth wave 1（2026-12-15）
 
 架构入口完成后，本轮开始补领域深度，仍不启动 live run：

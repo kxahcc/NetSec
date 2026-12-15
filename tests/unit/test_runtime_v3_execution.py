@@ -1063,6 +1063,31 @@ def test_resource_scope_targets_survive_product_task_compilation(
     manager.store.close()
 
 
+def test_product_context_binds_the_declarative_role_catalog(tmp_path: Path) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    builder = manager._effective_context_builder()
+    task = manager._task_for(
+        "run-role-catalog",
+        RuntimeV3RunRequest(
+            objective="Choose an appropriate specialist when useful.",
+            task_type="pentesting",
+            capability_packs=("host-ad",),
+        ),
+    )
+
+    assert len(builder.role_catalog) == 16
+    assert task.agent_profile is not None
+    assert task.agent_profile.delegation_policy.enabled is True
+    assert ActionKind.DELEGATE in task.allowed_actions
+    manager.store.close()
+
+
 def test_product_runtime_builds_remote_shell_from_environment_limits() -> None:
     environment = ExecutionEnvironmentSpec(
         environment_id="remote-kali",

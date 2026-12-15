@@ -53,6 +53,7 @@ class InProcessDelegationPort:
         observations: tuple[Observation, ...],
     ) -> DelegationResult:
         del step, observations
+        from .context import RuntimeV3ContextBuilder
         from .kernel import AgentKernel
 
         surface = self._surface_for_role(request.role)
@@ -78,6 +79,9 @@ class InProcessDelegationPort:
             model=self.model,
             tools=self.tools,
             capabilities=self.capabilities,
+            context_builder=RuntimeV3ContextBuilder().with_role_catalog(
+                self.domain_agents.role_catalog()
+            ),
             max_steps=budget.max_steps,
             provider_retry_limit=self.max_provider_retries,
         )

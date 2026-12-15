@@ -574,6 +574,15 @@ class AgentProfileSpec(V3Model):
         return self
 
 
+class AgentRoleSummary(V3Model):
+    role: str = Field(min_length=1, max_length=160)
+    profile_id: str = Field(min_length=1, max_length=160)
+    domains: tuple[str, ...] = Field(default_factory=tuple)
+    task_types: tuple[str, ...] = Field(default_factory=tuple)
+    summary: str = Field(default="", max_length=600)
+    skills: tuple[str, ...] = Field(default_factory=tuple)
+
+
 class TaskSpec(V3Model):
     task_id: str = Field(min_length=1, max_length=200)
     objective: str = Field(min_length=1, max_length=10000)
@@ -1102,6 +1111,7 @@ class ModelVisibleContext(V3Model):
     completion_instruction: str = ""
     agent_profile: AgentProfileSpec | None = None
     skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
+    available_roles: tuple[AgentRoleSummary, ...] = Field(default_factory=tuple)
     allowed_actions: tuple[ActionKind, ...] = Field(
         default_factory=lambda: default_allowed_actions("general")
     )

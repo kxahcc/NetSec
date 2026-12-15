@@ -82,6 +82,23 @@ class LocalProcessRunner:
             ),
         ).start()
 
+    def open_process(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 5,
+        output_limit: int | None = None,
+    ) -> "InteractiveProcessSession":
+        return InteractiveProcessSession(
+            argv,
+            cwd=cwd,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            output_limit=int(output_limit or self.output_limit),
+        ).start()
+
     @staticmethod
     def _kill_tree(process: subprocess.Popen[str]) -> None:
         if process.poll() is not None:
@@ -227,6 +244,47 @@ class SshProcessRunner:
             command,
             timeout_seconds=timeout_seconds,
             marker_command=lambda marker: f"echo {marker}:$?",
+        ).start()
+
+    def open_process(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 5,
+        output_limit: int = 1_000_000,
+    ) -> "InteractiveProcessSession":
+        remote_cwd = self._remote_cwd(cwd)
+        remote = shlex.join([str(item) for item in argv])
+        if remote_cwd:
+            remote = f"cd -- {shlex.quote(remote_cwd)} && {remote}"
+        command = [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts_file}",
+            "-p",
+            str(self.port),
+        ]
+        if self.identity_file:
+            command.extend(("-i", self.identity_file))
+        command.extend(
+            (
+                "--",
+                f"{self.user}@{self.host}" if self.user else self.host,
+                remote,
+            )
+        )
+        return InteractiveProcessSession(
+            command,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            output_limit=output_limit,
         ).start()
 
 
@@ -407,6 +465,32 @@ class ContainerProcessRunner:
             cleanup_command=[self.engine, "rm", "-f", name],
         ).start()
 
+    def open_process(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 5,
+        output_limit: int = 1_000_000,
+    ) -> "InteractiveProcessSession":
+        if not argv:
+            raise ValueError("container argv must not be empty")
+        name = f"netsec-v3-{uuid.uuid4().hex[:20]}"
+        command = self._container_command(
+            argv,
+            cwd=cwd,
+            env=env,
+            name=name,
+            interactive=True,
+        )
+        return InteractiveProcessSession(
+            command,
+            timeout_seconds=timeout_seconds,
+            output_limit=output_limit,
+            cleanup_command=[self.engine, "rm", "-f", name],
+        ).start()
+
 
 class PersistentProcessSession:
     """Long-lived process with serialized commands and marker-delimited reads."""
@@ -488,6 +572,122 @@ class PersistentProcessSession:
                     break
                 output.append(item)
         return "\n".join(output)
+
+    def close(self) -> None:
+        process = self._process
+        self._process = None
+        if process is not None:
+            LocalProcessRunner._kill_tree(process)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        if self.cleanup_command:
+            subprocess.run(
+                self.cleanup_command,
+                capture_output=True,
+                check=False,
+            )
+            self.cleanup_command = []
+
+
+class InteractiveProcessSession:
+    """Byte-oriented long-lived process for interactive exploit/debug sessions."""
+
+    def __init__(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 5,
+        output_limit: int = 1_000_000,
+        cleanup_command: Sequence[str] | None = None,
+    ) -> None:
+        self.argv = [str(item) for item in argv]
+        self.cwd = cwd
+        self.env = dict(env or {})
+        self.timeout_seconds = float(timeout_seconds)
+        self.output_limit = int(output_limit)
+        self.cleanup_command = list(cleanup_command or ())
+        self._process: subprocess.Popen[bytes] | None = None
+        self._chunks: queue.Queue[bytes | None] = queue.Queue()
+        self._eof = False
+        self._lock = threading.RLock()
+
+    def start(self) -> "InteractiveProcessSession":
+        if self._process is not None:
+            return self
+        self._eof = False
+        self._process = subprocess.Popen(
+            self.argv,
+            cwd=self.cwd,
+            env={**os.environ, **self.env},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        assert self._process.stdout is not None
+        threading.Thread(target=self._reader, daemon=True).start()
+        return self
+
+    def _reader(self) -> None:
+        process = self._process
+        if process is None or process.stdout is None:
+            self._chunks.put(None)
+            return
+        reader = getattr(process.stdout, "read1", process.stdout.read)
+        try:
+            while True:
+                chunk = reader(4096)
+                if not chunk:
+                    break
+                self._chunks.put(bytes(chunk))
+        finally:
+            self._eof = True
+            self._chunks.put(None)
+
+    @property
+    def alive(self) -> bool:
+        return self._process is not None and self._process.poll() is None
+
+    def send(self, data: bytes | str, *, newline: bool = False) -> int:
+        process = self._process
+        if process is None or process.stdin is None:
+            raise RuntimeError("interactive process is not running")
+        payload = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+        if newline:
+            payload += b"\n"
+        with self._lock:
+            process.stdin.write(payload)
+            process.stdin.flush()
+        return len(payload)
+
+    def receive(self, timeout_seconds: float | None = None) -> bytes:
+        timeout = (
+            self.timeout_seconds
+            if timeout_seconds is None
+            else float(timeout_seconds)
+        )
+        output = bytearray()
+        try:
+            first = self._chunks.get(timeout=max(0.0, timeout))
+        except queue.Empty:
+            return b""
+        if first is None:
+            return b""
+        output.extend(first)
+        while len(output) < self.output_limit:
+            try:
+                chunk = self._chunks.get_nowait()
+            except queue.Empty:
+                break
+            if chunk is None:
+                break
+            remaining = self.output_limit - len(output)
+            output.extend(chunk[:remaining])
+        return bytes(output)
 
     def close(self) -> None:
         process = self._process

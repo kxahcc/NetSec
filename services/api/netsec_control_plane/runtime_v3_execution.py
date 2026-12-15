@@ -28,6 +28,7 @@ from netsec_agent_framework.runtime_v3 import (
     PolicyEngine,
     PlaywrightBrowserDriver,
     RuntimeV3SQLiteStore,
+    RuntimeV3ContextBuilder,
     RuntimeV3ViewModelProjector,
     ScopeEnvelope,
     SshProcessRunner,
@@ -212,6 +213,13 @@ class RuntimeV3RunManager:
     def new_run_id(self) -> str:
         return f"v3-{uuid.uuid4().hex}"
 
+    def _effective_context_builder(self):
+        builder = self.context_builder or RuntimeV3ContextBuilder()
+        binder = getattr(builder, "with_role_catalog", None)
+        if callable(binder):
+            return binder(self.domain_agent_registry.role_catalog())
+        return builder
+
     def _acquire_lease(self, run_id: str) -> None:
         lease = self.store.acquire_lease(
             run_id,
@@ -340,7 +348,7 @@ class RuntimeV3RunManager:
                 event_store=self.store,
                 max_steps=request.max_steps,
                 memory=self.memory,
-                context_builder=self.context_builder,
+                context_builder=self._effective_context_builder(),
                 lease=current_lease,
             )
             with self._lock:
@@ -545,7 +553,7 @@ class RuntimeV3RunManager:
                 max_steps=request.max_steps,
                 control_check=lambda run_id, step: self._controls.get(run_id),
                 memory=self.memory,
-                context_builder=self.context_builder,
+                context_builder=self._effective_context_builder(),
                 lease=self._leases.get(spec.run_id),
             )
             with self._lock:

@@ -126,6 +126,9 @@ class PortableActionModel:
                 else None
             ),
             "skills": [item.model_dump(mode="json") for item in context.skills],
+            "available_roles": [
+                item.model_dump(mode="json") for item in context.available_roles
+            ],
             "tools": tools,
             "action_shapes": model_action_protocols(context.allowed_actions),
             "completion_instruction": context.completion_instruction,

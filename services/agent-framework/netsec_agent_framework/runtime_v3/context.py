@@ -3,11 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
     AgentProfileSpec,
+    AgentRoleSummary,
     CapabilityDescriptor,
     CapabilityPreflightItem,
     ContextWorkboard,
@@ -98,11 +99,34 @@ class RuntimeV3ContextBuilder:
     summary_chars: int = 800
     output_excerpt_chars: int = 600
     memory_record_limit: int = 8
+    role_catalog: tuple[AgentRoleSummary, ...] = ()
+
+    def with_role_catalog(
+        self,
+        catalog: Sequence[AgentRoleSummary],
+    ) -> RuntimeV3ContextBuilder:
+        return replace(self, role_catalog=tuple(catalog))
+
+    def _available_roles(self, task: TaskSpec) -> tuple[AgentRoleSummary, ...]:
+        profile = task.agent_profile
+        if profile is None:
+            return ()
+        allowed = set(profile.delegation_policy.allowed_roles)
+        if profile.delegation_policy.enabled and allowed:
+            return tuple(
+                item
+                for item in self.role_catalog
+                if item.role in allowed or item.role == profile.role
+            )
+        return tuple(
+            item for item in self.role_catalog if item.role == profile.role
+        )
 
     def stable_prefix(self, task: TaskSpec) -> dict[str, str]:
         outcome = _task_outcome_projection(task)
         profile = task.agent_profile
         active_skills = _active_skills(task)
+        available_roles = self._available_roles(task)
         prefix = {
             "objective": task.objective,
             "task_type": task.task_type,
@@ -122,6 +146,15 @@ class RuntimeV3ContextBuilder:
                     f"{item.skill_id}@{item.version}": item.manifest_hash
                     for item in active_skills
                 },
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+            "available_roles": json.dumps(
+                [
+                    item.model_dump(mode="json")
+                    for item in available_roles
+                ],
+                ensure_ascii=False,
                 sort_keys=True,
                 separators=(",", ":"),
             ),
@@ -342,6 +375,7 @@ class RuntimeV3ContextBuilder:
             skills=tuple(
                 _bounded_skill_manifest(item, max_skill_chars) for item in active_skills
             ),
+            available_roles=self._available_roles(task),
             allowed_actions=task.allowed_actions,
             stable_prefix_sha256=_canonical_sha256(stable_prefix_payload),
             history=history,

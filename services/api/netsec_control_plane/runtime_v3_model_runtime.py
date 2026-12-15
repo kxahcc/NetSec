@@ -241,6 +241,9 @@ class OpenAICompatibleModelCall:
                 else None
             ),
             "skills": [item.model_dump(mode="json") for item in context.skills],
+            "available_roles": [
+                item.model_dump(mode="json") for item in context.available_roles
+            ],
             "tools": capability_rows,
             "professional_commands": _professional_tool_catalog(capabilities),
             "action_shapes": protocols,

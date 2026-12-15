@@ -17,6 +17,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from .capability_packs import CapabilityPack, CapabilityPackRegistry
+from .advanced_security_packs import build_advanced_security_packs
 from .domain_primitives import (
     archive_list,
     binary_inspect,
@@ -1156,6 +1157,13 @@ def build_domain_pack_registry(
         build_extended_security_packs(
             workspace=workspace,
             http_adapter=web_http_adapter,
+            process_runner=active_process_runner,
+            process_provider=active_process_provider,
+        )
+    )
+    packs.extend(
+        build_advanced_security_packs(
+            workspace=workspace,
             process_runner=active_process_runner,
             process_provider=active_process_provider,
         )

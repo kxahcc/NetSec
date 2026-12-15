@@ -18,6 +18,7 @@ from netsec_agent_framework.runtime_v3.providers import (  # noqa: E402
     BrowserAdapter,
     ContainerProcessRunner,
     HttpAdapter,
+    InteractiveProcessSession,
     LocalProcessRunner,
     McpBridge,
     PersistentProcessSession,
@@ -172,6 +173,32 @@ def test_persistent_process_keeps_state_between_commands() -> None:
         assert session.run_line("second") == "value=2:second"
     finally:
         session.close()
+
+
+def test_interactive_process_exchanges_bytes_without_model_session_ids() -> None:
+    script = (
+        "import sys\n"
+        "for line in sys.stdin.buffer:\n"
+        "    sys.stdout.buffer.write(b'echo:' + line.strip() + b'\\n')\n"
+        "    sys.stdout.buffer.flush()\n"
+    )
+    session = InteractiveProcessSession(
+        [sys.executable, "-u", "-c", script],
+        timeout_seconds=2,
+    ).start()
+    try:
+        sent = session.send(b"first", newline=True)
+        first = session.receive(2)
+        session.send(b"second", newline=True)
+        second = session.receive(2)
+        alive = session.alive
+    finally:
+        session.close()
+
+    assert sent == 6
+    assert b"echo:first" in first
+    assert b"echo:second" in second
+    assert alive is True
 
 
 def test_persistent_shell_runs_multiple_commands_without_restart() -> None:

@@ -23,6 +23,16 @@ append-only prefix; only the small current-state tail may change. The measured
 steady-state prompt-cache floor is 90%, with real provider validation required
 for a release candidate.
 
+The same stable prefix contains the current Agent profile, on-demand Skill
+manifests and an `available_roles` catalog for delegation-eligible roles. Each
+role summary exposes only public coordination metadata: role, profile id,
+domains, task types, concise mission summary and Skill ids. The model uses this
+catalog to decide whether to continue itself or delegate to a specialist. The
+platform validates Role allowlist, depth and budgets, but does not choose the
+specialist or prescribe a workflow. Keeping this catalog in the stable prefix
+allows the prompt cache to reuse it while the volatile current-state tail
+changes.
+
 Compaction preserves objective, unresolved evidence gaps, mutation/cleanup state,
 evaluator states and terminal candidates.
 

@@ -62,6 +62,10 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "api-schema",
         "adversarial",
         "forensics-timeline",
+        "osint-corroboration",
+        "pwn-interactive",
+        "adversarial-telemetry",
+        "host-ad-deep",
     ]
     assert set(config["runtime"]) == {
         "environment",

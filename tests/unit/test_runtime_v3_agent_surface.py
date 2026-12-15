@@ -27,6 +27,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
     AgentProfileSpec,
+    AgentRoleSummary,
     CapabilityAccessPolicy,
     CapabilityDescriptor,
     CapabilityProviderKind,
@@ -133,7 +134,15 @@ def test_agent_surface_rejects_missing_skills_and_fixed_workflows() -> None:
 def test_context_projects_selected_role_skill_and_profile_limits() -> None:
     skill = _skill(guidance="x" * 80)
     profile = _profile(skill=skill)
-    context = RuntimeV3ContextBuilder().build(
+    role = AgentRoleSummary(
+        role="cryptography_analyst",
+        profile_id="crypto-specialist",
+        domains=("cryptography",),
+        task_types=("cryptography",),
+        summary="Analyze cryptographic structure.",
+        skills=("crypto-method",),
+    )
+    context = RuntimeV3ContextBuilder().with_role_catalog((role,)).build(
         run_id="run-profile",
         step=0,
         task=TaskSpec(
@@ -286,6 +295,16 @@ def test_model_payload_contains_role_and_on_demand_skills() -> None:
             task_type="web",
             agent_profile=profile,
             skills=(skill,),
+            available_roles=(
+                AgentRoleSummary(
+                    role="cryptography_analyst",
+                    profile_id="crypto-specialist",
+                    domains=("cryptography",),
+                    task_types=("cryptography",),
+                    summary="Analyze cryptographic structure.",
+                    skills=("crypto-method",),
+                ),
+            ),
         ),
         (),
     )
@@ -293,6 +312,8 @@ def test_model_payload_contains_role_and_on_demand_skills() -> None:
     system = calls[0][0]["content"]
     assert '"agent_profile"' in system
     assert '"skills"' in system
+    assert '"available_roles"' in system
+    assert "cryptography_analyst" in system
     assert "web_security_analyst" in system
     assert "Use the role brief and on-demand Skill methodology" in system
     assert '"kind": "reflect"' in system

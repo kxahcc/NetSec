@@ -45,4 +45,8 @@ runtime:
       - api-schema
       - adversarial
       - forensics-timeline
+      - osint-corroboration
+      - pwn-interactive
+      - adversarial-telemetry
+      - host-ad-deep
 

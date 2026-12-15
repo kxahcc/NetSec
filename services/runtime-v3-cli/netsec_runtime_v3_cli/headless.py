@@ -36,9 +36,11 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     ArtifactStore,
     EvidenceLedger,
     InMemoryApprovalGate,
+    InProcessDelegationPort,
     ModelProviderAdapter,
     PolicyEngine,
     RuntimeV3SQLiteStore,
+    RuntimeV3ContextBuilder,
     RuntimeV3ViewModelProjector,
     ScopeEnvelope,
     ToolRuntime,
@@ -112,6 +114,7 @@ class ProviderBundle:
     evaluator: Any | None = None
     judge: Any | None = None
     evidence_ledger: EvidenceLedger | None = None
+    delegation_port: Any | None = None
 
 
 @dataclass(frozen=True)
@@ -373,15 +376,25 @@ def _openai_compatible_bundle(
         ),
     )
     ledger = EvidenceLedger()
+    model = ModelProviderAdapter(
+        call=PortableActionModel(provider),
+        max_attempts=2,
+    )
+    tool_runtime = ToolRuntimeAdapter(runtime)
+    capabilities = registry.capabilities_for_task(task)
+    delegation = InProcessDelegationPort(
+        model=model,
+        tools=tool_runtime,
+        capabilities=capabilities,
+        domain_agents=default_runtime_v3_domain_agents(),
+    )
     return ProviderBundle(
-        model=ModelProviderAdapter(
-            call=PortableActionModel(provider),
-            max_attempts=2,
-        ),
-        tools=ToolRuntimeAdapter(runtime),
-        capabilities=registry.capabilities_for_task(task),
+        model=model,
+        tools=tool_runtime,
+        capabilities=capabilities,
         verifier=PortableObjectiveVerifier(provider),
         evidence_ledger=ledger,
+        delegation_port=delegation,
     )
 
 
@@ -473,7 +486,11 @@ class HeadlessRunner:
                     )
                 }
             )
-        task = (domain_agent_registry or default_runtime_v3_domain_agents()).apply(task)
+        agent_registry = domain_agent_registry or default_runtime_v3_domain_agents()
+        task = agent_registry.apply(task)
+        context_builder = RuntimeV3ContextBuilder().with_role_catalog(
+            agent_registry.role_catalog()
+        )
         bundle = provider_builder(
             {
                 **config.provider,
@@ -509,10 +526,12 @@ class HeadlessRunner:
                 capabilities=bundle.capabilities,
                 verifier=bundle.verifier,
                 evaluator=evaluator,
+                delegation_port=bundle.delegation_port,
                 judge=bundle.judge,
                 evidence_ledger=bundle.evidence_ledger or EvidenceLedger(),
                 event_store=store,
                 max_steps=config.limits.max_steps,
+                context_builder=context_builder,
                 control_check=(
                     (lambda _run_id, _step: "cancel" if cancel_event.is_set() else None)
                     if cancel_event is not None
