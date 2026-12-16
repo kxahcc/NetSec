@@ -36,16 +36,6 @@ import {
   QUOTA_KEYS,
   QUOTA_LABEL_KEYS,
   RISK_MODES,
-  TERMINAL_HOST_RUN_STATUSES,
-  hostRunTargetLabel,
-  latestRecapHeadline,
-  llmBudgetTone,
-  llmRouteLabel,
-  memoryNames,
-  objectArrayValue,
-  stringArrayValue,
-  targetLabel,
-  tokenText,
 } from "../app-support";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -128,9 +118,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
     ? ctx.evidenceRefs.filter((item) => activeMission.evidence_refs.includes(item.evidence_id) || item.mission_id === activeMission.mission_id)
     : ctx.evidenceRefs;
   const activeConversationEvents = ctx.conversationTimeline?.events || [];
-  const activeMissionHostRuns = activeMission?.mission_type === "host_pentest"
-    ? ctx.hostRuns.filter((run) => activeMission.host_run_ids.includes(run.run_id))
-    : [];
   const latestHostMission =
     activeMission?.mission_type === "host_pentest"
       ? activeMission
@@ -155,25 +142,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           })[0] || null;
   const hostScopeMission = latestHostMission || activeMission;
   const hostScopeMissionId = hostScopeMission?.mission_id || ctx.selectedMissionId;
-  const hostScopeHostRuns =
-    hostScopeMission?.mission_type === "host_pentest"
-      ? ctx.hostRuns.filter((run) =>
-          hostScopeMission.host_run_ids.includes(run.run_id),
-        )
-      : activeMissionHostRuns;
-  const selectedHostLoopState =
-    ctx.hostTargetLoopState?.state &&
-    ctx.selectedHostRun?.run_id === ctx.hostTargetLoopState.state.host_run_id
-      ? ctx.hostTargetLoopState
-      : null;
-  const pendingHostActionGateIds = ctx.actionRequests
-    .filter(
-      (request) =>
-        ["proposed", "waiting_user", "failed"].includes(request.status) &&
-        Boolean(request.host_run_id) &&
-        request.host_run_id === ctx.selectedHostRunId,
-    )
-    .map((request) => request.gate_type);
 
   return {
     settings: (
@@ -556,64 +524,19 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
       <HostPage
         L={L}
         t={t}
-        hostRunCount={hostScopeHostRuns.length}
-        evidenceCount={activeMissionEvidence.length}
-        evidenceSyncCount={ctx.hostEvidenceSyncs.length}
-        hostModelReady={ctx.hostModelReady}
-        canCreateFromAssets={Boolean(
-          ctx.selectedAssetIds.length && !ctx.hostRuns.some((run) => ["prepared", "running"].includes(run.status)),
-        )}
-        onCreateFromAssets={() => runAction(ctx.prepareHostRuns, L("generated.prepareHostRunsFailed"))}
-        onOpenCockpit={() => openWorkspace("cockpit")}
-        onOpenSettings={() => openWorkspace("settings")}
         onOpenReports={() => openWorkspace("reports")}
         selectedMissionId={hostScopeMissionId}
         engagementId={ctx.currentEngagementId}
         runtimeV3RunId={runtimeV3RunIdForTask(ctx.selectedRuntimeTask)}
         onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
         onSelectEngagement={ctx.selectEngagementInPlace}
-        onRefresh={() =>
-          ctx.currentEngagementId &&
-          runAction(async () => {
-            await ctx.refreshEngagement(ctx.currentEngagementId);
-            if (ctx.selectedHostRunId) {
-              await ctx.loadHostRunRecovery(ctx.currentEngagementId, ctx.selectedHostRunId);
-            }
-          }, L("generated.refreshHostFailed"))
-        }
-        hostEvidenceProps={{
-          selectedHostRun: ctx.selectedHostRun,
-          artifacts: ctx.selectedHostEvidenceArtifacts,
-          artifactCounts: ctx.selectedHostEvidenceArtifactCounts,
-          hostEvidenceSyncs: ctx.hostEvidenceSyncs,
-          selectedSyncId: ctx.selectedHostEvidenceSyncId,
-          setSelectedSyncId: ctx.setSelectedHostEvidenceSyncId,
-          selectedSyncDetail: ctx.selectedHostEvidenceSyncDetail,
-          syncHostRunEvidence: ctx.syncHostRunEvidence,
-          runAction,
+        onRefresh={() => {
+          if (!ctx.currentEngagementId) return;
+          void runAction(
+            async () => ctx.refreshEngagement(ctx.currentEngagementId),
+            L("generated.refreshHostFailed"),
+          );
         }}
-        runRecoveryProps={{
-          hostRunRecovery: ctx.hostRunRecovery,
-          hostRunTargetLabel,
-          tokenText,
-          llmBudgetTone,
-          llmRouteLabel,
-          latestRecapHeadline,
-          memoryNames,
-          recoveryCheckpointInput: ctx.recoveryCheckpointInput,
-          setRecoveryCheckpointInput: ctx.setRecoveryCheckpointInput,
-          prepareResumeHostRun: ctx.prepareResumeHostRun,
-          syncHostRunEvidence: ctx.syncHostRunEvidence,
-          selectedHostRun: ctx.selectedHostRun,
-          selectedHostRunId: ctx.selectedHostRunId,
-          TERMINAL_HOST_RUN_STATUSES,
-          recoveryNotice: ctx.recoveryNotice,
-          runAction,
-        }}
-        coverageGaps={selectedHostLoopState?.state.coverage_gaps || {}}
-        domainLedger={selectedHostLoopState?.state.domain_ledger}
-        coverageDebt={selectedHostLoopState?.state.coverage_debt || []}
-        coverageStateAvailable={Boolean(selectedHostLoopState?.state)}
       />
     ),
     reports: (

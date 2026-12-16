@@ -183,3 +183,17 @@ class RuntimeV3CatalogResponse(BaseModel):
     default_max_steps: int = 96
     max_steps_limit: int = 10000
     task_package_enabled: bool = False
+
+
+class RuntimeV3PackageInstallResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["netsec.runtime_v3_package_install/1"] = (
+        "netsec.runtime_v3_package_install/1"
+    )
+    package_name: str
+    filename: str
+    sha256: str
+    archive_bytes: int
+    file_count: int
+    extracted_bytes: int

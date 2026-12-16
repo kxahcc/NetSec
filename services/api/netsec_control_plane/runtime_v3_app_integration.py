@@ -62,6 +62,15 @@ def install_runtime_v3_product_surface(
             return False
         return True
 
+    def authorize_engagement(http_request: Request, engagement_id: str) -> None:
+        owner, is_admin = owner_resolver(http_request)
+        try:
+            engagement = active_store.get_engagement(engagement_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="resource not found") from None
+        if not is_admin and engagement.owner_user_id != owner:
+            raise HTTPException(status_code=404, detail="resource not found")
+
     def authorized_scope(
         *,
         engagement_id: str,
@@ -385,10 +394,7 @@ def install_runtime_v3_product_surface(
         engagement_id: str,
         http_request: Request,
     ) -> dict[str, Any]:
-        owner, is_admin = owner_resolver(http_request)
-        engagement = active_store.get_engagement(engagement_id)
-        if not is_admin and engagement.owner_user_id != owner:
-            raise HTTPException(status_code=404, detail="resource not found")
+        authorize_engagement(http_request, engagement_id)
         return manager.catalog().model_dump(mode="json")
 
     manager = register_runtime_v3_routes(
@@ -405,6 +411,7 @@ def install_runtime_v3_product_surface(
         read_authorizer=authorize_access,
         list_authorizer=can_list,
         control_authorizer=authorize_access,
+        package_authorizer=authorize_engagement,
         engagement_run_starter=lambda engagement_id, request, http_request: (
             starter_holder["start"](engagement_id, request, http_request)
         ),

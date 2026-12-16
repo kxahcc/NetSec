@@ -24,6 +24,18 @@ function statusTone(status: string): string {
   return "blue";
 }
 
+function downloadRunReportMarkdown(runId: string, markdown: string): void {
+  const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${runId}-report.md`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -118,7 +130,18 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
           size="small"
           dataSource={view.evidence}
           renderItem={(item) => (
-            <List.Item>
+            <List.Item
+              actions={item.artifact_id ? [
+                <Button
+                  key="evidence-artifact"
+                  size="small"
+                  loading={artifactDownload.isPending}
+                  onClick={() => artifactDownload.mutate(item.artifact_id)}
+                >
+                  Download artifact
+                </Button>,
+              ] : undefined}
+            >
               <Space direction="vertical" size={2}>
                 <Text strong>{item.evidence_id}</Text>
                 <Text type="secondary">{item.kind} · {item.target}</Text>
@@ -274,9 +297,16 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       key: "report",
       label: `Report (${view.report.status})`,
       children: view.report.markdown ? (
-        <Paragraph>
-          <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{view.report.markdown}</pre>
-        </Paragraph>
+        <Space direction="vertical" style={{ width: "100%" }}>
+          {view.report.status === "final" ? (
+            <Button onClick={() => downloadRunReportMarkdown(runId, view.report.markdown)}>
+              Download Markdown
+            </Button>
+          ) : null}
+          <Paragraph>
+            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{view.report.markdown}</pre>
+          </Paragraph>
+        </Space>
       ) : <Empty description={view.report.status === "pending" ? "Report pending" : "No report"} />,
     },
   ];

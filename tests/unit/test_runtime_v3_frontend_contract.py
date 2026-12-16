@@ -42,6 +42,9 @@ def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
 def test_host_workspace_starts_and_renders_runtime_v3_without_legacy_debt_ui() -> None:
     host_page = (WEB / "features" / "host" / "HostPage.tsx").read_text(encoding="utf-8")
     host_actions = (WEB / "app" / "useAssetHostActions.ts").read_text(encoding="utf-8")
+    workspace_elements = (WEB / "app" / "consoleWorkspaceElements.tsx").read_text(
+        encoding="utf-8"
+    )
 
     assert "RuntimeV3RunPanel" in host_page
     assert "runtimeV3RunId" in host_page
@@ -53,6 +56,22 @@ def test_host_workspace_starts_and_renders_runtime_v3_without_legacy_debt_ui() -
     assert "createAgentRuntimeTask" not in host_actions
     assert "prepare_host_runs" not in host_actions
     assert "launched.task_id" in host_actions
+    for forbidden in (
+        "hostRunCount",
+        "evidenceCount",
+        "evidenceSyncCount",
+        "coverageGaps",
+        "domainLedger",
+        "coverageDebt",
+        "coverageStateAvailable",
+        "hostEvidenceProps",
+        "runRecoveryProps",
+        "coverage_debt",
+        "domain_ledger",
+    ):
+        assert forbidden not in host_page
+    for forbidden in ("hostEvidenceProps", "runRecoveryProps", "selectedHostLoopState"):
+        assert forbidden not in workspace_elements
 
 
 def test_v2_compatibility_facade_is_deleted() -> None:
@@ -79,9 +98,12 @@ def test_runtime_catalog_drives_generic_ui_without_domain_workflows() -> None:
     ).read_text(encoding="utf-8")
 
     assert "runtimeV3Catalog" in api
+    assert "uploadRuntimeV3TaskPackage" in api
     assert 'prefix="/runtime-v3"' in route
     assert "/engagements/{engagement_id}/catalog" in route
+    assert "/engagements/{engagement_id}/packages:upload" in route
     assert "RuntimeV3CatalogResponse" in route
+    assert "RuntimeV3PackageInstallResponse" in route
     assert "catalog.task_types" in composer
     assert "catalog.capability_packs" in composer
     assert "catalog.environments" in composer
@@ -89,6 +111,10 @@ def test_runtime_catalog_drives_generic_ui_without_domain_workflows() -> None:
     assert "environment_profile" in composer
     assert "resource_scope_targets" in composer
     assert "task_package" in composer
+    assert "task_package_enabled" in composer
+    assert "FormData" in composer
+    assert "packageUpload" in composer
+    assert "Upload task package" in composer
     for forbidden in (
         'task_type === "cloud"',
         'task_type === "osint"',
@@ -106,9 +132,13 @@ def test_run_panel_projects_provenance_and_downloads_artifacts() -> None:
     types = (WEB / "types" / "runtime-v3.ts").read_text(encoding="utf-8")
 
     assert "downloadRuntimeV3Artifact" in panel
+    assert "downloadRunReportMarkdown" in panel
+    assert "view.report.status === \"final\"" in panel
+    assert "item.artifact_id" in panel
     assert "agent_role" in panel
     assert "environment_id" in panel
     assert "capability_packs" in panel
     assert "resource_scope_targets" in panel
     assert "task_package" in types
     assert "RuntimeV3CatalogResponse" in types
+    assert "RuntimeV3PackageInstallResponse" in types

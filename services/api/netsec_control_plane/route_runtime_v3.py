@@ -4,9 +4,9 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -28,9 +28,11 @@ from .runtime_v3_api_models import (  # noqa: E402
     RuntimeV3ApprovalDecision,
     RuntimeV3CatalogResponse,
     RuntimeV3EngagementRunCreateRequest,
+    RuntimeV3PackageInstallResponse,
     RuntimeV3RunControlRequest,
     RuntimeV3RunRequest,
 )
+from .runtime_v3_packages import MAX_ARCHIVE_BYTES  # noqa: E402
 
 
 def create_runtime_v3_router(
@@ -44,9 +46,11 @@ def create_runtime_v3_router(
     resume_controller: Callable[[str], Any] | None = None,
     cancel_controller: Callable[..., Any] | None = None,
     artifact_reader: Callable[[str, str], tuple[bytes, str]] | None = None,
+    package_installer: Callable[[str, str, bytes], Mapping[str, object]] | None = None,
     read_authorizer: Callable[[Request, str], None] | None = None,
     list_authorizer: Callable[[Request, str], bool] | None = None,
     control_authorizer: Callable[[Request, str], None] | None = None,
+    package_authorizer: Callable[[Request, str], None] | None = None,
 ) -> APIRouter:
     _ensure_runtime_paths()
     from netsec_agent_framework.runtime_v3 import (
@@ -130,6 +134,45 @@ def create_runtime_v3_router(
                 detail="Runtime V3 catalog is unavailable",
             )
         return catalog_provider(engagement_id, http_request)
+
+    @router.post(
+        "/engagements/{engagement_id}/packages:upload",
+        response_model=RuntimeV3PackageInstallResponse,
+        status_code=201,
+    )
+    async def upload_runtime_v3_task_package(
+        engagement_id: str,
+        http_request: Request,
+        package_name: str = Form(..., min_length=1, max_length=120),
+        file: UploadFile = File(...),
+    ) -> Any:
+        authorize(package_authorizer, http_request, engagement_id)
+        if package_installer is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Runtime V3 task-package installation is unavailable",
+            )
+        try:
+            content = await file.read(MAX_ARCHIVE_BYTES + 1)
+        finally:
+            await file.close()
+        if len(content) > MAX_ARCHIVE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="task package archive exceeds 50 MiB",
+            )
+        filename = file.filename or "task-package"
+        try:
+            return await asyncio.to_thread(
+                package_installer,
+                package_name,
+                filename,
+                content,
+            )
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
 
     @router.get("/runs/{run_id}")
     def get_runtime_v3_run(run_id: str, http_request: Request) -> Any:
@@ -348,6 +391,7 @@ def register_runtime_v3_routes(
     artifact_directory: str,
     workspace_directory: str,
     package_directory: str = "",
+    package_authorizer: Callable[[Request, str], None] | None = None,
     model_config_store: Any,
     mcp_config_store: Any | None = None,
     adapter_registry: Any | None = None,
@@ -366,6 +410,7 @@ def register_runtime_v3_routes(
     from .runtime_v3_adapters import load_adapter_registry
     from .runtime_v3_environment import load_execution_environment
     from .runtime_v3_execution import RuntimeV3RunManager
+    from .runtime_v3_packages import install_task_package
 
     store = RuntimeV3SQLiteStore(database_path)
     manager = RuntimeV3RunManager(
@@ -382,6 +427,23 @@ def register_runtime_v3_routes(
         memory=memory_port,
         context_builder=context_builder,
     )
+    package_installer = None
+    if manager.package_directory is not None:
+        package_root = manager.package_directory
+
+        def install_package(
+            package_name: str,
+            filename: str,
+            content: bytes,
+        ) -> Mapping[str, object]:
+            return install_task_package(
+                package_root,
+                package_name=package_name,
+                filename=filename,
+                content=content,
+            )
+
+        package_installer = install_package
     router = create_runtime_v3_router(
         store,
         run_starter=run_starter,
@@ -392,9 +454,11 @@ def register_runtime_v3_routes(
         resume_controller=manager.resume,
         cancel_controller=manager.cancel,
         artifact_reader=manager.artifact_content,
+        package_installer=package_installer,
         read_authorizer=read_authorizer,
         list_authorizer=list_authorizer,
         control_authorizer=control_authorizer,
+        package_authorizer=package_authorizer,
     )
     # The control-plane app already owns a catch-all static route; extending the
     # router directly keeps these exact read-only API paths ahead of that fallback.

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sys
+import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import yaml
@@ -15,8 +17,15 @@ from netsec_control_plane import InMemoryControlPlaneStore, ServerSettings, crea
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
 
 
-def _client(tmp_path: Path, monkeypatch) -> TestClient:
+def _client(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    auth_enabled: bool = False,
+    allow_self_registration: bool = False,
+) -> TestClient:
     monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
+    monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "AdminPass123!")
     model_store = LocalModelConfigStore(
         ModelProviderDefaults(),
         config_path=tmp_path / "config" / "model-provider.json",
@@ -25,6 +34,14 @@ def _client(tmp_path: Path, monkeypatch) -> TestClient:
     )
     settings = ServerSettings(
         agent_worker_mode="disabled",
+        auth_enabled=auth_enabled,
+        allow_self_registration=allow_self_registration,
+        runtime_v3_database_path=str(tmp_path / "runtime-v3.sqlite3"),
+        runtime_v3_memory_enabled=False,
+        runtime_v3_artifact_directory=str(tmp_path / "artifacts"),
+        runtime_v3_workspace_directory=str(tmp_path / "workspaces"),
+        runtime_v3_package_directory=str(tmp_path / "packages"),
+        runtime_v3_auto_recover=False,
     )
     client = TestClient(
         create_app(
@@ -33,16 +50,17 @@ def _client(tmp_path: Path, monkeypatch) -> TestClient:
             settings=settings,
         )
     )
-    created = client.post(
-        "/engagements",
-        json={
-            "engagement_id": "eng-v3-scope",
-            "title": "V3 scope fixture",
-            "root_domains": ["example.test"],
-            "risk_mode": "manual_review",
-        },
-    )
-    assert created.status_code == 200, created.text
+    if not auth_enabled:
+        created = client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-v3-scope",
+                "title": "V3 scope fixture",
+                "root_domains": ["example.test"],
+                "risk_mode": "manual_review",
+            },
+        )
+        assert created.status_code == 200, created.text
     return client
 
 
@@ -113,6 +131,7 @@ def test_runtime_v3_openapi_exposes_catalog_and_server_owned_profile(
 
     schema = client.get("/openapi.json").json()
     assert "/runtime-v3/engagements/{engagement_id}/catalog" in schema["paths"]
+    assert "/runtime-v3/engagements/{engagement_id}/packages:upload" in schema["paths"]
     request_schema = schema["components"]["schemas"][
         "RuntimeV3EngagementRunCreateRequest"
     ]
@@ -123,6 +142,110 @@ def test_runtime_v3_openapi_exposes_catalog_and_server_owned_profile(
     assert {"task_types", "roles", "capability_packs", "environments"} <= set(
         catalog_schema["properties"]
     )
+    installed_schema = schema["components"]["schemas"][
+        "RuntimeV3PackageInstallResponse"
+    ]
+    assert {
+        "package_name",
+        "filename",
+        "sha256",
+        "archive_bytes",
+        "file_count",
+        "extracted_bytes",
+    } <= set(installed_schema["properties"])
+
+
+def _zip_bytes(name: str, content: bytes) -> bytes:
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def test_runtime_v3_task_package_upload_installs_once_under_controlled_root(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    payload = _zip_bytes("task/objective.txt", b"assess only the declared scope")
+
+    uploaded = client.post(
+        "/runtime-v3/engagements/eng-v3-scope/packages:upload",
+        data={"package_name": "fixture-task"},
+        files={"file": ("fixture-task.zip", payload, "application/zip")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    result = uploaded.json()
+    assert result["schema_version"] == "netsec.runtime_v3_package_install/1"
+    assert result["package_name"] == "fixture-task"
+    assert result["archive_bytes"] == len(payload)
+    assert result["file_count"] == 1
+    assert (tmp_path / "packages" / "fixture-task" / "task" / "objective.txt").read_bytes() == b"assess only the declared scope"
+
+    duplicate = client.post(
+        "/runtime-v3/engagements/eng-v3-scope/packages:upload",
+        data={"package_name": "fixture-task"},
+        files={"file": ("fixture-task.zip", payload, "application/zip")},
+    )
+    assert duplicate.status_code == 409
+
+
+def test_runtime_v3_task_package_upload_rejects_escape_and_non_owner(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(
+        tmp_path,
+        monkeypatch,
+        auth_enabled=True,
+        allow_self_registration=True,
+    )
+    alice = client.post(
+        "/auth/register",
+        json={"username": "alice", "password": "AlicePass123!"},
+    )
+    bob = client.post(
+        "/auth/register",
+        json={"username": "bob", "password": "BobPass123!"},
+    )
+    assert alice.status_code == 200, alice.text
+    assert bob.status_code == 200, bob.text
+    alice_headers = {
+        "Authorization": f"Bearer {alice.json()['tokens']['access_token']}"
+    }
+    bob_headers = {
+        "Authorization": f"Bearer {bob.json()['tokens']['access_token']}"
+    }
+    engagement = client.post(
+        "/engagements",
+        headers=alice_headers,
+        json={
+            "engagement_id": "eng-v3-package-auth",
+            "title": "Package authorization fixture",
+            "root_domains": ["example.test"],
+            "risk_mode": "manual_review",
+        },
+    )
+    assert engagement.status_code == 200, engagement.text
+    archive = _zip_bytes("../escape.txt", b"must not be written")
+
+    denied = client.post(
+        "/runtime-v3/engagements/eng-v3-package-auth/packages:upload",
+        headers=bob_headers,
+        data={"package_name": "escape-task"},
+        files={"file": ("escape.zip", archive, "application/zip")},
+    )
+    assert denied.status_code == 404
+
+    rejected = client.post(
+        "/runtime-v3/engagements/eng-v3-package-auth/packages:upload",
+        headers=alice_headers,
+        data={"package_name": "escape-task"},
+        files={"file": ("escape.zip", archive, "application/zip")},
+    )
+    assert rejected.status_code == 400
+    assert not (tmp_path / "escape.txt").exists()
+    assert not (tmp_path / "packages" / "escape-task").exists()
 
 
 def test_engagement_v3_run_rejects_unapproved_assets_and_evaluatorless_modes(

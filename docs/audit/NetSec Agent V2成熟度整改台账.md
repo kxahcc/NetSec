@@ -4051,6 +4051,28 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
+
+继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：
+
+- 新增 `POST /runtime-v3/engagements/{id}/packages:upload`，只允许 engagement
+  owner/admin；支持 ZIP/TAR/TGZ，限制 50 MiB 压缩、512 MiB 解压和 4,096 entries；
+- 拒绝绝对路径、路径逃逸、重复/大小写碰撞路径、symlink、hardlink、特殊文件、
+  加密 ZIP、畸形包和覆盖已有包；先在包根内暂存，再原子安装，永不执行包内容；
+- 安装响应只返回包名、文件名、SHA-256、字节数、文件数和条目数；通用 Composer
+  只上传并把返回包名写回 Run provenance；
+- Run Detail 增加 evidence→artifact 下载和 final report Markdown 下载；下载只消费
+  canonical V3 投影，不在浏览器伪造报告正文；
+- Host workspace 删除 legacy run count、evidence sync、coverage gap、domain ledger、
+  coverage debt、host evidence/recovery props 链，只消费选中 mission/engagement 和
+  Runtime V3 run；历史数据保留为只读，不做破坏性删除；
+- 空 package directory 不再退化成当前目录；畸形压缩包稳定映射为 4xx，并补齐
+  大小写碰撞和特殊文件的 fail-first 回归。
+
+验证：新增加载/越权/路径逃逸/链接/特殊文件/覆盖/畸形包/大小写碰撞测试，Runtime V3
+定向 `52 passed`；Ruff、TypeScript typecheck 通过。未启动 live run；浏览器端 E2E
+仍未执行，不冒充完成。
+
 ### R268 Phase 1 product catalog and generic frontend contract（2026-12-16）
 
 按统一路线先完成产品合同层，再继续能力 Wave 3：

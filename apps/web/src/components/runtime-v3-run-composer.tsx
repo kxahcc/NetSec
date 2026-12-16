@@ -1,9 +1,9 @@
 import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Typography } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../api";
-import type { RuntimeV3CatalogResponse } from "../types";
+import type { RuntimeV3CatalogResponse, RuntimeV3PackageInstallResponse } from "../types";
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -37,6 +37,7 @@ export function RuntimeV3RunComposer({
   const [form] = Form.useForm<ComposerValues>();
   const queryClient = useQueryClient();
   const initialized = useRef(false);
+  const [packageFile, setPackageFile] = useState<File | null>(null);
   const catalogQuery = useQuery({
     queryKey: ["runtime-v3-catalog", engagementId],
     queryFn: () => api.runtimeV3Catalog(engagementId) as Promise<RuntimeV3CatalogResponse>,
@@ -96,6 +97,21 @@ export function RuntimeV3RunComposer({
       form.setFieldsValue({ adapter_id: undefined });
     }
   }, [adapterOptions, form]);
+  const packageUpload = useMutation({
+    mutationFn: async () => {
+      const packageName = String(form.getFieldValue("task_package") || "").trim();
+      if (!packageName) throw new Error("Enter a task package id before uploading.");
+      if (!packageFile) throw new Error("Choose a task package archive before uploading.");
+      const body = new FormData();
+      body.append("package_name", packageName);
+      body.append("file", packageFile);
+      return api.uploadRuntimeV3TaskPackage(engagementId, body) as Promise<RuntimeV3PackageInstallResponse>;
+    },
+    onSuccess: (installed) => {
+      form.setFieldValue("task_package", installed.package_name);
+      setPackageFile(null);
+    },
+  });
   const create = useMutation({
     mutationFn: async (values: ComposerValues) => {
       const objective = values.objective.trim();
@@ -116,6 +132,8 @@ export function RuntimeV3RunComposer({
     },
     onSuccess: async (launched) => {
       form.resetFields();
+      packageUpload.reset();
+      setPackageFile(null);
       if (catalog) {
         form.setFieldsValue({
           task_type: catalog.default_task_type,
@@ -177,9 +195,40 @@ export function RuntimeV3RunComposer({
             <TextArea rows={2} placeholder="One approved asset id per line; leave empty to use the engagement scope." />
           </Form.Item>
           {catalog.task_package_enabled ? (
-            <Form.Item name="task_package" label="Task package (optional)">
-              <Input placeholder="Package id under the controlled runtime package root" />
-            </Form.Item>
+            <>
+              <Form.Item name="task_package" label="Task package (optional)">
+                <Input placeholder="Package id under the controlled runtime package root" />
+              </Form.Item>
+              <Space wrap align="center">
+                <input
+                  key={packageFile ? packageFile.name : "no-package-file"}
+                  type="file"
+                  accept=".zip,.tar,.tar.gz,.tgz,application/zip,application/gzip,application/x-tar"
+                  onChange={(event) => setPackageFile(event.target.files?.[0] || null)}
+                />
+                <Button
+                  loading={packageUpload.isPending}
+                  disabled={!packageFile}
+                  onClick={() => packageUpload.mutate()}
+                >
+                  Upload task package
+                </Button>
+                <Text type="secondary">
+                  {packageFile ? packageFile.name : "No archive selected"}
+                </Text>
+              </Space>
+              {packageUpload.isError ? (
+                <Alert type="error" showIcon message={(packageUpload.error as Error).message} />
+              ) : null}
+              {packageUpload.data ? (
+                <Alert
+                  type="success"
+                  showIcon
+                  message={`Installed ${packageUpload.data.package_name}`}
+                  description={`${packageUpload.data.file_count} files · sha256 ${packageUpload.data.sha256.slice(0, 16)}…`}
+                />
+              ) : null}
+            </>
           ) : null}
         </Space>
         {create.isError ? <Alert type="error" showIcon message={(create.error as Error).message} /> : null}

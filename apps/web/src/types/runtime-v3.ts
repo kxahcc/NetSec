@@ -222,3 +222,13 @@ export interface RuntimeV3CatalogResponse {
   max_steps_limit: number;
   task_package_enabled: boolean;
 }
+
+export interface RuntimeV3PackageInstallResponse {
+  schema_version: "netsec.runtime_v3_package_install/1";
+  package_name: string;
+  filename: string;
+  sha256: string;
+  archive_bytes: number;
+  file_count: number;
+  extracted_bytes: number;
+}

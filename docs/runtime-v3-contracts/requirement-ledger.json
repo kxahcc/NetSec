@@ -2765,6 +2765,65 @@
       "blocking": true,
       "notes": "RunSummary projects Role/profile, capability packs, environment id/kind, adapter, network/resource scope and task package provenance. The frontend renders these fields and can download run-bound artifacts through the existing V3 endpoint.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-TASK-PACKAGE-UPLOAD",
+      "phase": "6",
+      "owner": "product-api-frontend",
+      "status": "verified",
+      "design_section": "17-phase-6-api-frontend-migration; controlled task-package upload",
+      "tests": [
+        "tests/unit/test_runtime_v3_packages.py",
+        "tests/unit/test_runtime_v3_scope_api.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "services/api/netsec_control_plane/runtime_v3_packages.py",
+        "services/api/netsec_control_plane/runtime_v3_api_models.py",
+        "services/api/netsec_control_plane/route_runtime_v3.py",
+        "services/api/netsec_control_plane/runtime_v3_app_integration.py",
+        "apps/web/src/api.ts",
+        "apps/web/src/types/runtime-v3.ts",
+        "apps/web/src/components/runtime-v3-run-composer.tsx"
+      ],
+      "blocking": true,
+      "notes": "The engagement-scoped upload endpoint is owner/admin authorized and installs bounded ZIP/TAR packages atomically under the configured root. It rejects traversal, links, special files, malformed archives, case collisions and overwrite attempts, returns provenance only, and never executes package content.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-HOST-PRODUCT-SURFACE",
+      "phase": "6",
+      "owner": "frontend-product",
+      "status": "verified",
+      "design_section": "17-phase-6-api-frontend-migration; Host product surface consumes V3 only",
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "apps/web/src/features/host/HostPage.tsx",
+        "apps/web/src/app/consoleWorkspaceElements.tsx"
+      ],
+      "blocking": true,
+      "notes": "The Host workspace receives only selected mission/engagement and Runtime V3 run identity. Legacy Host counts, coverage/debt/domain-ledger metrics and evidence/recovery props are removed from this surface while historical records remain untouched.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-REPORT-EVIDENCE-DOWNLOAD",
+      "phase": "6",
+      "owner": "frontend-product",
+      "status": "verified",
+      "design_section": "17-phase-6-api-frontend-migration; canonical evidence and final report access",
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "apps/web/src/components/runtime-v3-run-panel.tsx",
+        "apps/web/src/api.ts",
+        "apps/web/src/types/runtime-v3.ts"
+      ],
+      "blocking": true,
+      "notes": "Evidence rows with artifact bindings download through the run-scoped artifact endpoint, and only a final canonical report can be downloaded as Markdown. The browser never fabricates missing report content.",
+      "verification_scope": "product"
     }
   ]
 }

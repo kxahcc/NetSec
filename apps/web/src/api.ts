@@ -1330,6 +1330,11 @@ export const api = {
     requestJson(
       `/runtime-v3/engagements/${encodeURIComponent(engagementId)}/catalog`,
     ),
+  uploadRuntimeV3TaskPackage: (engagementId: string, body: FormData) =>
+    requestForm(
+      `/runtime-v3/engagements/${encodeURIComponent(engagementId)}/packages:upload`,
+      body,
+    ),
   downloadRuntimeV3Artifact: (runId: string, artifactId: string) =>
     downloadFile(
       `/runtime-v3/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactId)}`,

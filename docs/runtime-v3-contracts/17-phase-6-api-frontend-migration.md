@@ -23,6 +23,26 @@ headers/bodies, model secrets or platform control state.
 Run creation accepts `environment_profile` as a server-owned choice. Explicit
 `environment` and `environment_profile` together fail closed.
 
+## Controlled task-package upload
+
+When the selected run contract enables task packages, the product API exposes:
+
+`POST /runtime-v3/engagements/{engagement_id}/packages:upload`.
+
+The endpoint is engagement-owner/admin authorized, accepts multipart
+`package_name` plus a `.zip`, `.tar`, `.tar.gz` or `.tgz` archive, and installs
+it under the configured Runtime V3 package root. Installation is bounded to 50
+MiB compressed, 512 MiB extracted and 4,096 entries; extraction rejects path
+escape, drive/UNC paths, duplicate or case-colliding paths, symlinks,
+hardlinks, special files, encrypted ZIP members, malformed archives and
+overwrite attempts. Installation stages atomically and never executes or
+semantically interprets package content. The response contains package name,
+filename, SHA-256, archive bytes, file count and extracted bytes only.
+
+The generic Composer may upload a selected archive, then uses the returned
+package name as Run provenance. The package itself is not a workflow, prompt
+override or platform instruction stream.
+
 The former V2 compatibility projection has been deleted. It was unused by the
 active frontend and preserved a second presentation contract that could drift
 from `RuntimeV3RunViewModel`.
@@ -43,6 +63,17 @@ scope prefixes, approved asset ids, task package and max steps. It does not
 hardcode per-domain forms or tool sequences; server-side business logic
 validates scope, environment allowlists and evaluator authority.
 
+Run Detail links each evidence row with an artifact binding to the existing
+run-scoped artifact download endpoint. A final report can be downloaded as
+Markdown from the canonical `ReportView`; the browser does not synthesize
+missing report content.
+
+The Host workspace now consumes only the selected mission/engagement and
+Runtime V3 run projection. Legacy Host run counts, evidence sync counts,
+coverage gaps, domain ledger, coverage debt and recovery payloads are no
+longer passed into the Host product surface. Historical records remain
+read-only data and are not deleted by this presentation boundary.
+
 New execution is V3-only. Historical runs may remain as read-only migration
 data, but no active frontend or API may use them to define the V3 model surface.
 Active product tasks are linked by `metadata.runtime_v3_run_id`.
@@ -50,4 +81,5 @@ Active product tasks are linked by `metadata.runtime_v3_run_id`.
 ## Exit gate
 
 Phase 6 is `passed` only when V3 API tests, frontend typecheck/build,
+package-upload security contracts, provenance/download contracts,
 no-compatibility guards and the clean-commit release regression pass.

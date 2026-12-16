@@ -184,9 +184,12 @@ class RuntimeV3RunManager:
         self.store = store
         self.artifact_directory = Path(artifact_directory)
         self.workspace_directory = Path(workspace_directory)
-        self.package_directory = (
-            Path(package_directory) if package_directory is not None else None
+        package_value = (
+            str(package_directory).strip()
+            if package_directory is not None
+            else ""
         )
+        self.package_directory = Path(package_value) if package_value else None
         self.model_status_provider = model_status_provider
         self.secret_provider = secret_provider
         self.provider_factory = provider_factory
