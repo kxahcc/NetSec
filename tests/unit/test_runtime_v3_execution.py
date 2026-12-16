@@ -1105,6 +1105,12 @@ def test_product_catalog_derives_options_from_registered_runtime_data(
     assert all(item.delegation_enabled for item in catalog.roles)
     assert any(item.pack_id == "cloud" for item in catalog.capability_packs)
     assert any(item.pack_id == "pwn-interactive" for item in catalog.capability_packs)
+    assert {
+        "api-graphql",
+        "whitebox-sourcegraph",
+        "binary-formats",
+        "forensics-sqlite",
+    } <= {item.pack_id for item in catalog.capability_packs}
     assert {item.profile_id for item in catalog.environments} >= {
         "kali-full",
         "container-portable",

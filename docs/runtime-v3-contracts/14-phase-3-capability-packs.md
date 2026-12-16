@@ -82,15 +82,24 @@ Current first-party pack depth includes:
   protocol hierarchy. Missing binaries remain explicit observation errors and do not crash the run;
 - safe ZIP/TAR listing and generic flag-candidate discovery in `ctf`. A flag candidate is an
   observation only and never an accepted result without an evaluator or verifier.
+- GraphQL SDL and introspection JSON analysis in `api-graphql`, including root
+  operations, arguments, input/enum types and deprecation metadata;
+- bounded Python/JavaScript/TypeScript symbol, import and Python call graph
+  projection in `whitebox-sourcegraph`;
+- PE and Mach-O structural inspection in `binary-formats`, including headers,
+  sections/segments, dylibs, UUID and code-signature metadata;
+- isolated-copy SQLite schema, pragma and bounded row inspection in
+  `forensics-sqlite`, preserving original evidence bytes while capturing WAL/SHM
+  sidecars when present.
 
 `capability.search` returns the manifest hash and provenance for each match and
 records the full active manifests in its observation. Activation includes the
 pack's dependency closure inside the environment allow-list; a disallowed or
 missing dependency cannot be partially activated.
 
-These domain primitives are a frozen experiment set. They are evidence for the
-capability-pack boundary, not permission to continue stacking providers before
-the control-plane decomposition and architecture gates pass.
+These domain primitives are regression fixtures for the capability-pack
+boundary. Later capability waves add declarative packs and provider handlers
+without modifying Kernel, Judge, termination, settlement or command parsing.
 
 ## Implementation sequence
 

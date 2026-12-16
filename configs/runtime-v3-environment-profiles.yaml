@@ -30,6 +30,10 @@ profiles:
       - pwn-interactive
       - adversarial-telemetry
       - host-ad-deep
+      - api-graphql
+      - whitebox-sourcegraph
+      - binary-formats
+      - forensics-sqlite
     available_providers: [internal_service, native_process, python_runtime]
   container-portable:
     kind: container
@@ -60,6 +64,10 @@ profiles:
       - pwn-interactive
       - adversarial-telemetry
       - host-ad-deep
+      - api-graphql
+      - whitebox-sourcegraph
+      - binary-formats
+      - forensics-sqlite
     available_providers: [internal_service, container_process, python_runtime]
     limits:
       container:

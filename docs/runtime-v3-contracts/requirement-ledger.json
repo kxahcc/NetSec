@@ -2683,6 +2683,28 @@
       "verification_scope": "product"
     },
     {
+      "requirement_id": "V3-CAPABILITY-DEPTH-WAVE3",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; Wave 3 API, source, binary-format and forensic depth",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave3.py",
+        "tests/unit/test_runtime_v3_capability_packs.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/api_graphql_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/source_graph_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/binary_format_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/sqlite_forensics_pack.py",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Wave 3 adds declarative read-only packs for GraphQL schema analysis, bounded Python/JavaScript/TypeScript source graphs, PE/Mach-O structural parsing, and isolated-copy SQLite forensic inspection. All outputs remain bounded, workspace-confined, model-selected and automatically captured through ToolRuntime/evidence; no Kernel, Judge, termination, settlement, command-parser or frontend workflow branch is added.",
+      "verification_scope": "product"
+    },
+    {
       "requirement_id": "V3-NO-DOMAIN-WORKFLOW-GUARD",
       "phase": "3",
       "owner": "architecture",

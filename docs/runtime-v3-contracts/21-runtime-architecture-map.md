@@ -42,6 +42,11 @@ terminal state or mutate event payloads directly.
 | `runtime_v3/capability_packs.py` | Allowed/active pack catalog, search/activation and cleanup hooks | Benchmark policy or model preference |
 | `runtime_v3/domain_packs.py` | Declarative domain capabilities and persistent session handlers | Kernel lifecycle or durable truth |
 | `runtime_v3/domain_primitives.py` | Pure first-party crypto/binary/forensics/CTF inspection primitives | Workflow state, claim acceptance or target exploration policy |
+| `runtime_v3/capability_pack_support.py` | Shared workspace input confinement and read-only pack descriptor helpers | Capability selection, scope policy or target exploration |
+| `runtime_v3/api_graphql_pack.py` | GraphQL SDL/introspection schema parsing and factual operation/type projection | Network probing, exploit reasoning or workflow sequencing |
+| `runtime_v3/source_graph_pack.py` | Bounded source symbol/import/Python-call graph parsing | Vulnerability conclusions, tool selection or fixed analysis stages |
+| `runtime_v3/binary_format_pack.py` | PE/Mach-O structural metadata parsing | Exploit development, shell execution or acceptance decisions |
+| `runtime_v3/sqlite_forensics_pack.py` | Isolated-copy SQLite schema/sample/quick-check inspection | Original-evidence mutation or forensic conclusions |
 | `runtime_v3/external_domain_tools.py` | Fixed-argv wrappers around installed read-only domain CLIs | Shell-command synthesis, policy decisions or target state |
 | `runtime_v3/approvals.py` | Action-bound approval identity, expiry and durable decision semantics | Target exploration |
 | `runtime_v3/evidence.py` | Evidence/claim/verdict/finding canonical chain | Shell, HTTP or browser execution |

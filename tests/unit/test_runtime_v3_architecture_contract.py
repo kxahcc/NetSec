@@ -78,6 +78,10 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
         "pwn-interactive",
         "adversarial-telemetry",
         "host-ad-deep",
+        "api-graphql",
+        "whitebox-sourcegraph",
+        "binary-formats",
+        "forensics-sqlite",
     )
 
     capabilities = (
@@ -191,7 +195,14 @@ def test_core_loop_has_no_security_domain_branches_or_tool_sequences() -> None:
 
 
 def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:
-    for name in ("extended_security_packs.py", "advanced_security_packs.py"):
+    for name in (
+        "extended_security_packs.py",
+        "advanced_security_packs.py",
+        "api_graphql_pack.py",
+        "source_graph_pack.py",
+        "binary_format_pack.py",
+        "sqlite_forensics_pack.py",
+    ):
         path = RUNTIME / name
         source = path.read_text(encoding="utf-8")
         assert "task_type" not in source

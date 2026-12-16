@@ -66,6 +66,10 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "pwn-interactive",
         "adversarial-telemetry",
         "host-ad-deep",
+        "api-graphql",
+        "whitebox-sourcegraph",
+        "binary-formats",
+        "forensics-sqlite",
     ]
     assert set(config["runtime"]) == {
         "environment",

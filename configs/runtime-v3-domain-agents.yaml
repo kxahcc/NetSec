@@ -55,6 +55,7 @@ agents:
 
   - task_types: [api]
     pack_id: web-api
+    supporting_pack_ids: [api-schema, api-graphql]
     profile:
       profile_id: runtime-v3-api-agent
       version: "1"
@@ -90,6 +91,7 @@ agents:
 
   - task_types: [whitebox]
     pack_id: exec-whitebox
+    supporting_pack_ids: [whitebox-sourcegraph]
     profile:
       profile_id: runtime-v3-whitebox-agent
       version: "1"
@@ -158,6 +160,7 @@ agents:
 
   - task_types: [reverse]
     pack_id: binary-re
+    supporting_pack_ids: [binary-formats]
     profile:
       profile_id: runtime-v3-reverse-agent
       version: "1"
@@ -192,6 +195,7 @@ agents:
 
   - task_types: [forensics]
     pack_id: forensics
+    supporting_pack_ids: [forensics-sqlite]
     profile:
       profile_id: runtime-v3-forensics-agent
       version: "1"

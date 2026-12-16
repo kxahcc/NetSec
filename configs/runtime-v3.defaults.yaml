@@ -49,4 +49,8 @@ runtime:
       - pwn-interactive
       - adversarial-telemetry
       - host-ad-deep
+      - api-graphql
+      - whitebox-sourcegraph
+      - binary-formats
+      - forensics-sqlite
 

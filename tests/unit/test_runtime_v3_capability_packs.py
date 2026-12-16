@@ -88,6 +88,10 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "pwn-interactive",
         "adversarial-telemetry",
         "host-ad-deep",
+        "api-graphql",
+        "whitebox-sourcegraph",
+        "binary-formats",
+        "forensics-sqlite",
     )
 
 

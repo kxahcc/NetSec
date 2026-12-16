@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import base64
+import binascii
+from pathlib import Path
+from typing import Any, Mapping
+
+from netsec_runtime_v3_contracts import (
+    CapabilityDescriptor,
+    CapabilityProviderKind,
+    EffectClass,
+)
+
+from .arguments import CapabilityArgumentError
+
+
+TEXT_INPUT_LIMIT = 2 * 1024 * 1024
+BINARY_INPUT_LIMIT = 32 * 1024 * 1024
+
+
+def descriptor(
+    capability_id: str,
+    domains: tuple[str, ...],
+    description: str,
+    *,
+    input_schema: Mapping[str, Any],
+    scope_type: str = "none",
+    metadata: Mapping[str, Any] | None = None,
+) -> CapabilityDescriptor:
+    return CapabilityDescriptor(
+        capability_id=capability_id,
+        domains=domains,
+        description=description,
+        input_schema=dict(input_schema),
+        requires_scope=scope_type != "none",
+        scope_type=scope_type,
+        effect_class=EffectClass.READ_ONLY,
+        supports_cleanup=False,
+        risk="low",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        metadata=dict(metadata or {}),
+    )
+
+
+def workspace_path(
+    workspace: Path,
+    value: Any,
+    *,
+    required: bool = True,
+) -> Path | None:
+    raw = str(value or "").strip()
+    if not raw:
+        if required:
+            raise CapabilityArgumentError("path is required")
+        return None
+    root = workspace.resolve()
+    normalized = raw.replace("\\", "/")
+    if normalized.startswith("/workspace/"):
+        normalized = normalized.split("/workspace/", 1)[1]
+    candidate = Path(normalized)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise CapabilityArgumentError("path is outside the task workspace") from exc
+    return resolved
+
+
+def load_text_input(
+    arguments: Mapping[str, Any],
+    workspace: Path,
+    *,
+    max_bytes: int = TEXT_INPUT_LIMIT,
+    label: str = "text input",
+) -> tuple[str, str]:
+    raw_data = arguments.get("data")
+    if raw_data is not None:
+        if not isinstance(raw_data, str):
+            raise CapabilityArgumentError(f"{label} data must be text")
+        if len(raw_data.encode("utf-8")) > max_bytes:
+            raise CapabilityArgumentError(f"{label} exceeds {max_bytes} bytes")
+        return raw_data, "inline"
+    raw_path = str(arguments.get("path") or "").strip()
+    if not raw_path:
+        raise CapabilityArgumentError(f"{label} requires data or path")
+    path = workspace_path(workspace, raw_path)
+    if path is None or not path.is_file():
+        raise CapabilityArgumentError(f"{label} path must be a workspace file")
+    if path.stat().st_size > max_bytes:
+        raise CapabilityArgumentError(f"{label} exceeds {max_bytes} bytes")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise CapabilityArgumentError(f"{label} must be UTF-8 text") from exc
+    return text, f"workspace:{path.relative_to(workspace.resolve()).as_posix()}"
+
+
+def load_binary_input(
+    arguments: Mapping[str, Any],
+    workspace: Path,
+    *,
+    max_bytes: int = BINARY_INPUT_LIMIT,
+    label: str = "binary input",
+) -> tuple[bytes, str]:
+    encoded = arguments.get("base64")
+    if encoded is not None:
+        try:
+            data = base64.b64decode(str(encoded), validate=True)
+        except (binascii.Error, TypeError, ValueError) as exc:
+            raise CapabilityArgumentError(f"{label} base64 is invalid") from exc
+        if len(data) > max_bytes:
+            raise CapabilityArgumentError(f"{label} exceeds {max_bytes} bytes")
+        return data, "inline"
+    raw_path = str(arguments.get("path") or "").strip()
+    if not raw_path:
+        raise CapabilityArgumentError(f"{label} requires base64 or path")
+    path = workspace_path(workspace, raw_path)
+    if path is None or not path.is_file():
+        raise CapabilityArgumentError(f"{label} path must be a workspace file")
+    if path.stat().st_size > max_bytes:
+        raise CapabilityArgumentError(f"{label} exceeds {max_bytes} bytes")
+    return path.read_bytes(), f"workspace:{path.relative_to(workspace.resolve()).as_posix()}"
+
+
+def bounded_int(
+    arguments: Mapping[str, Any],
+    name: str,
+    *,
+    default: int,
+    minimum: int,
+    maximum: int,
+) -> int:
+    raw = arguments.get(name, default)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise CapabilityArgumentError(f"{name} must be an integer")
+    if raw < minimum or raw > maximum:
+        raise CapabilityArgumentError(
+            f"{name} must be between {minimum} and {maximum}"
+        )
+    return raw
