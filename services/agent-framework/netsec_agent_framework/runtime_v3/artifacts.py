@@ -55,4 +55,17 @@ class ArtifactStore:
         path = self.root / digest
         if not path.is_file():
             raise FileNotFoundError(path)
-        return path.read_bytes()
+        expected_size = int(artifact.size)
+        if expected_size < 0:
+            raise ValueError("artifact integrity verification failed")
+        with path.open("rb") as stream:
+            content = stream.read(expected_size + 1)
+        actual = hashlib.sha256(content).hexdigest()
+        expected_sha256 = artifact.sha256 or digest
+        if (
+            actual != digest
+            or expected_sha256 != digest
+            or len(content) != expected_size
+        ):
+            raise ValueError("artifact integrity verification failed")
+        return content

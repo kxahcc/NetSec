@@ -32,6 +32,30 @@ class TerminationDecision:
 class RuntimeTerminationEvaluator:
     """Single consumer for finish proposals and external verdict authority."""
 
+    @staticmethod
+    def _cleanup_decision(
+        pending_mutation_ids: Sequence[str],
+    ) -> FinishProposalDecision:
+        if not pending_mutation_ids:
+            return FinishProposalDecision()
+        return FinishProposalDecision(
+            requires_cleanup=True,
+            feedback=(
+                "Cleanup is still required because side effects remain "
+                "unverified. Inspect the target, restore it, and obtain a fresh "
+                "read-only readback before completing the task."
+            ),
+        )
+
+    def evaluate_submission(
+        self,
+        *,
+        pending_mutation_ids: Sequence[str],
+    ) -> FinishProposalDecision:
+        """Block official submission while target side effects are unresolved."""
+
+        return self._cleanup_decision(pending_mutation_ids)
+
     def evaluate_finish(
         self,
         task: TaskSpec,
@@ -39,6 +63,9 @@ class RuntimeTerminationEvaluator:
         has_verifier: bool,
         pending_mutation_ids: Sequence[str],
     ) -> FinishProposalDecision:
+        cleanup_decision = self._cleanup_decision(pending_mutation_ids)
+        if cleanup_decision.requires_cleanup:
+            return cleanup_decision
         outcome = outcome_contract_for_task(task)
         if outcome.evaluator_required:
             return FinishProposalDecision(
@@ -46,14 +73,6 @@ class RuntimeTerminationEvaluator:
                 feedback=(
                     "This outcome succeeds only after an official evaluator "
                     "accepts a submitted solution."
-                ),
-            )
-        if outcome.cleanup_required and pending_mutation_ids:
-            return FinishProposalDecision(
-                requires_cleanup=True,
-                feedback=(
-                    "Cleanup is still required because side effects remain "
-                    "unverified. Inspect and restore the target before finishing."
                 ),
             )
         if not has_verifier:

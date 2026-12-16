@@ -59,3 +59,21 @@ def test_artifact_store_fsyncs_and_verifies_before_returning(
 
     assert calls
     assert artifact.sha256
+
+
+def test_artifact_store_rejects_tampering_on_read(tmp_path: Path) -> None:
+    store = ArtifactStore(tmp_path / "artifacts")
+    artifact = store.write(
+        b"immutable evidence",
+        media_type="text/plain",
+        summary="evidence",
+    )
+    path = store.root / artifact.sha256
+    path.write_bytes(b"tampered evidence")
+
+    try:
+        store.read(artifact)
+    except ValueError as exc:
+        assert "integrity" in str(exc).casefold()
+    else:
+        raise AssertionError("tampered artifact content was accepted")

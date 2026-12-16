@@ -48,6 +48,7 @@ def _descriptor(
         input_schema=dict(input_schema),
         scope_type=scope_type,
         effect_class=effect,
+        supports_cleanup=effect != EffectClass.READ_ONLY,
         risk=risk,
         provider_chain=provider_chain,
         metadata=dict(metadata or {}),

@@ -51,6 +51,7 @@ class QueueModel:
 class MutationTools:
     def __init__(self) -> None:
         self.calls = 0
+        self.read_calls = 0
 
     def execute(
         self,
@@ -74,11 +75,21 @@ class MutationTools:
 def _capabilities() -> tuple[CapabilityDescriptor, ...]:
     return (
         CapabilityDescriptor(
+            capability_id="fixture.read",
+            domains=("fixture",),
+            description="Read the target baseline.",
+            provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            scope_type="none",
+            requires_scope=False,
+            effect_class=EffectClass.READ_ONLY,
+        ),
+        CapabilityDescriptor(
             capability_id="fixture.write",
             domains=("fixture",),
             description="Apply a mutation.",
             provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
             scope_type="none",
+            requires_scope=False,
             effect_class=EffectClass.MUTATING,
             risk="high",
         ),
@@ -93,11 +104,36 @@ def _runtime(
 ) -> ToolRuntime:
     registry = CapabilityRegistry(
         _capabilities(),
-        {
-            CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments, task, provider: tools.execute(
-                "unused", 0, AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"), task
-            )
-        },
+        {},
+    )
+
+    def read_handler(arguments, task, provider):
+        del arguments, provider
+        tools.read_calls += 1
+        return Observation(
+            observation_id=f"obs-read-{tools.read_calls}",
+            run_id="pending",
+            step=0,
+            kind="fixture_read",
+            status="ok",
+            summary="baseline observed",
+            target=task.target,
+        )
+
+    registry.register_handler(
+        "fixture.read",
+        CapabilityProviderKind.PYTHON_RUNTIME,
+        read_handler,
+    )
+    registry.register_handler(
+        "fixture.write",
+        CapabilityProviderKind.PYTHON_RUNTIME,
+        lambda arguments, task, provider: tools.execute(
+            "unused",
+            0,
+            AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
+            task,
+        ),
     )
     return ToolRuntime(
         registry=registry,
@@ -117,7 +153,7 @@ def _kernel(runtime: ToolRuntime, model: QueueModel, store: RuntimeV3SQLiteStore
         tools=ToolRuntimeAdapter(runtime),
         capabilities=runtime.registry.capabilities_for_task(_task()),
         event_store=store,
-        max_steps=4,
+        max_steps=8,
     )
 
 
@@ -126,6 +162,7 @@ def _task() -> TaskSpec:
         task_id="task-approval",
         objective="Apply an approved mutation.",
         task_type="general",
+        target="https://target.test",
     )
 
 
@@ -136,6 +173,7 @@ def test_approval_request_decision_and_resume_are_durable(tmp_path: Path) -> Non
         _runtime(tmp_path, first_tools),
         QueueModel(
             [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
                 AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
                 AgentAction(kind=ActionKind.ASK, question="Wait for approval?"),
             ]
@@ -145,9 +183,12 @@ def test_approval_request_decision_and_resume_are_durable(tmp_path: Path) -> Non
     paused = first_kernel.run(_task(), run_id="run-approval")
     assert paused.status == RunStatus.PAUSED
     assert first_tools.calls == 0
-    approval_id = str(paused.observations[0].payload["approval_id"])
-    assert paused.observations[0].payload["approval_scope_hash"]
-    assert paused.observations[0].payload["approval_expires_at"]
+    approval_observation = next(
+        item for item in paused.observations if item.kind == "approval"
+    )
+    approval_id = str(approval_observation.payload["approval_id"])
+    assert approval_observation.payload["approval_scope_hash"]
+    assert approval_observation.payload["approval_expires_at"]
     assert RunEventType.APPROVAL_REQUESTED in {
         event.event_type for event in store.events("run-approval")
     }
@@ -185,6 +226,7 @@ def test_preauthorized_environment_auto_approves_with_durable_audit(
         _runtime(tmp_path, tools, auto_approve=True),
         QueueModel(
             [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
                 AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
                 AgentAction(kind=ActionKind.ASK, question="Pause after execution."),
             ]
@@ -194,7 +236,10 @@ def test_preauthorized_environment_auto_approves_with_durable_audit(
 
     assert result.status == RunStatus.PAUSED
     assert tools.calls == 1
-    approval = result.observations[0]
+    assert tools.read_calls == 1
+    approval = next(
+        item for item in result.observations if "approval_id" in item.payload
+    )
     assert approval.status == "ok"
     assert approval.payload["approval_status"] == "approved"
     assert approval.payload["approval_source"] == "platform_policy"
@@ -276,7 +321,10 @@ def test_repeated_mutation_action_uses_step_scoped_ids_without_event_conflict(
         _runtime(tmp_path, MutationTools(), auto_approve=True),
         QueueModel(
             [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
                 AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
                 AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
                 AgentAction(kind=ActionKind.ASK, question="Stop after mutations."),
             ]

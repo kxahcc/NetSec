@@ -119,6 +119,7 @@ class ApprovalModel(QueueModel):
     def __init__(self) -> None:
         super().__init__()
         self.actions = [
+            AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
             AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
             AgentAction(kind=ActionKind.ASK, question="Approve the mutation."),
         ]
@@ -279,8 +280,12 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
     assert action == {"kind": "finish", "finish_reason": "done"}
     assert calls
     assert "submit_solution" in calls[0]["messages"][0]["content"]
-    assert '"tools"' in calls[0]["messages"][0]["content"]
-    assert '"professional_commands"' in calls[0]["messages"][0]["content"]
+    assert '"tools"' not in calls[0]["messages"][0]["content"]
+    assert '"professional_commands"' not in calls[0]["messages"][0]["content"]
+    assert '"tools"' in calls[0]["messages"][-1]["content"]
+    assert '"professional_commands"' in calls[0]["messages"][-1]["content"]
+    assert "active tool catalog" in calls[0]["messages"][0]["content"].casefold()
+    assert "stable task contract" in calls[0]["messages"][0]["content"].casefold()
     assert '"objective"' in calls[0]["messages"][0]["content"]
     assert '"outcome_kind"' in calls[0]["messages"][0]["content"]
     assert '"requires_official_submission"' in calls[0]["messages"][0]["content"]
@@ -392,6 +397,10 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
                 workboard=ContextWorkboard(
                     capability_health=(
                         CapabilityPreflightItem(
+                            capability_id="fixture.read",
+                            status="available",
+                        ),
+                        CapabilityPreflightItem(
                             capability_id="fixture.missing",
                             status="unavailable",
                             reason="required binary is not installed",
@@ -409,12 +418,20 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
 
     assert calls[0]["messages"][0] == calls[1]["messages"][0]
     assert calls[0]["messages"][1] != calls[1]["messages"][1]
+    assert '"tools"' not in calls[0]["messages"][0]["content"]
+    assert '"tools"' in calls[0]["messages"][-1]["content"]
     assert "dynamic guidance" not in calls[0]["messages"][0]["content"]
     assert "dynamic guidance 1" in calls[0]["messages"][1]["content"]
     assert "dynamic guidance 2" in calls[1]["messages"][1]["content"]
     assert "stable task prefix" not in calls[0]["messages"][1]["content"]
     assert '"unavailable_tools"' in calls[0]["messages"][1]["content"]
     assert "fixture.missing" in calls[0]["messages"][1]["content"]
+    current_state = _parse_json_object(
+        calls[0]["messages"][1]["content"].removeprefix("Current state: ")
+    )
+    assert [item["name"] for item in current_state["unavailable_tools"]] == [
+        "fixture.missing"
+    ]
 
 
 def test_model_call_projects_action_history_as_assistant_messages() -> None:
@@ -568,7 +585,8 @@ def test_model_cannot_reintroduce_platform_dsl_fields() -> None:
                 message={
                     "content": (
                         '{"kind":"tool","tool":"shell.exec",'
-                        '"arguments":{"command":"id","session_id":"private"}}'
+                        '"arguments":{"command":"id","session_id":"private",'
+                        '"baseline_observation_id":"obs-private"}}'
                     )
                 },
                 usage={},
@@ -580,7 +598,10 @@ def test_model_cannot_reintroduce_platform_dsl_fields() -> None:
         model_identity="fixture-model",
     )
 
-    with pytest.raises(ModelProtocolError, match="session_id"):
+    with pytest.raises(
+        ModelProtocolError,
+        match="baseline_observation_id.*session_id|session_id.*baseline_observation_id",
+    ):
         call(
             ModelVisibleContext(
                 run_id="run-dsl-reject",
@@ -1296,6 +1317,27 @@ def test_product_runtime_exposes_optional_playwright_browser_driver() -> None:
     assert driver.timeout_ms == 12000
 
 
+def test_product_browser_driver_applies_scope_to_requests_and_subresources() -> None:
+    environment = ExecutionEnvironmentSpec(
+        environment_id="browser-scoped",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+        supports_browser=True,
+        limits={"browser_timeout_ms": 12000},
+    )
+    policy = PolicyEngine(scope=ScopeEnvelope(("https://allowed.test/base",)))
+    driver = RuntimeV3RunManager._browser_driver_for(environment, policy)
+
+    assert driver is not None
+    try:
+        assert driver.request_guard is not None
+        assert driver.request_guard("https://allowed.test/base/page") is True
+        assert driver.request_guard("https://allowed.test/private") is False
+        assert driver.request_guard("https://evil.test/base/page") is False
+        assert driver.request_guard("about:blank") is True
+    finally:
+        driver.close_all()
+
+
 def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
     tmp_path: Path,
 ) -> None:
@@ -1322,6 +1364,7 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
         title="Inspect artifact",
         description="Inspect a challenge artifact through the remote tool service.",
         input_schema={"target": {"type": "string", "required": True}},
+            annotations={"readOnlyHint": True},
         availability="available_with_server",
     )
     catalog = SimpleNamespace(connectors=(connector,), tool_schemas=(tool,))
@@ -1384,7 +1427,7 @@ def test_product_runtime_wires_approved_mcp_tools_into_remote_environment(
     assert observation.status == "ok"
     assert observation.summary == "remote artifact inspected"
     assert observation.payload["content"] == "remote artifact inspected"
-    assert capability.effect_class.value == "external_side_effect"
+    assert capability.effect_class.value == "read_only"
     assert calls == [
         {
             "connector": "competition-tools",
@@ -2113,6 +2156,14 @@ def test_recover_running_rehydrates_nonterminal_runs_on_startup(
 
 
 def test_manager_approval_decision_is_durable(tmp_path: Path) -> None:
+    read_capability = CapabilityDescriptor(
+        capability_id="fixture.read",
+        domains=("fixture",),
+        description="Read fixture baseline state.",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        scope_type="none",
+        effect_class=EffectClass.READ_ONLY,
+    )
     capability = CapabilityDescriptor(
         capability_id="fixture.write",
         domains=("fixture",),
@@ -2123,7 +2174,7 @@ def test_manager_approval_decision_is_durable(tmp_path: Path) -> None:
         risk="high",
     )
     registry = CapabilityRegistry(
-        (capability,),
+        (read_capability, capability),
         {
             CapabilityProviderKind.PYTHON_RUNTIME: lambda arguments,
             task,
@@ -2174,7 +2225,7 @@ def test_manager_approval_decision_is_durable(tmp_path: Path) -> None:
             target="https://target.test",
             task_type="general",
             capability_packs=("fixture",),
-            max_steps=4,
+            max_steps=5,
         ),
         run_id="v3-approval",
         bundle_factory=factory,

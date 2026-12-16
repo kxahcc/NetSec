@@ -37,6 +37,9 @@ from netsec_agent_framework.runtime_v3 import (
     build_domain_pack_registry,
     model_visible_capabilities,
 )
+from netsec_agent_framework.runtime_v3.execution_limits import (
+    remaining_timeout_seconds,
+)
 from netsec_runtime_v3_contracts import (
     CapabilityProviderKind,
     ExecutionEnvironmentKind,
@@ -977,20 +980,25 @@ class RuntimeV3RunManager:
             environment,
             workspace=workspace,
         )
-        registry = build_domain_pack_registry(
-            workspace=workspace,
-            mcp_tools=self._mcp_tools(),
-            process_runner=process_runner,
-            process_provider=self._process_provider_for(environment),
-            browser_driver=self._browser_driver_for(environment),
-            allowed_pack_ids=_allowed_pack_ids(environment),
-        )
         scope_targets = tuple(
             dict.fromkeys(
                 item
                 for item in (request.target, *request.scope_targets)
                 if item
             )
+        )
+        policy = PolicyEngine(
+            scope=ScopeEnvelope(scope_targets),
+            resource_scopes=task.resource_scope_targets,
+            workspace=workspace,
+        )
+        registry = build_domain_pack_registry(
+            workspace=workspace,
+            mcp_tools=self._mcp_tools(),
+            process_runner=process_runner,
+            process_provider=self._process_provider_for(environment),
+            browser_driver=self._browser_driver_for(environment, policy),
+            allowed_pack_ids=_allowed_pack_ids(environment),
         )
         approval_gate = InMemoryApprovalGate(
             auto_approve=str(
@@ -1002,11 +1010,7 @@ class RuntimeV3RunManager:
         runtime = ToolRuntime(
             registry=registry,
             environment=environment,
-            policy=PolicyEngine(
-                scope=ScopeEnvelope(scope_targets),
-                resource_scopes=task.resource_scope_targets,
-                workspace=workspace,
-            ),
+            policy=policy,
             artifacts=ArtifactStore(self.artifact_directory / _spec_safe(task.task_id)),
             approvals=approval_gate,
         )
@@ -1259,6 +1263,7 @@ class RuntimeV3RunManager:
     @staticmethod
     def _browser_driver_for(
         environment: ExecutionEnvironmentSpec,
+        policy: PolicyEngine | None = None,
     ) -> PlaywrightBrowserDriver | None:
         if not environment.supports_browser:
             return None
@@ -1267,6 +1272,14 @@ class RuntimeV3RunManager:
         return PlaywrightBrowserDriver(
             headless=bool(environment.limits.get("headless_browser", True)),
             timeout_ms=int(environment.limits.get("browser_timeout_ms") or 30_000),
+            request_guard=(
+                None
+                if policy is None
+                else lambda url: (
+                    url.casefold().startswith(("about:", "data:", "blob:"))
+                    or policy.scope.authorize(url).allowed
+                )
+            ),
         )
 
     def _mcp_tools(self) -> tuple[McpToolAdapter, ...]:
@@ -1323,7 +1336,7 @@ class RuntimeV3RunManager:
                         dry_run=False,
                         confirmed=True,
                         risk_mode=RiskMode.OPEN_MODE,
-                        timeout_seconds=30.0,
+                        timeout_seconds=remaining_timeout_seconds(30.0),
                     ),
                 )
                 payload = dict(getattr(transport, "result", {}) or {})

@@ -3709,7 +3709,8 @@ def replay() -> dict[str, Any]:
                 environment=environment,
                 capability_id="web.browser.evaluate",
                 arguments={
-                    "operation": "evaluate",
+                    # `web.browser.evaluate` fixes the operation in its capability
+                    # contract; model arguments contain only semantic inputs.
                     "expression": "document.body.innerText",
                 },
             )

@@ -425,10 +425,9 @@ def test_catalog_activation_changes_the_visible_catalog_identity() -> None:
     )
     after = context()
 
-    # A newly activated capability is a real model-visible contract change, not
-    # hidden tail state. The one-time prefix change is intentional and must be
-    # surfaced so cache/ratchet reporting cannot claim the prompt stayed equal.
-    assert before.stable_prefix_sha256 != after.stable_prefix_sha256
+    # Dynamic pack activation is volatile active-capability state. It must not
+    # rewrite the stable system prefix or invalidate prompt cache reuse.
+    assert before.stable_prefix_sha256 == after.stable_prefix_sha256
     assert "fixture.read" not in before.active_capabilities
     assert "fixture.read" in after.active_capabilities
 

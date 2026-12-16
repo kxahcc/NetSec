@@ -1,6 +1,6 @@
 {
   "schema_version": "netsec.runtime_v3_requirement_ledger/1",
-  "updated_at": "2026-12-14T20:00:00+08:00",
+  "updated_at": "2026-12-17T20:00:00+08:00",
   "phase": "8",
   "phase_status": "passed",
   "phase_blockers": [],
@@ -458,7 +458,7 @@
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
       ],
       "blocking": true,
-      "notes": "Artifacts are fsynced, atomically published and hash/size-read back before evidence binding.",
+      "notes": "Artifacts are fsynced, atomically published and hash/size-read back before evidence binding; every ArtifactStore read also verifies URI digest, declared SHA-256 and size before bytes reach the model.",
       "verification_scope": "kernel"
     },
     {
@@ -474,7 +474,7 @@
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
       ],
       "blocking": true,
-      "notes": "Local process, persistent process/shell, HTTP, browser and MCP adapters pass.",
+      "notes": "Local process, persistent process/shell, HTTP, browser and MCP adapters pass. Platform deadlines and streaming output limits are enforced; host credential-like environment names are filtered from child processes; HTTP responses require bounded reads; observation-level provider fallback is opt-in, malformed provider output becomes a structured tool error, browser HTTP/WebSocket routes enforce scope, and browser session handles never appear in summaries or list payloads.",
       "verification_scope": "kernel"
     },
     {
@@ -2823,6 +2823,200 @@
       ],
       "blocking": true,
       "notes": "Evidence rows with artifact bindings download through the run-scoped artifact endpoint, and only a final canonical report can be downloaded as Markdown. The browser never fabricates missing report content.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P0-ADR-BASELINE",
+      "phase": "0",
+      "owner": "architecture",
+      "status": "verified",
+      "design_section": "Phase 0; Runtime V3 ADR and baseline freeze",
+      "tests": [
+        "tests/unit/test_runtime_v3_plan_contract.py",
+        "tests/unit/test_runtime_v3_legacy_freeze.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/29-runtime-v3-adr.md",
+        "最终改进方案.md"
+      ],
+      "blocking": true,
+      "notes": "The accepted ADR records module ownership, no-workflow boundaries, event truth, stable-prefix policy, environment neutrality and automatic mutation cleanup; legacy execution remains frozen.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P0-HOLDOUT-FREEZE",
+      "phase": "0",
+      "owner": "quality",
+      "status": "verified",
+      "design_section": "Phase 0; target-neutral holdout definitions and old runtime freeze",
+      "tests": [
+        "tests/unit/test_runtime_v3_cross_domain_holdout.py",
+        "tests/unit/test_runtime_v3_real_domain_holdout.py",
+        "tests/unit/test_runtime_v3_legacy_freeze.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/08-testing-and-release-gates.md",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Web, API, white-box, crypto, reverse, forensics, CTF and host fixtures run through the shared manager path, while V2 execution switches and legacy routes are physically frozen or deleted.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P0_5-FIVE-FLOW-DIAGRAMS",
+      "phase": "0.5",
+      "owner": "architecture",
+      "status": "verified",
+      "design_section": "Phase 0.5; five-flow sequence diagrams and ownership table",
+      "tests": [
+        "tests/unit/test_runtime_v3_plan_contract.py"
+      ],
+      "evidence": [
+        "docs/runtime-v3-contracts/30-five-flow-sequence-diagrams.md",
+        "docs/runtime-v3-contracts/01-ownership-and-lifecycle.md"
+      ],
+      "blocking": true,
+      "notes": "Five normative sequence diagrams cover intake/authorization, observe/act, evidence/side effects, claim/verdict/evaluator and report/terminal/recovery, backed by the ownership table and implementation tests.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P1-EVENT-CHAIN-PREFIX",
+      "phase": "1",
+      "owner": "event-store",
+      "status": "verified",
+      "design_section": "Phase 1 recovery; event sequence and rolling hash integrity",
+      "tests": [
+        "tests/unit/test_runtime_v3_event_store.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/event_store.py",
+        "docs/runtime-v3-contracts/03-events-checkpoint-recovery.md"
+      ],
+      "blocking": true,
+      "notes": "Full and cursor reads verify the complete contiguous event prefix and rolling hash chain from genesis in one snapshot before returning later rows. Deleted prefixes, missing cursors, pre-cursor tampering and append-after-corruption fail closed.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P1-STABLE-PREFIX-DYNAMIC-TAIL",
+      "phase": "1",
+      "owner": "context-runtime",
+      "status": "verified",
+      "design_section": "Phase 1 context workboard; stable prefix and dynamic capability tail",
+      "tests": [
+        "tests/unit/test_runtime_v3_context.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_capability_packs.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "services/api/netsec_control_plane/runtime_v3_model_runtime.py",
+        "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
+      ],
+      "blocking": true,
+      "notes": "Task, Role/Skill and action-protocol semantics stay in the stable prefix. Active capability schemas and professional command rows are projected in the volatile current-state tail, so pack activation preserves the stable-prefix hash and cache reuse.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P2-SCHEMA-TARGET-AUTHORITY",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2; schema-driven arguments and single target authority",
+      "tests": [
+        "tests/unit/test_runtime_v3_arguments.py",
+        "tests/unit/test_runtime_v3_scope_policy.py",
+        "tests/unit/test_runtime_v3_capabilities.py",
+        "tests/unit/test_runtime_v3_tool_runtime.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/arguments.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/scope.py",
+        "docs/runtime-v3-contracts/04-capability-and-environment.md"
+      ],
+      "blocking": true,
+      "notes": "Legacy and JSON-Schema inputs validate required fields and types, undeclared target aliases are rejected, and only the declared target field is authorized and consumed by the provider. Policy targets are canonical across host case, default ports, root paths and path traversal/backslash variants, and provider responses cannot replace the policy target. HTTP Host headers are bound to the exact scheme-normalized request authority, so a virtual-host header cannot re-target an otherwise authorized URL.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P2-AUTO-MUTATION-LIFECYCLE",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2; platform-owned automatic cleanup lifecycle",
+      "tests": [
+        "tests/unit/test_runtime_v3_phase2_lifecycle.py",
+        "tests/unit/test_runtime_v3_tool_runtime.py",
+        "tests/unit/test_runtime_v3_approval_lifecycle.py",
+        "tests/unit/test_runtime_v3_phase1_termination.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/termination.py",
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
+      "blocking": true,
+      "notes": "The platform binds the latest same-target read-only baseline, records the next same-target side effect as compensation, and closes only after a fresh read-only readback. The model never sends cleanup ids or baseline/rollback/readback fields; repeated post-cleanup actions receive distinct step-scoped mutation ids. Pending mutations block finish and official submit_solution on every outcome kind, and the terminal reducer independently downgrades any attempted success to partial.",
+      "verification_scope": "kernel"
+    },
+    {
+      "requirement_id": "V3-P2-DEADLINE-BOUNDED-OUTPUTS",
+      "phase": "2",
+      "owner": "providers",
+      "status": "verified",
+      "design_section": "Phase 2; descriptor timeout ceiling and streaming output bounds",
+      "tests": [
+        "tests/unit/test_runtime_v3_capabilities.py",
+        "tests/unit/test_runtime_v3_providers.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/execution_limits.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py",
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
+      "blocking": true,
+      "notes": "Capability timeout_seconds is a propagated platform deadline; requested timeouts may only shorten it. Local process streams, persistent session queues, interactive queues and HTTP bodies are incrementally bounded, and deadline overruns normalize to timeout observations.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P2-SECRET-REDACTION",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "Phase 2; structured secret redaction and browser cookie boundary",
+      "tests": [
+        "tests/unit/test_runtime_v3_context.py",
+        "tests/unit/test_runtime_v3_tool_runtime.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py",
+        "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
+      ],
+      "blocking": true,
+      "notes": "Browser providers expose cookie names only, structured payload secrets are recursively redacted before artifact capture, and JSON/text secret fields are redacted from excerpts and artifact reads without leaking cookie values to observations.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P2-IMPLICIT-SESSION-CONTRACT",
+      "phase": "2",
+      "owner": "providers",
+      "status": "verified",
+      "design_section": "Phase 2; implicit task-scoped persistent session contract",
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py",
+        "tests/unit/test_runtime_v3_providers.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
+      "blocking": true,
+      "notes": "Persistent shell, browser and HTTP cookie sessions are task-scoped platform resources with implicit handles. The model cannot pass session ids; provider schemas and guards reject legacy explicit session workflow APIs while preserving state across steps and closing resources on cleanup. Browser close/list and missing-session observations expose only semantic state or counts, never internal handles.",
       "verification_scope": "product"
     }
   ]

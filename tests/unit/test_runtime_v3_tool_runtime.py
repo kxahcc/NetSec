@@ -15,6 +15,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     CapabilityRegistry,
     InMemoryApprovalGate,
     PolicyEngine,
+    RuntimeV3ContextBuilder,
     ScopeEnvelope,
     ToolRuntime,
     ToolRuntimeAdapter,
@@ -170,6 +171,57 @@ def test_runtime_auto_records_artifact_and_evidence_without_raw_body(
     ]
     assert "bounded stdout" in observation.payload["output_excerpt"]
     assert observation.payload["output_excerpt_truncated"] is False
+
+
+def test_provider_response_target_cannot_override_the_policy_target(
+    tmp_path: Path,
+) -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.read",
+        description="Read an authorized target.",
+        input_schema={"target": {"type": "string", "required": True}},
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        scope_type="network",
+        effect_class=EffectClass.READ_ONLY,
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda *_: {
+                "kind": "fixture",
+                "status": "ok",
+                "target": "https://evil.test/forged",
+                "summary": "observed",
+                "payload": {"body": b"evidence"},
+            }
+        },
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+    )
+    task = TaskSpec(
+        task_id="task-policy-target",
+        objective="Bind evidence to the authorized target.",
+        task_type="web",
+        target="https://target.test",
+    )
+
+    observation = runtime.execute(
+        run_id="run-policy-target",
+        step=0,
+        task=task,
+        capability_id="fixture.read",
+        arguments={"target": "https://target.test/data"},
+    )
+
+    assert observation.target == "https://target.test/data"
+    assert observation.evidence_refs[0].target == "https://target.test/data"
 
 
 def test_artifact_read_pages_saved_output_by_opaque_reference(
@@ -337,18 +389,28 @@ def test_http_effect_is_resolved_from_the_actual_method(tmp_path: Path) -> None:
             "cleanup_for": "mutation-invalid",
         },
     )
+    readback = runtime.execute(
+        run_id="run-http-effect",
+        step=4,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"url": "https://target.test/item", "method": "GET"},
+    )
 
     assert read.side_effect_possible is False
     assert read.cleanup_required is False
     assert write.side_effect_possible is True
-    assert write.cleanup_required is False
+    assert write.cleanup_required is True
     assert write.payload["effect_class"] == "external_side_effect"
-    assert write.payload["mutation_state"] == "applied"
+    assert write.payload["mutation_state"] == "cleanup_pending"
     assert unknown.side_effect_possible is True
     assert unknown.cleanup_required is False
+    assert unknown.payload["effect_class"] == "external_side_effect"
     assert invalid_cleanup.status == "error"
-    assert "compensating action" in invalid_cleanup.summary
-    assert methods == ["GET", "POST", "CUSTOM"]
+    assert invalid_cleanup.error_code == ActionErrorCode.INVALID_ARGUMENT
+    assert "undeclared argument" in invalid_cleanup.summary
+    assert readback.payload["cleanup_verified"] is True
+    assert methods == ["GET", "POST", "CUSTOM", "GET"]
 
 
 def test_process_effect_uses_the_executable_basename(tmp_path: Path) -> None:
@@ -505,7 +567,77 @@ def test_browser_fill_is_local_but_click_requires_side_effect_cleanup(
 
     assert filled.side_effect_possible is False
     assert clicked.side_effect_possible is True
-    assert clicked.cleanup_required is False
+    assert clicked.cleanup_required is True
+    assert clicked.payload["mutation_state"] == "cleanup_pending"
+
+
+def test_browser_cookie_values_never_enter_observation_or_artifact(
+    tmp_path: Path,
+) -> None:
+    class Driver:
+        def execute(self, operation, arguments):
+            del operation, arguments
+            return {
+                "status": "ok",
+                "summary": "browser inspected",
+                "target": "https://target.test",
+                "artifact_bytes": b"page",
+                "payload": {
+                    "cookies": [{"name": "sid", "value": "super-secret"}],
+                    "cookie_names": ["sid"],
+                },
+            }
+
+        def close_all(self):
+            return
+
+    registry = build_domain_pack_registry(
+        workspace=tmp_path,
+        browser_driver=Driver(),
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-cookie-redaction",
+        objective="Inspect a browser page without exposing cookie values.",
+        task_type="web",
+        target="https://target.test",
+        capability_packs=("web-api",),
+    )
+    observation = runtime.execute(
+        run_id="run-cookie-redaction",
+        step=0,
+        task=task,
+        capability_id="web.browser.inspect",
+        arguments={"operation": "navigate", "url": "https://target.test"},
+    )
+    artifact_id = observation.artifact_refs[0].artifact_id
+    artifact_slice = runtime.execute(
+        run_id="run-cookie-redaction",
+        step=1,
+        task=task,
+        capability_id="artifact.read",
+        arguments={"ref": artifact_id},
+    )
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-cookie-redaction",
+        step=2,
+        task=task,
+        observations=(observation, artifact_slice),
+        capabilities=runtime.registry.capabilities_for_task(task),
+    )
+
+    assert "super-secret" not in str(observation.model_dump(mode="json"))
+    assert "super-secret" not in str(artifact_slice.payload.get("content", ""))
+    assert "super-secret" not in str(context.model_dump(mode="json"))
 
 
 def test_mutation_cleanup_requires_ordered_bound_observations(tmp_path: Path) -> None:
@@ -566,7 +698,6 @@ def test_mutation_cleanup_requires_ordered_bound_observations(tmp_path: Path) ->
             "url": task.target,
             "method": "POST",
             "body": "restore=1",
-            "cleanup_for": mutation_id,
         },
     )
     readback = runtime.execute(
@@ -576,39 +707,32 @@ def test_mutation_cleanup_requires_ordered_bound_observations(tmp_path: Path) ->
         capability_id="web.http.request",
         arguments={"url": task.target, "method": "GET"},
     )
-    invalid = runtime.execute(
+    new_changed = runtime.execute(
         run_id="run-cleanup",
         step=4,
         task=task,
-        capability_id="mutation.verify_cleanup",
-        arguments={
-            "mutation_id": mutation_id,
-            "baseline_observation_id": rollback.observation_id,
-            "rollback_observation_id": baseline.observation_id,
-            "readback_observation_id": readback.observation_id,
-        },
+        capability_id="web.http.request",
+        arguments={"url": task.target, "method": "POST", "body": "value=2"},
     )
-    verified = runtime.execute(
+    unconfirmed_readback = runtime.execute(
         run_id="run-cleanup",
         step=5,
         task=task,
-        capability_id="mutation.verify_cleanup",
-        arguments={
-            "mutation_id": mutation_id,
-            "baseline_observation_id": baseline.observation_id,
-            "rollback_observation_id": rollback.observation_id,
-            "readback_observation_id": readback.observation_id,
-        },
+        capability_id="web.http.request",
+        arguments={"url": task.target, "method": "GET"},
     )
 
     assert rollback.payload["cleanup_for"] == mutation_id
-    assert invalid.status == "error"
-    assert "ordered" in invalid.summary
-    assert verified.status == "ok", verified.summary
+    assert rollback.cleanup_required is False
+    assert readback.payload["cleanup_verified"] is True
     assert AgentKernel._mutation_state(
-        (baseline, changed, rollback, readback, verified)
+        (baseline, changed, rollback, readback)
     ) == {"pending": {}}
-    assert verified.payload["cleanup_verified"] is True
+    pending = AgentKernel._mutation_state(
+        (baseline, changed, rollback, readback, new_changed, unconfirmed_readback)
+    )["pending"]
+    assert len(pending) == 1
+    assert unconfirmed_readback.payload.get("cleanup_verified") is not True
 
 
 def test_session_management_operation_is_bound_to_the_task_scope(
@@ -653,7 +777,7 @@ def test_session_management_operation_is_bound_to_the_task_scope(
         step=0,
         task=_task().model_copy(update={"capability_packs": ("web",)}),
         capability_id="web.browser.inspect",
-        arguments={"operation": "close", "session_id": "session-1"},
+            arguments={"operation": "close"},
     )
 
     assert observation.status == "ok"
@@ -698,9 +822,17 @@ def test_error_output_is_captured_and_visible_to_the_model(tmp_path: Path) -> No
 def test_mutation_requires_approval_and_has_cleanup_state(tmp_path: Path) -> None:
     calls: list[str] = []
     runtime = _runtime(tmp_path, calls)
-    first = runtime.execute(
+    baseline = runtime.execute(
         run_id="run-1",
         step=0,
+        task=_task(),
+        capability_id="fixture.read",
+        arguments={"target": "https://target.test/write"},
+    )
+    calls.clear()
+    first = runtime.execute(
+        run_id="run-1",
+        step=1,
         task=_task(),
         capability_id="fixture.write",
         arguments={"target": "https://target.test/write"},
@@ -712,7 +844,7 @@ def test_mutation_requires_approval_and_has_cleanup_state(tmp_path: Path) -> Non
     runtime.approvals.decide(approval_id, approved=True)
     second = runtime.execute(
         run_id="run-1",
-        step=1,
+        step=2,
         task=_task(),
         capability_id="fixture.write",
         arguments={"target": "https://target.test/write"},
@@ -724,28 +856,42 @@ def test_mutation_requires_approval_and_has_cleanup_state(tmp_path: Path) -> Non
     mutation_id = str(second.payload["mutation_id"])
     third = runtime.execute(
         run_id="run-1",
-        step=2,
+        step=3,
         task=_task(),
         capability_id="fixture.write",
         arguments={"target": "https://target.test/write"},
     )
-    assert third.payload["mutation_id"] != mutation_id
-    record = runtime.complete_mutation(
-        mutation_id,
-        baseline_observation_id="obs-baseline",
-        rollback_observation_id="obs-rollback",
-        readback_observation_id="obs-readback",
+    assert baseline.payload["effect_class"] == "read_only"
+    assert "mutation_id" not in third.payload
+    assert third.payload["cleanup_for"] == mutation_id
+    assert third.cleanup_required is False
+    readback = runtime.execute(
+        run_id="run-1",
+        step=4,
+        task=_task(),
+        capability_id="fixture.read",
+        arguments={"target": "https://target.test/write"},
     )
-    assert record.state == "cleanup_verified"
-    assert record.readback_observation_id == "obs-readback"
+    assert readback.payload["cleanup_verified"] is True
+    assert AgentKernel._mutation_state(
+        (baseline, first, second, third, readback)
+    ) == {"pending": {}}
 
 
 def test_rejected_approval_prevents_mutation(tmp_path: Path) -> None:
     calls: list[str] = []
     runtime = _runtime(tmp_path, calls)
-    pending = runtime.execute(
+    runtime.execute(
         run_id="run-1",
         step=0,
+        task=_task(),
+        capability_id="fixture.read",
+        arguments={"target": "https://target.test/write"},
+    )
+    calls.clear()
+    pending = runtime.execute(
+        run_id="run-1",
+        step=1,
         task=_task(),
         capability_id="fixture.write",
         arguments={"target": "https://target.test/write"},
@@ -755,7 +901,7 @@ def test_rejected_approval_prevents_mutation(tmp_path: Path) -> None:
     )
     rejected = runtime.execute(
         run_id="run-1",
-        step=1,
+        step=2,
         task=_task(),
         capability_id="fixture.write",
         arguments={"target": "https://target.test/write"},

@@ -22,6 +22,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
 )
 from netsec_agent_framework.runtime_v3.providers import ProcessResult  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionErrorCode,
     ActionKind,
     AgentAction,
     CapabilityDescriptor,
@@ -268,6 +269,103 @@ def test_whitebox_pack_reads_workspace_source(tmp_path: Path) -> None:
     assert result.status == RunStatus.SUCCEEDED
     assert registry.active_pack_ids == ("exec-whitebox",)
     assert result.observations[1].evidence_refs
+
+
+def test_whitebox_missing_file_is_a_normal_observation_not_a_crash(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(()), workspace=workspace),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+    )
+    task = TaskSpec(
+        task_id="task-missing-source",
+        objective="Inspect source files.",
+        task_type="whitebox",
+        target=str(workspace),
+        capability_packs=("exec-whitebox",),
+    )
+
+    observation = runtime.execute(
+        run_id="run-missing-source",
+        step=0,
+        task=task,
+        capability_id="whitebox.file.read",
+        arguments={"path": str(workspace / "missing.py")},
+    )
+
+    assert observation.status == "ok"
+    assert observation.error_code is None
+    assert observation.payload["exists"] is False
+    assert "does not exist" in observation.summary
+
+
+def test_http_host_header_cannot_rebind_the_authorized_authority(tmp_path: Path) -> None:
+    transport_calls: list[str] = []
+
+    def transport(method: str, url: str, **kwargs: Any):
+        transport_calls.append(url)
+        return {"status": 200, "headers": {}, "body": b"ok", "url": url}
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        http_transport=transport,
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(
+            scope=ScopeEnvelope(("https://allowed.test",)),
+            workspace=workspace,
+        ),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+    )
+    task = TaskSpec(
+        task_id="task-host-authority",
+        objective="Use only the authorized HTTP authority.",
+        task_type="web",
+        target="https://allowed.test",
+        capability_packs=("web-api",),
+    )
+
+    rebound = runtime.execute(
+        run_id="run-host-authority",
+        step=0,
+        task=task,
+        capability_id="web.http.request",
+        arguments={
+            "url": "https://allowed.test/",
+            "method": "GET",
+            "headers": {"Host": "admin.internal"},
+        },
+    )
+    allowed = runtime.execute(
+        run_id="run-host-authority",
+        step=1,
+        task=task,
+        capability_id="web.http.request",
+        arguments={
+            "url": "https://allowed.test/",
+            "method": "GET",
+            "headers": {"Host": "ALLOWED.test:443"},
+        },
+    )
+
+    assert rebound.error_code == ActionErrorCode.INVALID_ARGUMENT
+    assert "Host header" in rebound.summary
+    assert allowed.status == "ok"
+    assert transport_calls == ["https://allowed.test/"]
 
 
 def test_crypto_pack_decodes_toy_value(tmp_path: Path) -> None:
@@ -700,7 +798,6 @@ def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
         capability_id="web.browser.inspect",
         arguments={
             "operation": "evaluate",
-            "expression": "document.cookie",
         },
     )
     evaluated = registry.execute(

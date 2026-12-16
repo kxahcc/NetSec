@@ -85,9 +85,20 @@ def _event_fingerprint(row: Mapping[str, object]) -> str:
     )
 
 
-def _verify_event_rows(rows: Sequence[sqlite3.Row]) -> None:
-    previous_hash = ""
+def _verify_event_rows(
+    rows: Sequence[sqlite3.Row],
+    *,
+    expected_first_sequence: int = 1,
+    expected_previous_hash: str = "",
+) -> None:
+    previous_hash = expected_previous_hash
+    expected_sequence = max(1, int(expected_first_sequence))
     for row in rows:
+        row_sequence = int(row["sequence"])
+        if row_sequence != expected_sequence:
+            raise EventStoreError(
+                f"event sequence mismatch: expected {expected_sequence}, got {row_sequence}"
+            )
         payload_sha256 = _sha256(str(row["payload_json"]))
         if payload_sha256 != str(row["payload_sha256"]):
             raise EventStoreError(
@@ -100,11 +111,12 @@ def _verify_event_rows(rows: Sequence[sqlite3.Row]) -> None:
             raise EventStoreError(
                 f"event id mismatch at sequence {row['sequence']}"
             )
-        if previous_hash and str(row["prev_event_sha256"]) != previous_hash:
+        if str(row["prev_event_sha256"]) != previous_hash:
             raise EventStoreError(
                 f"event chain mismatch at sequence {row['sequence']}"
             )
         previous_hash = _event_fingerprint(row)
+        expected_sequence += 1
 
 
 class RuntimeV3SQLiteStore:
@@ -360,6 +372,11 @@ class RuntimeV3SQLiteStore:
         ).fetchone()
         if row is None:
             return None
+        _verify_event_rows(
+            (row,),
+            expected_first_sequence=int(row["sequence"]),
+            expected_previous_hash=str(row["prev_event_sha256"]),
+        )
         if row["payload_sha256"] != payload_sha256:
             raise IdempotencyConflict(
                 f"idempotency key reused with different payload: {idempotency_key}"
@@ -407,6 +424,27 @@ class RuntimeV3SQLiteStore:
                 if existing is not None:
                     connection.commit()
                     return existing
+                sequence_state = connection.execute(
+                    """
+                    SELECT MIN(sequence) AS min_sequence,
+                           MAX(sequence) AS max_sequence,
+                           COUNT(*) AS event_count
+                    FROM runtime_v3_events
+                    WHERE run_id = ?
+                    """,
+                    (run_id,),
+                ).fetchone()
+                event_count = int(sequence_state["event_count"] or 0)
+                if event_count:
+                    min_sequence = int(sequence_state["min_sequence"] or 0)
+                    max_sequence = int(sequence_state["max_sequence"] or 0)
+                    if (
+                        min_sequence != 1
+                        or event_count != max_sequence - min_sequence + 1
+                    ):
+                        raise EventStoreError(
+                            f"event sequence is not contiguous for run {run_id}"
+                        )
                 last_state_event = connection.execute(
                     """
                     SELECT event_type FROM runtime_v3_events
@@ -674,20 +712,41 @@ class RuntimeV3SQLiteStore:
                 raise
 
     def events(self, run_id: str, *, after: int = 0) -> tuple[RunEvent, ...]:
-        with self._connection() as connection:
-            rows = connection.execute(
-                """
-                SELECT * FROM runtime_v3_events
-                WHERE run_id = ? AND sequence > ?
-                ORDER BY sequence
-                """,
-                (run_id, max(after - 1, 0)),
-            ).fetchall()
+        cursor = max(0, int(after))
+        with self._lock, self._connection() as connection:
+            connection.execute("BEGIN")
+            try:
+                run_exists = connection.execute(
+                    "SELECT 1 FROM runtime_v3_runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if run_exists is None:
+                    raise EventStoreError(f"unknown run: {run_id}")
+                rows = connection.execute(
+                    """
+                    SELECT * FROM runtime_v3_events
+                    WHERE run_id = ?
+                    ORDER BY sequence
+                    """,
+                    (run_id,),
+                ).fetchall()
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        if not rows:
+            raise EventStoreError(f"run {run_id} has no durable events")
+        if cursor > 0 and not any(int(row["sequence"]) == cursor for row in rows):
+            raise EventStoreError(
+                f"event cursor is not present for run {run_id}: {cursor}"
+            )
+        # Verify the durable prefix even for cursor reads. Otherwise corruption
+        # before the cursor could be silently trusted as an anchor.
         _verify_event_rows(rows)
         return tuple(
             self._event_from_row(row)
             for row in rows
-            if int(row["sequence"]) > after
+            if int(row["sequence"]) > cursor
         )
 
     def latest_sequence(self, run_id: str) -> int:

@@ -37,10 +37,33 @@ Missing providers produce a capability-unavailable observation. Tool bootstrap
 occurs outside the solve loop. Packaging is system-first and does not copy the
 complete development Kali.
 
+Capability input schemas are executable authority, not prompt decoration. The
+platform validates required fields and types, rejects undeclared legacy fields,
+and treats competing target aliases as invalid even for open JSON-Schema
+providers. Target resolution uses only the capability's declared target field,
+and the provider consumes that same field. A model cannot authorize one target
+argument while another handler reads a different one.
+Policy decisions return a canonical target (case-folded host, normalized default
+port and normalized path) so equivalent URL spellings share one baseline,
+readback and evidence identity. A provider response cannot replace the
+policy-normalized target with a different target string.
+
+HTTP target authority includes the wire-level `Host` authority. A supplied
+`Host` header must resolve to the exact scheme-normalized authority of the
+authorized request URL; duplicate or mismatched `Host` headers fail as invalid
+arguments before the transport is invoked. A request URL cannot authorize one
+host while sending an incompatible virtual-host header.
+
 Static `effect_class` is the safe default. A capability may declare an
 argument-driven `effect_policy`; for example, HTTP safe methods are read-only
 while write or unknown methods are external side effects. Invalid effect policy
 data fails closed as `external_side_effect`.
+
+`timeout_seconds` is a platform-enforced ceiling. A requested per-call timeout
+may shorten it but cannot extend it; process, HTTP, persistent shell, browser
+and production MCP adapters consume the remaining platform deadline. Raw output
+is bounded while being read rather than buffered without limit and truncated
+afterwards.
 
 ## Environment profiles
 
@@ -72,6 +95,12 @@ Without that declaration they fail closed. `operator_trusted` is an explicit
 operator-controlled VM trust mode; competitions and untrusted/multi-tenant use
 must select a container or platform-enforced environment rather than treating
 the local Kali as an implicit sandbox.
+
+Local, persistent and interactive child processes inherit a filtered host
+environment. Credential-like names such as API keys, access keys, tokens,
+passwords, secrets and credentials are not inherited; an explicit provider
+environment may add only the values that provider is authorized to inject.
+Platform model-provider credentials therefore do not become ambient tool input.
 
 `shell.exec`, `exec.process.run` and `host.process.run` always route through the
 execution-environment process runner. They do not silently fall back to a Host
@@ -159,4 +188,9 @@ capabilities, timeout/transport failures may advance to the next provider. For
 mutating capabilities, a provider failure may already have changed target state,
 so fallback is forbidden; the run records the error and requires readback or
 cleanup instead of blindly repeating the operation elsewhere.
+
+Observation-level provider errors never enable fallback implicitly. A provider
+must set `provider_fallback_allowed` explicitly for a safe read-only retry.
+Malformed provider observations normalize to a structured tool crash instead of
+escaping the Tool Runtime boundary.
 

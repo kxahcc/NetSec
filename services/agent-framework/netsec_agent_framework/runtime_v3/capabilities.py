@@ -18,6 +18,15 @@ from netsec_runtime_v3_contracts import (
     TaskSpec,
 )
 
+from .arguments import (
+    CapabilityArgumentError,
+    resolve_declared_target_argument,
+    schema_properties,
+    validate_capability_arguments,
+)
+from .errors import ToolTimeoutError
+from .execution_limits import operation_deadline, remaining_timeout_seconds
+
 
 CapabilityHandler = Callable[
     [Mapping[str, Any], TaskSpec, CapabilityProviderKind],
@@ -396,6 +405,40 @@ class CapabilityRegistry:
                 "capability is not enabled for this task",
             )
         capability = self._capabilities[capability_id]
+        try:
+            validate_capability_arguments(capability, arguments)
+            resolve_declared_target_argument(capability, arguments)
+            timeout_seconds = _effective_timeout(capability, arguments)
+        except CapabilityArgumentError as exc:
+            return self._error_observation(
+                run_id,
+                step,
+                capability_id,
+                ActionErrorCode.INVALID_ARGUMENT,
+                str(exc),
+            )
+        with operation_deadline(timeout_seconds):
+            return self._execute_candidates(
+                run_id=run_id,
+                step=step,
+                task=task,
+                environment=environment,
+                capability=capability,
+                capability_id=capability_id,
+                arguments=arguments,
+            )
+
+    def _execute_candidates(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        task: TaskSpec,
+        environment: ExecutionEnvironmentSpec,
+        capability: CapabilityDescriptor,
+        capability_id: str,
+        arguments: Mapping[str, Any],
+    ) -> Observation:
         effect_is_read_only = (
             resolve_effect_class(capability, arguments)
             == EffectClass.READ_ONLY
@@ -417,27 +460,13 @@ class CapabilityRegistry:
                     else "no provider in chain has an available handler"
                 ),
             )
-        missing = tuple(
-            name
-            for name, field in capability.input_schema.items()
-            if isinstance(field, Mapping)
-            and bool(field.get("required", True))
-            and name not in arguments
-        )
-        if missing:
-            return self._error_observation(
-                run_id,
-                step,
-                capability_id,
-                ActionErrorCode.INVALID_ARGUMENT,
-                "missing required arguments: " + ",".join(missing),
-            )
         attempts: list[dict[str, Any]] = []
         for index, (provider, handler) in enumerate(candidates):
             has_fallback = index + 1 < len(candidates)
             try:
                 result = handler(arguments, task, provider)
-            except TimeoutError as exc:
+                remaining_timeout_seconds()
+            except (TimeoutError, ToolTimeoutError) as exc:
                 attempts.append(
                     {
                         "provider": provider.value,
@@ -458,6 +487,23 @@ class CapabilityRegistry:
                         "retryable": True,
                         "payload": {"provider_attempts": attempts},
                     }
+                )
+            except CapabilityArgumentError as exc:
+                attempts.append(
+                    {
+                        "provider": provider.value,
+                        "status": "invalid_argument",
+                        "error": str(exc),
+                    }
+                )
+                return self._error_observation(
+                    run_id,
+                    step,
+                    capability_id,
+                    ActionErrorCode.INVALID_ARGUMENT,
+                    str(exc),
+                ).model_copy(
+                    update={"payload": {"provider_attempts": attempts}}
                 )
             except OSError as exc:
                 attempts.append(
@@ -491,12 +537,30 @@ class CapabilityRegistry:
                 ).model_copy(
                     update={"payload": {"provider_attempts": attempts}}
                 )
-            observation = self._normalize_observation(
-                result,
-                run_id=run_id,
-                step=step,
-                capability_id=capability_id,
-            )
+            try:
+                observation = self._normalize_observation(
+                    result,
+                    run_id=run_id,
+                    step=step,
+                    capability_id=capability_id,
+                )
+            except (AttributeError, TypeError, ValueError) as exc:
+                attempts.append(
+                    {
+                        "provider": provider.value,
+                        "status": "invalid_observation",
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                )
+                return self._error_observation(
+                    run_id,
+                    step,
+                    capability_id,
+                    ActionErrorCode.TOOL_CRASHED,
+                    f"provider returned an invalid observation: {type(exc).__name__}: {exc}",
+                ).model_copy(
+                    update={"payload": {"provider_attempts": attempts}}
+                )
             attempts.append(
                 {
                     "provider": provider.value,
@@ -562,13 +626,13 @@ class CapabilityRegistry:
             retryable=bool(result.get("retryable", False)),
             budget_consumed=bool(result.get("budget_consumed", True)),
             provider_fallback_allowed=bool(
-                result.get("provider_fallback_allowed", True)
+                result.get("provider_fallback_allowed", False)
             ),
             side_effect_possible=bool(result.get("side_effect_possible", False)),
             cleanup_required=bool(result.get("cleanup_required", False)),
             source_capability=capability_id,
             trust_level="capability",
-            summary=str(result.get("summary") or ""),
+            summary=str(result.get("summary") or "")[:4000],
             target=str(result.get("target") or ""),
             artifact_refs=tuple(result.get("artifact_refs") or ()),
             evidence_refs=tuple(result.get("evidence_refs") or ()),
@@ -600,7 +664,7 @@ class CapabilityRegistry:
             in {ActionErrorCode.TIMEOUT, ActionErrorCode.TRANSPORT_ERROR},
             source_capability=capability_id,
             trust_level="capability",
-            summary=summary,
+            summary=str(summary)[:4000],
         )
 
 
@@ -630,3 +694,20 @@ class CapabilityToolAdapter:
             capability_id=action.tool_id,
             arguments=action.arguments,
         )
+
+
+def _effective_timeout(
+    capability: CapabilityDescriptor,
+    arguments: Mapping[str, Any],
+) -> float:
+    timeout = float(capability.timeout_seconds)
+    properties, _required, _additional = schema_properties(capability)
+    if "timeout" not in properties or "timeout" not in arguments:
+        return timeout
+    raw = arguments.get("timeout")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise CapabilityArgumentError("timeout must be a positive number")
+    requested = float(raw)
+    if requested <= 0:
+        raise CapabilityArgumentError("timeout must be a positive number")
+    return min(timeout, requested)

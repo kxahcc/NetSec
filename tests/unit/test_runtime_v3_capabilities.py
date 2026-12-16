@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -28,7 +29,10 @@ def _registry() -> CapabilityRegistry:
         capability_id="web.http",
         domains=("web", "api"),
         description="Issue an HTTP request.",
-        input_schema={"url": {"type": "string"}},
+        input_schema={
+            "url": {"type": "string"},
+            "mode": {"type": "string", "required": False},
+        },
         provider_chain=(
             CapabilityProviderKind.NATIVE_PROCESS,
             CapabilityProviderKind.CONTAINER_PROCESS,
@@ -136,6 +140,42 @@ def test_missing_capability_becomes_observation_not_exception() -> None:
 
     assert observation.status == "blocked"
     assert observation.error_code == ActionErrorCode.CAPABILITY_UNAVAILABLE
+
+
+def test_capability_descriptor_timeout_is_enforced_by_platform() -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.slow",
+        domains=("fixture",),
+        description="A provider that overruns its capability timeout.",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        requires_scope=False,
+        scope_type="none",
+        timeout_seconds=1,
+    )
+
+    def slow_handler(arguments, task, provider):
+        del arguments, task, provider
+        time.sleep(1.1)
+        return {"status": "ok", "summary": "late result"}
+
+    registry = CapabilityRegistry(
+        (capability,),
+        {CapabilityProviderKind.PYTHON_RUNTIME: slow_handler},
+    )
+    observation = registry.execute(
+        run_id="run-timeout",
+        step=0,
+        task=_task(capability_packs=("fixture",)),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local-timeout",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            limits={"available_providers": ["python_runtime"]},
+        ),
+        capability_id="fixture.slow",
+        arguments={},
+    )
+
+    assert observation.error_code == ActionErrorCode.TIMEOUT
 
 
 def test_preflight_filters_missing_binary_and_preserves_remote_uncertainty() -> None:
@@ -338,6 +378,133 @@ def test_observation_level_read_only_error_can_use_the_next_provider() -> None:
             "error_code": "",
         },
     ]
+
+
+def test_observation_error_without_explicit_fallback_does_not_switch_provider() -> None:
+    calls: list[str] = []
+    capability = CapabilityDescriptor(
+        capability_id="fixture.read",
+        domains=("fixture",),
+        description="Read through a provider chain.",
+        provider_chain=(
+            CapabilityProviderKind.NATIVE_PROCESS,
+            CapabilityProviderKind.PYTHON_RUNTIME,
+        ),
+        requires_scope=False,
+        scope_type="none",
+    )
+
+    def native(arguments, task, provider):
+        del arguments, task, provider
+        calls.append("native_process")
+        return {
+            "kind": "fixture_error",
+            "status": "error",
+            "summary": "input rejected before execution",
+        }
+
+    def python(arguments, task, provider):
+        del arguments, task, provider
+        calls.append("python_runtime")
+        return {"kind": "fixture_result", "status": "ok", "summary": "fallback"}
+
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.NATIVE_PROCESS: native,
+            CapabilityProviderKind.PYTHON_RUNTIME: python,
+        },
+    )
+    observation = registry.execute(
+        run_id="run-explicit-fallback",
+        step=0,
+        task=_task(capability_packs=("fixture",)),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="explicit-fallback",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            limits={
+                "available_providers": ["native_process", "python_runtime"],
+            },
+        ),
+        capability_id="fixture.read",
+        arguments={},
+    )
+
+    assert calls == ["native_process"]
+    assert observation.status == "error"
+    assert observation.summary == "input rejected before execution"
+
+
+def test_malformed_provider_observation_becomes_structured_tool_error() -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.malformed",
+        domains=("fixture",),
+        description="Return an invalid observation shape.",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        requires_scope=False,
+        scope_type="none",
+    )
+    registry = CapabilityRegistry(
+        (capability,),
+        {
+            CapabilityProviderKind.PYTHON_RUNTIME: lambda *_: {
+                "kind": "fixture",
+                "status": "not-a-valid-status",
+                "summary": "bad provider output",
+            }
+        },
+    )
+
+    observation = registry.execute(
+        run_id="run-malformed",
+        step=0,
+        task=_task(capability_packs=("fixture",)),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="malformed-provider",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            limits={"available_providers": ["python_runtime"]},
+        ),
+        capability_id="fixture.malformed",
+        arguments={},
+    )
+
+    assert observation.error_code == ActionErrorCode.TOOL_CRASHED
+    assert observation.status == "error"
+    assert "invalid observation" in observation.summary
+
+
+def test_oversized_provider_error_summary_is_bounded() -> None:
+    capability = CapabilityDescriptor(
+        capability_id="fixture.long-error",
+        domains=("fixture",),
+        description="Raise an oversized provider error.",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        requires_scope=False,
+        scope_type="none",
+    )
+
+    def fail(*_):
+        raise RuntimeError("x" * 6000)
+
+    registry = CapabilityRegistry(
+        (capability,),
+        {CapabilityProviderKind.PYTHON_RUNTIME: fail},
+    )
+    observation = registry.execute(
+        run_id="run-long-error",
+        step=0,
+        task=_task(capability_packs=("fixture",)),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="long-error",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            limits={"available_providers": ["python_runtime"]},
+        ),
+        capability_id="fixture.long-error",
+        arguments={},
+    )
+
+    assert observation.error_code == ActionErrorCode.TOOL_CRASHED
+    assert len(observation.summary) <= 4000
 
 
 def test_invalid_arguments_fail_before_provider_execution() -> None:

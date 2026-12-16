@@ -61,6 +61,46 @@ def test_stable_prefix_does_not_depend_on_run_history() -> None:
     assert all("target" == item["trust_level"] for item in second.latest_observations)
 
 
+def test_dynamic_capability_activation_does_not_rewrite_the_stable_prefix() -> None:
+    builder = RuntimeV3ContextBuilder()
+    task = TaskSpec(
+        task_id="task-dynamic-prefix",
+        objective="Activate capabilities without rewriting cache prefix.",
+        task_type="web",
+        target="http://target.test",
+    )
+    read_context = builder.build(
+        run_id="run-dynamic-prefix",
+        step=0,
+        task=task,
+        observations=(),
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="fixture.read",
+                domains=("fixture",),
+                description="Read fixture data.",
+            ),
+        ),
+    )
+    write_context = builder.build(
+        run_id="run-dynamic-prefix",
+        step=0,
+        task=task,
+        observations=(),
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="fixture.write",
+                domains=("fixture",),
+                description="Mutate fixture data.",
+            ),
+        ),
+    )
+
+    assert read_context.stable_prefix_sha256 == write_context.stable_prefix_sha256
+    assert read_context.active_capabilities == ("fixture.read",)
+    assert write_context.active_capabilities == ("fixture.write",)
+
+
 def test_challenge_context_names_the_goal_and_official_submission_requirement() -> None:
     context = RuntimeV3ContextBuilder().build(
         run_id="run-challenge",
@@ -139,6 +179,44 @@ def test_evidence_is_redacted_and_internal_ids_are_not_projected_to_the_model() 
     assert "evidence_id" not in context.evidence_pointers[0]
     assert "observation_id" not in context.evidence_pointers[0]
     assert "super-secret" not in str(context.model_dump(mode="json"))
+
+
+def test_prefixed_secret_names_and_scheme_credentials_are_redacted() -> None:
+    context = RuntimeV3ContextBuilder().build(
+        run_id="run-prefixed-secrets",
+        step=1,
+        task=TaskSpec(
+            task_id="task-prefixed-secrets",
+            objective="Inspect redacted tool output.",
+            task_type="general",
+        ),
+        observations=(
+            Observation(
+                observation_id="obs-prefixed-secrets",
+                run_id="run-prefixed-secrets",
+                step=0,
+                kind="tool",
+                summary="OPENAI_API_KEY=sk-secret-value",
+                payload={
+                    "output_excerpt": (
+                        "access_token=access-secret "
+                        "HTTP_AUTHORIZATION=Bearer bearer-secret "
+                        'log={"access_token":"quoted-secret"} '
+                        '{"access_key":"ak-secret"}'
+                    )
+                },
+            ),
+        ),
+        capabilities=(),
+    )
+
+    dumped = str(context.model_dump(mode="json"))
+    assert "sk-secret-value" not in dumped
+    assert "access-secret" not in dumped
+    assert "bearer-secret" not in dumped
+    assert "quoted-secret" not in dumped
+    assert "ak-secret" not in dumped
+    assert dumped.count("[REDACTED]") >= 5
 
 
 def test_context_exposes_bounded_output_and_artifact_pointer() -> None:

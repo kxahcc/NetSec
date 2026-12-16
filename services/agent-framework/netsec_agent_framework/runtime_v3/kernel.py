@@ -56,7 +56,6 @@ from .errors import (
     ToolTimeoutError,
 )
 from .evidence import EvidenceLedger
-from .outcomes import outcome_contract_for_task
 from .provider import decode_model_action
 from .reporting import RuntimeReportBuilder
 from .termination import RuntimeTerminationEvaluator
@@ -576,37 +575,38 @@ class AgentKernel:
                     actor="platform",
                     idempotency_key=f"evidence:{evidence.evidence_id}",
                 )
-            mutation_id = str(
-                observation.payload.get("mutation_id")
-                or observation.payload.get("cleanup_for")
-                or ""
+            new_mutation_id = str(observation.payload.get("mutation_id") or "")
+            related_mutation_id = str(
+                new_mutation_id or observation.payload.get("cleanup_for") or ""
             )
-            if mutation_id and (
+            if new_mutation_id and (
                 observation.side_effect_possible or observation.cleanup_required
             ):
                 self._append_event(
                     run_id,
                     RunEventType.MUTATION_STARTED,
                     {
-                        "mutation_id": mutation_id,
+                        "mutation_id": new_mutation_id,
                         "observation_id": observation.observation_id,
                         "summary": observation.summary,
                     },
                     actor="platform",
-                    idempotency_key=f"mutation-started:{mutation_id}",
+                    idempotency_key=f"mutation-started:{new_mutation_id}",
                 )
             readback_id = str(observation.payload.get("readback_observation_id") or "")
-            if mutation_id and readback_id:
+            if related_mutation_id and readback_id:
                 self._append_event(
                     run_id,
                     RunEventType.MUTATION_READBACK,
                     {
-                        "mutation_id": mutation_id,
+                        "mutation_id": related_mutation_id,
                         "observation_id": observation.observation_id,
                         "readback_observation_id": readback_id,
                     },
                     actor="platform",
-                    idempotency_key=f"mutation-readback:{mutation_id}:{readback_id}",
+                    idempotency_key=(
+                        f"mutation-readback:{related_mutation_id}:{readback_id}"
+                    ),
                 )
             cleanup_proof = (
                 str(observation.payload.get("baseline_observation_id") or ""),
@@ -614,7 +614,7 @@ class AgentKernel:
                 str(observation.payload.get("readback_observation_id") or ""),
             )
             if (
-                mutation_id
+                related_mutation_id
                 and observation.payload.get("cleanup_verified") is True
                 and all(cleanup_proof)
             ):
@@ -622,11 +622,11 @@ class AgentKernel:
                     run_id,
                     RunEventType.MUTATION_CLEANED,
                     {
-                        "mutation_id": mutation_id,
+                        "mutation_id": related_mutation_id,
                         "observation_id": observation.observation_id,
                     },
                     actor="platform",
-                    idempotency_key=f"mutation-cleaned:{mutation_id}",
+                    idempotency_key=f"mutation-cleaned:{related_mutation_id}",
                 )
         checkpoint = self._checkpoint(
             run_id=run_id,
@@ -690,10 +690,8 @@ class AgentKernel:
         latest_evaluator: EvaluatorFeedback | None = None,
         event_type: RunEventType = RunEventType.RUN_FINISHED,
     ) -> KernelResult:
-        outcome = outcome_contract_for_task(task)
         if (
             status == RunStatus.SUCCEEDED
-            and outcome.cleanup_required
             and self._mutation_state(observations).get("pending")
         ):
             status = RunStatus.PARTIAL
@@ -1129,24 +1127,11 @@ class AgentKernel:
             )
             return None
         if finish_decision.requires_cleanup:
-            observation = Observation(
-                observation_id=f"obs-{run_id}-{step}-cleanup-required",
-                run_id=run_id,
-                step=step,
-                kind="cleanup_required",
-                status="blocked",
-                cleanup_required=False,
-                source_capability="platform",
-                trust_level="platform",
-                summary=finish_decision.feedback,
-            )
-            observations.append(observation)
-            self._record_observation(
+            self._record_cleanup_required(
                 run_id,
                 step,
-                observation,
-                next_step=step + 1,
                 observations=observations,
+                summary=finish_decision.feedback,
                 latest_evaluator=latest_evaluator,
             )
             return None
@@ -1248,6 +1233,21 @@ class AgentKernel:
         observations: list[Observation],
         latest_evaluator: EvaluatorFeedback | None,
     ) -> tuple[EvaluatorFeedback | None, KernelResult | None]:
+        pending_mutation_ids = tuple(
+            self._mutation_state(observations).get("pending", {})
+        )
+        cleanup_decision = self.termination_evaluator.evaluate_submission(
+            pending_mutation_ids=pending_mutation_ids
+        )
+        if cleanup_decision.requires_cleanup:
+            self._record_cleanup_required(
+                run_id,
+                step,
+                observations=observations,
+                summary=cleanup_decision.feedback,
+                latest_evaluator=latest_evaluator,
+            )
+            return latest_evaluator, None
         if self.evaluator is None:
             latest_evaluator = EvaluatorFeedback(
                 status="unreachable",
@@ -1335,6 +1335,36 @@ class AgentKernel:
                 latest_evaluator=latest_evaluator,
             )
         return latest_evaluator, None
+
+    def _record_cleanup_required(
+        self,
+        run_id: str,
+        step: int,
+        *,
+        observations: list[Observation],
+        summary: str,
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> None:
+        observation = Observation(
+            observation_id=f"obs-{run_id}-{step}-cleanup-required",
+            run_id=run_id,
+            step=step,
+            kind="cleanup_required",
+            status="blocked",
+            cleanup_required=False,
+            source_capability="platform",
+            trust_level="platform",
+            summary=summary,
+        )
+        observations.append(observation)
+        self._record_observation(
+            run_id,
+            step,
+            observation,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
 
     def _record_model_observation_action(
         self,

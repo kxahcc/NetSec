@@ -23,13 +23,42 @@ from netsec_runtime_v3_contracts import (
 from .capabilities import capabilities_after_preflight
 
 
+_SECRET_NAME = (
+    r"(?<![A-Za-z0-9_.-])"
+    r"[A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|private[_-]?key|"
+    r"secret[_-]?key|authorization|cookie|password|passwd|secret|token|"
+    r"credential|credentials)\b"
+)
 _SECRET_PATTERN = re.compile(
-    r"(?i)\b(api[_-]?key|authorization|cookie|password|secret|token)\b"
-    r"(\s*[:=]\s*)([^\s,;]+)"
+    rf"(?i)({_SECRET_NAME})(\s*[:=]\s*)([^\s,;]+)"
 )
 _SCHEME_SECRET_PATTERN = re.compile(
-    r"(?i)\b(api[_-]?key|authorization|cookie|password|secret|token)\b"
-    r"(\s*[:=]\s*)(?:bearer|basic)\s+\S+"
+    rf"(?i)({_SECRET_NAME})(\s*[:=]\s*)(?:bearer|basic)\s+\S+"
+)
+_QUOTED_SECRET_PATTERN = re.compile(
+    r"(?i)([\"'][A-Za-z0-9_.-]*(?:api[_-]?key|apikey|access[_-]?key|"
+    r"private[_-]?key|secret[_-]?key|authorization|cookie|cookies|set-cookie|"
+    r"password|passwd|secret|token|credential|credentials)[\"']"
+    r"\s*:\s*)(?:[\"'](?:\\.|[^\"'])*[\"']|\[[^\]]*\]|\{[^}]*\}|[^,}\s]+)"
+)
+_SENSITIVE_KEYS = frozenset(
+    {
+        "access_key",
+        "apikey",
+        "api_key",
+        "authorization",
+        "cookie",
+        "cookies",
+        "credential",
+        "credentials",
+        "passwd",
+        "password",
+        "private_key",
+        "secret",
+        "secret_key",
+        "set_cookie",
+        "token",
+    }
 )
 
 
@@ -44,13 +73,63 @@ def _canonical_sha256(value: Mapping[str, Any]) -> str:
 
 
 def _redact(text: str) -> str:
+    stripped = str(text).strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(stripped)
+        except (TypeError, ValueError):
+            parsed = None
+        else:
+            return json.dumps(
+                _redact_payload(parsed),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
     scheme_redacted = _SCHEME_SECRET_PATTERN.sub(
         lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]",
         text,
     )
-    return _SECRET_PATTERN.sub(
+    plain_redacted = _SECRET_PATTERN.sub(
         lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]",
         scheme_redacted,
+    )
+    return _QUOTED_SECRET_PATTERN.sub(
+        lambda match: f'{match.group(1)}"[REDACTED]"',
+        plain_redacted,
+    )
+
+
+def _redact_payload(value: Any, *, key: str = "") -> Any:
+    if key and _sensitive_key(key):
+        return "[REDACTED]"
+    if isinstance(value, Mapping):
+        return {
+            str(item_key): _redact_payload(item_value, key=str(item_key))
+            for item_key, item_value in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_payload(item) for item in value]
+    if isinstance(value, str):
+        return _redact(value)
+    return value
+
+
+def _sensitive_key(key: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]+", "_", str(key).casefold()).strip("_")
+    return normalized in _SENSITIVE_KEYS or normalized.endswith(
+        (
+            "_access_key",
+            "_api_key",
+            "_credential",
+            "_credentials",
+            "_passwd",
+            "_password",
+            "_private_key",
+            "_secret",
+            "_secret_key",
+            "_token",
+        )
     )
 
 
@@ -182,24 +261,7 @@ class RuntimeV3ContextBuilder:
             capabilities,
             profile,
         )
-        stable_prefix_payload = {
-            **self.stable_prefix(task),
-            "capabilities": json.dumps(
-                [
-                    {
-                        "capability_id": item.capability_id,
-                        "description": item.description,
-                        "input_schema": item.input_schema,
-                        "domains": item.domains,
-                    }
-                    for item in visible_capabilities
-                ],
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-                default=str,
-            ),
-        }
+        stable_prefix_payload = self.stable_prefix(task)
         visible_capability_ids = {
             item.capability_id for item in visible_capabilities
         }
@@ -347,8 +409,9 @@ class RuntimeV3ContextBuilder:
                 *capability_guidance,
                 (
                     "A previous action may have changed target state. Assess the "
-                    "current state with ordinary tools, restore it if needed, then "
-                    "perform a fresh read to confirm the result."
+                    "current state, perform an ordinary compensating action on the "
+                    "same target to restore the target if needed, then perform a "
+                    "fresh read-only readback to confirm the result."
                 ),
             )
         evaluator_feedback = (

@@ -14,6 +14,9 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 import netsec_agent_framework.runtime_v3.providers as providers_module  # noqa: E402
 from netsec_agent_framework.runtime_v3.errors import ToolTimeoutError  # noqa: E402
+from netsec_agent_framework.runtime_v3.execution_limits import (  # noqa: E402
+    operation_deadline,
+)
 from netsec_agent_framework.runtime_v3.providers import (  # noqa: E402
     BrowserAdapter,
     ContainerProcessRunner,
@@ -36,6 +39,45 @@ def test_local_process_runner_returns_bounded_process_result() -> None:
     assert result.exit_code == 0
     assert "local-ok" in result.stdout
     assert result.timed_out is False
+
+
+def test_local_process_runner_bounds_output_while_streaming() -> None:
+    result = LocalProcessRunner(timeout_seconds=5, output_limit=64).run(
+        [sys.executable, "-c", "print('x' * 200000)"]
+    )
+
+    assert result.exit_code == 0
+    assert len(result.stdout) <= 64
+
+
+def test_platform_deadline_caps_provider_timeout() -> None:
+    with pytest.raises(ToolTimeoutError):
+        with operation_deadline(0.15):
+            LocalProcessRunner(timeout_seconds=5).run(
+                [sys.executable, "-c", "import time; time.sleep(2)"]
+            )
+
+
+def test_local_process_does_not_inherit_platform_credentials(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "platform-secret")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "cloud-secret")
+    monkeypatch.setenv("SAFE_RUNTIME_MARKER", "visible")
+
+    result = LocalProcessRunner(timeout_seconds=5).run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os; print('|'.join((os.environ.get('OPENAI_API_KEY',''), "
+                "os.environ.get('AWS_SECRET_ACCESS_KEY',''), "
+                "os.environ.get('SAFE_RUNTIME_MARKER',''))))"
+            ),
+        ]
+    )
+
+    assert result.stdout.strip() == "||visible"
 
 
 def test_local_process_runner_honors_timeout() -> None:
@@ -294,6 +336,68 @@ def test_playwright_browser_missing_session_fails_closed_before_launch() -> None
     assert result["status"] == "error"
     assert result["payload"]["session_missing"] is True
     assert "recreate" in result["summary"]
+
+
+def test_browser_adapter_never_projects_internal_session_handles() -> None:
+    driver = PlaywrightBrowserDriver()
+    adapter = BrowserAdapter(driver)
+    try:
+        missing = adapter.execute(
+            "evaluate",
+            {
+                "session_id": "task-secret-handle",
+                "expression": "document.body.innerText",
+            },
+        )
+        listing = adapter.execute("list", {"session_id": "task-secret-handle"})
+        closed = adapter.execute("close", {"session_id": "task-secret-handle"})
+    finally:
+        driver.close_all()
+
+    for result in (missing, listing, closed):
+        assert "task-secret-handle" not in result.summary
+        assert "session_id" not in result.payload
+    assert "sessions" not in listing.payload
+    assert listing.payload == {"session_count": 0}
+
+
+def test_http_response_reader_requires_bounded_read_support() -> None:
+    class Unbounded:
+        def read(self):  # pragma: no cover - must never be called without a limit
+            raise AssertionError("unbounded read was invoked")
+
+    with pytest.raises(ValueError, match="bounded reads"):
+        providers_module._read_bounded_response(Unbounded())  # noqa: SLF001
+
+
+def test_browser_request_guard_closes_out_of_scope_websocket_routes() -> None:
+    class Route:
+        def __init__(self, url: str) -> None:
+            self.url = url
+            self.connected = False
+            self.closed: tuple[int | None, str | None] = (None, None)
+
+        def connect_to_server(self) -> None:
+            self.connected = True
+
+        def close(self, *, code=None, reason=None) -> None:
+            self.closed = (code, reason)
+
+    driver = PlaywrightBrowserDriver(
+        request_guard=lambda url: url.startswith("wss://allowed.test/")
+    )
+    try:
+        allowed = Route("wss://allowed.test/socket")
+        denied = Route("wss://evil.test/socket")
+        driver._route_web_socket(allowed)  # noqa: SLF001
+        driver._route_web_socket(denied)  # noqa: SLF001
+    finally:
+        driver.close_all()
+
+    assert allowed.connected is True
+    assert allowed.closed == (None, None)
+    assert denied.connected is False
+    assert denied.closed == (1008, "blocked by scope")
 
 
 def test_ssh_process_runner_uses_strict_host_and_argument_escaping() -> None:

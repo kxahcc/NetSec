@@ -28,6 +28,8 @@ def test_network_scope_binds_scheme_host_port_and_path_prefix() -> None:
         "https://other.test:8443/base/items",
         "https://target.test:8443/other",
         "https://target.test:8443/base/../private",
+        "https://target.test:8443/base/..\\private",
+        "https://target.test:8443/base/%2e%2e%5cprivate",
     ):
         assert scope.authorize(target).allowed is False, target
 
@@ -39,6 +41,24 @@ def test_scheme_less_host_port_scope_is_parsed_without_collapsing_port() -> None
     assert scope.authorize("target.test:9001/base/child").allowed is False
 
 
+def test_default_http_and_https_ports_are_normalized() -> None:
+    https_scope = ScopeEnvelope(("https://target.test/base",))
+    http_scope = ScopeEnvelope(("http://target.test/base",))
+
+    assert https_scope.authorize("https://target.test:443/base/child").allowed is True
+    assert https_scope.authorize("https://target.test:8443/base/child").allowed is False
+    assert http_scope.authorize("http://target.test:80/base/child").allowed is True
+    assert http_scope.authorize("http://target.test:8080/base/child").allowed is False
+
+    canonical = https_scope.authorize(
+        "https://TARGET.test:443/base/child?q=1"
+    ).normalized_target
+    equivalent = https_scope.authorize(
+        "https://target.test/base/child?q=1"
+    ).normalized_target
+    assert canonical == equivalent == "https://target.test/base/child?q=1"
+
+
 def test_cidr_scope_allows_only_addresses_inside_the_network() -> None:
     scope = ScopeEnvelope(("192.0.2.0/24",))
 
@@ -47,6 +67,7 @@ def test_cidr_scope_allows_only_addresses_inside_the_network() -> None:
     assert scope.authorize("192.0.2.64/27").allowed is True
     assert scope.authorize("192.0.3.1").allowed is False
     assert scope.authorize("198.51.100.1").allowed is False
+    assert scope.authorize("192.0.2.64").normalized_target == "192.0.2.64"
 
 
 def test_wildcard_domain_scope_does_not_authorize_the_apex_or_suffix_tricks() -> None:

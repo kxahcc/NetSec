@@ -137,17 +137,17 @@ def test_openai_compatible_portable_provider_runs_real_agent_loop(
                 content = json.dumps(
                     {
                         "kind": "tool",
-                        "tool": "shell.exec",
-                        "arguments": {"command": "echo evidence-ok"},
+                        "tool": "whitebox.file.read",
+                        "arguments": {"path": str(evidence_path)},
                     }
                 )
             elif index == 2:
                 content = json.dumps(
-                    {"kind": "finish", "message": "shell evidence observed"}
+                    {"kind": "finish", "message": "file evidence observed"}
                 )
             else:
                 content = json.dumps(
-                    {"status": "accepted", "reason": "shell evidence satisfies the task"}
+                    {"status": "accepted", "reason": "file evidence satisfies the task"}
                 )
             body = json.dumps(
                 {
@@ -175,8 +175,13 @@ def test_openai_compatible_portable_provider_runs_real_agent_loop(
         challenge_path = _write_challenge(tmp_path)
         import yaml
 
+        workspace = tmp_path / "portable-workspace"
+        workspace.mkdir()
+        evidence_path = workspace / "evidence.txt"
+        evidence_path.write_text("evidence-ok", encoding="utf-8")
         challenge = yaml.safe_load(challenge_path.read_text(encoding="utf-8"))
         challenge["task"]["capability_packs"] = ["exec-whitebox"]
+        challenge["paths"]["workspace"] = str(workspace)
         challenge["provider"] = {
             "type": "openai_compatible",
             "base_url": f"http://127.0.0.1:{server.server_port}",
@@ -199,7 +204,7 @@ def test_openai_compatible_portable_provider_runs_real_agent_loop(
         roles = [item["role"] for item in requests[1]["messages"]]
         assert "assistant" in roles
         assert any(
-            "shell.exec" in str(item.get("content") or "")
+            "whitebox.file.read" in str(item.get("content") or "")
             for item in requests[1]["messages"]
         )
     finally:

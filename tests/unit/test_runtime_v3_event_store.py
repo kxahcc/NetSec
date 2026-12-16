@@ -225,6 +225,65 @@ def test_event_chain_detects_payload_tampering(tmp_path: Path) -> None:
         store.events("run-1")
 
 
+def test_event_chain_rejects_deleted_prefix_and_missing_cursor(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"ok": True},
+        idempotency_key="start",
+    )
+    db = tmp_path / "runtime-v3.sqlite3"
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "DELETE FROM runtime_v3_events WHERE run_id = 'run-1' AND sequence = 1"
+    )
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(EventStoreError, match="sequence mismatch"):
+        store.events("run-1")
+    with pytest.raises(EventStoreError, match="not present"):
+        store.events("run-1", after=1)
+    with pytest.raises(EventStoreError, match="sequence mismatch"):
+        store.events("run-1", after=2)
+    with pytest.raises(EventStoreError, match="not contiguous"):
+        store.append_event(
+            "run-1",
+            RunEventType.MODEL_DECISION,
+            {"kind": "finish"},
+            idempotency_key="after-corruption",
+        )
+
+
+def test_cursor_read_verifies_corruption_before_the_cursor(tmp_path: Path) -> None:
+    db = tmp_path / "runtime-v3.sqlite3"
+    store = _store(tmp_path)
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"ok": True},
+        idempotency_key="start",
+    )
+    store.append_event(
+        "run-1",
+        RunEventType.MODEL_DECISION,
+        {"step": 1},
+        idempotency_key="decision",
+    )
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            """
+            UPDATE runtime_v3_events SET payload_json = ?
+            WHERE run_id = 'run-1' AND sequence = 1
+            """,
+            ('{"ok":false}',),
+        )
+
+    with pytest.raises(EventStoreError, match="payload hash mismatch"):
+        store.events("run-1", after=2)
+
+
 def test_cancel_is_terminal_and_updates_run_status(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.append_event(

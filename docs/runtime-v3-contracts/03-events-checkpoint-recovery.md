@@ -14,6 +14,15 @@ payload, payload_sha256, prev_event_sha256
 The run event stream is the durable source of truth. Action and tool operations
 use idempotency keys. `(run_id, sequence)` is unique.
 
+Sequence identity is contiguous from 1. Full projection and cursor reads
+validate the rolling hash from the expected predecessor (or the empty genesis
+prefix), and a missing cursor or deleted event prefix fails closed. Event
+append also rejects a non-contiguous stream before adding a row. Recovery may
+not silently skip a missing sequence or verify a chain only from the first row
+that happened to survive corruption. A cursor read verifies the complete
+durable prefix to that cursor before returning later rows; an unverified
+predecessor row is never treated as a trusted hash anchor.
+
 ViewModel, evidence, claim, verdict, finding and report projection must consume
 one database snapshot containing task, run row and ordered events. A UI or report
 projection may never combine independently read state snapshots.

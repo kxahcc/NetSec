@@ -3,9 +3,11 @@ from __future__ import annotations
 import os
 import posixpath
 import queue
+import re
 import shlex
 import subprocess
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping, Sequence
@@ -13,11 +15,88 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from netsec_runtime_v3_contracts import ArtifactRef
 
+from .arguments import CapabilityArgumentError
 from .errors import ToolTimeoutError
+from .execution_limits import remaining_timeout_seconds
+
+
+_SENSITIVE_ENVIRONMENT_NAMES = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "cookies",
+        "credential",
+        "credentials",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+    }
+)
+_SENSITIVE_ENVIRONMENT_SUFFIXES = (
+    "_access_key",
+    "_api_key",
+    "_credential",
+    "_credentials",
+    "_password",
+    "_passwd",
+    "_private_key",
+    "_secret",
+    "_secret_key",
+    "_token",
+)
+
+
+def _is_sensitive_environment_name(name: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]+", "_", str(name).casefold()).strip("_")
+    return normalized in _SENSITIVE_ENVIRONMENT_NAMES or normalized.endswith(
+        _SENSITIVE_ENVIRONMENT_SUFFIXES
+    )
+
+
+def _inherited_environment() -> dict[str, str]:
+    """Inherit tool environment without exposing platform credentials to tools."""
+
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not _is_sensitive_environment_name(key)
+    }
+
+
+def _drain_bounded_text(stream, chunks: list[str], output_limit: int) -> None:
+    captured = 0
+    try:
+        while True:
+            chunk = stream.read(8192)
+            if not chunk:
+                break
+            if captured >= output_limit:
+                continue
+            bounded = chunk[: output_limit - captured]
+            chunks.append(bounded)
+            captured += len(bounded)
+    except (OSError, ValueError):
+        return
+
+
+def _write_input(stream, text: str) -> None:
+    try:
+        if text:
+            stream.write(text)
+            stream.flush()
+    except (BrokenPipeError, OSError, ValueError):
+        return
+    finally:
+        try:
+            stream.close()
+        except (OSError, ValueError):
+            pass
 
 
 @dataclass(frozen=True)
@@ -41,11 +120,14 @@ class LocalProcessRunner:
         env: Mapping[str, str] | None = None,
         input_text: str | None = None,
     ) -> ProcessResult:
+        if not argv:
+            raise ValueError("local process argv must not be empty")
+        timeout = remaining_timeout_seconds(self.timeout_seconds)
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         process = subprocess.Popen(
             list(argv),
             cwd=cwd,
-            env={**os.environ, **(env or {})},
+            env={**_inherited_environment(), **(env or {})},
             stdin=subprocess.PIPE if input_text is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -55,18 +137,51 @@ class LocalProcessRunner:
             start_new_session=os.name != "nt",
             creationflags=creationflags,
         )
-        try:
-            stdout, stderr = process.communicate(
-                input=input_text,
-                timeout=self.timeout_seconds,
+        stdout_chunks: list[str] = []
+        stderr_chunks: list[str] = []
+        readers = [
+            threading.Thread(
+                target=_drain_bounded_text,
+                args=(process.stdout, stdout_chunks, self.output_limit),
+                daemon=True,
+            ),
+            threading.Thread(
+                target=_drain_bounded_text,
+                args=(process.stderr, stderr_chunks, self.output_limit),
+                daemon=True,
+            ),
+        ]
+        writer: threading.Thread | None = None
+        if input_text is not None:
+            assert process.stdin is not None
+            writer = threading.Thread(
+                target=_write_input,
+                args=(process.stdin, input_text),
+                daemon=True,
             )
+            writer.start()
+        for reader in readers:
+            reader.start()
+        try:
+            process.wait(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             self._kill_tree(process)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
             raise ToolTimeoutError("local process timed out") from exc
+        finally:
+            for reader in readers:
+                reader.join(timeout=2)
+            if writer is not None:
+                writer.join(timeout=1)
+        stdout = "".join(stdout_chunks)
+        stderr = "".join(stderr_chunks)
         return ProcessResult(
             exit_code=int(process.returncode or 0),
-            stdout=stdout[: self.output_limit],
-            stderr=stderr[: self.output_limit],
+            stdout=stdout,
+            stderr=stderr,
         )
 
     def open_shell(
@@ -80,6 +195,7 @@ class LocalProcessRunner:
             timeout_seconds=float(
                 self.timeout_seconds if timeout_seconds is None else timeout_seconds
             ),
+            output_limit=self.output_limit,
         ).start()
 
     def open_process(
@@ -243,6 +359,7 @@ class SshProcessRunner:
         return PersistentProcessSession(
             command,
             timeout_seconds=timeout_seconds,
+            output_limit=getattr(self.runner, "output_limit", 1_000_000),
             marker_command=lambda marker: f"echo {marker}:$?",
         ).start()
 
@@ -461,6 +578,7 @@ class ContainerProcessRunner:
         return PersistentProcessSession(
             command,
             timeout_seconds=timeout_seconds,
+            output_limit=self.output_limit,
             marker_command=lambda marker: f"echo {marker}:$?",
             cleanup_command=[self.engine, "rm", "-f", name],
         ).start()
@@ -502,6 +620,7 @@ class PersistentProcessSession:
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         timeout_seconds: float = 120,
+        output_limit: int = 1_000_000,
         marker_command: Callable[[str], str] | None = None,
         cleanup_command: Sequence[str] | None = None,
     ) -> None:
@@ -509,10 +628,11 @@ class PersistentProcessSession:
         self.cwd = cwd
         self.env = dict(env or {})
         self.timeout_seconds = timeout_seconds
+        self.output_limit = max(1, int(output_limit))
         self.marker_command = marker_command or (lambda marker: marker)
         self.cleanup_command = list(cleanup_command or ())
-        self._process: subprocess.Popen[str] | None = None
-        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._process: subprocess.Popen[bytes] | None = None
+        self._chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=512)
         self._lock = threading.RLock()
         self.last_exit_code = 0
 
@@ -522,56 +642,102 @@ class PersistentProcessSession:
         self._process = subprocess.Popen(
             self.argv,
             cwd=self.cwd,
-            env={**os.environ, **self.env},
+            env={**_inherited_environment(), **self.env},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
+            bufsize=0,
         )
         assert self._process.stdout is not None
         threading.Thread(target=self._reader, daemon=True).start()
         return self
 
     def _reader(self) -> None:
-        assert self._process is not None and self._process.stdout is not None
-        for line in self._process.stdout:
-            self._lines.put(line.rstrip("\r\n"))
-        self._lines.put(None)
+        process = self._process
+        if process is None or process.stdout is None:
+            self._put_chunk(None)
+            return
+        stream = process.stdout
+        try:
+            while True:
+                chunk = stream.read(4096)
+                if not chunk:
+                    break
+                self._put_chunk(bytes(chunk))
+        finally:
+            self._put_chunk(None)
+
+    def _put_chunk(self, chunk: bytes | None) -> None:
+        while True:
+            try:
+                self._chunks.put_nowait(chunk)
+                return
+            except queue.Full:
+                try:
+                    self._chunks.get_nowait()
+                except queue.Empty:
+                    continue
 
     def run_line(self, line: str) -> str:
         if self._process is None or self._process.stdin is None:
             self.start()
         assert self._process is not None and self._process.stdin is not None
         marker = f"__NVS_DONE_{uuid.uuid4().hex}__"
-        command = f"{line}\n{self.marker_command(marker)}\n"
+        command = f"{line}\n{self.marker_command(marker)}\n".encode("utf-8")
         with self._lock:
             self._process.stdin.write(command)
             self._process.stdin.flush()
-            output: list[str] = []
+            timeout = remaining_timeout_seconds(self.timeout_seconds)
+            started = time.monotonic()
+            marker_bytes = marker.encode("utf-8")
+            pending = bytearray()
+            output = bytearray()
             while True:
                 try:
-                    item = self._lines.get(timeout=self.timeout_seconds)
+                    remaining = timeout - (time.monotonic() - started)
+                    if remaining <= 0:
+                        raise queue.Empty
+                    item = self._chunks.get(timeout=remaining)
                 except queue.Empty as exc:
                     self.close()
                     raise ToolTimeoutError("persistent process timed out") from exc
                 if item is None:
                     raise RuntimeError("persistent process exited")
-                marker_index = item.find(marker)
+                pending.extend(item)
+                marker_index = pending.find(marker_bytes)
                 if marker_index >= 0:
-                    marker_tail = item[marker_index + len(marker) :]
-                    if not marker_tail.startswith(":"):
-                        self.last_exit_code = 0
+                    newline_index = pending.find(b"\n", marker_index)
+                    if newline_index >= 0:
+                        self._append_bounded(output, pending[:marker_index])
+                        marker_tail = pending[
+                            marker_index + len(marker_bytes) : newline_index
+                        ].strip()
+                        if not marker_tail.startswith(b":"):
+                            self.last_exit_code = 0
+                            break
+                        try:
+                            self.last_exit_code = int(
+                                marker_tail[1:].decode("ascii")
+                            )
+                        except (UnicodeDecodeError, ValueError):
+                            self.last_exit_code = 1
                         break
-                    try:
-                        self.last_exit_code = int(marker_tail.split(":", 1)[1])
-                    except (TypeError, ValueError):
-                        self.last_exit_code = 1
-                    break
-                output.append(item)
-        return "\n".join(output)
+                keep = min(len(marker_bytes), len(pending))
+                if len(pending) > self.output_limit + len(marker_bytes) + 4096:
+                    flush_end = max(0, len(pending) - keep)
+                    self._append_bounded(output, pending[:flush_end])
+                    pending = bytearray(pending[flush_end:])
+            return (
+                output.decode("utf-8", errors="replace")
+                .replace("\r\n", "\n")
+                .strip("\n")
+            )
+
+    def _append_bounded(self, output: bytearray, chunk: bytes | bytearray) -> None:
+        if len(output) >= self.output_limit:
+            return
+        remaining = self.output_limit - len(output)
+        output.extend(chunk[:remaining])
 
     def close(self) -> None:
         process = self._process
@@ -611,7 +777,7 @@ class InteractiveProcessSession:
         self.output_limit = int(output_limit)
         self.cleanup_command = list(cleanup_command or ())
         self._process: subprocess.Popen[bytes] | None = None
-        self._chunks: queue.Queue[bytes | None] = queue.Queue()
+        self._chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=256)
         self._eof = False
         self._lock = threading.RLock()
 
@@ -622,7 +788,7 @@ class InteractiveProcessSession:
         self._process = subprocess.Popen(
             self.argv,
             cwd=self.cwd,
-            env={**os.environ, **self.env},
+            env={**_inherited_environment(), **self.env},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -643,10 +809,21 @@ class InteractiveProcessSession:
                 chunk = reader(4096)
                 if not chunk:
                     break
-                self._chunks.put(bytes(chunk))
+                self._put_chunk(bytes(chunk))
         finally:
             self._eof = True
-            self._chunks.put(None)
+            self._put_chunk(None)
+
+    def _put_chunk(self, chunk: bytes | None) -> None:
+        while True:
+            try:
+                self._chunks.put_nowait(chunk)
+                return
+            except queue.Full:
+                try:
+                    self._chunks.get_nowait()
+                except queue.Empty:
+                    continue
 
     @property
     def alive(self) -> bool:
@@ -665,14 +842,14 @@ class InteractiveProcessSession:
         return len(payload)
 
     def receive(self, timeout_seconds: float | None = None) -> bytes:
-        timeout = (
+        timeout = remaining_timeout_seconds(
             self.timeout_seconds
             if timeout_seconds is None
             else float(timeout_seconds)
         )
         output = bytearray()
         try:
-            first = self._chunks.get(timeout=max(0.0, timeout))
+            first = self._chunks.get(timeout=max(0.001, timeout))
         except queue.Empty:
             return b""
         if first is None:
@@ -717,6 +894,7 @@ class PersistentShellSession(PersistentProcessSession):
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         timeout_seconds: float = 120,
+        output_limit: int = 1_000_000,
     ) -> None:
         shell_argv = list(argv or ())
         if not shell_argv:
@@ -730,6 +908,7 @@ class PersistentShellSession(PersistentProcessSession):
             cwd=cwd,
             env=env,
             timeout_seconds=timeout_seconds,
+            output_limit=output_limit,
             marker_command=lambda marker: (
                 f"echo {marker}:%ERRORLEVEL%"
                 if os.name == "nt"
@@ -744,6 +923,7 @@ class HttpResponse:
     headers: dict[str, str]
     body: bytes
     url: str
+    body_truncated: bool = False
 
     @property
     def ok(self) -> bool:
@@ -770,6 +950,73 @@ def _response_headers(headers: Any) -> dict[str, str]:
     return normalized
 
 
+def _request_authority(url: str) -> tuple[str, int | None, int | None]:
+    candidate = str(url).strip()
+    parsed = urlsplit(candidate if "://" in candidate else "//" + candidate)
+    host = (parsed.hostname or "").casefold()
+    if not host or parsed.username or parsed.password:
+        raise CapabilityArgumentError("request URL must contain a single authority")
+    try:
+        explicit_port = parsed.port
+    except ValueError as exc:
+        raise CapabilityArgumentError("request URL contains an invalid port") from exc
+    scheme = parsed.scheme.casefold()
+    default_port = 443 if scheme == "https" else 80 if scheme == "http" else None
+    return host, explicit_port if explicit_port is not None else default_port, default_port
+
+
+def _host_header_authority(
+    value: str,
+    default_port: int | None,
+) -> tuple[str, int | None] | None:
+    raw = str(value).strip()
+    if (
+        not raw
+        or any(character.isspace() for character in raw)
+        or any(character in raw for character in "/\\@,?#")
+    ):
+        return None
+    parsed = urlsplit("//" + raw)
+    if (
+        not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    return parsed.hostname.casefold(), default_port if port is None else port
+
+
+def _validate_authority_header(
+    url: str,
+    headers: Mapping[str, str] | None,
+) -> None:
+    host_headers = [
+        value
+        for name, value in dict(headers or {}).items()
+        if str(name).casefold() == "host"
+    ]
+    if not host_headers:
+        return
+    if len(host_headers) > 1:
+        raise CapabilityArgumentError(
+            "request must not contain multiple Host headers"
+        )
+    expected_host, expected_port, default_port = _request_authority(url)
+    for value in host_headers:
+        supplied = _host_header_authority(str(value), default_port)
+        if supplied != (expected_host, expected_port):
+            raise CapabilityArgumentError(
+                "Host header must match the authorized request URL authority"
+            )
+
+
 def _urllib_transport(
     method: str,
     url: str,
@@ -778,23 +1025,45 @@ def _urllib_transport(
     body: bytes | None = None,
     timeout: float = 30,
 ) -> Mapping[str, Any]:
+    timeout = remaining_timeout_seconds(timeout)
     request = Request(url, data=body, headers=dict(headers or {}), method=method)
     try:
         response = build_opener(_NoRedirect()).open(request, timeout=timeout)
     except HTTPError as exc:
+        try:
+            body_bytes, truncated = _read_bounded_response(exc)
+        finally:
+            exc.close()
         return {
             "status": exc.code,
             "headers": _response_headers(exc.headers),
-            "body": exc.read(),
+            "body": body_bytes,
+            "body_truncated": truncated,
             "url": url,
         }
     with response:
+        body_bytes, truncated = _read_bounded_response(response)
         return {
             "status": response.status,
             "headers": _response_headers(response.headers),
-            "body": response.read(),
+            "body": body_bytes,
+            "body_truncated": truncated,
             "url": response.geturl(),
         }
+
+
+def _read_bounded_response(
+    response: Any,
+    *,
+    limit: int = 8 * 1024 * 1024,
+) -> tuple[bytes, bool]:
+    try:
+        content = bytes(response.read(limit + 1))
+    except TypeError as exc:
+        raise ValueError(
+            "HTTP response stream must support bounded reads"
+        ) from exc
+    return content[:limit], len(content) > limit
 
 
 class HttpAdapter:
@@ -810,6 +1079,7 @@ class HttpAdapter:
         body: bytes | None = None,
         timeout: float = 30,
     ) -> HttpResponse:
+        _validate_authority_header(url, headers)
         raw = self.transport(
             method,
             url,
@@ -822,6 +1092,7 @@ class HttpAdapter:
             headers={str(k): str(v) for k, v in dict(raw.get("headers") or {}).items()},
             body=bytes(raw.get("body") or b""),
             url=str(raw.get("url") or url),
+            body_truncated=bool(raw.get("body_truncated", False)),
         )
 
 
@@ -863,9 +1134,16 @@ class BrowserAdapter:
 class PlaywrightBrowserDriver:
     """Serialized Playwright sessions with cross-step cookie/page state."""
 
-    def __init__(self, *, headless: bool = True, timeout_ms: int = 30_000) -> None:
+    def __init__(
+        self,
+        *,
+        headless: bool = True,
+        timeout_ms: int = 30_000,
+        request_guard: Callable[[str], bool] | None = None,
+    ) -> None:
         self.headless = bool(headless)
         self.timeout_ms = int(timeout_ms)
+        self.request_guard = request_guard
         self._executor = ThreadPoolExecutor(
             max_workers=1,
             thread_name_prefix="runtime-v3-browser",
@@ -905,10 +1183,15 @@ class PlaywrightBrowserDriver:
             existed = self.close_session(session_id)
             return {
                 "status": "ok" if existed else "unknown",
-                "summary": f"browser session {session_id} closed",
+                "summary": (
+                    "browser session closed"
+                    if existed
+                    else "no browser session was open"
+                ),
                 "target": "",
                 "session_id": session_id,
                 "artifact_bytes": b"",
+                "payload": {"closed": existed},
             }
         if operation == "list":
             return {
@@ -917,7 +1200,7 @@ class PlaywrightBrowserDriver:
                 "target": "",
                 "session_id": session_id,
                 "artifact_bytes": b"",
-                "payload": {"sessions": sorted(self._sessions)},
+                "payload": {"session_count": len(self._sessions)},
             }
         url = str(arguments.get("url") or "")
         session = self._sessions.get(session_id)
@@ -931,13 +1214,13 @@ class PlaywrightBrowserDriver:
             return {
                 "status": "error",
                 "summary": (
-                    f"browser session {session_id} is unavailable; recreate it "
+                    "browser session is unavailable; recreate it "
                     "before interacting after pause, resume or restart"
                 ),
                 "target": "",
                 "session_id": session_id,
                 "artifact_bytes": b"",
-                "payload": {"session_id": session_id, "session_missing": True},
+                "payload": {"session_missing": True},
             }
         if self._playwright is None:
             from playwright.sync_api import sync_playwright
@@ -946,6 +1229,18 @@ class PlaywrightBrowserDriver:
         if session is None:
             browser = self._playwright.chromium.launch(headless=self.headless)
             context = browser.new_context()
+            if self.request_guard is not None:
+                context.route("**/*", self._route_request)
+                route_websocket = getattr(context, "route_web_socket", None)
+                if not callable(route_websocket):
+                    context.close()
+                    browser.close()
+                    self._playwright.stop()
+                    self._playwright = None
+                    raise RuntimeError(
+                        "scoped browser execution requires WebSocket interception"
+                    )
+                route_websocket("**/*", self._route_web_socket)
             page = context.new_page()
             page.set_default_timeout(self.timeout_ms)
             session = {
@@ -955,6 +1250,12 @@ class PlaywrightBrowserDriver:
             }
             self._sessions[session_id] = session
         page = session["page"]
+        remaining_ms = max(
+            1,
+            int(remaining_timeout_seconds(self.timeout_ms / 1000) * 1000),
+        )
+        page.set_default_timeout(remaining_ms)
+        page.set_default_navigation_timeout(remaining_ms)
         navigation_url = url or "about:blank"
         if operation in {
             "create",
@@ -999,8 +1300,13 @@ class PlaywrightBrowserDriver:
             artifact_bytes = page.content().encode("utf-8")
         elif operation not in {"create", "navigate", "goto"}:
             raise ValueError(f"unsupported browser operation: {operation}")
-        payload["cookies"] = session["context"].cookies()
-        payload["session_id"] = session_id
+        payload["cookie_names"] = sorted(
+            {
+                str(item.get("name") or "")
+                for item in session["context"].cookies()
+                if str(item.get("name") or "")
+            }
+        )
         return {
             "status": "ok",
             "summary": f"browser {operation}: {page.url}",
@@ -1009,6 +1315,36 @@ class PlaywrightBrowserDriver:
             "artifact_bytes": artifact_bytes,
             "payload": payload,
         }
+
+    def _route_request(self, route: Any) -> None:
+        try:
+            url = str(route.request.url)
+            allowed = (
+                self.request_guard(url)
+                if self.request_guard is not None
+                else True
+            )
+        except Exception:
+            allowed = False
+        if allowed:
+            route.continue_()
+        else:
+            route.abort("blockedbyclient")
+
+    def _route_web_socket(self, route: Any) -> None:
+        try:
+            url = str(route.url)
+            allowed = (
+                self.request_guard(url)
+                if self.request_guard is not None
+                else True
+            )
+        except Exception:
+            allowed = False
+        if allowed:
+            route.connect_to_server()
+        else:
+            route.close(code=1008, reason="blocked by scope")
 
     def close_session(self, session_id: str) -> bool:
         session = self._sessions.pop(session_id, None)

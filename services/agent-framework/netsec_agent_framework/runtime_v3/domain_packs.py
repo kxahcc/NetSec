@@ -172,7 +172,7 @@ def _browser_handler(driver=None):
                 **{
                     str(key): value
                     for key, value in result.payload.items()
-                    if str(key) != "session_id"
+                    if str(key) not in {"session_id", "sessions"}
                 },
                 "body": result.artifact_bytes,
             },
@@ -183,7 +183,16 @@ def _browser_handler(driver=None):
 
 def _file_read_handler(arguments: Mapping[str, Any], task: Any, provider: CapabilityProviderKind):
     path = Path(str(arguments["path"]))
-    body = path.read_bytes()
+    try:
+        body = path.read_bytes()
+    except FileNotFoundError:
+        return {
+            "kind": "source_file",
+            "status": "ok",
+            "target": str(path),
+            "summary": f"{path.name} does not exist",
+            "payload": {"exists": False},
+        }
     return {
         "kind": "source_file",
         "status": "ok",
@@ -239,7 +248,7 @@ def _descriptor(
     scope_type: str = "none",
     effect: EffectClass = EffectClass.READ_ONLY,
     risk: str = "low",
-    supports_cleanup: bool = False,
+    supports_cleanup: bool | None = None,
     metadata: Mapping[str, Any] | None = None,
     provider_chain: tuple[CapabilityProviderKind, ...] | None = None,
 ) -> CapabilityDescriptor:
@@ -251,7 +260,11 @@ def _descriptor(
         scope_type=scope_type,
         effect_class=effect,
         risk=risk,
-        supports_cleanup=supports_cleanup,
+        supports_cleanup=(
+            effect != EffectClass.READ_ONLY
+            if supports_cleanup is None
+            else bool(supports_cleanup)
+        ),
         metadata=dict(metadata or {}),
         provider_chain=provider_chain
         or (
@@ -382,10 +395,10 @@ def build_domain_pack_registry(
                     "kind": "http_session_error",
                     "status": "error",
                     "summary": (
-                        f"HTTP session {key} is unavailable; create it before "
+                        "The task HTTP session is unavailable; recreate it before "
                         "sending requests after pause, resume or restart"
                     ),
-                    "payload": {"session_id": key, "session_missing": True},
+                    "payload": {"session_missing": True},
                 }
             origin = http_origin(str(arguments["url"]))
             cookies = dict(stored.get(origin) or {})
@@ -439,6 +452,7 @@ def build_domain_pack_registry(
                 "status": response.status,
                 "headers": safe_headers,
                 "body": response.body,
+                "body_truncated": response.body_truncated,
                 "url": response.url,
                 "origin": origin,
                 "cookie_names": sorted(cookies),
@@ -1071,6 +1085,9 @@ def build_domain_pack_registry(
                                 input_schema=dict(tool.input_schema),
                                 scope_type=tool.scope_type,
                                 effect_class=tool.effect_class,
+                                supports_cleanup=(
+                                    tool.effect_class != EffectClass.READ_ONLY
+                                ),
                                 risk=tool.risk,
                                 provider_chain=(CapabilityProviderKind.REMOTE_MCP,),
                             )

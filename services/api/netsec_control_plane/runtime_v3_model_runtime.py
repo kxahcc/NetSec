@@ -146,6 +146,26 @@ def _professional_tool_catalog(
 
 
 def _model_input_schema(input_schema: Mapping[str, Any]) -> dict[str, Any]:
+    if "properties" in input_schema or input_schema.get("type") == "object":
+        properties = input_schema.get("properties")
+        if not isinstance(properties, Mapping):
+            return {}
+        visible_properties = {
+            str(name): dict(field)
+            for name, field in properties.items()
+            if str(name).casefold() not in PLATFORM_ONLY_MODEL_FIELDS
+            and isinstance(field, Mapping)
+        }
+        visible_required = [
+            str(name)
+            for name in input_schema.get("required") or ()
+            if str(name).casefold() not in PLATFORM_ONLY_MODEL_FIELDS
+            and str(name) in visible_properties
+        ]
+        projected = dict(input_schema)
+        projected["properties"] = visible_properties
+        projected["required"] = visible_required
+        return projected
     return {
         str(name): dict(field)
         for name, field in input_schema.items()
@@ -201,6 +221,7 @@ class OpenAICompatibleModelCall:
             }
             for item in capabilities
         ]
+        professional_commands = _professional_tool_catalog(capabilities)
         context_payload = context.model_dump(mode="json")
         history_payload = _model_history_projection(context_payload.pop("history", []))
         context_payload.pop("latest_observations", None)
@@ -227,6 +248,7 @@ class OpenAICompatibleModelCall:
                 for item in workboard.get("capability_health") or ()
                 if isinstance(item, Mapping)
                 and item.get("capability_id") != "mutation.verify_cleanup"
+                and str(item.get("status") or "") != "available"
             ]
         stable_payload = {
             "objective": context.objective,
@@ -244,8 +266,6 @@ class OpenAICompatibleModelCall:
             "available_roles": [
                 item.model_dump(mode="json") for item in context.available_roles
             ],
-            "tools": capability_rows,
-            "professional_commands": _professional_tool_catalog(capabilities),
             "action_shapes": protocols,
             "evaluator_instruction": evaluator_instruction,
         }
@@ -258,11 +278,11 @@ class OpenAICompatibleModelCall:
             "methodology as guidance, but choose the plan, mechanism and tools "
             "yourself. Choose tools "
             "and arguments yourself; the platform executes them without teaching you "
-            "private workflow state. Professional CLI tools listed below are discovered "
-            "through their normal help output and invoked through shell.exec or a native "
+            "private workflow state. The active tool catalog and professional commands "
+            "are provided in the current-state message below; discover CLI behavior "
+            "through normal help output and invoke it through shell.exec or a native "
             "tool. Use only authorized targets. Do not invent tool results. Return "
-            "exactly one JSON action object and no markdown. Stable task and tool "
-            "catalog:\n"
+            "exactly one JSON action object and no markdown. Stable task contract:\n"
             + json.dumps(stable_payload, ensure_ascii=False, sort_keys=True)
         )
         messages: list[dict[str, str]] = [{"role": "system", "content": system}]
@@ -284,6 +304,8 @@ class OpenAICompatibleModelCall:
             )
         current_state = {
             "turn": context_payload.get("step", 0),
+            "tools": capability_rows,
+            "professional_commands": professional_commands,
             "evaluator_feedback": _evaluator_feedback_projection(
                 context_payload.get("latest_evaluator_feedback")
             ),

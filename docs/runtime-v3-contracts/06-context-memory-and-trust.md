@@ -17,11 +17,13 @@ because the platform exposed only an exit status. Shell observations include the
 real exit code, and truncated output can be paged through `artifact.read` using
 the opaque `artifact_ref` projected in evidence pointers.
 
-Stable task and capability/action schemas stay in the system prefix. Run history
-contains the model's action followed by its observation and is serialized as an
-append-only prefix; only the small current-state tail may change. The measured
-steady-state prompt-cache floor is 90%, with real provider validation required
-for a release candidate.
+Stable task, Role/Skill and action-protocol semantics stay in the system prefix.
+Run history contains the model's action followed by its observation and is
+serialized as an append-only prefix. The compact current-state tail contains
+the active capability schemas, available professional commands and other
+dynamic state. Pack activation therefore changes the tail, never the stable
+system prefix. The measured steady-state prompt-cache floor is 90%, with real
+provider validation required for a release candidate.
 
 The same stable prefix contains the current Agent profile, on-demand Skill
 manifests and an `available_roles` catalog for delegation-eligible roles. Each

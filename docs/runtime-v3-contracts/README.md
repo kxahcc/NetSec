@@ -28,6 +28,8 @@ executable companion specifications:
 - [21-runtime-architecture-map.md](21-runtime-architecture-map.md)
 - [22-phase-3-implementation-blueprint.md](22-phase-3-implementation-blueprint.md)
 - [28-unified-capability-matrix.md](28-unified-capability-matrix.md)
+- [29-runtime-v3-adr.md](29-runtime-v3-adr.md)
+- [30-five-flow-sequence-diagrams.md](30-five-flow-sequence-diagrams.md)
 - [requirement-ledger.json](requirement-ledger.json)
 
 Phase 0.5 is complete only when these documents are backed by schemas, fail-first

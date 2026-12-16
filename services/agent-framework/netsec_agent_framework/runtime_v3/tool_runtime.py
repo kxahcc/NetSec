@@ -21,11 +21,16 @@ from netsec_runtime_v3_contracts import (
     TaskSpec,
 )
 
+from .arguments import (
+    CapabilityArgumentError,
+    resolve_declared_target_argument,
+    validate_capability_arguments,
+)
 from .approvals import ApprovalDecision, InMemoryApprovalGate
 from .action_contract import model_visible_capabilities
 from .artifacts import ArtifactStore
 from .capabilities import CapabilityRegistry, resolve_effect_class
-from .context import _redact
+from .context import _redact, _redact_payload
 from .scope import PolicyEngine
 
 
@@ -113,6 +118,16 @@ class ToolRuntime:
                 ActionErrorCode.CAPABILITY_UNAVAILABLE,
                 "artifact reads are not enabled for this task",
             )
+        try:
+            validate_capability_arguments(capability, arguments)
+        except CapabilityArgumentError as exc:
+            return self._error(
+                run_id,
+                step,
+                "artifact.read",
+                ActionErrorCode.INVALID_ARGUMENT,
+                str(exc),
+            )
         reference = str(arguments.get("ref") or "").strip()
         artifact = self._artifacts.get(reference)
         if artifact is None:
@@ -175,6 +190,21 @@ class ToolRuntime:
                 ActionErrorCode.CAPABILITY_UNAVAILABLE,
                 "capability is not enabled for this task",
             )
+        try:
+            validate_capability_arguments(capability, arguments)
+            target = self._target(arguments, capability, task)
+        except CapabilityArgumentError as exc:
+            return self._error(
+                run_id,
+                step,
+                capability_id,
+                ActionErrorCode.INVALID_ARGUMENT,
+                str(exc),
+            )
+        if not target and (
+            not capability.requires_scope or capability.scope_type == "none"
+        ):
+            target = self._runtime_target(task)
         if capability.metadata.get("raw_execution") is True and (
             self.environment.network_policy
             not in {"operator_trusted", "container_policy", "platform_policy"}
@@ -186,7 +216,6 @@ class ToolRuntime:
                 ActionErrorCode.POLICY_BLOCKED,
                 "raw execution requires an explicit execution-environment trust boundary",
             )
-        target = self._target(arguments, capability, task)
         policy = self.policy.evaluate(capability, target)
         if not policy.allowed:
             return self._error(
@@ -206,41 +235,54 @@ class ToolRuntime:
             ).encode("utf-8")
         ).hexdigest()
         effect_class = resolve_effect_class(capability, arguments)
-        cleanup_for = str(arguments.get("cleanup_for") or "").strip()
-        if cleanup_for and effect_class == EffectClass.READ_ONLY:
-            return self._error(
+        cleanup_required = bool(
+            effect_class != EffectClass.READ_ONLY
+            and capability.metadata.get("requires_cleanup", True) is not False
+        )
+        rollback_for: MutationRecord | None = None
+        baseline: Observation | None = None
+        if effect_class != EffectClass.READ_ONLY:
+            pending = self._pending_mutation(
                 run_id,
-                step,
-                capability_id,
-                ActionErrorCode.INVALID_ARGUMENT,
-                "cleanup_for is only valid on a side-effecting compensating action",
+                policy.normalized_target,
             )
-        if cleanup_for:
-            mutation = self._mutations.get(cleanup_for)
-            if mutation is None:
-                return self._error(
+            if pending is not None:
+                if pending.rollback_observation_id:
+                    return self._error(
+                        run_id,
+                        step,
+                        capability_id,
+                        ActionErrorCode.POLICY_BLOCKED,
+                        (
+                            "a successful read-only readback is required before "
+                            "another side effect on this target"
+                        ),
+                    )
+                rollback_for = pending
+            elif cleanup_required:
+                baseline = self._latest_baseline_observation(
                     run_id,
+                    policy.normalized_target,
                     step,
-                    capability_id,
-                    ActionErrorCode.INVALID_ARGUMENT,
-                    f"unknown cleanup mutation: {cleanup_for}",
                 )
-            if mutation.state not in {"cleanup_pending", "applied"}:
-                return self._error(
-                    run_id,
-                    step,
-                    capability_id,
-                    ActionErrorCode.INVALID_ARGUMENT,
-                    f"mutation is not awaiting cleanup: {cleanup_for}",
-                )
-            if mutation.target and mutation.target != policy.normalized_target:
-                return self._error(
-                    run_id,
-                    step,
-                    capability_id,
-                    ActionErrorCode.SCOPE_DENIED,
-                    "cleanup action target does not match the mutation target",
-                )
+                if baseline is None:
+                    return Observation(
+                        observation_id=f"obs-{run_id}-{step}-baseline-required",
+                        run_id=run_id,
+                        step=step,
+                        kind="baseline_required",
+                        status="blocked",
+                        error_code=ActionErrorCode.POLICY_BLOCKED,
+                        retryable=True,
+                        source_capability=capability_id,
+                        trust_level="platform",
+                        summary=(
+                            "A successful read-only baseline observation on the "
+                            "same target is required before changing target state. "
+                            "Inspect the target first, then retry the side effect."
+                        ),
+                        target=policy.normalized_target,
+                    )
         approval_required = (
             effect_class != EffectClass.READ_ONLY
             or capability.risk in {"high", "critical"}
@@ -254,7 +296,7 @@ class ToolRuntime:
                 scope_hash=self.policy.scope_hash,
             )
             if approval.status != "approved":
-                return Observation(
+                pending_approval = Observation(
                     observation_id=f"obs-{run_id}-{step}-approval",
                     run_id=run_id,
                     step=step,
@@ -280,6 +322,14 @@ class ToolRuntime:
                         ),
                     },
                 )
+                return pending_approval.model_copy(
+                    update={
+                        "payload": {
+                            **pending_approval.payload,
+                            "effect_class": effect_class.value,
+                        }
+                    }
+                )
         observation = self.registry.execute(
             run_id=run_id,
             step=step,
@@ -292,16 +342,79 @@ class ToolRuntime:
             policy.normalized_target
             or observation.target
             or task.target
-            or f"capability://{capability_id}"
+            or self._runtime_target(task)
         )
-        if not observation.target:
-            observation = observation.model_copy(
-                update={"target": observation_target}
-            )
+        # Evidence and lifecycle bind to the policy-normalized argument target,
+        # never to a target string invented by a provider response.
+        observation = observation.model_copy(update={"target": observation_target})
         observation = self._capture_artifact(
             observation,
             target=observation_target,
         )
+        payload = dict(observation.payload)
+        payload["effect_class"] = effect_class.value
+        observation = observation.model_copy(update={"payload": payload})
+
+        if effect_class != EffectClass.READ_ONLY:
+            if rollback_for is not None:
+                if observation.status == "ok" and observation.error_code is None:
+                    mutation_id = rollback_for.mutation_id
+                    updated = rollback_for.model_copy(
+                        update={
+                            "rollback_observation_id": observation.observation_id,
+                        }
+                    )
+                    self._mutations[mutation_id] = updated
+                    observation = observation.model_copy(
+                        update={
+                            "cleanup_required": False,
+                            "side_effect_possible": True,
+                            "payload": {
+                                **observation.payload,
+                                "cleanup_for": mutation_id,
+                                "mutation_state": "cleanup_pending",
+                            },
+                        }
+                    )
+            else:
+                mutation_id = "mutation-" + hashlib.sha256(
+                    f"{run_id}|{step}|{action_hash}".encode("utf-8")
+                ).hexdigest()[:24]
+                mutation_state = "cleanup_pending" if cleanup_required else "applied"
+                self._mutations[mutation_id] = MutationRecord(
+                    mutation_id=mutation_id,
+                    capability_id=capability_id,
+                    target=policy.normalized_target,
+                    state=mutation_state,
+                    baseline_observation_id=(
+                        baseline.observation_id if baseline is not None else ""
+                    ),
+                    mutation_observation_id=observation.observation_id,
+                    summary=observation.summary,
+                )
+                observation = observation.model_copy(
+                    update={
+                        "side_effect_possible": True,
+                        "cleanup_required": cleanup_required,
+                        "payload": {
+                            **observation.payload,
+                            "mutation_id": mutation_id,
+                            "baseline_observation_id": (
+                                baseline.observation_id
+                                if baseline is not None
+                                else ""
+                            ),
+                            "mutation_state": mutation_state,
+                        },
+                    }
+                )
+        else:
+            observation = self._auto_verify_readback(
+                run_id=run_id,
+                step=step,
+                observation=observation,
+            )
+
         if approval is not None:
             payload = dict(observation.payload)
             payload.update(
@@ -321,57 +434,129 @@ class ToolRuntime:
                 }
             )
             observation = observation.model_copy(update={"payload": payload})
-        if effect_class != EffectClass.READ_ONLY and cleanup_for:
-            payload = dict(observation.payload)
-            payload.update(
-                {
-                    "effect_class": effect_class.value,
-                    "cleanup_for": cleanup_for,
-                    "approval_id": (
-                        approval.approval_id if approval_required else ""
-                    ),
-                }
-            )
-            observation = observation.model_copy(update={"payload": payload})
-        elif effect_class != EffectClass.READ_ONLY:
-            cleanup_required = bool(
-                capability.supports_cleanup
-                and capability.metadata.get("requires_cleanup") is True
-            )
-            mutation_id = "mutation-" + hashlib.sha256(
-                f"{run_id}|{step}|{action_hash}".encode("utf-8")
-            ).hexdigest()[:24]
-            payload = dict(observation.payload)
-            payload.update(
-                {
-                    "effect_class": effect_class.value,
-                    "mutation_id": mutation_id,
-                    "mutation_state": (
-                        "cleanup_pending"
-                        if cleanup_required
-                        else "applied"
-                    ),
-                    "approval_id": (
-                        approval.approval_id if approval_required else ""
-                    ),
-                }
-            )
-            observation = observation.model_copy(
-                update={
-                    "side_effect_possible": True,
-                    "cleanup_required": cleanup_required,
-                    "payload": payload,
-                }
-            )
-            self._mutations[mutation_id] = MutationRecord(
-                mutation_id=mutation_id,
-                capability_id=capability_id,
-                target=policy.normalized_target,
-                state="cleanup_pending" if cleanup_required else "applied",
-                mutation_observation_id=observation.observation_id,
-                summary=observation.summary,
-            )
         return observation
+
+    def _pending_mutation(
+        self,
+        run_id: str,
+        target: str,
+    ) -> MutationRecord | None:
+        for mutation in reversed(tuple(self._mutations.values())):
+            if mutation.state != "cleanup_pending":
+                continue
+            observation = self._observations.get(mutation.mutation_observation_id)
+            if observation is None:
+                continue
+            if observation.run_id != run_id or mutation.target != target:
+                continue
+            return mutation
+        return None
+
+    def _latest_baseline_observation(
+        self,
+        run_id: str,
+        target: str,
+        step: int,
+    ) -> Observation | None:
+        excluded = {"artifact.read", "capability.search", "mutation.verify_cleanup"}
+        for observation in reversed(tuple(self._observations.values())):
+            if observation.run_id != run_id or observation.step >= step:
+                continue
+            if observation.target != target:
+                continue
+            if observation.payload.get("effect_class") != EffectClass.READ_ONLY.value:
+                continue
+            if observation.error_code is not None:
+                continue
+            if observation.status not in {"ok", "error", "missing"}:
+                continue
+            if observation.source_capability in excluded:
+                continue
+            if observation.trust_level == "platform":
+                continue
+            return observation
+        return None
+
+    def _auto_verify_readback(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        observation: Observation,
+    ) -> Observation:
+        if observation.error_code is not None or observation.status not in {
+            "ok",
+            "error",
+            "missing",
+        }:
+            return observation
+        if observation.trust_level == "platform":
+            return observation
+        candidates: list[tuple[int, MutationRecord, Observation]] = []
+        for mutation in self._mutations.values():
+            if (
+                mutation.state != "cleanup_pending"
+                or not mutation.baseline_observation_id
+                or not mutation.rollback_observation_id
+                or mutation.target != observation.target
+            ):
+                continue
+            mutation_observation = self._observations.get(
+                mutation.mutation_observation_id
+            )
+            rollback_observation = self._observations.get(
+                mutation.rollback_observation_id
+            )
+            baseline_observation = self._observations.get(
+                mutation.baseline_observation_id
+            )
+            if (
+                mutation_observation is None
+                or rollback_observation is None
+                or baseline_observation is None
+            ):
+                continue
+            if mutation_observation.run_id != run_id:
+                continue
+            if baseline_observation.target != mutation.target:
+                continue
+            if baseline_observation.error_code is not None:
+                continue
+            if not (
+                baseline_observation.step
+                < mutation_observation.step
+                < rollback_observation.step
+                < step
+            ):
+                continue
+            candidates.append((rollback_observation.step, mutation, baseline_observation))
+        if not candidates:
+            return observation
+        _rollback_step, selected, baseline = max(
+            candidates,
+            key=lambda item: item[0],
+        )
+        mutation_id = selected.mutation_id
+        updated = selected.model_copy(
+            update={
+                "state": "cleanup_verified",
+                "readback_observation_id": observation.observation_id,
+            }
+        )
+        self._mutations[mutation_id] = updated
+        return observation.model_copy(
+            update={
+                "payload": {
+                    **observation.payload,
+                    "cleanup_verified": True,
+                    "cleanup_for": mutation_id,
+                    "baseline_observation_id": baseline.observation_id,
+                    "rollback_observation_id": updated.rollback_observation_id,
+                    "readback_observation_id": observation.observation_id,
+                    "mutation_state": "cleanup_verified",
+                }
+            }
+        )
 
     def decide_approval(self, approval_id: str, *, approved: bool) -> ApprovalDecision:
         return self.approvals.decide(approval_id, approved=approved)
@@ -447,32 +632,68 @@ class ToolRuntime:
         for observation in observations:
             payload = observation.payload
             mutation_id = str(payload.get("mutation_id") or "")
-            if not mutation_id:
+            cleanup_for = str(payload.get("cleanup_for") or "")
+            if mutation_id:
+                state_raw = str(payload.get("mutation_state") or "cleanup_pending")
+                state = (
+                    state_raw
+                    if state_raw
+                    in {
+                        "planned",
+                        "applied",
+                        "cleanup_pending",
+                        "cleanup_verified",
+                        "failed",
+                    }
+                    else "cleanup_pending"
+                )
+                self._mutations[mutation_id] = MutationRecord(
+                    mutation_id=mutation_id,
+                    capability_id=observation.source_capability,
+                    target=observation.target,
+                    state=state,
+                    baseline_observation_id=str(
+                        payload.get("baseline_observation_id") or ""
+                    ),
+                    mutation_observation_id=observation.observation_id,
+                    rollback_observation_id=str(
+                        payload.get("rollback_observation_id") or ""
+                    ),
+                    readback_observation_id=str(
+                        payload.get("readback_observation_id") or ""
+                    ),
+                    summary=observation.summary,
+                )
                 continue
-            state_raw = str(payload.get("mutation_state") or "cleanup_pending")
-            state = (
-                state_raw
-                if state_raw
-                in {"planned", "applied", "cleanup_pending", "cleanup_verified", "failed"}
-                else "cleanup_pending"
-            )
-            self._mutations[mutation_id] = MutationRecord(
-                mutation_id=mutation_id,
-                capability_id=observation.source_capability,
-                target=observation.target,
-                state=state,
-                baseline_observation_id=str(
-                    payload.get("baseline_observation_id") or ""
-                ),
-                mutation_observation_id=observation.observation_id,
-                rollback_observation_id=str(
-                    payload.get("rollback_observation_id") or ""
-                ),
-                readback_observation_id=str(
-                    payload.get("readback_observation_id") or ""
-                ),
-                summary=observation.summary,
-            )
+            if not cleanup_for:
+                continue
+            existing = self._mutations.get(cleanup_for)
+            if existing is None:
+                continue
+            if payload.get("cleanup_verified") is True:
+                self._mutations[cleanup_for] = existing.model_copy(
+                    update={
+                        "state": "cleanup_verified",
+                        "baseline_observation_id": str(
+                            payload.get("baseline_observation_id")
+                            or existing.baseline_observation_id
+                        ),
+                        "rollback_observation_id": str(
+                            payload.get("rollback_observation_id")
+                            or existing.rollback_observation_id
+                        ),
+                        "readback_observation_id": str(
+                            payload.get("readback_observation_id")
+                            or observation.observation_id
+                        ),
+                    }
+                )
+            elif observation.side_effect_possible and not observation.cleanup_required:
+                self._mutations[cleanup_for] = existing.model_copy(
+                    update={
+                        "rollback_observation_id": observation.observation_id,
+                    }
+                )
 
     def execute_batch(
         self,
@@ -694,8 +915,14 @@ class ToolRuntime:
             if isinstance(body, str)
             else bytes(body)
         )
-        stdout = str(payload.pop("stdout", "") or "")
-        stderr = str(payload.pop("stderr", "") or "")
+        if body_bytes and b"\x00" not in body_bytes:
+            try:
+                body_bytes = _redact(body_bytes.decode("utf-8")).encode("utf-8")
+            except UnicodeDecodeError:
+                pass
+        stdout = _redact(str(payload.pop("stdout", "") or ""))
+        stderr = _redact(str(payload.pop("stderr", "") or ""))
+        payload = dict(_redact_payload(payload))
         combined = body_bytes
         if stdout or stderr:
             combined += (
@@ -784,10 +1011,9 @@ class ToolRuntime:
         capability: CapabilityDescriptor,
         task: TaskSpec,
     ) -> str:
-        for key in ("target", "url", "uri", "path", "host", "resource"):
-            value = arguments.get(key)
-            if value:
-                return str(value)
+        declared_target = resolve_declared_target_argument(capability, arguments)
+        if declared_target:
+            return declared_target
         if capability.metadata.get("implicit_session"):
             return task.target
         target_free_operations = capability.metadata.get(
@@ -803,6 +1029,14 @@ class ToolRuntime:
         if capability.requires_scope and capability.scope_type != "none":
             return ""
         return task.target
+
+    def _runtime_target(self, task: TaskSpec) -> str:
+        """Return the stable lifecycle target for scope-free capabilities."""
+
+        if self.policy.workspace is not None:
+            return f"workspace://{self.policy.workspace}"
+        task_id = str(getattr(task, "task_id", "") or "").strip() or "default"
+        return f"task://{task_id}"
 
     @staticmethod
     def _error(
@@ -831,7 +1065,7 @@ class ToolRuntime:
             retryable=code == ActionErrorCode.TRANSPORT_ERROR,
             source_capability=capability_id,
             trust_level="capability",
-            summary=summary,
+            summary=str(summary)[:4000],
         )
 
 

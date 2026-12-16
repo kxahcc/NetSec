@@ -10,6 +10,10 @@ V3_CORE = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "ru
 V3_CONTRACTS = ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts"
 PHASE1_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "12-phase-1-agent-kernel.md"
 PHASE2_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "13-phase-2-tool-runtime.md"
+RUNTIME_ADR = ROOT / "docs" / "runtime-v3-contracts" / "29-runtime-v3-adr.md"
+FIVE_FLOW_DIAGRAMS = (
+    ROOT / "docs" / "runtime-v3-contracts" / "30-five-flow-sequence-diagrams.md"
+)
 PHASE3_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "14-phase-3-capability-packs.md"
 PHASE4_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "15-phase-4-evidence-judge-reporter.md"
 PHASE5_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "16-phase-5-task-benchmark-adapter.md"
@@ -101,6 +105,23 @@ def test_phase1_contract_is_linked_to_the_authoritative_plan() -> None:
     assert "12-phase-1-agent-kernel.md" in index
 
 
+def test_phase0_adr_and_five_flow_sequence_diagrams_are_materialized() -> None:
+    adr = RUNTIME_ADR.read_text(encoding="utf-8")
+    diagrams = FIVE_FLOW_DIAGRAMS.read_text(encoding="utf-8")
+    index = (ROOT / "docs" / "runtime-v3-contracts" / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Status: accepted" in adr
+    assert "The model owns exploration" in adr
+    assert "append-only event stream" in adr
+    assert "29-runtime-v3-adr.md" in index
+    assert "30-five-flow-sequence-diagrams.md" in index
+    assert diagrams.count("sequenceDiagram") >= 5
+    for flow in ("Flow 1", "Flow 2", "Flow 3", "Flow 4", "Flow 5"):
+        assert flow in diagrams
+
+
 def test_phase2_contract_is_linked_and_target_neutral() -> None:
     text = PHASE2_CONTRACT.read_text(encoding="utf-8")
     index = (ROOT / "docs" / "runtime-v3-contracts" / "README.md").read_text(
@@ -111,6 +132,9 @@ def test_phase2_contract_is_linked_and_target_neutral() -> None:
     assert "Tool Runtime V3" in text
     assert "scope and policy enforcement" in text
     assert "one failed batch item" in text
+    assert "model never sends mutation ids" in text
+    assert "baseline" in text and "readback" in text
+    assert "timeout_seconds" in text
     assert "13-phase-2-tool-runtime.md" in index
     assert "dvwa" not in text.casefold()
 

@@ -50,7 +50,10 @@ def _target(value: str) -> _Target:
         port = parsed.port
     except ValueError as exc:
         raise ValueError("invalid target port") from exc
-    path = unquote(parsed.path or "/")
+    if port is None and parsed.scheme:
+        scheme = parsed.scheme.casefold()
+        port = 443 if scheme == "https" else 80 if scheme == "http" else None
+    path = unquote(parsed.path or "/").replace("\\", "/")
     if ".." in path.split("/"):
         path = posixpath.normpath(path)
     if not path.startswith("/"):
@@ -62,6 +65,29 @@ def _target(value: str) -> _Target:
         path=path,
         wildcard_suffix=(host[2:] if host.startswith("*.") else ""),
     )
+
+
+def _canonical_target(target: _Target, *, raw: str) -> str:
+    if target.network is not None:
+        if target.network.prefixlen == target.network.max_prefixlen:
+            return str(target.network.network_address)
+        return str(target.network)
+    host = f"[{target.host}]" if ":" in target.host else target.host
+    default_port = (
+        443
+        if target.scheme == "https"
+        else 80
+        if target.scheme == "http"
+        else None
+    )
+    authority = host
+    if target.port is not None and target.port != default_port:
+        authority = f"{host}:{target.port}"
+    prefix = f"{target.scheme}://{authority}" if target.scheme else authority
+    candidate = raw.strip() if "://" in raw.strip() else "//" + raw.strip()
+    query = urlsplit(candidate).query
+    path = "" if target.path == "/" else target.path
+    return prefix + path + (f"?{query}" if query else "")
 
 
 class ScopeEnvelope:
@@ -113,7 +139,10 @@ class ScopeEnvelope:
                 continue
             return PolicyDecision(
                 True,
-                normalized_target=value.split("#", 1)[0],
+                normalized_target=_canonical_target(
+                    candidate,
+                    raw=value,
+                ),
             )
         return PolicyDecision(False, "target is outside the authorized scope")
 

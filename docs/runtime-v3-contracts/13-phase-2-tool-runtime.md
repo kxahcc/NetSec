@@ -46,15 +46,18 @@ Browser and shell state are run resources, not one-shot adapter calls.
 
 - `PlaywrightBrowserDriver` serializes every Playwright operation on one worker
   thread and keeps one browser context/page per `session_id`;
+- a scoped browser context installs both HTTP request and WebSocket route guards;
+  out-of-scope sockets are closed and a runtime without WebSocket interception
+  fails closed rather than opening an unguarded browser;
 - browser `create`, `navigate`, `inspect`, `evaluate`, `fill`, `click`, `press`,
   `wait`, `screenshot`, `close` and `list` operate on that persistent session;
-- `exec.session.create`, `exec.session.run`, `exec.session.list` and
-  `exec.session.close` preserve shell environment and working directory across
-  kernel steps;
-- `web.http.session.create` explicitly creates a per-task `session_id` cookie
-  handle; `web.http.session.request` preserves it across HTTP steps without
-exposing cookie values as evidence. Cookies are origin-scoped and are never sent
-to a different scheme/host/port in the same task;
+- task-scoped `shell.exec` reuses one internal persistent shell resource so
+  working directory and environment survive across Kernel steps; session
+  creation and closure are platform-owned and no session id is exposed to the
+  model;
+- task-scoped `web.http.request` preserves an internal origin-scoped cookie jar
+  across HTTP steps without exposing cookie values as evidence. Cookies are
+  never sent to a different scheme/host/port in the same task;
 - browser `create`, `close` and `list` without a target are bound to the task's
   authorized target for policy evaluation but perform no network request;
 - terminal close, cancellation and manager `finally` paths call registered
@@ -63,10 +66,12 @@ to a different scheme/host/port in the same task;
 
 Session handles are process resources, not durable proof. Pause/resume and
 restart close them. A later browser operation must explicitly `create` a new
-session when the old handle is absent; evaluate/fill/click against an unknown
-session fails closed instead of silently creating an `about:blank` page. HTTP
-cookie sessions follow the same rule and require an explicit create after
-resume/restart.
+session when the process resource is absent; evaluate/fill/click against an
+unknown session fails closed instead of silently creating an `about:blank`
+page. HTTP cookie and shell sessions are recreated lazily inside the task-owned
+runtime, but their handles never enter the model contract. Browser close/list
+results and missing-session errors project only semantic state or counts, never
+internal session identifiers in summaries or payloads.
 
 Effect classification is resolved for the exact action arguments. HTTP
 `GET/HEAD/OPTIONS` are read-only; write methods and unknown methods are external
@@ -84,16 +89,43 @@ shells, unknown binaries and write-capable tools remain external side effects.
 Argument-level deny tokens keep options such as `nmap --script` external even
 when the basename itself is normally read-only.
 
-Mutations can be closed only through `mutation.verify_cleanup` with baseline,
-mutating, compensating-action and post-cleanup readback observations in strict
-order, bound to the same target. A cleanup action names `cleanup_for`; it does
-not create a second independent mutation debt.
+The model never sends mutation ids, baseline ids, cleanup ids or cleanup fields.
+The platform binds the lifecycle from the same-target observation stream:
+
+- the latest successful or definitive read-only observation on the target is
+  the baseline; a side effect without one is blocked with natural-language
+  guidance to inspect first;
+- while one mutation is pending on a target, the next side-effecting action on
+  that target is recorded as its compensating action, not as a second debt;
+- after compensation, a fresh read-only observation on the same target is the
+  post-cleanup readback and closes the mutation;
+- a second side effect is rejected until that readback exists; after cleanup,
+  repeating the same action receives a new step-scoped mutation id;
+- every unresolved mutation blocks a successful finish, independent of the
+  task's nominal outcome kind;
+- an official `submit_solution` action is blocked while that target has a
+  pending mutation, and the terminal reducer independently refuses to report
+  `succeeded` if any pending mutation remains on an evaluator-accepted path.
+
+The model sees only natural-language incomplete-work guidance. Internal
+mutation, baseline, rollback and readback identities remain platform-owned.
+
+## Timeout and output limits
+
+`CapabilityDescriptor.timeout_seconds` is an upper bound enforced by the
+platform. A model-supplied timeout may shorten but never extend that deadline;
+process, HTTP, persistent-shell, browser and MCP adapters read the remaining
+platform deadline. Process stdout/stderr, persistent session queues and HTTP
+response bodies are captured incrementally with hard bounds rather than read
+without limit and truncated afterwards.
 
 ## Error and retry semantics
 
 Timeout, transport, policy, scope and process-crash errors remain structured
 observations. Provider fallback is allowed only when the error explicitly marks
-it safe and the capability provider chain permits it.
+it safe and the capability provider chain permits it; observation-level errors
+default to no fallback. Malformed provider observations are normalized to a
+structured tool-crash observation.
 
 ## Exit gate
 
