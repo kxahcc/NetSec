@@ -65,7 +65,12 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # (`/runtime-v3/engagements/{id}/catalog`), derived from installed packs,
 # Roles, environment profiles and adapters.  The drift alarm advances by one;
 # the route surface is also asserted directly in the V3 API contract tests.
-_EXPECTED_ROUTE_COUNT = 348
+# Product Phase 2 adds the owner/admin-authorized controlled task-package
+# upload (`/runtime-v3/engagements/{id}/packages:upload`). It installs inert,
+# bounded archives under the configured package root and never executes package
+# content. The dedicated API/security tests assert that contract, so the closed
+# route snapshot advances by one.
+_EXPECTED_ROUTE_COUNT = 349
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -86,6 +91,7 @@ _CRITICAL_PATHS = (
     "/runtime-v3/runs/{run_id}/evidence",
     "/runtime-v3/runs/{run_id}/artifacts/{artifact_id}",
     "/runtime-v3/runs/{run_id}/stream",
+    "/runtime-v3/engagements/{engagement_id}/packages:upload",
     "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources",
     "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources:list",
     # F80: the only way a login wall gets a session the crawler can reuse.
