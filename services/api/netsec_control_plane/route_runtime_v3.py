@@ -26,6 +26,7 @@ _ensure_runtime_paths()
 
 from .runtime_v3_api_models import (  # noqa: E402
     RuntimeV3ApprovalDecision,
+    RuntimeV3CatalogResponse,
     RuntimeV3EngagementRunCreateRequest,
     RuntimeV3RunControlRequest,
     RuntimeV3RunRequest,
@@ -37,6 +38,7 @@ def create_runtime_v3_router(
     *,
     run_starter: Callable[[Any], Any] | None = None,
     engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
+    catalog_provider: Callable[[str, Request], Any] | None = None,
     approval_decider: Callable[..., Any] | None = None,
     pause_controller: Callable[[str], Any] | None = None,
     resume_controller: Callable[[str], Any] | None = None,
@@ -113,6 +115,21 @@ def create_runtime_v3_router(
         if engagement_run_starter is None:
             raise HTTPException(status_code=503, detail="Runtime V3 execution is unavailable")
         return engagement_run_starter(engagement_id, request, http_request)
+
+    @router.get(
+        "/engagements/{engagement_id}/catalog",
+        response_model=RuntimeV3CatalogResponse,
+    )
+    def get_runtime_v3_catalog(
+        engagement_id: str,
+        http_request: Request,
+    ) -> Any:
+        if catalog_provider is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Runtime V3 catalog is unavailable",
+            )
+        return catalog_provider(engagement_id, http_request)
 
     @router.get("/runs/{run_id}")
     def get_runtime_v3_run(run_id: str, http_request: Request) -> Any:
@@ -342,6 +359,7 @@ def register_runtime_v3_routes(
     control_authorizer: Callable[[Request, str], None] | None = None,
     run_starter: Callable[[Any], Any] | None = None,
     engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
+    catalog_provider: Callable[[str, Request], Any] | None = None,
 ) -> Any:
     _ensure_runtime_paths()
     from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore
@@ -368,6 +386,7 @@ def register_runtime_v3_routes(
         store,
         run_starter=run_starter,
         engagement_run_starter=engagement_run_starter,
+        catalog_provider=catalog_provider,
         approval_decider=manager.decide_approval,
         pause_controller=manager.pause,
         resume_controller=manager.resume,

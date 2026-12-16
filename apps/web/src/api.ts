@@ -1326,6 +1326,15 @@ export const api = {
     requestJson(`/runtime-v3/runs/${encodeURIComponent(runId)}`),
   runtimeV3Runs: (limit = 100) =>
     requestJson(`/runtime-v3/runs?limit=${encodeURIComponent(String(limit))}`),
+  runtimeV3Catalog: (engagementId: string) =>
+    requestJson(
+      `/runtime-v3/engagements/${encodeURIComponent(engagementId)}/catalog`,
+    ),
+  downloadRuntimeV3Artifact: (runId: string, artifactId: string) =>
+    downloadFile(
+      `/runtime-v3/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactId)}`,
+      `${artifactId}.bin`,
+    ),
   startRuntimeV3EngagementRun: (engagementId: string, body: unknown) =>
     requestJson(`/runtime-v3/engagements/${encodeURIComponent(engagementId)}/runs`, {
       method: "POST",

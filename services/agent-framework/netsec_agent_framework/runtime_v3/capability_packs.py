@@ -181,6 +181,13 @@ class CapabilityPackRegistry(CapabilityRegistry):
         return tuple(sorted(self._packs))
 
     @property
+    def installed_pack_manifests(self) -> tuple[dict[str, Any], ...]:
+        return tuple(
+            self._packs[pack_id].definition.model_dump(mode="json")
+            for pack_id in sorted(self._packs)
+        )
+
+    @property
     def allowed_pack_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._allowed_pack_ids))
 

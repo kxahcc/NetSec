@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api";
 import type { RuntimeV3RunSummary } from "../types";
+import { RuntimeV3RunComposer } from "./runtime-v3-run-composer";
 import { RuntimeV3RunPanel } from "./runtime-v3-run-panel";
 
 const { Text } = Typography;
@@ -15,7 +16,7 @@ function statusTone(status: string): string {
   return "blue";
 }
 
-export function RuntimeV3RunsPanel() {
+export function RuntimeV3RunsPanel({ engagementId }: { engagementId?: string }) {
   const [selectedRunId, setSelectedRunId] = useState("");
   const query = useQuery({
     queryKey: ["runtime-v3-runs"],
@@ -36,6 +37,12 @@ export function RuntimeV3RunsPanel() {
 
   return (
     <Space direction="vertical" size={12} style={{ width: "100%" }}>
+      {engagementId ? (
+        <RuntimeV3RunComposer
+          engagementId={engagementId}
+          onCreated={(runId) => setSelectedRunId(runId)}
+        />
+      ) : null}
       <Card size="small" title={`Runtime V3 Runs (${runs.length})`} className="span-12">
         {runs.length ? (
           <List

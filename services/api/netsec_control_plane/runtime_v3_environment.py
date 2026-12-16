@@ -131,42 +131,11 @@ def load_runtime_v3_defaults(path: str | Path | None = None) -> RuntimeV3Default
     )
 
 
-def load_execution_environment(
-    path: str | Path | None = None,
-) -> Any:
+def _environment_from_raw(raw: Mapping[str, Any]) -> Any:
     from netsec_runtime_v3_contracts import (
         ExecutionEnvironmentKind,
         ExecutionEnvironmentSpec,
     )
-    config_path = Path(
-        path
-        or os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_CONFIG")
-        or DEFAULT_CONFIG
-    )
-    payload = yaml.safe_load(config_path.read_text(encoding="utf-8-sig")) or {}
-    runtime = payload.get("runtime") if isinstance(payload, Mapping) else None
-    raw = runtime.get("environment") if isinstance(runtime, Mapping) else None
-    raw = dict(raw) if isinstance(raw, Mapping) else {}
-    profile_name = str(raw.get("profile") or "").strip()
-    if profile_name:
-        profiles_path = Path(
-            os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES")
-            or config_path.parent / DEFAULT_PROFILES.name
-        )
-        profile_payload = (
-            yaml.safe_load(profiles_path.read_text(encoding="utf-8-sig")) or {}
-            if profiles_path.exists()
-            else {}
-        )
-        profiles = (
-            profile_payload.get("profiles")
-            if isinstance(profile_payload, Mapping)
-            else {}
-        )
-        profile = profiles.get(profile_name) if isinstance(profiles, Mapping) else None
-        if not isinstance(profile, Mapping):
-            raise ValueError(f"unknown runtime environment profile: {profile_name}")
-        raw = {**dict(profile), **raw}
     kind_value = str(raw.get("kind") or "local_vm").strip().lower()
     try:
         kind = ExecutionEnvironmentKind(kind_value)
@@ -231,6 +200,82 @@ def load_execution_environment(
             )
         ),
         limits=limits,
+    )
+
+
+def _profile_path(config_path: Path) -> Path:
+    return Path(
+        os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES")
+        or config_path.parent / DEFAULT_PROFILES.name
+    )
+
+
+def _profile_mappings(config_path: Path) -> Mapping[str, Any]:
+    profiles_path = _profile_path(config_path)
+    payload = (
+        yaml.safe_load(profiles_path.read_text(encoding="utf-8-sig")) or {}
+        if profiles_path.exists()
+        else {}
+    )
+    profiles = payload.get("profiles") if isinstance(payload, Mapping) else None
+    return profiles if isinstance(profiles, Mapping) else {}
+
+
+def load_execution_environment(
+    path: str | Path | None = None,
+) -> Any:
+    config_path = Path(
+        path
+        or os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_CONFIG")
+        or DEFAULT_CONFIG
+    )
+    payload = yaml.safe_load(config_path.read_text(encoding="utf-8-sig")) or {}
+    runtime = payload.get("runtime") if isinstance(payload, Mapping) else None
+    raw = runtime.get("environment") if isinstance(runtime, Mapping) else None
+    raw = dict(raw) if isinstance(raw, Mapping) else {}
+    profile_name = str(raw.get("profile") or "").strip()
+    if profile_name:
+        profile = _profile_mappings(config_path).get(profile_name)
+        if not isinstance(profile, Mapping):
+            raise ValueError(f"unknown runtime environment profile: {profile_name}")
+        raw = {**dict(profile), **raw}
+    return _environment_from_raw(raw)
+
+
+def load_runtime_v3_environment_profile(
+    profile_name: str,
+    path: str | Path | None = None,
+) -> Any:
+    name = str(profile_name or "").strip()
+    if not name:
+        raise ValueError("environment profile name is required")
+    config_path = Path(
+        path
+        or os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_CONFIG")
+        or DEFAULT_CONFIG
+    )
+    profile = _profile_mappings(config_path).get(name)
+    if not isinstance(profile, Mapping):
+        raise ValueError(f"unknown runtime environment profile: {name}")
+    raw = {**dict(profile), "profile": name}
+    return _environment_from_raw(raw)
+
+
+def load_runtime_v3_environment_profiles(
+    path: str | Path | None = None,
+) -> tuple[tuple[str, Any], ...]:
+    config_path = Path(
+        path
+        or os.environ.get("NETSEC_RUNTIME_V3_ENVIRONMENT_CONFIG")
+        or DEFAULT_CONFIG
+    )
+    return tuple(
+        (
+            str(name),
+            _environment_from_raw({**dict(profile), "profile": str(name)}),
+        )
+        for name, profile in _profile_mappings(config_path).items()
+        if isinstance(profile, Mapping)
     )
 
 

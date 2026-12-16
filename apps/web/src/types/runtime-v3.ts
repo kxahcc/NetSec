@@ -3,6 +3,16 @@ export interface RuntimeV3RunSummary {
   task_id: string;
   objective: string;
   task_type: string;
+  agent_role?: string;
+  agent_profile_id?: string;
+  agent_profile_version?: string;
+  scope_targets?: string[];
+  resource_scope_targets?: string[];
+  capability_packs?: string[];
+  environment_id?: string;
+  environment_kind?: string;
+  adapter_id?: string;
+  task_package?: string;
   status: "planned" | "running" | "paused" | "succeeded" | "partial" | "failed" | "cancelled";
   terminal_reason: string | null;
   turn_count: number;
@@ -146,4 +156,69 @@ export interface RuntimeV3RunViewModel {
   approvals: RuntimeV3Approval[];
   evaluator_feedback: RuntimeV3EvaluatorFeedback[];
   report: RuntimeV3Report;
+}
+
+export interface RuntimeV3CatalogCapability {
+  capability_id: string;
+  description: string;
+  domains: string[];
+  scope_type: string;
+  effect_class: string;
+  risk: string;
+}
+
+export interface RuntimeV3CatalogPack {
+  pack_id: string;
+  description: string;
+  domains: string[];
+  dependencies: string[];
+  capabilities: RuntimeV3CatalogCapability[];
+}
+
+export interface RuntimeV3CatalogRole {
+  role: string;
+  profile_id: string;
+  domains: string[];
+  task_types: string[];
+  summary: string;
+  skills: string[];
+  delegation_enabled: boolean;
+}
+
+export interface RuntimeV3CatalogEnvironment {
+  profile_id: string;
+  environment_id: string;
+  kind: string;
+  network_policy: string;
+  filesystem_policy: string;
+  supports_shell: boolean;
+  supports_browser: boolean;
+  supports_binary_execution: boolean;
+  supports_long_running_process: boolean;
+  supports_persistent_workspace: boolean;
+  allowed_packs: string[];
+}
+
+export interface RuntimeV3CatalogAdapter {
+  adapter_id: string;
+  version: string;
+  task_type: string;
+  objective: string;
+  capability_packs: string[];
+  has_evaluator: boolean;
+}
+
+export interface RuntimeV3CatalogResponse {
+  schema_version: "netsec.runtime_v3_catalog/1";
+  task_types: string[];
+  roles: RuntimeV3CatalogRole[];
+  capability_packs: RuntimeV3CatalogPack[];
+  environments: RuntimeV3CatalogEnvironment[];
+  adapters: RuntimeV3CatalogAdapter[];
+  default_capability_packs: string[];
+  default_environment_profile: string;
+  default_task_type: string;
+  default_max_steps: number;
+  max_steps_limit: number;
+  task_package_enabled: boolean;
 }

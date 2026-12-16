@@ -504,5 +504,11 @@ class AdapterRegistry:
     def spec(self, adapter_id: str) -> TaskAdapterSpec:
         return self._adapters[adapter_id].spec
 
+    def specs(self) -> tuple[TaskAdapterSpec, ...]:
+        return tuple(
+            self._adapters[adapter_id].spec
+            for adapter_id in sorted(self._adapters)
+        )
+
     def evaluator(self, adapter_id: str) -> AdapterEvaluator | None:
         return self._adapters[adapter_id].evaluator_port()

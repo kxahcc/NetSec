@@ -132,6 +132,7 @@ def install_runtime_v3_product_surface(
         scope_targets: tuple[str, ...],
         resource_scope_targets: tuple[str, ...],
         environment: Any | None = None,
+        environment_profile: str = "",
         adapter_id: str = "",
         mission_id: str,
         conversation_id: str,
@@ -272,6 +273,7 @@ def install_runtime_v3_product_surface(
                     scope_targets=scope_targets,
                     resource_scope_targets=resource_scope_targets,
                     environment=environment,
+                    environment_profile=environment_profile,
                     adapter_id=adapter_id,
                     task_package=str((metadata or {}).get("task_package") or ""),
                     metadata={
@@ -341,6 +343,7 @@ def install_runtime_v3_product_surface(
             scope_targets=(),
             resource_scope_targets=request.resource_scope_targets,
             environment=request.environment,
+            environment_profile=request.environment_profile,
             adapter_id=request.adapter_id,
             mission_id=mission_id,
             conversation_id=conversation_id,
@@ -377,6 +380,17 @@ def install_runtime_v3_product_surface(
         from netsec_agent_framework.runtime_v3 import SQLiteMemoryPort
 
         memory_port = SQLiteMemoryPort(active_settings.runtime_v3_memory_path)
+
+    def catalog_for_engagement(
+        engagement_id: str,
+        http_request: Request,
+    ) -> dict[str, Any]:
+        owner, is_admin = owner_resolver(http_request)
+        engagement = active_store.get_engagement(engagement_id)
+        if not is_admin and engagement.owner_user_id != owner:
+            raise HTTPException(status_code=404, detail="resource not found")
+        return manager.catalog().model_dump(mode="json")
+
     manager = register_runtime_v3_routes(
         app,
         database_path=active_settings.runtime_v3_database_path,
@@ -394,6 +408,7 @@ def install_runtime_v3_product_surface(
         engagement_run_starter=lambda engagement_id, request, http_request: (
             starter_holder["start"](engagement_id, request, http_request)
         ),
+        catalog_provider=catalog_for_engagement,
     )
     store_holder["store"] = manager.store
     from .runtime_v3_reconciliation import RuntimeV3ControlPlaneReconciler

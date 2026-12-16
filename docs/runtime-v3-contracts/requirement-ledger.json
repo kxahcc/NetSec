@@ -2722,6 +2722,49 @@
       "blocking": true,
       "notes": "The stable system prefix exposes the delegation-eligible Role catalog with profile/domain/task/summary/Skill metadata. Domain profiles enable bounded delegation without selecting a role or workflow for the model; the platform validates allowlist, depth and budgets.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-PRODUCT-CATALOG-UI",
+      "phase": "6",
+      "owner": "product-api-frontend",
+      "status": "verified",
+      "design_section": "17-phase-6-api-frontend-migration; registry-derived catalog and generic composer",
+      "tests": [
+        "tests/unit/test_runtime_v3_scope_api.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "services/api/netsec_control_plane/route_runtime_v3.py",
+        "services/api/netsec_control_plane/runtime_v3_api_models.py",
+        "apps/web/src/api.ts",
+        "apps/web/src/types/runtime-v3.ts",
+        "apps/web/src/components/runtime-v3-run-composer.tsx",
+        "apps/web/src/components/runtime-v3-runs-panel.tsx"
+      ],
+      "blocking": true,
+      "notes": "The engagement-scoped catalog derives task types, Roles/Skills, packs, environment profiles and adapter summaries from runtime registries. A generic catalog-driven composer is mounted from Task Center and Cockpit without per-domain UI workflows; explicit environment/profile conflicts fail closed.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-RUN-PROVENANCE-PROJECTION",
+      "phase": "6",
+      "owner": "product-api-frontend",
+      "status": "verified",
+      "design_section": "17-phase-6-api-frontend-migration; V3 run provenance and artifact download",
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py",
+        "apps/web/src/types/runtime-v3.ts",
+        "apps/web/src/components/runtime-v3-run-panel.tsx"
+      ],
+      "blocking": true,
+      "notes": "RunSummary projects Role/profile, capability packs, environment id/kind, adapter, network/resource scope and task package provenance. The frontend renders these fields and can download run-bound artifacts through the existing V3 endpoint.",
+      "verification_scope": "product"
     }
   ]
 }

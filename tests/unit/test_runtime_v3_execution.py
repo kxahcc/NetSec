@@ -1063,6 +1063,111 @@ def test_resource_scope_targets_survive_product_task_compilation(
     manager.store.close()
 
 
+def test_product_catalog_derives_options_from_registered_runtime_data(
+    tmp_path: Path,
+) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        package_directory=tmp_path / "packages",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+
+    catalog = manager.catalog()
+
+    assert "cloud" in catalog.task_types
+    assert "repair" in catalog.task_types
+    assert len(catalog.roles) == 16
+    assert any(item.role == "web_security_analyst" for item in catalog.roles)
+    assert all(item.delegation_enabled for item in catalog.roles)
+    assert any(item.pack_id == "cloud" for item in catalog.capability_packs)
+    assert any(item.pack_id == "pwn-interactive" for item in catalog.capability_packs)
+    assert {item.profile_id for item in catalog.environments} >= {
+        "kali-full",
+        "container-portable",
+        "competition-sandbox",
+    }
+    assert catalog.default_environment_profile == "kali-full"
+    assert catalog.task_package_enabled is True
+    manager.store.close()
+
+
+def test_environment_profile_request_is_resolved_server_side(
+    tmp_path: Path,
+) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Run a portable cryptography task.",
+        task_type="cryptography",
+        environment_profile="competition-sandbox",
+        capability_packs=("crypto",),
+    )
+
+    task = manager._task_for("run-profile-request", request)
+
+    environment = task.metadata["environment"]
+    assert environment["kind"] == "platform_sandbox"
+    assert environment["network_policy"] == "platform_policy"
+    assert task.metadata["environment_profile"] == "competition-sandbox"
+    with pytest.raises(ValueError, match="either environment"):
+        manager._task_for(
+            "run-profile-conflict",
+            request.model_copy(
+                update={
+                    "environment": ExecutionEnvironmentSpec(
+                        environment_id="explicit",
+                        kind=ExecutionEnvironmentKind.LOCAL_VM,
+                    )
+                }
+            ),
+        )
+    manager.store.close()
+
+
+def test_run_summary_projects_role_environment_and_scope_provenance(
+    tmp_path: Path,
+) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Audit an authorized cloud account.",
+        task_type="cloud",
+        scope_targets=("https://example.test",),
+        resource_scope_targets=("aws:account:123456789012",),
+        capability_packs=("cloud", "osint-corroboration"),
+        environment_profile="kali-full",
+    )
+    task = manager._task_for("run-summary-provenance", request)
+    manager.store.create_run("run-summary-provenance", task)
+
+    summary = RuntimeV3ViewModelProjector().project(
+        "run-summary-provenance",
+        manager.store,
+    ).summary
+
+    assert summary.agent_role == "cloud_and_adversarial_security_analyst"
+    assert summary.agent_profile_id == "runtime-v3-cloud-adversarial-agent"
+    assert summary.capability_packs == ("cloud", "osint-corroboration")
+    assert summary.resource_scope_targets == ("aws:account:123456789012",)
+    assert "https://example.test" in summary.scope_targets
+    assert summary.environment_id == "runtime-v3-local-vm"
+    assert summary.environment_kind == "local_vm"
+    manager.store.close()
+
+
 def test_product_context_binds_the_declarative_role_catalog(tmp_path: Path) -> None:
     manager = RuntimeV3RunManager(
         store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),

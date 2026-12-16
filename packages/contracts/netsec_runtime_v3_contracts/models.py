@@ -1189,6 +1189,16 @@ class RunSummary(V3Model):
     task_id: str
     objective: str = ""
     task_type: str = "general"
+    agent_role: str = ""
+    agent_profile_id: str = ""
+    agent_profile_version: str = ""
+    scope_targets: tuple[str, ...] = Field(default_factory=tuple)
+    resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
+    capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    environment_id: str = ""
+    environment_kind: str = ""
+    adapter_id: str = ""
+    task_package: str = ""
     status: RunStatus = RunStatus.PLANNED
     terminal_reason: TerminationReason | None = None
     turn_count: int = 0

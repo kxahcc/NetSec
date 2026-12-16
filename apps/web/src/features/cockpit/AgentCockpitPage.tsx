@@ -14,7 +14,7 @@ export function AgentCockpitPage(props: AgentConversationConsoleProps) {
   return (
     <XProvider locale={locale === "zh-CN" ? xZhCN : xEnUS}>
       <AgentConversationConsole {...props} />
-      <RuntimeV3RunsPanel />
+      <RuntimeV3RunsPanel engagementId={props.currentEngagementId} />
     </XProvider>
   );
 }

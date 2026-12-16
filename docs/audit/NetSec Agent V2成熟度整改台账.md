@@ -4051,6 +4051,29 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R268 Phase 1 product catalog and generic frontend contract（2026-12-16）
+
+按统一路线先完成产品合同层，再继续能力 Wave 3：
+
+- 新增 engagement-scoped `GET /runtime-v3/engagements/{id}/catalog`，从已安装
+  packs、16 个 Agent Role、环境 profile 和 adapter registry 动态生成选项。
+- Catalog 不返回 evaluator header/body、模型密钥或平台控制状态。
+- Run 创建支持服务端拥有的 `environment_profile`；显式 environment 与 profile
+  互斥，避免浏览器拼接执行环境内部配置。
+- `RunSummary` 增加 Role/profile、capability packs、environment id/kind、
+  adapter、network/resource scope 和 task package provenance。
+- 新增 catalog-driven `RuntimeV3RunComposer`，统一提交 objective、task type、
+  environment、packs、adapter、scope、assets、package 和 max steps；没有按领域
+  写表单或工具顺序。
+- Task Center/Cockpit 自动加载通用 Composer；Run Detail 展示 provenance 并提供
+  run-bound artifact 下载。
+- OpenAPI contract 测试绑定 catalog endpoint、请求字段和响应 schema；前端合同
+  测试禁止 composer 出现领域条件分支和 workflow 字段。
+
+验证：Runtime V3 全量 `484 passed, 1 skipped`；前端 typecheck/build/bundle
+通过；Ruff 通过。未启动 live run。Task package 上传、Host legacy metrics 清理
+和更完整的浏览器 E2E 仍属于后续产品化项，未冒充完成。
+
 ### R267 capability depth wave 2 and stable Role catalog（2026-12-15）
 
 本轮继续在统一平台内补能力与上下文，不新增领域 workflow：

@@ -527,12 +527,40 @@ class RuntimeV3ViewModelProjector:
             )
             for event in events
         )
+        profile = task.agent_profile
+        environment_meta = task.metadata.get("environment")
+        environment_meta = (
+            environment_meta if isinstance(environment_meta, Mapping) else {}
+        )
+        scope_targets = tuple(
+            str(item)
+            for item in task.metadata.get("scope_targets") or ()
+            if str(item)
+        )
         return RunViewModel(
             summary=RunSummary(
                 run_id=run_id,
                 task_id=task.task_id,
                 objective=_redact(task.objective),
                 task_type=task.task_type,
+                agent_role=profile.role if profile is not None else "",
+                agent_profile_id=(
+                    profile.profile_id if profile is not None else ""
+                ),
+                agent_profile_version=(
+                    profile.version if profile is not None else ""
+                ),
+                scope_targets=scope_targets,
+                resource_scope_targets=task.resource_scope_targets,
+                capability_packs=task.capability_packs,
+                environment_id=str(
+                    environment_meta.get("environment_id")
+                    or task.environment_id
+                    or ""
+                ),
+                environment_kind=str(environment_meta.get("kind") or ""),
+                adapter_id=task.adapter_id,
+                task_package=str(task.metadata.get("task_package") or ""),
                 status=status,
                 terminal_reason=terminal_reason,
                 turn_count=sum(

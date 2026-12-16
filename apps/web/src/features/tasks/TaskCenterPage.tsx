@@ -707,7 +707,12 @@ export function TaskCenterPage({
         </Panel>
       ) : null}
 
-      <RuntimeV3RunsPanel />
+      <RuntimeV3RunsPanel
+        engagementId={
+          missionDetail?.mission.engagement_id ||
+          missions.find((mission) => mission.mission_id === selectedMissionId)?.engagement_id
+        }
+      />
     </>
   );
 }

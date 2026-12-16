@@ -11,6 +11,17 @@ The control plane exposes:
 - evidence;
 - artifacts;
 - report.
+- engagement-scoped declarative catalog:
+  `GET /runtime-v3/engagements/{engagement_id}/catalog`.
+
+The catalog is derived from the installed Runtime V3 registry, the domain Agent
+registry, configured environment profiles and registered task adapters. It
+returns task types, Role/Skill summaries, installed capability packs, safe
+environment-profile metadata and adapter summaries. It never exposes evaluator
+headers/bodies, model secrets or platform control state.
+
+Run creation accepts `environment_profile` as a server-owned choice. Explicit
+`environment` and `environment_profile` together fail closed.
 
 The former V2 compatibility projection has been deleted. It was unused by the
 active frontend and preserved a second presentation contract that could drift
@@ -20,8 +31,17 @@ from `RuntimeV3RunViewModel`.
 
 Task Center and Cockpit consume one `RuntimeV3RunPanel` fed by
 `RuntimeV3RunViewModel`. The panel exposes summary, timeline, evidence,
-artifacts and report. It does not import obligation, debt, settlement or
+artifacts, artifact download and report. Summary provenance includes selected
+Role/profile, capability packs, environment id/kind, adapter, network/resource
+scopes and task package id. It does not import obligation, debt, settlement or
 hypothesis contracts.
+
+Task Center and Cockpit also use a shared generic `RuntimeV3RunComposer` driven
+by the catalog API. It submits semantic task configuration only: objective,
+task type, environment profile, optional capability packs, adapter, resource
+scope prefixes, approved asset ids, task package and max steps. It does not
+hardcode per-domain forms or tool sequences; server-side business logic
+validates scope, environment allowlists and evaluator authority.
 
 New execution is V3-only. Historical runs may remain as read-only migration
 data, but no active frontend or API may use them to define the V3 model surface.

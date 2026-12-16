@@ -71,6 +71,19 @@ def test_engagement_v3_run_uses_control_plane_scope_and_links_task(
         "/engagements/eng-v3-scope/agent-runtime?lightweight=true"
     ).status_code == 404
     assert run_view.json()["summary"]["task_type"] == "web"
+    catalog = client.get("/runtime-v3/engagements/eng-v3-scope/catalog")
+    assert catalog.status_code == 200, catalog.text
+    catalog_payload = catalog.json()
+    assert "cloud" in catalog_payload["task_types"]
+    assert len(catalog_payload["roles"]) == 16
+    assert any(
+        item["pack_id"] == "cloud"
+        for item in catalog_payload["capability_packs"]
+    )
+    assert any(
+        item["profile_id"] == "competition-sandbox"
+        for item in catalog_payload["environments"]
+    )
 
 
 def test_engagement_v3_run_rejects_caller_supplied_scope_fields(
@@ -90,6 +103,26 @@ def test_engagement_v3_run_rejects_caller_supplied_scope_fields(
     )
 
     assert response.status_code == 422
+
+
+def test_runtime_v3_openapi_exposes_catalog_and_server_owned_profile(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+
+    schema = client.get("/openapi.json").json()
+    assert "/runtime-v3/engagements/{engagement_id}/catalog" in schema["paths"]
+    request_schema = schema["components"]["schemas"][
+        "RuntimeV3EngagementRunCreateRequest"
+    ]
+    assert "environment_profile" in request_schema["properties"]
+    assert "resource_scope_targets" in request_schema["properties"]
+    assert "capability_packs" in request_schema["properties"]
+    catalog_schema = schema["components"]["schemas"]["RuntimeV3CatalogResponse"]
+    assert {"task_types", "roles", "capability_packs", "environments"} <= set(
+        catalog_schema["properties"]
+    )
 
 
 def test_engagement_v3_run_rejects_unapproved_assets_and_evaluatorless_modes(

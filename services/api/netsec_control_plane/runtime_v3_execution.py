@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from netsec_agent_framework.runtime_v3 import (
     AdapterRegistry,
@@ -49,7 +49,15 @@ from netsec_runtime_v3_contracts import (
     TerminationReason,
 )
 
-from .runtime_v3_api_models import RuntimeV3RunRequest
+from .runtime_v3_api_models import (
+    RuntimeV3CatalogAdapter,
+    RuntimeV3CatalogCapability,
+    RuntimeV3CatalogEnvironment,
+    RuntimeV3CatalogPack,
+    RuntimeV3CatalogResponse,
+    RuntimeV3CatalogRole,
+    RuntimeV3RunRequest,
+)
 from .runtime_v3_bundle import (
     RuntimeV3ExecutionBundle,
     authorize_adapter_scope as _authorize_adapter_scope,
@@ -212,6 +220,119 @@ class RuntimeV3RunManager:
 
     def new_run_id(self) -> str:
         return f"v3-{uuid.uuid4().hex}"
+
+    def catalog(self) -> RuntimeV3CatalogResponse:
+        from .runtime_v3_environment import (
+            load_execution_environment,
+            load_runtime_v3_environment_profiles,
+        )
+
+        environment = self.default_environment or load_execution_environment()
+        registry = build_domain_pack_registry(
+            workspace=(self.workspace_directory / "_catalog").resolve(),
+            mcp_tools=self._mcp_tools(),
+        )
+        allowed = set(registry.installed_pack_ids)
+        pack_rows = []
+        for raw_pack in registry.installed_pack_manifests:
+            pack_id = str(raw_pack.get("pack_id") or "")
+            if pack_id not in allowed:
+                continue
+            pack_rows.append(
+                RuntimeV3CatalogPack(
+                    pack_id=pack_id,
+                    description=str(raw_pack.get("description") or ""),
+                    domains=tuple(raw_pack.get("domains") or ()),
+                    dependencies=tuple(raw_pack.get("dependencies") or ()),
+                    capabilities=tuple(
+                        RuntimeV3CatalogCapability(
+                            capability_id=str(item.get("capability_id") or ""),
+                            description=str(item.get("description") or ""),
+                            domains=tuple(item.get("domains") or ()),
+                            scope_type=str(item.get("scope_type") or ""),
+                            effect_class=str(item.get("effect_class") or ""),
+                            risk=str(item.get("risk") or ""),
+                        )
+                        for item in raw_pack.get("capabilities") or ()
+                        if isinstance(item, Mapping)
+                    ),
+                )
+            )
+        surfaces_by_role = {
+            surface.profile.role: surface
+            for surface in self.domain_agent_registry.surfaces
+        }
+        roles = tuple(
+            RuntimeV3CatalogRole(
+                role=item.role,
+                profile_id=item.profile_id,
+                domains=item.domains,
+                task_types=item.task_types,
+                summary=item.summary,
+                skills=item.skills,
+                delegation_enabled=bool(
+                    surfaces_by_role[item.role]
+                    .profile.delegation_policy.enabled
+                ),
+            )
+            for item in self.domain_agent_registry.role_catalog()
+            if item.role in surfaces_by_role
+        )
+        configured_profiles = load_runtime_v3_environment_profiles()
+        environments = tuple(
+            RuntimeV3CatalogEnvironment(
+                profile_id=name,
+                environment_id=spec.environment_id,
+                kind=spec.kind.value,
+                network_policy=spec.network_policy,
+                filesystem_policy=spec.filesystem_policy,
+                supports_shell=spec.supports_shell,
+                supports_browser=spec.supports_browser,
+                supports_binary_execution=spec.supports_binary_execution,
+                supports_long_running_process=spec.supports_long_running_process,
+                supports_persistent_workspace=spec.supports_persistent_workspace,
+                allowed_packs=tuple(
+                    str(item)
+                    for item in spec.limits.get("allowed_packs") or ()
+                ),
+            )
+            for name, spec in configured_profiles
+        )
+        default_profile = ""
+        for name, spec in configured_profiles:
+            if spec.environment_id == environment.environment_id:
+                default_profile = name
+                break
+        adapters = tuple(
+            RuntimeV3CatalogAdapter(
+                adapter_id=spec.adapter_id,
+                version=spec.version,
+                task_type=spec.task_type,
+                objective=spec.objective,
+                capability_packs=spec.capability_packs,
+                has_evaluator=spec.evaluator is not None,
+            )
+            for spec in self.adapter_registry.specs()
+        )
+        task_types = tuple(
+            str(item)
+            for item in get_args(
+                TaskSpec.model_fields["task_type"].annotation
+            )
+        )
+        return RuntimeV3CatalogResponse(
+            task_types=task_types,
+            roles=roles,
+            capability_packs=tuple(pack_rows),
+            environments=environments,
+            adapters=adapters,
+            default_capability_packs=tuple(_default_capability_packs()),
+            default_environment_profile=default_profile,
+            default_task_type="general",
+            default_max_steps=96,
+            max_steps_limit=10000,
+            task_package_enabled=self.package_directory is not None,
+        )
 
     def _effective_context_builder(self):
         builder = self.context_builder or RuntimeV3ContextBuilder()
@@ -724,13 +845,13 @@ class RuntimeV3RunManager:
         environment = self._environment_for_task(request=request)
         if task.environment_id:
             if (
-                request.environment is not None
+                (request.environment is not None or request.environment_profile)
                 and environment.environment_id != task.environment_id
             ):
                 raise ValueError(
                     "request environment does not match adapter environment_id"
                 )
-            if request.environment is None:
+            if request.environment is None and not request.environment_profile:
                 environment = environment.model_copy(
                     update={"environment_id": task.environment_id}
                 )
@@ -781,6 +902,7 @@ class RuntimeV3RunManager:
                     "model_binding": model_binding,
                     "model_bindings": model_bindings,
                     "environment": environment.model_dump(mode="json"),
+                    "environment_profile": request.environment_profile,
                 },
             }
         )
@@ -802,6 +924,9 @@ class RuntimeV3RunManager:
                 ExecutionEnvironmentSpec.model_validate(environment_raw)
                 if isinstance(environment_raw, Mapping)
                 else None
+            ),
+            environment_profile=str(
+                metadata.get("environment_profile") or ""
             ),
             metadata=metadata,
             task_package=str(metadata.get("task_package") or ""),
@@ -1017,6 +1142,19 @@ class RuntimeV3RunManager:
         raw = task.metadata.get("environment") if task is not None else None
         if isinstance(raw, Mapping):
             environment = ExecutionEnvironmentSpec.model_validate(raw)
+        elif request is not None and request.environment_profile:
+            if request.environment is not None:
+                raise ValueError(
+                    "request must declare either environment or "
+                    "environment_profile, not both"
+                )
+            from .runtime_v3_environment import (
+                load_runtime_v3_environment_profile,
+            )
+
+            environment = load_runtime_v3_environment_profile(
+                request.environment_profile
+            )
         elif request is not None and request.environment is not None:
             environment = request.environment
         elif self.default_environment is not None:

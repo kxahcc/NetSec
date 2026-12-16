@@ -68,6 +68,10 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       await queryClient.invalidateQueries({ queryKey: ["runtime-v3-run-view", runId] });
     },
   });
+  const artifactDownload = useMutation({
+    mutationFn: (artifactId: string) =>
+      api.downloadRuntimeV3Artifact(runId, artifactId),
+  });
   if (!runId) return null;
   if (query.isLoading) {
     return <Card size="small" loading title="Runtime V3" />;
@@ -253,6 +257,13 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
                 <Text type="secondary">{item.media_type} · {item.size} bytes</Text>
                 <Text code>{item.sha256}</Text>
                 <Text>{item.summary}</Text>
+                <Button
+                  size="small"
+                  loading={artifactDownload.isPending}
+                  onClick={() => artifactDownload.mutate(item.artifact_id)}
+                >
+                  Download
+                </Button>
               </Space>
             </List.Item>
           )}
@@ -302,10 +313,18 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
         <Descriptions.Item label="Estimated cost">${Number(view.summary.estimated_cost_usd || 0).toFixed(4)}</Descriptions.Item>
         <Descriptions.Item label="Contract failures">{view.summary.contract_failure_count || 0}</Descriptions.Item>
         <Descriptions.Item label="Duplicate actions">{view.summary.duplicate_action_count || 0}</Descriptions.Item>
+        <Descriptions.Item label="Role">{view.summary.agent_role || "—"}</Descriptions.Item>
+        <Descriptions.Item label="Environment">{view.summary.environment_id || "—"}</Descriptions.Item>
+        <Descriptions.Item label="Environment kind">{view.summary.environment_kind || "—"}</Descriptions.Item>
+        <Descriptions.Item label="Capability packs">{(view.summary.capability_packs || []).join(", ") || "—"}</Descriptions.Item>
+        <Descriptions.Item label="Adapter">{view.summary.adapter_id || "—"}</Descriptions.Item>
+        <Descriptions.Item label="Resource scope">{(view.summary.resource_scope_targets || []).join(", ") || "—"}</Descriptions.Item>
+        <Descriptions.Item label="Task package">{view.summary.task_package || "—"}</Descriptions.Item>
       </Descriptions>
       <Paragraph type="secondary">{view.summary.objective}</Paragraph>
       {control.isError ? <Alert type="error" showIcon message={(control.error as Error).message} /> : null}
       {approval.isError ? <Alert type="error" showIcon message={(approval.error as Error).message} /> : null}
+      {artifactDownload.isError ? <Alert type="error" showIcon message={(artifactDownload.error as Error).message} /> : null}
       <Tabs items={tabs} />
     </Card>
   );

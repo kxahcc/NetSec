@@ -67,3 +67,48 @@ def test_v2_compatibility_facade_is_deleted() -> None:
     assert "runtime_v3_compat" not in route
     assert "@router.put" not in route
     assert "@router.delete" not in route
+
+
+def test_runtime_catalog_drives_generic_ui_without_domain_workflows() -> None:
+    composer = (
+        WEB / "components" / "runtime-v3-run-composer.tsx"
+    ).read_text(encoding="utf-8")
+    api = (WEB / "api.ts").read_text(encoding="utf-8")
+    route = (
+        ROOT / "services" / "api" / "netsec_control_plane" / "route_runtime_v3.py"
+    ).read_text(encoding="utf-8")
+
+    assert "runtimeV3Catalog" in api
+    assert 'prefix="/runtime-v3"' in route
+    assert "/engagements/{engagement_id}/catalog" in route
+    assert "RuntimeV3CatalogResponse" in route
+    assert "catalog.task_types" in composer
+    assert "catalog.capability_packs" in composer
+    assert "catalog.environments" in composer
+    assert "catalog?.adapters" in composer
+    assert "environment_profile" in composer
+    assert "resource_scope_targets" in composer
+    assert "task_package" in composer
+    for forbidden in (
+        'task_type === "cloud"',
+        'task_type === "osint"',
+        'task_type === "pwn"',
+        "tool_sequence",
+        "workflow_steps",
+    ):
+        assert forbidden not in composer
+
+
+def test_run_panel_projects_provenance_and_downloads_artifacts() -> None:
+    panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(
+        encoding="utf-8"
+    )
+    types = (WEB / "types" / "runtime-v3.ts").read_text(encoding="utf-8")
+
+    assert "downloadRuntimeV3Artifact" in panel
+    assert "agent_role" in panel
+    assert "environment_id" in panel
+    assert "capability_packs" in panel
+    assert "resource_scope_targets" in panel
+    assert "task_package" in types
+    assert "RuntimeV3CatalogResponse" in types

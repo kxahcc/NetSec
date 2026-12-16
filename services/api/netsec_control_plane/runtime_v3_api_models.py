@@ -42,6 +42,7 @@ class RuntimeV3RunRequest(BaseModel):
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None
+    environment_profile: str = Field(default="", max_length=160)
     metadata: dict[str, Any] = Field(default_factory=dict)
     task_package: str = Field(default="", max_length=160)
     max_steps: int = Field(default=96, ge=1, le=10000)
@@ -95,6 +96,7 @@ class RuntimeV3EngagementRunCreateRequest(BaseModel):
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None
+    environment_profile: str = Field(default="", max_length=160)
     mission_id: str = Field(default="", max_length=160)
     conversation_id: str = Field(default="", max_length=180)
     title: str = Field(default="Runtime V3 execution", min_length=1, max_length=180)
@@ -102,3 +104,82 @@ class RuntimeV3EngagementRunCreateRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     task_package: str = Field(default="", max_length=160)
     max_steps: int = Field(default=96, ge=1, le=10000)
+
+
+class RuntimeV3CatalogCapability(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    capability_id: str
+    description: str
+    domains: tuple[str, ...] = ()
+    scope_type: str = ""
+    effect_class: str = ""
+    risk: str = ""
+
+
+class RuntimeV3CatalogPack(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    pack_id: str
+    description: str
+    domains: tuple[str, ...] = ()
+    dependencies: tuple[str, ...] = ()
+    capabilities: tuple[RuntimeV3CatalogCapability, ...] = ()
+
+
+class RuntimeV3CatalogRole(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    role: str
+    profile_id: str
+    domains: tuple[str, ...] = ()
+    task_types: tuple[str, ...] = ()
+    summary: str = ""
+    skills: tuple[str, ...] = ()
+    delegation_enabled: bool = False
+
+
+class RuntimeV3CatalogEnvironment(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    profile_id: str
+    environment_id: str
+    kind: str
+    network_policy: str = ""
+    filesystem_policy: str = ""
+    supports_shell: bool = False
+    supports_browser: bool = False
+    supports_binary_execution: bool = False
+    supports_long_running_process: bool = False
+    supports_persistent_workspace: bool = False
+    allowed_packs: tuple[str, ...] = ()
+
+
+class RuntimeV3CatalogAdapter(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    adapter_id: str
+    version: str
+    task_type: str
+    objective: str
+    capability_packs: tuple[str, ...] = ()
+    has_evaluator: bool = False
+
+
+class RuntimeV3CatalogResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["netsec.runtime_v3_catalog/1"] = (
+        "netsec.runtime_v3_catalog/1"
+    )
+    task_types: tuple[str, ...]
+    roles: tuple[RuntimeV3CatalogRole, ...]
+    capability_packs: tuple[RuntimeV3CatalogPack, ...]
+    environments: tuple[RuntimeV3CatalogEnvironment, ...]
+    adapters: tuple[RuntimeV3CatalogAdapter, ...]
+    default_capability_packs: tuple[str, ...] = ()
+    default_environment_profile: str = ""
+    default_task_type: str = "general"
+    default_max_steps: int = 96
+    max_steps_limit: int = 10000
+    task_package_enabled: bool = False
