@@ -61,7 +61,11 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # the second deliberate Phase 6 capability.
 # Runtime V3-only cutover removed the 13 legacy attack-chain/action-governance
 # endpoints; this remains a closed snapshot so any new product route is explicit.
-_EXPECTED_ROUTE_COUNT = 347
+# One deliberate product route was added for the Runtime V3 engagement catalog
+# (`/runtime-v3/engagements/{id}/catalog`), derived from installed packs,
+# Roles, environment profiles and adapters.  The drift alarm advances by one;
+# the route surface is also asserted directly in the V3 API contract tests.
+_EXPECTED_ROUTE_COUNT = 348
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
