@@ -43,6 +43,10 @@ from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
     OpenAICompatibleModelCall,
     parse_json_object as _parse_json_object,
 )
+from netsec_agent_framework.runtime_v3.model_tools import (  # noqa: E402
+    capability_tool_name,
+    provider_tool_parameters,
+)
 from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
     ModelBackedJudge,
     ModelBackedOutcomeVerifier,
@@ -75,6 +79,29 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     TerminationReason,
     VerificationResult,
 )
+
+
+def _native_tool_result(
+    name: str,
+    arguments: dict[str, object] | None = None,
+    *,
+    content: str = "",
+    usage: dict[str, int] | None = None,
+    call_id: str = "call_fixture",
+) -> SimpleNamespace:
+    call = {
+        "id": call_id,
+        "type": "function",
+        "function": {
+            "name": name,
+            "arguments": json.dumps(arguments or {}, separators=(",", ":")),
+        },
+    }
+    return SimpleNamespace(
+        message={"content": content, "tool_calls": [call]},
+        tool_calls=(call,),
+        usage=dict(usage or {}),
+    )
 
 
 class QueueModel:
@@ -252,8 +279,9 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
     class Provider:
         def chat(self, messages, **kwargs):
             calls.append({"messages": messages, **kwargs})
-            return SimpleNamespace(
-                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+            return _native_tool_result(
+                "finish",
+                {"message": "done"},
                 usage={
                     "prompt_tokens": 1_000,
                     "cached_prompt_tokens": 600,
@@ -280,12 +308,12 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
 
     assert action == {"kind": "finish", "finish_reason": "done"}
     assert calls
-    assert "submit_solution" in calls[0]["messages"][0]["content"]
-    assert '"tools"' in calls[0]["messages"][0]["content"]
-    assert '"professional_commands"' in calls[0]["messages"][0]["content"]
-    assert '"tools"' not in calls[0]["messages"][-1]["content"]
-    assert '"professional_commands"' not in calls[0]["messages"][-1]["content"]
-    assert "active tool catalog" in calls[0]["messages"][0]["content"].casefold()
+    tool_names = {
+        item["function"]["name"] for item in calls[0]["tools"]
+    }
+    assert {"submit_solution", "finish", "reflect"} <= tool_names
+    assert calls[0]["tool_choice"] == "auto"
+    assert "native tool calling" in calls[0]["messages"][0]["content"].casefold()
     assert "stable task contract" in calls[0]["messages"][0]["content"].casefold()
     assert '"objective"' in calls[0]["messages"][0]["content"]
     assert '"outcome_kind"' in calls[0]["messages"][0]["content"]
@@ -330,15 +358,18 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
         ),
         (),
     )
-    assert "submit_solution" not in calls[-1]["messages"][0]["content"]
+    assert "submit_solution" not in {
+        item["function"]["name"] for item in calls[-1]["tools"]
+    }
 
 
-def test_model_provider_adapter_preserves_usage_when_json_is_rejected() -> None:
+def test_model_provider_adapter_preserves_usage_without_native_tool_call() -> None:
     class Provider:
         def chat(self, messages, **kwargs):
             del messages, kwargs
             return SimpleNamespace(
-                message={"content": "not json"},
+                message={"content": "plain text is not an action"},
+                tool_calls=(),
                 usage={
                     "prompt_tokens": 20,
                     "cached_prompt_tokens": 5,
@@ -355,7 +386,7 @@ def test_model_provider_adapter_preserves_usage_when_json_is_rejected() -> None:
     )
     adapter = ModelProviderAdapter(call=call, max_attempts=1)
 
-    with pytest.raises(ModelProtocolError, match="JSON"):
+    with pytest.raises(ModelProtocolError, match="native tool call"):
         adapter.decide(
             ModelVisibleContext(
                 run_id="run-protocol-usage",
@@ -376,10 +407,7 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
     class Provider:
         def chat(self, messages, **kwargs):
             calls.append({"messages": messages, **kwargs})
-            return SimpleNamespace(
-                message={"content": '{"kind":"finish","finish_reason":"done"}'},
-                usage={},
-            )
+            return _native_tool_result("finish", {"message": "done"})
 
     call = OpenAICompatibleModelCall(
         Provider(),
@@ -419,7 +447,8 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
 
     assert calls[0]["messages"][0] == calls[1]["messages"][0]
     assert calls[0]["messages"][1] != calls[1]["messages"][1]
-    assert '"tools"' in calls[0]["messages"][0]["content"]
+    assert calls[0]["tools"] == calls[1]["tools"]
+    assert "fixture.read" in json.dumps(calls[0]["tools"])
     assert '"tools"' not in calls[0]["messages"][-1]["content"]
     assert "dynamic guidance" not in calls[0]["messages"][0]["content"]
     assert "dynamic guidance 1" in calls[0]["messages"][1]["content"]
@@ -435,17 +464,13 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
     ]
 
 
-def test_capability_catalog_changes_only_the_cacheable_system_suffix() -> None:
-    calls: list[list[dict[str, str]]] = []
+def test_native_capability_catalog_changes_only_provider_tools() -> None:
+    calls: list[dict[str, object]] = []
 
     class Provider:
         def chat(self, messages, **kwargs):
-            del kwargs
-            calls.append(messages)
-            return SimpleNamespace(
-                message={"content": '{"kind":"finish","finish_reason":"done"}'},
-                usage={},
-            )
+            calls.append({"messages": messages, **kwargs})
+            return _native_tool_result("finish", {"message": "done"})
 
     call = OpenAICompatibleModelCall(
         Provider(),
@@ -477,13 +502,17 @@ def test_capability_catalog_changes_only_the_cacheable_system_suffix() -> None:
         ),
     )
 
-    marker = "\n\nActive capability catalog:\n"
-    program_a, catalog_a = calls[0][0]["content"].split(marker, 1)
-    program_b, catalog_b = calls[1][0]["content"].split(marker, 1)
-    assert program_a == program_b
-    assert catalog_a != catalog_b
-    assert "fixture.alpha" in catalog_a
-    assert "fixture.beta" in catalog_b
+    messages_a = calls[0]["messages"]
+    messages_b = calls[1]["messages"]
+    assert isinstance(messages_a, list)
+    assert isinstance(messages_b, list)
+    assert messages_a[0] == messages_b[0]
+    tools_a = json.dumps(calls[0]["tools"], sort_keys=True)
+    tools_b = json.dumps(calls[1]["tools"], sort_keys=True)
+    assert tools_a != tools_b
+    assert "fixture.alpha" in tools_a
+    assert "fixture.alpha" not in tools_b
+    assert "fixture.beta" in tools_b
 
 
 def test_model_call_projects_action_history_as_assistant_messages() -> None:
@@ -493,10 +522,7 @@ def test_model_call_projects_action_history_as_assistant_messages() -> None:
         def chat(self, messages, **kwargs):
             del kwargs
             calls.append(messages)
-            return SimpleNamespace(
-                message={"content": '{"kind":"finish","finish_reason":"done"}'},
-                usage={},
-            )
+            return _native_tool_result("finish", {"message": "done"})
 
     call = OpenAICompatibleModelCall(
         Provider(),
@@ -525,6 +551,7 @@ def test_model_call_projects_action_history_as_assistant_messages() -> None:
                     "kind": "shell_result",
                     "status": "ok",
                     "summary": "completed",
+                    "artifact_ref": "artifact-shell-1",
                 },
             ),
         ),
@@ -532,30 +559,26 @@ def test_model_call_projects_action_history_as_assistant_messages() -> None:
     )
 
     roles = [item["role"] for item in calls[0]]
-    assert roles[1:3] == ["assistant", "user"]
-    assistant_content = calls[0][1]["content"]
-    assert not assistant_content.startswith("Action:")
-    assert _parse_json_object(assistant_content) == {
-        "kind": "tool",
-        "tool_id": "shell.exec",
-        "arguments": {"command": "id"},
-    }
-    assert "entry_type" not in assistant_content
-    assert "evidence_refs" not in assistant_content
-    assert "turn" not in assistant_content
+    assert roles[1:4] == ["assistant", "tool", "user"]
+    call = calls[0][1]["tool_calls"][0]
+    assert call["function"]["name"].startswith("cap__shell_exec_")
+    assert _parse_json_object(call["function"]["arguments"]) == {"command": "id"}
+    assert calls[0][2]["tool_call_id"] == call["id"]
+    observation = _parse_json_object(calls[0][2]["content"])
+    assert observation["summary"] == "completed"
+    assert observation["artifact_ref"] == "artifact-shell-1"
+    rendered = json.dumps(calls[0])
+    assert "evidence_refs" not in rendered
+    assert "entry_type" not in rendered
 
 
 def test_model_prompt_exposes_professional_tools_without_private_dsl() -> None:
-    calls: list[list[dict[str, str]]] = []
+    calls: list[dict[str, object]] = []
 
     class Provider:
         def chat(self, messages, **kwargs):
-            del kwargs
-            calls.append(messages)
-            return SimpleNamespace(
-                message={"content": '{"kind":"finish","finish_reason":"done"}'},
-                usage={},
-            )
+            calls.append({"messages": messages, **kwargs})
+            return _native_tool_result("finish", {"message": "done"})
 
     call = OpenAICompatibleModelCall(
         Provider(),
@@ -576,6 +599,7 @@ def test_model_prompt_exposes_professional_tools_without_private_dsl() -> None:
                 description="Run a raw shell command.",
                 input_schema={
                     "command": {"type": "string", "required": True},
+                    "timeout": {"type": "integer", "required": False},
                     "session_id": {"type": "string", "required": False},
                     "cleanup_for": {"type": "string", "required": False},
                 },
@@ -592,9 +616,25 @@ def test_model_prompt_exposes_professional_tools_without_private_dsl() -> None:
         ),
     )
 
-    prompt = str(calls[0])
+    prompt = str(calls[0]["messages"])
+    tools = calls[0]["tools"]
+    assert isinstance(tools, list)
     assert "nmap --help" in prompt
-    assert '"tool": "real tool or capability name"' in prompt
+    shell_tool = next(
+        item
+        for item in tools
+        if item["function"]["name"].startswith("cap__shell_exec_")
+    )
+    assert shell_tool["function"]["description"].startswith("shell.exec:")
+    assert shell_tool["function"]["parameters"] == {
+        "type": "object",
+        "properties": {
+            "command": {"type": "string"},
+            "timeout": {"type": "integer"},
+        },
+        "required": ["command"],
+        "additionalProperties": False,
+    }
     for internal in (
         "session_id",
         "cleanup_for",
@@ -603,22 +643,26 @@ def test_model_prompt_exposes_professional_tools_without_private_dsl() -> None:
         "claim_repair",
         "evidence_refs",
     ):
-        assert internal not in prompt
+        assert internal not in str(calls[0])
 
 
-def test_model_tool_and_finish_aliases_are_normalized() -> None:
+def test_native_tool_calls_map_to_canonical_actions() -> None:
     responses = iter(
         (
-            '{"kind":"tool","tool":"shell.exec","arguments":{"command":"id"}}',
-            '{"kind":"finish","message":"done"}',
-            '{"type":"reflect","reflection":"continue"}',
+            _native_tool_result(
+                capability_tool_name("shell.exec"),
+                {"command": "id"},
+            ),
+            _native_tool_result("finish", {"message": "done"}),
+            _native_tool_result("reflect", {"reflection": "continue"}),
+            _native_tool_result("submit_solution", {"solution": "flag{ok}"}),
         )
     )
 
     class Provider:
         def chat(self, messages, **kwargs):
             del messages, kwargs
-            return SimpleNamespace(message={"content": next(responses)}, usage={})
+            return next(responses)
 
     call = OpenAICompatibleModelCall(
         Provider(),
@@ -629,12 +673,16 @@ def test_model_tool_and_finish_aliases_are_normalized() -> None:
         run_id="run-alias",
         step=1,
         objective="Run a command.",
-        task_type="general",
+        task_type="benchmark",
+    )
+    capabilities = (
+        CapabilityDescriptor(capability_id="shell.exec", description="Run a command."),
     )
 
-    tool = call(context, ())
-    finish = call(context, ())
-    reflect = call(context, ())
+    tool = call(context, capabilities)
+    finish = call(context, capabilities)
+    reflect = call(context, capabilities)
+    submit = call(context, capabilities)
 
     assert tool == {
         "kind": "tool",
@@ -643,21 +691,44 @@ def test_model_tool_and_finish_aliases_are_normalized() -> None:
     }
     assert finish == {"kind": "finish", "finish_reason": "done"}
     assert reflect == {"kind": "reflect", "reflection": "continue"}
+    assert submit == {"kind": "submit_solution", "solution": "flag{ok}"}
+
+
+def test_provider_tool_parameters_preserve_declared_json_schema_semantics() -> None:
+    parameters = provider_tool_parameters(
+        {
+            "type": "object",
+            "properties": {
+                "payload": {"type": "string"},
+                "optional": {"type": "integer"},
+                "session_id": {"type": "string"},
+            },
+            "required": ["payload", "session_id"],
+            "additionalProperties": True,
+        }
+    )
+    assert parameters == {
+        "type": "object",
+        "properties": {
+            "payload": {"type": "string"},
+            "optional": {"type": "integer"},
+        },
+        "required": ["payload"],
+        "additionalProperties": True,
+    }
 
 
 def test_model_cannot_reintroduce_platform_dsl_fields() -> None:
     class Provider:
         def chat(self, messages, **kwargs):
             del messages, kwargs
-            return SimpleNamespace(
-                message={
-                    "content": (
-                        '{"kind":"tool","tool":"shell.exec",'
-                        '"arguments":{"command":"id","session_id":"private",'
-                        '"baseline_observation_id":"obs-private"}}'
-                    )
+            return _native_tool_result(
+                capability_tool_name("shell.exec"),
+                {
+                    "command": "id",
+                    "session_id": "private",
+                    "baseline_observation_id": "obs-private",
                 },
-                usage={},
             )
 
     call = OpenAICompatibleModelCall(
@@ -677,8 +748,78 @@ def test_model_cannot_reintroduce_platform_dsl_fields() -> None:
                 objective="Run a command.",
                 task_type="general",
             ),
+            (
+                CapabilityDescriptor(
+                    capability_id="shell.exec",
+                    description="Run a command.",
+                ),
+            ),
+        )
+
+
+def test_model_no_longer_accepts_json_action_envelopes() -> None:
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            return SimpleNamespace(
+                message={
+                    "content": '{"kind":"finish","finish_reason":"done"}'
+                },
+                tool_calls=(),
+                usage={},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    with pytest.raises(ModelProtocolError, match="native tool call"):
+        call(
+            ModelVisibleContext(
+                run_id="run-json-rejected",
+                step=1,
+                objective="Finish without a custom envelope.",
+                task_type="general",
+            ),
             (),
         )
+
+
+def test_model_rejects_unknown_and_multiple_native_tool_calls() -> None:
+    first = _native_tool_result("not-a-tool", {}, call_id="call_1")
+    second = _native_tool_result("finish", {"message": "one"}, call_id="call_2")
+    responses = iter(
+        (
+            first,
+            SimpleNamespace(
+                message={"content": "", "tool_calls": [first.tool_calls[0], second.tool_calls[0]]},
+                tool_calls=(first.tool_calls[0], second.tool_calls[0]),
+                usage={},
+            ),
+        )
+    )
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del messages, kwargs
+            return next(responses)
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    context = ModelVisibleContext(
+        run_id="run-native-errors",
+        step=1,
+        objective="Validate native calls.",
+        task_type="general",
+    )
+    with pytest.raises(ModelProtocolError, match="unknown model tool"):
+        call(context, ())
+    with pytest.raises(ModelProtocolError, match="exactly one native tool call"):
+        call(context, ())
 
 
 def test_model_call_uses_an_append_only_history_prefix() -> None:
@@ -689,10 +830,7 @@ def test_model_call_uses_an_append_only_history_prefix() -> None:
     class Provider:
         def chat(self, messages, **kwargs):
             calls.append({"messages": messages, **kwargs})
-            return SimpleNamespace(
-                message={"content": '{"kind":"finish","finish_reason":"done"}'},
-                usage={},
-            )
+            return _native_tool_result("finish", {"message": "done"})
 
     call = OpenAICompatibleModelCall(
         Provider(),
@@ -721,7 +859,14 @@ def test_model_call_uses_an_append_only_history_prefix() -> None:
         )
 
     prompts = [
-        "".join(str(message["content"]) for message in call_row["messages"])
+        json.dumps(
+            {
+                "tools": call_row.get("tools"),
+                "messages": call_row["messages"],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         for call_row in calls
     ]
     encoding = tiktoken.get_encoding("cl100k_base")
@@ -741,19 +886,15 @@ def test_model_call_uses_an_append_only_history_prefix() -> None:
     assert cached_tokens / total_tokens >= 0.9
 
 
-def test_model_call_action_history_is_actual_json_and_append_only() -> None:
+def test_model_call_native_tool_history_is_append_only_and_cacheable() -> None:
     import tiktoken
 
-    calls: list[list[dict[str, str]]] = []
+    calls: list[dict[str, object]] = []
 
     class Provider:
         def chat(self, messages, **kwargs):
-            del kwargs
-            calls.append(messages)
-            return SimpleNamespace(
-                message={"content": '{"kind":"finish","finish_reason":"done"}'},
-                usage={},
-            )
+            calls.append({"messages": messages, **kwargs})
+            return _native_tool_result("finish", {"message": "done"})
 
     call = OpenAICompatibleModelCall(
         Provider(),
@@ -829,8 +970,15 @@ def test_model_call_action_history_is_actual_json_and_append_only() -> None:
         )
 
     prompts = [
-        "".join(str(message["content"]) for message in row)
-        for row in calls
+        json.dumps(
+            {
+                "tools": call_row.get("tools"),
+                "messages": call_row["messages"],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        for call_row in calls
     ]
     encoding = tiktoken.get_encoding("cl100k_base")
     cached_tokens = 0
@@ -849,20 +997,23 @@ def test_model_call_action_history_is_actual_json_and_append_only() -> None:
     assert cached_tokens / total_tokens >= 0.9
 
     for row in calls:
-        for message in row:
+        messages = row["messages"]
+        assert isinstance(messages, list)
+        for message in messages:
             if message["role"] != "assistant":
                 continue
-            content = message["content"]
-            assert not content.startswith("Action:")
-            parsed = _parse_json_object(content)
-            assert parsed["kind"] == "tool"
-            assert parsed["tool_id"] == "fixture.read"
-            assert isinstance(parsed["arguments"]["index"], int)
-            assert "entry_type" not in content
-            assert "evidence_refs" not in content
+            assert message["content"] == ""
+            calls_payload = message["tool_calls"]
+            assert len(calls_payload) == 1
+            function = calls_payload[0]["function"]
+            assert function["name"].startswith("cap__fixture_read_")
+            arguments = _parse_json_object(function["arguments"])
+            assert isinstance(arguments["index"], int)
 
+    last_messages = calls[-1]["messages"]
+    assert isinstance(last_messages, list)
     current_state = _parse_json_object(
-        calls[-1][-1]["content"].removeprefix("Current state: ")
+        last_messages[-1]["content"].removeprefix("Current state: ")
     )
     assert current_state["evidence_pointer_count"] == 32
     assert len(current_state["evidence_pointers"]) == 2
@@ -877,10 +1028,7 @@ def test_model_call_projects_semantic_evidence_and_memory_without_platform_ids()
         def chat(self, messages, **kwargs):
             del kwargs
             calls.append(messages)
-            return SimpleNamespace(
-                message={"content": '{"kind":"finish","finish_reason":"done"}'},
-                usage={},
-            )
+            return _native_tool_result("finish", {"message": "done"})
 
     call = OpenAICompatibleModelCall(
         Provider(),

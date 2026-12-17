@@ -17,7 +17,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     InProcessDelegationPort,
     RuntimeV3ContextBuilder,
     load_runtime_v3_domain_agents,
-    model_action_protocols,
+    native_action_tools,
     validate_action_registry,
 )
 from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
@@ -269,14 +269,35 @@ def test_kernel_does_not_turn_profile_policy_into_a_catalog_ceiling() -> None:
 
 
 def test_model_payload_contains_role_and_on_demand_skills() -> None:
-    calls: list[list[dict[str, str]]] = []
+    calls: list[dict[str, object]] = []
 
     class Provider:
         def chat(self, messages, **kwargs):
-            del kwargs
-            calls.append(messages)
+            calls.append({"messages": messages, **kwargs})
             return SimpleNamespace(
-                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+                message={
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_finish",
+                            "type": "function",
+                            "function": {
+                                "name": "finish",
+                                "arguments": '{"message":"done"}',
+                            },
+                        }
+                    ],
+                },
+                tool_calls=(
+                    {
+                        "id": "call_finish",
+                        "type": "function",
+                        "function": {
+                            "name": "finish",
+                            "arguments": '{"message":"done"}',
+                        },
+                    },
+                ),
                 usage={},
             )
 
@@ -309,15 +330,20 @@ def test_model_payload_contains_role_and_on_demand_skills() -> None:
         (),
     )
 
-    system = calls[0][0]["content"]
+    messages = calls[0]["messages"]
+    assert isinstance(messages, list)
+    system = messages[0]["content"]
     assert '"agent_profile"' in system
     assert '"skills"' in system
     assert '"available_roles"' in system
     assert "cryptography_analyst" in system
     assert "web_security_analyst" in system
     assert "Use the role brief and on-demand Skill methodology" in system
-    assert '"kind": "reflect"' in system
-    assert '"kind": "delegate"' in system
+    assert '"action_shapes"' not in system
+    tool_names = {
+        item["function"]["name"] for item in calls[0]["tools"]
+    }
+    assert {"reflect", "delegate", "finish"} <= tool_names
 
 
 def test_adapter_compiles_profile_and_skills_as_data() -> None:
@@ -412,10 +438,18 @@ def test_profile_data_controls_reflection_and_delegation_actions() -> None:
     assert ActionKind.DELEGATE not in disabled.allowed_actions
 
     validate_action_registry()
-    protocols = model_action_protocols((ActionKind.REFLECT, ActionKind.DELEGATE))
-    assert protocols[0]["kind"] == "reflect"
-    assert protocols[1]["kind"] == "delegate"
-    assert {"role", "objective", "context"} <= set(protocols[1])
+    catalog = native_action_tools(
+        (ActionKind.REFLECT, ActionKind.DELEGATE),
+        (),
+    )
+    names = {tool["function"]["name"] for tool in catalog.tools}
+    assert names == {"reflect", "delegate"}
+    delegate = next(
+        tool for tool in catalog.tools if tool["function"]["name"] == "delegate"
+    )
+    assert {"role", "objective", "context"} <= set(
+        delegate["function"]["parameters"]["properties"]
+    )
 
 
 def test_reflection_preserves_contradiction_and_revised_hypothesis() -> None:

@@ -7,7 +7,9 @@ ROOT = Path(__file__).resolve().parents[2]
 V3_ROOTS = (
     ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3",
     ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_execution.py",
+    ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_model_runtime.py",
     ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_api_models.py",
+    ROOT / "services" / "runtime-v3-cli" / "netsec_runtime_v3_cli" / "portable_model.py",
     ROOT / "apps" / "web" / "src" / "components" / "runtime-v3-run-panel.tsx",
     ROOT / "apps" / "web" / "src" / "types" / "runtime-v3.ts",
 )
@@ -87,6 +89,50 @@ def test_runtime_v3_has_no_v2_tool_catalog_bridge() -> None:
         if token in path.read_text(encoding="utf-8")
     }
     assert violations == set()
+
+
+def test_runtime_v3_models_use_native_function_calling_only() -> None:
+    paths = (
+        ROOT
+        / "services"
+        / "agent-framework"
+        / "netsec_agent_framework"
+        / "runtime_v3"
+        / "model_runtime.py",
+        ROOT
+        / "services"
+        / "agent-framework"
+        / "netsec_agent_framework"
+        / "runtime_v3"
+        / "model_tools.py",
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "runtime_v3_model_runtime.py",
+        ROOT
+        / "services"
+        / "runtime-v3-cli"
+        / "netsec_runtime_v3_cli"
+        / "portable_model.py",
+    )
+    forbidden = ("action_shapes", "model_action_protocols", "ACTION_PROTOCOLS")
+    violations = {
+        token
+        for path in paths
+        for token in forbidden
+        if token in path.read_text(encoding="utf-8")
+    }
+    assert violations == set()
+    kernel = (
+        ROOT
+        / "services"
+        / "agent-framework"
+        / "netsec_agent_framework"
+        / "runtime_v3"
+        / "kernel.py"
+    ).read_text(encoding="utf-8")
+    assert "return exactly one complete JSON" not in kernel
 
 
 def test_runtime_v3_has_no_explicit_session_workflow_api() -> None:

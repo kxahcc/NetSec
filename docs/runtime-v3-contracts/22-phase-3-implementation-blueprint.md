@@ -305,10 +305,11 @@ The installed catalog, environment ceiling and active pack set are distinct.
   capability IDs.
 - Activation adds the dependency closure atomically inside the ceiling.
 - Active manifests are restored from durable observations/checkpoints on resume.
-- Inactive capabilities are not exposed as model callable tools.
-- Search/activation changes only the deterministic active-capability catalog
-  suffix in the cacheable system message; it never rewrites the immutable task
-  prefix or historical events. Per-turn status stays in the volatile tail.
+- Inactive capabilities are absent from the provider-native `tools` array.
+- Search/activation changes only the deterministic active-capability tool
+  definitions and professional-command catalog segment; it never rewrites the
+  immutable task prefix, model history or historical events. Per-turn status
+  stays in the volatile tail.
 
 ## 9. Domain Pack Design
 
@@ -781,9 +782,10 @@ Implemented semantics:
 - a task's deactivated initial pack is not silently reactivated during later
   context projection;
 - activation/deactivation observations restore in event order on resume;
-- activation updates the active-capability catalog suffix while the immutable
-  task stable-prefix hash remains unchanged; per-turn health stays in the
-  volatile tail.
+- activation updates only the provider-native active-capability tool definitions
+  and the cacheable professional-command segment while the immutable task
+  stable-prefix hash remains unchanged; per-turn health stays in the volatile
+  tail.
 
 ### P3.3 Domain packs — implemented
 

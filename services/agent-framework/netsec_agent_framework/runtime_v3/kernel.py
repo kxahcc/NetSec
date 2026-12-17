@@ -942,10 +942,10 @@ class AgentKernel:
                     source_capability="model",
                     trust_level="model",
                     summary=(
-                        f"{exc} Repair: return exactly one complete JSON "
-                        "object for one allowed action; do not use markdown, "
-                        "prose, arrays, comments, trailing commas, or "
-                        "unescaped newlines inside strings."
+                        f"{exc} Repair: make exactly one native function/tool "
+                        "call from the currently exposed tools with arguments "
+                        "that match its declared schema. Do not emit a JSON "
+                        "action envelope, markdown, prose, or multiple calls."
                     ),
                 )
             except (ProviderUnavailableError, ConnectionError, OSError) as exc:
@@ -1004,10 +1004,10 @@ class AgentKernel:
                         source_capability="model",
                         trust_level="model",
                         summary=(
-                            f"{exc} Repair: return exactly one complete JSON "
-                            "object for one allowed action; do not use markdown, "
-                            "prose, arrays, comments, trailing commas, or "
-                            "unescaped newlines inside strings."
+                            f"{exc} Repair: make exactly one native function/tool "
+                            "call from the currently exposed tools with arguments "
+                            "that match its declared schema. Do not emit a JSON "
+                            "action envelope, markdown, prose, or multiple calls."
                         ),
                     )
                 else:

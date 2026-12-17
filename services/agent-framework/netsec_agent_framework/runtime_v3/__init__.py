@@ -11,11 +11,11 @@ from .event_store import (
 )
 from .errors import DeadlineExceededError
 from .action_contract import (
-    ACTION_PROTOCOLS,
     model_visible_capabilities,
-    model_action_protocols,
     validate_action_registry,
 )
+from .model_runtime import ProviderNativeModelCall
+from .model_tools import NativeToolCatalog, native_action_tools
 from .capabilities import CapabilityRegistry, CapabilityToolAdapter
 from .capability_packs import CapabilityPack, CapabilityPackRegistry
 from .approvals import InMemoryApprovalGate
@@ -66,10 +66,11 @@ from .ports import (
 
 __all__ = [
     "AgentKernel",
-    "ACTION_PROTOCOLS",
     "model_visible_capabilities",
-    "model_action_protocols",
     "validate_action_registry",
+    "NativeToolCatalog",
+    "native_action_tools",
+    "ProviderNativeModelCall",
     "AdapterEvaluator",
     "AdapterRegistry",
     "ArtifactStore",

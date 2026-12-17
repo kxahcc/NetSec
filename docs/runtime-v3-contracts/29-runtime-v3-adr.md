@@ -29,19 +29,24 @@ contracts
 The model owns exploration, mechanism selection, tool choice, arguments and
 semantic claims. The platform owns scope, authorization, tool execution,
 evidence identity, mutation/cleanup state, evaluator authority, terminal state
-and report provenance. The model-facing action surface stays semantic:
-`tool`, `observation`, `reflect`, `delegate`, `submit_solution`, `ask` and
-`finish`. Internal obligation, debt, settlement, session, evidence and mutation
-handles do not enter model actions or context.
+and report provenance. The model acts through provider-native function calls:
+one tool per turn, selected from the active capability functions and the allowed
+semantic control functions (`record_observation`, `reflect`, `delegate`,
+`submit_solution`, `ask`, `finish`). There is no custom model action JSON
+envelope or per-command parser. Internal obligation, debt, settlement, session,
+evidence and mutation handles do not enter tool arguments or context.
 
 The append-only event stream is the durable source of truth. Projections,
 checkpoints, reports, approvals and recovery consume that stream; they do not
 create a second execution authority. The immutable context prefix contains task,
-Role/Skill and action semantics. A deterministic active-capability and
-professional-command catalog follows as a cacheable system suffix and changes
-only on pack activation or provider availability changes. Per-turn state,
-compressed evidence pointers and pending work stay in the bounded volatile tail
-so prompt-cache reuse remains high.
+Role/Skill and terminal semantics, followed by a deterministic professional
+command catalog. Active capabilities and allowed control actions are rendered by
+the provider as native function definitions and change only on pack activation
+or execution availability changes. Assistant history is replayed as native
+`tool_calls` plus paired tool observations, never as stored platform JSON or a
+transcript wrapper. Per-turn state, compressed evidence pointers and pending work
+stay in the bounded volatile tail so prompt-cache reuse remains high, including
+the serialized tool definitions.
 
 Traditional capability pack, provider, and adapter boundaries remain
 declarative. A new domain or benchmark adds capability descriptors, providers,

@@ -178,26 +178,51 @@ def test_openai_compatible_portable_provider_runs_real_agent_loop(
             length = int(self.headers.get("content-length") or 0)
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             requests.append(payload)
-            index = len(requests)
-            if index == 1:
-                content = json.dumps(
-                    {
-                        "kind": "tool",
-                        "tool": "whitebox.file.read",
-                        "arguments": {"path": str(evidence_path)},
-                    }
+            message: dict[str, object]
+            if payload.get("tools"):
+                planner_call = sum(
+                    1 for item in requests if bool(item.get("tools"))
                 )
-            elif index == 2:
-                content = json.dumps(
-                    {"kind": "finish", "message": "file evidence observed"}
-                )
+                if planner_call == 1:
+                    tool_name = next(
+                        item["function"]["name"]
+                        for item in payload["tools"]
+                        if item["function"]["description"].startswith(
+                            "whitebox.file.read:"
+                        )
+                    )
+                    function_name = tool_name
+                    arguments = {"path": str(evidence_path)}
+                else:
+                    function_name = "finish"
+                    arguments = {"message": "file evidence observed"}
+                message = {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": f"call_{planner_call}",
+                            "type": "function",
+                            "function": {
+                                "name": function_name,
+                                "arguments": json.dumps(arguments),
+                            },
+                        }
+                    ],
+                }
             else:
-                content = json.dumps(
-                    {"status": "accepted", "reason": "file evidence satisfies the task"}
-                )
+                message = {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "status": "accepted",
+                            "reason": "file evidence satisfies the task",
+                        }
+                    ),
+                }
             body = json.dumps(
                 {
-                    "choices": [{"message": {"content": content}}],
+                    "choices": [{"message": message}],
                     "usage": {
                         "prompt_tokens": 1000,
                         "completion_tokens": 50,
@@ -246,13 +271,29 @@ def test_openai_compatible_portable_provider_runs_real_agent_loop(
 
         assert result.status == RunStatus.SUCCEEDED
         assert len(requests) == 3
-        assert '"ask"' not in requests[0]["messages"][0]["content"]
+        assert "native tool calling" in requests[0]["messages"][0]["content"]
+        assert "action_shapes" not in requests[0]["messages"][0]["content"]
+        tool_names = {
+            item["function"]["name"] for item in requests[0]["tools"]
+        }
+        assert "finish" in tool_names
+        assert "ask" not in tool_names
         roles = [item["role"] for item in requests[1]["messages"]]
         assert "assistant" in roles
-        assert any(
-            "whitebox.file.read" in str(item.get("content") or "")
+        assert "tool" in roles
+        assistant_message = next(
+            item
             for item in requests[1]["messages"]
+            if item["role"] == "assistant"
         )
+        tool_message = next(
+            item for item in requests[1]["messages"] if item["role"] == "tool"
+        )
+        history_call = assistant_message["tool_calls"][0]
+        assert history_call["function"]["name"].startswith(
+            "cap__whitebox_file_read_"
+        )
+        assert tool_message["tool_call_id"] == history_call["id"]
     finally:
         server.shutdown()
         server.server_close()

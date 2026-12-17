@@ -148,7 +148,9 @@ def validate_adapter_task_contract(task: TaskSpec) -> None:
         and termination_mode not in {"verifier", "operator"}
     ):
         raise ValueError("non-evaluator adapter requires verifier/operator termination")
-    from netsec_agent_framework.runtime_v3.action_contract import model_action_protocols
+    from netsec_agent_framework.runtime_v3.action_contract import (
+        validate_action_registry,
+    )
 
-    model_action_protocols(task.allowed_actions)
+    validate_action_registry()
 

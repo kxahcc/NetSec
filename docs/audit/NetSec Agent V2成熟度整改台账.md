@@ -4111,6 +4111,43 @@ current-state 都无法命中缓存，这是 cache 远低于 90% 的结构性根
 共 `145 passed, 1 skipped`；Ruff 与 `git diff --check` 通过。修复尚未宣称 live 通过，
 必须先跑 clean release regression、holdout、重新打包部署后再做下一次验收。
 
+### R272 Provider-native tool calling 根因切替（2026-12-18）
+
+在 R271 的 clean 部署 `92194535e` 上再次只从自然语言目标启动 live acceptance。运行到
+76 turns / 81 calls 时 cache 已恢复到 `96.06%`，但出现 5 次确定性 contract failure，
+findings 仍为 0，因此取消运行并保留证据。R271 把 capability schema 前移后解决了缓存问题，
+但没有解决 action surface 本身：模型仍被要求返回自研 JSON action envelope，实际输出却是
+裸工具参数对象（例如 `{"command":"..."}`、`{"operation":"fill",...}`、
+`{"expression":"..."}`），说明继续给 envelope 增加归一化补丁只会扩大一套模型必须学习的
+平台 DSL，且永远追不完 provider 的原生 function-calling 行为。
+
+本轮按模型/平台所有权做结构性替换，而不是再加一种解析别名：
+
+- 新增 `runtime_v3/model_tools.py` 与 `runtime_v3/model_runtime.py`，把 active capability
+  与允许的控制动作转成确定性的 provider-native function definitions；API 主循环和
+  portable CLI 共用同一实现，不再保留 `ACTION_PROTOCOLS`、`model_action_protocols`、
+  `action_shapes` 或模型 action JSON fallback；
+- 模型通过标准 `tools` / `tool_calls` 调用函数，平台只做 schema 映射、平台保留字段拒绝、
+  scope/policy/approval、artifact/evidence 和 Kernel 授权；未知函数、多函数调用或缺失
+  native call 均 fail-closed，不执行任何猜测动作；
+- flat capability schema 与 JSON-Schema 输入都保留声明的 required/optional 与
+  `additionalProperties` 语义；`session_id`、`cleanup_for`、`baseline_observation_id`
+  等平台字段既不会出现在工具定义中，也会在回传参数中被拒绝；
+- 历史记录在传输边界重放为 assistant `tool_calls` + `role=tool` observation，不再把
+  持久化的 action JSON 作为 few-shot 示例；历史 observation 保留 opaque `artifact_ref`
+  供后续 artifact 读取，平台内部 wrapper 与 evidence id 仍不外泄；
+- provider 不返回 native `tool_calls` 时直接记录协议错误，不再从 content JSON 推断动作；
+  provider usage/cache 计数仍在协议错误前落账，便于诚实诊断；
+- 新增 guard 与回归覆盖：native capability/control 映射、flat/JSON-Schema 参数语义、平台
+  字段过滤、未知/多调用拒绝、append-only tool history 的 >=90% cache 计算、portable HTTP
+  端到端 loop，以及 API/CLI 源码中禁止重新出现 `action_shapes` / 旧 protocol registry。
+
+定向验证：Runtime V3 execution/context/kernel/contracts/agent-surface/headless/portable
+与 DSL guard 共 `155 passed, 1 skipped`；Ruff、`py_compile` 通过。此前 R271 的 96% cache
+仍只作为“缓存根因已定位”的证据，不替代本次 native calling 的 clean release gate。
+本轮尚未启动新的 live run；后续必须先完成 clean regression、holdout、重新打包部署和
+一次无人工补状态的端到端验收，才能宣称阶段 0-8 收口。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

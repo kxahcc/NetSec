@@ -17,22 +17,26 @@ because the platform exposed only an exit status. Shell observations include the
 real exit code, and truncated output can be paged through `artifact.read` using
 the opaque `artifact_ref` projected in evidence pointers.
 
-Stable task, Role/Skill and action-protocol semantics stay in the system prefix.
-The deterministic active capability schemas and available professional command
-catalog follow that immutable program inside the same cacheable system
-message. The catalog is stable while the active pack set and provider
-availability are unchanged; an actual pack activation invalidates only that
-suffix once. Run history contains the model's actual bounded action JSON
-followed by its observation and is serialized as an append-only prefix. Assistant
-history never contains the runtime transcript wrapper (`entry_type`, `turn`,
-`content`) or platform-owned fields such as `evidence_refs`. The compact
-current-state tail contains only per-turn state, evaluator feedback, memory,
-mutation guidance and a bounded projection of the newest evidence pointers.
-Every observation history row retains its opaque `artifact_ref`, so older
-evidence remains reachable without repeating the full pointer set in every
-prompt. The measured steady-state
-prompt-cache floor is 90%, with real provider validation required for a release
-candidate.
+Stable task, Role/Skill and terminal semantics stay in the system prefix, along
+with the deterministic professional-command catalog. Active capability schemas
+and allowed control actions are exposed to the provider through native function
+definitions in its standard `tools` array. The provider-rendered tool prefix and
+system prefix are stable while the active pack set and execution availability
+are unchanged; pack activation or deactivation changes only those definitions,
+never the immutable task program. The model does not receive or construct a
+custom JSON action envelope.
+
+Run history is an append-only sequence of assistant native `tool_calls` paired
+with `role=tool` observations. Stored platform action JSON is translated at the
+transport boundary and is never shown as a model example. Assistant history never
+contains the runtime transcript wrapper (`entry_type`, `turn`, `content`) or
+platform-owned fields such as `evidence_refs`. The compact current-state tail
+contains only per-turn state, evaluator feedback, memory, mutation guidance and a
+bounded projection of the newest evidence pointers. Every observation history
+row retains its opaque `artifact_ref`, so older evidence remains reachable without
+repeating the full pointer set in every prompt. The steady-state prompt-cache
+floor is 90%, covering the serialized native tool definitions plus append-only
+history; real provider validation is required for a release candidate.
 
 The same stable prefix contains the current Agent profile, on-demand Skill
 manifests and an `available_roles` catalog for delegation-eligible roles. Each

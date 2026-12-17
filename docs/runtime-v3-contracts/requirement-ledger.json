@@ -160,7 +160,7 @@
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,
-      "notes": "Stable-prefix hashing, cache-safe capability catalog placement, trust labeling, secret redaction, bounded recent context and compressed evidence pointers pass.",
+      "notes": "Stable-prefix hashing, cache-safe native tool definitions and professional-command catalog placement, trust labeling, secret redaction, bounded recent context, retained artifact refs and compressed evidence pointers pass.",
       "verification_scope": "kernel"
     },
     {
@@ -765,14 +765,16 @@
       "design_section": "22-phase-3-implementation-blueprint; P3.2 context and resume",
       "tests": [
         "tests/unit/test_runtime_v3_capability_packs.py",
-        "tests/unit/test_runtime_v3_context.py"
+        "tests/unit/test_runtime_v3_context.py",
+        "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
         "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py"
+        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/model_tools.py"
       ],
       "blocking": true,
-      "notes": "Activation/deactivation observations restore in event order; activation changes only the cacheable active-capability catalog suffix while the immutable task stable-prefix hash remains stable.",
+      "notes": "Activation/deactivation observations restore in event order; activation changes only deterministic native capability tool definitions and the cacheable professional-command segment while the immutable task stable-prefix hash remains stable.",
       "verification_scope": "kernel"
     },
     {
@@ -2323,10 +2325,31 @@
       ],
       "evidence": [
         "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
-        "services/api/netsec_control_plane/runtime_v3_model_runtime.py"
+        "services/agent-framework/netsec_agent_framework/runtime_v3/model_runtime.py"
       ],
       "blocking": true,
-      "notes": "Prior model actions are durable MODEL_DECISION events and are projected as bounded actual action JSON assistant messages before the following observations, without runtime transcript wrappers or platform-owned fields.",
+      "notes": "Prior model actions are durable MODEL_DECISION events and are replayed as bounded native assistant tool_calls followed by paired role=tool observations, without a transcript wrapper, custom JSON envelope or platform-owned fields.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-AUDIT-NATIVE-TOOL-CALLING",
+      "phase": "3",
+      "owner": "model-runtime",
+      "status": "verified",
+      "design_section": "02-action-observation-errors; provider-native tools, no model action DSL",
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_agent_surface.py",
+        "tests/unit/test_runtime_v3_headless.py",
+        "tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/model_tools.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/model_runtime.py",
+        "services/runtime-v3-cli/netsec_runtime_v3_cli/portable_model.py"
+      ],
+      "blocking": true,
+      "notes": "API and portable runtimes share deterministic provider-native capability/control function definitions and tool_calls mapping. Flat and JSON-Schema capability inputs preserve required and additionalProperties semantics, platform-only fields are filtered/rejected, multiple or unknown calls fail closed, and content JSON is not accepted as an action fallback.",
       "verification_scope": "product"
     },
     {
@@ -3063,11 +3086,12 @@
       ],
       "evidence": [
         "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
-        "services/api/netsec_control_plane/runtime_v3_model_runtime.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/model_runtime.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/model_tools.py",
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,
-      "notes": "Task, Role/Skill and action-protocol semantics stay in the immutable stable prefix. Active capability schemas and professional command rows follow as a deterministic cacheable system suffix; pack activation changes only that suffix. The volatile tail retains per-turn state and a bounded recent evidence-pointer projection while history rows keep opaque artifact refs.",
+      "notes": "Task, Role/Skill and terminal semantics stay in the immutable stable prefix with a deterministic professional-command segment. Active capability schemas and allowed control actions are rendered as provider-native function definitions; pack changes alter only that cacheable tool surface. Append-only history uses native tool_calls plus tool observations, and the volatile tail retains per-turn state and bounded recent evidence pointers while history rows keep opaque artifact refs.",
       "verification_scope": "kernel"
     },
     {
