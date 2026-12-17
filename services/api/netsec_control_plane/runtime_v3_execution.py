@@ -568,21 +568,47 @@ class RuntimeV3RunManager:
         return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
 
     def cancel(self, run_id: str, *, reason: str = "operator_request") -> Any:
-        del reason
         summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
-        if summary.status == RunStatus.CANCELLED:
+        terminal_statuses = {
+            RunStatus.SUCCEEDED,
+            RunStatus.PARTIAL,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }
+        if summary.status in terminal_statuses:
             return summary
         with self._lock:
             self._controls[run_id] = "cancel"
             thread = self._threads.get(run_id)
         if thread is not None:
             thread.join(timeout=10)
-        else:
-            self.start(
-                self._request_from_stored_task(run_id),
+            if thread.is_alive():
+                return RuntimeV3ViewModelProjector().project(
+                    run_id, self.store
+                ).summary
+        summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+        if summary.status in terminal_statuses:
+            return summary
+        lease = self.store.acquire_lease(
+            run_id,
+            self._lease_owner,
+            ttl_seconds=300,
+        )
+        try:
+            AgentKernel.cancel_stored(
+                event_store=self.store,
                 run_id=run_id,
-                bundle_factory=self._bundle_factories.get(run_id),
+                reason=reason,
+                memory=self.memory,
+                context_builder=self._effective_context_builder(),
+                lease=lease,
             )
+        finally:
+            try:
+                self.store.release_lease(lease)
+            except Exception:  # noqa: BLE001 - cleanup cannot hide terminal state
+                pass
+        self._notify_terminal(run_id)
         return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
 
     def recover_running(self) -> tuple[str, ...]:
@@ -642,6 +668,15 @@ class RuntimeV3RunManager:
         with self._lock:
             if callback not in self._terminal_observers:
                 self._terminal_observers.append(callback)
+
+    def _notify_terminal(self, run_id: str) -> None:
+        with self._lock:
+            observers = tuple(self._terminal_observers)
+        for observer in observers:
+            try:
+                observer(run_id)
+            except Exception:  # noqa: BLE001 - terminal state is already durable
+                pass
 
     def add_maintenance_callback(self, callback: Callable[[], None]) -> None:
         with self._lock:
@@ -744,13 +779,7 @@ class RuntimeV3RunManager:
                 on_finished(outcome)
             except Exception:
                 pass
-        with self._lock:
-            observers = tuple(self._terminal_observers)
-        for observer in observers:
-            try:
-                observer(spec.run_id)
-            except Exception:
-                pass
+        self._notify_terminal(spec.run_id)
         return outcome
 
     def _task_for(self, run_id: str, request: RuntimeV3RunRequest) -> TaskSpec:

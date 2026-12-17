@@ -4148,6 +4148,40 @@ findings 仍为 0，因此取消运行并保留证据。R271 把 capability sche
 本轮尚未启动新的 live run；后续必须先完成 clean regression、holdout、重新打包部署和
 一次无人工补状态的端到端验收，才能宣称阶段 0-8 收口。
 
+### R273 持久化 run 取消生命周期根因修复（2026-12-18）
+
+R272 的 clean commit `225338878` 已通过 release regression（unit `3904 passed`、frontend
+typecheck/build/bundle 全过、`dirty=false`、`failures=[]`）与 holdout（`166 passed`），
+并部署到 Kali `r215-225338878`：exact commit/package SHA、strict-clean package、
+HTTP/LDAP interaction、DVWA preflight 和全部 8 个角色的 `deepseek-flash` 配置均核对通过。
+
+在清理一个历史 paused run（记录为 `deepseek-v4-pro`）时，`POST /runtime-v3/runs/{id}:cancel`
+返回 500。确定性 traceback 为：无活跃线程的随机取消分支先通过
+`_request_from_stored_task` 重建请求，再 `start()` 重新物化当前 TaskSpec；当前角色配置/
+模型绑定与历史 run 不同，event store 正确以 `RunIdentityConflict` 拒绝写入，但取消因此
+被模型/provider 配置耦合阻断。该问题不是旧数据偶发：任何进程重启后的 paused/planned run
+都会遇到同类风险，且终态 run 再点取消也可能走同一重建路径。
+
+本轮把取消重新归为平台生命周期控制，而不是一次模型 run：
+
+- `AgentKernel.cancel_stored` 直接消费持久化 task/event stream，不重建 TaskSpec、不实例化
+  当前 provider/model、不执行任何工具；现有 observations、evidence ledger、steps 和
+  transcript 先从 canonical events 恢复后再写取消 observation、报告和 `RUN_CANCELLED`；
+- 对 pending tool action 在缺少 capability 元数据时保守标记 `cleanup_required=true`，
+  不把未知副作用伪装成 read-only 或无影响；
+- `RuntimeV3RunManager.cancel` 对 paused/planned 无线程 run 获取当前 lease 后直接写终态，
+  对任意已经 terminal 的 `succeeded/partial/failed/cancelled` run 返回原 summary 的幂等
+  no-op；终态 observer 在直接取消路径也会触发，确保任务中心/控制面投影同步；
+- API 对 lease/terminal 冲突返回 409，而不是泄露 500；活跃线程路径仍以协作 control 停止
+  并等待清理，不能覆盖已有成功/失败结果。
+
+新增回归覆盖：旧 provider 历史 paused run 在更换当前模型配置后仍可在新 manager 中取消，
+历史 evidence/step 保留，不产生 `RUN_RESUMED`；已成功 run 再取消保持 succeeded 且不追加
+`RUN_CANCELLED`；已有 running cancel 与 pending-side-effect recovery 语义保持。定向取消、
+生命周期与 API 合同回归通过，Ruff 与 `git diff --check` 通过。此轮需要重新跑 clean
+release regression/holdout 并重新打包部署，之后才恢复最终 live 验收；此前 `225338878`
+的 96% cache 部署只作为诊断基线，不替代修复后的验收。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

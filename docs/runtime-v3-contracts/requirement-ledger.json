@@ -2353,6 +2353,27 @@
       "verification_scope": "product"
     },
     {
+      "requirement_id": "V3-AUDIT-PERSISTED-CANCEL",
+      "phase": "1",
+      "owner": "agent-runtime",
+      "status": "verified",
+      "design_section": "01-ownership-and-lifecycle; persisted run cancellation",
+      "tests": [
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_lifecycle.py",
+        "tests/unit/test_runtime_v3_api.py",
+        "tests/unit/test_runtime_v3_challenge_session.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py",
+        "services/api/netsec_control_plane/route_runtime_v3.py"
+      ],
+      "blocking": true,
+      "notes": "Operator cancellation of persisted planned/paused runs writes a terminal report directly from stored task/events without rematerializing TaskSpec or invoking providers. Existing evidence/steps are restored, pending unknown tool effects stay cleanup-required conservatively, terminal observers fire once, leases are respected, and already-terminal runs are immutable no-ops.",
+      "verification_scope": "product"
+    },
+    {
       "requirement_id": "V3-AUDIT-LEASE-APPEND",
       "phase": "2",
       "owner": "event-store",

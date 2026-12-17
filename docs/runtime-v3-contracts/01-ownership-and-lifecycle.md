@@ -29,6 +29,12 @@ Rules:
 - no verifier/evaluator means model finish cannot become succeeded;
 - evaluator pending/rejected/unknown cannot become succeeded;
 - pause/resume does not duplicate an action or tool side effect;
+- operator cancellation of a persisted planned/paused run is a direct platform
+  transition over the stored task and canonical events; it never rematerializes
+  a current TaskSpec, invokes the model/tool runtime, or depends on the current
+  provider configuration. Existing observations, evidence and steps are restored
+  before the cancellation report/terminal event are written; cancelling an
+  already-terminal run is a no-op and cannot overwrite its outcome;
 - terminal is irreversible except for an explicit new run/fork;
 - report and task/lease completion are settled before terminal is published.
 

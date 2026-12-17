@@ -30,6 +30,9 @@ Required runtime objects:
 - malformed model output becomes corrective observation, not an unclassified crash;
 - destructive pending work is never replayed on resume;
 - cancel is terminal and idempotent;
+- cancelling a persisted planned/paused run restores canonical history and
+  evidence, emits a terminal report without rematerializing the TaskSpec or
+  calling the model/tool runtime, and is a no-op once any terminal state exists;
 - resume restores observations, evidence pointers, evaluator feedback and the
   bounded workboard under one event cursor.
 

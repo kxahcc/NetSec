@@ -2477,6 +2477,113 @@ def test_single_writer_lease_and_cancel_control(tmp_path: Path) -> None:
     store.close()
 
 
+def test_cancel_paused_run_uses_persisted_identity_and_preserves_evidence(
+    tmp_path: Path,
+) -> None:
+    class PauseAfterEvidenceModel:
+        def __init__(self) -> None:
+            self.actions = [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
+                AgentAction(kind=ActionKind.ASK, question="Pause for operator."),
+            ]
+
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            return self.actions.pop(0)
+
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    def old_provider(_role: str) -> dict[str, object]:
+        return {
+            "configured": True,
+            "provider": "old-provider",
+            "model": "old-model",
+        }
+    first = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=old_provider,
+        secret_provider=lambda: {},
+    )
+    run_id = first.start(
+        RuntimeV3RunRequest(
+            objective="Pause with evidence, then retire the run.",
+            target="https://target.test",
+            max_steps=6,
+        ),
+        run_id="v3-cancel-paused",
+        bundle_factory=lambda task, run: _bundle(PauseAfterEvidenceModel()),
+    )
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        summary = RuntimeV3ViewModelProjector().project(run_id, store).summary
+        if summary.status == RunStatus.PAUSED and run_id not in first._threads:
+            break
+        time.sleep(0.01)
+    else:
+        raise AssertionError("run did not reach an idle paused state")
+    assert summary.evidence_count == 1
+    original_binding = store.task(run_id).metadata["model_binding"]
+    assert original_binding["model"] == "old-model"
+
+    second = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {
+            "configured": True,
+            "provider": "new-provider",
+            "model": "new-model",
+        },
+        secret_provider=lambda: {},
+    )
+    notified: list[str] = []
+    second.add_terminal_observer(notified.append)
+
+    cancelled = second.cancel(run_id, reason="retired_old_acceptance")
+
+    assert cancelled.status == RunStatus.CANCELLED
+    assert cancelled.evidence_count == 1
+    assert notified == [run_id]
+    events = store.events(run_id)
+    assert any(item.event_type == RunEventType.RUN_CANCELLED for item in events)
+    assert not any(item.event_type == RunEventType.RUN_RESUMED for item in events)
+    assert store.task(run_id).metadata["model_binding"] == original_binding
+    replacement = store.acquire_lease(run_id, "replacement-worker")
+    store.release_lease(replacement)
+    store.close()
+
+
+def test_cancel_does_not_rewrite_an_already_terminal_run(tmp_path: Path) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    outcome = manager.run_sync(
+        RuntimeV3RunRequest(
+            objective="Finish normally.",
+            target="https://target.test",
+            max_steps=4,
+        ),
+        run_id="v3-terminal-noop",
+        bundle_factory=lambda task, run: _bundle(),
+    )
+    assert outcome.status == RunStatus.SUCCEEDED
+
+    summary = manager.cancel("v3-terminal-noop", reason="late_cancel")
+
+    assert summary.status == RunStatus.SUCCEEDED
+    assert not any(
+        item.event_type == RunEventType.RUN_CANCELLED
+        for item in store.events("v3-terminal-noop")
+    )
+    store.close()
+
+
 def test_recover_running_rehydrates_nonterminal_runs_on_startup(
     tmp_path: Path,
     monkeypatch,

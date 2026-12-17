@@ -87,6 +87,25 @@ class _NullCheckpoint:
         return None
 
 
+class _CancellationOnlyModel:
+    """Model placeholder for operator cancellation of a persisted run."""
+
+    def decide(self, context, capabilities):  # noqa: ANN001, ANN201
+        del context, capabilities
+        raise RuntimeError("cancellation must not invoke the model")
+
+
+class _CancellationOnlyTools:
+    """Tool placeholder for operator cancellation of a persisted run."""
+
+    def capabilities_for_task(self, task):  # noqa: ANN001, ANN201
+        del task
+        return ()
+
+    def cleanup_runtime(self) -> None:
+        return None
+
+
 def _canonical_json(value: object) -> str:
     return json.dumps(
         value,
@@ -2076,8 +2095,9 @@ class AgentKernel:
             (item for item in capabilities if item.capability_id == capability_id),
             None,
         )
-        cleanup_required = bool(
-            capability and capability.effect_class != EffectClass.READ_ONLY
+        cleanup_required = (
+            capability is None
+            or capability.effect_class != EffectClass.READ_ONLY
         )
         self._append_event(
             run_id,
@@ -2217,6 +2237,31 @@ class AgentKernel:
             summary=f"{type(error).__name__}: {error}",
         )
 
+    @classmethod
+    def cancel_stored(
+        cls,
+        *,
+        event_store: EventStorePort,
+        run_id: str,
+        reason: str = "operator_request",
+        memory: MemoryPort | None = None,
+        context_builder: RuntimeV3ContextBuilder | None = None,
+        lease: RunLease | None = None,
+    ) -> KernelResult:
+        """Cancel a persisted run without rebuilding its TaskSpec or providers."""
+
+        kernel = cls(
+            model=_CancellationOnlyModel(),
+            tools=_CancellationOnlyTools(),
+            capabilities=(),
+            evidence_ledger=EvidenceLedger(),
+            event_store=event_store,
+            memory=memory,
+            context_builder=context_builder,
+            lease=lease,
+        )
+        return kernel.cancel(run_id, reason=reason)
+
     def cancel(
         self,
         run_id: str,
@@ -2228,6 +2273,10 @@ class AgentKernel:
         step = 0
         if self.event_store is not None:
             events = self.event_store.events(run_id)
+            self._transcripts[run_id] = self._restore_transcript(events)
+            self._steps_by_run[run_id] = self._restore_steps(events)
+            if self.evidence_ledger is not None:
+                self.evidence_ledger.restore_from_events(events)
             for event in events:
                 if event.event_type == RunEventType.OBSERVATION_RECORDED:
                     raw = event.payload.get("observation")

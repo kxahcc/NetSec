@@ -293,6 +293,28 @@ def test_runtime_v3_lifecycle_control_routes_are_explicit(tmp_path: Path) -> Non
     ]
 
 
+def test_runtime_v3_cancel_conflict_is_a_409(tmp_path: Path) -> None:
+    store = _store(tmp_path / "v3.sqlite3")
+
+    def conflict(run_id: str, *, reason: str) -> None:
+        del run_id, reason
+        raise ValueError("run is already terminal")
+
+    app = FastAPI()
+    app.include_router(
+        create_runtime_v3_router(
+            store,
+            cancel_controller=conflict,
+        )
+    )
+    response = TestClient(app).post(
+        "/runtime-v3/runs/run-terminal:cancel",
+        json={"reason": "late"},
+    )
+    assert response.status_code == 409
+    assert "already terminal" in response.json()["detail"]
+
+
 def test_runtime_v3_reads_fail_closed_when_run_tenant_is_denied(
     tmp_path: Path,
 ) -> None:

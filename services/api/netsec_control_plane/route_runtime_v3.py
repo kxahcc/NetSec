@@ -24,6 +24,10 @@ def _ensure_runtime_paths() -> None:
 
 _ensure_runtime_paths()
 
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    LeaseConflict,
+    TerminalStateConflict,
+)
 from .runtime_v3_api_models import (  # noqa: E402
     RuntimeV3ApprovalDecision,
     RuntimeV3CatalogResponse,
@@ -207,7 +211,12 @@ def create_runtime_v3_router(
         authorize(control_authorizer, http_request, run_id)
         if cancel_controller is None:
             raise HTTPException(status_code=503, detail="cancel authority is unavailable")
-        return cancel_controller(run_id, reason=request.reason).model_dump(mode="json")
+        try:
+            return cancel_controller(run_id, reason=request.reason).model_dump(
+                mode="json"
+            )
+        except (ValueError, LeaseConflict, TerminalStateConflict) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
 
     @router.get("/runs/{run_id}/timeline")
     def get_runtime_v3_timeline(
