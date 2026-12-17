@@ -172,7 +172,10 @@ def test_frontend_reports_and_runs_use_scoped_canonical_v3_surface() -> None:
 
     assert "RuntimeV3RunsPanel" in reports
     assert "showComposer={false}" in reports
-    assert "agent-conversations" not in reports
+    query_state = (WEB / "app" / "useConsoleQueryState.ts").read_text(encoding="utf-8")
+    assert 'hasEngagement && (isCockpit || isAssets || isHost || isSkills)' not in query_state
+    assert 'hasMission && (isCockpit ||' not in query_state
+    assert 'const taskWorkspaces = isDeepTest || isAssets || isHost;' in query_state
     assert "engagement_id" in api
     assert "view.actions" in panel
     assert "view.observations" in panel

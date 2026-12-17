@@ -85,26 +85,19 @@ export function useConsoleQueryState({
   const isKnowledge = activeWorkspace === "knowledge";
   const isSkills = activeWorkspace === "skills";
   const isAssets = activeWorkspace === "assets";
-  const isCockpit = activeWorkspace === "cockpit";
-  const isRuntime = activeWorkspace === "runtime";
   const isDeepTest = activeWorkspace === "deeptest";
   const isHost = activeWorkspace === "host";
-  const isReports = activeWorkspace === "reports";
   const isScope = activeWorkspace === "scope";
   const needsToolAvailability = isSettings || isAssets;
   const needsKnowledgeCatalog = isSettings || isKnowledge;
-  // Invariant: every workspace that renders TaskScopeSwitcher, resolves a
-  // selected mission (mission_type), or reports a project's task state must be
-  // able to read the mission catalog.  Runtime, DeepTest, Assets, Host and
-  // Reports consume selectedMissionId; if one is missed, that page silently
-  // falls back to project-wide data.  The scope page lists projects with the
-  // same task state the task center shows, and without the catalog every
-  // project there read as "not started".
+  // V3 Agent, Task Center and Reports pages are driven by Runtime V3 run views
+  // and do not subscribe to legacy conversation/mission/timeline read models.
+  // Only the remaining deep-test, asset-analysis and Host workspaces opt in.
   const taskWorkspaces = isDeepTest || isAssets || isHost;
   const needsGlobalMissionCatalog = taskWorkspaces || isScope;
-  const needsMissionDetail = isCockpit || taskWorkspaces;
-  const needsConversationState = isCockpit || isAssets || isHost || isReports;
-  const needsTaskCatalog = isCockpit || taskWorkspaces;
+  const needsMissionDetail = taskWorkspaces;
+  const needsConversationState = isAssets || isHost;
+  const needsTaskCatalog = taskWorkspaces;
 
   const health = useSafeQuery(global.health, () => api.health() as Promise<HealthStatus>);
   const systemStatus = useSafeQuery(
@@ -201,7 +194,7 @@ export function useConsoleQueryState({
         conversationId: scopedConversationId,
         view: "latest",
       }) as Promise<ReportResponse>,
-    hasMission && hasConversation && isReports,
+    false,
   );
   const missionSkillSelection = useSafeQuery(
     mission.skillSelection(scopedMissionId, scopedConversationId),
@@ -209,7 +202,7 @@ export function useConsoleQueryState({
       api.missionSkillSelection(scopedMissionId, {
         conversationId: scopedConversationId,
       }) as Promise<EngagementSkillSelectionResponse>,
-    hasMission && (isCockpit || isAssets || isHost || isSkills),
+    hasMission && (isAssets || isHost || isSkills),
   );
   const missionKnowledgeSelection = useSafeQuery(
     mission.knowledgeSelection(scopedMissionId, scopedConversationId),
@@ -217,7 +210,7 @@ export function useConsoleQueryState({
       api.missionKnowledgeSelection(scopedMissionId, {
         conversationId: scopedConversationId,
       }) as Promise<MissionKnowledgeSelectionResponse>,
-    hasMission && (isCockpit || isKnowledge),
+    hasMission && isKnowledge,
   );
 
   const assets = useSafeQuery(
@@ -291,7 +284,7 @@ export function useConsoleQueryState({
   const engagementSkillSelection = useSafeQuery(
     engagement.skillSelection(scopedEngagementId),
     () => api.engagementSkillSelection(scopedEngagementId) as Promise<EngagementSkillSelectionResponse>,
-    hasEngagement && (isCockpit || isAssets || isHost || isSkills),
+    hasEngagement && (isAssets || isHost || isSkills),
   );
   const mergedConversations = mergeEngagementRows(
     pickList(engagementConversations.data, [], (value) => value?.conversations || []),
