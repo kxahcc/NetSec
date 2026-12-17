@@ -2352,7 +2352,7 @@
         "services/runtime-v3-cli/netsec_runtime_v3_cli/portable_model.py"
       ],
       "blocking": true,
-      "notes": "API and portable runtimes share deterministic provider-native capability/control function definitions and tool_calls mapping. Flat and JSON-Schema capability inputs preserve required and additionalProperties semantics, platform-only fields are filtered/rejected, and content JSON is not accepted as an action fallback. Bounded parallel capability batches drain in provider order before the next model call without fake model-call or token accounting; unknown, oversized, control-mixed or terminal-mixed batches fail closed.",
+      "notes": "API and portable runtimes share deterministic provider-native capability/control function definitions and tool_calls mapping. Flat and JSON-Schema capability inputs preserve required and additionalProperties semantics, platform-only fields are filtered/rejected, and content JSON is not accepted as an action fallback. Bounded ordered batches of allowed calls drain in provider order before the next model call without fake model-call or token accounting; queues are run-scoped across delegation, finish/ask ends later calls in the batch, and unknown or oversized calls fail closed.",
       "verification_scope": "product"
     },
     {

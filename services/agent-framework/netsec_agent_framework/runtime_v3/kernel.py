@@ -962,11 +962,11 @@ class AgentKernel:
                     trust_level="model",
                     summary=(
                         f"{exc} Repair: make one native function/tool call, or "
-                        "a bounded batch of independent capability tool calls, "
+                        "a bounded ordered batch of calls, "
                         "from the currently exposed tools with arguments that "
-                        "match each declared schema. Control and terminal "
-                        "functions must be called alone. Do not emit a JSON "
-                        "action envelope, markdown or prose."
+                        "match each declared schema. Batch calls run in order; "
+                        "finish/ask stops any later calls in the batch. Do not "
+                        "emit a JSON action envelope, markdown or prose."
                     ),
                 )
             except (ProviderUnavailableError, ConnectionError, OSError) as exc:
@@ -1026,11 +1026,11 @@ class AgentKernel:
                         trust_level="model",
                         summary=(
                             f"{exc} Repair: make one native function/tool call, or "
-                            "a bounded batch of independent capability tool calls, "
+                            "a bounded ordered batch of calls, "
                             "from the currently exposed tools with arguments that "
-                            "match each declared schema. Control and terminal "
-                            "functions must be called alone. Do not emit a JSON "
-                            "action envelope, markdown or prose."
+                            "match each declared schema. Batch calls run in order; "
+                            "finish/ask stops any later calls in the batch. Do not "
+                            "emit a JSON action envelope, markdown or prose."
                         ),
                     )
                 else:

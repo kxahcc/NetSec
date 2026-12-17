@@ -27,10 +27,10 @@ never the immutable task program. The model does not receive or construct a
 custom JSON action envelope.
 
 Run history is an append-only sequence of assistant native `tool_calls` paired
-with `role=tool` observations. A bounded provider-native capability batch is
-drained in provider order before the next model call; its queued capability
-steps are not counted as additional provider invocations or token usage, while
-control and terminal calls remain singleton. Stored platform action JSON is translated at the
+with `role=tool` observations. A bounded provider-native ordered batch is
+drained in provider order before the next model call; its queued steps are not
+counted as additional provider invocations or token usage, and `finish`/`ask`
+ends later calls in that batch. Stored platform action JSON is translated at the
 transport boundary and is never shown as a model example. Assistant history never
 contains the runtime transcript wrapper (`entry_type`, `turn`, `content`) or
 platform-owned fields such as `evidence_refs`. The compact current-state tail

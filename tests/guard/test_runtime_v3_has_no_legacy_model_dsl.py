@@ -142,6 +142,8 @@ def test_runtime_v3_models_use_native_function_calling_only() -> None:
         / "model_runtime.py"
     ).read_text(encoding="utf-8")
     assert "Call exactly one function tool per turn" not in model_runtime
+    assert "parallel native tool batches may contain only capability" not in model_runtime
+    assert "must be called alone" not in kernel
 
 
 def test_runtime_v3_has_no_explicit_session_workflow_api() -> None:

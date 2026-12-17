@@ -776,6 +776,71 @@ def test_parallel_native_capability_calls_are_drained_before_next_model_call() -
     assert call.last_usage["prompt_tokens"] == 50
 
 
+def test_mixed_native_batch_drains_in_order_and_queues_are_run_scoped() -> None:
+    tool_call = _native_tool_result(
+        capability_tool_name("fixture.read"),
+        {"slot": 1},
+        call_id="call_1",
+    ).tool_calls[0]
+    control_call = _native_tool_result(
+        "record_observation",
+        {"observation": "evidence confirms the finding"},
+        call_id="call_2",
+    ).tool_calls[0]
+    mixed = SimpleNamespace(
+        message={"content": "", "tool_calls": [tool_call, control_call]},
+        tool_calls=(tool_call, control_call),
+        usage={"prompt_tokens": 90, "cached_prompt_tokens": 70, "completion_tokens": 3},
+    )
+    other_run_finish = _native_tool_result(
+        "finish",
+        {"message": "other run done"},
+        call_id="call_other",
+    )
+    responses = iter((mixed, other_run_finish))
+    provider_calls = 0
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            nonlocal provider_calls
+            del messages, kwargs
+            provider_calls += 1
+            return next(responses)
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    run_a = ModelVisibleContext(
+        run_id="run-a",
+        step=1,
+        objective="Mixed batch.",
+        task_type="web",
+    )
+    run_b = ModelVisibleContext(
+        run_id="run-b",
+        step=1,
+        objective="Independent run.",
+        task_type="general",
+    )
+    capabilities = (
+        CapabilityDescriptor(capability_id="fixture.read", description="Read."),
+    )
+
+    first = call(run_a, capabilities)
+    other = call(run_b, ())
+    queued = call(run_a, capabilities)
+
+    assert first["kind"] == "tool"
+    assert other == {"kind": "finish", "finish_reason": "other run done"}
+    assert queued == {
+        "kind": "observation",
+        "observation": "evidence confirms the finding",
+    }
+    assert provider_calls == 2
+
+
 def test_kernel_executes_parallel_capability_batch_without_fake_model_calls(
     tmp_path: Path,
 ) -> None:
@@ -985,10 +1050,8 @@ def test_model_no_longer_accepts_json_action_envelopes() -> None:
         )
 
 
-def test_model_rejects_unknown_and_control_calls_in_parallel_batch() -> None:
+def test_model_rejects_unknown_and_oversized_native_batches() -> None:
     unknown = _native_tool_result("not-a-tool", {}, call_id="call_1")
-    first = _native_tool_result("finish", {"message": "one"}, call_id="call_2")
-    second = _native_tool_result("finish", {"message": "two"}, call_id="call_3")
     too_many_calls = tuple(
         _native_tool_result(
             "finish",
@@ -1000,14 +1063,6 @@ def test_model_rejects_unknown_and_control_calls_in_parallel_batch() -> None:
     responses = iter(
         (
             unknown,
-            SimpleNamespace(
-                message={
-                    "content": "",
-                    "tool_calls": [first.tool_calls[0], second.tool_calls[0]],
-                },
-                tool_calls=(first.tool_calls[0], second.tool_calls[0]),
-                usage={},
-            ),
             SimpleNamespace(
                 message={"content": "", "tool_calls": list(too_many_calls)},
                 tool_calls=too_many_calls,
@@ -1033,11 +1088,6 @@ def test_model_rejects_unknown_and_control_calls_in_parallel_batch() -> None:
         task_type="general",
     )
     with pytest.raises(ModelProtocolError, match="unknown model tool"):
-        call(context, ())
-    with pytest.raises(
-        ModelProtocolError,
-        match="parallel native tool batches may contain only capability",
-    ):
         call(context, ())
     with pytest.raises(ModelProtocolError, match="too many native tool calls"):
         call(context, ())

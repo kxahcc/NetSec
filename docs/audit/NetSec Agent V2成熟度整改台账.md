@@ -4266,6 +4266,33 @@ contract failure=0；并行 control batch、未知工具、过大 batch 均被�
 Runtime V3 完整相关回归通过。此修复仍需重新 clean release regression/holdout、重新
 打包部署后再恢复 live 验收。
 
+### R277 Ordered native batch 与 run-scoped 队列（2026-12-18）
+
+R276 的 clean commit `8fd3c25eb` 通过 release regression（unit `3913 passed`、frontend
+全过、`dirty=false`、`failures=[]`）与 holdout（`166 passed`）并部署 Kali
+`r219-8fd3c25eb`。随后 live acceptance `v3-965caeea6d214709a9bb2ca9f433b5fa` 在第 12 个
+reasoning step 出现 1 次 contract failure：模型在同一原生 batch 中既调用 capability，又调用
+`record_observation`。R276 的“parallel batch 只能含 capability”仍是平台额外施加的 DSL
+级限制；标准 native tool calling 并未禁止，且模型用同批调用表达“先取证据再陈述发现”
+是合理行为。为保持 `contract_failure_count=0` 资格，run 在 43 turns / evidence 25 /
+cache 93.71% / findings 0 时取消并保留诊断。
+
+本轮移除 call-kind 限制并保持确定性所有权：
+
+- 一个 provider turn 可返回 1–8 个合法 native calls（capability/control/terminal 均可），
+  Runtime V3 按 provider 给出顺序逐项执行；`finish`/`ask` 一旦到达即终止该 batch 的后续
+  queued call，不静默重排；
+- pending batch 由 `run_id` 分桶保存，concurrent/parent delegation 的子 run 不会误消费父
+  队列；队列动作仍逐项写入 canonical action/observation，不在排队时复制模型 usage/cost；
+- 只有未知工具、超上限、参数/平台字段非法等真正协议错误 fail-closed；合法控制调用不再
+  制造 contract failure。
+
+新增回归覆盖：mixed capability + record_observation batch 按序 drain；父/子 run 各自队列
+隔离；oversized batch 与 unknown tool 仍拒绝；Kernel 端到端两个 capability + finish，
+`turn_count=3` 而 `model_calls=2`、contract failure=0。定向 Runtime V3/ViewModel/guard
+通过，Ruff/compile 与 `git diff --check` 通过。此修复仍需重新 clean release
+regression/holdout、重新打包部署，之后才能恢复 live 验收。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：
