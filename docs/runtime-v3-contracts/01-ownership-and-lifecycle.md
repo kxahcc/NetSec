@@ -35,6 +35,10 @@ Rules:
   provider configuration. Existing observations, evidence and steps are restored
   before the cancellation report/terminal event are written; cancelling an
   already-terminal run is a no-op and cannot overwrite its outcome;
+- terminal/cancel classification follows the latest lifecycle event
+  (`run.finished`, `run.cancelled`, `run.resumed`); an earlier terminal event
+  superseded by `run.resumed` is historical and must not make a currently paused
+  or running run look terminal to cancellation/recovery;
 - terminal is irreversible except for an explicit new run/fork;
 - report and task/lease completion are settled before terminal is published.
 

@@ -32,7 +32,9 @@ Required runtime objects:
 - cancel is terminal and idempotent;
 - cancelling a persisted planned/paused run restores canonical history and
   evidence, emits a terminal report without rematerializing the TaskSpec or
-  calling the model/tool runtime, and is a no-op once any terminal state exists;
+  calling the model/tool runtime, and is a no-op only when the latest lifecycle
+  event is terminal; a prior terminal superseded by `run.resumed` never masks a
+  current paused/running state;
 - resume restores observations, evidence pointers, evaluator feedback and the
   bounded workboard under one event cursor.
 

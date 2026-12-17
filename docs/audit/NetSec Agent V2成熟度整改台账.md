@@ -4182,6 +4182,27 @@ HTTP/LDAP interaction、DVWA preflight 和全部 8 个角色的 `deepseek-flash`
 release regression/holdout 并重新打包部署，之后才恢复最终 live 验收；此前 `225338878`
 的 96% cache 部署只作为诊断基线，不替代修复后的验收。
 
+### R274 历史终态遮蔽当前 paused 状态修复（2026-12-18）
+
+R273 的 clean commit `0f0dd838c` 通过 release regression（unit `3907 passed`、frontend
+全过、`dirty=false`、`failures=[]`）与 holdout（`166 passed`）并部署为 Kali
+`r216-0f0dd838c`。在实机调用 `:cancel` 清理历史 paused run 时，API 返回 200 但状态仍为
+paused；事件流没有新增取消行。诊断副本复现返回 `failed/provider_failed`，进一步确认该
+run 的真实历史是 `run.finished(provider_failed) -> run.resumed -> run.paused`。
+
+根因是 `AgentKernel.cancel` 顺序扫描事件时，遇到第一个历史 `run.finished` 就提前返回，
+没有像 `run()` 那样先取最新的 lifecycle state event（`finished/cancelled/resumed`）；
+因此一次成功 resume 之前的历史终态会永久遮蔽当前仍可取消的 paused/running 状态。该缺陷
+与模型/provider 配置无关，但在“失败修复后续跑、随后暂停”的真实恢复路径上稳定触发。
+
+修复为：取消/终态分类只读取最后一个 lifecycle state event；若最新事件是 `run.resumed`
+则继续、不得被更早的 `finished/cancelled` 遮蔽；只有最新 state event 确为终态时才返回
+幂等 no-op。新增回归构造 `failed -> resumed -> paused -> cancel` 事件序列，断言取消生成
+新的 `run.cancelled` 与报告而不是返回旧 failed；保留原有 `pending-side-effect`、running
+cancel 和 terminal no-op 测试。Ruff、compile 与 `git diff --check` 通过。该修复仍需重新
+clean release regression/holdout、重新打包部署并再次在真实 r216 数据库副本验证无事件写入
+歧义后才能开始唯一 live acceptance。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

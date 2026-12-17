@@ -2277,28 +2277,37 @@ class AgentKernel:
             self._steps_by_run[run_id] = self._restore_steps(events)
             if self.evidence_ledger is not None:
                 self.evidence_ledger.restore_from_events(events)
+            latest_state_event: RunEvent | None = None
             for event in events:
                 if event.event_type == RunEventType.OBSERVATION_RECORDED:
                     raw = event.payload.get("observation")
                     if isinstance(raw, Mapping):
                         observations.append(Observation.model_validate(raw))
-                elif event.event_type in {
+                if event.event_type in {
                     RunEventType.RUN_FINISHED,
                     RunEventType.RUN_CANCELLED,
+                    RunEventType.RUN_RESUMED,
                 }:
-                    status = RunStatus(str(event.payload.get("status") or "cancelled"))
-                    terminal_reason = TerminationReason(
-                        str(event.payload.get("reason") or "cancelled")
-                    )
-                    return KernelResult(
-                        run_id=run_id,
-                        status=status,
-                        reason=terminal_reason,
-                        step=max((item.step for item in observations), default=0),
-                        observations=tuple(observations),
-                        answer=str(event.payload.get("answer") or ""),
-                        steps=tuple(self._restore_steps(events)),
-                    )
+                    latest_state_event = event
+            if latest_state_event is not None and latest_state_event.event_type in {
+                RunEventType.RUN_FINISHED,
+                RunEventType.RUN_CANCELLED,
+            }:
+                status = RunStatus(
+                    str(latest_state_event.payload.get("status") or "cancelled")
+                )
+                terminal_reason = TerminationReason(
+                    str(latest_state_event.payload.get("reason") or "cancelled")
+                )
+                return KernelResult(
+                    run_id=run_id,
+                    status=status,
+                    reason=terminal_reason,
+                    step=max((item.step for item in observations), default=0),
+                    observations=tuple(observations),
+                    answer=str(latest_state_event.payload.get("answer") or ""),
+                    steps=tuple(self._restore_steps(events)),
+                )
             task = self.event_store.task(run_id)
             checkpoint = self.event_store.load_checkpoint(run_id)
             if checkpoint:

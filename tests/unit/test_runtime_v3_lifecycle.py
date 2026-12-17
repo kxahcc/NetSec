@@ -162,6 +162,64 @@ def test_cancel_is_idempotent_terminal_and_not_resumable(tmp_path: Path) -> None
     assert store.run_row("run-cancel")["status"] == RunStatus.CANCELLED
 
 
+def test_cancel_uses_latest_state_after_prior_terminal_and_resume(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "cancel-resumed.sqlite3")
+    task = TaskSpec(
+        task_id="task-cancel-resumed",
+        objective="Cancel after a prior failed terminal and resume.",
+        task_type="general",
+    )
+    run_id = "run-cancel-resumed"
+    store.create_run(run_id, task)
+    store.append_event(
+        run_id,
+        RunEventType.RUN_STARTED,
+        {"task_id": task.task_id},
+        idempotency_key="run-started",
+    )
+    store.append_event(
+        run_id,
+        RunEventType.RUN_FINISHED,
+        {"status": "failed", "reason": "provider_failed"},
+        actor="platform",
+        idempotency_key="run-failed",
+    )
+    store.append_event(
+        run_id,
+        RunEventType.RUN_RESUMED,
+        {
+            "event_cursor": 2,
+            "previous_terminal_reason": "provider_failed",
+            "resume_reason": "retry after provider repair",
+        },
+        actor="operator",
+        idempotency_key="run-resumed",
+    )
+    store.append_event(
+        run_id,
+        RunEventType.RUN_PAUSED,
+        {"status": "paused", "reason": "awaiting_user"},
+        actor="platform",
+        idempotency_key="run-paused",
+    )
+    lease = store.acquire_lease(run_id, "cancel-resumed-test")
+
+    result = AgentKernel.cancel_stored(
+        event_store=store,
+        run_id=run_id,
+        reason="retired",
+        lease=lease,
+    )
+    store.release_lease(lease)
+
+    assert result.status == RunStatus.CANCELLED
+    assert store.run_row(run_id)["status"] == RunStatus.CANCELLED
+    assert store.events(run_id)[-1].event_type == RunEventType.RUN_CANCELLED
+    store.close()
+
+
 def test_checkpoint_missing_observation_fails_closed(tmp_path: Path) -> None:
     store = RuntimeV3SQLiteStore(tmp_path / "corrupt.sqlite3")
     task = TaskSpec(

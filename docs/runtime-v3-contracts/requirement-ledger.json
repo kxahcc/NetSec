@@ -2370,7 +2370,7 @@
         "services/api/netsec_control_plane/route_runtime_v3.py"
       ],
       "blocking": true,
-      "notes": "Operator cancellation of persisted planned/paused runs writes a terminal report directly from stored task/events without rematerializing TaskSpec or invoking providers. Existing evidence/steps are restored, pending unknown tool effects stay cleanup-required conservatively, terminal observers fire once, leases are respected, and already-terminal runs are immutable no-ops.",
+      "notes": "Operator cancellation of persisted planned/paused runs writes a terminal report directly from stored task/events without rematerializing TaskSpec or invoking providers. Existing evidence/steps are restored, pending unknown tool effects stay cleanup-required conservatively, terminal observers fire once, leases are respected, and only the latest lifecycle event decides whether a run is already terminal (an older terminal superseded by run.resumed never masks current paused state).",
       "verification_scope": "product"
     },
     {
