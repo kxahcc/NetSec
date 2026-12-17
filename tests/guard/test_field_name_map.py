@@ -29,7 +29,7 @@ from netsec_legacy_v2_runtime.runner_helpers import LANDED_METADATA_KEYS  # noqa
 
 CONTROL_PLANES = (
     REPO_ROOT / "services" / "api" / "netsec_control_plane",
-    REPO_ROOT / "services" / "api" / "netsec_legacy_v2_runtime",
+    REPO_ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime",
 )
 
 

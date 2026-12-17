@@ -1,5 +1,7 @@
 * text=auto eol=lf
 
+tests export-ignore
+
 *.pdf binary
 *.mhtml binary
 *.png binary

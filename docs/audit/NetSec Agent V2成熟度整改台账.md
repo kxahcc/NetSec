@@ -4051,6 +4051,29 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 首次 clean gate 暴露的 6 个失败均为拆分后的源码 owner 定位未更新，已改为读取真实 owner
 模块，断言和验收规则未放宽。未启动 live run。
 
+### R270 Runtime V3-only product cutover and legacy execution removal（2026-12-17）
+
+本轮不再保留“冻结但可重组”的旧入口，而是把旧执行路径从产品树、发布包和主界面物理移除：
+
+- `services/api/netsec_legacy_v2_runtime` 17 个旧执行/回归模块迁出产品目录，仅保留在
+  `tests/fixtures/netsec_legacy_v2_runtime` 作为不可执行的回归夹具；`.gitattributes`
+  对 `tests` 设置 `export-ignore`，打包脚本和 Kali 包校验同时拒绝旧 runtime 进入发布包；
+- 删除 `POST /runtime-v3/runs` 的 410 兼容壳与
+  `GET /runtime-v3/engagements/{engagement_id}/host-runs/{run_id}` 别名；run 只能由带
+  engagement scope 的统一入口创建；
+- 健康能力清单用 `runtime_v3` 取代 `agent_runtime` 和旧 graph capability，系统状态不再
+  暴露 `legacy_compatibility` 执行槽；
+- Agent、Task Center、Reports 三个主入口改为纯 Runtime V3 surface；删除旧会话侧栏、
+  AgentConversationConsole 和 15 个已无调用方的 cockpit 旧控制组件；
+- 修复浏览器实测发现的 12 栅格塌缩：RuntimeV3RunsPanel 根节点现在是完整
+  `span-12 runtime-v3-runs-panel`，V3 页面不再被 Ant Design Space 压成 65px 单列；
+- 最终改进方案与 Runtime V3 architecture 文档同步删除“V2 冻结/只读兼容/回滚旧入口”
+  设计，改为 V3 单一执行 owner、旧 trace 仅测试夹具、回滚只退干净 V3 release。
+
+定向验证：Runtime V3 API/架构/前端合同、旧入口删除、runtime ownership、执行权威、
+部署资产、release gate/replay、文档布局及 body/status 文本守卫均通过；前端
+typecheck/build/bundle budget 通过。旧 87 条 deterministic replay 仍通过，历史回归证据未删。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

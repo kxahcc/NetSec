@@ -35,6 +35,13 @@ RETIRED_CONTROL_FILES = (
 def test_legacy_execution_route_modules_are_physically_deleted() -> None:
     control = ROOT / "services" / "api" / "netsec_control_plane"
     assert [name for name in DELETED_ROUTES if (control / name).exists()] == []
+    assert not (ROOT / "services" / "api" / "netsec_legacy_v2_runtime").exists()
+    assert (ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime").is_dir()
+
+
+def test_release_archive_excludes_test_only_legacy_replay_fixture() -> None:
+    attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert "tests export-ignore" in attributes
 
 
 def test_legacy_worker_deployment_assets_are_physically_deleted() -> None:

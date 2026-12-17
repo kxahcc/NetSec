@@ -34,6 +34,8 @@ if str(_CONTRACTS) not in sys.path:
     sys.path.insert(0, str(_CONTRACTS))
 if str(_AGENT_FRAMEWORK) not in sys.path:
     sys.path.insert(0, str(_AGENT_FRAMEWORK))
+if str(_ROOT / "tests" / "fixtures") not in sys.path:
+    sys.path.insert(0, str(_ROOT / "tests" / "fixtures"))
 
 from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     HostTargetLoopState,

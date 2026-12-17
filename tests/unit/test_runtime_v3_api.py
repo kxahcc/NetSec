@@ -141,7 +141,7 @@ def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     assert runs.json()[0]["run_id"] == "run-1"
 
 
-def test_v2_compatibility_facade_is_not_registered(tmp_path: Path) -> None:
+def test_retired_v2_compatibility_routes_are_not_registered(tmp_path: Path) -> None:
     store = _store(tmp_path / "v3.sqlite3")
     app = FastAPI()
     app.include_router(create_runtime_v3_router(store))
@@ -151,8 +151,7 @@ def test_v2_compatibility_facade_is_not_registered(tmp_path: Path) -> None:
     engagement = client.get("/runtime-v3/engagements/eng-1/host-runs/run-1")
 
     assert response.status_code == 404
-    assert engagement.status_code == 200
-    assert engagement.json()["engagement_id"] == "eng-1"
+    assert engagement.status_code == 404
 
 
 def test_runtime_v3_run_list_honors_engagement_scope_filter(
@@ -187,19 +186,15 @@ def test_runtime_v3_run_list_honors_engagement_scope_filter(
     assert [item["run_id"] for item in scoped.json()] == ["run-2"]
 
 
-def test_runtime_v3_execution_and_approval_mutations_are_explicit(
+def test_runtime_v3_approval_mutation_is_explicit(
     tmp_path: Path,
 ) -> None:
     store = _store(tmp_path / "v3.sqlite3")
-    launches: list[object] = []
     approvals: list[tuple[str, str, bool]] = []
     app = FastAPI()
     app.include_router(
         create_runtime_v3_router(
             store,
-            run_starter=lambda request: (
-                launches.append(request) or {"run_id": "v3-new", "task_id": "task-v3"}
-            ),
             approval_decider=lambda run_id, approval_id, *, approved: approvals.append(
                 (run_id, approval_id, approved)
             ),
@@ -207,29 +202,16 @@ def test_runtime_v3_execution_and_approval_mutations_are_explicit(
     )
     client = TestClient(app)
 
-    created = client.post(
-        "/runtime-v3/runs",
-        json={
-            "engagement_id": "eng-1",
-            "objective": "Assess the authorized target.",
-            "target": "https://target.test",
-            "task_type": "web",
-            "scope_targets": ["https://target.test"],
-        },
-    )
     decided = client.post(
         "/runtime-v3/runs/v3-new/approvals/approval-1",
         json={"approved": True},
     )
 
-    assert created.status_code == 202
-    assert created.json() == {"run_id": "v3-new", "task_id": "task-v3"}
-    assert launches
     assert decided.status_code == 200
     assert approvals == [("v3-new", "approval-1", True)]
 
 
-def test_engagement_run_endpoint_owns_scope_and_standalone_start_is_disabled(
+def test_only_engagement_run_endpoint_can_create_a_run(
     tmp_path: Path,
 ) -> None:
     store = _store(tmp_path / "v3.sqlite3")
@@ -267,7 +249,7 @@ def test_engagement_run_endpoint_owns_scope_and_standalone_start_is_disabled(
     assert created.status_code == 202
     assert created.json()["task_id"] == "task-owned"
     assert launches[0][0] == "eng-owned"
-    assert standalone.status_code == 410
+    assert standalone.status_code == 405
 
 
 def test_runtime_v3_lifecycle_control_routes_are_explicit(tmp_path: Path) -> None:

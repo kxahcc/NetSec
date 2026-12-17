@@ -21,6 +21,7 @@ for relative in (
     "services/skill-service",
     "services/knowledge-service",
     "services/api",
+    "tests/fixtures",
 ):
     sys.path.insert(0, str(PROJECT_ROOT / relative))
 

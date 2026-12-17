@@ -43,7 +43,7 @@ export function RuntimeV3RunsPanel({
   }, [runs, selectedRunId]);
 
   return (
-    <Space direction="vertical" size={12} style={{ width: "100%" }}>
+    <Space className="span-12 runtime-v3-runs-panel" direction="vertical" size={12} style={{ width: "100%" }}>
       {engagementId && showComposer ? (
         <RuntimeV3RunComposer
           engagementId={engagementId}

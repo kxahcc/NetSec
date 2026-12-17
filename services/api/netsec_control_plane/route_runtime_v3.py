@@ -30,7 +30,6 @@ from .runtime_v3_api_models import (  # noqa: E402
     RuntimeV3EngagementRunCreateRequest,
     RuntimeV3PackageInstallResponse,
     RuntimeV3RunControlRequest,
-    RuntimeV3RunRequest,
 )
 from .runtime_v3_packages import MAX_ARCHIVE_BYTES  # noqa: E402
 
@@ -38,7 +37,6 @@ from .runtime_v3_packages import MAX_ARCHIVE_BYTES  # noqa: E402
 def create_runtime_v3_router(
     store: Any,
     *,
-    run_starter: Callable[[Any], Any] | None = None,
     engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
     catalog_provider: Callable[[str, Request], Any] | None = None,
     approval_decider: Callable[..., Any] | None = None,
@@ -101,22 +99,6 @@ def create_runtime_v3_router(
             except Exception:  # noqa: BLE001 - one bad projection cannot hide others
                 continue
         return summaries
-
-    @router.post("/runs", status_code=202)
-    def create_runtime_v3_run(request: RuntimeV3RunRequest) -> Any:
-        if run_starter is None:
-            raise HTTPException(
-                status_code=410,
-                detail=(
-                    "standalone Runtime V3 start is disabled; use the authorized "
-                    "engagement run endpoint"
-                ),
-            )
-        try:
-            launched = run_starter(request)
-            return {"run_id": launched} if isinstance(launched, str) else launched
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from None
 
     @router.post("/engagements/{engagement_id}/runs", status_code=202)
     def create_engagement_runtime_v3_run(
@@ -374,21 +356,6 @@ def create_runtime_v3_router(
             "status": status,
         }
 
-    @router.get("/engagements/{engagement_id}/host-runs/{run_id}")
-    def get_engagement_runtime_v3_run(
-        engagement_id: str,
-        run_id: str,
-        http_request: Request,
-    ) -> dict[str, Any]:
-        projected = view(run_id, http_request)
-        task = store.task(run_id)
-        if str(task.metadata.get("engagement_id") or "") != engagement_id:
-            raise HTTPException(status_code=404, detail="runtime v3 run not found")
-        return {
-            "engagement_id": engagement_id,
-            "view": projected.model_dump(mode="json"),
-        }
-
     return router
 
 
@@ -410,7 +377,6 @@ def register_runtime_v3_routes(
     list_authorizer: Callable[[Request, str], bool] | None = None,
     list_filter: Callable[[Request, str, str | None], bool] | None = None,
     control_authorizer: Callable[[Request, str], None] | None = None,
-    run_starter: Callable[[Any], Any] | None = None,
     engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
     catalog_provider: Callable[[str, Request], Any] | None = None,
 ) -> Any:
@@ -455,7 +421,6 @@ def register_runtime_v3_routes(
         package_installer = install_package
     router = create_runtime_v3_router(
         store,
-        run_starter=run_starter,
         engagement_run_starter=engagement_run_starter,
         catalog_provider=catalog_provider,
         approval_decider=manager.decide_approval,

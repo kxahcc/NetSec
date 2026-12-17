@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "tests" / "fixtures"))
 
 from netsec_control_plane import tool_capabilities as capabilities  # noqa: E402
 from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS  # noqa: E402
@@ -62,7 +63,7 @@ ROLE_BRIEF_SOURCE = (
     "_build_agent_prompt_brief",
 )
 HOST_TARGET_POLICY_SOURCE = (
-    "services/api/netsec_legacy_v2_runtime/host_target_context.py",
+    "tests/fixtures/netsec_legacy_v2_runtime/host_target_context.py",
     "_SYSTEM_POLICY",
 )
 

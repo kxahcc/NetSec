@@ -102,9 +102,9 @@ if (!fs.existsSync(taskCenterPath)) {
       "src/features/tasks/TaskCenterPage.tsx: mission/session status must use statusLabel, not settings shortStatusLabel",
     );
   }
-  if (!source.includes("statusLabel(mission.status, L)")) {
+  if (!source.includes("RuntimeV3RunsPanel")) {
     failures.push(
-      "src/features/tasks/TaskCenterPage.tsx: mission cards must localize the runtime status with statusLabel",
+      "src/features/tasks/TaskCenterPage.tsx: task center must render the canonical Runtime V3 run surface",
     );
   }
 }

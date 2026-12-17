@@ -22,6 +22,10 @@ def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
     assert "RuntimeV3RunsPanel" in task_center
     assert "RuntimeV3RunsPanel" in cockpit
     assert "RuntimeV3RunPanel" in runs_panel
+    assert "className=\"span-12 runtime-v3-runs-panel\"" in runs_panel
+    assert "runtime-v3-page-stack" in cockpit
+    foundations = (WEB / "styles" / "foundation.css").read_text(encoding="utf-8")
+    assert ".runtime-v3-runs-panel" in foundations
     assert "runtimeV3Runs" in runs_panel
     assert "runtimeV3Runs(100, engagementId)" in runs_panel
     assert "task?.runtime_v3_run_id" in panel
@@ -83,7 +87,9 @@ def test_v2_compatibility_facade_is_deleted() -> None:
     ).read_text(encoding="utf-8")
 
     assert "RuntimeV3ViewModelProjector" in route
-    assert '@router.post("/runs"' in route
+    assert '@router.post("/runs"' not in route
+    assert '@router.post("/engagements/{engagement_id}/runs"' in route
+    assert '@router.get("/engagements/{engagement_id}/host-runs/{run_id}")' not in route
     assert '@router.post("/runs/{run_id}/approvals/{approval_id}"' in route
     assert "/compat/" not in route
     assert "runtime_v3_compat" not in route
@@ -166,6 +172,7 @@ def test_frontend_reports_and_runs_use_scoped_canonical_v3_surface() -> None:
 
     assert "RuntimeV3RunsPanel" in reports
     assert "showComposer={false}" in reports
+    assert "agent-conversations" not in reports
     assert "engagement_id" in api
     assert "view.actions" in panel
     assert "view.observations" in panel

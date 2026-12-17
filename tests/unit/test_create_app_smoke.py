@@ -70,7 +70,7 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # bounded archives under the configured package root and never executes package
 # content. The dedicated API/security tests assert that contract, so the closed
 # route snapshot advances by one.
-_EXPECTED_ROUTE_COUNT = 349
+_EXPECTED_ROUTE_COUNT = 347
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -118,4 +118,8 @@ def test_create_app_exposes_full_route_surface() -> None:
     assert not any(path.startswith("/engagements/") and "host-runs" in path for path in paths)
     assert not any(path.startswith("/engagements/") and "agent-framework" in path for path in paths)
     assert not any(path.startswith("/runtime-v3/compat/") for path in paths)
+    assert not any(
+        path == "/runtime-v3/engagements/{engagement_id}/host-runs/{run_id}"
+        for path in paths
+    )
     assert not any(path.endswith(":run-capability-probes") for path in paths)

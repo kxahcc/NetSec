@@ -35,7 +35,7 @@ PACKAGE = REPO_ROOT / "services" / "api" / "netsec_control_plane"
 ASSETS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("工件与哈希", (("agent/storage/evidence.py", ""), ("services/api/netsec_control_plane/artifact_reader.py", ""))),
     ("工具执行器与策略", (("agent/core/executor.py", "class ToolExecutor"), ("agent/core/policy.py", "class PolicyEngine"))),
-    ("任务/租约/池/看门狗", (("services/api/netsec_legacy_v2_runtime/agent_worker_daemon.py", "class AgentWorkerDaemon"),)),
+    ("任务/租约/池/看门狗", (("tests/fixtures/netsec_legacy_v2_runtime/agent_worker_daemon.py", "class AgentWorkerDaemon"),)),
     ("checkpoint 与续跑", (("services/api/netsec_control_plane/recovery.py", ""), ("services/api/netsec_control_plane/agent_actions.py", "host_resume"))),
     ("判定台账与举证责任", (("services/api/netsec_control_plane/judgement_ledger.py", "class JudgementLedger"), ("services/api/netsec_control_plane/evidence_standards.py", ""))),
     ("报告写手与导出", (("services/api/netsec_control_plane/report_builder.py", "def build_engagement_report"), ("services/api/netsec_control_plane/report_export.py", "def findings_csv"))),

@@ -24,7 +24,8 @@ def _load(path: Path) -> dict[str, Any]:
 def _source_files(root: Path) -> list[Path]:
     return sorted(
         path
-        for path in root.glob("services/**/*.py")
+        for pattern in ("services/**/*.py", "tests/fixtures/netsec_legacy_v2_runtime/**/*.py")
+        for path in root.glob(pattern)
         if path.is_file() and "__pycache__" not in path.parts
     )
 
@@ -83,7 +84,7 @@ def evaluate_runtime_ownership(
     }
     exact_definitions = {
         "build_canonical_domain_ledger": "services/agent-framework/netsec_agent_framework/domain_ledger.py",
-        "build_host_report_snapshot": "services/api/netsec_legacy_v2_runtime/host_report_snapshot.py",
+        "build_host_report_snapshot": "tests/fixtures/netsec_legacy_v2_runtime/host_report_snapshot.py",
         "validate_host_target_state_transition": "services/api/netsec_control_plane/host_target_state_contract.py",
     }
     for symbol, owner in exact_definitions.items():
@@ -106,7 +107,7 @@ def evaluate_runtime_ownership(
         module
         for module, text in sources.items()
         if "HostReportSnapshot(" in text
-        and module != "services/api/netsec_legacy_v2_runtime/host_report_snapshot.py"
+        and module != "tests/fixtures/netsec_legacy_v2_runtime/host_report_snapshot.py"
     ]
     if report_constructors:
         failures.append({"kind": "report_snapshot_constructed_outside_owner", "modules": report_constructors})
@@ -114,7 +115,7 @@ def evaluate_runtime_ownership(
         module
         for module, text in sources.items()
         if "HostTargetLoopRunner(" in text
-        and module != "services/api/netsec_legacy_v2_runtime/host_target_worker.py"
+        and module != "tests/fixtures/netsec_legacy_v2_runtime/host_target_worker.py"
     ]
     if runner_constructors:
         failures.append({"kind": "host_runner_constructed_outside_owner", "modules": runner_constructors})
@@ -148,7 +149,7 @@ def evaluate_runtime_ownership(
     if "write_revision" not in sql_writer or "with_for_update()" not in sql_writer:
         failures.append({"kind": "host_state_compare_and_swap_missing"})
 
-    loop_source = sources.get("services/api/netsec_legacy_v2_runtime/host_target_loop.py", "")
+    loop_source = sources.get("tests/fixtures/netsec_legacy_v2_runtime/host_target_loop.py", "")
     if "blocked_by_closure_priority" in loop_source:
         failures.append({"kind": "platform_replaces_model_closure_decision"})
     if "def _record_closure_priority_advisory(" not in loop_source:

@@ -42,7 +42,7 @@ export default function App() {
     setEventFeedStatus,
     setNotice,
   } = localState;
-  const { agentRuntime, health, modelProvider, operatorIntakeHistory, operatorIntakePlan, setEvents } = remoteState;
+  const { health, modelProvider, setEvents } = remoteState;
   const { hostModelReady } = derivedState;
 
   const { refreshGlobal, refreshMission, refreshEngagement } = useConsoleDataRefresh({
@@ -94,18 +94,14 @@ export default function App() {
     toggleAsset,
     toggleSkill,
     refreshLocalizedDefaults,
-    startNewConversation,
-    selectConversation,
     selectMission,
-    archiveConversation,
-    deleteConversation,
   } = engagementWorkflowActions;
 
   // The reports workspace reads audit events lazily inside its audit tab;
   // subscribing to the live event stream there pulled multi-MB payloads for
   // large projects on every first paint.  Cockpit/assets/host keep live events.
   const eventFeedEngagementId =
-    activeWorkspace !== "reports" &&
+    ["assets", "host", "deeptest"].includes(activeWorkspace) &&
     remoteState.engagements.some((engagement) => engagement.engagement_id === currentEngagementId)
       ? currentEngagementId
       : "";
@@ -177,46 +173,20 @@ export default function App() {
   // shown in the active task/context rail; preferring the Host profile here
   // made every Stage 1 conversation look as if it used the Host model.
   const shellModelLabel = modelProvider ? `${modelProvider.model}` : "";
-  const shellEngagementLabel =
-    currentEngagementId &&
-    ((agentRuntime?.tasks?.length || 0) > 0 ||
-      (agentRuntime?.sessions?.length || 0) > 0 ||
-      Boolean(operatorIntakeHistory?.conversation_tail?.length) ||
-      Boolean(operatorIntakePlan))
-      ? currentEngagementId
-      : "";
 
   return (
     <AuthGate>
     <AppLayout
-      locale={locale}
       t={t}
       health={health}
       modelLabel={shellModelLabel}
       modelReady={hostModelReady}
-      currentEngagementId={shellEngagementLabel}
+      currentEngagementId={currentEngagementId}
       loading={busy}
       activeWorkspace={activeWorkspace}
       activeWorkspaceItem={activeWorkspaceItem}
       workspaces={WORKSPACE_ITEMS}
       onWorkspaceChange={setActiveWorkspace}
-      conversations={remoteState.agentConversations}
-      activeConversationId={localState.selectedConversationId}
-      onCreateConversation={startNewConversation}
-      onSelectConversation={(conversation) =>
-        void runAction(() => selectConversation(conversation), L("generated.switchConversationFailed"))
-      }
-      onArchiveConversation={(conversation) =>
-        void runAction(() => archiveConversation(conversation), L("generated.archiveConversationFailed"))
-      }
-      onDeleteConversation={(conversation) =>
-        void runAction(() => deleteConversation(conversation), L("generated.deleteConversationFailed"))
-      }
-      onRefresh={() =>
-        currentEngagementId
-          ? void runAction(() => refreshEngagement(currentEngagementId), L("generated.refreshEngagementFailed"))
-          : void runAction(refreshGlobal, L("generated.refreshSystemStatusFailed"))
-      }
     >
       <Suspense
         fallback={

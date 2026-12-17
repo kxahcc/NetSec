@@ -108,6 +108,13 @@ for rel in generated_dirs:
         else:
             warnings.append(message)
 
+for rel in (
+    "services/api/netsec_legacy_v2_runtime",
+    "tests/fixtures/netsec_legacy_v2_runtime",
+):
+    if (root / rel).exists():
+        errors.append(f"retired legacy runtime source is present in package: {rel}")
+
 web_index = root / "apps/web/dist/index.html"
 if not web_index.is_file():
     errors.append("prebuilt frontend is missing: apps/web/dist/index.html")

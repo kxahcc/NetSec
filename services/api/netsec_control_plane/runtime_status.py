@@ -22,9 +22,8 @@ CONTROL_PLANE_CONTRACT_VERSION = "netsec.control_plane/2"
 CONTROL_PLANE_CAPABILITIES = (
     "missions",
     "conversations",
-    "langgraph_checkpoint_resume_fork",
     "action_requests",
-    "agent_runtime",
+    "runtime_v3",
     "knowledge",
     "skills",
     "reports",

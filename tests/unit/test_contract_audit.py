@@ -9,6 +9,9 @@ SERVICE_PY = list(ROOT.rglob("services/**/*.py"))
 
 
 def _read(name: str) -> str:
+    legacy_prefix = "services/api/netsec_legacy_v2_runtime/"
+    if name.startswith(legacy_prefix):
+        name = "tests/fixtures/netsec_legacy_v2_runtime/" + name.removeprefix(legacy_prefix)
     path = ROOT / name
     return path.read_text(encoding="utf-8")
 

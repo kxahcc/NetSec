@@ -85,7 +85,7 @@ def test_setup_unauth_not_misclassified_as_auth():
 def test_no_mangled_guidance_question_marks():
     for path in (
         "services/api/netsec_control_plane/app.py",
-        "services/api/netsec_legacy_v2_runtime/agent_worker_runner.py",
+        "tests/fixtures/netsec_legacy_v2_runtime/agent_worker_runner.py",
     ):
         text = open(path, encoding="utf-8-sig").read()
         assert not re.search(r"[?]{6,}", text), path

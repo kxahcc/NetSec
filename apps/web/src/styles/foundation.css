@@ -962,6 +962,15 @@ h3 {
   grid-column: 1 / -1;
 }
 
+/* Runtime V3 panels are first-class workspace sections.  Ant Design Space
+   otherwise becomes a one-column grid item and collapses the card to ~65px. */
+.runtime-v3-runs-panel,
+.runtime-v3-page-stack {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+}
+
 .workspace-overview {
   display: grid;
   gap: 0.82rem;

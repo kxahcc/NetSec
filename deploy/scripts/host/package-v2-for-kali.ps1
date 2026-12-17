@@ -108,6 +108,7 @@ try {
         "artifacts/",
         "runtime/",
         "ref/",
+        "tests/",
         "netsec_agent.egg-info/",
         ".venv/",
         ".pytest_cache/",

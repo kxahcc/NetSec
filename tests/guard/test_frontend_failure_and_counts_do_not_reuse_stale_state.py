@@ -25,13 +25,6 @@ def test_deleted_host_target_loop_state_is_not_requested_by_the_frontend() -> No
 
 
 def test_task_evidence_count_prefers_canonical_zero_instead_of_falling_through() -> None:
-    source = (
-        ROOT / "apps/web/src/features/cockpit/CurrentTaskCard.tsx"
-    ).read_text(encoding="utf-8")
-
-    assert "targetSession.evidence_count ?? targetSession.evidence.length" in source
-    assert "targetSession?.evidence_count ||" not in source
-
     task_center = ROOT / "apps/web/src/features/tasks/TaskCenterPage.tsx"
     task_center_source = task_center.read_text(encoding="utf-8")
     assert "RuntimeV3RunsPanel" in task_center_source

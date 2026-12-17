@@ -1,7 +1,8 @@
 # Runtime V3 architecture and migration
 
-Status: active design; the V2 Host loop remains the compatibility baseline until
-the V3 kernel passes the cross-domain release gates.
+Status: active design; Runtime V3 is the sole product execution owner. The V2
+Host execution runtime and its compatibility switches are physically removed
+from the product tree and release package.
 
 The complete product plan is kept at the repository root in `最终改进方案.md`.
 This document records the implementation invariants that code and review must
@@ -14,8 +15,10 @@ add configuration, capability packs and adapters. It must not require changes to
 the Agent kernel, evidence conversion, Judge, terminal-state semantics or frontend
 business logic.
 
-The old runtime remains available as read-only history and as a replay baseline.
-New V3 runs execute only through the V3 kernel.
+Historical V2 regression scenarios are retained only as an explicit, non-product
+test fixture under `tests/fixtures/netsec_legacy_v2_runtime`. Tests are excluded
+from release archives, product code cannot import the fixture, and no live or
+operator path can select V2 execution.
 
 ## Ownership
 
@@ -96,17 +99,17 @@ sandbox/remote tools, self-hosted API and an optional minimal VM. The complete
 development Kali image is never the submission artifact. Container and sandbox
 profiles use SQLite, filesystem artifacts and only their declared capability packs.
 
-## Migration strategy
+## Migration and rollback strategy
 
-1. Keep V2 execution frozen for new work.
-2. Build V3 beside V2 in additive modules and database tables.
-3. Expose stable V3 run read models and compatibility projections for the current
-   frontend.
-4. Move Task Center, Cockpit, timeline, evidence, artifacts and reports to V3 read
-   models one at a time.
-5. Cut over new runs behind a runtime-version switch.
-6. Delete model-facing V2 control state only after V3 holdouts and frontend
-   compatibility pass.
+1. The product tree, package manifest and release archive contain no V2
+   execution module, scheduler, worker, compatibility route or runtime switch.
+2. V3 uses independent run/event tables and is the only writer of execution truth.
+3. Cockpit, Task Center and Reports render the canonical V3 run/evidence/report
+   surfaces; old execution conversations are not an operator entry point.
+4. Historical V2 traces remain immutable replay fixtures only (`tests/fixtures`),
+   excluded from packaged artifacts and unreachable from product imports.
+5. Rollback selects the last approved clean V3 release. It never restores V2
+   execution or rewrites already-persisted V3 events.
 
 ## Release gates
 

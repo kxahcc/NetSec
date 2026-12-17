@@ -158,10 +158,18 @@ _FROM_TESTS = "tests/guard/test_body_text_does_not_decide.py"
 
 def _sites(root: Path = REPO_ROOT) -> set[str]:
     found: set[str] = set()
-    for path in (root / "services").rglob("*.py"):
+    scan_paths = [
+        *(root / "services").rglob("*.py"),
+        *(root / "tests" / "fixtures" / "netsec_legacy_v2_runtime").rglob("*.py"),
+    ]
+    for path in scan_paths:
         if SKIP_PARTS.intersection(path.parts):
             continue
         relative = path.relative_to(root).as_posix()
+        if relative.startswith("tests/fixtures/netsec_legacy_v2_runtime/"):
+            relative = "services/api/netsec_legacy_v2_runtime/" + relative.removeprefix(
+                "tests/fixtures/netsec_legacy_v2_runtime/"
+            )
         if relative == _FROM_TESTS:
             continue
         try:

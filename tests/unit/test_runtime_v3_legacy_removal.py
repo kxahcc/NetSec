@@ -72,4 +72,9 @@ def test_system_status_names_runtime_v3_as_the_only_execution_owner() -> None:
     assert execution["normal_task_owner"] == "runtime_v3_run_manager"
     assert execution["worker_pool_role"] == "retired"
     assert payload["runtime"]["runtime_v3"]["status"] == "active"
-    assert payload["runtime"]["legacy_compatibility"]["agent_worker"]["status"] == "retired"
+    assert "legacy_compatibility" not in payload["runtime"]
+    app = create_app(store=InMemoryControlPlaneStore())
+    health = TestClient(app).get("/health").json()
+    assert "runtime_v3" in health["capabilities"]
+    assert "agent_runtime" not in health["capabilities"]
+    assert "langgraph_checkpoint_resume_fork" not in health["capabilities"]

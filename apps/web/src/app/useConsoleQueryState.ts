@@ -100,7 +100,7 @@ export function useConsoleQueryState({
   // falls back to project-wide data.  The scope page lists projects with the
   // same task state the task center shows, and without the catalog every
   // project there read as "not started".
-  const taskWorkspaces = isRuntime || isDeepTest || isAssets || isHost || isReports;
+  const taskWorkspaces = isDeepTest || isAssets || isHost;
   const needsGlobalMissionCatalog = taskWorkspaces || isScope;
   const needsMissionDetail = isCockpit || taskWorkspaces;
   const needsConversationState = isCockpit || isAssets || isHost || isReports;
@@ -139,7 +139,7 @@ export function useConsoleQueryState({
     needsGlobalMissionCatalog,
     { refetchInterval: backgroundAwareInterval(30_000) },
   );
-  const conversations = useSafeQuery(global.conversations, () => api.agentConversations() as Promise<AgentConversationListResponse>);
+  const conversations = useSafeQuery(global.conversations, () => api.agentConversations() as Promise<AgentConversationListResponse>, false);
   const passiveTools = useSafeQuery(
     global.passiveTools,
     () => api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>,
@@ -228,27 +228,27 @@ export function useConsoleQueryState({
   const flow = useSafeQuery(
     engagement.flow(scopedEngagementId),
     () => api.flowState(scopedEngagementId) as Promise<FlowStateResponse>,
-    hasEngagement && (isCockpit || isAssets || isHost || isReports),
+    hasEngagement && (isAssets || isHost),
   );
   const webAssessment = useSafeQuery(
     engagement.webAssessment(scopedEngagementId),
     () => api.webAssessment(scopedEngagementId) as Promise<WebAssessmentResponse>,
-    hasEngagement && (isAssets || isReports || isSkills),
+    hasEngagement && (isAssets || isSkills),
   );
   const assetGraph = useSafeQuery(
     engagement.assetGraph(scopedEngagementId),
     () => api.assetGraph(scopedEngagementId) as Promise<AssetGraphResponse>,
-    hasEngagement && (isAssets || isReports),
+    hasEngagement && isAssets,
   );
   const evidence = useSafeQuery(
     engagement.evidence(scopedEngagementId),
     () => api.evidence(scopedEngagementId) as Promise<{ evidence_refs: EvidenceReference[] }>,
-    hasEngagement && (isCockpit || isHost || isReports),
+    hasEngagement && isHost,
   );
   const memory = useSafeQuery(
     engagement.conversationMemory(scopedEngagementId),
     () => api.conversationMemory(scopedEngagementId) as Promise<ConversationMemorySnapshot>,
-    hasEngagement && isCockpit,
+    false,
   );
   // Full event lists are heavy for large projects (hundreds of KB to MBs).
   // The cockpit needs them live; the reports audit tab fetches its own bounded
@@ -261,17 +261,17 @@ export function useConsoleQueryState({
         latest: true,
         eventTypes: VISIBLE_ACTIVITY_EVENT_TYPES,
       }) as Promise<EventListResponse>,
-    hasEngagement && isCockpit,
+    false,
   );
   const report = useSafeQuery(
     engagement.report(scopedEngagementId, responseLanguage),
     () => api.report(scopedEngagementId, { language: responseLanguage, view: "latest" }) as Promise<ReportResponse>,
-    hasEngagement && isReports,
+    false,
   );
   const operatorIntake = useSafeQuery(
     engagement.operatorIntake(scopedEngagementId),
     () => api.operatorIntakeHistory(scopedEngagementId) as Promise<OperatorIntakeHistoryResponse>,
-    hasEngagement && isCockpit,
+    false,
   );
   const quotas = useSafeQuery(
     engagement.quotas(scopedEngagementId),

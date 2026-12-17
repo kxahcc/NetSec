@@ -1803,7 +1803,7 @@
       ],
       "replay_evidence": [
         "tests/unit/test_host_target_agent_loop.py",
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
+        "tests/fixtures/netsec_legacy_v2_runtime/host_target_loop.py"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1822,7 +1822,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_ready_claim_checkpoint_does_not_hide_aged_breadth_frontier"
       ],
       "replay_evidence": [
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
+        "tests/fixtures/netsec_legacy_v2_runtime/host_target_loop.py"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1841,7 +1841,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_upload_parent_listing_uses_the_directory_resource_not_the_upload_action"
       ],
       "replay_evidence": [
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py"
+        "tests/fixtures/netsec_legacy_v2_runtime/host_target_loop.py"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
@@ -1860,7 +1860,7 @@
         "tests/unit/test_phase_g_tool_depth.py::test_state_change_form_fields_align_to_observed_html_names"
       ],
       "replay_evidence": [
-        "services/api/netsec_legacy_v2_runtime/runner_tool_mixins.py",
+        "tests/fixtures/netsec_legacy_v2_runtime/runner_tool_mixins.py",
         "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
@@ -1941,7 +1941,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_upload_readback_derives_the_parent_namespace_surface"
       ],
       "replay_evidence": [
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py",
+        "tests/fixtures/netsec_legacy_v2_runtime/host_target_loop.py",
         "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",
@@ -1961,7 +1961,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_refuted_exact_evidence_remains_triage_debt_not_claim_ready"
       ],
       "replay_evidence": [
-        "services/api/netsec_legacy_v2_runtime/host_target_loop.py",
+        "tests/fixtures/netsec_legacy_v2_runtime/host_target_loop.py",
         "scripts/deterministic_contract_replay.py"
       ],
       "capability_impact": "blocking",

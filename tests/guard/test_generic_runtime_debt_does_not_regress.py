@@ -8,6 +8,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _source(path: str) -> str:
+    legacy_prefix = "services/api/netsec_legacy_v2_runtime/"
+    if path.startswith(legacy_prefix):
+        path = "tests/fixtures/netsec_legacy_v2_runtime/" + path.removeprefix(legacy_prefix)
     return (ROOT / path).read_text(encoding="utf-8")
 
 

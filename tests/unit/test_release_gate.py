@@ -577,8 +577,8 @@ def test_runtime_ownership_audit_blocks_a_second_canonical_reducer(tmp_path: Pat
 def test_runtime_ownership_audit_blocks_platform_target_and_claim_choice(tmp_path: Path) -> None:
     loop = (
         tmp_path
-        / "services"
-        / "api"
+        / "tests"
+        / "fixtures"
         / "netsec_legacy_v2_runtime"
         / "host_target_loop.py"
     )

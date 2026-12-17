@@ -389,10 +389,6 @@ def register_system_routes(
                         agent_worker_status.get("model_secret_configured", False)
                     ),
                 },
-                "legacy_compatibility": {
-                    "agent_worker": agent_worker_status,
-                    "authority": "read_only_retired_probe",
-                },
                 "agent_execution": {
                     "primary_runtime": "runtime_v3_agent_kernel",
                     "graph_runtime": "runtime_v3_event_sourced",

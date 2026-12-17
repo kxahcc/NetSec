@@ -19,9 +19,8 @@ import { Button, Drawer, Dropdown, Grid, Layout, Menu, Space, Spin, Tooltip, Typ
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { LanguageSelector } from "../components/ui";
-import { ConversationSidebar } from "../features/cockpit/ConversationSidebar";
 import { useI18n } from "../i18n";
-import type { AgentConversationSummary, HealthStatus } from "../types";
+import type { HealthStatus } from "../types";
 import { compact } from "../ui-format";
 import type { WorkspaceId } from "./workspaces";
 
@@ -50,7 +49,6 @@ const WORKSPACE_ICON: Record<string, ReactNode> = {
 };
 
 export function ProductAppShell({
-  locale,
   t,
   health,
   modelLabel,
@@ -62,15 +60,7 @@ export function ProductAppShell({
   workspaces,
   children,
   onWorkspaceChange,
-  conversations,
-  activeConversationId,
-  onCreateConversation,
-  onSelectConversation,
-  onArchiveConversation,
-  onDeleteConversation,
-  onRefresh,
 }: {
-  locale: "zh-CN" | "en-US";
   t: (key: string) => string;
   health: HealthStatus | null;
   modelLabel: string;
@@ -82,13 +72,6 @@ export function ProductAppShell({
   workspaces: ShellWorkspace[];
   children: ReactNode;
   onWorkspaceChange: (workspace: WorkspaceId) => void;
-  onRefresh: () => void;
-  conversations: AgentConversationSummary[];
-  activeConversationId: string;
-  onCreateConversation: () => void;
-  onSelectConversation: (conversation: AgentConversationSummary) => void;
-  onArchiveConversation: (conversation: AgentConversationSummary) => void;
-  onDeleteConversation: (conversation: AgentConversationSummary) => void;
 }) {
   const { L } = useI18n();
   const screens = useBreakpoint();
@@ -140,24 +123,6 @@ export function ProductAppShell({
         selectedKeys={selectedWorkspaceKeys}
         items={menuItems}
         onClick={(item) => changeWorkspace(item.key as WorkspaceId)}
-      />
-
-      <ConversationSidebar
-        locale={locale}
-        executionReady={modelReady}
-        conversations={conversations}
-        activeConversationId={activeConversationId}
-        onCreate={() => {
-          setMobileNavigationOpen(false);
-          onCreateConversation();
-        }}
-        onSelect={(conversation) => {
-          setMobileNavigationOpen(false);
-          onSelectConversation(conversation);
-        }}
-        onArchive={onArchiveConversation}
-        onDelete={onDeleteConversation}
-        onRenamed={onRefresh}
       />
 
       <div className="sidebar-footer">

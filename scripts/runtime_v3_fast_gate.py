@@ -129,11 +129,11 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         (
-            "services/api/netsec_legacy_v2_runtime/host_target_loop.py",
-            "services/api/netsec_legacy_v2_runtime/host_target_context.py",
+            "tests/fixtures/netsec_legacy_v2_runtime/host_target_loop.py",
+            "tests/fixtures/netsec_legacy_v2_runtime/host_target_context.py",
             "services/agent-framework/netsec_agent_framework/domain_ledger.py",
             "services/agent-framework/netsec_agent_framework/host_preflight.py",
-            "services/api/netsec_legacy_v2_runtime/host_target_session.py",
+            "tests/fixtures/netsec_legacy_v2_runtime/host_target_session.py",
         ),
         (
             "tests/guard/test_execution_authority.py",

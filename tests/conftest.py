@@ -15,6 +15,9 @@ import pytest
 _SERVICES_API = str(Path(__file__).resolve().parent.parent / "services" / "api")
 if _SERVICES_API not in sys.path:
     sys.path.insert(0, _SERVICES_API)
+_LEGACY_REPLAY_FIXTURES = str(Path(__file__).resolve().parent / "fixtures")
+if _LEGACY_REPLAY_FIXTURES not in sys.path:
+    sys.path.insert(0, _LEGACY_REPLAY_FIXTURES)
 
 
 os.environ.setdefault("NETSEC_RUNTIME_V3_AUTO_RECOVER", "0")

@@ -45,7 +45,7 @@ const en = localeKeys("export const GENERATED_EN", "");
 
 const repoRoot = path.resolve(webRoot, "..", "..");
 const controlPlane = path.join(repoRoot, "services", "api", "netsec_control_plane");
-const legacyRuntime = path.join(repoRoot, "services", "api", "netsec_legacy_v2_runtime");
+const legacyRuntime = path.join(repoRoot, "tests", "fixtures", "netsec_legacy_v2_runtime");
 
 /** The keys of one `const NAME: Record<string, string> = { ... };` table. */
 function tableKeys(marker) {

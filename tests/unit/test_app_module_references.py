@@ -18,8 +18,8 @@ def test_app_py_has_no_unqualified_uuid_module_usage() -> None:
 def test_localized_calls_always_pass_three_arguments() -> None:
     path = (
         Path(__file__).resolve().parents[2]
-        / "services"
-        / "api"
+        / "tests"
+        / "fixtures"
         / "netsec_legacy_v2_runtime"
         / "agent_worker_runner.py"
     )

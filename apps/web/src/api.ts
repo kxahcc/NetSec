@@ -6,7 +6,7 @@ export const API_BASE_CHANGED_EVENT = "netsec:v2-api-base-changed";
 export const CONTROL_PLANE_SERVICE_ID = "netsec-control-plane";
 export const CONTROL_PLANE_CONTRACT_VERSION = "netsec.control_plane/2";
 export const CONTROL_PLANE_DEFAULT_PORT = 8000;
-const REQUIRED_CONTROL_PLANE_CAPABILITIES = ["missions", "conversations", "agent_runtime", "action_requests"];
+const REQUIRED_CONTROL_PLANE_CAPABILITIES = ["missions", "conversations", "action_requests", "runtime_v3"];
 
 function configuredApiBase(): string {
   const value = (import.meta.env.VITE_NETSEC_API_BASE || "").trim().replace(/\/+$/, "");
@@ -1371,8 +1371,4 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  engagementRuntimeV3Run: (engagementId: string, runId: string) =>
-    requestJson(
-      `/runtime-v3/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}`,
-    ),
 };

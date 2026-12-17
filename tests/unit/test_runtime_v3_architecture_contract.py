@@ -21,7 +21,7 @@ RUNTIME = (
     ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3"
 )
 CONTROL = ROOT / "services" / "api" / "netsec_control_plane"
-LEGACY_CONTROL = ROOT / "services" / "api" / "netsec_legacy_v2_runtime"
+LEGACY_CONTROL = ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime"
 RETIRED_CONTROL_EXECUTION_FILES = (
     "agent_worker_daemon.py",
     "agent_worker_runner.py",
@@ -263,6 +263,7 @@ def test_v3_product_has_no_legacy_worker_or_compat_execution_surface() -> None:
 
 
 def test_legacy_control_execution_is_outside_the_product_package() -> None:
+    assert not (ROOT / "services" / "api" / "netsec_legacy_v2_runtime").exists()
     assert [
         name for name in RETIRED_CONTROL_EXECUTION_FILES if (CONTROL / name).exists()
     ] == []
