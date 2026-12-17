@@ -133,6 +133,15 @@ def test_runtime_v3_models_use_native_function_calling_only() -> None:
         / "kernel.py"
     ).read_text(encoding="utf-8")
     assert "return exactly one complete JSON" not in kernel
+    model_runtime = (
+        ROOT
+        / "services"
+        / "agent-framework"
+        / "netsec_agent_framework"
+        / "runtime_v3"
+        / "model_runtime.py"
+    ).read_text(encoding="utf-8")
+    assert "Call exactly one function tool per turn" not in model_runtime
 
 
 def test_runtime_v3_has_no_explicit_session_workflow_api() -> None:

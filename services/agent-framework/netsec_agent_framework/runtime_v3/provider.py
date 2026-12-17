@@ -27,6 +27,7 @@ class ModelProviderAdapter:
         self.call = call
         self.max_attempts = max(1, int(max_attempts))
         self.last_usage: dict[str, Any] = {}
+        self.last_model_invocation = True
 
     def decide(
         self,
@@ -34,17 +35,27 @@ class ModelProviderAdapter:
         capabilities: tuple[CapabilityDescriptor, ...],
     ) -> AgentAction:
         self.last_usage = {}
+        self.last_model_invocation = True
         last_error: Exception | None = None
         for _attempt in range(self.max_attempts):
             try:
                 raw = self.call(context, capabilities)
                 self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
+                self.last_model_invocation = bool(
+                    getattr(self.call, "last_model_invocation", True)
+                )
             except (ProviderUnavailableError, ConnectionError) as exc:
                 self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
+                self.last_model_invocation = bool(
+                    getattr(self.call, "last_model_invocation", True)
+                )
                 last_error = exc
                 continue
             except Exception:
                 self.last_usage = dict(getattr(self.call, "last_usage", {}) or {})
+                self.last_model_invocation = bool(
+                    getattr(self.call, "last_model_invocation", True)
+                )
                 raise
             if isinstance(raw, AgentAction):
                 return raw

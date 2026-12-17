@@ -2341,15 +2341,18 @@
         "tests/unit/test_runtime_v3_execution.py",
         "tests/unit/test_runtime_v3_agent_surface.py",
         "tests/unit/test_runtime_v3_headless.py",
+        "tests/unit/test_runtime_v3_viewmodel.py",
         "tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py"
       ],
       "evidence": [
         "services/agent-framework/netsec_agent_framework/runtime_v3/model_tools.py",
         "services/agent-framework/netsec_agent_framework/runtime_v3/model_runtime.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/provider.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py",
         "services/runtime-v3-cli/netsec_runtime_v3_cli/portable_model.py"
       ],
       "blocking": true,
-      "notes": "API and portable runtimes share deterministic provider-native capability/control function definitions and tool_calls mapping. Flat and JSON-Schema capability inputs preserve required and additionalProperties semantics, platform-only fields are filtered/rejected, multiple or unknown calls fail closed, and content JSON is not accepted as an action fallback.",
+      "notes": "API and portable runtimes share deterministic provider-native capability/control function definitions and tool_calls mapping. Flat and JSON-Schema capability inputs preserve required and additionalProperties semantics, platform-only fields are filtered/rejected, and content JSON is not accepted as an action fallback. Bounded parallel capability batches drain in provider order before the next model call without fake model-call or token accounting; unknown, oversized, control-mixed or terminal-mixed batches fail closed.",
       "verification_scope": "product"
     },
     {

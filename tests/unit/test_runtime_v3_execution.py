@@ -695,6 +695,204 @@ def test_native_tool_calls_map_to_canonical_actions() -> None:
     assert submit == {"kind": "submit_solution", "solution": "flag{ok}"}
 
 
+def test_parallel_native_capability_calls_are_drained_before_next_model_call() -> None:
+    first_call = _native_tool_result(
+        capability_tool_name("fixture.read"),
+        {"slot": 1},
+        call_id="call_1",
+    ).tool_calls[0]
+    second_call = _native_tool_result(
+        capability_tool_name("fixture.other"),
+        {"slot": 2},
+        call_id="call_2",
+    ).tool_calls[0]
+    batch = SimpleNamespace(
+        message={"content": "", "tool_calls": [first_call, second_call]},
+        tool_calls=(first_call, second_call),
+        usage={
+            "prompt_tokens": 100,
+            "cached_prompt_tokens": 80,
+            "uncached_prompt_tokens": 20,
+            "completion_tokens": 4,
+        },
+    )
+    finish = _native_tool_result(
+        "finish",
+        {"message": "done"},
+        usage={"prompt_tokens": 50, "completion_tokens": 2},
+        call_id="call_3",
+    )
+    responses = iter((batch, finish))
+    provider_calls = 0
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            nonlocal provider_calls
+            del messages, kwargs
+            provider_calls += 1
+            return next(responses)
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    context = ModelVisibleContext(
+        run_id="run-parallel-tools",
+        step=1,
+        objective="Drain a capability batch.",
+        task_type="web",
+    )
+    capabilities = (
+        CapabilityDescriptor(capability_id="fixture.read", description="Read."),
+        CapabilityDescriptor(capability_id="fixture.other", description="Other."),
+    )
+
+    first = call(context, capabilities)
+    first_invocation = call.last_model_invocation
+    second = call(context, capabilities)
+    second_invocation = call.last_model_invocation
+    second_usage = dict(call.last_usage)
+    provider_calls_after_batch = provider_calls
+    final = call(context, capabilities)
+
+    assert first == {
+        "kind": "tool",
+        "tool_id": "fixture.read",
+        "arguments": {"slot": 1},
+    }
+    assert second == {
+        "kind": "tool",
+        "tool_id": "fixture.other",
+        "arguments": {"slot": 2},
+    }
+    assert final == {"kind": "finish", "finish_reason": "done"}
+    assert first_invocation is True
+    assert second_invocation is False
+    assert second_usage == {}
+    assert provider_calls_after_batch == 1
+    assert provider_calls == 2
+    assert call.last_model_invocation is True
+    assert call.last_usage["prompt_tokens"] == 50
+
+
+def test_kernel_executes_parallel_capability_batch_without_fake_model_calls(
+    tmp_path: Path,
+) -> None:
+    class CountingTools:
+        def __init__(self) -> None:
+            self.executions = 0
+
+        def capabilities_for_task(self, task):
+            del task
+            return (
+                CapabilityDescriptor(
+                    capability_id="fixture.read",
+                    domains=("fixture",),
+                    description="Read fixture.",
+                ),
+            )
+
+        def execute(self, run_id, step, action, task) -> Observation:
+            del action
+            self.executions += 1
+            return Observation(
+                observation_id=f"obs-{run_id}-{self.executions}",
+                run_id=run_id,
+                step=step,
+                kind="fixture",
+                summary=f"fixture result {self.executions}",
+                target=task.target,
+            )
+
+    class AcceptedVerifier:
+        def verify(self, task, action, observations) -> VerificationResult:
+            del task, action, observations
+            return VerificationResult(status="accepted")
+
+    first_call = _native_tool_result(
+        capability_tool_name("fixture.read"),
+        {"slot": 1},
+        call_id="call_1",
+    ).tool_calls[0]
+    second_call = _native_tool_result(
+        capability_tool_name("fixture.read"),
+        {"slot": 2},
+        call_id="call_2",
+    ).tool_calls[0]
+    batch = SimpleNamespace(
+        message={"content": "", "tool_calls": [first_call, second_call]},
+        tool_calls=(first_call, second_call),
+        usage={
+            "prompt_tokens": 100,
+            "cached_prompt_tokens": 80,
+            "uncached_prompt_tokens": 20,
+            "completion_tokens": 4,
+        },
+    )
+    finish = _native_tool_result(
+        "finish",
+        {"message": "done"},
+        usage={"prompt_tokens": 40, "cached_prompt_tokens": 20, "completion_tokens": 2},
+        call_id="call_3",
+    )
+    responses = iter((batch, finish))
+    provider_calls = 0
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            nonlocal provider_calls
+            del messages, kwargs
+            provider_calls += 1
+            return next(responses)
+
+    tools = CountingTools()
+    model = ModelProviderAdapter(
+        call=OpenAICompatibleModelCall(
+            Provider(),
+            provider_identity="fixture-provider",
+            model_identity="fixture-model",
+        ),
+        max_attempts=1,
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    bundle = RuntimeV3ExecutionBundle(
+        model=model,
+        tools=tools,
+        capabilities=tools.capabilities_for_task(None),
+        verifier=AcceptedVerifier(),
+        judge=FixtureJudge(),
+        evidence_ledger=EvidenceLedger(),
+        approval_gate=InMemoryApprovalGate(),
+    )
+
+    outcome = manager.run_sync(
+        RuntimeV3RunRequest(
+            objective="Execute an independent capability batch.",
+            target="https://target.test",
+            max_steps=6,
+        ),
+        run_id="parallel-kernel",
+        bundle_factory=lambda task, request: bundle,
+    )
+    view = RuntimeV3ViewModelProjector().project("parallel-kernel", store)
+
+    assert outcome.status == RunStatus.SUCCEEDED
+    assert tools.executions == 2
+    assert provider_calls == 2
+    assert view.summary.turn_count == 3
+    assert view.summary.model_calls == 2
+    assert view.summary.contract_failure_count == 0
+    store.close()
+
+
 def test_provider_tool_parameters_preserve_declared_json_schema_semantics() -> None:
     parameters = provider_tool_parameters(
         {
@@ -787,15 +985,32 @@ def test_model_no_longer_accepts_json_action_envelopes() -> None:
         )
 
 
-def test_model_rejects_unknown_and_multiple_native_tool_calls() -> None:
-    first = _native_tool_result("not-a-tool", {}, call_id="call_1")
-    second = _native_tool_result("finish", {"message": "one"}, call_id="call_2")
+def test_model_rejects_unknown_and_control_calls_in_parallel_batch() -> None:
+    unknown = _native_tool_result("not-a-tool", {}, call_id="call_1")
+    first = _native_tool_result("finish", {"message": "one"}, call_id="call_2")
+    second = _native_tool_result("finish", {"message": "two"}, call_id="call_3")
+    too_many_calls = tuple(
+        _native_tool_result(
+            "finish",
+            {"message": f"many-{index}"},
+            call_id=f"call_many_{index}",
+        ).tool_calls[0]
+        for index in range(9)
+    )
     responses = iter(
         (
-            first,
+            unknown,
             SimpleNamespace(
-                message={"content": "", "tool_calls": [first.tool_calls[0], second.tool_calls[0]]},
+                message={
+                    "content": "",
+                    "tool_calls": [first.tool_calls[0], second.tool_calls[0]],
+                },
                 tool_calls=(first.tool_calls[0], second.tool_calls[0]),
+                usage={},
+            ),
+            SimpleNamespace(
+                message={"content": "", "tool_calls": list(too_many_calls)},
+                tool_calls=too_many_calls,
                 usage={},
             ),
         )
@@ -819,7 +1034,12 @@ def test_model_rejects_unknown_and_multiple_native_tool_calls() -> None:
     )
     with pytest.raises(ModelProtocolError, match="unknown model tool"):
         call(context, ())
-    with pytest.raises(ModelProtocolError, match="exactly one native tool call"):
+    with pytest.raises(
+        ModelProtocolError,
+        match="parallel native tool batches may contain only capability",
+    ):
+        call(context, ())
+    with pytest.raises(ModelProtocolError, match="too many native tool calls"):
         call(context, ())
 
 

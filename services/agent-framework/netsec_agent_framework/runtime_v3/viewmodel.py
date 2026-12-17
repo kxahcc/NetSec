@@ -92,9 +92,10 @@ class RuntimeV3ViewModelProjector:
                 RunEventType.VERDICT_RECORDED,
             }:
                 usage = event.payload.get("usage")
-                if event.event_type == RunEventType.MODEL_DECISION or isinstance(
-                    usage, Mapping
-                ):
+                if event.event_type == RunEventType.MODEL_DECISION:
+                    if event.payload.get("model_invocation", True):
+                        model_calls += 1
+                elif isinstance(usage, Mapping):
                     model_calls += 1
                 if isinstance(usage, Mapping):
                     prompt = _usage_int(usage.get("prompt_tokens"))

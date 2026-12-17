@@ -961,10 +961,12 @@ class AgentKernel:
                     source_capability="model",
                     trust_level="model",
                     summary=(
-                        f"{exc} Repair: make exactly one native function/tool "
-                        "call from the currently exposed tools with arguments "
-                        "that match its declared schema. Do not emit a JSON "
-                        "action envelope, markdown, prose, or multiple calls."
+                        f"{exc} Repair: make one native function/tool call, or "
+                        "a bounded batch of independent capability tool calls, "
+                        "from the currently exposed tools with arguments that "
+                        "match each declared schema. Control and terminal "
+                        "functions must be called alone. Do not emit a JSON "
+                        "action envelope, markdown or prose."
                     ),
                 )
             except (ProviderUnavailableError, ConnectionError, OSError) as exc:
@@ -1023,10 +1025,12 @@ class AgentKernel:
                         source_capability="model",
                         trust_level="model",
                         summary=(
-                            f"{exc} Repair: make exactly one native function/tool "
-                            "call from the currently exposed tools with arguments "
-                            "that match its declared schema. Do not emit a JSON "
-                            "action envelope, markdown, prose, or multiple calls."
+                            f"{exc} Repair: make one native function/tool call, or "
+                            "a bounded batch of independent capability tool calls, "
+                            "from the currently exposed tools with arguments that "
+                            "match each declared schema. Control and terminal "
+                            "functions must be called alone. Do not emit a JSON "
+                            "action envelope, markdown or prose."
                         ),
                     )
                 else:
@@ -2656,6 +2660,9 @@ class AgentKernel:
                     "action": action.model_dump(mode="json"),
                     "action_id": action_id,
                     "usage": model_usage,
+                    "model_invocation": bool(
+                        getattr(self.model, "last_model_invocation", True)
+                    ),
                 },
                 actor="model",
                 idempotency_key=f"model:{run_id}:{step}",

@@ -4236,6 +4236,36 @@ fence、manager 续租经两次瞬时异常仍继续且最终释放 lease；原�
 该修复尚未宣称 live 通过，必须先重新 clean release regression/holdout、重新打包部署，
 再从自然语言目标重跑唯一验收。
 
+### R276 Native tool call 并行批次支持（2026-12-18）
+
+R275 的 clean commit `50af55458` 通过 release regression（unit `3911 passed`、frontend
+全过、`dirty=false`、`failures=[]`）与 holdout（`166 passed`）并部署 Kali
+`r218-50af55458`。随后再从自然语言目标启动 live acceptance
+`v3-7bfc9c0171594620a09c7a2a24019b60`，首个回合即出现 1 次 contract failure：模型按标准
+native function calling 一次返回 2 个独立 capability call，平台仍强制“每轮恰好一个”。
+继续运行已不可能通过 `contract_failure_count=0` 门槛，因此在 14 turns / cache 94.48% /
+evidence 8 时主动取消，保留诊断，不浪费预算。
+
+根因是 R272 切到原生 tool calling 时只处理了 `tool_calls[0]`，把并行多调用视为 DSL 时代的
+非法多层输出。OpenAI/DeepSeek 原生协议允许多个 function call；拒绝它是平台限制模型，
+不是模型错误。本轮补齐标准语义：
+
+- 每个 turn 允许 1–8 个 provider-native capability call；超过上限、未知工具、混合任何
+  control/terminal 函数（observation/reflect/delegate/submit_solution/ask/finish）均
+  fail-closed，避免把终态或审批控制丢进批量执行；
+- 合法 capability batch 按 provider 顺序缓存到 model call adapter，Kernel 不插入额外
+  provider 请求，逐项执行完批次后下一次才真正调用模型；过程中不复制 usage/cache/cost；
+- `MODEL_DECISION` 事件显式记录 `model_invocation`，ViewModel 的 model_calls 只统计真实
+  provider 调用或真实 verifier 调用，不因排队动作虚增；queued action 的 `last_usage` 为空；
+- 历史仍以 canonical action/observation 形式逐项落账，恢复不会重放 destructive call；
+  control/terminal 仍必须单个调用。
+
+新增回归覆盖：单 provider 响应两个 capability calls 被依次取完且 provider 只调用一次；
+Kernel 端到端执行两个 capability 后 finish 成功，`model_calls=2` 而 `turn_count=3`、
+contract failure=0；并行 control batch、未知工具、过大 batch 均被拒绝；Ruff/compile、
+Runtime V3 完整相关回归通过。此修复仍需重新 clean release regression/holdout、重新
+打包部署后再恢复 live 验收。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

@@ -13,6 +13,14 @@ capability ID and its validated argument object. Control functions are
 `finish`. A model action outside that native surface is rejected as a bounded
 protocol error rather than executing.
 
+Standard provider tool calling may return a bounded batch of independent
+capability calls in one assistant message. The runtime validates the whole
+batch, drains capability calls in provider order, and invokes the model again
+only after the batch is exhausted. Control and terminal functions
+(`record_observation`, `reflect`, `delegate`, `submit_solution`, `ask`, `finish`)
+must be singleton calls and cannot be mixed into a parallel batch. Queued
+decisions are not recorded as new model invocations or charged duplicate usage.
+
 The production model prompt must expose every action the task can use. For
 benchmark/ctf tasks this includes `submit_solution`; omitting it makes official
 evaluator success impossible even when the model has enough evidence.

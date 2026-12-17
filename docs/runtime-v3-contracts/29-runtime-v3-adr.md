@@ -30,11 +30,13 @@ The model owns exploration, mechanism selection, tool choice, arguments and
 semantic claims. The platform owns scope, authorization, tool execution,
 evidence identity, mutation/cleanup state, evaluator authority, terminal state
 and report provenance. The model acts through provider-native function calls:
-one tool per turn, selected from the active capability functions and the allowed
-semantic control functions (`record_observation`, `reflect`, `delegate`,
-`submit_solution`, `ask`, `finish`). There is no custom model action JSON
-envelope or per-command parser. Internal obligation, debt, settlement, session,
-evidence and mutation handles do not enter tool arguments or context.
+one control/terminal call, or a bounded batch of independent capability calls,
+selected from the active functions and allowed semantic control functions
+(`record_observation`, `reflect`, `delegate`, `submit_solution`, `ask`, `finish`).
+Capability batches drain in provider order before the next model invocation and
+do not synthesize extra model-call or token accounting. There is no custom model
+action JSON envelope or per-command parser. Internal obligation, debt, settlement,
+session, evidence and mutation handles do not enter tool arguments or context.
 
 The append-only event stream is the durable source of truth. Projections,
 checkpoints, reports, approvals and recovery consume that stream; they do not
