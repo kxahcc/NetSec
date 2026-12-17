@@ -160,8 +160,8 @@ try {
         )
         validation_commands = @(
             "powershell -ExecutionPolicy Bypass -File deploy/scripts/host/prepare-v2-kali-release.ps1",
-            "python -m pytest tests/unit/test_agent_framework.py --basetemp .tmp/pytest-agent-framework",
-            "python -m pytest tests/unit/test_control_plane_api.py --basetemp .tmp/pytest-control-plane",
+            "python -m pytest tests/unit/test_runtime_v3_kernel.py --basetemp .tmp/pytest-runtime-v3-kernel",
+            "python -m pytest tests/unit/test_runtime_v3_api.py --basetemp .tmp/pytest-runtime-v3-api",
             "npm --prefix apps/web run typecheck"
         )
         frontend = [ordered]@{

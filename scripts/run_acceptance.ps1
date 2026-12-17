@@ -27,10 +27,10 @@ function Assert-LastExitCode([string]$Step) {
 
 Write-Host "== backend acceptance =="
 python -m pytest `
-  tests/unit/test_agent_framework.py `
+  tests/unit/test_runtime_v3_kernel.py `
   tests/unit/test_host_stage_attack_channels.py `
   tests/unit/test_host_stage_next_action_codes.py `
-  tests/unit/test_worker_daemon_scheduling.py `
+  tests/unit/test_runtime_v3_execution.py `
   tests/unit/test_contract_audit.py `
   tests/unit/test_v2_contract_fixes.py `
   tests/unit/test_create_app_smoke.py `

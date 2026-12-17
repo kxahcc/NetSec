@@ -138,13 +138,13 @@ try {
         $steps.Add((Invoke-ReleaseStep -Name "python release-focused tests" -Body {
             $pytestTargets = @(
                 "tests/unit/test_deploy_assets.py",
-                "tests/unit/test_agent_framework.py",
-                "tests/unit/test_control_plane_api.py",
+                "tests/unit/test_runtime_v3_kernel.py",
+                "tests/unit/test_runtime_v3_api.py",
                 "tests/unit/test_flow_eval.py",
                 "tests/unit/test_historical_capability_floor.py",
                 "tests/unit/test_acceptance_oracle_regression.py",
                 "tests/unit/test_host_contract_replay.py",
-                "tests/unit/test_host_run_scheduler.py",
+                "tests/unit/test_runtime_v3_lifecycle.py",
                 "tests/unit/test_knowledge_service_registry.py",
                 "tests/unit/test_skill_service_registry.py",
                 "tests/unit/test_web_intel_web_surface.py"

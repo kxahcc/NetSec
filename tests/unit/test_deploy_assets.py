@@ -76,8 +76,8 @@ def test_windows_kali_release_preflight_script_groups_windows_checks() -> None:
 
     assert "netsec.v2.windows_kali_release_preflight/1" in script
     assert "python -m compileall" in script
-    assert "tests/unit/test_agent_framework.py" in script
-    assert "tests/unit/test_control_plane_api.py" in script
+    assert "tests/unit/test_runtime_v3_kernel.py" in script
+    assert "tests/unit/test_runtime_v3_api.py" in script
     assert "npm.cmd --prefix apps/web run typecheck" in script
     assert "npm.cmd --prefix apps/web run build" in script
     assert "package-v2-for-kali.ps1" in script
@@ -328,3 +328,16 @@ def test_generate_v2_sbom_from_python_and_web_manifests(tmp_path: Path) -> None:
     assert any(item.get("purl", "").startswith("pkg:pypi/") for item in components)
     assert any(item.get("purl", "").startswith("pkg:npm/") for item in components)
     assert payload["metadata"]["component"]["version"] == "abcdef123456"
+
+
+def test_kali_bootstrap_does_not_require_tests_in_release_package() -> None:
+    script = (
+        REPO_ROOT
+        / "deploy"
+        / "scripts"
+        / "kali"
+        / "bootstrap-v2-control-plane.sh"
+    ).read_text(encoding="utf-8")
+    assert 'if [[ -d tests/unit ]]; then' in script
+    assert "Release package excludes tests by design" in script
+    assert "test_agent_worker_daemon.py" not in script

@@ -50,29 +50,15 @@ else
   npm --prefix apps/web run build
 fi
 
-python -m pytest --basetemp .tmp/pytest-kali-bootstrap \
-  tests/unit/test_v2_contracts.py \
-  tests/unit/test_agent_framework.py \
-  tests/unit/test_agent_knowledge_runtime.py \
-  tests/unit/test_agent_worker_daemon.py \
-  tests/unit/test_web_intel_normalization.py \
-  tests/unit/test_web_intel_boundary.py \
-  tests/unit/test_web_intel_passive_discovery.py \
-  tests/unit/test_web_intel_passive_runner.py \
-  tests/unit/test_web_intel_web_surface.py \
-  tests/unit/test_knowledge_service_registry.py \
-  tests/unit/test_skill_service_registry.py \
-  tests/unit/test_mcp_and_skills.py \
-  tests/unit/test_mcp_probe.py \
-  tests/unit/test_model_config.py \
-  tests/unit/test_host_run_scheduler.py \
-  tests/unit/test_control_plane_engagements.py \
-  tests/unit/test_control_plane_store.py \
-  tests/unit/test_control_plane_api.py \
-  tests/unit/test_control_plane_cli.py \
-  tests/unit/test_control_plane_sql_store.py \
-  tests/unit/test_stage_handoff_builder.py \
-  tests/unit/test_deploy_assets.py
+if [[ -d tests/unit ]]; then
+  python -m pytest --basetemp .tmp/pytest-kali-bootstrap \
+    tests/unit/test_runtime_v3_legacy_removal.py \
+    tests/unit/test_runtime_v3_frontend_contract.py \
+    tests/unit/test_runtime_v3_api.py \
+    tests/unit/test_deploy_assets.py
+else
+  echo "Release package excludes tests by design; startup relies on the clean release gate bound in NETSEC_PACKAGE_MANIFEST.json."
+fi
 
 echo
 echo "Kali native Tool Runtime availability quick check:"
