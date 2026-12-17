@@ -153,6 +153,59 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
       ) : <Empty description="No evidence" />,
     },
     {
+      key: "execution",
+      label: `Execution (${view.actions.length}/${view.observations.length})`,
+      children: (
+        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+          <List
+            size="small"
+            header={<Text strong>Actions</Text>}
+            locale={{ emptyText: "No actions" }}
+            dataSource={view.actions}
+            renderItem={(item) => (
+              <List.Item>
+                <Space direction="vertical" size={2}>
+                  <Text strong>{item.kind} · {item.status}</Text>
+                  <Text type="secondary">{item.summary}</Text>
+                  <Text type="secondary">{formatTimestamp(item.occurred_at)}</Text>
+                </Space>
+              </List.Item>
+            )}
+          />
+          <List
+            size="small"
+            header={<Text strong>Observations</Text>}
+            locale={{ emptyText: "No observations" }}
+            dataSource={view.observations}
+            renderItem={(item) => (
+              <List.Item>
+                <Space direction="vertical" size={2}>
+                  <Text strong>{item.kind} · {item.status}</Text>
+                  <Text>{item.summary}</Text>
+                  <Text type="secondary">{item.trust_level} · {item.target}</Text>
+                </Space>
+              </List.Item>
+            )}
+          />
+          <List
+            size="small"
+            header={<Text strong>Claims</Text>}
+            locale={{ emptyText: "No claims" }}
+            dataSource={view.claims}
+            renderItem={(item) => (
+              <List.Item>
+                <Space direction="vertical" size={2}>
+                  <Text strong>Step {item.step}</Text>
+                  <Text>{item.summary}</Text>
+                  <Text type="secondary">Evidence: {item.evidence_ids.join(", ") || "none"}</Text>
+                </Space>
+              </List.Item>
+            )}
+          />
+        </Space>
+      ),
+    },
+    {
       key: "judgement",
       label: `Judgement (${view.findings.length})`,
       children: (

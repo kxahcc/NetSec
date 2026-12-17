@@ -62,6 +62,24 @@ def install_runtime_v3_product_surface(
             return False
         return True
 
+    def can_list_in_scope(
+        http_request: Request,
+        run_id: str,
+        engagement_id: str | None,
+    ) -> bool:
+        if not can_list(http_request, run_id):
+            return False
+        if not engagement_id:
+            return True
+        runtime_store = store_holder.get("store")
+        if runtime_store is None:
+            return False
+        try:
+            task = runtime_store.task(run_id)
+        except (KeyError, ValueError):
+            return False
+        return str(task.metadata.get("engagement_id") or "") == engagement_id
+
     def authorize_engagement(http_request: Request, engagement_id: str) -> None:
         owner, is_admin = owner_resolver(http_request)
         try:
@@ -410,6 +428,7 @@ def install_runtime_v3_product_surface(
         context_builder=context_builder,
         read_authorizer=authorize_access,
         list_authorizer=can_list,
+        list_filter=can_list_in_scope,
         control_authorizer=authorize_access,
         package_authorizer=authorize_engagement,
         engagement_run_starter=lambda engagement_id, request, http_request: (

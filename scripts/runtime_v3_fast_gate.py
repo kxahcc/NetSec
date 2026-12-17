@@ -75,7 +75,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/conftest.py",
         ),
         (
-            "tests/unit/test_runtime_v3_legacy_freeze.py",
+            "tests/unit/test_runtime_v3_legacy_removal.py",
             "tests/unit/test_runtime_v3_api.py",
             "tests/unit/test_runtime_v3_frontend_contract.py",
         ),

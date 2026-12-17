@@ -26,12 +26,22 @@ allowed.
 
 ## Cutover closure
 
-Product mode now freezes the historical V2 execution entrypoints. Graph run,
+Product mode deletes the historical V2 execution entrypoints. Graph run,
 Host-run preparation, legacy worker-task creation, claim-next, scheduler ticks,
-dispatch loops and worker-pool ticks fail closed with HTTP 409. The embedded
-Agent Worker defaults to disabled. Historical execution remains available only
-through the explicit `NETSEC_ALLOW_LEGACY_EXECUTION=1` migration/replay mode,
-which is never selected by the product CLI default.
+dispatch loops and worker-pool ticks are not registered routes and have no
+compatibility switch. The embedded Agent Worker is disabled and legacy worker
+modes are not valid server settings. Historical records remain available only
+through read-only data projections; no V2 execution path can be re-opened by an
+environment variable or CLI flag.
+
+The active frontend uses engagement-scoped V3 runs, V3 canonical reports and the
+same Run Panel/Composer surface. Legacy execution API strings are absent from
+`apps/web/src/api.ts`; Reports retains only historical read-only report data.
+
+Kali release packages embed the verified prebuilt `apps/web/dist` bundle. The
+package verifier requires `apps/web/dist/index.html` and every referenced
+`/app/assets/*` file, so a backend-only or symlink-dependent release cannot be
+accepted as the deployed product.
 
 The active V3 model/API/frontend path has no legacy debt/repair/proof DSL. The
 control plane persists model binding, environment, approvals and lifecycle

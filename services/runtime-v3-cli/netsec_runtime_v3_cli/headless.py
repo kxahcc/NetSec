@@ -62,6 +62,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     ModelVisibleContext,
     Observation,
     RunStatus,
+    RunEventType,
     TaskAdapterSpec,
     TaskSpec,
     TerminationReason,
@@ -263,6 +264,42 @@ def _resolve(base: Path, value: str) -> Path:
     return path.resolve() if path.is_absolute() else (base / path).resolve()
 
 
+def _control_directory(challenge: LoadedHeadlessChallenge) -> Path:
+    config = challenge.config
+    database_path = _resolve(challenge.base_dir, config.paths.database)
+    return database_path.parent / ".netsec-runtime-v3-control" / _spec_safe(
+        config.run_id
+    )
+
+
+def control_file(
+    challenge: LoadedHeadlessChallenge,
+    operation: Literal["pause", "cancel"],
+) -> Path:
+    return _control_directory(challenge) / operation
+
+
+def request_control(
+    challenge: LoadedHeadlessChallenge,
+    operation: Literal["pause", "cancel"],
+) -> Path:
+    path = control_file(challenge, operation)
+    _atomic_write(path, f"{operation}_requested\n")
+    return path
+
+
+def clear_control(
+    challenge: LoadedHeadlessChallenge,
+    operation: Literal["pause", "cancel"],
+) -> bool:
+    path = control_file(challenge, operation)
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def _scripted_bundle(
     config: Mapping[str, Any],
     *,
@@ -455,6 +492,26 @@ def exit_code_for(status: RunStatus) -> int:
 
 
 class HeadlessRunner:
+    def status(self, challenge: LoadedHeadlessChallenge) -> dict[str, Any]:
+        config = challenge.config
+        database_path = _resolve(challenge.base_dir, config.paths.database)
+        store = RuntimeV3SQLiteStore(database_path)
+        try:
+            view = RuntimeV3ViewModelProjector().project(config.run_id, store)
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"headless run does not exist: {config.run_id}") from exc
+        finally:
+            store.close()
+        return {
+            "schema_version": "netsec.runtime_v3_status/1",
+            "run_id": config.run_id,
+            "status": view.summary.status.value,
+            "terminal_reason": view.summary.terminal_reason,
+            "revision": view.summary.revision,
+            "report_status": view.report.status,
+            "database_path": str(database_path),
+        }
+
     def run(
         self,
         challenge: LoadedHeadlessChallenge,
@@ -462,6 +519,8 @@ class HeadlessRunner:
         provider_builder: Callable[..., ProviderBundle] = build_provider_bundle,
         cancel_event: threading.Event | None = None,
         domain_agent_registry: Any | None = None,
+        resume: bool = False,
+        max_steps_override: int | None = None,
     ) -> HeadlessResult:
         config = challenge.config
         base = challenge.base_dir
@@ -520,6 +579,56 @@ class HeadlessRunner:
                 f"event store initialization failed: {exc}"
             ) from exc
         try:
+            if resume:
+                resume_events = store.events(config.run_id)
+                if not resume_events:
+                    raise ValueError(
+                        f"cannot resume missing headless run: {config.run_id}"
+                    )
+                latest_state = next(
+                    (
+                        event
+                        for event in reversed(resume_events)
+                        if event.event_type
+                        in {
+                            RunEventType.RUN_PAUSED,
+                            RunEventType.RUN_FINISHED,
+                            RunEventType.RUN_CANCELLED,
+                            RunEventType.RUN_RESUMED,
+                        }
+                    ),
+                    None,
+                )
+                if latest_state is None or latest_state.event_type == RunEventType.RUN_RESUMED:
+                    raise ValueError("headless run is already active")
+                if latest_state.event_type == RunEventType.RUN_CANCELLED:
+                    raise ValueError("cancelled headless run cannot be resumed")
+                store.append_event(
+                    config.run_id,
+                    RunEventType.RUN_RESUMED,
+                    {
+                        "event_cursor": latest_state.sequence,
+                        "resume_reason": "headless_operator_resume",
+                    },
+                    actor="operator",
+                    idempotency_key=f"headless-resume:{latest_state.sequence}",
+                )
+                clear_control(challenge, "pause")
+
+            def requested_control(_run_id: str, _step: int) -> str | None:
+                if cancel_event is not None and cancel_event.is_set():
+                    return "cancel"
+                if control_file(challenge, "cancel").exists():
+                    return "cancel"
+                if control_file(challenge, "pause").exists():
+                    return "pause"
+                return None
+
+            configured_max_steps = config.limits.max_steps
+            if max_steps_override is not None:
+                if max_steps_override < 1 or max_steps_override > 10000:
+                    raise ValueError("max_steps must be between 1 and 10000")
+                configured_max_steps = max_steps_override
             result = AgentKernel(
                 model=model,
                 tools=bundle.tools,
@@ -530,13 +639,9 @@ class HeadlessRunner:
                 judge=bundle.judge,
                 evidence_ledger=bundle.evidence_ledger or EvidenceLedger(),
                 event_store=store,
-                max_steps=config.limits.max_steps,
+                max_steps=configured_max_steps,
                 context_builder=context_builder,
-                control_check=(
-                    (lambda _run_id, _step: "cancel" if cancel_event.is_set() else None)
-                    if cancel_event is not None
-                    else None
-                ),
+                control_check=requested_control,
             ).run(task, run_id=config.run_id)
             view = RuntimeV3ViewModelProjector().project(config.run_id, store)
             result_path = artifact_dir / "result.json"
@@ -579,4 +684,7 @@ class HeadlessRunner:
                 answer=result.answer,
             )
         finally:
+            if "result" in locals() and result.status != RunStatus.PAUSED:
+                clear_control(challenge, "pause")
+                clear_control(challenge, "cancel")
             store.close()

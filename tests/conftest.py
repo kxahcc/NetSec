@@ -17,9 +17,6 @@ if _SERVICES_API not in sys.path:
     sys.path.insert(0, _SERVICES_API)
 
 
-# The legacy engine is frozen for product execution. The historical engine's
-# oracle/regression tests still need an explicit migration-mode app instance.
-os.environ.setdefault("NETSEC_ALLOW_LEGACY_EXECUTION", "1")
 os.environ.setdefault("NETSEC_RUNTIME_V3_AUTO_RECOVER", "0")
 
 

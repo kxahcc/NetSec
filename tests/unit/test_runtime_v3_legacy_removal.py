@@ -16,8 +16,7 @@ from netsec_control_plane import InMemoryControlPlaneStore, ServerSettings, crea
 from netsec_control_plane.cli import build_parser  # noqa: E402
 
 
-def test_product_default_freezes_legacy_execution(monkeypatch) -> None:
-    monkeypatch.delenv("NETSEC_ALLOW_LEGACY_EXECUTION", raising=False)
+def test_product_default_has_no_legacy_execution_settings() -> None:
     settings = ServerSettings()
     assert settings.agent_worker_mode == "disabled"
     assert not hasattr(settings, "allow_legacy_execution")
@@ -35,15 +34,13 @@ def test_product_default_freezes_legacy_execution(monkeypatch) -> None:
         ["--allow-legacy-execution"],
     ),
 )
-def test_retired_worker_cli_entrypoints_are_rejected(argv) -> None:
+def test_removed_worker_cli_entrypoints_are_rejected(argv) -> None:
     with pytest.raises(SystemExit):
         build_parser().parse_args(argv)
 
 
-def test_legacy_graph_host_and_worker_routes_are_deleted() -> None:
-    settings = ServerSettings(
-        agent_worker_mode="disabled",
-    )
+def test_legacy_graph_host_and_worker_routes_are_removed() -> None:
+    settings = ServerSettings(agent_worker_mode="disabled")
     app = create_app(store=InMemoryControlPlaneStore(), settings=settings)
     paths = {getattr(route, "path", "") for route in app.routes}
 
@@ -56,7 +53,7 @@ def test_legacy_graph_host_and_worker_routes_are_deleted() -> None:
 
 
 @pytest.mark.parametrize("worker_mode", ("embedded", "external"))
-def test_legacy_worker_mode_cannot_be_reenabled(worker_mode) -> None:
+def test_legacy_worker_modes_are_not_valid_settings(worker_mode) -> None:
     with pytest.raises(ValidationError):
         ServerSettings(agent_worker_mode=worker_mode)
 

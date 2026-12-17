@@ -75,6 +75,21 @@ def test_lightweight_list_derives_primary_web_mission() -> None:
     assert mission.primary_conversation_id
 
 
+def test_lightweight_list_compares_naive_and_aware_activity_timestamps() -> None:
+    engagement = _engagement()
+    engagement.created_at = datetime(2026, 10, 28)
+
+    missions = build_lightweight_mission_list(
+        engagement=engagement,
+        host_runs=(),
+        events=(_intake_event("recon"), _graph_run_completed_event()),
+    )
+
+    assert len(missions) == 1
+    assert missions[0].updated_at.tzinfo is not None
+    assert missions[0].updated_at >= datetime(2026, 10, 28, 1, tzinfo=timezone.utc)
+
+
 def test_lightweight_list_derives_direct_host_mission_and_uses_run_status() -> None:
     host_run = SimpleNamespace(
         run_id="host-run",

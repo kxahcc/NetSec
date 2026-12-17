@@ -25,6 +25,31 @@ try {
     $archive = Join-Path $OutputDir "netsec-agent-v2-$safeBranch-$commit.zip"
     git archive --format zip --output $archive HEAD
 
+    $webDist = Join-Path $repoRoot "apps\web\dist"
+    if (-not (Test-Path (Join-Path $webDist "index.html"))) {
+        throw "Web build artifacts are missing. Run 'npm --prefix apps/web run build' before packaging."
+    }
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $webZip = [System.IO.Compression.ZipFile]::Open($archive, [System.IO.Compression.ZipArchiveMode]::Update)
+    try {
+        Get-ChildItem -LiteralPath $webDist -File -Recurse | ForEach-Object {
+            $relative = $_.FullName.Substring($webDist.Length + 1).Replace('\', '/')
+            $entryName = "apps/web/dist/$relative"
+            $existing = $webZip.GetEntry($entryName)
+            if ($existing) { $existing.Delete() }
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $webZip,
+                $_.FullName,
+                $entryName,
+                [System.IO.Compression.CompressionLevel]::Optimal
+            ) | Out-Null
+        }
+    }
+    finally {
+        $webZip.Dispose()
+    }
+
     # Discover localized documentation names from the filesystem. Windows
     # PowerShell 5 reads BOM-less scripts in the active ANSI code page, so
     # embedding CJK filenames literally corrupted the package manifest on a
@@ -49,6 +74,7 @@ try {
         "configs/runtime-v3-environment-profiles.yaml",
         "configs/runtime-v3-adapters.yaml",
         "configs/runtime-v3-metrics-baseline.json",
+        "apps/web/dist/index.html",
         "configs/tool-registry.yaml",
         "deploy/README.md",
         "deploy/scripts/host/generate_v2_sbom.py",
@@ -85,7 +111,6 @@ try {
         "netsec_agent.egg-info/",
         ".venv/",
         ".pytest_cache/",
-        "apps/web/dist/",
         "apps/web/node_modules/",
         "**/__pycache__/",
         "*.pyc",
@@ -138,6 +163,11 @@ try {
             "python -m pytest tests/unit/test_control_plane_api.py --basetemp .tmp/pytest-control-plane",
             "npm --prefix apps/web run typecheck"
         )
+        frontend = [ordered]@{
+            build_path = "apps/web/dist"
+            index = "apps/web/dist/index.html"
+            prebuilt = $true
+        }
         operator_notes = @(
             "Configure model/API/OSINT secrets locally or through the Web UI; do not commit local secret files.",
             "Run package verification immediately after unzip, before bootstrap creates runtime artifacts.",

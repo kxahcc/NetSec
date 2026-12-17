@@ -155,6 +155,38 @@ def test_v2_compatibility_facade_is_not_registered(tmp_path: Path) -> None:
     assert engagement.json()["engagement_id"] == "eng-1"
 
 
+def test_runtime_v3_run_list_honors_engagement_scope_filter(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path / "v3.sqlite3")
+    store.create_run(
+        "run-2",
+        TaskSpec(
+            task_id="task-v3-api-2",
+            objective="Second scoped run.",
+            task_type="general",
+            metadata={"engagement_id": "eng-2"},
+        ),
+    )
+    owners = {"run-1": "eng-1", "run-2": "eng-2"}
+    app = FastAPI()
+    app.include_router(
+        create_runtime_v3_router(
+            store,
+            list_filter=lambda _request, run_id, engagement_id: (
+                engagement_id is None or owners.get(run_id) == engagement_id
+            ),
+        )
+    )
+    client = TestClient(app)
+
+    all_runs = client.get("/runtime-v3/runs")
+    scoped = client.get("/runtime-v3/runs?engagement_id=eng-2")
+
+    assert {item["run_id"] for item in all_runs.json()} == {"run-1", "run-2"}
+    assert [item["run_id"] for item in scoped.json()] == ["run-2"]
+
+
 def test_runtime_v3_execution_and_approval_mutations_are_explicit(
     tmp_path: Path,
 ) -> None:

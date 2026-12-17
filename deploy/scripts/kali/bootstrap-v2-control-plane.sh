@@ -42,9 +42,13 @@ python -m pip install -e .
 python -m playwright install chromium \
   || echo "WARN: playwright chromium browser install failed; run 'python -m playwright install chromium' after bootstrap for browser_verify."
 
-npm --prefix apps/web ci
-npm --prefix apps/web run typecheck
-npm --prefix apps/web run build
+if [[ -f "NETSEC_PACKAGE_MANIFEST.json" && -f "apps/web/dist/index.html" ]]; then
+  echo "Using verified prebuilt Web artifacts from the package."
+else
+  npm --prefix apps/web ci
+  npm --prefix apps/web run typecheck
+  npm --prefix apps/web run build
+fi
 
 python -m pytest --basetemp .tmp/pytest-kali-bootstrap \
   tests/unit/test_v2_contracts.py \

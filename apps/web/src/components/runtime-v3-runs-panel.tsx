@@ -16,11 +16,18 @@ function statusTone(status: string): string {
   return "blue";
 }
 
-export function RuntimeV3RunsPanel({ engagementId }: { engagementId?: string }) {
+export function RuntimeV3RunsPanel({
+  engagementId,
+  showComposer = true,
+}: {
+  engagementId?: string;
+  showComposer?: boolean;
+}) {
   const [selectedRunId, setSelectedRunId] = useState("");
   const query = useQuery({
-    queryKey: ["runtime-v3-runs"],
-    queryFn: () => api.runtimeV3Runs(100) as Promise<RuntimeV3RunSummary[]>,
+    queryKey: ["runtime-v3-runs", engagementId || "all"],
+    queryFn: () =>
+      api.runtimeV3Runs(100, engagementId) as Promise<RuntimeV3RunSummary[]>,
     refetchInterval: 3000,
   });
   const runs = useMemo(() => query.data || [], [query.data]);
@@ -37,7 +44,7 @@ export function RuntimeV3RunsPanel({ engagementId }: { engagementId?: string }) 
 
   return (
     <Space direction="vertical" size={12} style={{ width: "100%" }}>
-      {engagementId ? (
+      {engagementId && showComposer ? (
         <RuntimeV3RunComposer
           engagementId={engagementId}
           onCreated={(runId) => setSelectedRunId(runId)}

@@ -49,6 +49,7 @@ def create_runtime_v3_router(
     package_installer: Callable[[str, str, bytes], Mapping[str, object]] | None = None,
     read_authorizer: Callable[[Request, str], None] | None = None,
     list_authorizer: Callable[[Request, str], bool] | None = None,
+    list_filter: Callable[[Request, str, str | None], bool] | None = None,
     control_authorizer: Callable[[Request, str], None] | None = None,
     package_authorizer: Callable[[Request, str], None] | None = None,
 ) -> APIRouter:
@@ -79,11 +80,18 @@ def create_runtime_v3_router(
     def list_runtime_v3_runs(
         http_request: Request,
         limit: int = Query(default=100, ge=1, le=500),
+        engagement_id: str | None = Query(default=None, max_length=200),
     ):
         summaries: list[dict[str, Any]] = []
         for row in store.list_runs(limit=limit):
             run_id = str(row["run_id"])
             if list_authorizer is not None and not list_authorizer(http_request, run_id):
+                continue
+            if list_filter is not None and not list_filter(
+                http_request,
+                run_id,
+                engagement_id,
+            ):
                 continue
             try:
                 summaries.append(
@@ -400,6 +408,7 @@ def register_runtime_v3_routes(
     context_builder: Any | None = None,
     read_authorizer: Callable[[Request, str], None] | None = None,
     list_authorizer: Callable[[Request, str], bool] | None = None,
+    list_filter: Callable[[Request, str, str | None], bool] | None = None,
     control_authorizer: Callable[[Request, str], None] | None = None,
     run_starter: Callable[[Any], Any] | None = None,
     engagement_run_starter: Callable[[str, Any, Request], Any] | None = None,
@@ -457,6 +466,7 @@ def register_runtime_v3_routes(
         package_installer=package_installer,
         read_authorizer=read_authorizer,
         list_authorizer=list_authorizer,
+        list_filter=list_filter,
         control_authorizer=control_authorizer,
         package_authorizer=package_authorizer,
     )

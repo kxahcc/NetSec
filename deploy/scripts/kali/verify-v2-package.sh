@@ -98,7 +98,6 @@ generated_dirs = [
     "ref",
     "netsec_agent.egg-info",
     "apps/web/node_modules",
-    "apps/web/dist",
 ]
 for rel in generated_dirs:
     candidate = root / rel
@@ -108,6 +107,20 @@ for rel in generated_dirs:
             errors.append(message)
         else:
             warnings.append(message)
+
+web_index = root / "apps/web/dist/index.html"
+if not web_index.is_file():
+    errors.append("prebuilt frontend is missing: apps/web/dist/index.html")
+else:
+    import re
+
+    html = web_index.read_text(encoding="utf-8", errors="replace")
+    asset_refs = sorted(set(re.findall(r"/app/(assets/[A-Za-z0-9._/-]+)", html)))
+    if not asset_refs:
+        errors.append("prebuilt frontend index does not reference /app/assets/*")
+    for ref in asset_refs:
+        if not (root / "apps/web/dist" / ref).is_file():
+            errors.append(f"prebuilt frontend asset is missing: {ref}")
 
 source = manifest.get("source") or {}
 commit = str(source.get("commit") or "")

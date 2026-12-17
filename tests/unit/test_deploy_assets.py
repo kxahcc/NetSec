@@ -31,6 +31,9 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert "netsec.v2.kali_package_manifest/1" in script
     assert "netsec.v2.kali_package_sidecar/1" in script
     assert "generate_v2_sbom.py" in script
+    assert "apps/web/dist/index.html" in script
+    assert "Web build artifacts are missing" in script
+    assert "CreateEntryFromFile" in script
     assert ".sbom.cdx.json" in script
     assert "Get-FileHash -Algorithm SHA256" in script
     assert ".manifest.json" in script
@@ -112,6 +115,8 @@ def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
     assert "systemctl --user enable" not in verifier
     assert "python -m netsec_control_plane" not in verifier
     assert "agent-runtime/worker-pool:tick" not in verifier
+    assert "prebuilt frontend is missing" in verifier
+    assert "prebuilt frontend asset is missing" in verifier
 
 
 def test_dvwa_preflight_pins_canonical_target_and_end_to_end_marker() -> None:
@@ -159,6 +164,7 @@ def test_kali_bootstrap_runs_package_verifier_when_manifest_exists() -> None:
     assert '[[ -f "NETSEC_PACKAGE_MANIFEST.json" ]]' in bootstrap
     assert "bash deploy/scripts/kali/verify-v2-package.sh" in bootstrap
     assert "Package manifest not found; continuing as a source checkout/bootstrap run." in bootstrap
+    assert "Using verified prebuilt Web artifacts from the package." in bootstrap
 
 
 def test_kali_knowledge_bootstrap_configures_the_production_rag_shape() -> None:

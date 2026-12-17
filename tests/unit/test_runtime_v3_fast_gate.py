@@ -53,10 +53,10 @@ def test_host_workspace_cutover_selects_frontend_contract() -> None:
     assert "tests/unit/test_runtime_v3_frontend_contract.py" in tests
 
 
-def test_shared_test_harness_change_selects_legacy_freeze_contract() -> None:
+def test_shared_test_harness_change_selects_legacy_removal_contract() -> None:
     tests = _module().select_tests(["tests/conftest.py"])
 
-    assert "tests/unit/test_runtime_v3_legacy_freeze.py" in tests
+    assert "tests/unit/test_runtime_v3_legacy_removal.py" in tests
     assert "tests/conftest.py" not in tests
 
 

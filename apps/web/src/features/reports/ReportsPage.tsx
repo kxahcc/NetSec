@@ -7,6 +7,7 @@ import { Button, Segmented, Space, Tabs } from "antd";
 
 import { AuditEventsPanel, EvidenceExplorerPanel, ReportPanel } from "../../components/report-audit-board";
 import { ReportLifecyclePanel } from "../../components/report-lifecycle-panel";
+import { RuntimeV3RunsPanel } from "../../components/runtime-v3-runs-panel";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { netsecQueryKeys } from "../../product/query-keys";
@@ -118,6 +119,15 @@ export function ReportsPage({
         onSelectMission={onSelectMission}
         onSelectEngagement={onSelectEngagement}
       />
+
+      {currentEngagementId ? (
+        <section aria-label="Runtime V3 reports">
+          <RuntimeV3RunsPanel
+            engagementId={currentEngagementId}
+            showComposer={false}
+          />
+        </section>
+      ) : null}
 
       <Tabs
         className="report-view-tabs span-12"

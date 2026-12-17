@@ -18,6 +18,7 @@ from netsec_runtime_v3_cli.headless import (  # noqa: E402
     HeadlessRunner,
     ProviderBundle,
     load_challenge,
+    request_control,
 )
 from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
 from netsec_agent_framework.runtime_v3 import RuntimeV3ViewModelProjector  # noqa: E402
@@ -120,6 +121,51 @@ def test_single_cli_command_completes_challenge(tmp_path: Path, capsys) -> None:
     assert payload["run_id"] == "headless-run"
     assert payload["status"] == "succeeded"
     assert Path(payload["database_path"]).is_file()
+
+
+def test_headless_status_pause_resume_and_cancel_use_durable_control(
+    tmp_path: Path,
+    capsys,
+) -> None:
+    challenge_path = _write_challenge(tmp_path)
+    import yaml
+
+    config = yaml.safe_load(challenge_path.read_text(encoding="utf-8"))
+    config["provider"]["actions"] = [
+        {"kind": "observation", "observation": "still working"},
+        {"kind": "finish", "finish_reason": "done"},
+    ]
+    challenge_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    challenge = load_challenge(challenge_path)
+    request_control(challenge, "pause")
+
+    first = HeadlessRunner().run(challenge)
+    assert first.status == RunStatus.PAUSED
+    assert HeadlessRunner().status(challenge)["status"] == "paused"
+
+    capsys.readouterr()
+    exit_code = cli_main(["resume", "--task", str(challenge_path)])
+    resumed = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    assert resumed["status"] == "succeeded"
+    assert HeadlessRunner().status(challenge)["status"] == "succeeded"
+
+    second_path = tmp_path / "cancel-challenge.yaml"
+    config["run_id"] = "headless-cancel"
+    config["provider"]["actions"] = [
+        {"kind": "observation", "observation": "working"},
+        {"kind": "finish", "finish_reason": "done"},
+    ]
+    second_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    second = load_challenge(second_path)
+    request_control(second, "pause")
+    assert HeadlessRunner().run(second).status == RunStatus.PAUSED
+    assert cli_main(["cancel", "--task", str(second_path)]) == 0
+    capsys.readouterr()
+    cancelled_exit = cli_main(["resume", "--task", str(second_path)])
+    cancelled = json.loads(capsys.readouterr().out)
+    assert cancelled_exit == 20
+    assert cancelled["status"] == "cancelled"
 
 
 def test_openai_compatible_portable_provider_runs_real_agent_loop(

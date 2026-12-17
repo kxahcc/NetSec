@@ -7,6 +7,8 @@ Authority: root `最终改进方案.md`, Phase 6.
 The control plane exposes:
 
 - run collection and `RunViewModel`;
+  `GET /runtime-v3/runs?engagement_id=...` applies an engagement scope filter
+  after tenant authorization; results from other engagements are omitted;
 - cursor-based timeline;
 - evidence;
 - artifacts;
@@ -67,6 +69,12 @@ Run Detail links each evidence row with an artifact binding to the existing
 run-scoped artifact download endpoint. A final report can be downloaded as
 Markdown from the canonical `ReportView`; the browser does not synthesize
 missing report content.
+
+The Reports workspace embeds the same engagement-scoped Runtime V3 Runs panel
+without a second composer, so V3 canonical reports are reachable from the
+global Reports entry. The remaining legacy report tabs are historical read-only
+data and are not the canonical execution/report authority. The Run Panel also
+exposes bounded action, observation and claim detail tabs for operational audit.
 
 The Host workspace now consumes only the selected mission/engagement and
 Runtime V3 run projection. Legacy Host run counts, evidence sync counts,

@@ -6,6 +6,10 @@ Authority: root `最终改进方案.md`, Phase 7.
 
 ```
 netsec run --task challenge.yaml
+netsec status --task challenge.yaml
+netsec pause --task challenge.yaml
+netsec resume --task challenge.yaml [--max-steps N]
+netsec cancel --task challenge.yaml
 ```
 
 The command has no Web or PostgreSQL dependency. It writes one SQLite V3
@@ -30,6 +34,13 @@ A challenge file declares:
 
 Secrets are injected into the provider bundle only and never copied into TaskSpec,
 prompt context, structured results or reports.
+
+`status` is read-only and projects the same SQLite event store. `pause` and
+`cancel` write bounded run-scoped control requests consumed by the Kernel at
+step boundaries; `resume` records the durable `run.resumed` transition and
+rehydrates observations, evidence, artifact pointers and tool state from the
+same store. Control markers live under the event-store directory and are
+removed when the run reaches a non-paused terminal state.
 
 ## Modes
 

@@ -21,6 +21,7 @@ def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
     assert "RuntimeV3RunsPanel" in cockpit
     assert "RuntimeV3RunPanel" in runs_panel
     assert "runtimeV3Runs" in runs_panel
+    assert "runtimeV3Runs(100, engagementId)" in runs_panel
     assert "task?.runtime_v3_run_id" in panel
     assert "runtime_v3_run_id" in panel
     assert "pauseRuntimeV3Run" in panel
@@ -142,3 +143,20 @@ def test_run_panel_projects_provenance_and_downloads_artifacts() -> None:
     assert "task_package" in types
     assert "RuntimeV3CatalogResponse" in types
     assert "RuntimeV3PackageInstallResponse" in types
+
+
+def test_frontend_reports_and_runs_use_scoped_canonical_v3_surface() -> None:
+    reports = (WEB / "features" / "reports" / "ReportsPage.tsx").read_text(
+        encoding="utf-8"
+    )
+    panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(
+        encoding="utf-8"
+    )
+    api = (WEB / "api.ts").read_text(encoding="utf-8")
+
+    assert "RuntimeV3RunsPanel" in reports
+    assert "showComposer={false}" in reports
+    assert "engagement_id" in api
+    assert "view.actions" in panel
+    assert "view.observations" in panel
+    assert "view.claims" in panel

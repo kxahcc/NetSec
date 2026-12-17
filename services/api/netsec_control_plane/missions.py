@@ -36,6 +36,16 @@ from .report_lifecycle import lifecycle_report_payload, project_report_lifecycle
 from .stage_labels import stage_title
 
 
+def _utc_datetime(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _latest_datetime(*values: datetime) -> datetime:
+    return max(_utc_datetime(value) for value in values)
+
+
 class MissionListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -501,11 +511,13 @@ def build_lightweight_mission_list(
                     update={
                         "title": title,
                         "status": primary_status,
-                        "updated_at": max(
-                            (
-                                primary.updated_at,
-                                *(item for item in (activity,) if item is not None),
-                            )
+                        "updated_at": _latest_datetime(
+                            primary.updated_at,
+                            *(
+                                item
+                                for item in (activity,)
+                                if item is not None
+                            ),
                         ),
                         **_mission_report_projection_fields(
                             events,
@@ -570,12 +582,14 @@ def build_lightweight_mission_list(
                         "source_handoff_id": host_run.handoff.handoff_id,
                         "target": _host_target_binding(host_run),
                         "host_run_ids": (run_id,),
-                        "updated_at": max(
-                            (
-                                host_mission.updated_at,
-                                host_run.updated_at,
-                                *(item for item in (activity,) if item is not None),
-                            )
+                        "updated_at": _latest_datetime(
+                            host_mission.updated_at,
+                            host_run.updated_at,
+                            *(
+                                item
+                                for item in (activity,)
+                                if item is not None
+                            ),
                         ),
                         **_mission_report_projection_fields(
                             events,
@@ -782,9 +796,11 @@ def build_mission_control_projection(
             primary_conversation.created_at if primary_conversation is not None else datetime.now(timezone.utc),
         )
         stage1_updated_at = (
-            max(session.updated_at for session in stage1_conversations)
+            max(
+                (_utc_datetime(session.updated_at) for session in stage1_conversations)
+            )
             if stage1_conversations
-            else stage1_created_at
+            else _utc_datetime(stage1_created_at)
         )
         stage1_graph_event = _latest_conversation_graph_event(
             events,
@@ -1042,9 +1058,12 @@ def build_mission_control_projection(
                 ),
                 created_at=host_run.created_at,
                 updated_at=(
-                    max(host_run.updated_at, *(session.updated_at for session in run_sessions))
+                    _latest_datetime(
+                        host_run.updated_at,
+                        *(session.updated_at for session in run_sessions),
+                    )
                     if run_sessions
-                    else host_run.updated_at
+                    else _utc_datetime(host_run.updated_at)
                 ),
             )
         )
@@ -1594,7 +1613,10 @@ def _append_session_records(
 def _primary_session(sessions: tuple[AgentRuntimeSession, ...]) -> AgentRuntimeSession | None:
     non_branch = tuple(session for session in sessions if ":fork:" not in session.session_id)
     candidates = non_branch or sessions
-    return min(candidates, key=lambda item: item.created_at) if candidates else None
+    return min(
+        candidates,
+        key=lambda item: _utc_datetime(item.created_at),
+    ) if candidates else None
 
 
 def _latest_session_control_event(
@@ -1607,7 +1629,10 @@ def _latest_session_control_event(
         if event.event_type in {"agent_runtime.session_paused", "agent_runtime.session_continued"}
         and str(event.payload.get("session_id") or "") == session_id
     )
-    return max(controls, key=lambda event: (event.created_at, event.event_id)) if controls else None
+    return max(
+        controls,
+        key=lambda event: (_utc_datetime(event.created_at), event.event_id),
+    ) if controls else None
 
 
 def _runtime_session_is_branch_for_mission(
@@ -1815,7 +1840,10 @@ def _latest_conversation_graph_event(
             or str((event.payload.get("final_state") or {}).get("conversation_id") or "") == conversation_id
         )
     )
-    return max(candidates, key=lambda item: (item.created_at, item.event_id)) if candidates else None
+    return max(
+        candidates,
+        key=lambda item: (_utc_datetime(item.created_at), item.event_id),
+    ) if candidates else None
 
 
 def _host_target_binding(host_run: Any) -> TargetBinding:

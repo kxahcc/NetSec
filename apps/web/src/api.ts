@@ -1324,8 +1324,11 @@ export const api = {
     }),
   runtimeV3Run: (runId: string) =>
     requestJson(`/runtime-v3/runs/${encodeURIComponent(runId)}`),
-  runtimeV3Runs: (limit = 100) =>
-    requestJson(`/runtime-v3/runs?limit=${encodeURIComponent(String(limit))}`),
+  runtimeV3Runs: (limit = 100, engagementId?: string) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (engagementId) params.set("engagement_id", engagementId);
+    return requestJson(`/runtime-v3/runs?${params.toString()}`);
+  },
   runtimeV3Catalog: (engagementId: string) =>
     requestJson(
       `/runtime-v3/engagements/${encodeURIComponent(engagementId)}/catalog`,

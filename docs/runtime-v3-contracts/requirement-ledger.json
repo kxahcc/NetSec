@@ -1761,7 +1761,7 @@
       "status": "verified",
       "design_section": "Phase 8 V2 read-only retirement",
       "tests": [
-        "tests/unit/test_runtime_v3_legacy_freeze.py",
+        "tests/unit/test_runtime_v3_legacy_removal.py",
     "tests/unit/test_create_app_smoke.py"
       ],
       "evidence": [
@@ -1784,7 +1784,7 @@
         "docs/runtime-v3-contracts/19-phase-8-cutover.md"
       ],
       "blocking": true,
-      "notes": "All active V3 model, API and frontend paths are guarded against legacy debt/repair/proof DSL tokens; the source is retained only in explicit migration/replay mode.",
+      "notes": "All active V3 model, API and frontend paths are guarded against legacy debt/repair/proof DSL tokens; historical legacy execution routes and model-facing CLI switches are removed from the product surface.",
       "verification_scope": "product"
     },
     {
@@ -2986,7 +2986,7 @@
       "design_section": "Phase 0; Runtime V3 ADR and baseline freeze",
       "tests": [
         "tests/unit/test_runtime_v3_plan_contract.py",
-        "tests/unit/test_runtime_v3_legacy_freeze.py"
+        "tests/unit/test_runtime_v3_legacy_removal.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/29-runtime-v3-adr.md",
@@ -3005,7 +3005,7 @@
       "tests": [
         "tests/unit/test_runtime_v3_cross_domain_holdout.py",
         "tests/unit/test_runtime_v3_real_domain_holdout.py",
-        "tests/unit/test_runtime_v3_legacy_freeze.py"
+        "tests/unit/test_runtime_v3_legacy_removal.py"
       ],
       "evidence": [
         "docs/runtime-v3-contracts/08-testing-and-release-gates.md",
