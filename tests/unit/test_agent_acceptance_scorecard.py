@@ -72,27 +72,23 @@ def test_dvwa_finding_floor_matches_release_capability_baseline() -> None:
     )
 
 
-def test_scorecard_waits_for_report_writer_before_sampling(monkeypatch) -> None:
+def test_scorecard_waits_for_v3_run_report_before_sampling(monkeypatch) -> None:
     responses = iter(
         [
-            {
-                "tasks": [
-                    {
-                        "task_id": "report-1",
-                        "agent_role": "report_writer",
-                        "status": "running",
-                    }
-                ]
-            },
-            {
-                "tasks": [
-                    {
-                        "task_id": "report-1",
-                        "agent_role": "report_writer",
-                        "status": "completed",
-                    }
-                ]
-            },
+            [
+                {
+                    "run_id": "run-report-1",
+                    "status": "running",
+                    "report_status": "pending",
+                }
+            ],
+            [
+                {
+                    "run_id": "run-report-1",
+                    "status": "succeeded",
+                    "report_status": "final",
+                }
+            ],
         ]
     )
     monkeypatch.setattr(
@@ -109,10 +105,10 @@ def test_scorecard_waits_for_report_writer_before_sampling(monkeypatch) -> None:
         poll_seconds=0.01,
     )
 
-    assert result["active_report_writer_tasks"] == []
+    assert result["active_v3_run_ids"] == []
 
 
-def test_scorecard_persists_json_and_markdown_artifacts(monkeypatch, tmp_path) -> None:
+def test_scorecard_persists_json_and_markdown_artifacts(tmp_path) -> None:
     scorecard_payload = {
         "schema_version": "netsec.agent_acceptance_scorecard/2",
         "engagement_id": "eng-artifacts",
@@ -125,25 +121,23 @@ def test_scorecard_persists_json_and_markdown_artifacts(monkeypatch, tmp_path) -
         "checks": [],
         "facts": {"provenance": {}},
     }
-    monkeypatch.setattr(
-        scorecard,
-        "collect_scorecard",
-        lambda *_args, **_kwargs: scorecard_payload,
+    input_path = tmp_path / "scorecard-input.json"
+    input_path.write_text(
+        json.dumps(scorecard_payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
     )
     json_path = tmp_path / "scorecard.json"
     markdown_path = tmp_path / "scorecard.md"
 
     exit_code = scorecard.main(
         [
-            "eng-artifacts",
-            "--no-wait-report",
+            "--scorecard-input",
+            str(input_path),
             "--json",
             "--write-json",
             str(json_path),
             "--write-markdown",
             str(markdown_path),
-            "--profile",
-            "generic",
         ]
     )
 

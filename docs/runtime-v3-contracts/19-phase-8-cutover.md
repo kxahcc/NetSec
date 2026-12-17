@@ -22,7 +22,7 @@ Judge and report chain. It does not maintain a second execution database.
 The transitional V2 compatibility facade and its frontend type/API method have
 been deleted. `/runtime-v3` now has one ViewModel authority and no second
 `runtime_v3_compat` projection. Only explicit V3 run and approval mutations are
-allowed.
+allowed; no compatibility read switch is retained.
 
 ## Cutover closure
 

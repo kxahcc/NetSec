@@ -36,9 +36,9 @@ from model text.
 | report | `RunViewModel.report` | pending/final is explicit |
 | reconnect cursor | `RunSummary.revision` | equal to the latest durable sequence |
 
-V2 compatibility responses are projections over V2 read models. They never
-become a second write authority and cannot manufacture successful V3 terminal
-state.
+Runtime V3 is the sole active execution and read projection. There is no V2
+compatibility execution or read facade; historical records never become a
+second write authority and cannot manufacture successful V3 terminal state.
 
 Controls:
 
@@ -50,5 +50,6 @@ Controls:
 - resume marks the historical report pending until a new settlement snapshot is
   completed;
 - terminal/report source hashes, report content hash and event lineage must agree;
-- old V2 API is a compatibility projection, not dual authority.
+- legacy execution/read routes are physically absent rather than hidden behind
+  a compatibility switch.
 

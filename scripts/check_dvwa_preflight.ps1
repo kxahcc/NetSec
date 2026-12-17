@@ -38,24 +38,14 @@ function Get-LabCookie($cookieContainer, [string]$name) {
 $health = Invoke-RestMethod -UseBasicParsing "$base/health"
 if ($health.status -ne "ok") { Fail "control-plane health is not ok" }
 
-$daemon = Invoke-RestMethod -UseBasicParsing "$base/agent-runtime/daemon"
-if ($daemon.active_run_count -ne 0) { Fail "active_run_count=$($daemon.active_run_count)" }
-if ($daemon.active_lane_count -ne 0) { Fail "active_lane_count=$($daemon.active_lane_count)" }
-if ($daemon.has_ready) { Fail "daemon has_ready is true" }
-if ($daemon.claimed_task_ids.Count -gt 0) { Fail "daemon has claimed tasks: $($daemon.claimed_task_ids -join ',')" }
-
-$engagements = Invoke-RestMethod -UseBasicParsing "$base/engagements"
-$activeLeases = 0
-$runningTerminalMismatch = @()
-foreach ($eng in $engagements.engagements) {
-    $runtime = Invoke-RestMethod -UseBasicParsing "$base/engagements/$($eng.engagement_id)/agent-runtime"
-    foreach ($task in $runtime.tasks) {
-        if ($task.lease.status -eq "active") {
-            $activeLeases++
-        }
-    }
+$v3Runs = @(Invoke-RestMethod -UseBasicParsing "$base/runtime-v3/runs?limit=500")
+$activeV3Runs = @($v3Runs | Where-Object {
+    $_.status -in @("planned", "running")
+})
+if ($activeV3Runs.Count -ne 0) {
+    $ids = @($activeV3Runs | ForEach-Object { "$($_.run_id):$($_.status)" }) -join ", "
+    Fail "active Runtime V3 execution must be closed before acceptance: $ids"
 }
-if ($activeLeases -ne 0) { Fail "active lease count=$activeLeases" }
 
 # The Agent tools run on Kali, not on this Windows host. Checking only the LAN
 # target path above can pass while the reverse tunnel used by the control plane is
@@ -196,36 +186,21 @@ try {
     Write-Host "lab login: established session=$($login.session_id) cookies=$($login.cookie_names -join ',')"
 } finally {
     try {
-        # Never delete a scratch engagement while its generic lane future is still
-        # running: the in-memory daemon future would no longer be polled for cleanup
-        # and could keep active_lane_count above zero until a process restart.
         try {
-            $scratchRuntime = Invoke-RestMethod -UseBasicParsing -Uri "$base/engagements/$ScratchEngagement/agent-runtime"
-            foreach ($task in $scratchRuntime.tasks) {
-                if ($task.status -in @("planned", "ready", "running", "waiting_user", "deferred", "blocked")) {
-                    $taskId = [uri]::EscapeDataString($task.task_id)
-                    Invoke-RestMethod -UseBasicParsing -Method Post `
-                        -Uri "$base/engagements/$ScratchEngagement/agent-runtime/tasks/$taskId`:cancel" `
+            $escapedScratch = [uri]::EscapeDataString($ScratchEngagement)
+            $scratchRuns = @(Invoke-RestMethod -UseBasicParsing `
+                -Uri "$base/runtime-v3/runs?engagement_id=$escapedScratch&limit=500")
+            foreach ($run in $scratchRuns) {
+                if ($run.status -in @("planned", "running", "paused")) {
+                    $runId = [uri]::EscapeDataString([string]$run.run_id)
+                    $cancelUri = "$base/runtime-v3/runs/$runId`:cancel"
+                    Invoke-RestMethod -UseBasicParsing -Method Post -Uri $cancelUri `
                         -ContentType "application/json" `
-                        -Body (@{ actor_id = "operator"; reason = "preflight cleanup" } | ConvertTo-Json) | Out-Null
+                        -Body (@{ reason = "preflight_cleanup" } | ConvertTo-Json) | Out-Null
                 }
             }
         } catch {
-            Write-Host "warning: scratch runtime cleanup failed: $($_.Exception.Message)"
-        }
-        try {
-            $scratchRuns = Invoke-RestMethod -UseBasicParsing -Uri "$base/engagements/$ScratchEngagement/host-runs"
-            foreach ($run in $scratchRuns.host_runs) {
-                if ($run.status -in @("prepared", "running", "paused")) {
-                    $runId = [uri]::EscapeDataString($run.run_id)
-                    Invoke-RestMethod -UseBasicParsing -Method Post `
-                        -Uri "$base/engagements/$ScratchEngagement/host-runs/$runId`:cancel" `
-                        -ContentType "application/json" `
-                        -Body (@{ actor_id = "operator"; reason = "preflight cleanup"; terminate_process = $true } | ConvertTo-Json) | Out-Null
-                }
-            }
-        } catch {
-            Write-Host "warning: scratch Host-run cleanup failed: $($_.Exception.Message)"
+            Write-Host "warning: scratch Runtime V3 cleanup failed: $($_.Exception.Message)"
         }
         Start-Sleep -Milliseconds 500
         Invoke-RestMethod -UseBasicParsing -Method Delete `
@@ -236,4 +211,4 @@ try {
 }
 
 Write-Host "DVWA PRECHECK OK"
-Write-Host "health=ok active_run_count=$($daemon.active_run_count) active_lane_count=$($daemon.active_lane_count) has_ready=$($daemon.has_ready) active_leases=$activeLeases"
+Write-Host "health=ok active_runtime_v3_runs=0"

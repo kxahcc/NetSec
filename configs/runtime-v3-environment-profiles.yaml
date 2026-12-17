@@ -51,6 +51,11 @@ profiles:
       - forensics-artifacts
       - repair-evidence
     available_providers: [internal_service, native_process, python_runtime]
+    limits:
+      # The operator owns the local Kali VM and declares the engagement scope.
+      # Scoped side effects therefore run without stalling for per-action UI
+      # approval; untrusted deployments must use container/platform isolation.
+      approval_policy: auto
   container-portable:
     kind: container
     network_policy: container_policy

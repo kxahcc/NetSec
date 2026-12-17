@@ -215,7 +215,7 @@
         "docs/runtime-v3-contracts/09-migration-and-cutover.md"
       ],
       "blocking": true,
-      "notes": "V2 new execution is frozen in contracts; V3 tables are additive, SQLite-backed and have no dual-write tables.",
+      "notes": "Legacy execution and compatibility read routes are physically removed; V3 tables are the sole SQLite-backed event authority and no dual-write path exists.",
       "verification_scope": "kernel"
     },
     {
@@ -1554,7 +1554,7 @@
       "phase": "6",
       "owner": "api",
       "status": "verified",
-      "design_section": "Phase 6 compatibility facade",
+      "design_section": "Phase 6 Runtime V3-only projection boundary",
       "tests": [
         "tests/unit/test_runtime_v3_api.py",
         "tests/unit/test_runtime_v3_frontend_contract.py"
@@ -1563,7 +1563,7 @@
         "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"
       ],
       "blocking": true,
-      "notes": "Read-only V2 compatibility facade is deterministically projected from V3 events.",
+      "notes": "The former V2 compatibility facade is physically deleted; only the canonical Runtime V3 ViewModel projection is served.",
       "verification_scope": "product"
     },
     {
@@ -1596,7 +1596,7 @@
         "apps/web/src/components/runtime-v3-run-panel.tsx"
       ],
       "blocking": true,
-      "notes": "Tasks without runtime_v3_run_id keep the existing V2 read path.",
+      "notes": "Tasks without runtime_v3_run_id remain inert historical metadata and never open a legacy execution or read projection path.",
       "verification_scope": "product"
     },
     {
@@ -2993,7 +2993,7 @@
         "最终改进方案.md"
       ],
       "blocking": true,
-      "notes": "The accepted ADR records module ownership, no-workflow boundaries, event truth, stable-prefix policy, environment neutrality and automatic mutation cleanup; legacy execution remains frozen.",
+      "notes": "The accepted ADR records module ownership, no-workflow boundaries, event truth, stable-prefix policy, environment neutrality and automatic mutation cleanup; legacy runtime code and routes are physically removed.",
       "verification_scope": "kernel"
     },
     {
@@ -3012,7 +3012,7 @@
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
-      "notes": "Web, API, white-box, crypto, reverse, forensics, CTF and host fixtures run through the shared manager path, while V2 execution switches and legacy routes are physically frozen or deleted.",
+      "notes": "Web, API, white-box, crypto, reverse, forensics, CTF and host fixtures run through the shared manager path, while V2 execution switches and legacy routes are physically deleted.",
       "verification_scope": "kernel"
     },
     {

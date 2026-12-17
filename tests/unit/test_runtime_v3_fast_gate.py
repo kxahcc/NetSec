@@ -67,6 +67,15 @@ def test_docs_change_does_not_trigger_runtime_suite() -> None:
     assert "tests/unit/test_host_target_agent_loop.py" not in tests
 
 
+def test_acceptance_entrypoint_change_selects_gate_and_entrypoint_tests() -> None:
+    tests = _module().select_tests(
+        ["scripts/runtime_v3_acceptance_report.py"]
+    )
+
+    assert "tests/unit/test_runtime_v3_acceptance_report.py" in tests
+    assert "tests/guard/test_runtime_v3_acceptance_entrypoints.py" in tests
+
+
 def test_unknown_core_change_fails_closed() -> None:
     with pytest.raises(ValueError, match="unmapped Python changes"):
         _module().select_tests(["services/api/netsec_control_plane/new_runtime.py"])

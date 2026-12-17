@@ -6,14 +6,19 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from capability_release_gate import DEFAULT_BASELINES, evaluate_capability_gate
 from runtime_ratchet_gate import evaluate_runtime_ratchet
+from runtime_v3_metrics_gate import evaluate_v3_runtime_metrics
 
 
 def _load(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def evaluate_maturity_gate(
@@ -27,7 +32,8 @@ def evaluate_maturity_gate(
     capability = evaluate_capability_gate(candidate, baselines)
     replay_doc = _load(replay)
     score_doc = _load(scorecard)
-    behavior = replay_doc.get("behavior") if isinstance(replay_doc.get("behavior"), dict) else {}
+    behavior = _mapping(replay_doc.get("behavior"))
+    score_schema = str(score_doc.get("schema_version") or "")
     checks = {
         "capability_high_watermarks": bool(capability.get("passed")),
         "replay_invariants": bool(replay_doc.get("invariants_pass")),
@@ -35,13 +41,26 @@ def evaluate_maturity_gate(
         "scorecard_pass": str(score_doc.get("overall") or "").upper() == "PASS",
     }
     runtime_ratchet = None
+    runtime_v3_metrics = None
     if runtime_baseline is not None:
-        runtime_ratchet = evaluate_runtime_ratchet(
-            score_doc,
-            replay_doc,
-            _load(runtime_baseline),
-        )
-        checks["runtime_non_regression"] = bool(runtime_ratchet.get("passed"))
+        baseline_doc = _load(runtime_baseline)
+        if score_schema == "netsec.runtime_v3_acceptance_scorecard/1":
+            runtime_v3_metrics = evaluate_v3_runtime_metrics(
+                _mapping(score_doc.get("runtime_metrics")),
+                baseline_doc,
+            )
+            checks["runtime_non_regression"] = bool(
+                runtime_v3_metrics.get("passed")
+            )
+        else:
+            runtime_ratchet = evaluate_runtime_ratchet(
+                score_doc,
+                replay_doc,
+                baseline_doc,
+            )
+            checks["runtime_non_regression"] = bool(
+                runtime_ratchet.get("passed")
+            )
     return {
         "schema_version": "netsec.capability_maturity_gate/1",
         "candidate": str(candidate),
@@ -52,6 +71,7 @@ def evaluate_maturity_gate(
         "capability_gate": capability,
         "behavior_failures": list(behavior.get("failures") or ()),
         "runtime_ratchet": runtime_ratchet,
+        "runtime_v3_metrics": runtime_v3_metrics,
     }
 
 

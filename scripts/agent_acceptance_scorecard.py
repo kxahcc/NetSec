@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Metric-driven acceptance scorecard for one security-agent engagement.
+"""Offline historical scorecard evaluator for frozen acceptance inputs.
 
 The scorecard deliberately separates four questions that a single "run
 completed" bit cannot answer:
@@ -9,8 +9,11 @@ completed" bit cannot answer:
 * did its evidence and decisions survive the Judge/report chain; and
 * was the work economically and operationally healthy.
 
-It reads the same API projections the operator sees.  It does not infer a
-finding from prose and it never changes state.
+It is retained to evaluate frozen historical inputs and protect the old
+capability baselines. It is not an active Runtime V3 online collector: live
+post-run acceptance must use ``scripts/runtime_v3_acceptance_report.py`` so
+that the evidence comes from the canonical V3 SQLite event stream rather than
+removed V2 endpoints.
 """
 
 from __future__ import annotations
@@ -20,7 +23,6 @@ import json
 import re
 import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
@@ -1530,7 +1532,7 @@ def render_markdown(scorecard: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _fetch_json(base_url: str, path: str, *, timeout: float = 60.0) -> tuple[dict[str, Any], float]:
+def _fetch_json(base_url: str, path: str, *, timeout: float = 60.0) -> tuple[Any, float]:
     started = time.perf_counter()
     request = urllib.request.Request(
         urllib.parse.urljoin(base_url.rstrip("/") + "/", path.lstrip("/")),
@@ -1539,54 +1541,7 @@ def _fetch_json(base_url: str, path: str, *, timeout: float = 60.0) -> tuple[dic
     with urllib.request.urlopen(request, timeout=timeout) as response:
         payload = json.loads(response.read().decode("utf-8"))
     elapsed = (time.perf_counter() - started) * 1000
-    return dict(payload) if isinstance(payload, Mapping) else {}, round(elapsed, 1)
-
-
-def collect_scorecard(
-    engagement_id: str,
-    *,
-    base_url: str,
-    profile: str,
-    language: str = "zh-CN",
-) -> dict[str, Any]:
-    engagement = urllib.parse.quote(engagement_id, safe="")
-    report_query = urllib.parse.urlencode(
-        {"language": language, "kind": "results", "view": "latest"}
-    )
-    report, report_ms = _fetch_json(
-        base_url,
-        f"/engagements/{engagement}/report?{report_query}",
-    )
-    health, _health_ms = _fetch_json(base_url, "/health")
-    try:
-        model_provider, _model_provider_ms = _fetch_json(
-            base_url,
-            "/model-provider",
-        )
-    except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError):
-        model_provider = {}
-    host_runs_payload, _host_ms = _fetch_json(base_url, f"/engagements/{engagement}/host-runs")
-    events_payload, events_ms = _fetch_json(base_url, f"/engagements/{engagement}/events?limit=5000")
-    runtime, runtime_ms = _fetch_json(base_url, f"/engagements/{engagement}/agent-runtime?lightweight=1")
-    host_runs = _flatten(host_runs_payload.get("host_runs"))
-    latest = _latest_host_run(host_runs)
-    state: dict[str, Any] = {}
-    if latest.get("run_id"):
-        state, _ = _fetch_json(
-            base_url,
-            f"/engagements/{engagement}/host-runs/{urllib.parse.quote(str(latest['run_id']), safe='')}/target-loop/state",
-        )
-    provenance = _acceptance_provenance(health, model_provider, state)
-    return evaluate_scorecard(
-        report,
-        host_runs=host_runs,
-        host_state=state,
-        events=_flatten(events_payload.get("events")),
-        runtime=runtime,
-        provenance=provenance,
-        profile=profile,
-        latencies_ms={"report": report_ms, "events": events_ms, "runtime": runtime_ms},
-    )
+    return payload, round(elapsed, 1)
 
 
 def wait_for_report_writer(
@@ -1596,37 +1551,37 @@ def wait_for_report_writer(
     timeout_seconds: float = 300.0,
     poll_seconds: float = 3.0,
 ) -> dict[str, Any]:
-    """Wait until no asynchronous Report Writer task remains active."""
+    """Wait until no nonterminal or report-pending V3 run remains active."""
 
-    engagement = urllib.parse.quote(engagement_id, safe="")
+    query = urllib.parse.urlencode(
+        {"engagement_id": engagement_id, "limit": 500}
+    )
     started = time.monotonic()
     deadline = started + max(0.0, float(timeout_seconds))
     while True:
-        runtime, _latency = _fetch_json(
-            base_url,
-            f"/engagements/{engagement}/agent-runtime?lightweight=1",
-        )
-        tasks = _flatten(
-            runtime.get("tasks") if isinstance(runtime, Mapping) else ()
-        )
+        runs, _latency = _fetch_json(base_url, f"/runtime-v3/runs?{query}")
+        rows = runs if isinstance(runs, list) else []
         active = [
-            task
-            for task in tasks
-            if str(task.get("agent_role") or task.get("worker_kind") or "")
-            == "report_writer"
-            and str(task.get("status") or "").strip().lower()
-            in {"running", "ready", "queued", "pending"}
+            row
+            for row in rows
+            if isinstance(row, Mapping)
+            and (
+                str(row.get("status") or "").lower()
+                not in {"succeeded", "partial", "failed", "cancelled"}
+                or str(row.get("report_status") or "").lower()
+                == "pending"
+            )
         ]
         if not active:
             return {
                 "waited_seconds": round(time.monotonic() - started, 3),
-                "active_report_writer_tasks": [],
+                "active_v3_run_ids": [],
             }
         if time.monotonic() >= deadline:
             raise TimeoutError(
-                "report_writer_still_running:"
+                "runtime_v3_runs_still_active:"
                 + ",".join(
-                    str(task.get("task_id") or "") for task in active
+                    str(row.get("run_id") or "") for row in active
                 )
             )
         time.sleep(
@@ -1643,43 +1598,18 @@ def main(argv: list[str] | None = None) -> int:
         if callable(reconfigure):
             reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("engagement_id")
-    parser.add_argument("--base-url", default="http://127.0.0.1:18000")
-    parser.add_argument("--profile", choices=sorted(PROFILES), default="generic")
-    parser.add_argument("--language", default="zh-CN")
+    parser.add_argument("--scorecard-input", type=Path, required=True)
     parser.add_argument("--json", action="store_true", help="emit JSON instead of Markdown")
     parser.add_argument("--write-markdown", default="")
     parser.add_argument("--write-json", default="")
     parser.add_argument("--strict-warnings", action="store_true")
-    parser.add_argument(
-        "--report-timeout",
-        type=float,
-        default=300.0,
-        help="seconds to wait for an active Report Writer before scoring",
-    )
-    parser.add_argument(
-        "--no-wait-report",
-        action="store_true",
-        help="score immediately even if the Report Writer is still active",
-    )
     args = parser.parse_args(argv)
     try:
-        if not args.no_wait_report:
-            wait_for_report_writer(
-                args.engagement_id,
-                base_url=args.base_url,
-                timeout_seconds=args.report_timeout,
-            )
-        scorecard = collect_scorecard(
-            args.engagement_id,
-            base_url=args.base_url,
-            profile=args.profile,
-            language=args.language,
-        )
+        scorecard = json.loads(args.scorecard_input.read_text(encoding="utf-8"))
+        if not isinstance(scorecard, dict):
+            raise ValueError("scorecard input must be a JSON object")
     except (
         OSError,
-        TimeoutError,
-        urllib.error.URLError,
         ValueError,
         json.JSONDecodeError,
     ) as exc:

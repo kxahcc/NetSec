@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Offline invariant replay for a recorded Host target session.
+"""Offline invariant replay for a frozen Host target trace.
 
 This script makes no model calls and mutates nothing. It reads the persisted
 Host turn events, replays state-invariant checks and prints capability,
-coverage and efficiency readings. Use it before a live acceptance run whenever
-the Host loop or context projection changes.
+coverage and efficiency readings. Live Runtime V3 acceptance evidence is
+collected from canonical SQLite events by ``runtime_v3_acceptance_report.py``;
+this compatibility tool only replays an explicitly supplied frozen trace and
+has no online API polling path.
 """
 
 from __future__ import annotations
@@ -15,8 +17,6 @@ import hashlib
 import json
 import re
 from statistics import median
-import urllib.parse
-import urllib.request
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -1074,38 +1074,6 @@ def compare_baseline(replay: Mapping[str, Any], baseline: Mapping[str, Any]) -> 
     return failures
 
 
-def _fetch_events(base_url: str, engagement_id: str) -> list[dict[str, Any]]:
-    engagement = urllib.parse.quote(engagement_id, safe="")
-    with urllib.request.urlopen(
-        f"{base_url.rstrip('/')}/engagements/{engagement}/events?limit=5000",
-        timeout=60,
-    ) as response:
-        payload = json.load(response)
-    return _event_rows(payload)
-
-
-def _fetch_host_state(base_url: str, engagement_id: str) -> dict[str, Any]:
-    engagement = urllib.parse.quote(engagement_id, safe="")
-    with urllib.request.urlopen(
-        f"{base_url.rstrip('/')}/engagements/{engagement}/host-runs",
-        timeout=60,
-    ) as response:
-        payload = json.load(response)
-    host_runs = _rows(_mapping(payload).get("host_runs"))
-    if not host_runs:
-        return {}
-    run_id = str(host_runs[-1].get("run_id") or "")
-    if not run_id:
-        return {}
-    quoted_run = urllib.parse.quote(run_id, safe="")
-    with urllib.request.urlopen(
-        f"{base_url.rstrip('/')}/engagements/{engagement}/host-runs/"
-        f"{quoted_run}/target-loop/state",
-        timeout=60,
-    ) as response:
-        return dict(_mapping(json.load(response)))
-
-
 def _write_trace_file(path_text: str, trace: Mapping[str, Any]) -> None:
     from pathlib import Path
 
@@ -1144,9 +1112,7 @@ def _write_trace_file(path_text: str, trace: Mapping[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("engagement_id", nargs="?")
-    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--events-json", default="")
+    parser.add_argument("--events-json", required=True)
     parser.add_argument(
         "--host-state-json",
         default="",
@@ -1171,30 +1137,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    if args.events_json:
-        from pathlib import Path
+    from pathlib import Path
 
-        source = Path(args.events_json)
-        if source.suffix == ".gz":
-            with gzip.open(source, "rt", encoding="utf-8") as handle:
-                payload = json.load(handle)
-        else:
-            payload = json.loads(source.read_text(encoding="utf-8"))
-        if args.host_state_json:
-            state_source = Path(args.host_state_json)
-            payload = {
-                **_mapping(payload),
-                "host_state": json.loads(
-                    state_source.read_text(encoding="utf-8")
-                ),
-            }
-    elif args.engagement_id:
-        payload = {
-            "events": _fetch_events(args.base_url, args.engagement_id),
-            "host_state": _fetch_host_state(args.base_url, args.engagement_id),
-        }
+    source = Path(args.events_json)
+    if source.suffix == ".gz":
+        with gzip.open(source, "rt", encoding="utf-8") as handle:
+            payload = json.load(handle)
     else:
-        parser.error("engagement_id or --events-json is required")
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    if args.host_state_json:
+        state_source = Path(args.host_state_json)
+        payload = {
+            **_mapping(payload),
+            "host_state": json.loads(
+                state_source.read_text(encoding="utf-8")
+            ),
+        }
     if args.write_compact_trace:
         _write_trace_file(args.write_compact_trace, compact_trace_payload(payload))
     if args.write_behavior_trace:

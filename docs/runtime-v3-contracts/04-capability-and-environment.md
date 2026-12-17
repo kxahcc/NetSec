@@ -84,6 +84,13 @@ initial model context while still allowing a run to discover the capability it
 needs. Explicitly requesting a pack outside the environment ceiling fails
 closed.
 
+The checked-in `kali-full` profile explicitly sets `approval_policy: auto`
+because it is an operator-owned local VM with an explicit engagement scope and
+tenancy boundary. That declaration is a deployment-policy property, not a
+Kernel shortcut: untrusted or multi-tenant environments must use a container or
+platform-enforced profile, and otherwise retain `manual` approval. A profile
+that omits the field fails closed to `manual`.
+
 Task type and Agent profile never filter the executable catalog. They provide
 role guidance, Skills, reflection/context policy and report classification only.
 The task's declared pack set intersected with the environment ceiling is the one

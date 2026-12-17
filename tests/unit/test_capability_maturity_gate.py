@@ -165,3 +165,114 @@ def test_maturity_gate_requires_runtime_ratchet_when_configured(tmp_path: Path) 
 
     assert report["passed"] is False
     assert report["checks"]["runtime_non_regression"] is False
+
+
+def test_maturity_gate_uses_runtime_v3_metrics_for_v3_scorecard(
+    tmp_path: Path,
+) -> None:
+    baseline = _write(
+        tmp_path / "baseline.json",
+        {
+            "core": [],
+            "extended": [],
+            "core_recall": 0.0,
+            "extended_recall": 0.0,
+            "unique_confirmed_count": 0,
+        },
+    )
+    candidate = _write(
+        tmp_path / "candidate.json",
+        {
+            "core": [],
+            "extended": [],
+            "core_recall": 0.0,
+            "extended_recall": 0.0,
+            "unique_confirmed_count": 0,
+        },
+    )
+    replay = _write(
+        tmp_path / "replay.json",
+        {
+            "schema_version": "netsec.runtime_v3_contract_replay/1",
+            "invariants_pass": True,
+            "behavior": {"passed": True, "failures": []},
+        },
+    )
+    scorecard = _write(
+        tmp_path / "scorecard.json",
+        {
+            "schema_version": "netsec.runtime_v3_acceptance_scorecard/1",
+            "overall": "PASS",
+            "runtime_metrics": {
+                "turn_count": 10,
+                "model_calls": 12,
+                "prompt_tokens": 100000,
+                "cached_prompt_tokens": 95000,
+                "uncached_prompt_tokens": 5000,
+                "completion_tokens": 1000,
+                "cache_hit_rate": 0.95,
+                "estimated_cost_usd": 0.01,
+                "contract_failure_count": 0,
+                "duplicate_action_count": 0,
+            },
+        },
+    )
+    runtime_baseline = _write(
+        tmp_path / "runtime-v3-metrics-baseline.json",
+        {
+            "schema_version": "netsec.runtime_v3_metrics_baseline/1",
+            "source_run": "runtime-v3-test",
+            "turn_count_ceiling": 96,
+            "model_calls_ceiling": 128,
+            "prompt_tokens_ceiling": 12000000,
+            "cache_hit_floor": 0.9,
+            "estimated_cost_usd_ceiling": 0.75,
+            "contract_failure_count_ceiling": 0,
+            "duplicate_action_count_ceiling": 0,
+        },
+    )
+
+    report = evaluate_maturity_gate(
+        candidate,
+        replay,
+        scorecard,
+        baselines=(baseline,),
+        runtime_baseline=runtime_baseline,
+    )
+
+    assert report["passed"] is True
+    assert report["checks"]["runtime_non_regression"] is True
+    assert report["runtime_v3_metrics"]["passed"] is True
+
+    degraded = _write(
+        tmp_path / "scorecard-degraded.json",
+        {
+            "schema_version": "netsec.runtime_v3_acceptance_scorecard/1",
+            "overall": "PASS",
+            "runtime_metrics": {
+                "turn_count": 10,
+                "model_calls": 12,
+                "prompt_tokens": 100000,
+                "cached_prompt_tokens": 70000,
+                "uncached_prompt_tokens": 30000,
+                "completion_tokens": 1000,
+                "cache_hit_rate": 0.7,
+                "estimated_cost_usd": 0.01,
+                "contract_failure_count": 0,
+                "duplicate_action_count": 0,
+            },
+        },
+    )
+    failed = evaluate_maturity_gate(
+        candidate,
+        replay,
+        degraded,
+        baselines=(baseline,),
+        runtime_baseline=runtime_baseline,
+    )
+    assert failed["passed"] is False
+    assert failed["checks"]["runtime_non_regression"] is False
+    assert any(
+        row.get("kind") == "cache_hit_regressed"
+        for row in failed["runtime_v3_metrics"]["failures"]
+    )

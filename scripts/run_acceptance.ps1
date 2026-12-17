@@ -8,7 +8,7 @@ param(
     [string]$RequirementLedger = "docs/runtime-v3-contracts/requirement-ledger.json",
     [string]$RuntimeOwnershipManifest = "docs/gates/runtime-ownership.json",
     [string]$CandidateProvenance = "",
-    [string]$RuntimeBaseline = "docs/gates/release-runtime-baseline.json",
+    [string]$RuntimeBaseline = "configs/runtime-v3-metrics-baseline.json",
     [string]$HoldoutReport = "artifacts/release-holdout-gate.json",
     [string]$RegressionReport = "artifacts/release-regression-gate.json",
     [string]$RegressionBaseline = "docs/gates/release-regression-baseline.json",
@@ -31,6 +31,8 @@ python -m pytest `
   tests/unit/test_host_stage_attack_channels.py `
   tests/unit/test_host_stage_next_action_codes.py `
   tests/unit/test_runtime_v3_execution.py `
+  tests/unit/test_runtime_v3_acceptance_report.py `
+  tests/unit/test_capability_maturity_gate.py `
   tests/unit/test_contract_audit.py `
   tests/unit/test_v2_contract_fixes.py `
   tests/unit/test_create_app_smoke.py `

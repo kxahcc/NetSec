@@ -1,64 +1,61 @@
 param(
-    [Parameter(Mandatory=$true)][string]$EngagementId,
+    [Parameter(Mandatory=$true)][string]$RunId,
+    [string]$BaseUrl = "http://127.0.0.1:18000",
     [int]$NoProgressSeconds = 300,
     [int]$PollSeconds = 30
 )
 
 $ErrorActionPreference = "Stop"
-$base = "http://127.0.0.1:18000"
-$progressEventTypes = @(
-    "agent_runtime.model_call_started",
-    "agent_runtime.tool_call_started",
-    "agent_runtime.tool_call_completed",
-    "agent_runtime.host_stage_node_executed",
-    "agent_runtime.worker_reported",
-    "agent_runtime.task_released",
-    "agent_runtime.task_leased",
-    "agent_runtime.model_call_failed",
-    "agent_runtime.tool_call_failed"
-)
+$base = $BaseUrl.TrimEnd("/")
+$encodedRun = [uri]::EscapeDataString($RunId)
+$runUri = "$base/runtime-v3/runs/$encodedRun"
+$terminalStatuses = @("succeeded", "partial", "failed", "cancelled")
 
-function Get-LatestProgressEpoch {
-    try {
-        $maxEpoch = 0
-        $cursor = $null
-        do {
-            $url = "$base/engagements/$EngagementId/events?limit=5000"
-            if ($cursor) { $url += "&after_event_id=$([uri]::EscapeDataString($cursor))" }
-            $resp = Invoke-RestMethod -UseBasicParsing $url
-            foreach ($e in $resp.events) {
-                if ($progressEventTypes -contains $e.event_type) {
-                    $ts = [DateTimeOffset]::Parse($e.created_at).ToUnixTimeSeconds()
-                    if ($ts -gt $maxEpoch) { $maxEpoch = $ts }
-                }
-            }
-            $cursor = $resp.next_cursor
-        } while ($resp.has_more)
-        return $maxEpoch
-    } catch {
-        return 0
-    }
+function Get-V3Run {
+    Invoke-RestMethod -UseBasicParsing -Method Get -Uri $runUri
 }
 
-$lastProgress = Get-LatestProgressEpoch
-if ($lastProgress -eq 0) { $lastProgress = [DateTimeOffset]::Now.ToUnixTimeSeconds() }
+$view = Get-V3Run
+$summary = $view.summary
+$lastRevision = [int64]$summary.revision
+$lastEvents = @($view.timeline).Count
+$lastProgress = [DateTimeOffset]::Now
 
 while ($true) {
-    Start-Sleep -Seconds $PollSeconds
-    $now = [DateTimeOffset]::Now.ToUnixTimeSeconds()
-    $idle = $now - $lastProgress
-    Write-Host ("[{0}] idle={1}s" -f (Get-Date -Format HH:mm:ss), $idle)
-
-    if ($idle -ge $NoProgressSeconds) {
-        Write-Host "NO-PROGRESS threshold reached; pausing engagement $EngagementId (resumable)"
-        # Pause only (resumable). Never cancel tasks: a benign watchdog stop must
-        # not destroy the run-agent / node tasks, otherwise resume is broken.
-        # Host run follows the worker pool via _sync_host_runs_with_pool_state.
-        $poolBody = @{ actor_id="operator"; enabled=$false; paused=$true; notes="watchdog no-progress pause"; reason="watchdog pause (resumable)" } | ConvertTo-Json
-        try { Invoke-RestMethod -UseBasicParsing -Method Put -Uri "$base/engagements/$EngagementId/agent-runtime/worker-pool" -ContentType "application/json" -Body $poolBody | Out-Null } catch {}
-        exit 2
+    $status = [string]$summary.status
+    if ($terminalStatuses -contains $status) {
+        Write-Host ("terminal status={0} reason={1} report={2} turns={3}" -f `
+            $status, $summary.terminal_reason, $view.report.status, $summary.turn_count)
+        if ($status -eq "succeeded") { exit 0 }
+        exit 1
     }
 
-    $latest = Get-LatestProgressEpoch
-    if ($latest -gt $lastProgress) { $lastProgress = $latest }
+    Start-Sleep -Seconds $PollSeconds
+    $view = Get-V3Run
+    $summary = $view.summary
+    $revision = [int64]$summary.revision
+    $events = @($view.timeline).Count
+    if ($revision -gt $lastRevision -or $events -gt $lastEvents) {
+        $lastRevision = $revision
+        $lastEvents = $events
+        $lastProgress = [DateTimeOffset]::Now
+    }
+
+    $idle = [int]([DateTimeOffset]::Now - $lastProgress).TotalSeconds
+    Write-Host ("[{0}] status={1} revision={2} turns={3} evidence={4} idle={5}s" -f `
+        (Get-Date -Format HH:mm:ss), $summary.status, $revision, `
+        $summary.turn_count, $summary.evidence_count, $idle)
+
+    if ($idle -ge $NoProgressSeconds) {
+        $pauseUri = $runUri + ":pause"
+        $body = @{ reason = "watchdog_no_progress" } | ConvertTo-Json
+        try {
+            Invoke-RestMethod -UseBasicParsing -Method Post -Uri $pauseUri `
+                -ContentType "application/json" -Body $body | Out-Null
+        } catch {
+            Write-Host "watchdog pause request failed: $($_.Exception.Message)"
+        }
+        Write-Host "NO-PROGRESS threshold reached; Runtime V3 run $RunId paused."
+        exit 2
+    }
 }

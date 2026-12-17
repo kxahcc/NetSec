@@ -109,10 +109,31 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "scripts/release_regression_gate.py",
             "scripts/deterministic_contract_replay.py",
             "scripts/holdout_gate.py",
+            "scripts/capability_maturity_gate.py",
         ),
         (
             "tests/unit/test_release_gate.py",
             "tests/unit/test_release_regression_gate.py",
+            "tests/unit/test_capability_maturity_gate.py",
+        ),
+    ),
+    (
+        (
+            "scripts/runtime_v3_acceptance_report.py",
+            "scripts/agent_acceptance_scorecard.py",
+            "scripts/host_contract_replay.py",
+            "scripts/cvebench_eval.py",
+            "scripts/check_dvwa_preflight.ps1",
+            "scripts/watch_dvwa_run.ps1",
+            "scripts/run_acceptance.ps1",
+        ),
+        (
+            "tests/unit/test_runtime_v3_acceptance_report.py",
+            "tests/unit/test_agent_acceptance_scorecard.py",
+            "tests/unit/test_host_contract_replay.py",
+            "tests/unit/test_capability_maturity_gate.py",
+            "tests/unit/test_release_gate.py",
+            "tests/guard/test_runtime_v3_acceptance_entrypoints.py",
         ),
     ),
     (
