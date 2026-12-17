@@ -404,7 +404,7 @@ class RuntimeV3ContextBuilder:
         )
         recent = tuple(observations[-recent_limit:])
         reflections = tuple(
-            _redact(item.summary[: min(self.summary_chars, 320)])
+            _redact(item.summary[: min(self.summary_chars, 200)])
             for item in observations
             if item.kind == "reflection" and item.summary
         )
@@ -467,8 +467,8 @@ class RuntimeV3ContextBuilder:
                 evidence_pointers.append(
                     {
                         "kind": evidence.kind,
-                        "target": _redact(evidence.target[:240]),
-                        "summary": _redact(evidence.summary[:240]),
+                        "target": _redact(evidence.target[:160]),
+                        "summary": _redact(evidence.summary[:160]),
                         "artifact_available": artifact is not None,
                         "artifact_ref": (
                             artifact.artifact_id if artifact is not None else ""
@@ -565,7 +565,7 @@ class RuntimeV3ContextBuilder:
                     "kind": _redact(str(item.get("kind") or "")),
                     "target": _redact(str(item.get("target") or "")),
                     "summary": _redact(
-                        str(item.get("summary") or "")[:240]
+                        str(item.get("summary") or "")[:160]
                     ),
                     "created_at": str(item.get("created_at") or ""),
                 }
