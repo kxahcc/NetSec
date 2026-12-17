@@ -2731,6 +2731,29 @@
       "verification_scope": "product"
     },
     {
+      "requirement_id": "V3-CAPABILITY-DEPTH-WAVE5",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; Wave 5 supply-chain, container, mobile and disk depth",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave5.py",
+        "tests/unit/test_runtime_v3_capability_depth_agent_path.py",
+        "tests/unit/test_runtime_v3_capability_packs.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/container_config_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/mobile_apk_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/forensics_disk_pack.py",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Wave 5 adds declarative read-only packs for resolved dependency/SBOM inventory, Dockerfile/Compose security metadata, APK/AXML manifest and package structure, and MBR/GPT plus common filesystem superblock inspection. Outputs are bounded and secret-redacted, do not fabricate vulnerability verdicts, and remain model-selected observations. Product-path tests prove model visibility, ToolRuntime execution, evidence capture and normal terminal completion without Kernel, Judge, termination, settlement, command-parser or frontend workflow branches.",
+      "verification_scope": "product"
+    },
+    {
       "requirement_id": "V3-NO-DOMAIN-WORKFLOW-GUARD",
       "phase": "3",
       "owner": "architecture",

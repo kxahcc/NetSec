@@ -96,6 +96,10 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "cloud-iac",
         "repair-projectgraph",
         "host-ad-ldif",
+        "supply-chain",
+        "container-config",
+        "mobile-apk",
+        "forensics-disk",
     )
 
 

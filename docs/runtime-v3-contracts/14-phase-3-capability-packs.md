@@ -113,6 +113,27 @@ Current first-party pack depth includes:
   base64 and URL forms. Common AD password-history/LAPS attributes are covered,
   every value/depth truncation is explicit, and malformed records with
   attributes but no DN produce a parse error rather than silent field loss.
+- dependency lockfile and SBOM inspection in `supply-chain`, projecting resolved
+  npm/yarn/pnpm, Poetry/uv, Cargo, Go and Pipfile components plus CycloneDX/SPDX
+  SBOM records. Resolved URLs are stripped of credentials, output is deduplicated
+  and bounded, and no vulnerability verdict is fabricated without an external
+  advisory oracle;
+- Dockerfile and Docker Compose inspection in `container-config`, projecting
+  multi-stage build instructions, image pinning, users, exposed ports, mounts,
+  capabilities, namespaces, environment key sensitivity and mount/mode facts.
+  Secret-like values are redacted, YAML/JSON types fail closed, and security
+  hints remain observations for the model rather than accepted findings;
+- APK structural and manifest inspection in `mobile-apk`, reading ZIP metadata
+  without extraction and supporting plain or Android binary XML manifests to
+  project package/SDK identity, permissions, declared/de-facto exported state,
+  intent filters/deep links, DEX/native ABI inventory and v1 signature-file
+  presence. The capability does not claim cryptographic signature validity
+  without an explicit verifier;
+- disk-image layout inspection in `forensics-disk`, validating MBR/GPT tables
+  and optional CRC/range invariants, then projecting bounded ext2/3/4, NTFS,
+  FAT32, XFS and Btrfs superblock metadata at partition starts. Images are
+  opened read-only with bounded seeks; no partition is mounted and no image byte
+  is modified.
 
 `capability.search` returns the manifest hash and provenance for each match and
 records the full active manifests in its observation. Activation includes the
@@ -123,7 +144,7 @@ These domain primitives are regression fixtures for the capability-pack
 boundary. Later capability waves add declarative packs and provider handlers
 without modifying Kernel, Judge, termination, settlement or command parsing.
 
-Every Wave 3/Wave 4 capability is also exercised through the product run manager,
+Every Wave 3/Wave 4/Wave 5 capability is also exercised through the product run manager,
 model-visible capability catalog, ToolRuntime, evidence ledger and model
 observation tail. Unit-level handler checks alone cannot close the capability
 requirements.

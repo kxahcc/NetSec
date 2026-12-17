@@ -4,6 +4,7 @@ import base64
 import binascii
 from pathlib import Path
 from typing import Any, Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
@@ -16,6 +17,33 @@ from .arguments import CapabilityArgumentError
 
 TEXT_INPUT_LIMIT = 2 * 1024 * 1024
 BINARY_INPUT_LIMIT = 32 * 1024 * 1024
+
+
+def bounded_text(value: Any, limit: int = 512) -> str:
+    return str(value or "").strip()[:limit]
+
+
+def safe_url(value: Any, limit: int = 2048) -> str:
+    raw = bounded_text(value, limit)
+    if not raw:
+        return ""
+    if "://" in raw:
+        try:
+            parsed = urlsplit(raw)
+            host = parsed.hostname or ""
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            port = f":{parsed.port}" if parsed.port else ""
+            return urlunsplit(
+                (parsed.scheme, f"{host}{port}", parsed.path, "", "")
+            )[:512]
+        except ValueError:
+            return "[redacted-url]"
+    if "@" in raw:
+        prefix, _, host = raw.rpartition("@")
+        if ":" in prefix and prefix.casefold() != "git":
+            return f"[redacted]@{host}"[:512]
+    return raw[:512]
 
 
 def descriptor(

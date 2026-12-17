@@ -22,7 +22,11 @@ from .ad_ldif_pack import build_ad_ldif_pack
 from .api_graphql_pack import build_api_graphql_pack
 from .binary_format_pack import build_binary_format_pack
 from .cloud_iac_pack import build_cloud_iac_pack
+from .container_config_pack import build_container_config_pack
 from .crypto_rsa_pack import build_crypto_rsa_pack
+from .dependency_lock_pack import build_dependency_lock_pack
+from .mobile_apk_pack import build_mobile_apk_pack
+from .forensics_disk_pack import build_forensics_disk_pack
 from .domain_primitives import (
     archive_list,
     binary_inspect,
@@ -1203,6 +1207,10 @@ def build_domain_pack_registry(
             build_cloud_iac_pack(workspace),
             build_repair_project_pack(workspace),
             build_ad_ldif_pack(workspace),
+            build_dependency_lock_pack(workspace),
+            build_container_config_pack(workspace),
+            build_mobile_apk_pack(workspace),
+            build_forensics_disk_pack(workspace),
         )
     )
     packs.extend(extra_packs)

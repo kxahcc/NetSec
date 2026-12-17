@@ -38,6 +38,10 @@ profiles:
       - cloud-iac
       - repair-projectgraph
       - host-ad-ldif
+      - supply-chain
+      - container-config
+      - mobile-apk
+      - forensics-disk
     available_providers: [internal_service, native_process, python_runtime]
   container-portable:
     kind: container
@@ -76,6 +80,10 @@ profiles:
       - cloud-iac
       - repair-projectgraph
       - host-ad-ldif
+      - supply-chain
+      - container-config
+      - mobile-apk
+      - forensics-disk
     available_providers: [internal_service, container_process, python_runtime]
     limits:
       container:

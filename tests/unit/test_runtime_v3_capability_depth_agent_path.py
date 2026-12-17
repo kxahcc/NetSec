@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import struct
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +150,68 @@ def _build_case(case_id: str, workspace: Path) -> dict[str, Any]:
                 "sAMAccountName: fixture\n"
             )
         }
+    if case_id == "lock":
+        (workspace / "package-lock.json").write_text(
+            json.dumps(
+                {
+                    "lockfileVersion": 3,
+                    "packages": {
+                        "": {"name": "fixture"},
+                        "node_modules/alpha": {"version": "1.2.3"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        return {"path": "package-lock.json"}
+    if case_id == "sbom":
+        return {
+            "data": json.dumps(
+                {
+                    "bomFormat": "CycloneDX",
+                    "specVersion": "1.6",
+                    "components": [
+                        {
+                            "type": "library",
+                            "name": "openssl",
+                            "version": "3.0.1",
+                            "purl": "pkg:generic/openssl@3.0.1",
+                        }
+                    ],
+                }
+            )
+        }
+    if case_id == "dockerfile":
+        return {
+            "data": "FROM alpine:3.20\nUSER 10001\nCMD [\"true\"]\n",
+        }
+    if case_id == "compose":
+        (workspace / "compose.yaml").write_text(
+            "services:\n  app:\n    image: alpine:3.20\n    read_only: true\n    user: '10001'\n",
+            encoding="utf-8",
+        )
+        return {"path": "compose.yaml"}
+    if case_id == "apk":
+        apk = workspace / "fixture.apk"
+        manifest = (
+            '<manifest package="com.example.product" '
+            'xmlns:android="http://schemas.android.com/apk/res/android">'
+            '<application><activity android:name=".Main" android:exported="true"/>'
+            '</application></manifest>'
+        )
+        with zipfile.ZipFile(apk, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("AndroidManifest.xml", manifest)
+            archive.writestr("classes.dex", b"dex\n035\x00fixture")
+        return {"path": "fixture.apk"}
+    if case_id == "disk":
+        image = bytearray(1024 * 1024)
+        superblock = 1024
+        struct.pack_into("<H", image, superblock + 56, 0xEF53)
+        struct.pack_into("<I", image, superblock + 24, 2)
+        struct.pack_into("<I", image, superblock + 96, 0x40)
+        image[superblock + 120 : superblock + 125] = b"ROOT"
+        (workspace / "disk.img").write_bytes(image)
+        return {"path": "disk.img"}
     raise AssertionError(f"unknown capability depth case: {case_id}")
 
 
@@ -162,6 +226,12 @@ def _build_case(case_id: str, workspace: Path) -> dict[str, Any]:
         ("terraform", "cloud-iac", "cloud.terraform.inspect", "cloud"),
         ("repair", "repair-projectgraph", "repair.project.inspect", "repair"),
         ("ldif", "host-ad-ldif", "ad.ldap.ldif.inspect", "host"),
+        ("lock", "supply-chain", "supply_chain.lock.inspect", "vulnerability_discovery"),
+        ("sbom", "supply-chain", "supply_chain.sbom.inspect", "vulnerability_discovery"),
+        ("dockerfile", "container-config", "container.dockerfile.inspect", "cloud"),
+        ("compose", "container-config", "container.compose.inspect", "cloud"),
+        ("apk", "mobile-apk", "mobile.apk.inspect", "reverse"),
+        ("disk", "forensics-disk", "forensics.disk.layout.inspect", "forensics"),
     ],
 )
 def test_wave3_wave4_capability_reaches_model_evidence_and_terminal_path(

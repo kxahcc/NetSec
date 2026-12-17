@@ -86,6 +86,10 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
         "cloud-iac",
         "repair-projectgraph",
         "host-ad-ldif",
+        "supply-chain",
+        "container-config",
+        "mobile-apk",
+        "forensics-disk",
     )
 
     capabilities = (
@@ -210,6 +214,10 @@ def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:
         "cloud_iac_pack.py",
         "repair_project_pack.py",
         "ad_ldif_pack.py",
+        "dependency_lock_pack.py",
+        "container_config_pack.py",
+        "mobile_apk_pack.py",
+        "forensics_disk_pack.py",
     ):
         path = RUNTIME / name
         source = path.read_text(encoding="utf-8")

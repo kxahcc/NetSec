@@ -74,6 +74,10 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "cloud-iac",
         "repair-projectgraph",
         "host-ad-ldif",
+        "supply-chain",
+        "container-config",
+        "mobile-apk",
+        "forensics-disk",
     ]
     assert set(config["runtime"]) == {
         "environment",

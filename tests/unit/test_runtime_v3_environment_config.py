@@ -38,6 +38,10 @@ def test_default_environment_is_loaded_from_the_runtime_config() -> None:
         "cloud-iac",
         "repair-projectgraph",
         "host-ad-ldif",
+        "supply-chain",
+        "container-config",
+        "mobile-apk",
+        "forensics-disk",
     } <= set(environment.limits["allowed_packs"])
     assert all(
         not str(item).startswith("reviewed-")
@@ -174,3 +178,4 @@ def test_portable_container_profile_uses_the_current_container_boundary(
     assert environment.limits["container"]["mode"] == "current"
     assert environment.limits["approval_policy"] == "auto"
     assert "forensics-sqlite" in environment.limits["allowed_packs"]
+    assert "forensics-disk" in environment.limits["allowed_packs"]

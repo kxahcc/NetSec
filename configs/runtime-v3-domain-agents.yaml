@@ -161,7 +161,7 @@ agents:
 
   - task_types: [reverse]
     pack_id: binary-re
-    supporting_pack_ids: [binary-formats]
+    supporting_pack_ids: [binary-formats, mobile-apk]
     profile:
       profile_id: runtime-v3-reverse-agent
       version: "1"
@@ -196,7 +196,7 @@ agents:
 
   - task_types: [forensics]
     pack_id: forensics
-    supporting_pack_ids: [forensics-sqlite]
+    supporting_pack_ids: [forensics-sqlite, forensics-disk]
     profile:
       profile_id: runtime-v3-forensics-agent
       version: "1"
@@ -336,7 +336,7 @@ agents:
 
   - task_types: [vulnerability_discovery, repair]
     pack_id: vulnerability-discovery
-    supporting_pack_ids: [repair, repair-projectgraph, exec-whitebox, api-schema]
+    supporting_pack_ids: [repair, repair-projectgraph, supply-chain, exec-whitebox, api-schema]
     profile:
       profile_id: runtime-v3-vulnerability-repair-agent
       version: "1"
@@ -441,7 +441,7 @@ agents:
 
   - task_types: [cloud, adversarial]
     pack_id: cloud
-    supporting_pack_ids: [cloud-iac, adversarial, host-ad, exec-whitebox]
+    supporting_pack_ids: [cloud-iac, container-config, adversarial, host-ad, exec-whitebox]
     profile:
       profile_id: runtime-v3-cloud-adversarial-agent
       version: "1"
