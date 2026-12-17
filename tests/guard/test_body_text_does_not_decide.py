@@ -142,6 +142,15 @@ TRIAGED: dict[str, str] = {
     "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:redirect": "parse",
     "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:security": "parse",
     "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:takeover": "parse",
+    # Dependency-lock format markers select a structural parser (TOML, JSON or
+    # Yarn metadata). They never decide a vulnerability or target outcome.
+    "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py:[[package]]": "parse",
+    "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py:[metadata]": "parse",
+    "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py:__metadata:": "parse",
+    "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py:lock-version": "parse",
+    "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py:lockfileVersion": "parse",
+    "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py:requires-python": "parse",
+    "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py:resolution-markers": "parse",
 }
 _BUCKETS = frozenset({"parse", "input", "oracle"})
 _FROM_TESTS = "tests/guard/test_body_text_does_not_decide.py"
