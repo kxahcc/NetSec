@@ -27,7 +27,10 @@ followed by its observation and is serialized as an append-only prefix. Assistan
 history never contains the runtime transcript wrapper (`entry_type`, `turn`,
 `content`) or platform-owned fields such as `evidence_refs`. The compact
 current-state tail contains only per-turn state, evaluator feedback, memory,
-mutation guidance and compressed evidence pointers. The measured steady-state
+mutation guidance and a bounded projection of the newest evidence pointers.
+Every observation history row retains its opaque `artifact_ref`, so older
+evidence remains reachable without repeating the full pointer set in every
+prompt. The measured steady-state
 prompt-cache floor is 90%, with real provider validation required for a release
 candidate.
 

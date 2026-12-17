@@ -252,7 +252,15 @@ def _observation_history_item(
     summary_chars: int,
     output_excerpt_chars: int,
 ) -> dict[str, Any]:
-    return {
+    artifact_ref = next(
+        (
+            evidence.artifact.artifact_id
+            for evidence in item.evidence_refs
+            if evidence.artifact is not None
+        ),
+        item.artifact_refs[0].artifact_id if item.artifact_refs else "",
+    )
+    result = {
         "entry_type": "observation",
         "step": item.step,
         "kind": item.kind,
@@ -270,6 +278,9 @@ def _observation_history_item(
         "has_evidence": bool(item.evidence_refs),
         "has_artifact": bool(item.artifact_refs),
     }
+    if artifact_ref:
+        result["artifact_ref"] = artifact_ref
+    return result
 
 
 @dataclass(frozen=True)

@@ -4100,10 +4100,12 @@ current-state 都无法命中缓存，这是 cache 远低于 90% 的结构性根
 - immutable task/Role/Skill/action program 之后追加确定性的 active capability/CLI
   catalog 缓存段；同 pack 集下保持稳定，pack 激活只改变该后缀一次；模型目录不再在
   volatile tail 重复；
-- evidence pointer 压缩为最多 240 字符的定位摘要，移除 prompt 不需要的 artifact hash；
-  volatile tail 只保留逐轮状态、反馈、memory 与短指针；
+- evidence pointer 压缩为最多 160 字符的定位摘要，移除 prompt 不需要的 artifact hash；
+  每条 observation history 保留 opaque `artifact_ref`，volatile tail 只重复最近 2 条
+  pointer 和总数，旧证据仍可从 append-only history 读取；
 - 新增真实失败形状回归：assistant history 无 wrapper、无平台字段、37 个能力与 32 轮
-  append-only 历史下 cache 复用>=90%，capability catalog 变化不改变 task program 前缀。
+  append-only 历史（含 32 个 evidence pointers）下 cache 复用>=90%，capability catalog
+  变化不改变 task program 前缀。
 
 定向验证：上下文、Kernel、执行、架构合同、ViewModel、文档、计划合同和文本/DSL 守卫
 共 `145 passed, 1 skipped`；Ruff 与 `git diff --check` 通过。修复尚未宣称 live 通过，

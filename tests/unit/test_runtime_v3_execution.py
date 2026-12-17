@@ -778,6 +778,16 @@ def test_model_call_action_history_is_actual_json_and_append_only() -> None:
         for index in range(37)
     )
     history_rows: list[dict[str, object]] = []
+    evidence_pointers = tuple(
+        {
+            "kind": "http_response",
+            "target": "https://target.test/very/long/path/for/cache-boundary",
+            "summary": f"evidence-{index} " + ("x" * 148),
+            "artifact_available": True,
+            "artifact_ref": f"artifact-{index}",
+        }
+        for index in range(32)
+    )
     for index in range(16):
         history_rows.append(
             {
@@ -813,6 +823,7 @@ def test_model_call_action_history_is_actual_json_and_append_only() -> None:
                 objective="Keep an append-only action history.",
                 task_type="web",
                 history=tuple(history_rows[:count]),
+                evidence_pointers=evidence_pointers,
             ),
             capabilities,
         )
@@ -849,6 +860,12 @@ def test_model_call_action_history_is_actual_json_and_append_only() -> None:
             assert isinstance(parsed["arguments"]["index"], int)
             assert "entry_type" not in content
             assert "evidence_refs" not in content
+
+    current_state = _parse_json_object(
+        calls[-1][-1]["content"].removeprefix("Current state: ")
+    )
+    assert current_state["evidence_pointer_count"] == 32
+    assert len(current_state["evidence_pointers"]) == 2
 
 
 def test_model_call_projects_semantic_evidence_and_memory_without_platform_ids() -> (

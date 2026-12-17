@@ -23,6 +23,7 @@ from .costing import estimate_llm_cost
 
 
 CostEstimator = Callable[[str, str, int, int, int], float]
+RECENT_EVIDENCE_POINTER_LIMIT = 2
 
 
 def _loads_json_with_safe_repair(candidate: str) -> Any:
@@ -271,6 +272,7 @@ class OpenAICompatibleModelCall:
         history_payload = _model_history_projection(context_payload.pop("history", []))
         context_payload.pop("latest_observations", None)
         evidence_pointers = list(context_payload.pop("evidence_pointers", []) or ())
+        evidence_pointer_count = len(evidence_pointers)
         memory_records = list(context_payload.pop("memory_records", []) or ())
         guidance = list(context_payload.get("guidance") or [])
         workboard = context_payload.get("workboard")
@@ -384,7 +386,11 @@ class OpenAICompatibleModelCall:
             "evaluator_feedback": _evaluator_feedback_projection(
                 context_payload.get("latest_evaluator_feedback")
             ),
-            "evidence_pointers": evidence_pointers,
+            # Older pointers are already append-only in observation history
+            # (with their opaque artifact_ref). Repeating the full pointer set
+            # in every tail would destroy the 90% prompt-cache floor.
+            "evidence_pointers": evidence_pointers[:RECENT_EVIDENCE_POINTER_LIMIT],
+            "evidence_pointer_count": evidence_pointer_count,
             "memory": memory_records,
             "restoration_required": restoration_required,
             "unavailable_tools": capability_health,

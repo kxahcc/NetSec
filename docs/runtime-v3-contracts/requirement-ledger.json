@@ -3067,7 +3067,7 @@
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,
-      "notes": "Task, Role/Skill and action-protocol semantics stay in the immutable stable prefix. Active capability schemas and professional command rows follow as a deterministic cacheable system suffix; pack activation changes only that suffix. The volatile tail retains per-turn state and compressed evidence pointers.",
+      "notes": "Task, Role/Skill and action-protocol semantics stay in the immutable stable prefix. Active capability schemas and professional command rows follow as a deterministic cacheable system suffix; pack activation changes only that suffix. The volatile tail retains per-turn state and a bounded recent evidence-pointer projection while history rows keep opaque artifact refs.",
       "verification_scope": "kernel"
     },
     {
