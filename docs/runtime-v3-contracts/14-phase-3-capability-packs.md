@@ -249,6 +249,32 @@ release unit suite and holdout suite are green on a clean commit. A phase slice
 that requires a new Host claim contract, settlement branch, benchmark-name
 branch or model-command parser is an architecture regression and is rejected.
 
+## Capability projection audit closure
+
+A capability pack or provider requirement cannot be marked `verified` from
+product-path success alone. Before verification, every projection must also
+pass an adversarial audit-closure matrix:
+
+- every structural cap has a fail-first projection test; the exact-limit case
+  must not false-truncate, the over-limit case must set the relevant and
+  top-level `truncated` flags, and source/projected counts must agree;
+- wrong collection types, corrupt containers and malformed records fail as
+  typed `invalid_argument` or an explicit issue, never as `tool_crashed` or a
+  silently empty result;
+- the redaction corpus covers URL userinfo/query, ordinary key/value forms,
+  quoted and escaped JSON, long CLI secret flags and authorization schemes;
+  serialized observations must not contain any corpus secret;
+- semantic countercases such as `NONE`, empty, disabled and deletion markers
+  are distinguished from missing fields and must not produce inverted facts;
+- flattening list caps must inspect all source entries needed to preserve
+  identity (for example SPDX PURLs) or explicitly report incomplete inspection;
+- after implementation tests pass, an independent read-only re-audit must
+  attempt counterexamples outside the checked-in happy paths. A green full
+  release gate does not close an open audit finding.
+
+Any failed item reopens all affected capability-wave ledger entries, blocks the
+next wave and blocks live acceptance until fixed and re-audited.
+
 ## Domain acceptance
 
 Each domain has an independent toy task using the same AgentKernel and

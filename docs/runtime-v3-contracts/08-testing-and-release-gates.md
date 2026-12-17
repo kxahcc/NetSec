@@ -4,6 +4,8 @@
 
 - unit contracts and schema roundtrips;
 - provider/capability fault injection;
+- adversarial capability projection tests for caps, counts, redaction, malformed
+  input, semantic negations and exact-limit boundaries;
 - event idempotency and crash recovery;
 - fake-provider end-to-end vertical slice;
 - golden trace replay;
@@ -18,6 +20,10 @@
 - zero active task/lease after terminal;
 - 100% mutation cleanup verification;
 - 100% evidence binding for accepted findings;
+- every bounded projection propagates `truncated` and truthful source/projected
+  counts; secret-redaction corpus checks are release blockers;
+- malformed target/tool data produces typed failure or explicit issues, never a
+  silent empty projection or provider crash;
 - zero target/benchmark literals in Agent core;
 - new unknown scenario requires no Agent/Judge/frontend core edits;
 - cache/turn/call/cost must meet or improve the frozen ratchet;

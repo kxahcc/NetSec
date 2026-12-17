@@ -2806,6 +2806,36 @@
       "verification_scope": "product"
     },
     {
+      "requirement_id": "V3-CAPABILITY-DEPTH-WAVE5-7-AUDIT-CLOSURE",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "08-testing-and-release-gates; 14-phase-3-capability-packs; Wave 5-7 projection audit closure",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_depth_audit_closure.py",
+        "tests/unit/test_runtime_v3_capability_depth_wave5.py",
+        "tests/unit/test_runtime_v3_capability_depth_wave6.py",
+        "tests/unit/test_runtime_v3_capability_depth_wave7.py",
+        "tests/unit/test_runtime_v3_capability_depth_agent_path.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/evidence_redaction.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/container_config_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/pwn_core_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/browser_forensics_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/api_contract_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/sarif_osv_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/junit_evidence_pack.py",
+        "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
+        "docs/runtime-v3-contracts/08-testing-and-release-gates.md"
+      ],
+      "blocking": true,
+      "notes": "Independent Wave 5-7 re-audit found and closed secret-redaction holes, silent structural caps, count mismatches, semantic inversions, malformed-input provider crashes and YAML numeric-key/message-map edge cases. A shared redaction implementation now covers URL, ordinary, quoted/escaped JSON, CLI long-flag and authorization-scheme secrets; caps propagate top-level truncation and truthful counts; malformed/corrupt inputs produce typed invalid_argument or explicit issues. The capability projection audit-closure matrix is now a mandatory verification gate before later waves or live acceptance.",
+      "verification_scope": "product"
+    },
+    {
       "requirement_id": "V3-NO-DOMAIN-WORKFLOW-GUARD",
       "phase": "3",
       "owner": "architecture",

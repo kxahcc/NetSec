@@ -4,129 +4,20 @@ import io
 import json
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from .arguments import CapabilityArgumentError
-from .capability_pack_support import bounded_text, safe_url, workspace_path
+from .capability_pack_support import workspace_path
+from .evidence_redaction import (
+    is_sensitive_key as is_sensitive_key,
+    redact_evidence_text as redact_evidence_text,
+    redact_evidence_value as redact_evidence_value,
+)
 
 
 _XML_FORBIDDEN = re.compile(r"<!DOCTYPE|<!ENTITY", re.IGNORECASE)
-_URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
-_TRAILING_URL_PUNCTUATION = ".,;:!?)]}"
-_SECRET_ASSIGNMENT = re.compile(
-    r"(?i)(?P<name>(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,64}"
-    r"(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|"
-    r"authorization|cookie|password|passwd|secret|token|credential)"
-    r"[A-Za-z0-9_.-]{0,64})(?P<separator>\s*[:=]\s*)"
-    r"(?P<value>(?:(?:bearer|basic)\s+)?[^\s,;]+)"
-)
-_SECRET_CLI_FLAG = re.compile(
-    r"(?i)(?P<name>--?[A-Za-z0-9_-]{0,64}"
-    r"(?:api[-_]?key|access[-_]?key|private[-_]?key|secret[-_]?key|"
-    r"authorization|cookie|password|passwd|secret|token|credential)"
-    r"[A-Za-z0-9_-]{0,64})(?P<separator>\s+|=)(?P<value>[^\s,;]+)"
-)
-_SENSITIVE_KEY_PARTS = (
-    "apikey",
-    "accesskey",
-    "privatekey",
-    "secretkey",
-    "password",
-    "passwd",
-    "secret",
-    "token",
-    "authorization",
-    "cookie",
-    "credential",
-)
-
-
-def is_sensitive_key(value: Any) -> bool:
-    normalized = re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
-    return any(part in normalized for part in _SENSITIVE_KEY_PARTS)
-
-
-def _redact_url(match: re.Match[str]) -> str:
-    raw = match.group(0)
-    trailing = ""
-    while raw and raw[-1] in _TRAILING_URL_PUNCTUATION:
-        trailing = raw[-1] + trailing
-        raw = raw[:-1]
-    return safe_url(raw) + trailing
-
-
-def redact_evidence_text(value: Any, limit: int = 1024) -> str:
-    text = str(value or "")
-    if not text:
-        return ""
-    text = _URL_PATTERN.sub(_redact_url, text)
-    text = _SECRET_ASSIGNMENT.sub(
-        lambda match: (
-            f"{match.group('name')}{match.group('separator')}[REDACTED]"
-        ),
-        text,
-    )
-    text = _SECRET_CLI_FLAG.sub(
-        lambda match: (
-            f"{match.group('name')}{match.group('separator')}[REDACTED]"
-        ),
-        text,
-    )
-    return bounded_text(text, limit)
-
-
-def redact_evidence_value(
-    value: Any,
-    *,
-    key: str = "",
-    max_items: int = 32,
-    max_text: int = 1024,
-    depth: int = 0,
-) -> Any:
-    if key and is_sensitive_key(key):
-        return "[REDACTED]"
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    if isinstance(value, str):
-        return redact_evidence_text(value, max_text)
-    if isinstance(value, Mapping):
-        if depth >= 4:
-            return {"truncated": True, "field_count": len(value)}
-        result: dict[str, Any] = {}
-        keys = sorted(str(item) for item in value)
-        for child_key in keys[:max_items]:
-            child = value.get(child_key)
-            if child is None and child_key not in value:
-                matches = [raw for raw in value if str(raw) == child_key]
-                child = value[matches[0]] if matches else None
-            result[child_key] = redact_evidence_value(
-                child,
-                key=child_key,
-                max_items=max_items,
-                max_text=max_text,
-                depth=depth + 1,
-            )
-        if len(keys) > max_items:
-            result["_omitted_fields"] = len(keys) - max_items
-        return result
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        projected = [
-            redact_evidence_value(
-                item,
-                max_items=max_items,
-                max_text=max_text,
-                depth=depth + 1,
-            )
-            for item in value[:max_items]
-        ]
-        if len(value) > max_items:
-            return {"items": projected, "omitted_items": len(value) - max_items}
-        return projected
-    return redact_evidence_text(value, max_text)
-
-
 def _decode_input_bytes(
     data: bytes,
     *,

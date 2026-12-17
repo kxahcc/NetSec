@@ -118,7 +118,7 @@ def _summary_from_urls(urls: list[str]) -> tuple[dict[str, int], bool]:
             counts[host] += 1
     return (
         dict(sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:128]),
-        len(urls) > HISTORY_SCAN_LIMIT,
+        len(counts) > 128,
     )
 
 
@@ -142,7 +142,7 @@ def _cookie_summary(
     return (
         total,
         dict(sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:128]),
-        len(rows) > COOKIE_HOST_SCAN_LIMIT,
+        len(rows) > COOKIE_HOST_SCAN_LIMIT or len(counts) > 128,
     )
 
 
@@ -152,10 +152,12 @@ def _chromium_history(connection: sqlite3.Connection, *, limit: int) -> dict[str
         "urls",
         ["url", "title", "visit_count", "last_visit_time"],
         order_by="last_visit_time",
-        limit=HISTORY_SCAN_LIMIT,
+        limit=HISTORY_SCAN_LIMIT + 1,
     )
-    urls = [str(_row(row, "url", "") or "") for row in rows]
-    top_hosts, summary_truncated = _summary_from_urls(urls)
+    scan_truncated = len(rows) > HISTORY_SCAN_LIMIT
+    scan_rows = rows[:HISTORY_SCAN_LIMIT]
+    urls = [str(_row(row, "url", "") or "") for row in scan_rows]
+    top_hosts, host_truncated = _summary_from_urls(urls)
     tables = _tables(connection)
     return {
         "epoch": "chromium_1601_microseconds",
@@ -172,7 +174,7 @@ def _chromium_history(connection: sqlite3.Connection, *, limit: int) -> dict[str
             for row in rows[:limit]
         ],
         "top_hosts": top_hosts,
-        "truncated": bool(summary_truncated or "visits" not in tables),
+        "truncated": bool(scan_truncated or host_truncated or "visits" not in tables),
     }
 
 
@@ -182,10 +184,12 @@ def _firefox_history(connection: sqlite3.Connection, *, limit: int) -> dict[str,
         "moz_places",
         ["url", "title", "visit_count", "last_visit_date"],
         order_by="last_visit_date",
-        limit=HISTORY_SCAN_LIMIT,
+        limit=HISTORY_SCAN_LIMIT + 1,
     )
-    urls = [str(_row(row, "url", "") or "") for row in rows]
-    top_hosts, summary_truncated = _summary_from_urls(urls)
+    scan_truncated = len(rows) > HISTORY_SCAN_LIMIT
+    scan_rows = rows[:HISTORY_SCAN_LIMIT]
+    urls = [str(_row(row, "url", "") or "") for row in scan_rows]
+    top_hosts, host_truncated = _summary_from_urls(urls)
     return {
         "epoch": "unix_microseconds",
         "total_urls": int(connection.execute("SELECT COUNT(*) FROM moz_places").fetchone()[0]),
@@ -203,32 +207,46 @@ def _firefox_history(connection: sqlite3.Connection, *, limit: int) -> dict[str,
             for row in rows[:limit]
         ],
         "top_hosts": top_hosts,
-        "truncated": bool(summary_truncated),
+        "truncated": bool(scan_truncated or host_truncated),
     }
 
 
-def _chromium_downloads(connection: sqlite3.Connection, *, limit: int) -> list[dict[str, Any]]:
+def _chromium_downloads(
+    connection: sqlite3.Connection,
+    *,
+    limit: int,
+) -> tuple[list[dict[str, Any]], bool]:
     tables = _tables(connection)
     if "downloads" not in tables:
-        return []
+        return [], False
     rows = _fetch_rows(
         connection,
         "downloads",
         ["id", "current_path", "target_path", "start_time", "end_time", "received_bytes", "total_bytes", "state", "danger_type", "mime_type", "tab_url", "tab_referrer_url"],
         order_by="start_time",
-        limit=limit,
+        limit=limit + 1,
     )
+    truncated = len(rows) > limit
+    rows = rows[:limit]
     chains: dict[int, list[str]] = {}
+    selected_ids = [int(_row(row, "id", 0) or 0) for row in rows]
     if "downloads_url_chains" in tables and {
         "id", "chain_index", "url"
     } <= _columns(connection, "downloads_url_chains"):
-        chain_rows = connection.execute(
-            "SELECT id, chain_index, url FROM downloads_url_chains ORDER BY id, chain_index LIMIT ?",
-            (min(limit * 4, 2000),),
-        ).fetchall()
-        for row in chain_rows:
-            chains.setdefault(int(row["id"]), []).append(_safe_history_url(row["url"]))
-    return [
+        if selected_ids:
+            chain_limit = max(1, min(limit * 4, 2000))
+            placeholders = ",".join("?" for _ in selected_ids)
+            chain_rows = connection.execute(
+                "SELECT id, chain_index, url FROM downloads_url_chains "
+                f"WHERE id IN ({placeholders}) ORDER BY id, chain_index LIMIT ?",
+                (*selected_ids, chain_limit + 1),
+            ).fetchall()
+            if len(chain_rows) > chain_limit:
+                truncated = True
+                chain_rows = chain_rows[:chain_limit]
+            for row in chain_rows:
+                chains.setdefault(int(row["id"]), []).append(_safe_history_url(row["url"]))
+    output = [
         {
             "id": int(_row(row, "id", 0) or 0),
             "current_path": bounded_text(_row(row, "current_path", ""), 512),
@@ -246,9 +264,14 @@ def _chromium_downloads(connection: sqlite3.Connection, *, limit: int) -> list[d
         }
         for row in rows
     ]
+    return output, truncated
 
 
-def _firefox_downloads(connection: sqlite3.Connection, *, limit: int) -> list[dict[str, Any]]:
+def _firefox_downloads(
+    connection: sqlite3.Connection,
+    *,
+    limit: int,
+) -> tuple[list[dict[str, Any]], bool]:
     tables = _tables(connection)
     if "moz_downloads" in tables:
         rows = _fetch_rows(
@@ -256,8 +279,10 @@ def _firefox_downloads(connection: sqlite3.Connection, *, limit: int) -> list[di
             "moz_downloads",
             ["id", "source", "target", "startTime", "endTime", "state", "currBytes", "maxBytes"],
             order_by="startTime",
-            limit=limit,
+            limit=limit + 1,
         )
+        truncated = len(rows) > limit
+        rows = rows[:limit]
         return [
             {
                 "id": int(_row(row, "id", 0) or 0),
@@ -270,19 +295,23 @@ def _firefox_downloads(connection: sqlite3.Connection, *, limit: int) -> list[di
                 "end_time": _timestamp(_row(row, "endTime"), _UNIX_EPOCH),
             }
             for row in rows
-        ]
+        ], truncated
     if "moz_annos" not in tables or "moz_places" not in tables:
-        return []
+        return [], False
     required_anno_columns = {"place_id", "anno_attribute", "content", "dateAdded"}
     if not required_anno_columns <= _columns(connection, "moz_annos"):
-        return []
+        return [], False
+    if "url" not in _columns(connection, "moz_places"):
+        return [], False
     rows = connection.execute(
         "SELECT p.url AS page_url, a.anno_attribute AS attribute, a.content AS content "
         "FROM moz_annos a JOIN moz_places p ON p.id = a.place_id "
         "WHERE a.anno_attribute IN ('downloads/destinationFileURI', 'downloads/metaData') "
         "ORDER BY a.dateAdded DESC LIMIT ?",
-        (limit,),
+        (limit + 1,),
     ).fetchall()
+    truncated = len(rows) > limit
+    rows = rows[:limit]
     output: list[dict[str, Any]] = []
     for row in rows:
         attribute = str(row["attribute"] or "")
@@ -301,17 +330,27 @@ def _firefox_downloads(connection: sqlite3.Connection, *, limit: int) -> list[di
                 "metadata_present": bool(content) if attribute.endswith("/metaData") else None,
             }
         )
-    return output
+    return output, truncated
 
 
-def _search_terms(connection: sqlite3.Connection, table: str, column: str) -> list[str]:
+def _search_terms(
+    connection: sqlite3.Connection,
+    table: str,
+    column: str,
+) -> tuple[list[str], bool]:
     if table not in _tables(connection) or column not in _columns(connection, table):
-        return []
+        return [], False
     rows = connection.execute(
         f"SELECT {_quote_identifier(column)} FROM {_quote_identifier(table)} LIMIT ?",
-        (SEARCH_TERM_LIMIT,),
+        (SEARCH_TERM_LIMIT + 1,),
     ).fetchall()
-    return [bounded_text(row[0], 256) for row in rows if bounded_text(row[0], 256)]
+    truncated = len(rows) > SEARCH_TERM_LIMIT
+    projected = [
+        bounded_text(row[0], 256)
+        for row in rows[:SEARCH_TERM_LIMIT]
+        if bounded_text(row[0], 256)
+    ]
+    return projected, truncated
 
 
 def inspect_browser_history(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str, Any]:
@@ -332,21 +371,36 @@ def inspect_browser_history(arguments: Mapping[str, Any], workspace: Path) -> Ma
             if {"urls", "visits"} <= tables:
                 browser = "chromium"
                 history = _chromium_history(connection, limit=limit)
-                downloads = _chromium_downloads(connection, limit=DOWNLOAD_LIMIT)
+                downloads, downloads_truncated = _chromium_downloads(
+                    connection,
+                    limit=DOWNLOAD_LIMIT,
+                )
                 cookie_count, cookie_hosts, cookie_truncated = _cookie_summary(connection, "cookies", "host_key")
                 login_count = int(connection.execute("SELECT COUNT(*) FROM logins").fetchone()[0]) if "logins" in tables else 0
-                terms = _search_terms(connection, "keyword_search_terms", "term")
+                terms, terms_truncated = _search_terms(
+                    connection,
+                    "keyword_search_terms",
+                    "term",
+                )
             elif "moz_places" in tables:
                 browser = "firefox"
                 history = _firefox_history(connection, limit=limit)
-                downloads = _firefox_downloads(connection, limit=DOWNLOAD_LIMIT)
+                downloads, downloads_truncated = _firefox_downloads(
+                    connection,
+                    limit=DOWNLOAD_LIMIT,
+                )
                 cookie_count, cookie_hosts, cookie_truncated = _cookie_summary(connection, "moz_cookies", "host")
                 login_count = 0
                 terms = []
+                terms_truncated = False
             else:
                 raise CapabilityArgumentError(
                     "SQLite database is not a recognized Chromium or Firefox history schema"
                 )
+        except sqlite3.Error as exc:
+            raise CapabilityArgumentError(
+                "SQLite browser history database could not be inspected"
+            ) from exc
         finally:
             connection.close()
     return {
@@ -367,7 +421,12 @@ def inspect_browser_history(arguments: Mapping[str, Any], workspace: Path) -> Ma
             "login_record_count": login_count,
             "search_terms": terms,
             "limits": {"recent": limit, "history_scan": HISTORY_SCAN_LIMIT, "downloads": DOWNLOAD_LIMIT, "cookie_host_scan": COOKIE_HOST_SCAN_LIMIT},
-            "truncated": bool(history["truncated"] or len(downloads) >= DOWNLOAD_LIMIT or cookie_truncated),
+            "truncated": bool(
+                history["truncated"]
+                or downloads_truncated
+                or cookie_truncated
+                or terms_truncated
+            ),
         },
     }
 

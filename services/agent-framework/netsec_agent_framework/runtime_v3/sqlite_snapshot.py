@@ -57,16 +57,24 @@ def snapshot_sqlite_database(
     target_directory.mkdir(parents=True, exist_ok=True)
     copied = target_directory / "evidence.sqlite"
     source_uri = source.resolve().as_uri() + "?mode=ro"
-    source_connection = sqlite3.connect(source_uri, uri=True, timeout=5)
-    copied_connection = sqlite3.connect(copied, timeout=5)
+    source_connection: sqlite3.Connection | None = None
+    copied_connection: sqlite3.Connection | None = None
     try:
+        source_connection = sqlite3.connect(source_uri, uri=True, timeout=5)
+        copied_connection = sqlite3.connect(copied, timeout=5)
         source_connection.backup(
             copied_connection,
             pages=256,
             progress=_backup_progress,
             sleep=0.0,
         )
+    except sqlite3.Error as exc:
+        raise CapabilityArgumentError(
+            "SQLite evidence is invalid or could not be snapshotted"
+        ) from exc
     finally:
-        copied_connection.close()
-        source_connection.close()
+        if copied_connection is not None:
+            copied_connection.close()
+        if source_connection is not None:
+            source_connection.close()
     return copied, [suffix for _candidate, suffix in related]

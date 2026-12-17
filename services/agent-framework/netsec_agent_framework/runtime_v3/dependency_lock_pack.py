@@ -182,6 +182,16 @@ def _descriptor_name(value: str) -> tuple[str, str]:
     return descriptor[:position], descriptor[position + 1 :]
 
 
+def _collection_length(value: Any, label: str) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, Mapping):
+        return len(value)
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return len(value)
+    raise CapabilityArgumentError(f"{label} must be an array or table")
+
+
 def _parse_package_lock(text: str, collector: _ComponentCollector) -> dict[str, Any]:
     payload = _json_object(text, "npm package lock")
     packages = payload.get("packages")
@@ -219,6 +229,7 @@ def _parse_package_lock(text: str, collector: _ComponentCollector) -> dict[str, 
 
     def walk(rows: Mapping[str, Any], depth: int) -> None:
         if depth > 16:
+            collector.truncated = True
             return
         for index, (name, raw_meta) in enumerate(rows.items()):
             if index % 256 == 0:
@@ -384,7 +395,9 @@ def _parse_toml_packages(
         resolved = ""
         metadata: dict[str, Any] = {}
         if format_name == "poetry-lock":
-            metadata["file_count"] = len(raw.get("files") or ())
+            metadata["file_count"] = _collection_length(
+                raw.get("files"), "Poetry package files"
+            )
             metadata["optional"] = bool(raw.get("optional"))
             if isinstance(source, Mapping):
                 resolved = _safe_url(source.get("url"))
@@ -411,8 +424,12 @@ def _parse_toml_packages(
                 )
             else:
                 resolved = _safe_url(source)
-            metadata["dependency_count"] = len(raw.get("dependencies") or ())
-            metadata["wheel_count"] = len(raw.get("wheels") or ())
+            metadata["dependency_count"] = _collection_length(
+                raw.get("dependencies"), "uv package dependencies"
+            )
+            metadata["wheel_count"] = _collection_length(
+                raw.get("wheels"), "uv package wheels"
+            )
             collector.add(
                 "pypi",
                 name,
@@ -429,9 +446,8 @@ def _parse_toml_packages(
                 resolved = _safe_url(url)
             else:
                 resolved = _safe_url(raw_source)
-            dependencies = raw.get("dependencies") or ()
-            metadata["dependency_count"] = (
-                len(dependencies) if isinstance(dependencies, Sequence) else 0
+            metadata["dependency_count"] = _collection_length(
+                raw.get("dependencies"), "Cargo package dependencies"
             )
             collector.add(
                 "cargo",
@@ -504,7 +520,9 @@ def _parse_pipfile(text: str, collector: _ComponentCollector) -> dict[str, Any]:
                 version,
                 scope=scope,
                 metadata={
-                    "hash_count": len(hashes) if isinstance(hashes, Sequence) else 0,
+                    "hash_count": _collection_length(
+                        hashes, "Pipfile package hashes"
+                    ),
                 },
             )
     return {"meta": bool(payload.get("_meta"))}
@@ -630,8 +648,10 @@ def _parse_cyclonedx(
         purl = _bounded(raw.get("purl"), 1024)
         hashes = raw.get("hashes")
         licenses = raw.get("licenses")
+        license_projection_truncated = False
         license_ids: list[str] = []
         if isinstance(licenses, Sequence) and not isinstance(licenses, (str, bytes)):
+            license_projection_truncated = len(licenses) > 16
             for item in licenses[:16]:
                 if not isinstance(item, Mapping):
                     continue
@@ -642,6 +662,8 @@ def _parse_cyclonedx(
                     )
                 elif item.get("expression"):
                     license_ids.append(_bounded(item.get("expression"), 128))
+        if license_projection_truncated:
+            collector.truncated = True
         collector.add(
             _purl_ecosystem(purl),
             raw.get("name") or purl,
@@ -650,8 +672,9 @@ def _parse_cyclonedx(
             metadata={
                 "type": _bounded(raw.get("type"), 64),
                 "purl": purl,
-                "hash_count": len(hashes) if isinstance(hashes, Sequence) else 0,
+                "hash_count": _collection_length(hashes, "CycloneDX hashes"),
                 "licenses": [item for item in license_ids if item][:16],
+                "licenses_truncated": license_projection_truncated,
             },
         )
     dependencies = _mapping_list(payload, "dependencies")
@@ -682,7 +705,9 @@ def _parse_spdx(
         purl = ""
         external = raw.get("externalRefs")
         if isinstance(external, Sequence) and not isinstance(external, (str, bytes)):
-            for reference in external[:16]:
+            for reference_index, reference in enumerate(external):
+                if reference_index % 256 == 0:
+                    raise_if_deadline_expired()
                 if not isinstance(reference, Mapping):
                     continue
                 locator = _bounded(reference.get("referenceLocator"), 1024)

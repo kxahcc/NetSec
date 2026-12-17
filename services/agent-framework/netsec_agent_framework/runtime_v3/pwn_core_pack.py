@@ -19,8 +19,10 @@ from .execution_limits import raise_if_deadline_expired
 
 CORE_NOTE_BYTES_LIMIT = 8 * 1024 * 1024
 CORE_PROGRAM_HEADER_LIMIT = 1024
+CORE_SEGMENT_LIMIT = 512
 CORE_THREAD_LIMIT = 32
 CORE_MAPPING_LIMIT = 512
+CORE_NOTE_TYPE_LIMIT = 128
 _NT_PRSTATUS = 1
 _NT_SIGINFO = 0x53494749
 _NT_FILE = 0x46494C45
@@ -85,6 +87,16 @@ def _decode_registers(
     return registers
 
 
+def _register_bytes_required(architecture: str, *, is_64bit: bool) -> int | None:
+    if architecture == "x86_64" and is_64bit:
+        return 112 + len(_X86_64_REGISTERS) * 8
+    if architecture == "aarch64" and is_64bit:
+        return 112 + 34 * 8
+    if architecture == "x86" and not is_64bit:
+        return 72 + len(_X86_REGISTERS) * 4
+    return None
+
+
 def _parse_prstatus(
     desc: bytes,
     *,
@@ -96,52 +108,67 @@ def _parse_prstatus(
     pid_offset = 32 if is_64bit else 24
     pid = struct.unpack_from("<i", desc, pid_offset)[0] if len(desc) >= pid_offset + 4 else 0
     registers = _decode_registers(architecture, desc, is_64bit=is_64bit)
+    required = _register_bytes_required(architecture, is_64bit=is_64bit)
+    malformed = required is not None and len(desc) < required
+    if registers:
+        register_decoder = "supported"
+    elif malformed:
+        register_decoder = "malformed_prstatus"
+    else:
+        register_decoder = "unsupported_architecture"
     return {
         "pid": pid,
         "current_signal": current_signal,
         "current_signal_name": _SIGNALS.get(current_signal, f"SIG{current_signal}"),
         "registers": registers,
-        "register_decoder": "supported" if registers else "unsupported_architecture",
+        "register_decoder": register_decoder,
+        "malformed": malformed,
         "description_bytes": len(desc),
         "word_size": word,
     }
 
 
-def _parse_siginfo(desc: bytes, *, is_64bit: bool) -> dict[str, Any] | None:
+def _parse_siginfo(desc: bytes, *, is_64bit: bool) -> tuple[dict[str, Any] | None, bool]:
     if len(desc) < 16:
-        return None
+        return None, True
     signo, errno, code = struct.unpack_from("<iii", desc, 0)
     address_offset = 16 if is_64bit else 12
     if len(desc) >= address_offset + (8 if is_64bit else 4):
         fault = struct.unpack_from("<Q" if is_64bit else "<I", desc, address_offset)[0]
     else:
         fault = None
-    return {
-        "signal": signo,
-        "signal_name": _SIGNALS.get(signo, f"SIG{signo}"),
-        "errno": errno,
-        "code": code,
-        "fault_address": _hex(fault) if fault is not None else "",
-        "fault_address_value": fault,
-    }
+    return (
+        {
+            "signal": signo,
+            "signal_name": _SIGNALS.get(signo, f"SIG{signo}"),
+            "errno": errno,
+            "code": code,
+            "fault_address": _hex(fault) if fault is not None else "",
+            "fault_address_value": fault,
+        },
+        False,
+    )
 
 
 def _parse_nt_file(desc: bytes, *, is_64bit: bool) -> tuple[list[dict[str, Any]], bool]:
     word_format = "Q" if is_64bit else "I"
     word_size = 8 if is_64bit else 4
     if len(desc) < word_size * 2:
-        return [], False
+        return [], True
     count, page_size = struct.unpack_from(f"<{word_format * 2}", desc, 0)
     if count > CORE_MAPPING_LIMIT * 4:
         return [], True
     table_end = word_size * (2 + count * 3)
     if table_end > len(desc):
         return [], True
+    raw_names = desc[table_end:].split(b"\x00", count)
     names = [
         bounded_text(item.decode("utf-8", "replace"), 1024)
-        for item in desc[table_end:].split(b"\x00")
-        if item
+        for item in raw_names[:count]
     ]
+    missing_names = len(raw_names) < count or any(
+        not item for item in raw_names[:count]
+    )
     mappings: list[dict[str, Any]] = []
     for index in range(min(count, CORE_MAPPING_LIMIT)):
         start, end, file_offset = struct.unpack_from(
@@ -158,7 +185,7 @@ def _parse_nt_file(desc: bytes, *, is_64bit: bool) -> tuple[list[dict[str, Any]]
                 "path": names[index] if index < len(names) else "",
             }
         )
-    return mappings, bool(count > CORE_MAPPING_LIMIT or len(names) < count)
+    return mappings, bool(count > CORE_MAPPING_LIMIT or missing_names)
 
 
 def _parse_notes(
@@ -188,19 +215,31 @@ def _parse_notes(
         name = data[name_start:name_end].split(b"\x00", 1)[0].decode("ascii", "replace")
         desc = data[desc_start:desc_end]
         if name.upper() == "CORE" or name.upper() == "LINUX":
-            note_counts[str(note_type)] += 1
+            note_key = str(note_type)
+            if note_key in note_counts or len(note_counts) < CORE_NOTE_TYPE_LIMIT:
+                note_counts[note_key] += 1
+            else:
+                truncated = True
             if note_type == _NT_PRSTATUS:
                 if len(threads) < CORE_THREAD_LIMIT:
-                    threads.append(
-                        _parse_prstatus(desc, architecture=architecture, is_64bit=is_64bit)
+                    thread = _parse_prstatus(
+                        desc,
+                        architecture=architecture,
+                        is_64bit=is_64bit,
                     )
+                    threads.append(thread)
+                    truncated = truncated or bool(thread["malformed"])
                 else:
                     truncated = True
             elif note_type == _NT_SIGINFO:
-                signal_info = _parse_siginfo(desc, is_64bit=is_64bit)
+                signal_info, malformed = _parse_siginfo(desc, is_64bit=is_64bit)
+                truncated = truncated or malformed
             elif note_type == _NT_FILE:
                 parsed_mappings, mapping_truncated = _parse_nt_file(desc, is_64bit=is_64bit)
-                mappings.extend(parsed_mappings)
+                remaining = max(0, CORE_MAPPING_LIMIT - len(mappings))
+                mappings.extend(parsed_mappings[:remaining])
+                if len(parsed_mappings) > remaining:
+                    mapping_truncated = True
                 truncated = truncated or mapping_truncated
         position = (desc_end + 3) & ~3
     return {
@@ -252,6 +291,7 @@ def inspect_core(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str, 
     note_blobs: list[bytes] = []
     note_bytes_used = 0
     note_truncated = False
+    segment_truncated = False
     with path.open("rb") as handle:
         for index in range(program_count):
             raise_if_deadline_expired()
@@ -263,18 +303,21 @@ def inspect_core(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str, 
                 p_type, p_flags, p_offset, p_vaddr, _paddr, p_filesz, p_memsz, p_align = struct.unpack(endian + "IIQQQQQQ", raw)
             else:
                 p_type, p_offset, p_vaddr, _paddr, p_filesz, p_memsz, p_flags, p_align = struct.unpack(endian + "IIIIIIII", raw)
-            if p_type == _PT_LOAD and len(segments) < 512:
-                segments.append(
-                    {
-                        "index": index,
-                        "vaddr": _hex(p_vaddr),
-                        "memsz": p_memsz,
-                        "filesz": p_filesz,
-                        "offset": p_offset,
-                        "flags": p_flags,
-                        "permissions": ("r" if p_flags & 4 else "-") + ("w" if p_flags & 2 else "-") + ("x" if p_flags & 1 else "-"),
-                    }
-                )
+            if p_type == _PT_LOAD:
+                if len(segments) < CORE_SEGMENT_LIMIT:
+                    segments.append(
+                        {
+                            "index": index,
+                            "vaddr": _hex(p_vaddr),
+                            "memsz": p_memsz,
+                            "filesz": p_filesz,
+                            "offset": p_offset,
+                            "flags": p_flags,
+                            "permissions": ("r" if p_flags & 4 else "-") + ("w" if p_flags & 2 else "-") + ("x" if p_flags & 1 else "-"),
+                        }
+                    )
+                else:
+                    segment_truncated = True
             elif p_type == _PT_NOTE:
                 remaining = max(0, CORE_NOTE_BYTES_LIMIT - note_bytes_used)
                 if p_filesz > remaining or p_filesz > 2 * 1024 * 1024:
@@ -335,10 +378,16 @@ def inspect_core(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str, 
             "limits": {
                 "note_bytes": CORE_NOTE_BYTES_LIMIT,
                 "program_headers": CORE_PROGRAM_HEADER_LIMIT,
+                "segments": CORE_SEGMENT_LIMIT,
                 "threads": CORE_THREAD_LIMIT,
                 "file_mappings": CORE_MAPPING_LIMIT,
             },
-            "truncated": bool(truncated_headers or note_truncated or notes["truncated"]),
+            "truncated": bool(
+                truncated_headers
+                or segment_truncated
+                or note_truncated
+                or notes["truncated"]
+            ),
         },
     }
 

@@ -23,6 +23,7 @@ from .capability_pack_support import (
     safe_url,
 )
 from .capability_packs import CapabilityPack
+from .evidence_redaction import redact_evidence_text
 from .execution_limits import raise_if_deadline_expired
 
 
@@ -32,6 +33,7 @@ PORT_LIMIT = 128
 VOLUME_LIMIT = 128
 ENVIRONMENT_LIMIT = 256
 INSTRUCTION_LIMIT = 1000
+STAGE_LIMIT = 128
 REFERENCE_LIMIT = 128
 _DANGEROUS_CAPABILITIES = {
     "ALL",
@@ -85,24 +87,7 @@ def _value_looks_sensitive(raw: Any) -> bool:
 
 
 def _redact_command(raw: Any) -> str:
-    command = bounded_text(raw, 4096)
-    command = re.sub(
-        r"[a-z][a-z0-9+.-]*://[^\s'\"]+",
-        lambda match: safe_url(match.group(0)),
-        command,
-        flags=re.IGNORECASE,
-    )
-    command = re.sub(
-        r"(?i)(token|secret|password|passwd|api[_-]?key|authorization)(\s*[:=]\s*)([^\s'\"]+)",
-        r"\1\2[REDACTED]",
-        command,
-    )
-    command = re.sub(
-        r"(?i)(bearer\s+)[^\s'\"]+",
-        r"\1[REDACTED]",
-        command,
-    )
-    return command[:512]
+    return redact_evidence_text(raw, 512)
 
 
 def _environment_rows(
@@ -185,9 +170,10 @@ def _split_instruction(value: str) -> list[str]:
         return value.split()
 
 
-def _expose_ports(value: str) -> list[dict[str, Any]]:
+def _expose_ports(value: str) -> tuple[list[dict[str, Any]], bool]:
+    tokens = _split_instruction(value)
     ports: list[dict[str, Any]] = []
-    for token in _split_instruction(value)[:PORT_LIMIT]:
+    for token in tokens[:PORT_LIMIT]:
         port_text, _, protocol = token.partition("/")
         ports.append(
             {
@@ -195,7 +181,7 @@ def _expose_ports(value: str) -> list[dict[str, Any]]:
                 "protocol": (protocol or "tcp").casefold(),
             }
         )
-    return ports
+    return ports, len(tokens) > PORT_LIMIT
 
 
 def _image_parts(image: str) -> dict[str, Any]:
@@ -253,9 +239,17 @@ def inspect_dockerfile(
     stages: list[dict[str, Any]] = []
     global_args: list[dict[str, Any]] = []
     stage_names: set[str] = set()
+    source_stage_count = 0
+    overflow_stage = False
     truncated = False
     for name, rest in instructions:
         if name == "FROM":
+            source_stage_count += 1
+            if len(stages) >= STAGE_LIMIT:
+                truncated = True
+                overflow_stage = True
+                continue
+            overflow_stage = False
             tokens = _split_instruction(rest)
             platform = ""
             while tokens and tokens[0].startswith("--"):
@@ -289,6 +283,8 @@ def inspect_dockerfile(
                 stage_names.add(stage_name.casefold())
             if not from_stage and not stage["digest_pinned"] and stage["image_tag"] == "latest":
                 stage["signals"].append("base_image_unpinned")
+            continue
+        if overflow_stage:
             continue
         if not stages:
             if name == "ARG":
@@ -338,10 +334,16 @@ def inspect_dockerfile(
                         "value_length": len(raw_value),
                     }
                 )
+            source_has_sensitive = any(row["sensitive"] for row in rows)
             target = stage["environment"] if name == "ENV" else stage["arguments"]
+            remaining = max(0, ENVIRONMENT_LIMIT - len(target))
+            if len(rows) > remaining:
+                stage["truncated"] = True
+                truncated = True
+                rows = rows[:remaining]
             target.extend(rows)
             instruction["keys"] = [row["name"] for row in rows]
-            if any(row["sensitive"] for row in rows):
+            if source_has_sensitive:
                 stage["signals"].append("sensitive_environment_key")
         elif name == "USER":
             user = bounded_text(rest, 512)
@@ -357,8 +359,8 @@ def inspect_dockerfile(
             stage["workdir"] = bounded_text(rest, 512)
             instruction["path"] = stage["workdir"]
         elif name == "EXPOSE":
-            ports = _expose_ports(rest)
-            if len(stage["exposed_ports"]) + len(ports) > PORT_LIMIT:
+            ports, ports_truncated = _expose_ports(rest)
+            if ports_truncated or len(stage["exposed_ports"]) + len(ports) > PORT_LIMIT:
                 stage["truncated"] = True
                 truncated = True
             stage["exposed_ports"].extend(ports)
@@ -383,8 +385,9 @@ def inspect_dockerfile(
             if re.search(r"https?://", redacted, re.IGNORECASE):
                 stage["signals"].append("downloads_remote_content")
         elif name == "HEALTHCHECK":
-            stage["has_healthcheck"] = True
-            instruction["configured"] = True
+            configured = bounded_text(rest, 64).casefold() != "none"
+            stage["has_healthcheck"] = configured
+            instruction["configured"] = configured
         elif name in {"CMD", "ENTRYPOINT", "SHELL"}:
             instruction["command_preview"] = _redact_command(rest)
         else:
@@ -405,10 +408,16 @@ def inspect_dockerfile(
         "payload": {
             "source": source,
             "format": "dockerfile",
+            "source_stage_count": source_stage_count,
             "stage_count": len(stages),
             "global_args": global_args[:256],
             "stages": stages,
-            "limits": {"text_bytes": CONTAINER_TEXT_LIMIT},
+            "limits": {
+                "text_bytes": CONTAINER_TEXT_LIMIT,
+                "stages": STAGE_LIMIT,
+                "instructions_per_stage": INSTRUCTION_LIMIT,
+                "environment_per_stage": ENVIRONMENT_LIMIT,
+            },
             "truncated": bool(truncated or any(stage["truncated"] for stage in stages)),
         },
     }
@@ -743,6 +752,17 @@ def inspect_compose(
     if not isinstance(payload, Mapping):
         raise CapabilityArgumentError("Docker Compose root must be an object")
     services, truncated = _compose_services(payload, limit=limit)
+    networks = _named_entries(payload.get("networks"))
+    volumes = _named_entries(payload.get("volumes"))
+    secrets = _named_entries(payload.get("secrets"))
+    configs = _named_entries(payload.get("configs"))
+    truncated = bool(
+        truncated
+        or _collection_truncated(payload.get("networks"))
+        or _collection_truncated(payload.get("volumes"))
+        or _collection_truncated(payload.get("secrets"))
+        or _collection_truncated(payload.get("configs"))
+    )
     return {
         "kind": "container_compose",
         "status": "ok",
@@ -754,10 +774,10 @@ def inspect_compose(
             "name": bounded_text(payload.get("name"), 256),
             "service_count": len(services),
             "services": services,
-            "networks": _named_entries(payload.get("networks")),
-            "volumes": _named_entries(payload.get("volumes")),
-            "secrets": _named_entries(payload.get("secrets")),
-            "configs": _named_entries(payload.get("configs")),
+            "networks": networks,
+            "volumes": volumes,
+            "secrets": secrets,
+            "configs": configs,
             "limits": {"services": limit, "ports_per_service": PORT_LIMIT, "volumes_per_service": VOLUME_LIMIT},
             "truncated": bool(truncated),
         },

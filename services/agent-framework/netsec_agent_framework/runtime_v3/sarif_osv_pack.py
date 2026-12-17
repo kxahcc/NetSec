@@ -110,7 +110,7 @@ def _sarif_rule(
     description = _mapping(rule.get("shortDescription"))
     default_config = _mapping(rule.get("defaultConfiguration"))
     properties = _mapping(rule.get("properties"))
-    tags, _ = _string_list(properties.get("tags"), 32)
+    tags, tags_truncated = _string_list(properties.get("tags"), 32)
     return {
         "run_index": run_index,
         "index": fallback_index,
@@ -120,6 +120,7 @@ def _sarif_rule(
         "default_level": bounded_text(default_config.get("level"), 64),
         "help_uri": safe_url(rule.get("helpUri")),
         "tags": sorted(set(tags)),
+        "truncated": tags_truncated,
     }
 
 
@@ -254,6 +255,7 @@ def inspect_sarif(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str,
                 by_id[normalized_rule["id"]] = normalized_rule
             if len(rules) < SARIF_RULE_LIMIT:
                 rules.append(normalized_rule)
+                truncated = truncated or bool(normalized_rule.get("truncated"))
             else:
                 truncated = True
         raw_results = _sequence(run.get("results"))
@@ -353,6 +355,10 @@ def _osv_range(value: Any) -> tuple[dict[str, Any], bool]:
 def _osv_affected(value: Any) -> tuple[dict[str, Any], bool]:
     item = _mapping(value)
     package = _mapping(item.get("package"))
+    raw_purl = bounded_text(package.get("purl"), 512)
+    purl_base, purl_separator, _purl_qualifiers = raw_purl.partition("?")
+    if "#" in purl_base:
+        purl_base = purl_base.partition("#")[0]
     raw_ranges = _sequence(item.get("ranges"))
     ranges: list[dict[str, Any]] = []
     truncated = len(raw_ranges) > OSV_LIST_LIMIT
@@ -370,7 +376,8 @@ def _osv_affected(value: Any) -> tuple[dict[str, Any], bool]:
         "package": {
             "ecosystem": bounded_text(package.get("ecosystem"), 128),
             "name": bounded_text(package.get("name"), 512),
-            "purl": bounded_text(package.get("purl"), 512),
+            "purl": purl_base,
+            "purl_qualifiers_present": bool(purl_separator or "#" in raw_purl),
         },
         "ranges": ranges,
         "versions": versions,

@@ -28,6 +28,14 @@ from .proto_contract_pack import inspect_proto
 API_TEXT_LIMIT = 4 * 1024 * 1024
 API_NODE_LIMIT = 5000
 API_CHANGE_LIMIT = 4000
+OPENAPI_PARAMETER_LIMIT = 64
+OPENAPI_SECURITY_LIMIT = 32
+OPENAPI_SERVER_LIMIT = 32
+OPENAPI_SCHEMA_PROPERTY_LIMIT = 128
+OPENAPI_SCHEMA_REQUIRED_LIMIT = 128
+OPENAPI_SCHEMA_ENUM_LIMIT = 32
+OPENAPI_SCHEMA_COMBINATOR_LIMIT = 32
+ASYNC_MAPPING_KEY_LIMIT = 128
 _OPENAPI_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
 
@@ -88,18 +96,35 @@ def _schema_summary(
     if not isinstance(resolved, Mapping):
         return {"type": type(resolved).__name__ if resolved is not None else "null"}
     if depth >= 8:
-        return {"depth_limited": True, "type": bounded_text(resolved.get("type"), 64)}
+        return {
+            "depth_limited": True,
+            "truncated": True,
+            "type": bounded_text(resolved.get("type"), 64),
+        }
     summary: dict[str, Any] = {}
     for field in ("type", "format", "nullable", "readOnly", "writeOnly", "deprecated"):
         if field in resolved:
             summary[field] = resolved[field] if isinstance(resolved[field], (bool, str, int, float)) else bounded_text(resolved[field], 128)
     required = resolved.get("required")
     if isinstance(required, Sequence) and not isinstance(required, (str, bytes)):
-        summary["required"] = sorted(bounded_text(item, 256) for item in required)[:128]
+        required_items = list(required)
+        summary["required"] = sorted(
+            bounded_text(item, 256)
+            for item in required_items[:OPENAPI_SCHEMA_REQUIRED_LIMIT]
+        )
+        if len(required_items) > OPENAPI_SCHEMA_REQUIRED_LIMIT:
+            summary["required_truncated"] = True
+            summary["truncated"] = True
     enum = resolved.get("enum")
     if isinstance(enum, Sequence) and not isinstance(enum, (str, bytes)):
-        summary["enum_count"] = len(enum)
-        summary["enum_values"] = [str(item)[:128] for item in enum[:32]]
+        enum_items = list(enum)
+        summary["enum_count"] = len(enum_items)
+        summary["enum_values"] = [
+            str(item)[:128] for item in enum_items[:OPENAPI_SCHEMA_ENUM_LIMIT]
+        ]
+        if len(enum_items) > OPENAPI_SCHEMA_ENUM_LIMIT:
+            summary["enum_truncated"] = True
+            summary["truncated"] = True
     if "default" in resolved:
         summary["default_present"] = True
     if "additionalProperties" in resolved:
@@ -107,51 +132,90 @@ def _schema_summary(
         summary["additional_properties"] = _schema_summary(document, additional, depth=depth + 1) if isinstance(additional, Mapping) else bool(additional)
     properties = resolved.get("properties")
     if isinstance(properties, Mapping):
-        keys = sorted(str(key) for key in properties)
+        property_items = {str(key): value for key, value in properties.items()}
+        keys = sorted(property_items)
         summary["properties"] = {
-            key: _schema_summary(document, properties[key], depth=depth + 1)
-            for key in keys[:128]
+            key: _schema_summary(document, property_items[key], depth=depth + 1)
+            for key in keys[:OPENAPI_SCHEMA_PROPERTY_LIMIT]
         }
-        if len(keys) > 128:
+        if len(keys) > OPENAPI_SCHEMA_PROPERTY_LIMIT:
             summary["properties_truncated"] = True
+            summary["truncated"] = True
     for combinator in ("items",):
         if combinator in resolved:
             summary[combinator] = _schema_summary(document, resolved.get(combinator), depth=depth + 1)
     for combinator in ("oneOf", "anyOf", "allOf"):
         options = resolved.get(combinator)
         if isinstance(options, Sequence) and not isinstance(options, (str, bytes)):
-            summary[combinator] = [_schema_summary(document, item, depth=depth + 1) for item in list(options)[:32]]
+            option_items = list(options)
+            summary[combinator] = [
+                _schema_summary(document, item, depth=depth + 1)
+                for item in option_items[:OPENAPI_SCHEMA_COMBINATOR_LIMIT]
+            ]
+            if len(option_items) > OPENAPI_SCHEMA_COMBINATOR_LIMIT:
+                summary[f"{combinator}_truncated"] = True
+                summary["truncated"] = True
     return summary
 
 
-def _security_value(raw: Any) -> list[dict[str, list[str]]]:
+def _has_projection_truncation(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        if value.get("truncated") is True:
+            return True
+        if any(
+            key.endswith("_truncated") and flag is True
+            for key, flag in value.items()
+        ):
+            return True
+        return any(_has_projection_truncation(item) for item in value.values())
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return any(_has_projection_truncation(item) for item in value)
+    return False
+
+
+def _security_value(raw: Any) -> tuple[list[dict[str, list[str]]], bool]:
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        return []
+        return [], False
+    requirements = list(raw)
+    truncated = len(requirements) > OPENAPI_SECURITY_LIMIT
     output: list[dict[str, list[str]]] = []
-    for requirement in list(raw)[:32]:
+    for requirement in requirements[:OPENAPI_SECURITY_LIMIT]:
         if not isinstance(requirement, Mapping):
             continue
-        output.append(
-            {
-                bounded_text(name, 256): sorted(bounded_text(scope, 256) for scope in scopes[:64])
-                if isinstance(scopes, Sequence) and not isinstance(scopes, (str, bytes))
-                else []
-                for name, scopes in requirement.items()
-            }
-        )
-    return output
+        row: dict[str, list[str]] = {}
+        items = sorted(requirement.items(), key=lambda item: str(item[0]))
+        if len(items) > 32:
+            truncated = True
+        for name, scopes in items[:32]:
+            if isinstance(scopes, Sequence) and not isinstance(scopes, (str, bytes)):
+                scope_items = list(scopes)
+                if len(scope_items) > 64:
+                    truncated = True
+                row[bounded_text(name, 256)] = sorted(
+                    bounded_text(scope, 256)
+                    for scope in scope_items[:64]
+                )
+            else:
+                row[bounded_text(name, 256)] = []
+        output.append(row)
+    return output, truncated
 
 
 def _openapi_parameters(
     document: Mapping[str, Any],
     path_item: Mapping[str, Any],
     operation: Mapping[str, Any],
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], bool]:
     parameters: dict[str, dict[str, Any]] = {}
+    truncated = False
+    seen_items = 0
     for source in (path_item.get("parameters"), operation.get("parameters")):
         if not isinstance(source, Sequence) or isinstance(source, (str, bytes)):
             continue
         for raw in source:
+            seen_items += 1
+            if seen_items % 256 == 0:
+                raise_if_deadline_expired()
             parameter = _resolve_ref(document, raw)
             if not isinstance(parameter, Mapping):
                 continue
@@ -159,60 +223,83 @@ def _openapi_parameters(
             name = bounded_text(parameter.get("name"), 256)
             if not location or not name:
                 continue
-            parameters[f"{location}:{name}"] = {
+            key = f"{location}:{name}"
+            if key not in parameters and len(parameters) >= OPENAPI_PARAMETER_LIMIT:
+                truncated = True
+                continue
+            parameters[key] = {
                 "name": name,
                 "in": location,
                 "required": bool(parameter.get("required")),
                 "schema": _schema_summary(document, parameter.get("schema")),
             }
-    return parameters
+    return parameters, truncated
 
 
-def _request_body(document: Mapping[str, Any], operation: Mapping[str, Any]) -> dict[str, Any] | None:
+def _request_body(
+    document: Mapping[str, Any],
+    operation: Mapping[str, Any],
+) -> tuple[dict[str, Any] | None, bool]:
     raw_body = _resolve_ref(document, operation.get("requestBody"))
     if not isinstance(raw_body, Mapping):
-        return None
+        return None, False
     content = raw_body.get("content")
     content_rows: dict[str, Any] = {}
+    truncated = False
     if isinstance(content, Mapping):
-        for name in sorted(str(key) for key in content)[:32]:
-            media = content.get(name)
+        content_items = {str(key): value for key, value in content.items()}
+        names = sorted(content_items)
+        if len(names) > 32:
+            truncated = True
+        for name in names[:32]:
+            media = content_items.get(name)
             if isinstance(media, Mapping):
                 content_rows[name[:128]] = _schema_summary(document, media.get("schema"))
-    return {"required": bool(raw_body.get("required")), "content": content_rows}
+    return {"required": bool(raw_body.get("required")), "content": content_rows}, truncated
 
 
-def _responses(document: Mapping[str, Any], operation: Mapping[str, Any]) -> dict[str, Any]:
+def _responses(
+    document: Mapping[str, Any],
+    operation: Mapping[str, Any],
+) -> tuple[dict[str, Any], bool]:
     raw = operation.get("responses")
     output: dict[str, Any] = {}
     if not isinstance(raw, Mapping):
-        return output
-    for status in sorted(str(key) for key in raw)[:64]:
-        response = _resolve_ref(document, raw.get(status))
+        return output, False
+    response_items = {str(key): value for key, value in raw.items()}
+    statuses = sorted(response_items)
+    truncated = len(statuses) > 64
+    for status in statuses[:64]:
+        response = _resolve_ref(document, response_items.get(status))
         if not isinstance(response, Mapping):
             output[status] = {}
             continue
         content = response.get("content")
         content_rows: dict[str, Any] = {}
         if isinstance(content, Mapping):
-            for name in sorted(str(key) for key in content)[:32]:
-                media = content.get(name)
+            content_items = {str(key): value for key, value in content.items()}
+            names = sorted(content_items)
+            if len(names) > 32:
+                truncated = True
+            for name in names[:32]:
+                media = content_items.get(name)
                 if isinstance(media, Mapping):
                     content_rows[name[:128]] = _schema_summary(document, media.get("schema"))
         output[status] = content_rows
-    return output
+    return output, truncated
 
 
-def _servers(value: Any) -> list[str]:
+def _servers(value: Any) -> tuple[list[str], bool]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
+        return [], False
+    rows = list(value)
     urls: list[str] = []
-    for item in list(value)[:32]:
+    for item in rows[:OPENAPI_SERVER_LIMIT]:
         if isinstance(item, Mapping):
             url = safe_url(item.get("url"), 1024)
             if url:
                 urls.append(url)
-    return urls
+    return urls, len(rows) > OPENAPI_SERVER_LIMIT
 
 
 def _normalize_openapi(document: Mapping[str, Any], limit: int) -> tuple[dict[str, Any], bool]:
@@ -222,24 +309,30 @@ def _normalize_openapi(document: Mapping[str, Any], limit: int) -> tuple[dict[st
     paths = document.get("paths")
     if not isinstance(paths, Mapping):
         raise CapabilityArgumentError("OpenAPI document requires a paths object")
-    global_security = _security_value(document.get("security"))
-    global_servers = _servers(document.get("servers"))
+    global_security, global_security_truncated = _security_value(
+        document.get("security")
+    )
+    global_servers, global_servers_truncated = _servers(document.get("servers"))
+    truncated = global_security_truncated or global_servers_truncated
     if not global_servers and document.get("host"):
         host = bounded_text(document.get("host"), 512)
         base_path = bounded_text(document.get("basePath"), 512)
         schemes = document.get("schemes")
-        selected_schemes = (
-            [bounded_text(item, 32) for item in schemes[:8]]
-            if isinstance(schemes, Sequence) and not isinstance(schemes, (str, bytes))
-            else ["https"]
-        )
+        if isinstance(schemes, Sequence) and not isinstance(schemes, (str, bytes)):
+            scheme_items = list(schemes)
+            if len(scheme_items) > 8:
+                truncated = True
+            selected_schemes = [
+                bounded_text(item, 32) for item in scheme_items[:8]
+            ]
+        else:
+            selected_schemes = ["https"]
         global_servers = [
             safe_url(f"{scheme}://{host}{base_path}", 1024)
             for scheme in selected_schemes
             if scheme
         ]
     operations: dict[str, dict[str, Any]] = {}
-    truncated = False
     for path_index, (raw_path, raw_item) in enumerate(paths.items()):
         if path_index % 128 == 0:
             raise_if_deadline_expired()
@@ -247,8 +340,11 @@ def _normalize_openapi(document: Mapping[str, Any], limit: int) -> tuple[dict[st
         path_item = _resolve_ref(document, raw_item)
         if not isinstance(path_item, Mapping):
             continue
-        path_security = _security_value(path_item.get("security"))
-        path_servers = _servers(path_item.get("servers"))
+        path_security, path_security_truncated = _security_value(
+            path_item.get("security")
+        )
+        path_servers, path_servers_truncated = _servers(path_item.get("servers"))
+        truncated = truncated or path_security_truncated or path_servers_truncated
         for method in _OPENAPI_METHODS:
             operation = path_item.get(method)
             if not isinstance(operation, Mapping):
@@ -257,19 +353,56 @@ def _normalize_openapi(document: Mapping[str, Any], limit: int) -> tuple[dict[st
             if len(operations) >= limit:
                 truncated = True
                 continue
-            operation_security = _security_value(operation.get("security")) if "security" in operation else path_security or global_security
-            operations[key] = {
+            if "security" in operation:
+                operation_security, operation_security_truncated = _security_value(
+                    operation.get("security")
+                )
+            else:
+                operation_security = path_security or global_security
+                operation_security_truncated = False
+            operation_servers, operation_servers_truncated = _servers(
+                operation.get("servers")
+            )
+            parameters, parameters_truncated = _openapi_parameters(
+                document,
+                path_item,
+                operation,
+            )
+            request_body, request_body_truncated = _request_body(document, operation)
+            responses, responses_truncated = _responses(document, operation)
+            raw_tags = operation.get("tags")
+            if isinstance(raw_tags, Sequence) and not isinstance(raw_tags, (str, bytes)):
+                tag_items = list(raw_tags)
+                tags = sorted(
+                    bounded_text(tag, 128) for tag in tag_items[:64]
+                )
+                tags_truncated = len(tag_items) > 64
+            else:
+                tags = []
+                tags_truncated = False
+            operation_record = {
                 "method": method.upper(),
                 "path": path,
                 "operation_id": bounded_text(operation.get("operationId"), 256),
                 "deprecated": bool(operation.get("deprecated")),
                 "security": operation_security,
-                "servers": _servers(operation.get("servers")) or path_servers or global_servers,
-                "parameters": _openapi_parameters(document, path_item, operation),
-                "request_body": _request_body(document, operation),
-                "responses": _responses(document, operation),
-                "tags": sorted(bounded_text(tag, 128) for tag in (operation.get("tags") or [])[:64]) if isinstance(operation.get("tags"), Sequence) and not isinstance(operation.get("tags"), (str, bytes)) else [],
+                "servers": operation_servers or path_servers or global_servers,
+                "parameters": parameters,
+                "request_body": request_body,
+                "responses": responses,
+                "tags": tags,
             }
+            operations[key] = operation_record
+            truncated = bool(
+                truncated
+                or operation_security_truncated
+                or operation_servers_truncated
+                or parameters_truncated
+                or request_body_truncated
+                or responses_truncated
+                or tags_truncated
+                or _has_projection_truncation(operation_record)
+            )
     return {"version": bounded_text(version, 64), "security": global_security, "servers": global_servers, "operations": operations}, truncated
 
 
@@ -297,7 +430,7 @@ def _schema_diff(before: Mapping[str, Any], after: Mapping[str, Any], path: str)
         diffs.append((f"{path}.property_removed", name, None))
     for name in sorted(set(after_props) - set(before_props)):
         diffs.append((f"{path}.property_added", None, name))
-    for name in sorted(set(before_props) & set(after_props))[:64]:
+    for name in sorted(set(before_props) & set(after_props)):
         left, right = before_props[name], after_props[name]
         if isinstance(left, Mapping) and isinstance(right, Mapping):
             diffs.extend(_schema_diff(left, right, f"{path}.{name}"))
@@ -307,7 +440,7 @@ def _schema_diff(before: Mapping[str, Any], after: Mapping[str, Any], path: str)
         diffs.extend(_schema_diff(before_items, after_items, f"{path}.items"))
     if before.get("enum_values") != after.get("enum_values"):
         diffs.append((f"{path}.enum_changed", before.get("enum_values"), after.get("enum_values")))
-    return diffs[:64]
+    return diffs
 
 
 def inspect_openapi_diff(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str, Any]:
@@ -433,18 +566,32 @@ def inspect_openapi_diff(arguments: Mapping[str, Any], workspace: Path) -> Mappi
     }
 
 
-def _mapping_keys(value: Any) -> list[str]:
-    return sorted(bounded_text(key, 256) for key in value) if isinstance(value, Mapping) else []
+def _mapping_keys(
+    value: Any,
+    limit: int = ASYNC_MAPPING_KEY_LIMIT,
+) -> tuple[list[str], bool]:
+    if not isinstance(value, Mapping):
+        return [], False
+    keys = sorted(bounded_text(key, 256) for key in value)
+    return keys[:limit], len(keys) > limit
 
 
-def _security_names(value: Any) -> list[str]:
+def _security_names(value: Any) -> tuple[list[str], bool]:
     names: set[str] = set()
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    for requirement in list(value)[:32]:
+        return [], False
+    requirements = list(value)
+    truncated = len(requirements) > 32
+    for requirement in requirements[:32]:
         if isinstance(requirement, Mapping):
+            if len(requirement) > ASYNC_MAPPING_KEY_LIMIT:
+                truncated = True
             names.update(bounded_text(name, 256) for name in requirement)
-    return sorted(names)
+    projected = sorted(names)
+    if len(projected) > ASYNC_MAPPING_KEY_LIMIT:
+        truncated = True
+        projected = projected[:ASYNC_MAPPING_KEY_LIMIT]
+    return projected, truncated
 
 
 def _reference_label(value: Any) -> str:
@@ -456,10 +603,18 @@ def _reference_label(value: Any) -> str:
     return ""
 
 
-def _reference_list(value: Any) -> list[str]:
+def _reference_list(value: Any) -> tuple[list[str], bool]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
-        return []
-    return [label for label in (_reference_label(item) for item in list(value)[:32]) if label]
+        return [], False
+    items = list(value)
+    return (
+        [
+            label
+            for label in (_reference_label(item) for item in items[:32])
+            if label
+        ],
+        len(items) > 32,
+    )
 
 
 def _async_message(
@@ -473,25 +628,37 @@ def _async_message(
         return []
     one_of = resolved.get("oneOf")
     if isinstance(one_of, Sequence) and not isinstance(one_of, (str, bytes)):
+        one_of_items = list(one_of)
         output: list[dict[str, Any]] = []
-        for index, item in enumerate(list(one_of)[:32]):
+        for index, item in enumerate(one_of_items[:32]):
             output.extend(_async_message(document, item, fallback_name=f"{fallback_name}[{index}]"))
+        if len(one_of_items) > 32:
+            for row in output:
+                row["truncated"] = True
         return output
     payload = resolved.get("payload")
     headers = resolved.get("headers")
     correlation = resolved.get("correlationId")
+    payload_summary = _schema_summary(document, payload) if payload is not None else None
+    headers_summary = _schema_summary(document, headers) if headers is not None else None
+    bindings, bindings_truncated = _mapping_keys(resolved.get("bindings"))
     return [
         {
             "name": bounded_text(resolved.get("name") or fallback_name, 256),
             "title": bounded_text(resolved.get("title"), 256),
             "summary": bounded_text(resolved.get("summary"), 512),
             "content_type": bounded_text(resolved.get("contentType"), 128),
-            "payload": _schema_summary(document, payload) if payload is not None else None,
-            "headers": _schema_summary(document, headers) if headers is not None else None,
+            "payload": payload_summary,
+            "headers": headers_summary,
             "correlation_id": bounded_text(correlation.get("location"), 256) if isinstance(correlation, Mapping) else "",
-            "bindings": _mapping_keys(resolved.get("bindings")),
+            "bindings": bindings,
             "example_count": len(resolved.get("examples") or ()) if isinstance(resolved.get("examples"), Sequence) else 0,
             "trait_count": len(resolved.get("traits") or ()) if isinstance(resolved.get("traits"), Sequence) else 0,
+            "truncated": bool(
+                bindings_truncated
+                or _has_projection_truncation(payload_summary)
+                or _has_projection_truncation(headers_summary)
+            ),
         }
     ]
 
@@ -504,15 +671,21 @@ def _async_message_collection(
 ) -> tuple[list[dict[str, Any]], bool]:
     messages: list[dict[str, Any]] = []
     truncated = False
-    if isinstance(value, Mapping) and any(
-        key in value for key in ("$ref", "payload", "headers", "oneOf", "name", "title")
+    if isinstance(value, Mapping) and (
+        any(key in value for key in ("$ref", "payload", "headers", "oneOf"))
+        or isinstance(value.get("name"), str)
+        or isinstance(value.get("title"), str)
     ):
         rows = _async_message(document, value)
-        return rows[:limit], len(rows) > limit
+        return rows[:limit], len(rows) > limit or any(
+            bool(row.get("truncated")) for row in rows
+        )
     if isinstance(value, Mapping):
         items = list(value.items())
         for name, raw in items[:limit]:
             rows = _async_message(document, raw, fallback_name=str(name))
+            if any(bool(row.get("truncated")) for row in rows):
+                truncated = True
             for row in rows:
                 if len(messages) < limit:
                     messages.append(row)
@@ -520,11 +693,22 @@ def _async_message_collection(
                     truncated = True
         return messages, truncated or len(items) > limit
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        for item in list(value)[:limit]:
-            messages.extend(_async_message(document, item))
-        return messages[:limit], len(value) > limit or len(messages) > limit
+        items = list(value)
+        truncated = len(items) > limit
+        for item in items[:limit]:
+            rows = _async_message(document, item)
+            if any(bool(row.get("truncated")) for row in rows):
+                truncated = True
+            for row in rows:
+                if len(messages) < limit:
+                    messages.append(row)
+                else:
+                    truncated = True
+        return messages, truncated
     rows = _async_message(document, value)
-    return rows[:limit], len(rows) > limit
+    return rows[:limit], len(rows) > limit or any(
+        bool(row.get("truncated")) for row in rows
+    )
 
 
 def _async_operation(
@@ -550,6 +734,9 @@ def _async_operation(
         parsed, message_truncated = _async_message_collection(document, raw_messages, limit=max(0, limit - len(messages)))
         messages.extend(parsed)
         truncated = truncated or message_truncated
+    bindings, bindings_truncated = _mapping_keys(operation.get("bindings"))
+    security, security_truncated = _security_names(operation.get("security"))
+    truncated = truncated or bindings_truncated or security_truncated
     return (
         {
             "name": bounded_text(name, 256),
@@ -557,8 +744,8 @@ def _async_operation(
             "action": bounded_text(operation.get("action") or default_action, 64),
             "title": bounded_text(operation.get("title"), 256),
             "summary": bounded_text(operation.get("summary"), 512),
-            "security": _security_names(operation.get("security")),
-            "bindings": _mapping_keys(operation.get("bindings")),
+            "security": security,
+            "bindings": bindings,
             "messages": messages,
         },
         truncated,
@@ -593,16 +780,33 @@ def inspect_asyncapi(arguments: Mapping[str, Any], workspace: Path) -> Mapping[s
         server = _resolve_ref(document, raw)
         if not isinstance(server, Mapping):
             continue
+        variable_names, variables_truncated = _mapping_keys(
+            server.get("variables"),
+            limit=limit,
+        )
+        bindings, bindings_truncated = _mapping_keys(
+            server.get("bindings"),
+            limit=limit,
+        )
+        server_security, server_security_truncated = _security_names(
+            server.get("security")
+        )
         servers.append(
             {
                 "name": bounded_text(name, 256),
                 "url": safe_url(server.get("url"), 1024),
                 "protocol": bounded_text(server.get("protocol"), 128),
                 "protocol_version": bounded_text(server.get("protocolVersion"), 128),
-                "security": _security_names(server.get("security")),
-                "variable_names": _mapping_keys(server.get("variables")),
-                "bindings": _mapping_keys(server.get("bindings")),
+                "security": server_security,
+                "variable_names": variable_names,
+                "bindings": bindings,
             }
+        )
+        truncated = bool(
+            truncated
+            or variables_truncated
+            or bindings_truncated
+            or server_security_truncated
         )
     channel_rows: list[dict[str, Any]] = []
     for index, (channel_name, raw_channel) in enumerate((channels_raw or {}).items()):
@@ -623,15 +827,32 @@ def inspect_asyncapi(arguments: Mapping[str, Any], workspace: Path) -> Mapping[s
                 )
                 operations.append(parsed)
                 truncated = truncated or op_truncated
+        parameter_names, parameters_truncated = _mapping_keys(
+            channel.get("parameters"),
+            limit=limit,
+        )
+        channel_bindings, bindings_truncated = _mapping_keys(
+            channel.get("bindings"),
+            limit=limit,
+        )
+        channel_servers, channel_servers_truncated = _reference_list(
+            channel.get("servers")
+        )
+        truncated = bool(
+            truncated
+            or parameters_truncated
+            or bindings_truncated
+            or channel_servers_truncated
+        )
         channel_rows.append(
             {
                 "name": bounded_text(channel_name, 512),
                 "address": address,
                 "title": bounded_text(channel.get("title"), 256),
                 "summary": bounded_text(channel.get("summary"), 512),
-                "servers": _reference_list(channel.get("servers")),
-                "parameter_names": _mapping_keys(channel.get("parameters")),
-                "bindings": _mapping_keys(channel.get("bindings")),
+                "servers": channel_servers,
+                "parameter_names": parameter_names,
+                "bindings": channel_bindings,
                 "operations": operations,
             }
         )
@@ -654,16 +875,39 @@ def inspect_asyncapi(arguments: Mapping[str, Any], workspace: Path) -> Mapping[s
             truncated = truncated or op_truncated
     components = document.get("components") if isinstance(document.get("components"), Mapping) else {}
     security_schemes = components.get("securitySchemes") if isinstance(components.get("securitySchemes"), Mapping) else {}
-    schemes = [
-        {
-            "name": bounded_text(name, 256),
-            "type": bounded_text(raw.get("type"), 128) if isinstance(raw, Mapping) else "",
-            "scheme": bounded_text(raw.get("scheme"), 128) if isinstance(raw, Mapping) else "",
-            "in": bounded_text(raw.get("in"), 64) if isinstance(raw, Mapping) else "",
-            "flows": _mapping_keys(raw.get("flows")) if isinstance(raw, Mapping) else [],
-        }
-        for name, raw in security_schemes.items()
-    ][:limit]
+    scheme_items = sorted(security_schemes.items(), key=lambda item: str(item[0]))
+    if len(scheme_items) > limit:
+        truncated = True
+    schemes: list[dict[str, Any]] = []
+    for name, raw in scheme_items[:limit]:
+        flows, flows_truncated = (
+            _mapping_keys(raw.get("flows"), limit=limit)
+            if isinstance(raw, Mapping)
+            else ([], False)
+        )
+        truncated = truncated or flows_truncated
+        schemes.append(
+            {
+                "name": bounded_text(name, 256),
+                "type": bounded_text(raw.get("type"), 128) if isinstance(raw, Mapping) else "",
+                "scheme": bounded_text(raw.get("scheme"), 128) if isinstance(raw, Mapping) else "",
+                "in": bounded_text(raw.get("in"), 64) if isinstance(raw, Mapping) else "",
+                "flows": flows,
+            }
+        )
+    component_message_names, component_messages_truncated = _mapping_keys(
+        components.get("messages"),
+        limit=limit,
+    )
+    component_schema_names, component_schemas_truncated = _mapping_keys(
+        components.get("schemas"),
+        limit=limit,
+    )
+    truncated = bool(
+        truncated
+        or component_messages_truncated
+        or component_schemas_truncated
+    )
     return {
         "kind": "api_asyncapi",
         "status": "ok",
@@ -681,11 +925,15 @@ def inspect_asyncapi(arguments: Mapping[str, Any], workspace: Path) -> Mapping[s
             "channels": channel_rows,
             "operations": top_operations,
             "components": {
-                "message_names": _mapping_keys(components.get("messages")),
-                "schema_names": _mapping_keys(components.get("schemas")),
+                "message_names": component_message_names,
+                "schema_names": component_schema_names,
                 "security_schemes": schemes,
             },
-            "limits": {"nodes": limit, "messages_per_operation": 32},
+            "limits": {
+                "nodes": limit,
+                "messages_per_operation": 32,
+                "mapping_keys": limit,
+            },
             "truncated": truncated,
         },
     }

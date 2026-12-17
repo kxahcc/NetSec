@@ -236,6 +236,7 @@ def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:
         "forensics_export_pack.py",
         "junit_evidence_pack.py",
         "evidence_artifact_support.py",
+        "evidence_redaction.py",
     ):
         path = RUNTIME / name
         source = path.read_text(encoding="utf-8")

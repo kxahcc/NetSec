@@ -115,34 +115,38 @@ def inspect_junit(arguments: Mapping[str, Any], workspace: Path) -> Mapping[str,
             item for item in list(suite) if _local_name(item) == "testcase"
         ]
         total_cases += len(case_elements)
+        if suite_index >= JUNIT_SUITE_LIMIT:
+            truncated = True
+            for case in case_elements:
+                status, _detail = _case_status(case)
+                counts["errors" if status == "error" else status] += 1
+            continue
         projected_suite_cases: list[dict[str, Any]] = []
         for case in case_elements:
+            status, _detail = _case_status(case)
+            counts["errors" if status == "error" else status] += 1
             if projected_cases >= limit:
-                _, status = _case_row(case, total_cases)
-                counts["errors" if status == "error" else status] += 1
                 truncated = True
                 continue
-            row, status = _case_row(case, projected_cases)
-            counts["errors" if status == "error" else status] += 1
+            row, _status = _case_row(case, projected_cases)
             projected_suite_cases.append(row)
             projected_cases += 1
-        if suite_index < JUNIT_SUITE_LIMIT:
-            suites.append(
-                {
-                    "name": bounded_text(suite.get("name"), 512),
-                    "suite_index": suite_index,
-                    "source_testcase_count": len(case_elements),
-                    "projected_testcases": len(projected_suite_cases),
-                    "declared": {
-                        "tests": bounded_text(suite.get("tests"), 64),
-                        "failures": bounded_text(suite.get("failures"), 64),
-                        "errors": bounded_text(suite.get("errors"), 64),
-                        "skipped": bounded_text(suite.get("skipped"), 64),
-                    },
-                    "time": _optional_float(suite.get("time")),
-                    "testcases": projected_suite_cases,
-                }
-            )
+        suites.append(
+            {
+                "name": bounded_text(suite.get("name"), 512),
+                "suite_index": suite_index,
+                "source_testcase_count": len(case_elements),
+                "projected_testcases": len(projected_suite_cases),
+                "declared": {
+                    "tests": bounded_text(suite.get("tests"), 64),
+                    "failures": bounded_text(suite.get("failures"), 64),
+                    "errors": bounded_text(suite.get("errors"), 64),
+                    "skipped": bounded_text(suite.get("skipped"), 64),
+                },
+                "time": _optional_float(suite.get("time")),
+                "testcases": projected_suite_cases,
+            }
+        )
     payload = {
         "source": source,
         "suite_count": len(suite_elements),

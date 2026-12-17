@@ -104,6 +104,14 @@ bounded, redacted, model-selected observations. Truncation, malformed records
 and unsupported shapes remain visible; scanner/advisory/test output never
 automatically becomes a vulnerability, exploitability or repair-success verdict.
 
+Wave 5-7 audit closure adds the shared evidence-redaction corpus and fail-first
+tests for structural cap propagation, source/projected count consistency,
+malformed-input classification, semantic negation cases and exact-limit
+boundaries. Provider-level happy-path tests and release gates do not by
+themselves satisfy capability verification; the projection audit-closure
+matrix in `08-testing-and-release-gates.md` and
+`14-phase-3-capability-packs.md` is also mandatory.
+
 Role selection is likewise model-owned. The stable context prefix projects the
 delegation-eligible Role catalog and current Skills; the model may delegate to
 a specialist or continue itself. Platform policy only validates allowed roles,

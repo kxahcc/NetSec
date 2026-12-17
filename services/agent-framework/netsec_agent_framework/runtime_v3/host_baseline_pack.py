@@ -28,6 +28,9 @@ HOST_FILE_LIMIT = 1024 * 1024
 HOST_SCAN_FILE_LIMIT = 5000
 AUTHORIZED_KEY_LIMIT = 1000
 PASSWD_LIMIT = 2000
+SUDOERS_INCLUDE_LIMIT = 128
+SUDOERS_ALIAS_MEMBER_LIMIT = 128
+SUDOERS_RULE_COMMAND_LIMIT = 128
 _IGNORED_DIRECTORIES = {".git", ".hg", "node_modules", "__pycache__", ".venv", "venv"}
 _KEY_TYPE = r"(?:ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)"
 _KEY_LINE = re.compile(
@@ -409,7 +412,10 @@ def _parse_sudoers(text: str, path: str) -> dict[str, Any]:
         lower = line.casefold()
         if lower.startswith(("#include", "@include")):
             directive, _, target = line.partition(" ")
-            includes.append(f"{directive.strip()} {bounded_text(target, 512)}".strip())
+            if len(includes) < SUDOERS_INCLUDE_LIMIT:
+                includes.append(f"{directive.strip()} {bounded_text(target, 512)}".strip())
+            else:
+                truncated = True
             continue
         if line.startswith("#") and not re.match(r"^#\d+\s", line):
             continue
@@ -418,11 +424,17 @@ def _parse_sudoers(text: str, path: str) -> dict[str, Any]:
             if len(aliases) >= 512:
                 truncated = True
                 continue
+            members = alias_match.group(3).split(",")
+            if len(members) > SUDOERS_ALIAS_MEMBER_LIMIT:
+                truncated = True
             aliases.append(
                 {
                     "kind": alias_match.group(1).casefold(),
                     "name": bounded_text(alias_match.group(2), 256),
-                    "members": [bounded_text(item, 256) for item in alias_match.group(3).split(",")[:128]],
+                    "members": [
+                        bounded_text(item, 256)
+                        for item in members[:SUDOERS_ALIAS_MEMBER_LIMIT]
+                    ],
                 }
             )
             continue
@@ -449,7 +461,10 @@ def _parse_sudoers(text: str, path: str) -> dict[str, Any]:
             right = runas_match.group(2)
         tags = sorted({tag.upper() for tag in _SUDO_TAG.findall(right)})
         commands: list[str] = []
-        for segment in right.split(",")[:128]:
+        command_segments = right.split(",")
+        if len(command_segments) > SUDOERS_RULE_COMMAND_LIMIT:
+            truncated = True
+        for segment in command_segments[:SUDOERS_RULE_COMMAND_LIMIT]:
             cleaned = _SUDO_TAG.sub("", segment).strip()
             if cleaned:
                 commands.append(bounded_text(cleaned, 512))
