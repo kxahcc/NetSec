@@ -2515,3 +2515,701 @@ h3 {
   font-size: 0.75rem;
   grid-column: 1 / -1;
 }
+
+/* Runtime V3 product workspaces: keep the mature V2 visual hierarchy and
+   render V3 projections as structured cards rather than raw text dumps. */
+.runtime-v3-page-stack {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 1rem;
+  align-content: start;
+}
+
+.runtime-v3-page-stack > * {
+  min-width: 0;
+}
+
+.runtime-v3-page-stack > .workspace-overview,
+.runtime-v3-page-stack > .task-scope-switcher,
+.runtime-v3-page-stack > .runtime-v3-runs-panel {
+  grid-column: 1 / -1;
+}
+
+.runtime-v3-runs-panel {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+.runtime-v3-runs-section,
+.runtime-v3-run-panel,
+.runtime-v3-run-composer {
+  padding: 1.05rem;
+}
+
+.runtime-v3-runs-head,
+.runtime-v3-composer-head {
+  align-items: center;
+}
+
+.runtime-v3-section-description {
+  max-width: 88ch;
+  margin: -0.35rem 0 0.9rem !important;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.runtime-v3-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.62rem;
+  margin-bottom: 1rem;
+}
+
+.runtime-v3-metric {
+  display: grid;
+  gap: 0.18rem;
+  padding: 0.68rem 0.78rem;
+  border: 1px solid rgba(214, 224, 230, 0.82);
+  border-radius: 17px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(247, 250, 252, 0.86));
+}
+
+.runtime-v3-metric span {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.runtime-v3-metric strong {
+  color: var(--ink);
+  font-size: 1.28rem;
+  line-height: 1.12;
+  letter-spacing: -0.04em;
+}
+
+.runtime-v3-runs-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.82fr) minmax(0, 1.55fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.runtime-v3-run-list {
+  display: grid;
+  gap: 0.72rem;
+}
+
+.runtime-v3-run-card,
+.runtime-v3-project-card,
+.runtime-v3-mission-card {
+  width: 100%;
+  display: grid;
+  gap: 0.48rem;
+  padding: 0.8rem 0.84rem;
+  border: 1px solid rgba(208, 220, 227, 0.92);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.84);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease, background 160ms ease;
+}
+
+.runtime-v3-run-card:hover,
+.runtime-v3-project-card:hover,
+.runtime-v3-mission-card:hover {
+  border-color: rgba(22, 119, 255, 0.38);
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 12px 24px rgba(22, 119, 255, 0.08);
+  transform: translateY(-1px);
+}
+
+.runtime-v3-run-card.selected,
+.runtime-v3-project-card.selected,
+.runtime-v3-mission-card.selected {
+  border-color: rgba(22, 119, 255, 0.7);
+  background: linear-gradient(135deg, rgba(240, 247, 255, 0.98), rgba(255, 255, 255, 0.96));
+  box-shadow: 0 14px 28px rgba(22, 119, 255, 0.12);
+}
+
+.runtime-v3-run-card-top,
+.runtime-v3-run-card-footer,
+.runtime-v3-run-card-metrics,
+.runtime-v3-project-card-head,
+.runtime-v3-project-card-foot,
+.runtime-v3-mission-card-head,
+.runtime-v3-mission-card-meta,
+.runtime-v3-record-head,
+.runtime-v3-record-actions,
+.runtime-v3-tag-row,
+.runtime-v3-report-toolbar,
+.runtime-v3-composer-footer,
+.runtime-v3-package-upload,
+.runtime-v3-mission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.runtime-v3-run-card-top,
+.runtime-v3-run-card-footer,
+.runtime-v3-record-head,
+.runtime-v3-report-toolbar,
+.runtime-v3-composer-footer,
+.runtime-v3-mission-card-head {
+  justify-content: space-between;
+}
+
+.runtime-v3-run-type {
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.055);
+  color: #40536a;
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.runtime-v3-run-selected {
+  margin-left: auto;
+  color: #1677ff;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.runtime-v3-run-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 0.94rem;
+  line-height: 1.4;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.runtime-v3-run-card-metrics {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.runtime-v3-run-card-footer code {
+  max-width: 58%;
+  overflow: hidden;
+  color: #536477;
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-v3-run-detail-column {
+  min-width: 0;
+}
+
+.runtime-v3-empty-state,
+.runtime-v3-run-placeholder {
+  min-height: 250px;
+  display: grid;
+  place-items: center;
+  gap: 0.55rem;
+  padding: 1.2rem;
+  text-align: center;
+  border: 1px dashed rgba(183, 198, 208, 0.85);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(247, 250, 252, 0.62));
+}
+
+.runtime-v3-empty-state .ant-empty,
+.runtime-v3-empty-block .ant-empty {
+  margin: 0;
+}
+
+.runtime-v3-empty-state .ant-empty-description > span,
+.runtime-v3-empty-block .ant-empty-description > span {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.runtime-v3-placeholder-icon {
+  color: #1677ff;
+  font-size: 2rem;
+}
+
+.runtime-v3-run-panel {
+  display: grid;
+  gap: 0.95rem;
+  align-content: start;
+}
+
+.runtime-v3-run-loading {
+  display: grid;
+  gap: 0.6rem;
+  min-height: 240px;
+  align-content: center;
+}
+
+.runtime-v3-run-hero {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.95rem;
+  border: 1px solid rgba(208, 220, 227, 0.82);
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 95% 0%, rgba(22, 119, 255, 0.1), transparent 30%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(247, 251, 255, 0.9));
+}
+
+.runtime-v3-run-hero-main {
+  min-width: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.runtime-v3-run-hero h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.08rem;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.runtime-v3-run-identity,
+.runtime-v3-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.runtime-v3-run-actions {
+  flex: 0 0 auto;
+  align-items: flex-start;
+}
+
+.runtime-v3-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.runtime-v3-kpi {
+  display: grid;
+  gap: 0.16rem;
+  padding: 0.66rem 0.7rem;
+  border: 1px solid rgba(214, 224, 230, 0.8);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.runtime-v3-kpi span {
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.runtime-v3-kpi strong {
+  color: var(--ink);
+  font-size: 0.94rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.runtime-v3-provenance {
+  display: grid;
+  gap: 0.55rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid rgba(214, 224, 230, 0.7);
+}
+
+.runtime-v3-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  align-items: baseline;
+}
+
+.runtime-v3-run-tabs .ant-tabs-nav {
+  margin-bottom: 0.7rem;
+}
+
+.runtime-v3-run-tabs .ant-tabs-content-holder {
+  min-width: 0;
+}
+
+.runtime-v3-record-list,
+.runtime-v3-execution-grid {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.runtime-v3-execution-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.runtime-v3-execution-grid > section {
+  display: grid;
+  gap: 0.46rem;
+  align-content: start;
+}
+
+.runtime-v3-execution-grid h4 {
+  margin: 0 0 0.15rem;
+  color: #30445a;
+  font-size: 0.85rem;
+}
+
+.runtime-v3-record-card,
+.runtime-v3-finding-card,
+.runtime-v3-mini-card {
+  display: grid;
+  gap: 0.46rem;
+  padding: 0.78rem 0.82rem;
+  border: 1px solid rgba(214, 224, 230, 0.82);
+  border-radius: 17px;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.runtime-v3-finding-card {
+  border-left: 3px solid #16a34a;
+}
+
+.runtime-v3-record-card .ant-typography,
+.runtime-v3-finding-card .ant-typography,
+.runtime-v3-mini-card .ant-typography {
+  margin-bottom: 0;
+}
+
+.runtime-v3-record-id {
+  display: block;
+  color: #6b7b8d !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.runtime-v3-tag-row {
+  gap: 0.32rem;
+}
+
+.runtime-v3-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #94a3b8;
+}
+
+.runtime-v3-dot.success { background: #16a34a; }
+.runtime-v3-dot.warning { background: #f59e0b; }
+.runtime-v3-dot.error { background: #dc2626; }
+
+.runtime-v3-timeline {
+  padding-top: 0.35rem;
+}
+
+.runtime-v3-timeline-row {
+  display: grid;
+  gap: 0.28rem;
+  min-width: 0;
+}
+
+.runtime-v3-timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  align-items: baseline;
+}
+
+.runtime-v3-report-view {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.runtime-v3-markdown {
+  min-width: 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid rgba(214, 224, 230, 0.9);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #24364a;
+  line-height: 1.68;
+  overflow-wrap: anywhere;
+}
+
+.runtime-v3-markdown > :first-child { margin-top: 0; }
+.runtime-v3-markdown > :last-child { margin-bottom: 0; }
+.runtime-v3-markdown h1,
+.runtime-v3-markdown h2,
+.runtime-v3-markdown h3 { line-height: 1.35; color: var(--ink); }
+.runtime-v3-markdown code {
+  padding: 0.08rem 0.28rem;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.06);
+  font-size: 0.88em;
+}
+.runtime-v3-markdown pre {
+  overflow-x: auto;
+  padding: 0.8rem;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+.runtime-v3-markdown table { width: 100%; border-collapse: collapse; }
+.runtime-v3-markdown th,
+.runtime-v3-markdown td { padding: 0.45rem 0.55rem; border: 1px solid rgba(203, 213, 225, 0.9); text-align: left; }
+
+.runtime-v3-empty-block {
+  min-height: 190px;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  border: 1px dashed rgba(183, 198, 208, 0.85);
+  border-radius: 18px;
+  background: rgba(249, 252, 254, 0.76);
+}
+
+.runtime-v3-composer-form {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.runtime-v3-composer-loading {
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+}
+
+.runtime-v3-form-section {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.9rem;
+  border: 1px solid rgba(214, 224, 230, 0.82);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(248, 251, 253, 0.68));
+}
+
+.runtime-v3-form-section-head {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+  margin-bottom: 0.3rem;
+}
+
+.runtime-v3-form-section-head > span {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 26px;
+  border-radius: 9px;
+  background: rgba(22, 119, 255, 0.1);
+  color: #1677ff;
+  font-size: 0.72rem;
+  font-weight: 850;
+  letter-spacing: 0.02em;
+}
+
+.runtime-v3-form-section-head h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.94rem;
+  line-height: 1.35;
+}
+
+.runtime-v3-form-section-head p {
+  margin: 0.16rem 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.runtime-v3-environment-summary {
+  display: grid;
+  gap: 0.48rem;
+  padding: 0.68rem 0.74rem;
+  border: 1px solid rgba(214, 224, 230, 0.82);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.68);
+}
+
+.runtime-v3-environment-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  align-items: baseline;
+}
+
+.runtime-v3-capability-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.runtime-v3-package-upload {
+  margin-bottom: 1rem;
+}
+
+.runtime-v3-file-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 200px;
+  padding: 0.48rem 0.7rem;
+  border: 1px dashed rgba(148, 163, 184, 0.9);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #40536a;
+  cursor: pointer;
+}
+
+.runtime-v3-file-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.runtime-v3-composer-divider {
+  margin: 0.15rem 0 !important;
+}
+
+.runtime-v3-composer-footer {
+  justify-content: flex-start;
+  gap: 0.75rem;
+}
+
+.runtime-v3-context-body,
+.runtime-v3-activity-list {
+  display: grid;
+  gap: 0.66rem;
+}
+
+.runtime-v3-context-headline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.runtime-v3-planning-stream {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.62rem 0.72rem;
+  border-radius: 14px;
+  background: rgba(22, 119, 255, 0.07);
+}
+
+.runtime-v3-activity-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.7rem;
+  align-items: flex-start;
+  padding: 0.58rem 0.65rem;
+  border: 1px solid rgba(214, 224, 230, 0.75);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.runtime-v3-activity-row > div {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.runtime-v3-search-box {
+  margin-bottom: 0.72rem;
+}
+
+.runtime-v3-project-list,
+.runtime-v3-mission-list {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.runtime-v3-project-card-head,
+.runtime-v3-project-card-foot,
+.runtime-v3-mission-card-meta {
+  justify-content: space-between;
+}
+
+.runtime-v3-project-card-head {
+  justify-content: flex-start;
+}
+
+.runtime-v3-project-card-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-v3-project-card-foot,
+.runtime-v3-mission-card-meta {
+  justify-content: flex-start;
+}
+
+.runtime-v3-mission-card .ant-typography {
+  margin-bottom: 0;
+}
+
+.runtime-v3-mission-actions {
+  margin-top: 0.8rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(214, 224, 230, 0.75);
+}
+
+.runtime-v3-report-scope {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.runtime-v3-report-scope-copy {
+  display: grid;
+  gap: 0.16rem;
+}
+
+@media (max-width: 1200px) {
+  .runtime-v3-runs-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .runtime-v3-metric-strip,
+  .runtime-v3-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .runtime-v3-execution-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .runtime-v3-run-hero {
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 640px) {
+  .runtime-v3-metric-strip,
+  .runtime-v3-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .runtime-v3-page-stack > .span-4,
+  .runtime-v3-page-stack > .span-5,
+  .runtime-v3-page-stack > .span-6,
+  .runtime-v3-page-stack > .span-7,
+  .runtime-v3-page-stack > .span-8 {
+    grid-column: 1 / -1;
+  }
+}

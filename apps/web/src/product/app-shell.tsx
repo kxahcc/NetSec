@@ -110,7 +110,7 @@ export function ProductAppShell({
   const sidebarContent = (
     <div className="sidebar-layout">
       <Button className="sidebar-brand" type="text" onClick={() => changeWorkspace("cockpit")}>
-        <span className="brand-mark">N2</span>
+        <span className="brand-mark">V3</span>
         <span>
           <strong>{t("nav.product")}</strong>
           <small>{engagementLabel || t("nav.cockpit")}</small>

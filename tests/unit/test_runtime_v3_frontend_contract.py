@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
 
 
@@ -55,7 +56,7 @@ def test_host_workspace_starts_and_renders_runtime_v3_without_legacy_debt_ui() -
 
     assert "RuntimeV3RunPanel" in host_page
     assert "runtimeV3RunId" in host_page
-    assert "No Runtime V3 host run is selected" in host_page
+    assert 'L("runtimeV3.host.noRun")' in host_page
     assert "<ObligationBoard" not in host_page
     assert "<HostRunEvidencePanel" not in host_page
     assert "<HostRunRecoveryPanel" not in host_page
@@ -123,7 +124,7 @@ def test_runtime_catalog_drives_generic_ui_without_domain_workflows() -> None:
     assert "task_package_enabled" in composer
     assert "FormData" in composer
     assert "packageUpload" in composer
-    assert "Upload task package" in composer
+    assert 'L("runtimeV3.composer.uploadPackage")' in composer
     for forbidden in (
         'task_type === "cloud"',
         'task_type === "osint"',
@@ -180,3 +181,78 @@ def test_frontend_reports_and_runs_use_scoped_canonical_v3_surface() -> None:
     assert "view.actions" in panel
     assert "view.observations" in panel
     assert "view.claims" in panel
+
+
+def test_runtime_v3_workspaces_restore_structured_ui_and_complete_i18n() -> None:
+    component_paths = (
+        WEB / "components" / "runtime-v3-runs-panel.tsx",
+        WEB / "components" / "runtime-v3-run-composer.tsx",
+        WEB / "components" / "runtime-v3-run-panel.tsx",
+        WEB / "features" / "cockpit" / "AgentCockpitPage.tsx",
+        WEB / "features" / "tasks" / "TaskCenterPage.tsx",
+        WEB / "features" / "reports" / "ReportsPage.tsx",
+        WEB / "features" / "host" / "HostPage.tsx",
+    )
+    texts = {path: path.read_text(encoding="utf-8") for path in component_paths}
+    i18n = (WEB / "i18n.tsx").read_text(encoding="utf-8")
+    zh, en = i18n.split('  "en-US": {', 1)
+
+    cockpit = texts[WEB / "features" / "cockpit" / "AgentCockpitPage.tsx"]
+    tasks = texts[WEB / "features" / "tasks" / "TaskCenterPage.tsx"]
+    reports = texts[WEB / "features" / "reports" / "ReportsPage.tsx"]
+    run_panel = texts[WEB / "components" / "runtime-v3-run-panel.tsx"]
+    composer = texts[WEB / "components" / "runtime-v3-run-composer.tsx"]
+
+    assert "WorkspaceOverview" in cockpit
+    assert "WorkspaceOverview" in tasks
+    assert "WorkspaceOverview" in reports
+    assert "TaskScopeSwitcher" in tasks
+    assert "TaskScopeSwitcher" in reports
+    assert "ReactMarkdown" in run_panel
+    assert "runtime-v3-run-hero" in run_panel
+    assert "runtime-v3-form-section" in composer
+    assert "runtime-v3-project-list" in tasks
+    assert "runtime-v3-mission-list" in tasks
+    assert "runtime-v3-markdown" in run_panel
+
+    for path, text in texts.items():
+        if path.name == "HostPage.tsx":
+            assert 'L("runtimeV3.' in text
+        else:
+            assert "useI18n" in text
+
+    pattern = re.compile(r'\b[Lt]\("(runtimeV3\.[^"]+)"')
+    used_keys: set[str] = set()
+    for text in texts.values():
+        used_keys.update(pattern.findall(text))
+    assert used_keys
+    missing_zh = sorted(key for key in used_keys if f'"{key}"' not in zh)
+    missing_en = sorted(key for key in used_keys if f'"{key}"' not in en)
+    assert not missing_zh, f"missing zh-CN Runtime V3 labels: {missing_zh}"
+    assert not missing_en, f"missing en-US Runtime V3 labels: {missing_en}"
+
+    dynamic_keys = (
+        "runtimeV3.status.succeeded",
+        "runtimeV3.reportStatus.final",
+        "runtimeV3.taskType.vulnerability_discovery",
+        "runtimeV3.taskType.end_to_end_pentesting",
+        "runtimeV3.environmentKind.platform_sandbox",
+        "runtimeV3.approvalStatus.pending",
+        "runtimeV3.evaluatorStatus.accepted",
+    )
+    for key in dynamic_keys:
+        assert f'"{key}"' in zh
+        assert f'"{key}"' in en
+
+    styles = (WEB / "styles" / "foundation.css").read_text(encoding="utf-8")
+    for selector in (
+        ".runtime-v3-runs-layout",
+        ".runtime-v3-run-card.selected",
+        ".runtime-v3-run-hero",
+        ".runtime-v3-kpi-grid",
+        ".runtime-v3-form-section",
+        ".runtime-v3-record-card",
+        ".runtime-v3-project-list",
+        ".runtime-v3-markdown",
+    ):
+        assert selector in styles

@@ -1,0 +1,78 @@
+import type { Localizer } from "../i18n";
+
+export type RuntimeV3Tone = "success" | "processing" | "warning" | "error" | "default";
+
+export function runtimeV3StatusTone(status: string): RuntimeV3Tone {
+  if (status === "succeeded") return "success";
+  if (status === "running" || status === "planned") return "processing";
+  if (status === "paused" || status === "partial") return "warning";
+  if (status === "failed" || status === "cancelled") return "error";
+  return "default";
+}
+
+export function runtimeV3StatusLabel(L: Localizer, status: string): string {
+  return L(`runtimeV3.status.${status || "unknown"}`);
+}
+
+export function runtimeV3ReportStatusTone(status: string): RuntimeV3Tone {
+  if (status === "final") return "success";
+  if (status === "pending") return "processing";
+  if (status === "failed") return "error";
+  return "default";
+}
+
+export function runtimeV3ReportStatusLabel(L: Localizer, status: string): string {
+  return L(`runtimeV3.reportStatus.${status || "not_started"}`);
+}
+
+export function runtimeV3TaskTypeLabel(L: Localizer, taskType: string): string {
+  return L(`runtimeV3.taskType.${taskType || "general"}`);
+}
+
+export function runtimeV3EnvironmentKindLabel(L: Localizer, kind: string): string {
+  return L(`runtimeV3.environmentKind.${kind || "unknown"}`);
+}
+
+export function runtimeV3ApprovalTone(status: string): RuntimeV3Tone {
+  if (status === "approved") return "success";
+  if (status === "pending") return "warning";
+  if (status === "rejected" || status === "expired") return "error";
+  return "default";
+}
+
+export function runtimeV3ApprovalStatusLabel(L: Localizer, status: string): string {
+  return L(`runtimeV3.approvalStatus.${status || "not_required"}`);
+}
+
+export function runtimeV3EvaluatorTone(status: string): RuntimeV3Tone {
+  if (status === "accepted") return "success";
+  if (status === "pending") return "processing";
+  if (status === "rejected" || status === "unreachable") return "error";
+  if (status === "unknown") return "warning";
+  return "default";
+}
+
+export function runtimeV3EvaluatorStatusLabel(L: Localizer, status: string): string {
+  return L(`runtimeV3.evaluatorStatus.${status || "unknown"}`);
+}
+
+export function runtimeV3CachePercent(
+  promptTokens: number,
+  cachedTokens: number,
+  reportedRate?: number,
+): number {
+  if (promptTokens > 0) return Math.round((cachedTokens / promptTokens) * 1000) / 10;
+  return Math.round(Number(reportedRate || 0) * 1000) / 10;
+}
+
+export function formatRuntimeV3Bytes(size: number): string {
+  const value = Math.max(0, Number(size || 0));
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function formatRuntimeV3Cost(value: number): string {
+  const cost = Math.max(0, Number(value || 0));
+  return `$${cost.toFixed(cost < 0.01 ? 6 : 4)}`;
+}

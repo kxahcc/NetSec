@@ -1577,10 +1577,11 @@
       ],
       "evidence": [
         "apps/web/src/components/runtime-v3-run-panel.tsx",
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md",
         "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"
       ],
       "blocking": true,
-      "notes": "Task Center and Cockpit consume the shared RuntimeV3RunPanel and stable ViewModel.",
+      "notes": "Cockpit, Task Center, Reports and Host retain the mature product workspace hierarchy and embed the shared bilingual RuntimeV3RunPanel/RuntimeV3RunsPanel over the stable ViewModel.",
       "verification_scope": "product"
     },
     {

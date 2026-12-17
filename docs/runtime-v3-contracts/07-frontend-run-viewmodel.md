@@ -53,3 +53,19 @@ Controls:
 - legacy execution/read routes are physically absent rather than hidden behind
   a compatibility switch.
 
+## Product workspace composition
+
+Runtime V3 must be embedded into the mature product workspace hierarchy, not
+replace Cockpit, Task Center, Reports or Host with bare text panels:
+
+- every workspace keeps its product overview, scope selector, structured cards
+  and action area;
+- `RuntimeV3RunsPanel` owns the shared create/list/detail composition;
+- `RuntimeV3RunPanel` separates run status, frozen provenance, findings,
+  timeline, evidence, execution, approvals, evaluator feedback, artifacts and
+  final report into readable sections;
+- all visible Runtime V3 copy is addressed through `runtimeV3.*` localization
+  keys present in both `zh-CN` and `en-US`;
+- the final report renders canonical `ReportView.markdown`; the browser never
+  manufactures missing findings or report prose.
+
