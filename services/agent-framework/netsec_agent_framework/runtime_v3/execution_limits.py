@@ -48,3 +48,10 @@ def remaining_timeout_seconds(default: float | None = None) -> float:
 def deadline_expired() -> bool:
     deadline = _DEADLINE.get()
     return deadline is not None and deadline <= time.monotonic()
+
+
+def raise_if_deadline_expired() -> None:
+    """Cooperative checkpoint for bounded synchronous provider loops."""
+
+    if deadline_expired():
+        raise ToolTimeoutError("capability execution deadline exceeded")

@@ -79,6 +79,8 @@ def load_text_input(
     if raw_data is not None:
         if not isinstance(raw_data, str):
             raise CapabilityArgumentError(f"{label} data must be text")
+        if len(raw_data) > max_bytes:
+            raise CapabilityArgumentError(f"{label} exceeds {max_bytes} bytes")
         if len(raw_data.encode("utf-8")) > max_bytes:
             raise CapabilityArgumentError(f"{label} exceeds {max_bytes} bytes")
         return raw_data, "inline"
@@ -88,10 +90,9 @@ def load_text_input(
     path = workspace_path(workspace, raw_path)
     if path is None or not path.is_file():
         raise CapabilityArgumentError(f"{label} path must be a workspace file")
-    if path.stat().st_size > max_bytes:
-        raise CapabilityArgumentError(f"{label} exceeds {max_bytes} bytes")
+    data = _read_bounded_file(path, max_bytes=max_bytes, label=label)
     try:
-        text = path.read_text(encoding="utf-8")
+        text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise CapabilityArgumentError(f"{label} must be UTF-8 text") from exc
     return text, f"workspace:{path.relative_to(workspace.resolve()).as_posix()}"
@@ -106,8 +107,13 @@ def load_binary_input(
 ) -> tuple[bytes, str]:
     encoded = arguments.get("base64")
     if encoded is not None:
+        if not isinstance(encoded, str):
+            raise CapabilityArgumentError(f"{label} base64 must be text")
+        max_encoded_chars = 4 * ((max_bytes + 2) // 3)
+        if len(encoded) > max_encoded_chars:
+            raise CapabilityArgumentError(f"{label} exceeds {max_bytes} bytes")
         try:
-            data = base64.b64decode(str(encoded), validate=True)
+            data = base64.b64decode(encoded, validate=True)
         except (binascii.Error, TypeError, ValueError) as exc:
             raise CapabilityArgumentError(f"{label} base64 is invalid") from exc
         if len(data) > max_bytes:
@@ -119,9 +125,19 @@ def load_binary_input(
     path = workspace_path(workspace, raw_path)
     if path is None or not path.is_file():
         raise CapabilityArgumentError(f"{label} path must be a workspace file")
-    if path.stat().st_size > max_bytes:
+    data = _read_bounded_file(path, max_bytes=max_bytes, label=label)
+    return data, f"workspace:{path.relative_to(workspace.resolve()).as_posix()}"
+
+
+def _read_bounded_file(path: Path, *, max_bytes: int, label: str) -> bytes:
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(max_bytes + 1)
+    except OSError as exc:
+        raise CapabilityArgumentError(f"{label} could not be read") from exc
+    if len(data) > max_bytes:
         raise CapabilityArgumentError(f"{label} exceeds {max_bytes} bytes")
-    return path.read_bytes(), f"workspace:{path.relative_to(workspace.resolve()).as_posix()}"
+    return data
 
 
 def bounded_int(

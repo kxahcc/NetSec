@@ -66,19 +66,22 @@ identity analysis as ordinary model-selected tools. They do not import the
 Kernel, branch on `task_type`, or prescribe a tool sequence.
 
 Wave 3 adds `api-graphql`, `whitebox-sourcegraph`, `binary-formats` and
-`forensics-sqlite`. These provide structured GraphQL schema analysis, bounded
-Python/JavaScript/TypeScript source relationship graphs, PE/Mach-O metadata,
-and isolated-copy SQLite evidence inspection. Every capability is read-only,
-bounded, workspace-confined where applicable and automatically captured by the
-same ToolRuntime/evidence path; no Agent core or domain workflow branch is
-added.
+`forensics-sqlite`. These provide structured GraphQL schema/directive analysis,
+bounded Python/JavaScript/TypeScript source relationship graphs with explicit
+analysis method and safe lexical exclusion of comments/literals, PE/Mach-O
+metadata with honest truncation flags, and consistent SQLite backup snapshots
+with workspace-confined sidecar handling. Every capability is read-only,
+bounded and automatically captured by the same ToolRuntime/evidence path; no
+Agent core or domain workflow branch is added.
 
 Wave 4 adds `crypto-rsa`, `cloud-iac`, `repair-projectgraph` and
-`host-ad-ldif`. They provide bounded RSA parameter computation, Terraform JSON
-plan/state metadata projection with raw-value suppression, declarative project
-manifest/command/test surfaces and LDIF directory parsing with sensitive
-attribute redaction. They preserve the same read-only capability-pack boundary
-and add no Kernel, Judge, termination or frontend workflow branching.
+`host-ad-ldif`. They provide deadline-interruptible RSA parameter computation,
+strictly typed Terraform JSON plan/state metadata projection with raw-value
+suppression, declarative project manifest/command/test surfaces with nearest-project
+ownership and LDIF directory parsing with text/base64/URL sensitive
+attribute redaction and explicit truncation/error reporting. They preserve the
+same read-only capability-pack boundary and add no Kernel, Judge, termination
+or frontend workflow branching.
 
 Role selection is likewise model-owned. The stable context prefix projects the
 delegation-eligible Role catalog and current Skills; the model may delegate to

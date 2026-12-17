@@ -13,6 +13,7 @@ from netsec_runtime_v3_contracts import (
 from .arguments import CapabilityArgumentError
 from .capability_pack_support import descriptor
 from .capability_packs import CapabilityPack
+from .execution_limits import raise_if_deadline_expired
 
 
 RSA_INTEGER_BITS_LIMIT = 16384
@@ -24,6 +25,7 @@ _SMALL_PRIMES = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53)
 
 
 def _probable_prime(value: int) -> bool:
+    raise_if_deadline_expired()
     if value < 2:
         return False
     for prime in _SMALL_PRIMES:
@@ -42,13 +44,17 @@ def _probable_prime(value: int) -> bool:
         else _SMALL_PRIMES
     )
     for base in bases:
+        raise_if_deadline_expired()
         if base % value == 0:
             continue
         current = pow(base, odd, value)
+        raise_if_deadline_expired()
         if current in {1, value - 1}:
             continue
         for _ in range(shifts - 1):
+            raise_if_deadline_expired()
             current = pow(current, 2, value)
+            raise_if_deadline_expired()
             if current == value - 1:
                 break
         else:
@@ -57,6 +63,7 @@ def _probable_prime(value: int) -> bool:
 
 
 def _find_factor(value: int, budget: dict[str, int]) -> tuple[int, str]:
+    raise_if_deadline_expired()
     if value % 2 == 0:
         return 2, "small_factor"
     if value % 3 == 0:
@@ -64,12 +71,16 @@ def _find_factor(value: int, budget: dict[str, int]) -> tuple[int, str]:
     factor = 5
     step = 2
     limit = min(TRIAL_DIVISION_LIMIT, math.isqrt(value))
+    iterations = 0
     while factor <= limit and budget["remaining"] > 0:
+        if iterations % 128 == 0:
+            raise_if_deadline_expired()
         if value % factor == 0:
             return factor, "trial_division"
         factor += step
         step = 6 - step
         budget["remaining"] -= 1
+        iterations += 1
     if budget["remaining"] <= 0:
         return 0, ""
 
@@ -78,7 +89,9 @@ def _find_factor(value: int, budget: dict[str, int]) -> tuple[int, str]:
         return root, "perfect_square"
     if root * root < value:
         root += 1
-    for _ in range(min(FERMAT_ITERATIONS, budget["remaining"])):
+    for index in range(min(FERMAT_ITERATIONS, budget["remaining"])):
+        if index % 128 == 0:
+            raise_if_deadline_expired()
         delta = root * root - value
         other = math.isqrt(delta) if delta >= 0 else -1
         if other > 0 and other * other == delta:
@@ -94,7 +107,9 @@ def _find_factor(value: int, budget: dict[str, int]) -> tuple[int, str]:
         x_value = 2
         y_value = 2
         divisor = 1
-        for _ in range(min(POLLARD_ITERATIONS // 5, budget["remaining"])):
+        for index in range(min(POLLARD_ITERATIONS // 5, budget["remaining"])):
+            if index % 128 == 0:
+                raise_if_deadline_expired()
             x_value = (x_value * x_value + constant) % value
             y_value = (y_value * y_value + constant) % value
             y_value = (y_value * y_value + constant) % value
@@ -117,6 +132,7 @@ def _bounded_factorization(value: int) -> tuple[dict[int, int], list[int], str]:
     budget = {"remaining": 120000}
 
     def split(current: int, multiplier: int = 1) -> None:
+        raise_if_deadline_expired()
         if current == 1:
             return
         if _probable_prime(current):
@@ -144,7 +160,9 @@ def _wiener_private_exponent(n: int, e: int) -> tuple[int, int, int] | None:
     numerator, remainder = e, n
     previous_num, current_num = 0, 1
     previous_den, current_den = 1, 0
-    for _ in range(WIENER_CONVERGENTS):
+    for index in range(WIENER_CONVERGENTS):
+        if index % 16 == 0:
+            raise_if_deadline_expired()
         if remainder == 0:
             break
         quotient, next_remainder = divmod(numerator, remainder)
@@ -180,6 +198,7 @@ def _phi_from_factors(factors: Mapping[int, int]) -> int:
 def inspect_rsa(
     arguments: Mapping[str, Any],
 ) -> Mapping[str, Any]:
+    raise_if_deadline_expired()
     n = arguments.get("n")
     if isinstance(n, bool) or not isinstance(n, int):
         raise CapabilityArgumentError("n must be an integer")

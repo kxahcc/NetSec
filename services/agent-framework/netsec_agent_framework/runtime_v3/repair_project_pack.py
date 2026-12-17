@@ -16,6 +16,7 @@ from netsec_runtime_v3_contracts import (
 from .arguments import CapabilityArgumentError
 from .capability_pack_support import bounded_int, descriptor, workspace_path
 from .capability_packs import CapabilityPack
+from .execution_limits import raise_if_deadline_expired
 
 
 PROJECT_FILE_LIMIT = 2 * 1024 * 1024
@@ -351,17 +352,23 @@ def _scan_project(
         relative = root.relative_to(workspace).as_posix()
         return [(root, relative)], [], False
     for current, directories, names in os.walk(root):
+        raise_if_deadline_expired()
         directories[:] = sorted(
             directory
             for directory in directories
             if directory not in _IGNORED_DIRECTORIES
         )
         for name in sorted(names):
+            raise_if_deadline_expired()
             path = Path(current) / name
             try:
                 path.resolve().relative_to(workspace.resolve())
             except (OSError, ValueError):
                 continue
+            seen += 1
+            if seen > max_files:
+                truncated = True
+                break
             relative = path.relative_to(workspace).as_posix()
             lowered = name.casefold()
             is_manifest = lowered in _MANIFEST_NAMES or (
@@ -373,10 +380,6 @@ def _scan_project(
             )
             if not is_manifest and not is_test:
                 continue
-            seen += 1
-            if seen > max_files:
-                truncated = True
-                break
             if is_manifest:
                 if len(manifests) < PROJECT_MANIFEST_LIMIT:
                     manifests.append((path, relative))
@@ -390,6 +393,24 @@ def _scan_project(
         if truncated:
             break
     return manifests, test_surfaces, truncated
+
+
+def _nearest_project_directory(
+    test_path: str,
+    project_directories: list[str],
+) -> str | None:
+    surface = Path(test_path)
+    owners: list[tuple[int, str]] = []
+    for directory in project_directories:
+        if directory == ".":
+            owners.append((0, directory))
+            continue
+        root = Path(directory)
+        if root in surface.parents:
+            owners.append((len(root.parts), directory))
+    if not owners:
+        return None
+    return max(owners, key=lambda item: item[0])[1]
 
 
 def inspect_project(
@@ -448,15 +469,16 @@ def inspect_project(
             "declared_commands": [
                 item for item in commands if item["manifest"] in paths
             ],
-            "test_surfaces": [
-                item
-                for item in test_surfaces
-                if (Path(item).parent.as_posix() == directory)
-                or directory == "."
-            ][:PROJECT_TEST_SURFACE_LIMIT],
         }
         for directory, paths in sorted(projects.items())
     ]
+    tests_by_project = {row["directory"]: [] for row in project_rows}
+    for surface in test_surfaces[:PROJECT_TEST_SURFACE_LIMIT]:
+        owner = _nearest_project_directory(surface, list(tests_by_project))
+        if owner is not None:
+            tests_by_project[owner].append(surface)
+    for row in project_rows:
+        row["test_surfaces"] = tests_by_project[str(row["directory"])]
     payload = {
         "root": root.relative_to(workspace).as_posix() if root != workspace else ".",
         "manifests": records,

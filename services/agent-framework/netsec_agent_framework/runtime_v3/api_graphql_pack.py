@@ -16,6 +16,7 @@ from .capability_pack_support import (
     load_text_input,
 )
 from .capability_packs import CapabilityPack
+from .execution_limits import raise_if_deadline_expired
 
 
 _TOP_LEVEL = {
@@ -26,6 +27,7 @@ _TOP_LEVEL = {
     "enum",
     "union",
     "scalar",
+    "directive",
     "extend",
 }
 _OPERATION_ROOTS = {
@@ -49,6 +51,8 @@ def _strip_comments(text: str) -> str:
     quote: str | None = None
     escaped = False
     while index < len(text):
+        if index % 4096 == 0:
+            raise_if_deadline_expired()
         character = text[index]
         if quote is not None:
             output.append(character)
@@ -87,6 +91,8 @@ def _tokenize(text: str) -> list[str]:
     tokens: list[str] = []
     index = 0
     while index < len(source):
+        if index % 4096 == 0:
+            raise_if_deadline_expired()
         character = source[index]
         if character.isspace() or character == ",":
             index += 1
@@ -146,14 +152,21 @@ def _tokenize(text: str) -> list[str]:
 
 
 class _SDLParser:
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, *, limit: int) -> None:
         self.tokens = _tokenize(text)
         self.index = 0
+        self.limit = max(1, int(limit))
+        self.truncated = False
+        self.schema_directives: list[dict[str, Any]] = []
+        self._pop_count = 0
 
     def peek(self) -> str | None:
         return self.tokens[self.index] if self.index < len(self.tokens) else None
 
     def pop(self) -> str:
+        self._pop_count += 1
+        if self._pop_count % 4096 == 0:
+            raise_if_deadline_expired()
         token = self.peek()
         if token is None:
             raise CapabilityArgumentError("unexpected end of GraphQL SDL")
@@ -213,12 +226,23 @@ class _SDLParser:
                         depth -= 1
                     if depth:
                         args.append(token)
+            if len(args) > 64:
+                self.truncated = True
             reason = ""
             for position, token in enumerate(args):
                 if token == "reason" and position + 2 < len(args):
                     if args[position + 1] == ":" and args[position + 2].startswith('"'):
                         reason = _decode_string(args[position + 2])
-            directives.append({"name": name, "reason": reason})
+            directives.append(
+                {
+                    "name": name,
+                    "arguments": args[:64],
+                    "arguments_truncated": len(args) > 64,
+                    "reason": reason,
+                }
+            )
+        if len(directives) > self.limit:
+            self.truncated = True
         return directives
 
     def _parse_arguments(self) -> list[dict[str, Any]]:
@@ -238,16 +262,20 @@ class _SDLParser:
                 default = token
                 self._skip_value()
             directives = self._parse_directives()
-            arguments.append(
-                {
-                    "name": name,
-                    "type": type_name,
-                    "default": default,
-                    "deprecated": any(
-                        item["name"] == "deprecated" for item in directives
-                    ),
-                }
-            )
+            if len(arguments) < self.limit:
+                arguments.append(
+                    {
+                        "name": name,
+                        "type": type_name,
+                        "default": default,
+                        "directives": directives[: self.limit],
+                        "deprecated": any(
+                            item["name"] == "deprecated" for item in directives
+                        ),
+                    }
+                )
+            else:
+                self.truncated = True
         self.expect(")")
         return arguments
 
@@ -263,22 +291,26 @@ class _SDLParser:
             name = self.pop()
             if kind == "enum":
                 directives = self._parse_directives()
-                fields.append(
-                    {
-                        "name": name,
-                        "deprecated": any(
-                            item["name"] == "deprecated" for item in directives
-                        ),
-                        "reason": next(
-                            (
-                                item["reason"]
-                                for item in directives
-                                if item["name"] == "deprecated"
+                if len(fields) < self.limit:
+                    fields.append(
+                        {
+                            "name": name,
+                            "directives": directives[: self.limit],
+                            "deprecated": any(
+                                item["name"] == "deprecated" for item in directives
                             ),
-                            "",
-                        ),
-                    }
-                )
+                            "reason": next(
+                                (
+                                    item["reason"]
+                                    for item in directives
+                                    if item["name"] == "deprecated"
+                                ),
+                                "",
+                            ),
+                        }
+                    )
+                else:
+                    self.truncated = True
                 continue
             arguments = self._parse_arguments() if kind != "input" else []
             self.expect(":")
@@ -293,16 +325,20 @@ class _SDLParser:
                 (item for item in directives if item["name"] == "deprecated"),
                 None,
             )
-            fields.append(
-                {
-                    "name": name,
-                    "arguments": arguments,
-                    "type": return_type,
-                    "default": default,
-                    "deprecated": deprecated is not None,
-                    "reason": deprecated["reason"] if deprecated else "",
-                }
-            )
+            if len(fields) < self.limit:
+                fields.append(
+                    {
+                        "name": name,
+                        "arguments": arguments,
+                        "type": return_type,
+                        "default": default,
+                        "directives": directives[: self.limit],
+                        "deprecated": deprecated is not None,
+                        "reason": deprecated["reason"] if deprecated else "",
+                    }
+                )
+            else:
+                self.truncated = True
         self.expect("}")
         return fields
 
@@ -314,7 +350,10 @@ class _SDLParser:
         while self.peek() is not None and self.peek() not in _TOP_LEVEL:
             token = self.pop()
             if token != "|":
-                members.append(token)
+                if len(members) < self.limit:
+                    members.append(token)
+                else:
+                    self.truncated = True
         return members
 
     def parse(self) -> tuple[dict[str, str], list[dict[str, Any]]]:
@@ -324,33 +363,89 @@ class _SDLParser:
             self.skip_description()
             if self.peek() is None:
                 break
+            extended = False
             if self.peek() == "extend":
                 self.pop()
+                extended = True
             keyword = self.pop()
             if keyword == "schema":
-                self._parse_directives()
-                self.expect("{")
-                while self.peek() is not None and self.peek() != "}":
-                    operation = self.pop()
-                    self.expect(":")
-                    roots[operation] = self.pop()
-                self.expect("}")
+                directives = self._parse_directives()
+                self.schema_directives.extend(directives)
+                if len(self.schema_directives) > self.limit:
+                    self.schema_directives = self.schema_directives[: self.limit]
+                    self.truncated = True
+                if self.peek() == "{":
+                    self.pop()
+                    while self.peek() is not None and self.peek() != "}":
+                        operation = self.pop()
+                        self.expect(":")
+                        roots[operation] = self.pop()
+                    self.expect("}")
+                elif not extended or not directives:
+                    raise CapabilityArgumentError(
+                        "GraphQL schema definition requires operation roots"
+                    )
+                continue
+            if keyword == "directive":
+                if extended:
+                    raise CapabilityArgumentError(
+                        "GraphQL directive definitions cannot be extended"
+                    )
+                self.expect("@")
+                name = self.pop()
+                arguments = self._parse_arguments()
+                repeatable = False
+                if self.peek() == "repeatable":
+                    self.pop()
+                    repeatable = True
+                self.expect("on")
+                locations: list[str] = []
+                while self.peek() is not None and self.peek() not in _TOP_LEVEL:
+                    token = self.pop()
+                    if token == "|":
+                        continue
+                    if token not in {"_9"} and not token.replace("_", "").isalnum():
+                        raise CapabilityArgumentError(
+                            f"invalid GraphQL directive location: {token}"
+                        )
+                    if len(locations) < self.limit:
+                        locations.append(token)
+                    else:
+                        self.truncated = True
+                if not locations:
+                    raise CapabilityArgumentError(
+                        "GraphQL directive definition requires at least one location"
+                    )
+                definitions.append(
+                    {
+                        "name": name,
+                        "kind": "DIRECTIVE",
+                        "fields": [],
+                        "members": [],
+                        "arguments": arguments,
+                        "locations": locations,
+                        "repeatable": repeatable,
+                    }
+                )
                 continue
             if keyword not in {"type", "interface", "input", "enum", "union", "scalar"}:
                 raise CapabilityArgumentError(
                     f"unsupported GraphQL SDL definition: {keyword}"
                 )
             name = self.pop()
+            type_directives: list[dict[str, Any]] = []
             while self.peek() in {"implements", "@"}:
                 if self.peek() == "implements":
                     self.pop()
-                    while self.peek() not in {"@", "{", "="} and self.peek() not in _TOP_LEVEL:
+                    while (
+                        self.peek() is not None
+                        and self.peek() not in {"@", "{", "="}
+                        and self.peek() not in _TOP_LEVEL
+                    ):
                         if self.pop() == "&":
                             continue
                 else:
-                    self._parse_directives()
-            if self.peek() == "@":
-                self._parse_directives()
+                    type_directives.extend(self._parse_directives())
             fields: list[dict[str, Any]] = []
             members: list[str] = []
             if keyword == "union":
@@ -365,6 +460,16 @@ class _SDLParser:
             if existing is not None and existing["kind"] == kind:
                 existing["fields"].extend(fields)
                 existing["members"].extend(members)
+                existing["directives"].extend(type_directives)
+                if len(existing["fields"]) > self.limit:
+                    existing["fields"] = existing["fields"][: self.limit]
+                    self.truncated = True
+                if len(existing["members"]) > self.limit:
+                    existing["members"] = existing["members"][: self.limit]
+                    self.truncated = True
+                if len(existing["directives"]) > self.limit:
+                    existing["directives"] = existing["directives"][: self.limit]
+                    self.truncated = True
             else:
                 definitions.append(
                     {
@@ -372,8 +477,11 @@ class _SDLParser:
                         "kind": kind,
                         "fields": fields,
                         "members": members,
+                        "directives": type_directives[: self.limit],
                     }
                 )
+                if len(type_directives) > self.limit:
+                    self.truncated = True
         return roots, definitions
 
 
@@ -428,6 +536,7 @@ def _parse_introspection(payload: Mapping[str, Any], limit: int) -> dict[str, An
     }
     deprecated: list[dict[str, str]] = []
     counts: dict[str, int] = {}
+    truncated = False
     for raw in raw_types:
         name = str(raw.get("name") or "")
         if not name or name.startswith("__"):
@@ -437,10 +546,22 @@ def _parse_introspection(payload: Mapping[str, Any], limit: int) -> dict[str, An
         type_record: dict[str, Any] = {"name": name, "kind": kind}
         if kind in {"OBJECT", "INTERFACE"}:
             fields: list[dict[str, Any]] = []
-            for field in raw.get("fields") or ():
-                if not isinstance(field, Mapping):
-                    continue
+            raw_fields = [
+                field
+                for field in raw.get("fields") or ()
+                if isinstance(field, Mapping)
+            ]
+            if len(raw_fields) > limit:
+                truncated = True
+            for field in raw_fields[:limit]:
                 field_name = str(field.get("name") or "")
+                raw_arguments = [
+                    argument
+                    for argument in field.get("args") or ()
+                    if isinstance(argument, Mapping)
+                ]
+                if len(raw_arguments) > limit:
+                    truncated = True
                 record = {
                     "name": field_name,
                     "return_type": _type_ref(field.get("type")),
@@ -450,8 +571,7 @@ def _parse_introspection(payload: Mapping[str, Any], limit: int) -> dict[str, An
                             "type": _type_ref(argument.get("type")),
                             "default": argument.get("defaultValue"),
                         }
-                        for argument in field.get("args") or ()
-                        if isinstance(argument, Mapping)
+                        for argument in raw_arguments[:limit]
                     ],
                     "deprecated": bool(field.get("isDeprecated")),
                 }
@@ -466,30 +586,45 @@ def _parse_introspection(payload: Mapping[str, Any], limit: int) -> dict[str, An
                 fields.append(record)
                 for operation, root_name in roots.items():
                     if root_name == name:
-                        operations[operation].append(record)
-            type_record["fields"] = fields[:limit]
+                        if len(operations[operation]) < limit:
+                            operations[operation].append(record)
+                        else:
+                            truncated = True
+            type_record["fields"] = fields
         elif kind == "INPUT_OBJECT":
+            raw_input_fields = [
+                field
+                for field in raw.get("inputFields") or ()
+                if isinstance(field, Mapping)
+            ]
+            if len(raw_input_fields) > limit:
+                truncated = True
             type_record["input_fields"] = [
                 {
                     "name": str(field.get("name") or ""),
                     "type": _type_ref(field.get("type")),
                     "default": field.get("defaultValue"),
                 }
-                for field in raw.get("inputFields") or ()
-                if isinstance(field, Mapping)
-            ][:limit]
+                for field in raw_input_fields[:limit]
+            ]
         elif kind == "ENUM":
+            raw_values = [
+                value
+                for value in raw.get("enumValues") or ()
+                if isinstance(value, Mapping)
+            ]
+            if len(raw_values) > limit:
+                truncated = True
             type_record["enum_values"] = [
                 {
                     "name": str(value.get("name") or ""),
                     "deprecated": bool(value.get("isDeprecated")),
                 }
-                for value in raw.get("enumValues") or ()
-                if isinstance(value, Mapping)
-            ][:limit]
+                for value in raw_values[:limit]
+            ]
         types.append(type_record)
-    for values in operations.values():
-        values[:] = values[:limit]
+    if len(types) > limit or len(deprecated) > limit:
+        truncated = True
     return {
         "format": "introspection_json",
         "roots": roots,
@@ -500,17 +635,20 @@ def _parse_introspection(payload: Mapping[str, Any], limit: int) -> dict[str, An
             "type_total": sum(counts.values()),
             "by_kind": counts,
         },
-        "truncated": len(types) > limit or len(deprecated) > limit,
+        "truncated": truncated,
     }
 
 
 def _parse_sdl(text: str, limit: int) -> dict[str, Any]:
-    roots, definitions = _SDLParser(text).parse()
+    parser = _SDLParser(text, limit=limit)
+    roots, definitions = parser.parse()
+    type_definitions = [item for item in definitions if item["kind"] != "DIRECTIVE"]
+    directive_definitions = [item for item in definitions if item["kind"] == "DIRECTIVE"]
     roots = {
         operation: roots.get(operation, default)
         for operation, default in _OPERATION_ROOTS.items()
         if operation in roots or roots.get(operation, default) in {
-            item["name"] for item in definitions
+            item["name"] for item in type_definitions
         }
     }
     operations: dict[str, list[dict[str, Any]]] = {
@@ -519,7 +657,7 @@ def _parse_sdl(text: str, limit: int) -> dict[str, Any]:
         "subscription": [],
     }
     deprecated: list[dict[str, str]] = []
-    for definition in definitions:
+    for definition in type_definitions:
         for field in definition["fields"]:
             if field.get("deprecated"):
                 deprecated.append(
@@ -529,7 +667,7 @@ def _parse_sdl(text: str, limit: int) -> dict[str, Any]:
                         "reason": field.get("reason", ""),
                     }
                 )
-    by_name = {item["name"]: item for item in definitions}
+    by_name = {item["name"]: item for item in type_definitions}
     for operation, root_name in roots.items():
         root = by_name.get(root_name)
         if root is None:
@@ -546,17 +684,19 @@ def _parse_sdl(text: str, limit: int) -> dict[str, Any]:
                     }
                     for argument in field.get("arguments") or ()
                 ],
+                "directives": field.get("directives") or [],
                 "deprecated": bool(field.get("deprecated")),
             }
             for field in root["fields"][:limit]
         ]
     counts: dict[str, int] = {}
     normalized_types: list[dict[str, Any]] = []
-    for definition in definitions:
+    for definition in type_definitions:
         counts[definition["kind"]] = counts.get(definition["kind"], 0) + 1
         type_record: dict[str, Any] = {
             "name": definition["name"],
             "kind": definition["kind"],
+            "directives": definition.get("directives") or [],
         }
         if definition["kind"] in {"OBJECT", "INTERFACE"}:
             type_record["fields"] = [
@@ -564,6 +704,7 @@ def _parse_sdl(text: str, limit: int) -> dict[str, Any]:
                     "name": field["name"],
                     "return_type": field.get("type", ""),
                     "arguments": field.get("arguments") or [],
+                    "directives": field.get("directives") or [],
                     "deprecated": bool(field.get("deprecated")),
                 }
                 for field in definition["fields"][:limit]
@@ -574,6 +715,7 @@ def _parse_sdl(text: str, limit: int) -> dict[str, Any]:
                     "name": field["name"],
                     "type": field.get("type", ""),
                     "default": field.get("default"),
+                    "directives": field.get("directives") or [],
                     "deprecated": bool(field.get("deprecated")),
                 }
                 for field in definition["fields"][:limit]
@@ -582,6 +724,7 @@ def _parse_sdl(text: str, limit: int) -> dict[str, Any]:
             type_record["enum_values"] = [
                 {
                     "name": field["name"],
+                    "directives": field.get("directives") or [],
                     "deprecated": bool(field.get("deprecated")),
                     "reason": field.get("reason", ""),
                 }
@@ -590,14 +733,35 @@ def _parse_sdl(text: str, limit: int) -> dict[str, Any]:
         elif definition["kind"] == "UNION":
             type_record["members"] = definition["members"][:limit]
         normalized_types.append(type_record)
+    directive_rows = [
+        {
+            "name": item["name"],
+            "arguments": item.get("arguments") or [],
+            "locations": item.get("locations") or [],
+            "repeatable": bool(item.get("repeatable")),
+        }
+        for item in directive_definitions[:limit]
+    ]
+    truncated = (
+        parser.truncated
+        or len(type_definitions) > limit
+        or len(deprecated) > limit
+        or len(directive_definitions) > limit
+    )
     return {
         "format": "sdl",
         "roots": roots,
+        "schema_directives": parser.schema_directives[:limit],
         "operations": operations,
         "types": normalized_types[:limit],
+        "directives": directive_rows,
         "deprecated": deprecated[:limit],
-        "counts": {"type_total": len(definitions), "by_kind": counts},
-        "truncated": len(definitions) > limit or len(deprecated) > limit,
+        "counts": {
+            "type_total": len(type_definitions),
+            "directive_total": len(directive_definitions),
+            "by_kind": counts,
+        },
+        "truncated": truncated,
     }
 
 

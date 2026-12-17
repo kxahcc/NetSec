@@ -18,9 +18,43 @@ from .capability_pack_support import (
     load_text_input,
 )
 from .capability_packs import CapabilityPack
+from .execution_limits import raise_if_deadline_expired
 
 
 TERRAFORM_PLAN_KINDS = {"create", "update", "delete", "replace", "read", "noop"}
+
+
+def _mapping_field(
+    payload: Mapping[str, Any],
+    name: str,
+) -> Mapping[str, Any]:
+    value = payload.get(name)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise CapabilityArgumentError(f"Terraform {name} must be an object")
+    return value
+
+
+def _mapping_list_field(
+    payload: Mapping[str, Any],
+    name: str,
+) -> list[Mapping[str, Any]]:
+    raw = payload.get(name)
+    if raw is None:
+        return []
+    if not isinstance(raw, (list, tuple)):
+        raise CapabilityArgumentError(f"Terraform {name} must be an array")
+    rows: list[Mapping[str, Any]] = []
+    for index, item in enumerate(raw):
+        if index % 256 == 0:
+            raise_if_deadline_expired()
+        if not isinstance(item, Mapping):
+            raise CapabilityArgumentError(
+                f"Terraform {name}[{index}] must be an object"
+            )
+        rows.append(item)
+    return rows
 
 
 def _changed_paths(
@@ -102,20 +136,24 @@ def _output_summary(outputs: Any, *, limit: int) -> list[dict[str, Any]]:
 
 
 def _parse_plan_log(payload: Mapping[str, Any], *, limit: int) -> dict[str, Any]:
-    raw_changes = payload.get("resource_changes")
-    changes = [item for item in raw_changes or () if isinstance(item, Mapping)]
+    planned_values = _mapping_field(payload, "planned_values")
+    outputs = _mapping_field(planned_values, "outputs")
+    changes = _mapping_list_field(payload, "resource_changes")
     resources: list[dict[str, Any]] = []
     action_counts: dict[str, int] = {}
     action_types: dict[str, int] = {}
     module_addresses: set[str] = set()
-    for item in changes:
-        change = item.get("change") if isinstance(item.get("change"), Mapping) else {}
+    for index, item in enumerate(changes):
+        if index % 256 == 0:
+            raise_if_deadline_expired()
+        raw_change = item.get("change")
+        if raw_change is not None and not isinstance(raw_change, Mapping):
+            raise CapabilityArgumentError("Terraform change must be an object")
+        change = raw_change or {}
         raw_actions = change.get("actions")
-        actions = (
-            [str(action) for action in raw_actions]
-            if isinstance(raw_actions, (list, tuple))
-            else []
-        )
+        if raw_actions is not None and not isinstance(raw_actions, (list, tuple)):
+            raise CapabilityArgumentError("Terraform change.actions must be an array")
+        actions = [str(action) for action in raw_actions or ()]
         action_name = _action_name(actions)
         action_counts[action_name] = action_counts.get(action_name, 0) + 1
         resource_type = str(item.get("type") or "")
@@ -159,23 +197,20 @@ def _parse_plan_log(payload: Mapping[str, Any], *, limit: int) -> dict[str, Any]
         "action_counts": dict(sorted(action_counts.items())),
         "resource_type_counts": dict(sorted(action_types.items())),
         "module_addresses": sorted(module_addresses)[:limit],
-        "outputs": _output_summary(
-            (payload.get("planned_values") or {}).get("outputs")
-            if isinstance(payload.get("planned_values"), Mapping)
-            else {},
-            limit=limit,
-        ),
+        "outputs": _output_summary(outputs, limit=limit),
         "truncated": len(changes) > len(resources),
     }
 
 
 def _parse_state(payload: Mapping[str, Any], *, limit: int) -> dict[str, Any]:
-    raw_resources = payload.get("resources")
-    resources = [item for item in raw_resources or () if isinstance(item, Mapping)]
+    outputs = _mapping_field(payload, "outputs")
+    resources = _mapping_list_field(payload, "resources")
     rows: list[dict[str, Any]] = []
     resource_types: dict[str, int] = {}
     providers: set[str] = set()
-    for item in resources:
+    for index, item in enumerate(resources):
+        if index % 256 == 0:
+            raise_if_deadline_expired()
         resource_type = str(item.get("type") or "")
         resource_types[resource_type] = resource_types.get(resource_type, 0) + 1
         provider = str(item.get("provider") or "")
@@ -183,15 +218,16 @@ def _parse_state(payload: Mapping[str, Any], *, limit: int) -> dict[str, Any]:
             providers.add(provider)
         if len(rows) >= limit:
             continue
+        raw_instances = item.get("instances")
+        if raw_instances is not None and not isinstance(raw_instances, (list, tuple)):
+            raise CapabilityArgumentError("Terraform instances must be an array")
+        instance_rows = raw_instances or ()
+        if any(not isinstance(instance, Mapping) for instance in instance_rows):
+            raise CapabilityArgumentError(
+                "Terraform instances must contain only objects"
+            )
         instances: list[dict[str, Any]] = []
-        raw_instances = (
-            item.get("instances")
-            if isinstance(item.get("instances"), (list, tuple))
-            else ()
-        )
-        for instance in raw_instances[:limit]:
-            if not isinstance(instance, Mapping):
-                continue
+        for instance in instance_rows[:limit]:
             instances.append(
                 {
                     "index_key": instance.get("index_key"),
@@ -211,7 +247,7 @@ def _parse_state(payload: Mapping[str, Any], *, limit: int) -> dict[str, Any]:
                 "type": resource_type,
                 "name": str(item.get("name") or ""),
                 "provider": provider,
-                "instance_count": len(raw_instances),
+                "instance_count": len(instance_rows),
                 "instances": instances,
             }
         )
@@ -223,7 +259,7 @@ def _parse_state(payload: Mapping[str, Any], *, limit: int) -> dict[str, Any]:
         "resource_truncated": len(resources) > len(rows),
         "resource_type_counts": dict(sorted(resource_types.items())),
         "providers": sorted(providers)[:limit],
-        "outputs": _output_summary(payload.get("outputs"), limit=limit),
+        "outputs": _output_summary(outputs, limit=limit),
         "truncated": len(resources) > len(rows),
     }
 

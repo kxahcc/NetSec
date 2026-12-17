@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+from bisect import bisect_right
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -15,10 +16,12 @@ from netsec_runtime_v3_contracts import (
 from .arguments import CapabilityArgumentError
 from .capability_pack_support import bounded_int, descriptor, workspace_path
 from .capability_packs import CapabilityPack
+from .execution_limits import raise_if_deadline_expired
 
 
 _SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx"}
 SOURCE_FILE_LIMIT = 2 * 1024 * 1024
+SOURCE_AGGREGATE_BYTES_LIMIT = 64 * 1024 * 1024
 _IGNORED_DIRECTORIES = {
     ".git",
     ".hg",
@@ -50,6 +53,119 @@ _JS_CONST_FUNCTION = re.compile(
 )
 
 
+def _javascript_code_mask(text: str) -> bytearray:
+    """Return 1 for executable code positions and 0 for comments/literals."""
+
+    mask = bytearray(b"\x01") * len(text)
+    index = 0
+    length = len(text)
+
+    def mask_range(start: int, end: int) -> None:
+        for position in range(start, min(end, length)):
+            mask[position] = 0
+
+    def regex_can_start(position: int) -> bool:
+        cursor = position - 1
+        while cursor >= 0 and text[cursor] in " \t\r\n":
+            cursor -= 1
+        if cursor < 0:
+            return True
+        previous = text[cursor]
+        if previous in "=(:,[!&|?{};>":
+            return True
+        if previous.isalnum() or previous in "_$":
+            end = cursor + 1
+            while cursor >= 0 and (
+                text[cursor].isalnum() or text[cursor] in "_$"
+            ):
+                cursor -= 1
+            return text[cursor + 1 : end] in {
+                "return",
+                "case",
+                "throw",
+                "typeof",
+                "instanceof",
+                "in",
+                "of",
+                "yield",
+                "await",
+            }
+        return False
+
+    while index < length:
+        if index % 4096 == 0:
+            raise_if_deadline_expired()
+        character = text[index]
+        following = text[index + 1] if index + 1 < length else ""
+        if character == "/" and following == "/":
+            end = index + 2
+            while end < length and text[end] not in "\r\n":
+                end += 1
+            mask_range(index, end)
+            index = end
+            continue
+        if character == "/" and following == "*":
+            end = text.find("*/", index + 2)
+            end = length if end < 0 else end + 2
+            mask_range(index, end)
+            index = end
+            continue
+        if character in {"'", '"', "`"}:
+            quote = character
+            end = index + 1
+            escaped = False
+            while end < length:
+                current = text[end]
+                if escaped:
+                    escaped = False
+                elif current == "\\":
+                    escaped = True
+                elif current == quote:
+                    end += 1
+                    break
+                end += 1
+            mask_range(index, end)
+            index = end
+            continue
+        if character == "/" and regex_can_start(index):
+            end = index + 1
+            escaped = False
+            in_class = False
+            while end < length:
+                current = text[end]
+                if escaped:
+                    escaped = False
+                elif current == "\\":
+                    escaped = True
+                elif current == "[":
+                    in_class = True
+                elif current == "]":
+                    in_class = False
+                elif current == "/" and not in_class:
+                    end += 1
+                    break
+                elif current in "\r\n":
+                    break
+                end += 1
+            while end < length and text[end].isalpha():
+                end += 1
+            mask_range(index, end)
+            index = end
+            continue
+        index += 1
+    return mask
+
+
+def _line_starts(text: str) -> list[int]:
+    starts = [0]
+    for index, character in enumerate(text):
+        if index % 4096 == 0:
+            raise_if_deadline_expired()
+        if character == "\n":
+            starts.append(index + 1)
+    return starts
+
+
 def _parse_extensions(arguments: Mapping[str, Any]) -> set[str]:
     raw = arguments.get("extensions")
     if raw is None:
@@ -76,15 +192,20 @@ def _source_files(
     workspace: Path,
     extensions: set[str],
     max_files: int,
-) -> tuple[list[Path], bool, list[str]]:
+) -> tuple[list[Path], bool, list[str], int]:
     if root.is_file():
         if root.suffix.casefold() not in extensions:
             raise CapabilityArgumentError("source file extension is not supported")
-        return [root], False, []
+        size = root.stat().st_size
+        if size > SOURCE_AGGREGATE_BYTES_LIMIT:
+            return [], True, [], size
+        return [root], False, [], size
     files: list[Path] = []
     ignored: list[str] = []
     truncated = False
+    aggregate_bytes = 0
     for current, directories, names in os.walk(root):
+        raise_if_deadline_expired()
         directories[:] = sorted(
             directory
             for directory in directories
@@ -97,6 +218,7 @@ def _source_files(
                     ignored_path.relative_to(root).as_posix()
                 )
         for name in sorted(names):
+            raise_if_deadline_expired()
             path = Path(current) / name
             if path.suffix.casefold() not in extensions:
                 continue
@@ -105,13 +227,22 @@ def _source_files(
             except (OSError, ValueError):
                 ignored.append(path.relative_to(root).as_posix())
                 continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                ignored.append(path.relative_to(root).as_posix())
+                continue
+            if aggregate_bytes + size > SOURCE_AGGREGATE_BYTES_LIMIT:
+                truncated = True
+                break
             if len(files) >= max_files:
                 truncated = True
                 break
             files.append(path)
+            aggregate_bytes += size
         if truncated:
             break
-    return files, truncated, ignored[:64]
+    return files, truncated, ignored[:64], aggregate_bytes
 
 
 def _language(path: Path) -> str:
@@ -160,12 +291,23 @@ def _python_imports(
     imports: list[dict[str, Any]] = []
     aliases: dict[str, str] = {}
     package_parts = module_name.split(".") if is_package else module_name.split(".")[:-1]
-    for node in tree.body:
+    top_level = {id(node) for node in tree.body}
+    nodes: list[ast.Import | ast.ImportFrom] = []
+    stack: list[ast.AST] = [tree]
+    while stack:
+        current = stack.pop()
+        raise_if_deadline_expired()
+        if isinstance(current, (ast.Import, ast.ImportFrom)):
+            nodes.append(current)
+        stack.extend(reversed(list(ast.iter_child_nodes(current))))
+    for node in nodes:
+        raise_if_deadline_expired()
         if isinstance(node, ast.Import):
             for alias in node.names:
                 bound = alias.asname or alias.name.split(".")[0]
                 target = alias.name if alias.asname else alias.name.split(".")[0]
-                aliases[bound] = target
+                if id(node) in top_level:
+                    aliases[bound] = target
                 imports.append(
                     {
                         "target": alias.name,
@@ -189,7 +331,7 @@ def _python_imports(
                 else:
                     target = f"{base}.{alias.name}" if base else alias.name
                     bound = alias.asname or alias.name
-                if bound != "*":
+                if id(node) in top_level and bound != "*":
                     aliases[bound] = target
                 imports.append(
                     {
@@ -203,6 +345,7 @@ def _python_imports(
 
 
 def _function_calls(node: ast.AST, calls: list[dict[str, Any]]) -> None:
+    raise_if_deadline_expired()
     for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -229,6 +372,7 @@ def _python_symbols(
         owner_kind: str = "module",
     ) -> None:
         for node in body:
+            raise_if_deadline_expired()
             if isinstance(node, ast.ClassDef):
                 name = f"{prefix}.{node.name}" if prefix else node.name
                 symbols.append(
@@ -284,6 +428,9 @@ def _python_record(
             "symbols": [],
             "calls": [],
             "parse_error": read_error,
+            "analysis_method": "python_ast",
+            "analysis_complete": False,
+            "limitations": [],
         }
     try:
         tree = ast.parse(text, filename=str(path))
@@ -297,6 +444,23 @@ def _python_record(
             "symbols": [],
             "calls": [],
             "parse_error": f"SyntaxError: {exc.msg} at line {exc.lineno}",
+            "analysis_method": "python_ast",
+            "analysis_complete": False,
+            "limitations": [],
+        }
+    except (MemoryError, RecursionError, ValueError) as exc:
+        return {
+            "path": path.relative_to(workspace).as_posix(),
+            "language": "python",
+            "module": module_name,
+            "imports": [],
+            "aliases": {},
+            "symbols": [],
+            "calls": [],
+            "parse_error": f"{type(exc).__name__}: Python AST parse failed",
+            "analysis_method": "python_ast",
+            "analysis_complete": False,
+            "limitations": [],
         }
     imports, aliases = _python_imports(
         tree,
@@ -313,6 +477,9 @@ def _python_record(
         "symbols": symbols,
         "calls": calls,
         "parse_error": "",
+        "analysis_method": "python_ast",
+        "analysis_complete": True,
+        "limitations": [],
     }
 
 
@@ -328,10 +495,21 @@ def _javascript_record(path: Path, workspace: Path) -> dict[str, Any]:
             "symbols": [],
             "calls": [],
             "parse_error": read_error,
+            "analysis_method": "javascript_lexical_heuristic",
+            "analysis_complete": False,
+            "limitations": [
+                "JavaScript/TypeScript projection is lexical and does not parse the full grammar"
+            ],
         }
+    code_mask = _javascript_code_mask(text)
+    line_starts = _line_starts(text)
     imports = []
-    for match in _JS_IMPORT.finditer(text):
-        line = text.count("\n", 0, match.start()) + 1
+    for match_index, match in enumerate(_JS_IMPORT.finditer(text)):
+        if match_index % 256 == 0:
+            raise_if_deadline_expired()
+        if not code_mask[match.start()]:
+            continue
+        line = bisect_right(line_starts, match.start())
         imports.append(
             {
                 "target": match.group(1),
@@ -348,12 +526,16 @@ def _javascript_record(path: Path, workspace: Path) -> dict[str, Any]:
     )
     seen: set[str] = set()
     for kind, pattern in patterns:
-        for match in pattern.finditer(text):
+        for match_index, match in enumerate(pattern.finditer(text)):
+            if match_index % 256 == 0:
+                raise_if_deadline_expired()
+            if not code_mask[match.start()]:
+                continue
             name = match.group(1)
             if name in seen:
                 continue
             seen.add(name)
-            line = text.count("\n", 0, match.start()) + 1
+            line = bisect_right(line_starts, match.start())
             symbols.append(
                 {
                     "qualname": name,
@@ -373,6 +555,12 @@ def _javascript_record(path: Path, workspace: Path) -> dict[str, Any]:
         "symbols": symbols,
         "calls": [],
         "parse_error": "",
+        "analysis_method": "javascript_lexical_heuristic",
+        "analysis_complete": False,
+        "limitations": [
+            "JavaScript/TypeScript projection is lexical and does not parse the full grammar",
+            "JavaScript/TypeScript import aliases and call edges are not resolved",
+        ],
     }
 
 
@@ -413,12 +601,13 @@ def build_source_graph(
     max_nodes = bounded_int(
         arguments, "max_nodes", default=2000, minimum=1, maximum=5000
     )
-    files, files_truncated, ignored = _source_files(
+    files, files_truncated, ignored, aggregate_bytes = _source_files(
         root, workspace, extensions, max_files
     )
     records: list[dict[str, Any]] = []
     py_modules: dict[str, str] = {}
     for path in files:
+        raise_if_deadline_expired()
         if _language(path) == "python":
             module = _python_module_name(path, workspace)
             record = _python_record(path, workspace, module)
@@ -445,10 +634,16 @@ def build_source_graph(
     edges: list[dict[str, str]] = []
     external_imports: set[str] = set()
     truncated = files_truncated
+    limitations: list[str] = []
     for record in records:
+        raise_if_deadline_expired()
+        for limitation in record.get("limitations") or ():
+            if str(limitation) not in limitations:
+                limitations.append(str(limitation))
         module = str(record["module"])
         path = str(record["path"])
         for symbol in record["symbols"]:
+            raise_if_deadline_expired()
             symbol_id = f"{module or path}:{symbol['qualname']}"
             if len(symbols_payload) < max_nodes:
                 symbols_payload.append(
@@ -464,6 +659,7 @@ def build_source_graph(
             else:
                 truncated = True
         for imported in record["imports"]:
+            raise_if_deadline_expired()
             target = str(imported["target"])
             resolved = ""
             if record["language"] == "python":
@@ -514,6 +710,7 @@ def build_source_graph(
 
         aliases = dict(record.get("aliases") or {})
         for raw_call in record["calls"]:
+            raise_if_deadline_expired()
             name = str(raw_call["name"])
             caller = f"{module or path}:{raw_call['caller']}"
             target = ""
@@ -567,6 +764,9 @@ def build_source_graph(
                 "symbol_count": len(record["symbols"]),
                 "import_count": len(record["imports"]),
                 "parse_error": record["parse_error"],
+                "analysis_method": record.get("analysis_method") or "",
+                "analysis_complete": bool(record.get("analysis_complete")),
+                "limitations": list(record.get("limitations") or ()),
             }
             for record in records
         ],
@@ -576,7 +776,13 @@ def build_source_graph(
         "edges": edges[: max_nodes * 2],
         "external_or_unresolved_imports": sorted(external_imports)[: max_nodes],
         "ignored_paths": ignored,
-        "limits": {"max_files": max_files, "max_nodes": max_nodes},
+        "analysis_limitations": limitations,
+        "limits": {
+            "max_files": max_files,
+            "max_nodes": max_nodes,
+            "aggregate_bytes_limit": SOURCE_AGGREGATE_BYTES_LIMIT,
+            "aggregate_bytes_scanned": aggregate_bytes,
+        },
         "counts": {
             "files": len(records),
             "symbols": len(symbols_payload),

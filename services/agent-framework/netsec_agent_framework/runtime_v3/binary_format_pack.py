@@ -183,6 +183,7 @@ def _parse_pe(data: bytes) -> dict[str, Any]:
         "recognized": data.startswith(b"MZ"),
         "valid": False,
         "errors": [],
+        "truncated": False,
     }
     if not result["recognized"]:
         result["errors"].append("missing MZ DOS signature")
@@ -257,7 +258,10 @@ def _parse_pe(data: bytes) -> dict[str, Any]:
                 }
             )
             directories: list[dict[str, Any]] = []
-            count = min(int(directory_count[0]) if directory_count else 0, 16)
+            raw_directory_count = int(directory_count[0]) if directory_count else 0
+            if raw_directory_count > 16:
+                result["truncated"] = True
+            count = min(raw_directory_count, 16)
             for index in range(count):
                 entry_values = _read("<II", data, directory_offset + index * 8)
                 if entry_values is None:
@@ -283,6 +287,8 @@ def _parse_pe(data: bytes) -> dict[str, Any]:
 
     section_offset = optional_offset + optional_size
     section_entries: list[dict[str, Any]] = []
+    if sections_count > 96:
+        result["truncated"] = True
     if section_offset + min(sections_count, 96) * 40 > len(data):
         result["errors"].append("PE section table is truncated")
     for index in range(min(sections_count, 96)):
@@ -295,8 +301,13 @@ def _parse_pe(data: bytes) -> dict[str, Any]:
         virtual_size, virtual_address, raw_size, raw_pointer, reloc_pointer, line_pointer, reloc_count, line_count, flags = values
         del line_pointer, reloc_count, line_count
         raw = b""
-        if raw_pointer < len(data) and raw_size:
-            raw = data[raw_pointer : min(len(data), raw_pointer + raw_size)]
+        if raw_size:
+            if raw_pointer >= len(data) or raw_pointer + raw_size > len(data):
+                message = "PE section raw data exceeds file bounds"
+                if message not in result["errors"]:
+                    result["errors"].append(message)
+            else:
+                raw = data[raw_pointer : raw_pointer + raw_size]
         section_entries.append(
             {
                 "name": name,
@@ -362,6 +373,7 @@ def _parse_macho_thin(data: bytes, *, base_offset: int = 0, depth: int = 0) -> d
         "dylibs": [],
         "rpaths": [],
         "errors": [],
+        "truncated": False,
         "file_offset": base_offset,
     }
     if depth > 1:
@@ -417,6 +429,8 @@ def _parse_macho_thin(data: bytes, *, base_offset: int = 0, depth: int = 0) -> d
                             "flags": segflags,
                         }
                     )
+                if nsects > 256:
+                    result["truncated"] = True
                 for index in range(min(nsects, 256)):
                     if len(result["sections"]) >= MACHO_SECTION_LIMIT:
                         result["truncated"] = True

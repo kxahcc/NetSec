@@ -15,6 +15,7 @@ from netsec_runtime_v3_contracts import (
 
 from .capability_pack_support import bounded_int, descriptor, load_text_input
 from .capability_packs import CapabilityPack
+from .execution_limits import raise_if_deadline_expired
 
 
 LDIF_ENTRY_LIMIT = 200
@@ -25,12 +26,30 @@ LDIF_VALUE_CHARS = 2000
 LDIF_ERROR_LIMIT = 100
 _ATTRIBUTE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*(?:;[A-Za-z0-9_.=-]+)*$")
 _SENSITIVE_ATTRIBUTES = {
+    "dbcspwd",
     "krb5key",
+    "lmpwdhistory",
     "lmntpwdhistory",
+    "mslapsencryptedpassword",
+    "mslapspassword",
+    "mslapsprivatekey",
+    "msmcsadmpwd",
     "ntpwdhistory",
+    "supplementalcredentials",
     "unicodepwd",
     "userpassword",
 }
+_SENSITIVE_SUFFIXES = (
+    "credential",
+    "credentials",
+    "passwd",
+    "password",
+    "privatekey",
+    "pwd",
+    "pwdhistory",
+    "secret",
+    "token",
+)
 
 
 def _normalize_attribute(name: str) -> str:
@@ -40,7 +59,7 @@ def _normalize_attribute(name: str) -> str:
 def _sensitive_attribute(name: str) -> bool:
     normalized = re.sub(r"[^a-z0-9]+", "", _normalize_attribute(name))
     return normalized in _SENSITIVE_ATTRIBUTES or normalized.endswith(
-        ("password", "secret", "token", "credential", "credentials")
+        _SENSITIVE_SUFFIXES
     )
 
 
@@ -48,6 +67,8 @@ def _unfold_lines(text: str) -> tuple[list[tuple[int, str]], list[str]]:
     unfolded: list[tuple[int, str]] = []
     errors: list[str] = []
     for number, raw in enumerate(text.splitlines(), start=1):
+        if number % 1024 == 0:
+            raise_if_deadline_expired()
         if raw.startswith(" "):
             if not unfolded:
                 errors.append(f"continuation without a preceding line at line {number}")
@@ -63,23 +84,29 @@ def _decode_value(
     raw: str,
     *,
     base64_encoded: bool,
-) -> tuple[Any, str | None]:
+    max_chars: int = LDIF_VALUE_CHARS,
+) -> tuple[Any, str | None, bool]:
     if not base64_encoded:
-        return raw[:LDIF_VALUE_CHARS], None
+        return raw[:max_chars], None, len(raw) > max_chars
     compact = "".join(raw.split())
     try:
         decoded = base64.b64decode(compact, validate=True)
     except (binascii.Error, ValueError) as exc:
-        return None, f"invalid base64 value: {type(exc).__name__}"
+        return None, f"invalid base64 value: {type(exc).__name__}", False
     try:
-        return decoded.decode("utf-8")[:LDIF_VALUE_CHARS], None
+        text = decoded.decode("utf-8")
+        return text[:max_chars], None, len(text) > max_chars
     except UnicodeDecodeError:
-        return {
-            "encoding": "base64",
-            "bytes": len(decoded),
-            "preview": base64.b64encode(decoded[:64]).decode("ascii"),
-            "truncated": len(decoded) > 64,
-        }, None
+        return (
+            {
+                "encoding": "base64",
+                "bytes": len(decoded),
+                "preview": base64.b64encode(decoded[:64]).decode("ascii"),
+                "truncated": len(decoded) > 64,
+            },
+            None,
+            len(decoded) > 64,
+        )
 
 
 def _split_ldif_records(
@@ -89,6 +116,8 @@ def _split_ldif_records(
     current: list[tuple[int, str, str]] = []
     errors: list[str] = []
     for number, line in unfolded:
+        if number % 1024 == 0:
+            raise_if_deadline_expired()
         if not line.strip():
             if current:
                 records.append(current)
@@ -137,43 +166,70 @@ def _parse_record(
             if mode == "url":
                 errors.append(f"dn URL value is not supported at line {number}")
                 continue
-            decoded, error = _decode_value(raw_value, base64_encoded=mode == "base64")
+            decoded, error, value_truncated = _decode_value(
+                raw_value,
+                base64_encoded=mode == "base64",
+                max_chars=2048,
+            )
+            truncated = truncated or value_truncated
             if error:
                 errors.append(f"{error} at line {number}")
                 continue
             dn = str(decoded)
             continue
         if attribute == "control":
+            if len(raw_value) > 512:
+                truncated = True
             control_lines.append(raw_value[:512])
             continue
         if attribute == "changetype":
             if mode == "text":
-                change_type = raw_value.strip().casefold()
+                change_type = raw_value.strip()[:64].casefold()
+                truncated = truncated or len(raw_value.strip()) > 64
             else:
-                decoded, error = _decode_value(raw_value, base64_encoded=True)
+                decoded, error, value_truncated = _decode_value(
+                    raw_value,
+                    base64_encoded=True,
+                    max_chars=64,
+                )
+                truncated = truncated or value_truncated
                 if error:
                     errors.append(f"{error} at line {number}")
                 else:
                     change_type = str(decoded).strip().casefold()
             continue
+        sensitive = _sensitive_attribute(attribute)
         if mode == "url":
-            value: Any = {"url": raw_value[:512], "loaded": False}
+            if sensitive:
+                value: Any = {
+                    "redacted": True,
+                    "length": len(raw_value),
+                }
+            else:
+                value = {"url": raw_value[:512], "loaded": False}
+                truncated = truncated or len(raw_value) > 512
+        elif sensitive and mode == "base64":
+            compact = "".join(raw_value.split())
+            try:
+                decoded_bytes = base64.b64decode(compact, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                errors.append(
+                    f"invalid base64 value: {type(exc).__name__} at line {number}"
+                )
+                continue
+            value = {"redacted": True, "length": len(decoded_bytes)}
+        elif sensitive:
+            value = {"redacted": True, "length": len(raw_value)}
         else:
-            decoded, error = _decode_value(raw_value, base64_encoded=mode == "base64")
+            decoded, error, value_truncated = _decode_value(
+                raw_value,
+                base64_encoded=mode == "base64",
+            )
+            truncated = truncated or value_truncated
             if error:
                 errors.append(f"{error} at line {number}")
                 continue
-            if _sensitive_attribute(attribute):
-                value = {
-                    "redacted": True,
-                    "length": (
-                        int(decoded.get("bytes", 0))
-                        if isinstance(decoded, Mapping)
-                        else len(str(decoded))
-                    ),
-                }
-            else:
-                value = decoded
+            value = decoded
         if attribute not in values and len(values) >= LDIF_ATTRIBUTE_LIMIT:
             truncated = True
             continue
@@ -189,6 +245,9 @@ def _parse_record(
 
     if not dn:
         if control_lines:
+            if values or change_type:
+                errors.append("LDIF record has attributes but no dn attribute")
+                return None, errors, truncated
             return {"controls": control_lines}, errors, truncated
         errors.append("LDIF record has no dn attribute")
         return None, errors, truncated
@@ -196,7 +255,7 @@ def _parse_record(
         {
             str(item).strip()
             for item in values.get("objectclass", ())
-            if str(item).strip()
+            if isinstance(item, str) and item.strip()
         }
     )[:LDIF_ATTRIBUTE_LIMIT]
     return (
@@ -230,7 +289,9 @@ def inspect_ldif(
     entries_seen = 0
     budget = {"remaining": LDIF_VALUE_BUDGET}
     truncated = False
-    for record in records:
+    for record_index, record in enumerate(records):
+        if record_index % 128 == 0:
+            raise_if_deadline_expired()
         parsed, record_errors, record_truncated = _parse_record(
             record,
             budget=budget,

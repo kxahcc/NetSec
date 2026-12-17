@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import base64
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +20,13 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     ScopeEnvelope,
     ToolRuntime,
     build_domain_pack_registry,
+)
+from netsec_agent_framework.runtime_v3.crypto_rsa_pack import (  # noqa: E402
+    inspect_rsa,
+)
+from netsec_agent_framework.runtime_v3.errors import ToolTimeoutError  # noqa: E402
+from netsec_agent_framework.runtime_v3.execution_limits import (  # noqa: E402
+    operation_deadline,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
@@ -439,3 +450,173 @@ def test_wave4_tool_runtime_attaches_evidence_to_project_graph(tmp_path: Path) -
     assert observation.status == "ok"
     assert observation.artifact_refs
     assert observation.evidence_refs
+
+
+def test_rsa_analysis_observes_platform_deadline() -> None:
+    n = (1 << 16383) + 1
+    started = time.monotonic()
+
+    with pytest.raises(ToolTimeoutError):
+        with operation_deadline(0.05):
+            inspect_rsa({"n": n})
+
+    # One 16K-bit modular exponentiation is an indivisible Python primitive;
+    # the handler must stop immediately after that step instead of running the
+    # remaining bounded-factorization budget.
+    assert time.monotonic() - started < 8.0
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"resources": "not-a-list"},
+        {"planned_values": {}, "resource_changes": "not-a-list"},
+        {"planned_values": "not-an-object"},
+        {"resources": [{"instances": "not-a-list"}]},
+    ],
+)
+def test_terraform_invalid_collections_fail_closed(
+    tmp_path: Path,
+    document: dict[str, Any],
+) -> None:
+    registry = build_domain_pack_registry(workspace=tmp_path)
+
+    result = _execute(
+        registry,
+        run_id="terraform-invalid-shape",
+        capability_id="cloud.terraform.inspect",
+        arguments={"data": json.dumps(document)},
+        pack="cloud-iac",
+        task_type="cloud",
+    )
+
+    assert result.error_code == ActionErrorCode.INVALID_ARGUMENT
+
+
+def test_repair_project_assigns_tests_to_nearest_project(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "pyproject.toml").write_text(
+        "[project]\nname='root'\n",
+        encoding="utf-8",
+    )
+    (workspace / "tests").mkdir()
+    (workspace / "tests" / "root.test.py").write_text(
+        "def test_root(): pass\n",
+        encoding="utf-8",
+    )
+    frontend = workspace / "frontend"
+    (frontend / "tests").mkdir(parents=True)
+    (frontend / "package.json").write_text('{"name":"frontend"}', encoding="utf-8")
+    (frontend / "tests" / "app.test.ts").write_text(
+        "test('app', () => {});\n",
+        encoding="utf-8",
+    )
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    result = _execute(
+        registry,
+        run_id="repair-nearest-project",
+        capability_id="repair.project.inspect",
+        arguments={"path": "."},
+        pack="repair-projectgraph",
+        task_type="repair",
+    )
+
+    assert result.status == "ok"
+    projects = {
+        item["directory"]: item["test_surfaces"]
+        for item in result.payload["projects"]
+    }
+    assert projects["."] == ["tests/root.test.py"]
+    assert projects["frontend"] == ["frontend/tests/app.test.ts"]
+
+
+def test_repair_project_max_files_caps_total_scan(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    for index in range(5):
+        (workspace / f"source_{index}.txt").write_text("fixture\n", encoding="utf-8")
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    result = _execute(
+        registry,
+        run_id="repair-total-scan-cap",
+        capability_id="repair.project.inspect",
+        arguments={"path": ".", "max_files": 2},
+        pack="repair-projectgraph",
+        task_type="repair",
+    )
+
+    assert result.status == "ok"
+    assert result.payload["truncated"] is True
+    assert result.payload["counts"]["manifests"] == 0
+
+
+def test_ldif_redacts_common_ad_secrets_urls_and_reports_truncation(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    secret = b"domain-password-history-secret"
+    encoded = base64.b64encode(secret).decode("ascii")
+    long_value = "x" * 2100
+    ldif = (
+        "dn: CN=svc_app,DC=corp,DC=test\n"
+        "objectClass: person\n"
+        f"dBCSPwd:: {encoded}\n"
+        f"lmPwdHistory:: {encoded}\n"
+        f"ms-Mcs-AdmPwd:: {encoded}\n"
+        "userPassword:< file:///tmp/secret-password-store\n"
+        f"description: {long_value}\n"
+    )
+
+    result = _execute(
+        registry,
+        run_id="ldif-sensitive-forms",
+        capability_id="ad.ldap.ldif.inspect",
+        arguments={"data": ldif},
+        pack="host-ad-ldif",
+        task_type="host",
+    )
+
+    assert result.status == "ok"
+    rendered = json.dumps(result.payload)
+    assert secret.decode("ascii") not in rendered
+    assert encoded not in rendered
+    assert "secret-password-store" not in rendered
+    attributes = result.payload["entries"][0]["attributes"]
+    for name in ("dbcspwd", "lmpwdhistory", "ms-mcs-admpwd", "userpassword"):
+        assert attributes[name][0]["redacted"] is True
+    assert len(attributes["description"][0]) == 2000
+    assert result.payload["truncated"] is True
+
+
+def test_ldif_control_record_without_dn_does_not_drop_attributes_silently(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    result = _execute(
+        registry,
+        run_id="ldif-missing-dn",
+        capability_id="ad.ldap.ldif.inspect",
+        arguments={
+            "data": (
+                "control: 1.2.3 false\n"
+                "userPassword: leaked-value\n"
+            )
+        },
+        pack="host-ad-ldif",
+        task_type="host",
+    )
+
+    assert result.status == "ok"
+    assert result.payload["parse_errors"]
+    assert "no dn attribute" in " ".join(result.payload["parse_errors"])
+    assert "leaked-value" not in json.dumps(result.payload)

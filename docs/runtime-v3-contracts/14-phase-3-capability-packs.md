@@ -83,22 +83,36 @@ Current first-party pack depth includes:
 - safe ZIP/TAR listing and generic flag-candidate discovery in `ctf`. A flag candidate is an
   observation only and never an accepted result without an evaluator or verifier.
 - GraphQL SDL and introspection JSON analysis in `api-graphql`, including root
-  operations, arguments, input/enum types and deprecation metadata;
+  operations, arguments, input/enum types, directive definitions/uses, schema
+  extensions and deprecation metadata. Output truncation at any projection layer
+  must set `truncated=true`; directives must not be silently discarded;
 - bounded Python/JavaScript/TypeScript symbol, import and Python call graph
-  projection in `whitebox-sourcegraph`;
+  projection in `whitebox-sourcegraph`. Python imports include nested scopes;
+  JavaScript/TypeScript matches exclude comments, strings, templates and regex
+  literals and declare their lexical-heuristic method explicitly. Processing is
+  bounded by both per-file and aggregate-byte ceilings;
 - PE and Mach-O structural inspection in `binary-formats`, including headers,
-  sections/segments, dylibs, UUID and code-signature metadata;
-- isolated-copy SQLite schema, pragma and bounded row inspection in
-  `forensics-sqlite`, preserving original evidence bytes while capturing WAL/SHM
-  sidecars when present;
-- bounded RSA modulus/public-exponent analysis in `crypto-rsa`, using deterministic
-  trial division, Fermat, Pollard-rho and Wiener bounds;
+  sections/segments, dylibs, UUID and code-signature metadata. Inline base64 is
+  bounded before decode, and every structural cap reports `truncated=true`;
+- SQLite schema, pragma and bounded row inspection in `forensics-sqlite` through
+  a consistent SQLite backup snapshot. All related `-wal`, `-shm` and `-journal`
+  paths must resolve inside the workspace; byte-copying a main database and WAL
+  sidecars independently is not a valid snapshot;
+- bounded, cooperatively interruptible RSA modulus/public-exponent analysis in
+  `crypto-rsa`, using deterministic trial division, Fermat, Pollard-rho and
+  Wiener bounds. Long loops must observe the platform deadline rather than only
+  checking after handler return;
 - Terraform JSON plan/state inspection in `cloud-iac`, projecting actions,
-  changed/sensitive attribute names and output sensitivity without raw values;
+  changed/sensitive attribute names and output sensitivity without raw values.
+  Wrong collection types fail as invalid input instead of becoming empty plans;
 - declarative project manifest, dependency, script/target and test-surface
-  inspection in `repair-projectgraph`, without executing discovered commands;
+  inspection in `repair-projectgraph`, without executing discovered commands.
+  Each test surface belongs only to the nearest containing project directory;
 - LDIF directory export parsing in `host-ad-ldif`, preserving bounded directory
-  attributes while redacting password, key and token-like values.
+  attributes while redacting password, key and token-like values in text,
+  base64 and URL forms. Common AD password-history/LAPS attributes are covered,
+  every value/depth truncation is explicit, and malformed records with
+  attributes but no DN produce a parse error rather than silent field loss.
 
 `capability.search` returns the manifest hash and provenance for each match and
 records the full active manifests in its observation. Activation includes the
@@ -108,6 +122,11 @@ missing dependency cannot be partially activated.
 These domain primitives are regression fixtures for the capability-pack
 boundary. Later capability waves add declarative packs and provider handlers
 without modifying Kernel, Judge, termination, settlement or command parsing.
+
+Every Wave 3/Wave 4 capability is also exercised through the product run manager,
+model-visible capability catalog, ToolRuntime, evidence ledger and model
+observation tail. Unit-level handler checks alone cannot close the capability
+requirements.
 
 ## Implementation sequence
 

@@ -3,11 +3,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import sqlite3
 import struct
 import sys
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,6 +23,10 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     ScopeEnvelope,
     ToolRuntime,
     build_domain_pack_registry,
+    capability_pack_support,
+)
+from netsec_agent_framework.runtime_v3.arguments import (  # noqa: E402
+    CapabilityArgumentError,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
@@ -490,3 +497,378 @@ def test_wave3_packs_are_searchable_and_activate_inside_the_ceiling(
     assert search.status == "ok"
     assert "api-graphql" in search.payload["activated_packs"]
     assert "api.graphql.inspect" in active
+
+
+def test_graphql_sdl_retains_directives_and_reports_truncation(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    sdl = '''
+    schema @link(url: "https://example.invalid/spec") { query: Query }
+    directive @auth(role: String = "reader") repeatable on FIELD_DEFINITION | OBJECT | SCHEMA
+    type Query @auth(role: "reader") {
+      f0: String @auth(role: "one")
+      f1: String
+      f2: String
+      f3: String
+      f4: String
+    }
+    extend schema @link(url: "https://example.invalid/ext")
+    '''
+
+    result = _execute(
+        registry,
+        run_id="graphql-directives",
+        capability_id="api.graphql.inspect",
+        arguments={"data": sdl, "limit": 3},
+        pack="api-graphql",
+        task_type="api",
+    )
+
+    assert result.status == "ok"
+    payload = result.payload
+    assert payload["truncated"] is True
+    assert [item["name"] for item in payload["schema_directives"]] == ["link", "link"]
+    directive = next(item for item in payload["directives"] if item["name"] == "auth")
+    assert directive["repeatable"] is True
+    assert directive["locations"] == ["FIELD_DEFINITION", "OBJECT", "SCHEMA"]
+    query = next(item for item in payload["types"] if item["name"] == "Query")
+    assert query["directives"][0]["name"] == "auth"
+    assert len(payload["operations"]["query"]) == 3
+    assert (
+        payload["operations"]["query"][0]["directives"][0]["name"] == "auth"
+    )
+
+
+def test_graphql_introspection_marks_nested_projection_truncation(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(workspace=workspace)
+    introspection = {
+        "data": {
+            "__schema": {
+                "queryType": {"name": "Query"},
+                "types": [
+                    {
+                        "kind": "OBJECT",
+                        "name": "Query",
+                        "fields": [
+                            {"name": f"f{index}", "type": {"kind": "SCALAR", "name": "String"}}
+                            for index in range(5)
+                        ],
+                    }
+                ],
+            }
+        }
+    }
+
+    result = _execute(
+        registry,
+        run_id="graphql-introspection-truncated",
+        capability_id="api.graphql.inspect",
+        arguments={"data": json.dumps(introspection), "limit": 2},
+        pack="api-graphql",
+        task_type="api",
+    )
+
+    assert result.status == "ok"
+    assert len(result.payload["operations"]["query"]) == 2
+    assert len(result.payload["types"][0]["fields"]) == 2
+    assert result.payload["truncated"] is True
+
+
+def test_source_graph_excludes_js_literals_and_declares_analysis_method(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "app.ts").write_text(
+        "// import { ghost } from './ghost'\n"
+        "/* function commentFake() {} */\n"
+        "const text = \"function stringFake() {}\";\n"
+        "const pattern = /function regexFake\\(\\)/;\n"
+        "export function real(value: string) { return value; }\n",
+        encoding="utf-8",
+    )
+    (workspace / "pkg").mkdir()
+    (workspace / "pkg" / "util.py").write_text(
+        "def sink(value):\n    return value\n",
+        encoding="utf-8",
+    )
+    (workspace / "pkg" / "app.py").write_text(
+        "def run():\n    from .util import sink\n    return sink(1)\n",
+        encoding="utf-8",
+    )
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    result = _execute(
+        registry,
+        run_id="source-graph-lexical",
+        capability_id="discovery.source.graph",
+        arguments={"path": ".", "max_files": 50, "max_nodes": 100},
+        pack="whitebox-sourcegraph",
+        task_type="whitebox",
+    )
+
+    assert result.status == "ok"
+    payload = result.payload
+    assert {item["name"] for item in payload["symbols"]} >= {"real", "run", "sink"}
+    assert not {item["name"] for item in payload["symbols"]} & {
+        "fake",
+        "stringFake",
+        "commentFake",
+        "regexFake",
+    }
+    assert not any(item["target"] == "./ghost" for item in payload["imports"])
+    nested = next(
+        item
+        for item in payload["imports"]
+        if item["target"] == "pkg.util.sink"
+    )
+    assert nested["resolved"] is True
+    files = {item["path"]: item for item in payload["files"]}
+    assert files["app.ts"]["analysis_method"] == "javascript_lexical_heuristic"
+    assert files["app.ts"]["analysis_complete"] is False
+    assert files["pkg/app.py"]["analysis_method"] == "python_ast"
+    assert payload["analysis_limitations"]
+
+
+def test_source_graph_aggregate_bytes_are_bounded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from netsec_agent_framework.runtime_v3 import source_graph_pack
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    for name in ("a.py", "b.py"):
+        (workspace / name).write_text("value = 1\n" * 20, encoding="utf-8")
+    monkeypatch.setattr(source_graph_pack, "SOURCE_AGGREGATE_BYTES_LIMIT", 250)
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    result = _execute(
+        registry,
+        run_id="source-graph-aggregate-limit",
+        capability_id="discovery.source.graph",
+        arguments={"path": ".", "max_files": 10, "max_nodes": 100},
+        pack="whitebox-sourcegraph",
+        task_type="whitebox",
+    )
+
+    assert result.status == "ok"
+    assert result.payload["truncated"] is True
+    assert result.payload["limits"]["aggregate_bytes_limit"] == 250
+    assert result.payload["counts"]["files"] == 1
+
+
+def test_pe_and_macho_caps_report_truncated(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    section_count = 97
+    pe = bytearray(0x188 + section_count * 40)
+    pe[:2] = b"MZ"
+    struct.pack_into("<I", pe, 0x3C, 0x80)
+    pe[0x80:0x84] = b"PE\x00\x00"
+    struct.pack_into(
+        "<HHIIIHH",
+        pe,
+        0x84,
+        0x8664,
+        section_count,
+        0,
+        0,
+        0,
+        0xF0,
+        0x22,
+    )
+    optional = 0x98
+    struct.pack_into("<H", pe, optional, 0x20B)
+    table = optional + 0xF0
+    for index in range(section_count):
+        struct.pack_into(
+            "<8sIIIIIIHHI",
+            pe,
+            table + index * 40,
+            f".s{index}".encode().ljust(8, b"\x00"),
+            0x10,
+            0x1000 + index * 0x100,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0x60000020,
+        )
+    (workspace / "many-sections.exe").write_bytes(pe)
+
+    macho_sections = 257
+    macho_section_size = 68
+    command_size = 56 + macho_sections * macho_section_size
+    macho = bytearray(28 + command_size)
+    struct.pack_into(
+        "<IIIIIII",
+        macho,
+        0,
+        0xFEEDFACE,
+        7,
+        3,
+        2,
+        1,
+        command_size,
+        0,
+    )
+    struct.pack_into(
+        "<II16sIIIIIIII",
+        macho,
+        28,
+        1,
+        command_size,
+        b"__TEXT".ljust(16, b"\x00"),
+        0x1000,
+        0x1000,
+        0,
+        0x1000,
+        7,
+        5,
+        macho_sections,
+        0,
+    )
+    (workspace / "many-sections.macho").write_bytes(macho)
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    pe_result = _execute(
+        registry,
+        run_id="pe-section-cap",
+        capability_id="binary.pe.inspect",
+        arguments={"path": "many-sections.exe"},
+        pack="binary-formats",
+        task_type="reverse",
+    )
+    macho_result = _execute(
+        registry,
+        run_id="macho-section-cap",
+        capability_id="binary.macho.inspect",
+        arguments={"path": "many-sections.macho"},
+        pack="binary-formats",
+        task_type="reverse",
+    )
+
+    assert pe_result.status == "ok"
+    assert pe_result.payload["section_count"] == 97
+    assert len(pe_result.payload["sections"]) == 96
+    assert pe_result.payload["truncated"] is True
+    assert macho_result.status == "ok"
+    assert len(macho_result.payload["sections"]) == 256
+    assert macho_result.payload["truncated"] is True
+
+
+def test_binary_inline_base64_is_bounded_before_decode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called = False
+
+    def forbidden_decode(*args: Any, **kwargs: Any) -> bytes:
+        nonlocal called
+        called = True
+        raise AssertionError("decode must not run after encoded preflight")
+
+    monkeypatch.setattr(capability_pack_support.base64, "b64decode", forbidden_decode)
+    with pytest.raises(CapabilityArgumentError):
+        capability_pack_support.load_binary_input(
+            {"base64": "A" * 100},
+            tmp_path,
+            max_bytes=16,
+        )
+    assert called is False
+
+
+def test_sqlite_forensics_uses_consistent_backup_for_open_wal(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    database = workspace / "live.sqlite"
+    connection = sqlite3.connect(database)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, value TEXT)")
+    connection.execute("INSERT INTO events VALUES (1, 'checkpointed')")
+    connection.commit()
+    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    connection.execute("INSERT INTO events VALUES (2, 'open-wal-a')")
+    connection.execute("INSERT INTO events VALUES (3, 'open-wal-b')")
+    connection.commit()
+    before = hashlib.sha256(database.read_bytes()).hexdigest()
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    try:
+        result = _execute(
+            registry,
+            run_id="sqlite-live-wal",
+            capability_id="forensics.sqlite.inspect",
+            arguments={"path": "live.sqlite", "include_samples": True},
+            pack="forensics-sqlite",
+            task_type="forensics",
+        )
+        after_inspection = hashlib.sha256(database.read_bytes()).hexdigest()
+    finally:
+        connection.close()
+
+    assert result.status == "ok"
+    assert result.payload["snapshot_method"] == "sqlite_backup_api"
+    rows = result.payload["tables"][0]["sample_rows"]
+    assert [item["id"] for item in rows] == [1, 2, 3]
+    assert after_inspection == before
+
+
+def test_sqlite_forensics_rejects_sidecar_outside_workspace(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    database = workspace / "history.sqlite"
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE t (id INTEGER)")
+    connection.commit()
+    connection.close()
+    outside = tmp_path / "outside-wal"
+    outside.write_bytes(b"external evidence")
+    sidecar = workspace / "history.sqlite-wal"
+    try:
+        os.symlink(outside, sidecar)
+    except (NotImplementedError, OSError):
+        pytest.skip("symlink creation is unavailable on this host")
+    registry = build_domain_pack_registry(workspace=workspace)
+
+    result = _execute(
+        registry,
+        run_id="sqlite-sidecar-escape",
+        capability_id="forensics.sqlite.inspect",
+        arguments={"path": "history.sqlite"},
+        pack="forensics-sqlite",
+        task_type="forensics",
+    )
+
+    assert result.error_code == ActionErrorCode.INVALID_ARGUMENT
+
+
+def test_sqlite_related_file_boundary_helper_rejects_outside_path(
+    tmp_path: Path,
+) -> None:
+    from netsec_agent_framework.runtime_v3.sqlite_forensics_pack import (
+        _validated_sidecars,
+    )
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "history.sqlite-wal").write_bytes(b"external evidence")
+
+    with pytest.raises(CapabilityArgumentError):
+        _validated_sidecars(outside / "history.sqlite", workspace)

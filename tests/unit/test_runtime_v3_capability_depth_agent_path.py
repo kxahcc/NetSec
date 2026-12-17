@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    ArtifactStore,
+    EvidenceLedger,
+    InMemoryApprovalGate,
+    PolicyEngine,
+    RuntimeV3SQLiteStore,
+    ScopeEnvelope,
+    ToolRuntime,
+    ToolRuntimeAdapter,
+    build_domain_pack_registry,
+)
+from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
+    RuntimeV3ExecutionBundle,
+    RuntimeV3RunManager,
+    RuntimeV3RunRequest,
+)
+from netsec_control_plane.runtime_v3_verification import (  # noqa: E402
+    ModelBackedOutcomeVerifier,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
+    AgentAction,
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
+    JudgeDecision,
+    RunStatus,
+    TaskSpec,
+    TerminationReason,
+)
+
+
+class _EvidencePathModel:
+    def __init__(self, capability_id: str, arguments: dict[str, Any]) -> None:
+        self.capability_id = capability_id
+        self.arguments = arguments
+        self.phase = 0
+        self.model_visible = False
+        self.evidence_visible = False
+
+    def decide(self, context, capabilities) -> AgentAction:
+        self.model_visible = any(
+            item.capability_id == self.capability_id for item in capabilities
+        )
+        if self.phase == 0:
+            self.phase = 1
+            return AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id=self.capability_id,
+                arguments=self.arguments,
+            )
+        if self.phase == 1:
+            self.evidence_visible = bool(
+                context.latest_observations[-1]["has_evidence"]
+            )
+            self.phase = 2
+            return AgentAction(
+                kind=ActionKind.OBSERVATION,
+                observation="The capability result is visible with captured evidence.",
+            )
+        return AgentAction(kind=ActionKind.FINISH, finish_reason="capability evidence captured")
+
+
+class _AcceptedJudge:
+    last_usage: dict[str, object] = {}
+
+    def judge(self, claim, evidence):
+        del evidence
+        return JudgeDecision(
+            status="accepted",
+            reason="the capability observation supports the fixture claim",
+            evidence_refs=claim.evidence_refs,
+            judge_id="capability-depth-agent-path",
+        )
+
+
+class _AcceptedObjectiveProvider:
+    def chat(self, messages, **kwargs):
+        del messages, kwargs
+
+        class Result:
+            message = {
+                "content": '{"status":"accepted","reason":"capability evidence captured"}'
+            }
+
+        return Result()
+
+
+def _build_case(case_id: str, workspace: Path) -> dict[str, Any]:
+    if case_id == "graphql":
+        return {"data": "type Query { ping: String }"}
+    if case_id == "source":
+        (workspace / "sample.py").write_text(
+            "def entry():\n    from .helper import sink\n    return sink(1)\n",
+            encoding="utf-8",
+        )
+        (workspace / "helper.py").write_text(
+            "def sink(value):\n    return value\n",
+            encoding="utf-8",
+        )
+        return {"path": "."}
+    if case_id == "binary":
+        (workspace / "sample.exe").write_bytes(b"MZ" + b"\x00" * 128)
+        return {"path": "sample.exe"}
+    if case_id == "sqlite":
+        database = workspace / "history.sqlite"
+        connection = sqlite3.connect(database)
+        connection.execute("CREATE TABLE events (id INTEGER PRIMARY KEY)")
+        connection.execute("INSERT INTO events VALUES (1)")
+        connection.commit()
+        connection.close()
+        return {"path": "history.sqlite"}
+    if case_id == "rsa":
+        return {"n": 53 * 61, "e": 17}
+    if case_id == "terraform":
+        return {"data": json.dumps({"version": 4, "resources": []})}
+    if case_id == "repair":
+        (workspace / "package.json").write_text(
+            '{"name":"fixture","scripts":{"test":"node test.js"}}',
+            encoding="utf-8",
+        )
+        (workspace / "tests").mkdir()
+        (workspace / "tests" / "app.test.js").write_text(
+            "test('app', () => {});\n",
+            encoding="utf-8",
+        )
+        return {"path": "."}
+    if case_id == "ldif":
+        return {
+            "data": (
+                "dn: CN=fixture,DC=test\n"
+                "objectClass: person\n"
+                "sAMAccountName: fixture\n"
+            )
+        }
+    raise AssertionError(f"unknown capability depth case: {case_id}")
+
+
+@pytest.mark.parametrize(
+    ("case_id", "pack", "capability_id", "task_type"),
+    [
+        ("graphql", "api-graphql", "api.graphql.inspect", "api"),
+        ("source", "whitebox-sourcegraph", "discovery.source.graph", "whitebox"),
+        ("binary", "binary-formats", "binary.pe.inspect", "reverse"),
+        ("sqlite", "forensics-sqlite", "forensics.sqlite.inspect", "forensics"),
+        ("rsa", "crypto-rsa", "crypto.rsa.inspect", "cryptography"),
+        ("terraform", "cloud-iac", "cloud.terraform.inspect", "cloud"),
+        ("repair", "repair-projectgraph", "repair.project.inspect", "repair"),
+        ("ldif", "host-ad-ldif", "ad.ldap.ldif.inspect", "host"),
+    ],
+)
+def test_wave3_wave4_capability_reaches_model_evidence_and_terminal_path(
+    tmp_path: Path,
+    case_id: str,
+    pack: str,
+    capability_id: str,
+    task_type: str,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    arguments = _build_case(case_id, workspace)
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        allowed_pack_ids=(pack,),
+    )
+    task = TaskSpec(
+        task_id=f"task-capability-depth-{case_id}",
+        objective=f"Exercise the {pack} capability through the product path.",
+        task_type=task_type,
+        target="local://capability-depth",
+        capability_packs=(pack,),
+    )
+    capability = next(
+        item
+        for item in registry.capabilities_for_task(task)
+        if item.capability_id == capability_id
+    )
+    model = _EvidencePathModel(capability_id, arguments)
+    ledger = EvidenceLedger()
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="capability-depth-local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+            network_policy="operator_trusted",
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(()), workspace=workspace),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=workspace,
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+
+    try:
+        outcome = manager.run_sync(
+            RuntimeV3RunRequest(
+                objective=task.objective,
+                target=task.target,
+                task_type=task_type,
+                capability_packs=(pack,),
+                scope_targets=(),
+            ),
+            run_id=f"capability-depth-{case_id}",
+            bundle_factory=lambda _task, _request: RuntimeV3ExecutionBundle(
+                model=model,
+                tools=ToolRuntimeAdapter(runtime),
+                capabilities=(capability,),
+                verifier=ModelBackedOutcomeVerifier(
+                    ledger,
+                    _AcceptedObjectiveProvider(),
+                    model_identity="capability-depth-verifier",
+                ),
+                judge=_AcceptedJudge(),
+                evidence_ledger=ledger,
+                approval_gate=runtime.approvals,
+            ),
+        )
+    finally:
+        store.close()
+
+    assert model.model_visible is True
+    assert model.evidence_visible is True
+    assert outcome.status == RunStatus.SUCCEEDED, outcome
+    assert outcome.reason == TerminationReason.OBJECTIVE_VERIFIED
+    assert outcome.evidence_count >= 1
+    assert outcome.report_status == "final"
