@@ -70,12 +70,48 @@ def _model_history_projection(history: object) -> list[dict[str, Any]]:
             continue
         entry_type = str(raw.get("entry_type") or "observation")
         if entry_type == "action":
+            action_payload: Mapping[str, Any] = {}
+            direct_action = raw.get("action")
+            if isinstance(direct_action, Mapping):
+                action_payload = direct_action
+            else:
+                content_payload = raw.get("content")
+                if isinstance(content_payload, str) and content_payload.strip():
+                    try:
+                        parsed_content = json.loads(content_payload)
+                    except (TypeError, ValueError):
+                        parsed_content = None
+                    if isinstance(parsed_content, Mapping):
+                        action_payload = parsed_content
+            if not action_payload:
+                continue
+            visible_action = {
+                str(key): value
+                for key, value in action_payload.items()
+                if str(key)
+                in {
+                    "kind",
+                    "tool",
+                    "tool_id",
+                    "arguments",
+                    "observation",
+                    "reflection",
+                    "role",
+                    "objective",
+                    "context",
+                    "solution",
+                    "finish_reason",
+                    "message",
+                    "question",
+                }
+            }
+            if not visible_action:
+                continue
             projected.append(
                 {
                     "entry_type": "action",
                     "turn": raw.get("step", index),
-                    "kind": str(raw.get("kind") or "action"),
-                    "content": str(raw.get("content") or "")[:2000],
+                    "action": visible_action,
                 }
             )
             continue
@@ -96,6 +132,12 @@ def _model_history_projection(history: object) -> list[dict[str, Any]]:
 
 def _normalize_model_action(value: dict[str, Any]) -> dict[str, Any]:
     normalized = dict(value)
+    if not normalized.get("kind"):
+        action_kind = normalized.pop("type", None) or normalized.pop(
+            "action_type", None
+        )
+        if action_kind is not None:
+            normalized["kind"] = str(action_kind)
     if "tool_id" not in normalized:
         tool = normalized.pop("tool", None) or normalized.pop("name", None)
         if tool is not None:
@@ -213,14 +255,17 @@ class OpenAICompatibleModelCall:
             if any(item.get("kind") == "submit_solution" for item in protocols)
             else ""
         )
-        capability_rows = [
-            {
-                "name": item.capability_id,
-                "description": item.description,
-                "arguments": _model_input_schema(item.input_schema),
-            }
-            for item in capabilities
-        ]
+        capability_rows = sorted(
+            (
+                {
+                    "name": item.capability_id,
+                    "description": item.description,
+                    "arguments": _model_input_schema(item.input_schema),
+                }
+                for item in capabilities
+            ),
+            key=lambda item: item["name"],
+        )
         professional_commands = _professional_tool_catalog(capabilities)
         context_payload = context.model_dump(mode="json")
         history_payload = _model_history_projection(context_payload.pop("history", []))
@@ -269,6 +314,19 @@ class OpenAICompatibleModelCall:
             "action_shapes": protocols,
             "evaluator_instruction": evaluator_instruction,
         }
+        stable_contract_json = json.dumps(
+            stable_payload,
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        capability_catalog_json = json.dumps(
+            {
+                "tools": capability_rows,
+                "professional_commands": professional_commands,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
         system = (
             "You are an autonomous security agent. Work from the objective, target, "
             "outcome requirements, real tool catalog, prior observations and evaluator "
@@ -279,33 +337,50 @@ class OpenAICompatibleModelCall:
             "yourself. Choose tools "
             "and arguments yourself; the platform executes them without teaching you "
             "private workflow state. The active tool catalog and professional commands "
-            "are provided in the current-state message below; discover CLI behavior "
+            "are provided in this system contract below; discover CLI behavior "
             "through normal help output and invoke it through shell.exec or a native "
             "tool. Use only authorized targets. Do not invent tool results. Return "
-            "exactly one JSON action object and no markdown. Stable task contract:\n"
-            + json.dumps(stable_payload, ensure_ascii=False, sort_keys=True)
+            "exactly one JSON action object and no markdown. Use exactly one "
+            "`action_shapes` object, with `kind` as the discriminator, and "
+            "include only fields defined for that action. Do not add prose or "
+            "fields outside the chosen action shape.\n\nStable task contract:\n"
+            + stable_contract_json
+            + "\n\nActive capability catalog:\n"
+            + capability_catalog_json
         )
         messages: list[dict[str, str]] = [{"role": "system", "content": system}]
         for row in history_payload:
+            if str(row.get("entry_type") or "") == "action":
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": json.dumps(
+                            row.get("action") if isinstance(row.get("action"), Mapping) else {},
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
+                    }
+                )
+                continue
+            observation_row = {
+                key: value
+                for key, value in row.items()
+                if key not in {"entry_type"}
+            }
             messages.append(
                 {
-                    "role": (
-                        "assistant"
-                        if str(row.get("entry_type") or "") == "action"
-                        else "user"
+                    "role": "user",
+                    "content": "Observation: "
+                    + json.dumps(
+                        observation_row,
+                        ensure_ascii=False,
+                        sort_keys=True,
                     ),
-                    "content": (
-                        "Action: "
-                        if str(row.get("entry_type") or "") == "action"
-                        else "Observation: "
-                    )
-                    + json.dumps(row, ensure_ascii=False, sort_keys=True),
                 }
             )
         current_state = {
             "turn": context_payload.get("step", 0),
-            "tools": capability_rows,
-            "professional_commands": professional_commands,
             "evaluator_feedback": _evaluator_feedback_projection(
                 context_payload.get("latest_evaluator_feedback")
             ),

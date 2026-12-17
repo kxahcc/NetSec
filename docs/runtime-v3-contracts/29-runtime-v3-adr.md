@@ -36,10 +36,12 @@ handles do not enter model actions or context.
 
 The append-only event stream is the durable source of truth. Projections,
 checkpoints, reports, approvals and recovery consume that stream; they do not
-create a second execution authority. The stable context prefix contains task,
-Role/Skill and action semantics. Dynamic active capabilities, recent results,
-evidence pointers and pending work are in the bounded volatile tail so prompt
-cache reuse remains high.
+create a second execution authority. The immutable context prefix contains task,
+Role/Skill and action semantics. A deterministic active-capability and
+professional-command catalog follows as a cacheable system suffix and changes
+only on pack activation or provider availability changes. Per-turn state,
+compressed evidence pointers and pending work stay in the bounded volatile tail
+so prompt-cache reuse remains high.
 
 Traditional capability pack, provider, and adapter boundaries remain
 declarative. A new domain or benchmark adds capability descriptors, providers,

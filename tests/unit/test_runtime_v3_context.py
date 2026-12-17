@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -283,6 +284,7 @@ def test_transcript_interleaves_actions_and_observations_without_internal_ids() 
                     "kind": "tool",
                     "tool_id": "shell.exec",
                     "arguments": {"command": "echo token=super-secret"},
+                        "evidence_refs": ["platform-only-evidence"],
                 },
             },
             {
@@ -303,7 +305,15 @@ def test_transcript_interleaves_actions_and_observations_without_internal_ids() 
         "action",
         "observation",
     ]
-    assert "shell.exec" in context.history[0]["content"]
+    action_history = json.loads(context.history[0]["content"])
+    assert action_history == {
+        "arguments": {"command": "echo token=[REDACTED]"},
+        "kind": "tool",
+        "tool": "shell.exec",
+    }
+    assert "evidence_refs" not in context.history[0]["content"]
+    assert "platform-only-evidence" not in str(context.history)
+    assert "tool_id" not in context.history[0]["content"]
     assert "super-secret" not in str(context.history)
     assert "observation_id" not in str(context.history)
 

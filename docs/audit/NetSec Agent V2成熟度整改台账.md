@@ -4074,6 +4074,41 @@ frontend typecheck/build/bundle 全部通过，failures=[]；holdout `154 passed
 部署资产、release gate/replay、文档布局及 body/status 文本守卫均通过；前端
 typecheck/build/bundle budget 通过。旧 87 条 deterministic replay 仍通过，历史回归证据未删。
 
+### R271 Prompt-cache 与模型 action history 根因修复（2026-12-18）
+
+部署 `1f9a617d9eda` 后启动一次只从自然语言目标开始的 live acceptance。运行在
+10 turns / 21 model calls 时已累计 11 次 contract failure、cache 只有 37.25%，继续运行
+必然无法通过 `contract_failure_count=0` 与 cache>=90% 门，因此提前取消并保留完整事件，
+没有中途改代码或手工补状态。
+
+失败不是模型偶发：上下文把此前动作以
+`{"entry_type":"action","turn":...,"kind":...,"content":"<完整内部 action>"}` 的 harness
+包装作为 assistant 消息发给模型，包装内还包含 `evidence_refs` 等平台字段。模型因而
+学习并回抄 transcript wrapper；11 次错误中 9 次是同一模式，另有 1 次无害的 `type`/`kind`
+同义字段和 1 次由泄漏历史学到的 `evidence_refs`。
+
+同时，最大的稳定内容——37 个 capability schema 和 professional command catalog——
+被放在每轮重建的 `Current state` 末尾。每轮追加 action/observation 后，上一轮整个
+current-state 都无法命中缓存，这是 cache 远低于 90% 的结构性根因。
+
+本轮根因修复：
+
+- assistant history 只发送实际、有界、按 kind 投影的动作 JSON；不得包含
+  `entry_type`、`turn`、`content` 包装或 `evidence_refs` 等平台字段；
+- 模型输入只做无害同义字段归一化（`type` → `kind`），system 明确单一形状但不泄漏
+  平台保留字段名；
+- immutable task/Role/Skill/action program 之后追加确定性的 active capability/CLI
+  catalog 缓存段；同 pack 集下保持稳定，pack 激活只改变该后缀一次；模型目录不再在
+  volatile tail 重复；
+- evidence pointer 压缩为最多 240 字符的定位摘要，移除 prompt 不需要的 artifact hash；
+  volatile tail 只保留逐轮状态、反馈、memory 与短指针；
+- 新增真实失败形状回归：assistant history 无 wrapper、无平台字段、37 个能力与 32 轮
+  append-only 历史下 cache 复用>=90%，capability catalog 变化不改变 task program 前缀。
+
+定向验证：上下文、Kernel、执行、架构合同、ViewModel、文档、计划合同和文本/DSL 守卫
+共 `145 passed, 1 skipped`；Ruff 与 `git diff --check` 通过。修复尚未宣称 live 通过，
+必须先跑 clean release regression、holdout、重新打包部署后再做下一次验收。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

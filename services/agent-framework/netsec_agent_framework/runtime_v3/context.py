@@ -145,6 +145,107 @@ def _bounded_excerpt(text: str, limit: int) -> str:
     )
 
 
+def _bounded_history_value(
+    value: Any,
+    *,
+    string_limit: int = 400,
+    item_limit: int = 20,
+    depth: int = 0,
+) -> Any:
+    if depth > 5:
+        return "<truncated>"
+    if isinstance(value, Mapping):
+        return {
+            str(key): _bounded_history_value(
+                item,
+                string_limit=string_limit,
+                item_limit=item_limit,
+                depth=depth + 1,
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [
+            _bounded_history_value(
+                item,
+                string_limit=string_limit,
+                item_limit=item_limit,
+                depth=depth + 1,
+            )
+            for item in value[:item_limit]
+        ]
+    if isinstance(value, str):
+        return value[:string_limit] + (
+            "...[truncated]" if len(value) > string_limit else ""
+        )
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)[:string_limit]
+
+
+def _model_visible_action_history(action: Mapping[str, Any]) -> dict[str, Any]:
+    """Project one stored action into the exact model-facing action shape.
+
+    Assistant history is a few-shot example. Sending harness wrappers or
+    platform-owned fields teaches the model the wrong JSON shape and breaks the
+    append-only prompt prefix. Keep only the model-visible fields for one kind
+    and preserve a valid, bounded JSON value.
+    """
+
+    kind = str(action.get("kind") or "")
+    payload: dict[str, Any] = {"kind": kind}
+    if kind == "tool":
+        tool = action.get("tool_id") or action.get("tool") or action.get("name")
+        if tool:
+            payload["tool"] = str(tool)
+        arguments = action.get("arguments")
+        payload["arguments"] = dict(arguments) if isinstance(arguments, Mapping) else {}
+    elif kind == "observation":
+        payload["observation"] = str(action.get("observation") or "")
+    elif kind == "reflect":
+        payload["reflection"] = str(action.get("reflection") or "")
+    elif kind == "delegate":
+        payload.update(
+            {
+                "role": str(action.get("role") or ""),
+                "objective": str(action.get("objective") or ""),
+                "context": str(action.get("context") or ""),
+            }
+        )
+    elif kind == "submit_solution":
+        payload["solution"] = str(action.get("solution") or "")
+    elif kind == "finish":
+        payload["message"] = str(
+            action.get("finish_reason") or action.get("message") or ""
+        )
+    elif kind == "ask":
+        payload["question"] = str(action.get("question") or "")
+
+    bounded = _bounded_history_value(_redact_payload(payload))
+    rendered = json.dumps(
+        bounded,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    if len(rendered) <= 2000:
+        return dict(bounded) if isinstance(bounded, Mapping) else payload
+    if kind == "tool":
+        arguments = payload.get("arguments")
+        return {
+            "kind": "tool",
+            "tool": payload.get("tool", ""),
+            "arguments": {
+                "keys": sorted(str(key) for key in (arguments or {}))[:20],
+                "truncated": True,
+            },
+        }
+    for key, value in list(payload.items()):
+        if isinstance(value, str) and len(value) > 500:
+            payload[key] = value[:500] + "...[truncated]"
+    return payload
+
+
 def _observation_history_item(
     item: Observation,
     *,
@@ -303,7 +404,7 @@ class RuntimeV3ContextBuilder:
         )
         recent = tuple(observations[-recent_limit:])
         reflections = tuple(
-            _redact(item.summary[: self.summary_chars])
+            _redact(item.summary[: min(self.summary_chars, 320)])
             for item in observations
             if item.kind == "reflection" and item.summary
         )
@@ -316,21 +417,17 @@ class RuntimeV3ContextBuilder:
                     action = raw.get("action")
                     if not isinstance(action, Mapping):
                         continue
+                    visible_action = _model_visible_action_history(action)
                     history_items.append(
                         {
                             "entry_type": "action",
                             "step": int(raw.get("turn") or 0),
-                            "kind": str(action.get("kind") or ""),
-                            "content": _redact(
-                                _bounded_excerpt(
-                                    json.dumps(
-                                        action,
-                                        ensure_ascii=False,
-                                        sort_keys=True,
-                                        default=str,
-                                    ),
-                                    2000,
-                                )
+                            "kind": str(visible_action.get("kind") or ""),
+                            "content": json.dumps(
+                                visible_action,
+                                ensure_ascii=False,
+                                sort_keys=True,
+                                separators=(",", ":"),
                             ),
                         }
                     )
@@ -370,12 +467,9 @@ class RuntimeV3ContextBuilder:
                 evidence_pointers.append(
                     {
                         "kind": evidence.kind,
-                        "target": _redact(evidence.target),
-                        "summary": _redact(evidence.summary[: self.summary_chars]),
+                        "target": _redact(evidence.target[:240]),
+                        "summary": _redact(evidence.summary[:240]),
                         "artifact_available": artifact is not None,
-                        "artifact_sha256": (
-                            artifact.sha256 if artifact is not None else ""
-                        ),
                         "artifact_ref": (
                             artifact.artifact_id if artifact is not None else ""
                         ),
@@ -471,7 +565,7 @@ class RuntimeV3ContextBuilder:
                     "kind": _redact(str(item.get("kind") or "")),
                     "target": _redact(str(item.get("target") or "")),
                     "summary": _redact(
-                        str(item.get("summary") or "")[: self.summary_chars]
+                        str(item.get("summary") or "")[:240]
                     ),
                     "created_at": str(item.get("created_at") or ""),
                 }

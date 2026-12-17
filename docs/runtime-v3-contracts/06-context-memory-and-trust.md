@@ -18,12 +18,18 @@ real exit code, and truncated output can be paged through `artifact.read` using
 the opaque `artifact_ref` projected in evidence pointers.
 
 Stable task, Role/Skill and action-protocol semantics stay in the system prefix.
-Run history contains the model's action followed by its observation and is
-serialized as an append-only prefix. The compact current-state tail contains
-the active capability schemas, available professional commands and other
-dynamic state. Pack activation therefore changes the tail, never the stable
-system prefix. The measured steady-state prompt-cache floor is 90%, with real
-provider validation required for a release candidate.
+The deterministic active capability schemas and available professional command
+catalog follow that immutable program inside the same cacheable system
+message. The catalog is stable while the active pack set and provider
+availability are unchanged; an actual pack activation invalidates only that
+suffix once. Run history contains the model's actual bounded action JSON
+followed by its observation and is serialized as an append-only prefix. Assistant
+history never contains the runtime transcript wrapper (`entry_type`, `turn`,
+`content`) or platform-owned fields such as `evidence_refs`. The compact
+current-state tail contains only per-turn state, evaluator feedback, memory,
+mutation guidance and compressed evidence pointers. The measured steady-state
+prompt-cache floor is 90%, with real provider validation required for a release
+candidate.
 
 The same stable prefix contains the current Agent profile, on-demand Skill
 manifests and an `available_roles` catalog for delegation-eligible roles. Each

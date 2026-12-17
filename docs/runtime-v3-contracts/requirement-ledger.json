@@ -160,7 +160,7 @@
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,
-      "notes": "Stable-prefix hashing, trust labeling, secret redaction, bounded recent context and pointers pass.",
+      "notes": "Stable-prefix hashing, cache-safe capability catalog placement, trust labeling, secret redaction, bounded recent context and compressed evidence pointers pass.",
       "verification_scope": "kernel"
     },
     {
@@ -772,7 +772,7 @@
         "services/agent-framework/netsec_agent_framework/runtime_v3/context.py"
       ],
       "blocking": true,
-      "notes": "Activation/deactivation observations restore in event order; activation changes only volatile active capability tail state while the task stable-prefix hash remains stable.",
+      "notes": "Activation/deactivation observations restore in event order; activation changes only the cacheable active-capability catalog suffix while the immutable task stable-prefix hash remains stable.",
       "verification_scope": "kernel"
     },
     {
@@ -2326,7 +2326,7 @@
         "services/api/netsec_control_plane/runtime_v3_model_runtime.py"
       ],
       "blocking": true,
-      "notes": "Prior model actions are durable MODEL_DECISION events and are projected as assistant messages before the following observations.",
+      "notes": "Prior model actions are durable MODEL_DECISION events and are projected as bounded actual action JSON assistant messages before the following observations, without runtime transcript wrappers or platform-owned fields.",
       "verification_scope": "product"
     },
     {
@@ -3055,7 +3055,7 @@
       "phase": "1",
       "owner": "context-runtime",
       "status": "verified",
-      "design_section": "Phase 1 context workboard; stable prefix and dynamic capability tail",
+      "design_section": "Phase 1 context workboard; immutable task prefix and cacheable capability catalog",
       "tests": [
         "tests/unit/test_runtime_v3_context.py",
         "tests/unit/test_runtime_v3_execution.py",
@@ -3067,7 +3067,7 @@
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,
-      "notes": "Task, Role/Skill and action-protocol semantics stay in the stable prefix. Active capability schemas and professional command rows are projected in the volatile current-state tail, so pack activation preserves the stable-prefix hash and cache reuse.",
+      "notes": "Task, Role/Skill and action-protocol semantics stay in the immutable stable prefix. Active capability schemas and professional command rows follow as a deterministic cacheable system suffix; pack activation changes only that suffix. The volatile tail retains per-turn state and compressed evidence pointers.",
       "verification_scope": "kernel"
     },
     {

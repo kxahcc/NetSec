@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
@@ -280,10 +281,10 @@ def test_openai_compatible_model_call_persists_identity_usage_and_cost() -> None
     assert action == {"kind": "finish", "finish_reason": "done"}
     assert calls
     assert "submit_solution" in calls[0]["messages"][0]["content"]
-    assert '"tools"' not in calls[0]["messages"][0]["content"]
-    assert '"professional_commands"' not in calls[0]["messages"][0]["content"]
-    assert '"tools"' in calls[0]["messages"][-1]["content"]
-    assert '"professional_commands"' in calls[0]["messages"][-1]["content"]
+    assert '"tools"' in calls[0]["messages"][0]["content"]
+    assert '"professional_commands"' in calls[0]["messages"][0]["content"]
+    assert '"tools"' not in calls[0]["messages"][-1]["content"]
+    assert '"professional_commands"' not in calls[0]["messages"][-1]["content"]
     assert "active tool catalog" in calls[0]["messages"][0]["content"].casefold()
     assert "stable task contract" in calls[0]["messages"][0]["content"].casefold()
     assert '"objective"' in calls[0]["messages"][0]["content"]
@@ -418,8 +419,8 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
 
     assert calls[0]["messages"][0] == calls[1]["messages"][0]
     assert calls[0]["messages"][1] != calls[1]["messages"][1]
-    assert '"tools"' not in calls[0]["messages"][0]["content"]
-    assert '"tools"' in calls[0]["messages"][-1]["content"]
+    assert '"tools"' in calls[0]["messages"][0]["content"]
+    assert '"tools"' not in calls[0]["messages"][-1]["content"]
     assert "dynamic guidance" not in calls[0]["messages"][0]["content"]
     assert "dynamic guidance 1" in calls[0]["messages"][1]["content"]
     assert "dynamic guidance 2" in calls[1]["messages"][1]["content"]
@@ -432,6 +433,57 @@ def test_model_call_keeps_dynamic_state_out_of_the_cache_prefix() -> None:
     assert [item["name"] for item in current_state["unavailable_tools"]] == [
         "fixture.missing"
     ]
+
+
+def test_capability_catalog_changes_only_the_cacheable_system_suffix() -> None:
+    calls: list[list[dict[str, str]]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del kwargs
+            calls.append(messages)
+            return SimpleNamespace(
+                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+                usage={},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    context = ModelVisibleContext(
+        run_id="run-catalog-cache",
+        step=1,
+        objective="Keep the task program cacheable.",
+        task_type="web",
+    )
+    call(
+        context,
+        (
+            CapabilityDescriptor(
+                capability_id="fixture.alpha",
+                description="Inspect alpha.",
+            ),
+        ),
+    )
+    call(
+        context,
+        (
+            CapabilityDescriptor(
+                capability_id="fixture.beta",
+                description="Inspect beta.",
+            ),
+        ),
+    )
+
+    marker = "\n\nActive capability catalog:\n"
+    program_a, catalog_a = calls[0][0]["content"].split(marker, 1)
+    program_b, catalog_b = calls[1][0]["content"].split(marker, 1)
+    assert program_a == program_b
+    assert catalog_a != catalog_b
+    assert "fixture.alpha" in catalog_a
+    assert "fixture.beta" in catalog_b
 
 
 def test_model_call_projects_action_history_as_assistant_messages() -> None:
@@ -461,7 +513,11 @@ def test_model_call_projects_action_history_as_assistant_messages() -> None:
                     "entry_type": "action",
                     "step": 0,
                     "kind": "tool",
-                    "content": '{"kind":"tool","tool_id":"shell.exec"}',
+                    "content": (
+                        '{"kind":"tool","tool_id":"shell.exec",'
+                        '"arguments":{"command":"id"},'
+                        '"evidence_refs":["evidence-platform-only"]}'
+                    ),
                 },
                 {
                     "entry_type": "observation",
@@ -477,7 +533,16 @@ def test_model_call_projects_action_history_as_assistant_messages() -> None:
 
     roles = [item["role"] for item in calls[0]]
     assert roles[1:3] == ["assistant", "user"]
-    assert "shell.exec" in calls[0][1]["content"]
+    assistant_content = calls[0][1]["content"]
+    assert not assistant_content.startswith("Action:")
+    assert _parse_json_object(assistant_content) == {
+        "kind": "tool",
+        "tool_id": "shell.exec",
+        "arguments": {"command": "id"},
+    }
+    assert "entry_type" not in assistant_content
+    assert "evidence_refs" not in assistant_content
+    assert "turn" not in assistant_content
 
 
 def test_model_prompt_exposes_professional_tools_without_private_dsl() -> None:
@@ -546,6 +611,7 @@ def test_model_tool_and_finish_aliases_are_normalized() -> None:
         (
             '{"kind":"tool","tool":"shell.exec","arguments":{"command":"id"}}',
             '{"kind":"finish","message":"done"}',
+            '{"type":"reflect","reflection":"continue"}',
         )
     )
 
@@ -568,6 +634,7 @@ def test_model_tool_and_finish_aliases_are_normalized() -> None:
 
     tool = call(context, ())
     finish = call(context, ())
+    reflect = call(context, ())
 
     assert tool == {
         "kind": "tool",
@@ -575,6 +642,7 @@ def test_model_tool_and_finish_aliases_are_normalized() -> None:
         "arguments": {"command": "id"},
     }
     assert finish == {"kind": "finish", "finish_reason": "done"}
+    assert reflect == {"kind": "reflect", "reflection": "continue"}
 
 
 def test_model_cannot_reintroduce_platform_dsl_fields() -> None:
@@ -671,6 +739,116 @@ def test_model_call_uses_an_append_only_history_prefix() -> None:
             common += 1
         cached_tokens += len(encoding.encode(current[:common]))
     assert cached_tokens / total_tokens >= 0.9
+
+
+def test_model_call_action_history_is_actual_json_and_append_only() -> None:
+    import tiktoken
+
+    calls: list[list[dict[str, str]]] = []
+
+    class Provider:
+        def chat(self, messages, **kwargs):
+            del kwargs
+            calls.append(messages)
+            return SimpleNamespace(
+                message={"content": '{"kind":"finish","finish_reason":"done"}'},
+                usage={},
+            )
+
+    call = OpenAICompatibleModelCall(
+        Provider(),
+        provider_identity="fixture-provider",
+        model_identity="fixture-model",
+    )
+    capabilities = tuple(
+        CapabilityDescriptor(
+            capability_id=f"fixture.tool_{index:02d}",
+            description=(
+                "Inspect a bounded fixture input and return a structured "
+                "observation for the current security task."
+            ),
+            input_schema={
+                "target": {"type": "string", "description": "Authorized target URL"},
+                "value": {
+                    "type": "string",
+                    "description": "Optional input value to inspect",
+                },
+            },
+        )
+        for index in range(37)
+    )
+    history_rows: list[dict[str, object]] = []
+    for index in range(16):
+        history_rows.append(
+            {
+                "entry_type": "action",
+                "step": index,
+                "kind": "tool",
+                "content": json.dumps(
+                    {
+                        "kind": "tool",
+                        "tool_id": "fixture.read",
+                        "arguments": {"index": index},
+                    },
+                    separators=(",", ":"),
+                ),
+            }
+        )
+        history_rows.append(
+            {
+                "entry_type": "observation",
+                "step": index,
+                "kind": "fixture_result",
+                "status": "ok",
+                "error_code": "",
+                "summary": f"result-{index}",
+                "target": "https://target.test",
+            }
+        )
+    for count in range(1, len(history_rows) + 1):
+        call(
+            ModelVisibleContext(
+                run_id="run-action-cache-history",
+                step=count,
+                objective="Keep an append-only action history.",
+                task_type="web",
+                history=tuple(history_rows[:count]),
+            ),
+            capabilities,
+        )
+
+    prompts = [
+        "".join(str(message["content"]) for message in row)
+        for row in calls
+    ]
+    encoding = tiktoken.get_encoding("cl100k_base")
+    cached_tokens = 0
+    total_tokens = 0
+    for index, current in enumerate(prompts):
+        total_tokens += len(encoding.encode(current))
+        if index == 0:
+            continue
+        previous = prompts[index - 1]
+        common = 0
+        for left, right in zip(previous, current):
+            if left != right:
+                break
+            common += 1
+        cached_tokens += len(encoding.encode(current[:common]))
+    assert cached_tokens / total_tokens >= 0.9
+
+    for row in calls:
+        for message in row:
+            if message["role"] != "assistant":
+                continue
+            content = message["content"]
+            assert not content.startswith("Action:")
+            parsed = _parse_json_object(content)
+            assert parsed["kind"] == "tool"
+            assert parsed["tool_id"] == "fixture.read"
+            assert isinstance(parsed["arguments"]["index"], int)
+            assert "entry_type" not in content
+            assert "evidence_refs" not in content
 
 
 def test_model_call_projects_semantic_evidence_and_memory_without_platform_ids() -> (
