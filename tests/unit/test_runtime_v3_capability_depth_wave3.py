@@ -860,8 +860,8 @@ def test_sqlite_forensics_rejects_sidecar_outside_workspace(
 def test_sqlite_related_file_boundary_helper_rejects_outside_path(
     tmp_path: Path,
 ) -> None:
-    from netsec_agent_framework.runtime_v3.sqlite_forensics_pack import (
-        _validated_sidecars,
+    from netsec_agent_framework.runtime_v3.sqlite_snapshot import (
+        validate_sqlite_sidecars as _validated_sidecars,
     )
 
     workspace = tmp_path / "workspace"

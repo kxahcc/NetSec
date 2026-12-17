@@ -134,6 +134,25 @@ Current first-party pack depth includes:
   FAT32, XFS and Btrfs superblock metadata at partition starts. Images are
   opened read-only with bounded seeks; no partition is mounted and no image byte
   is modified.
+- API contract inspection in `api-contract`: OpenAPI/Swagger baseline-versus-
+  candidate diff with structural change facts, AsyncAPI servers/channels/
+  operations/messages/security, and gRPC `.proto` services/RPC streaming/message
+  fields/imports. Parsing is bounded and does not declare a breaking-change or
+  vulnerability verdict without model/evaluator reasoning;
+- browser-history forensics in `forensics-browser`: Chromium and Firefox history
+  SQLite databases are copied through the consistent read-only SQLite snapshot
+  path, projecting URL/host/visit/download/search summaries while exposing only
+  counts/domains for cookies and logins and never cookie, password or login
+  secret values;
+- Linux host baseline inspection in `host-baseline`: sshd configuration
+  directives, sudoers entries and privilege tags, authorized_keys fingerprints/
+  options, passwd accounts and shadow hash-presence/algorithm metadata without
+  hash disclosure. File parsing is workspace-confined and bounded; absent files
+  are reported as facts, not crashes;
+- ELF core-dump inspection in `pwn-core`: bounded ELF program/note parsing for
+  PRSTATUS registers, SIGINFO signal/code/fault address and NT_FILE mappings.
+  Unsupported architectures or note formats remain explicit limitations; no
+  exploitability verdict is fabricated.
 
 `capability.search` returns the manifest hash and provenance for each match and
 records the full active manifests in its observation. Activation includes the
@@ -144,7 +163,7 @@ These domain primitives are regression fixtures for the capability-pack
 boundary. Later capability waves add declarative packs and provider handlers
 without modifying Kernel, Judge, termination, settlement or command parsing.
 
-Every Wave 3/Wave 4/Wave 5 capability is also exercised through the product run manager,
+Every Wave 3/Wave 4/Wave 5/Wave 6 capability is also exercised through the product run manager,
 model-visible capability catalog, ToolRuntime, evidence ledger and model
 observation tail. Unit-level handler checks alone cannot close the capability
 requirements.

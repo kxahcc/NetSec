@@ -27,6 +27,10 @@ from .crypto_rsa_pack import build_crypto_rsa_pack
 from .dependency_lock_pack import build_dependency_lock_pack
 from .mobile_apk_pack import build_mobile_apk_pack
 from .forensics_disk_pack import build_forensics_disk_pack
+from .browser_forensics_pack import build_browser_forensics_pack
+from .host_baseline_pack import build_host_baseline_pack
+from .api_contract_pack import build_api_contract_pack
+from .pwn_core_pack import build_pwn_core_pack
 from .domain_primitives import (
     archive_list,
     binary_inspect,
@@ -1211,6 +1215,10 @@ def build_domain_pack_registry(
             build_container_config_pack(workspace),
             build_mobile_apk_pack(workspace),
             build_forensics_disk_pack(workspace),
+            build_browser_forensics_pack(workspace),
+            build_host_baseline_pack(workspace),
+            build_api_contract_pack(workspace),
+            build_pwn_core_pack(workspace),
         )
     )
     packs.extend(extra_packs)

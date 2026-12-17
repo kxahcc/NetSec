@@ -2754,6 +2754,33 @@
       "verification_scope": "product"
     },
     {
+      "requirement_id": "V3-CAPABILITY-DEPTH-WAVE6",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; Wave 6 API contracts, browser/host forensics and pwn core",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave6.py",
+        "tests/unit/test_runtime_v3_capability_depth_agent_path.py",
+        "tests/unit/test_runtime_v3_capability_packs.py",
+        "tests/unit/test_runtime_v3_domain_packs.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/api_contract_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/proto_contract_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/browser_forensics_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/host_baseline_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/pwn_core_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/sqlite_snapshot.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Wave 6 adds declarative read-only packs for OpenAPI diff, AsyncAPI and gRPC proto inspection, Chromium/Firefox history snapshots, workspace-confined Linux host baseline analysis, and ELF core note/register/signal/mapping inspection. Capability search now matches complete tokens rather than substrings, and packs cannot claim the reserved core domain. Outputs are bounded and secret-redacted, do not fabricate breaking-change, exploitability or vulnerability verdicts, and remain model-selected observations. Product-path tests prove model visibility, ToolRuntime execution, evidence capture and normal terminal completion without Kernel, Judge, termination, settlement, command-parser or frontend workflow branches.",
+      "verification_scope": "product"
+    },
+    {
       "requirement_id": "V3-NO-DOMAIN-WORKFLOW-GUARD",
       "phase": "3",
       "owner": "architecture",

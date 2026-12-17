@@ -61,4 +61,8 @@ runtime:
       - container-config
       - mobile-apk
       - forensics-disk
+      - api-contract
+      - forensics-browser
+      - host-baseline
+      - pwn-core
 

@@ -30,21 +30,21 @@ allowed.
 | --- | --- | --- | --- |
 | Recon | partial | recon pack DNS/reverse-DNS/TLS/TCP/HTTP, CIDR/wildcard scope and bounded network expansion | persistent asset graph, ASN expansion and scanner packs |
 | Web Security | implemented | HTTP, cookies/session, browser, source/file, shell | deeper browser/WebSocket/gRPC packs |
-| API Security | implemented as Web subdomain | HTTP/API sessions, OpenAPI/Swagger inspection and GraphQL SDL/introspection analysis | async API subscription/transport discovery |
+| API Security | implemented as Web subdomain | HTTP/API sessions, OpenAPI/Swagger inspection and diff, GraphQL SDL/introspection, AsyncAPI and gRPC proto inspection | live subscription/replay transport providers |
 | Cryptography | implemented | transforms, number theory, bounded RSA structural analysis, Python/OpenSSL/CLI | Z3/Sage-backed provider pack and crypto holdouts |
 | Reverse Engineering | partial | file inspection, strings, ELF symbols/disassembly, PE/Mach-O structural inspection, APK/AXML manifest and package structure, shell, r2/gdb | JADX/Ghidra decompiler provider packs and deeper DEX analysis |
-| Binary Security / Pwn | partial | binary inspection/security, de Bruijn patterns, ROP discovery, persistent byte-process sessions | heap automation and exploit reliability packs |
+| Binary Security / Pwn | partial | binary inspection/security, de Bruijn patterns, ROP discovery, ELF core notes/registers/signals, persistent byte-process sessions | heap automation and exploit reliability packs |
 | Vulnerability Discovery | partial | whitebox reads, source index/search, bounded Python/JS/TS source graph, dependency lockfile/SBOM inventory, patch diff, shell, HTTP | cross-language taint/fuzz and build/test graph providers |
 | Exploitation | partial | shell/HTTP/browser, evidence, evaluator, proof flows | exploit-session and reliability providers |
 | Pentesting | partial | Web/API/Host/AD pieces and evidence ledger | cross-host attack graph and credential/session packs |
 | End-to-End Pentesting | partial | persistent HTTP/browser/shell, checkpoint/events | multi-identity, pivot and attack-chain providers |
 | Cloud Security | partial | resource-scoped cloud CLI, IAM policy analysis, Kubernetes/Terraform and Dockerfile/Compose security metadata | live provider inventory graphs, read-only command classification and fixtures |
 | Adversarial Security | partial | network-scoped command provider, timeline and JSONL telemetry summarization | detection telemetry connectors, C2/tunnel simulation and cleanup packs |
-| Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary, file timeline, SQLite inspection, MBR/GPT partitions and common filesystem superblocks | memory/browser/registry artifact pack depth |
+| Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary, file timeline, SQLite/browser history, MBR/GPT partitions and common filesystem superblocks | memory/registry artifact pack depth |
 | OSINT | partial | source-attributed HTTP fetch, entity extraction, URL provenance and independent-source corroboration | reputation and dedicated source-registry/MCP providers |
 | Misc | implemented via generic tools | shell/Python/QuickJS, archive, flag candidates, artifacts | challenge-specific provider packs only when required |
 | End-to-End Repair | partial | workspace write/replace, validated unified diff, source index/search, project manifest/command/test graph and test execution | runtime build/regression execution and repair-specific holdouts |
-| Host / AD | implemented for bounded fixtures | host process, directory lookup, identity/delegation/SPN/pre-auth analysis and LDIF export parsing | deeper live Kerberos/SMB/WinRM protocol providers |
+| Host / AD | implemented for bounded fixtures | host process, Linux ssh/sudo/key/account baseline, directory lookup, identity/delegation/SPN/pre-auth analysis and LDIF export parsing | deeper live Kerberos/SMB/WinRM protocol providers |
 
 Missing/partial rows are roadmap facts, not release waivers. They must not be
 implemented as per-domain workflows inside the control plane.
@@ -89,6 +89,13 @@ dependency/SBOM inventories, Dockerfile/Compose security metadata, APK/AXML
 manifest and package structure, and disk partition/filesystem metadata. These
 packs are model-selected observations, not vulnerability verdicts, workflows or
 target-specific branches.
+
+Wave 6 adds `api-contract`, `forensics-browser`, `host-baseline` and `pwn-core`.
+They provide structural API contract diff/async/gRPC analysis, consistent-copy
+browser history/download projections, Linux host security configuration facts
+and ELF core-dump register/signal/mapping inspection. They remain read-only
+model-selected capabilities and add no Kernel, Judge, termination or workflow
+branching.
 
 Role selection is likewise model-owned. The stable context prefix projects the
 delegation-eligible Role catalog and current Skills; the model may delegate to

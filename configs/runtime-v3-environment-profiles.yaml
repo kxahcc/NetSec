@@ -42,6 +42,10 @@ profiles:
       - container-config
       - mobile-apk
       - forensics-disk
+      - api-contract
+      - forensics-browser
+      - host-baseline
+      - pwn-core
     available_providers: [internal_service, native_process, python_runtime]
   container-portable:
     kind: container
@@ -84,6 +88,10 @@ profiles:
       - container-config
       - mobile-apk
       - forensics-disk
+      - api-contract
+      - forensics-browser
+      - host-baseline
+      - pwn-core
     available_providers: [internal_service, container_process, python_runtime]
     limits:
       container:

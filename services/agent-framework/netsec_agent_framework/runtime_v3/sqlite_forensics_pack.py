@@ -15,7 +15,7 @@ from netsec_runtime_v3_contracts import (
 from .arguments import CapabilityArgumentError
 from .capability_pack_support import bounded_int, descriptor, workspace_path
 from .capability_packs import CapabilityPack
-from .execution_limits import raise_if_deadline_expired
+from .sqlite_snapshot import snapshot_sqlite_database
 
 
 SQLITE_FILE_LIMIT = 256 * 1024 * 1024
@@ -57,67 +57,6 @@ def _pragma_value(connection: sqlite3.Connection, name: str) -> Any:
     if row is None:
         return None
     return row[0]
-
-
-def _validated_sidecars(source: Path, workspace: Path) -> list[tuple[Path, str]]:
-    workspace_root = workspace.resolve()
-    sidecars: list[tuple[Path, str]] = []
-    for suffix in ("-wal", "-shm", "-journal"):
-        candidate = Path(str(source) + suffix)
-        if not candidate.exists() and not candidate.is_symlink():
-            continue
-        try:
-            resolved = candidate.resolve(strict=True)
-        except OSError as exc:
-            raise CapabilityArgumentError(
-                f"SQLite related file {suffix} cannot be resolved"
-            ) from exc
-        try:
-            resolved.relative_to(workspace_root)
-        except ValueError as exc:
-            raise CapabilityArgumentError(
-                f"SQLite related file {suffix} is outside the task workspace"
-            ) from exc
-        if not resolved.is_file():
-            raise CapabilityArgumentError(
-                f"SQLite related file {suffix} must be a regular file"
-            )
-        sidecars.append((candidate, suffix))
-    return sidecars
-
-
-def _backup_progress(_status: int, _remaining: int, _total: int) -> None:
-    raise_if_deadline_expired()
-
-
-def _copy_evidence(
-    source: Path,
-    target_directory: Path,
-    workspace: Path,
-) -> tuple[Path, list[str]]:
-    related = _validated_sidecars(source, workspace)
-    total = source.stat().st_size
-    for candidate, _suffix in related:
-        total += candidate.resolve().stat().st_size
-    if total > SQLITE_FILE_LIMIT:
-        raise CapabilityArgumentError(
-            f"SQLite evidence exceeds {SQLITE_FILE_LIMIT} bytes"
-        )
-    copied = target_directory / "evidence.sqlite"
-    source_uri = source.resolve().as_uri() + "?mode=ro"
-    source_connection = sqlite3.connect(source_uri, uri=True, timeout=5)
-    copied_connection = sqlite3.connect(copied, timeout=5)
-    try:
-        source_connection.backup(
-            copied_connection,
-            pages=256,
-            progress=_backup_progress,
-            sleep=0.0,
-        )
-    finally:
-        copied_connection.close()
-        source_connection.close()
-    return copied, [suffix for _candidate, suffix in related]
 
 
 def _object_rows(
@@ -202,7 +141,12 @@ def inspect_sqlite(
 
     try:
         with tempfile.TemporaryDirectory(prefix="netsec-sqlite-") as temporary:
-            copied, sidecars = _copy_evidence(path, Path(temporary), workspace)
+            copied, sidecars = snapshot_sqlite_database(
+                path,
+                Path(temporary),
+                workspace,
+                file_limit=SQLITE_FILE_LIMIT,
+            )
             connection = sqlite3.connect(copied, timeout=5)
             connection.row_factory = sqlite3.Row
             try:

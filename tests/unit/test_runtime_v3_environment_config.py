@@ -42,6 +42,10 @@ def test_default_environment_is_loaded_from_the_runtime_config() -> None:
         "container-config",
         "mobile-apk",
         "forensics-disk",
+        "api-contract",
+        "forensics-browser",
+        "host-baseline",
+        "pwn-core",
     } <= set(environment.limits["allowed_packs"])
     assert all(
         not str(item).startswith("reviewed-")

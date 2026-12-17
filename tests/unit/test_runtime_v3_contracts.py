@@ -78,6 +78,10 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "container-config",
         "mobile-apk",
         "forensics-disk",
+        "api-contract",
+        "forensics-browser",
+        "host-baseline",
+        "pwn-core",
     ]
     assert set(config["runtime"]) == {
         "environment",

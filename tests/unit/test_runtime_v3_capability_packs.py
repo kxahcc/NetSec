@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -65,6 +67,26 @@ def test_capability_manifest_hash_binds_content_and_provenance() -> None:
     assert base.manifest_hash != changed_source.manifest_hash
 
 
+def test_capability_packs_cannot_claim_reserved_core_domain() -> None:
+    definition = CapabilityPackDefinition(
+        pack_id="reserved-core-fixture",
+        domains=("fixture",),
+        description="fixture",
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="fixture.core.leak",
+                domains=("core",),
+                description="fixture",
+                scope_type="none",
+                requires_scope=False,
+            ),
+        ),
+    )
+
+    with pytest.raises(ValueError, match="reserved core domain"):
+        CapabilityPackRegistry((CapabilityPack(definition, {}),))
+
+
 def test_configured_default_packs_are_the_runtime_pack_source() -> None:
     assert default_capability_packs() == load_runtime_capability_defaults()
     assert default_capability_packs() == (
@@ -100,6 +122,10 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "container-config",
         "mobile-apk",
         "forensics-disk",
+        "api-contract",
+        "forensics-browser",
+        "host-baseline",
+        "pwn-core",
     )
 
 
@@ -157,6 +183,26 @@ def test_search_activates_a_pack_for_the_next_context() -> None:
     assert "fixture.read" in {
         item.capability_id for item in registry.capabilities_for_task(task)
     }
+
+
+def test_search_matches_complete_tokens_not_substrings() -> None:
+    definition = CapabilityPackDefinition(
+        pack_id="fixture-pack",
+        domains=("fixture",),
+        description="OpenAPI capability documentation",
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="fixture.read",
+                domains=("fixture",),
+                description="Inspect fixture data.",
+                provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            ),
+        ),
+    )
+    registry = CapabilityPackRegistry((CapabilityPack(definition, {}),))
+
+    assert registry.search("api") == ()
+    assert registry.search("openapi")[0].pack_id == "fixture-pack"
 
 
 def test_dynamic_pack_activation_is_restorable_from_observations() -> None:

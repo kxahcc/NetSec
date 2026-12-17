@@ -212,6 +212,54 @@ def _build_case(case_id: str, workspace: Path) -> dict[str, Any]:
         image[superblock + 120 : superblock + 125] = b"ROOT"
         (workspace / "disk.img").write_bytes(image)
         return {"path": "disk.img"}
+    if case_id == "openapi_diff":
+        baseline = {
+            "openapi": "3.0.3",
+            "paths": {"/users": {"get": {"responses": {"200": {"description": "ok"}}}}},
+        }
+        candidate = {
+            "openapi": "3.0.3",
+            "paths": {"/users": {"get": {"responses": {"200": {"description": "ok"}}}}, "/orders": {"get": {"responses": {"200": {"description": "ok"}}}}},
+        }
+        (workspace / "baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+        (workspace / "candidate.json").write_text(json.dumps(candidate), encoding="utf-8")
+        return {"baseline_path": "baseline.json", "candidate_path": "candidate.json"}
+    if case_id == "asyncapi":
+        return {
+            "data": json.dumps(
+                {
+                    "asyncapi": "2.6.0",
+                    "channels": {"events": {"subscribe": {"message": {"name": "Event"}}}},
+                }
+            )
+        }
+    if case_id == "proto":
+        return {
+            "data": "syntax='proto3'; package demo.v1; message Req { string id=1; } service Demo { rpc Get(Req) returns (Req); }"
+        }
+    if case_id == "browser":
+        database = workspace / "History"
+        connection = sqlite3.connect(database)
+        connection.executescript(
+            "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);"
+            "CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER);"
+        )
+        connection.execute("INSERT INTO urls VALUES (1, 'https://example.test/', 'Example', 1, 13300000000000000)")
+        connection.execute("INSERT INTO visits VALUES (1, 1, 13300000000000000)")
+        connection.commit()
+        connection.close()
+        return {"path": "History"}
+    if case_id == "host":
+        (workspace / "etc" / "ssh").mkdir(parents=True)
+        (workspace / "etc" / "ssh" / "sshd_config").write_text(
+            "PasswordAuthentication no\nPermitRootLogin no\n", encoding="utf-8"
+        )
+        return {"path": "."}
+    if case_id == "core":
+        ident = b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\x00" * 8
+        header = ident + struct.pack("<HHIQQQIHHHHHH", 4, 62, 1, 0, 0, 0, 0, 64, 56, 0, 64, 0, 0)
+        (workspace / "core.bin").write_bytes(header)
+        return {"path": "core.bin"}
     raise AssertionError(f"unknown capability depth case: {case_id}")
 
 
@@ -232,6 +280,12 @@ def _build_case(case_id: str, workspace: Path) -> dict[str, Any]:
         ("compose", "container-config", "container.compose.inspect", "cloud"),
         ("apk", "mobile-apk", "mobile.apk.inspect", "reverse"),
         ("disk", "forensics-disk", "forensics.disk.layout.inspect", "forensics"),
+        ("openapi_diff", "api-contract", "api.openapi.diff", "api"),
+        ("asyncapi", "api-contract", "api.asyncapi.inspect", "api"),
+        ("proto", "api-contract", "api.grpc.proto.inspect", "api"),
+        ("browser", "forensics-browser", "forensics.browser.history.inspect", "forensics"),
+        ("host", "host-baseline", "host.linux.config.inspect", "host"),
+        ("core", "pwn-core", "pwn.core.inspect", "pwn"),
     ],
 )
 def test_wave3_wave4_capability_reaches_model_evidence_and_terminal_path(

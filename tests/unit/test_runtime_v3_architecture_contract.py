@@ -90,6 +90,10 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
         "container-config",
         "mobile-apk",
         "forensics-disk",
+        "api-contract",
+        "forensics-browser",
+        "host-baseline",
+        "pwn-core",
     )
 
     capabilities = (
@@ -218,6 +222,11 @@ def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:
         "container_config_pack.py",
         "mobile_apk_pack.py",
         "forensics_disk_pack.py",
+        "browser_forensics_pack.py",
+        "host_baseline_pack.py",
+        "api_contract_pack.py",
+        "proto_contract_pack.py",
+        "pwn_core_pack.py",
     ):
         path = RUNTIME / name
         source = path.read_text(encoding="utf-8")

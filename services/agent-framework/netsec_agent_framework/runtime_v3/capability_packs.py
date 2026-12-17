@@ -46,6 +46,17 @@ class CapabilityPackRegistry(CapabilityRegistry):
             )
             raise ValueError(f"duplicate capability pack ids: {','.join(duplicates)}")
         capability_owners: dict[str, str] = {}
+        reserved_core = [
+            capability.capability_id
+            for pack in packs
+            for capability in pack.definition.capabilities
+            if "core" in capability.domains
+        ]
+        if reserved_core:
+            raise ValueError(
+                "capability packs cannot claim reserved core domain: "
+                + ",".join(sorted(reserved_core))
+            )
         for pack in packs:
             for capability in pack.definition.capabilities:
                 owner = capability_owners.setdefault(
@@ -256,14 +267,14 @@ class CapabilityPackRegistry(CapabilityRegistry):
     ) -> tuple[CapabilitySearchResult, ...]:
         terms = {
             item
-            for item in re.split(r"[^a-z0-9_]+", query.casefold())
+            for item in re.findall(r"[a-z0-9_]+", query.casefold())
             if len(item) >= 2
         }
         results: list[CapabilitySearchResult] = []
         for pack_id in sorted(self._allowed_pack_ids):
             pack = self._packs[pack_id]
             definition = pack.definition
-            haystack = " ".join(
+            haystack_text = " ".join(
                 (
                     definition.pack_id,
                     definition.description,
@@ -272,7 +283,8 @@ class CapabilityPackRegistry(CapabilityRegistry):
                     *(item.description for item in definition.capabilities),
                 )
             ).casefold()
-            score = sum(haystack.count(term) for term in terms)
+            haystack_tokens = re.findall(r"[a-z0-9_]+", haystack_text)
+            score = sum(haystack_tokens.count(term) for term in terms)
             if score:
                 results.append(
                     CapabilitySearchResult(
