@@ -47,6 +47,10 @@ terminal state or mutate event payloads directly.
 | `runtime_v3/source_graph_pack.py` | Bounded source symbol/import/Python-call graph parsing | Vulnerability conclusions, tool selection or fixed analysis stages |
 | `runtime_v3/binary_format_pack.py` | PE/Mach-O structural metadata parsing | Exploit development, shell execution or acceptance decisions |
 | `runtime_v3/sqlite_forensics_pack.py` | Isolated-copy SQLite schema/sample/quick-check inspection | Original-evidence mutation or forensic conclusions |
+| `runtime_v3/crypto_rsa_pack.py` | Bounded RSA parameter/factor structural computation | Challenge-specific answer selection or target exploration |
+| `runtime_v3/cloud_iac_pack.py` | Terraform JSON plan/state action and metadata projection without raw values | Cloud command execution or resource mutation |
+| `runtime_v3/repair_project_pack.py` | Project manifest, dependency, declared-command and test-surface inspection | Executing build/test commands or choosing a repair workflow |
+| `runtime_v3/ad_ldif_pack.py` | LDIF record parsing and sensitive directory-attribute redaction | Live LDAP probing or identity acceptance decisions |
 | `runtime_v3/external_domain_tools.py` | Fixed-argv wrappers around installed read-only domain CLIs | Shell-command synthesis, policy decisions or target state |
 | `runtime_v3/approvals.py` | Action-bound approval identity, expiry and durable decision semantics | Target exploration |
 | `runtime_v3/evidence.py` | Evidence/claim/verdict/finding canonical chain | Shell, HTTP or browser execution |

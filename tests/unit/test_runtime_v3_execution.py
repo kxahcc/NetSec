@@ -1110,6 +1110,10 @@ def test_product_catalog_derives_options_from_registered_runtime_data(
         "whitebox-sourcegraph",
         "binary-formats",
         "forensics-sqlite",
+        "crypto-rsa",
+        "cloud-iac",
+        "repair-projectgraph",
+        "host-ad-ldif",
     } <= {item.pack_id for item in catalog.capability_packs}
     assert {item.profile_id for item in catalog.environments} >= {
         "kali-full",

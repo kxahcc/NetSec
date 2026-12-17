@@ -92,6 +92,10 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "whitebox-sourcegraph",
         "binary-formats",
         "forensics-sqlite",
+        "crypto-rsa",
+        "cloud-iac",
+        "repair-projectgraph",
+        "host-ad-ldif",
     )
 
 

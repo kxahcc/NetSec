@@ -126,6 +126,7 @@ agents:
 
   - task_types: [cryptography]
     pack_id: crypto
+    supporting_pack_ids: [crypto-rsa]
     profile:
       profile_id: runtime-v3-crypto-agent
       version: "1"
@@ -335,7 +336,7 @@ agents:
 
   - task_types: [vulnerability_discovery, repair]
     pack_id: vulnerability-discovery
-    supporting_pack_ids: [repair, exec-whitebox, api-schema]
+    supporting_pack_ids: [repair, repair-projectgraph, exec-whitebox, api-schema]
     profile:
       profile_id: runtime-v3-vulnerability-repair-agent
       version: "1"
@@ -440,7 +441,7 @@ agents:
 
   - task_types: [cloud, adversarial]
     pack_id: cloud
-    supporting_pack_ids: [adversarial, host-ad, exec-whitebox]
+    supporting_pack_ids: [cloud-iac, adversarial, host-ad, exec-whitebox]
     profile:
       profile_id: runtime-v3-cloud-adversarial-agent
       version: "1"
@@ -511,6 +512,7 @@ agents:
 
   - task_types: [host]
     pack_id: host-ad
+    supporting_pack_ids: [host-ad-ldif, exec-whitebox]
     profile:
       profile_id: runtime-v3-host-agent
       version: "1"

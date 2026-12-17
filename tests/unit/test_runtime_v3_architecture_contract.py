@@ -82,6 +82,10 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
         "whitebox-sourcegraph",
         "binary-formats",
         "forensics-sqlite",
+        "crypto-rsa",
+        "cloud-iac",
+        "repair-projectgraph",
+        "host-ad-ldif",
     )
 
     capabilities = (
@@ -202,6 +206,10 @@ def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:
         "source_graph_pack.py",
         "binary_format_pack.py",
         "sqlite_forensics_pack.py",
+        "crypto_rsa_pack.py",
+        "cloud_iac_pack.py",
+        "repair_project_pack.py",
+        "ad_ldif_pack.py",
     ):
         path = RUNTIME / name
         source = path.read_text(encoding="utf-8")

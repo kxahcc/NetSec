@@ -34,6 +34,10 @@ def test_default_environment_is_loaded_from_the_runtime_config() -> None:
         "whitebox-sourcegraph",
         "binary-formats",
         "forensics-sqlite",
+        "crypto-rsa",
+        "cloud-iac",
+        "repair-projectgraph",
+        "host-ad-ldif",
     } <= set(environment.limits["allowed_packs"])
     assert all(
         not str(item).startswith("reviewed-")

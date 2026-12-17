@@ -18,8 +18,11 @@ from netsec_runtime_v3_contracts import (
 
 from .capability_packs import CapabilityPack, CapabilityPackRegistry
 from .advanced_security_packs import build_advanced_security_packs
+from .ad_ldif_pack import build_ad_ldif_pack
 from .api_graphql_pack import build_api_graphql_pack
 from .binary_format_pack import build_binary_format_pack
+from .cloud_iac_pack import build_cloud_iac_pack
+from .crypto_rsa_pack import build_crypto_rsa_pack
 from .domain_primitives import (
     archive_list,
     binary_inspect,
@@ -40,6 +43,7 @@ from .providers import (
 )
 from .source_graph_pack import build_source_graph_pack
 from .sqlite_forensics_pack import build_sqlite_forensics_pack
+from .repair_project_pack import build_repair_project_pack
 
 
 PROCESS_READ_ONLY_BINARIES = (
@@ -1195,6 +1199,10 @@ def build_domain_pack_registry(
             build_source_graph_pack(workspace),
             build_binary_format_pack(workspace),
             build_sqlite_forensics_pack(workspace),
+            build_crypto_rsa_pack(),
+            build_cloud_iac_pack(workspace),
+            build_repair_project_pack(workspace),
+            build_ad_ldif_pack(workspace),
         )
     )
     packs.extend(extra_packs)

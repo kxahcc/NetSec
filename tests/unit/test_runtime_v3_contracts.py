@@ -70,6 +70,10 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "whitebox-sourcegraph",
         "binary-formats",
         "forensics-sqlite",
+        "crypto-rsa",
+        "cloud-iac",
+        "repair-projectgraph",
+        "host-ad-ldif",
     ]
     assert set(config["runtime"]) == {
         "environment",

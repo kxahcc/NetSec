@@ -90,7 +90,15 @@ Current first-party pack depth includes:
   sections/segments, dylibs, UUID and code-signature metadata;
 - isolated-copy SQLite schema, pragma and bounded row inspection in
   `forensics-sqlite`, preserving original evidence bytes while capturing WAL/SHM
-  sidecars when present.
+  sidecars when present;
+- bounded RSA modulus/public-exponent analysis in `crypto-rsa`, using deterministic
+  trial division, Fermat, Pollard-rho and Wiener bounds;
+- Terraform JSON plan/state inspection in `cloud-iac`, projecting actions,
+  changed/sensitive attribute names and output sensitivity without raw values;
+- declarative project manifest, dependency, script/target and test-surface
+  inspection in `repair-projectgraph`, without executing discovered commands;
+- LDIF directory export parsing in `host-ad-ldif`, preserving bounded directory
+  attributes while redacting password, key and token-like values.
 
 `capability.search` returns the manifest hash and provenance for each match and
 records the full active manifests in its observation. Activation includes the

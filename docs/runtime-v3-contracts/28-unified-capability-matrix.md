@@ -31,20 +31,20 @@ allowed.
 | Recon | partial | recon pack DNS/reverse-DNS/TLS/TCP/HTTP, CIDR/wildcard scope and bounded network expansion | persistent asset graph, ASN expansion and scanner packs |
 | Web Security | implemented | HTTP, cookies/session, browser, source/file, shell | deeper browser/WebSocket/gRPC packs |
 | API Security | implemented as Web subdomain | HTTP/API sessions, OpenAPI/Swagger inspection and GraphQL SDL/introspection analysis | async API subscription/transport discovery |
-| Cryptography | implemented | transforms, number theory, Python/OpenSSL/CLI | Z3/Sage-backed provider pack and crypto holdouts |
+| Cryptography | implemented | transforms, number theory, bounded RSA structural analysis, Python/OpenSSL/CLI | Z3/Sage-backed provider pack and crypto holdouts |
 | Reverse Engineering | partial | file inspection, strings, ELF symbols/disassembly, PE/Mach-O structural inspection, shell, r2/gdb | APK/JADX/Ghidra and decompiler provider packs |
 | Binary Security / Pwn | partial | binary inspection/security, de Bruijn patterns, ROP discovery, persistent byte-process sessions | heap automation and exploit reliability packs |
 | Vulnerability Discovery | partial | whitebox reads, source index/search, bounded Python/JS/TS source graph, patch diff, shell, HTTP | cross-language taint/fuzz and build/test graph providers |
 | Exploitation | partial | shell/HTTP/browser, evidence, evaluator, proof flows | exploit-session and reliability providers |
 | Pentesting | partial | Web/API/Host/AD pieces and evidence ledger | cross-host attack graph and credential/session packs |
 | End-to-End Pentesting | partial | persistent HTTP/browser/shell, checkpoint/events | multi-identity, pivot and attack-chain providers |
-| Cloud Security | partial | resource-scoped cloud CLI, IAM policy analysis, Kubernetes manifest security analysis | live provider inventory graphs, read-only command classification and fixtures |
+| Cloud Security | partial | resource-scoped cloud CLI, IAM policy analysis, Kubernetes manifest analysis and Terraform plan/state inspection | live provider inventory graphs, read-only command classification and fixtures |
 | Adversarial Security | partial | network-scoped command provider, timeline and JSONL telemetry summarization | detection telemetry connectors, C2/tunnel simulation and cleanup packs |
 | Forensics | implemented for bounded fixtures | file metadata, signatures, archives, pcap summary, file timeline, isolated-copy SQLite schema/sample inspection | disk/memory/browser/registry artifact pack depth |
 | OSINT | partial | source-attributed HTTP fetch, entity extraction, URL provenance and independent-source corroboration | reputation and dedicated source-registry/MCP providers |
 | Misc | implemented via generic tools | shell/Python/QuickJS, archive, flag candidates, artifacts | challenge-specific provider packs only when required |
-| End-to-End Repair | partial | workspace write/replace, validated unified diff, source index/search, patch diff and test execution | build/regression graph and repair-specific holdouts |
-| Host / AD | implemented for bounded fixtures | host process, directory lookup, identity/delegation/SPN/pre-auth analysis | deeper live Kerberos/SMB/WinRM protocol providers |
+| End-to-End Repair | partial | workspace write/replace, validated unified diff, source index/search, project manifest/command/test graph and test execution | runtime build/regression execution and repair-specific holdouts |
+| Host / AD | implemented for bounded fixtures | host process, directory lookup, identity/delegation/SPN/pre-auth analysis and LDIF export parsing | deeper live Kerberos/SMB/WinRM protocol providers |
 
 Missing/partial rows are roadmap facts, not release waivers. They must not be
 implemented as per-domain workflows inside the control plane.
@@ -72,6 +72,13 @@ and isolated-copy SQLite evidence inspection. Every capability is read-only,
 bounded, workspace-confined where applicable and automatically captured by the
 same ToolRuntime/evidence path; no Agent core or domain workflow branch is
 added.
+
+Wave 4 adds `crypto-rsa`, `cloud-iac`, `repair-projectgraph` and
+`host-ad-ldif`. They provide bounded RSA parameter computation, Terraform JSON
+plan/state metadata projection with raw-value suppression, declarative project
+manifest/command/test surfaces and LDIF directory parsing with sensitive
+attribute redaction. They preserve the same read-only capability-pack boundary
+and add no Kernel, Judge, termination or frontend workflow branching.
 
 Role selection is likewise model-owned. The stable context prefix projects the
 delegation-eligible Role catalog and current Skills; the model may delegate to

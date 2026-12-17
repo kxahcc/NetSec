@@ -53,4 +53,8 @@ runtime:
       - whitebox-sourcegraph
       - binary-formats
       - forensics-sqlite
+      - crypto-rsa
+      - cloud-iac
+      - repair-projectgraph
+      - host-ad-ldif
 

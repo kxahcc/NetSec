@@ -34,6 +34,10 @@ profiles:
       - whitebox-sourcegraph
       - binary-formats
       - forensics-sqlite
+      - crypto-rsa
+      - cloud-iac
+      - repair-projectgraph
+      - host-ad-ldif
     available_providers: [internal_service, native_process, python_runtime]
   container-portable:
     kind: container
@@ -68,6 +72,10 @@ profiles:
       - whitebox-sourcegraph
       - binary-formats
       - forensics-sqlite
+      - crypto-rsa
+      - cloud-iac
+      - repair-projectgraph
+      - host-ad-ldif
     available_providers: [internal_service, container_process, python_runtime]
     limits:
       container:

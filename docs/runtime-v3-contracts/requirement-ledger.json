@@ -2705,6 +2705,28 @@
       "verification_scope": "product"
     },
     {
+      "requirement_id": "V3-CAPABILITY-DEPTH-WAVE4",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; Wave 4 crypto, cloud, repair and Host/AD depth",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave4.py",
+        "tests/unit/test_runtime_v3_capability_packs.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/crypto_rsa_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/cloud_iac_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/repair_project_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/ad_ldif_pack.py",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Wave 4 adds declarative read-only packs for bounded RSA structure analysis, Terraform JSON plan/state inspection without raw values, declarative project manifest/command/test-surface graphs, and LDIF parsing with sensitive attribute redaction. All remain model-selected through the shared catalog, preflight, ToolRuntime and evidence path; no Kernel, Judge, termination, settlement, command-parser or frontend workflow branch is added.",
+      "verification_scope": "product"
+    },
+    {
       "requirement_id": "V3-NO-DOMAIN-WORKFLOW-GUARD",
       "phase": "3",
       "owner": "architecture",
