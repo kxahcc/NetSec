@@ -4293,6 +4293,42 @@ cache 93.71% / findings 0 时取消并保留诊断。
 通过，Ruff/compile 与 `git diff --check` 通过。此修复仍需重新 clean release
 regression/holdout、重新打包部署，之后才能恢复 live 验收。
 
+### R278 Judge 证据内容投影修复（2026-12-18）
+
+R277 的 clean commit `9d3ef4674` 通过 release regression（unit `3914 passed`、frontend
+全过、`dirty=false`、`failures=[]`）与 holdout（`166 passed`）并部署 Kali
+`r220-9d3ef4674`。随后 live acceptance
+`v3-9956da4b791d436bb9f67da632f1ee9f` 运行到 45 turns / evidence 33 / cache 93.33% /
+contract failures 0，batch 不再报协议错误；但 findings 转化明显异常，多个真实 claim
+被 Judge 拒绝。直接检查 `claim.submitted` 与 `verdict.recorded`：
+
+- 模型提交了真实 HTTP 响应 claim（302 Location/Server headers、login.php 200 HTML body）；
+- Judge 却只收到 `summary="HTTP 200"` / `summary="HTTP 302"` 与 artifact 元数据，因此
+  正确指出“无法从 supplied evidence 验证 Location、Server 或 HTML body”，拒绝 claim。
+
+根因不是模型或 Judge 推理，而是平台在 `_record_model_observation_action` 中只把
+`EvidenceRecord` 的摘要和 artifact metadata 交给 Judge，把 Tool Runtime 实际产生并已向
+Agent 展示的 `Observation.payload`（headers、status、output_excerpt 等）丢掉了。平台让
+模型基于正文/headers 发现并陈述事实，却让独立 Judge 看不到同一事实，是明确的 verification
+输入缺陷。
+
+修复为统一 bounded observed payload projection：
+
+- Judge 对每个 cited evidence 除了 canonical EvidenceRecord，还收到对应 observation 的
+  状态、摘要、target/trust/error 及同一 `payload` 的安全投影（HTTP headers/status、
+  browser/shell 的 output excerpt 等）；
+- 复用 `redact_evidence_value` / `redact_evidence_text` 做结构化与文本脱敏，移除
+  platform-only 字段和 artifact/usage 内部指针；每个 evidence payload 序列化上限 4,000
+  chars，超限退化为脱敏后的 bounded output excerpt，确保 Judge prompt 有界；
+- Judge 不再依赖一行 summary label 作结论，模型看到的真实证据内容与 Judge 评审内容同源；
+  objective verifier 仍只消费 accepted claims，避免复制 Judge 权威。
+
+新增回归：证据工具产生 HTTP headers/body excerpt 与 `mutation_id`，Judge 收到的 payload
+包含真实 Server/status/output excerpt、Set-Cookie 被脱敏且 platform-only 字段被移除；
+既有 accepted/rejected、canonical finding、report provenance 全部保持。定向测试与
+Ruff/compile 通过。该修复需重新 clean release regression/holdout、重新打包部署后再继续
+live acceptance。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

@@ -1365,10 +1365,11 @@
         "tests/unit/test_runtime_v3_viewmodel.py"
       ],
       "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
         "docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"
       ],
       "blocking": true,
-      "notes": "Claims and Judge decisions are event-sourced and restored without model-owned IDs.",
+      "notes": "Claims and Judge decisions are event-sourced and restored without model-owned IDs. Judge evidence includes each cited observation's bounded, redacted observed payload (status, structured fields, headers/output excerpt) rather than summary labels alone; platform-only handles stay excluded.",
       "verification_scope": "kernel"
     },
     {

@@ -20,7 +20,10 @@ report schema.
 - successful target-bound observations normalize into evidence records;
 - artifact-backed observations retain artifact hash/URI provenance;
 - the platform creates claim IDs and canonical finding IDs;
-- Judge receives evidence, claim and immutable judge identity metadata;
+- Judge receives the claim, immutable judge identity metadata and each cited
+  evidence record plus the same bounded/redacted observed payload the agent saw
+  (status, structured fields, headers or stdout/stderr excerpt); evidence summary
+  labels alone are insufficient, while platform-only handles are excluded;
 - rejected/inconclusive Judge decisions never create a finding;
 - aliases and accepted verdict IDs survive display deduplication;
 - report output is generated from canonical evidence/findings with provenance;

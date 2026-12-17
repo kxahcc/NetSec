@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
+    PLATFORM_ONLY_MODEL_FIELDS,
     ActionErrorCode,
     ActionKind,
     AgentStep,
@@ -56,6 +57,7 @@ from .errors import (
     ToolTimeoutError,
 )
 from .evidence import EvidenceLedger
+from .evidence_redaction import redact_evidence_text, redact_evidence_value
 from .provider import decode_model_action
 from .reporting import RuntimeReportBuilder
 from .termination import RuntimeTerminationEvaluator
@@ -408,6 +410,70 @@ class AgentKernel:
                 if len(selected) >= limit:
                     return tuple(reversed(selected))
         return tuple(reversed(selected))
+
+    def _judge_evidence_payload(
+        self,
+        claim,
+        observations: Sequence[Observation],
+    ) -> tuple[dict[str, Any], ...]:
+        """Project the same bounded observed content the agent saw to the Judge."""
+
+        if self.evidence_ledger is None:
+            return ()
+        observations_by_id = {
+            observation.observation_id: observation for observation in observations
+        }
+        rows: list[dict[str, Any]] = []
+        for evidence_id in claim.evidence_refs:
+            record = self.evidence_ledger.evidence(evidence_id)
+            row = record.model_dump(mode="json")
+            observation = observations_by_id.get(record.observation_id)
+            if observation is not None:
+                visible_payload = {
+                    str(key): value
+                    for key, value in observation.payload.items()
+                    if str(key).casefold() not in PLATFORM_ONLY_MODEL_FIELDS
+                    and str(key).casefold() not in {"artifact_ids", "usage"}
+                }
+                projected_payload = redact_evidence_value(
+                    visible_payload,
+                    max_items=16,
+                    max_text=800,
+                )
+                if (
+                    len(
+                        json.dumps(
+                            projected_payload,
+                            ensure_ascii=False,
+                            default=str,
+                        )
+                    )
+                    > 4000
+                ):
+                    excerpt = str(observation.payload.get("output_excerpt") or "")
+                    if not excerpt:
+                        excerpt = json.dumps(
+                            projected_payload,
+                            ensure_ascii=False,
+                            default=str,
+                        )
+                    projected_payload = {
+                        "truncated": True,
+                        "output_excerpt": redact_evidence_text(excerpt, 2500),
+                    }
+                row["observed"] = {
+                    "status": observation.status,
+                    "summary": observation.summary[:1000],
+                    "error_code": (
+                        observation.error_code.value
+                        if observation.error_code is not None
+                        else ""
+                    ),
+                    "trust_level": observation.trust_level,
+                    "payload": projected_payload,
+                }
+            rows.append(row)
+        return tuple(rows)
 
     def _checkpoint(
         self,
@@ -1423,10 +1489,7 @@ class AgentKernel:
                     actor="model",
                     idempotency_key=f"claim:{claim.claim_id}",
                 )
-                evidence_payload = tuple(
-                    self.evidence_ledger.evidence(item).model_dump(mode="json")
-                    for item in claim.evidence_refs
-                )
+                evidence_payload = self._judge_evidence_payload(claim, observations)
                 decision = self.judge.judge(claim, evidence_payload)
                 verdict = self.evidence_ledger.ingest_judge_decision(
                     claim,

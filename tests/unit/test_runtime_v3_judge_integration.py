@@ -73,6 +73,15 @@ class EvidenceTools:
             summary="marker observed",
             artifact_refs=(artifact,),
             evidence_refs=(evidence,),
+            payload={
+                "status": 200,
+                "headers": {
+                    "Server": "fixture-server",
+                    "Set-Cookie": "secret-session",
+                },
+                "output_excerpt": "marker observed in response body",
+                "mutation_id": "platform-only-mutation",
+            },
         )
 
 
@@ -80,6 +89,7 @@ class ConstantJudge:
     def __init__(self, status: str) -> None:
         self.status = status
         self.claims: list[str] = []
+        self.evidence: list[tuple] = []
         self.last_usage = {
             "provider": "fixture-provider",
             "model": "fixture-judge",
@@ -92,6 +102,7 @@ class ConstantJudge:
 
     def judge(self, claim, evidence) -> JudgeDecision:
         self.claims.append(claim.summary)
+        self.evidence.append(tuple(evidence))
         return JudgeDecision(
             status=self.status,
             evidence_refs=claim.evidence_refs,
@@ -163,6 +174,13 @@ def test_kernel_judges_natural_claim_and_reports_canonical_finding(tmp_path: Pat
 
     assert result.status == RunStatus.SUCCEEDED
     assert judge.claims == ["The marker is exposed on the authorized endpoint."]
+    observed = judge.evidence[0][0]["observed"]
+    assert observed["status"] == "ok"
+    assert observed["payload"]["status"] == 200
+    assert observed["payload"]["headers"]["Server"] == "fixture-server"
+    assert observed["payload"]["headers"]["Set-Cookie"] == "[REDACTED]"
+    assert observed["payload"]["output_excerpt"] == "marker observed in response body"
+    assert "mutation_id" not in observed["payload"]
     assert len(ledger.findings()) == 1
     finding_id = ledger.findings()[0].finding_id
     claim_id = ledger.claims()[0].claim_id

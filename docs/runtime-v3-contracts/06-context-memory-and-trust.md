@@ -41,6 +41,12 @@ repeating the full pointer set in every prompt. The steady-state prompt-cache
 floor is 90%, covering the serialized native tool definitions plus append-only
 history; real provider validation is required for a release candidate.
 
+Judge verification uses the same canonical observation payload projected to the
+model for each cited evidence record: target/status, structured fields and the
+bounded output excerpt, redacted and capped before the Judge prompt. A platform
+summary label such as `HTTP 200` alone is never the only content available to the
+Judge, and platform-only handles remain excluded.
+
 The same stable prefix contains the current Agent profile, on-demand Skill
 manifests and an `available_roles` catalog for delegation-eligible roles. Each
 role summary exposes only public coordination metadata: role, profile id,
