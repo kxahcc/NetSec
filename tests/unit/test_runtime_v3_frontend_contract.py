@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "apps" / "web" / "src"
+sys.path.insert(0, str(ROOT / "services" / "api"))
 
 
 def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
@@ -124,6 +126,14 @@ def test_runtime_catalog_drives_generic_ui_without_domain_workflows() -> None:
         "workflow_steps",
     ):
         assert forbidden not in composer
+
+
+def test_react_spa_static_files_is_a_callable_static_files_subclass() -> None:
+    from fastapi.staticfiles import StaticFiles
+
+    from netsec_control_plane.console_asset_routes import _ReactSpaStaticFiles
+
+    assert issubclass(_ReactSpaStaticFiles, StaticFiles)
 
 
 def test_run_panel_projects_provenance_and_downloads_artifacts() -> None:

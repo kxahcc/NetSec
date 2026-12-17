@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import importlib.util
 import re
 from pathlib import Path
@@ -17,7 +16,6 @@ from .store import (
 )
 
 
-@contextlib.contextmanager
 class _ReactSpaStaticFiles(StaticFiles):
     """Serve the React build while preserving client-side routes on reload."""
 
