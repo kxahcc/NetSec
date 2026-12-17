@@ -98,10 +98,8 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
           },
           {
             label: L("runtimeV3.tasks.metricSelected"),
-            value: selectedMission
-              ? (selectedMission.title || L("runtimeV3.tasks.missionType"))
-              : L("runtimeV3.tasks.noProject"),
-            hint: selectedMission?.mission_id,
+            value: selectedMission?.title || (selectedEngagement ? projectDisplayTitle(selectedEngagement) : L("runtimeV3.tasks.noProject")),
+            hint: selectedMission?.mission_id || selectedEngagement?.engagement_id,
           },
           {
             label: L("runtimeV3.tasks.metricPending"),
@@ -202,7 +200,7 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
                   <Paragraph ellipsis={{ rows: 2 }}>{mission.objective || L("runtimeV3.tasks.noObjective")}</Paragraph>
                   <span className="runtime-v3-mission-card-meta">
                     <Text type="secondary">{missionTargetLabel(mission) || L("runtimeV3.tasks.noTarget")}</Text>
-                    {mission.report_status ? <Tag>{statusLabel(mission.report_status, L)}</Tag> : null}
+                    {mission.report_status ? <Tag>{L(`report.lifecycle.status.${mission.report_status}`)}</Tag> : null}
                   </span>
                 </button>
               );

@@ -1,7 +1,7 @@
 import { FileTextOutlined, FolderOpenOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Button, Descriptions, Empty, Space, Tag, Typography } from "antd";
 
-import { statusLabel } from "../../components/agent-conversation-labels";
+import { eventTypeLabel, statusLabel } from "../../components/agent-conversation-labels";
 import { Panel, Badge } from "../../components/ui";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { RuntimeV3RunsPanel } from "../../components/runtime-v3-runs-panel";
@@ -201,7 +201,7 @@ export function AgentCockpitPage(props: AgentCockpitPageProps) {
               <div className="runtime-v3-activity-row" key={event.event_id}>
                 <div>
                   <Text strong>{eventSummary(event)}</Text>
-                  <Text type="secondary">{event.event_type}</Text>
+                  <Text type="secondary">{eventTypeLabel(event.event_type, L)}</Text>
                 </div>
                 <Text type="secondary">{formatTimestamp(event.created_at)}</Text>
               </div>

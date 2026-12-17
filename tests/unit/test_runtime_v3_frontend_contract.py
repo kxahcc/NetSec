@@ -239,6 +239,7 @@ def test_runtime_v3_workspaces_restore_structured_ui_and_complete_i18n() -> None
         "runtimeV3.environmentKind.platform_sandbox",
         "runtimeV3.approvalStatus.pending",
         "runtimeV3.evaluatorStatus.accepted",
+        "runtimeV3.event.run_finished",
     )
     for key in dynamic_keys:
         assert f'"{key}"' in zh
@@ -256,3 +257,7 @@ def test_runtime_v3_workspaces_restore_structured_ui_and_complete_i18n() -> None
         ".runtime-v3-markdown",
     ):
         assert selector in styles
+
+    index = (WEB.parent / "index.html").read_text(encoding="utf-8")
+    assert "NetSec Agent V3 Console" in index
+    assert "NetSec Agent V2 Console" not in index

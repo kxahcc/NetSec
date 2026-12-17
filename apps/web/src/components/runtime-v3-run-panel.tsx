@@ -32,6 +32,7 @@ import type {
   RuntimeV3Finding,
   RuntimeV3RunViewModel,
 } from "../types";
+import { actorLabel, statusLabel } from "./agent-conversation-labels";
 import {
   formatRuntimeV3Bytes,
   formatRuntimeV3Cost,
@@ -41,6 +42,7 @@ import {
   runtimeV3EnvironmentKindLabel,
   runtimeV3EvaluatorStatusLabel,
   runtimeV3EvaluatorTone,
+  runtimeV3EventLabel,
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
   runtimeV3StatusLabel,
@@ -282,10 +284,10 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             children: (
               <div className="runtime-v3-timeline-row">
                 <div className="runtime-v3-timeline-head">
-                  <Text strong>{event.sequence}. {event.event_type}</Text>
+                  <Text strong>{event.sequence}. {runtimeV3EventLabel(L, event.event_type)}</Text>
                   <Text type="secondary">
                     {L("runtimeV3.run.timelineMeta", {
-                      actor: event.actor || "platform",
+                      actor: actorLabel(event.actor || "platform", L),
                       time: formatTimestamp(event.occurred_at),
                     })}
                   </Text>
@@ -625,7 +627,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             { key: "provider", label: L("runtimeV3.run.provider"), children: summary.provider_identity || L("runtimeV3.run.notAvailable") },
             { key: "model", label: L("runtimeV3.run.model"), children: summary.model_identity || L("runtimeV3.run.notAvailable") },
             { key: "revision", label: L("runtimeV3.run.metricRevision"), children: summary.revision },
-            { key: "terminal", label: L("runtimeV3.run.terminalReason"), children: summary.terminal_reason || L("runtimeV3.run.notAvailable") },
+            { key: "terminal", label: L("runtimeV3.run.terminalReason"), children: summary.terminal_reason ? statusLabel(summary.terminal_reason, L) : L("runtimeV3.run.notAvailable") },
             { key: "contractFailures", label: L("runtimeV3.run.metricContractFailures"), children: summary.contract_failure_count || 0 },
             { key: "duplicateActions", label: L("runtimeV3.run.metricDuplicateActions"), children: summary.duplicate_action_count || 0 },
           ]}

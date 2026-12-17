@@ -40,7 +40,7 @@ export function LoginPage({
       <Card style={{ width: 380 }} styles={{ body: { padding: 32 } }}>
         <Space orientation="vertical" size={16} style={{ width: "100%" }}>
           <Typography.Title level={4} style={{ margin: 0, textAlign: "center" }}>
-            NetSec Agent V2
+            NetSec Agent V3
           </Typography.Title>
           <Typography.Text type="secondary" style={{ display: "block", textAlign: "center" }}>
             {mode === "login" ? L("auth.signInSubtitle") : L("auth.createAccountSubtitle")}

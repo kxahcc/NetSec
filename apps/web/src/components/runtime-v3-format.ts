@@ -1,4 +1,5 @@
 import type { Localizer } from "../i18n";
+import { eventTypeLabel } from "./agent-conversation-labels";
 
 export type RuntimeV3Tone = "success" | "processing" | "warning" | "error" | "default";
 
@@ -31,6 +32,13 @@ export function runtimeV3TaskTypeLabel(L: Localizer, taskType: string): string {
 
 export function runtimeV3EnvironmentKindLabel(L: Localizer, kind: string): string {
   return L(`runtimeV3.environmentKind.${kind || "unknown"}`);
+}
+
+export function runtimeV3EventLabel(L: Localizer, eventType: string): string {
+  const normalized = String(eventType || "unknown").replace(/\./g, "_");
+  const key = `runtimeV3.event.${normalized}`;
+  const label = L(key);
+  return label === key ? eventTypeLabel(eventType, L) : label;
 }
 
 export function runtimeV3ApprovalTone(status: string): RuntimeV3Tone {
