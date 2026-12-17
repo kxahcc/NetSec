@@ -82,6 +82,9 @@ from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifie
 
 
 logger = logging.getLogger(__name__)
+LEASE_TTL_SECONDS = 300
+LEASE_RENEW_SECONDS = 60
+LEASE_RENEW_RETRY_SECONDS = 10
 
 
 @dataclass(frozen=True)
@@ -351,7 +354,7 @@ class RuntimeV3RunManager:
         lease = self.store.acquire_lease(
             run_id,
             self._lease_owner,
-            ttl_seconds=300,
+            ttl_seconds=LEASE_TTL_SECONDS,
         )
         stop = threading.Event()
         with self._lock:
@@ -359,20 +362,41 @@ class RuntimeV3RunManager:
             self._lease_stops[run_id] = stop
 
         def renew() -> None:
-            while not stop.wait(60):
-                try:
-                    renewed = self.store.acquire_lease(
-                        run_id,
-                        self._lease_owner,
-                        ttl_seconds=300,
-                    )
-                except Exception:  # noqa: BLE001 - surface as a deterministic stop
-                    logger.exception("runtime v3 lease renewal failed for %s", run_id)
+            while not stop.wait(LEASE_RENEW_SECONDS):
+                while not stop.is_set():
+                    try:
+                        renewed = self.store.acquire_lease(
+                            run_id,
+                            self._lease_owner,
+                            ttl_seconds=LEASE_TTL_SECONDS,
+                        )
+                    except LeaseConflict:
+                        logger.exception(
+                            "runtime v3 lease was taken over for %s",
+                            run_id,
+                        )
+                        with self._lock:
+                            self._controls[run_id] = "cancel"
+                        return
+                    except Exception:  # noqa: BLE001 - retry inside lease window
+                        logger.exception(
+                            "runtime v3 lease renewal failed for %s; retrying",
+                            run_id,
+                        )
+                        if stop.wait(LEASE_RENEW_RETRY_SECONDS):
+                            return
+                        continue
                     with self._lock:
-                        self._controls[run_id] = "cancel"
-                    return
-                with self._lock:
-                    self._leases[run_id] = renewed
+                        stopping = stop.is_set()
+                        if not stopping:
+                            self._leases[run_id] = renewed
+                    if stopping:
+                        try:
+                            self.store.release_lease(renewed)
+                        except Exception:  # noqa: BLE001 - stopping cleanup
+                            pass
+                        return
+                    break
 
         threading.Thread(
             target=renew,
@@ -592,7 +616,7 @@ class RuntimeV3RunManager:
         lease = self.store.acquire_lease(
             run_id,
             self._lease_owner,
-            ttl_seconds=300,
+            ttl_seconds=LEASE_TTL_SECONDS,
         )
         try:
             AgentKernel.cancel_stored(
@@ -694,6 +718,7 @@ class RuntimeV3RunManager:
     ) -> RuntimeV3ExecutionOutcome:
         request = spec.request
         task = task or self._task_for(spec.run_id, request)
+        terminal_persisted = False
         try:
             self.store.create_run(spec.run_id, task)
             builder = bundle_factory or self._production_bundle
@@ -721,6 +746,7 @@ class RuntimeV3RunManager:
             with self._lock:
                 self._kernels[spec.run_id] = kernel
             result = kernel.run(task, run_id=spec.run_id)
+            terminal_persisted = True
             view = RuntimeV3ViewModelProjector().project(spec.run_id, self.store)
             outcome = RuntimeV3ExecutionOutcome(
                 run_id=spec.run_id,
@@ -732,8 +758,6 @@ class RuntimeV3RunManager:
                 answer=result.answer,
             )
         except Exception as exc:  # noqa: BLE001 - background boundary must close truthfully
-            from netsec_runtime_v3_contracts import RunEventType
-
             try:
                 events = self.store.events(spec.run_id)
                 if not any(
@@ -750,7 +774,9 @@ class RuntimeV3RunManager:
                         },
                         actor="platform",
                         idempotency_key=f"runtime-v3-crash:{spec.run_id}",
+                        lease=self._leases.get(spec.run_id),
                     )
+                    terminal_persisted = True
             except Exception:
                 pass
             outcome = RuntimeV3ExecutionOutcome(
@@ -774,12 +800,13 @@ class RuntimeV3RunManager:
                 self._controls.pop(spec.run_id, None)
                 if len(self._kernels) > 32:
                     self._kernels.pop(next(iter(self._kernels)), None)
-        if on_finished is not None:
+        if terminal_persisted and on_finished is not None:
             try:
                 on_finished(outcome)
             except Exception:
                 pass
-        self._notify_terminal(spec.run_id)
+        if terminal_persisted:
+            self._notify_terminal(spec.run_id)
         return outcome
 
     def _task_for(self, run_id: str, request: RuntimeV3RunRequest) -> TaskSpec:

@@ -1874,7 +1874,7 @@
         "docs/runtime-v3-contracts/20-production-readiness-audit.md"
       ],
       "blocking": true,
-      "notes": "EventStore leases exist but RuntimeV3RunManager never acquires or renews one.",
+      "notes": "RuntimeV3RunManager acquires, renews and releases one owner-scoped lease per run. Transient renewal failures retry inside the lease window; takeover by another owner fences the previous writer.",
       "verification_scope": "product"
     },
     {
@@ -2388,7 +2388,7 @@
         "services/api/netsec_control_plane/runtime_v3_execution.py"
       ],
       "blocking": true,
-      "notes": "The manager binds its lease into AgentKernel; renewed owners may continue, while a previous owner is rejected after takeover.",
+      "notes": "The manager binds its lease into AgentKernel event appends. Expiry only permits another worker to take over; the same owner may continue after host sleep or clock jump, while a previous owner is rejected after takeover.",
       "verification_scope": "product"
     },
     {

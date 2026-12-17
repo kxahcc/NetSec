@@ -30,6 +30,13 @@ projection may never combine independently read state snapshots.
 Event append and checkpoint cursor update share one transaction boundary.
 Artifacts are referenced only after their content is durable and readable.
 
+Single-writer append is fenced by the current lease owner. Lease expiry grants
+another worker the right to take over; once ownership changes, appends carrying
+the old owner are rejected. Until such a takeover happens, the same owner may
+continue after a host sleep, pause or clock jump, and the manager retries a
+transient renewal failure inside the remaining lease window instead of turning
+one SQLite/provider hiccup into a platform failure.
+
 ## Checkpoint
 
 Checkpoint contains:

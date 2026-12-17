@@ -35,6 +35,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
 from netsec_agent_framework.runtime_v3.errors import ModelProtocolError  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3ExecutionBundle,
+    RuntimeV3ExecutionOutcome,
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
 )
@@ -2473,6 +2474,120 @@ def test_single_writer_lease_and_cancel_control(tmp_path: Path) -> None:
 
     assert cancelled[-1].status == RunStatus.CANCELLED
     replacement = store.acquire_lease(run_id, "replacement-worker")
+    store.release_lease(replacement)
+    store.close()
+
+
+def test_lease_renewal_retries_transient_failure_without_cancelling(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import netsec_control_plane.runtime_v3_execution as execution_module
+
+    monkeypatch.setattr(execution_module, "LEASE_RENEW_SECONDS", 0.01)
+    monkeypatch.setattr(execution_module, "LEASE_RENEW_RETRY_SECONDS", 0.01)
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "lease-retry",
+        TaskSpec(
+            task_id="task-lease-retry",
+            objective="Keep the lease through transient store failures.",
+            task_type="general",
+        ),
+    )
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    original_acquire = store.acquire_lease
+    calls = 0
+
+    def flaky_acquire(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls in {2, 3}:
+            raise RuntimeError("temporary sqlite contention")
+        return original_acquire(*args, **kwargs)
+
+    monkeypatch.setattr(store, "acquire_lease", flaky_acquire)
+    manager._acquire_lease("lease-retry")
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        current = manager._leases.get("lease-retry")
+        if calls >= 4 and current is not None and current.revision > 1:
+            break
+        time.sleep(0.01)
+
+    assert calls >= 4
+    assert manager._leases["lease-retry"].revision > 1
+    assert "cancel" not in manager._controls
+    manager._release_lease("lease-retry")
+    replacement = original_acquire("lease-retry", "replacement-worker")
+    store.release_lease(replacement)
+    store.close()
+
+
+def test_fenced_worker_cannot_append_terminal_or_rebind_control_task(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    import netsec_agent_framework.runtime_v3.event_store as event_store_module
+    import netsec_control_plane.runtime_v3_execution as execution_module
+    from netsec_control_plane.runtime_v3_execution import RuntimeV3ExecutionSpec
+
+    base = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    monkeypatch.setattr(event_store_module, "_utc_now", lambda: base)
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    task = TaskSpec(
+        task_id="task-fenced-worker",
+        objective="Prevent stale workers from closing a run.",
+        task_type="general",
+    )
+    store.create_run("fenced-worker", task)
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    manager._acquire_lease("fenced-worker")
+    monkeypatch.setattr(
+        event_store_module,
+        "_utc_now",
+        lambda: base + timedelta(seconds=execution_module.LEASE_TTL_SECONDS + 1),
+    )
+    replacement = store.acquire_lease("fenced-worker", "other-worker")
+    callbacks: list[RuntimeV3ExecutionOutcome] = []
+
+    def fail_bundle(task, request):
+        del task, request
+        raise RuntimeError("stale worker failed after takeover")
+
+    outcome = manager._execute(
+        RuntimeV3ExecutionSpec(
+            "fenced-worker",
+            RuntimeV3RunRequest(
+                objective=task.objective,
+                task_type=task.task_type,
+            ),
+        ),
+        task=task,
+        on_finished=callbacks.append,
+        bundle_factory=fail_bundle,
+    )
+
+    assert outcome.status == RunStatus.FAILED
+    assert callbacks == []
+    assert not any(
+        event.event_type in {RunEventType.RUN_FINISHED, RunEventType.RUN_CANCELLED}
+        for event in store.events("fenced-worker")
+    )
     store.release_lease(replacement)
     store.close()
 

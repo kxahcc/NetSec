@@ -84,7 +84,12 @@ restores approval decisions from the event stream before accepting a new decisio
 
 Historical finding: the event store had leases but the product manager did not
 acquire them. The current product manager acquires and renews one lease per run,
-so duplicate workers fail closed before execution.
+so duplicate workers fail closed before execution. Append checks the current
+owner rather than rejecting the same owner solely because wall time passed: a
+host sleep or clock jump may leave the row expired, but no other worker may take
+over until acquiring it, at which point the old owner is fenced out. Transient
+renewal failures retry inside the lease window instead of immediately cancelling
+an otherwise healthy run.
 
 ### Resource and cache ratchet [closed; bootstrap baseline]
 

@@ -4203,6 +4203,39 @@ cancel 和 terminal no-op 测试。Ruff、compile 与 `git diff --check` 通过�
 clean release regression/holdout、重新打包部署并再次在真实 r216 数据库副本验证无事件写入
 歧义后才能开始唯一 live acceptance。
 
+### R275 唯一 live acceptance：lease 过期/续租语义修复（2026-12-18）
+
+R274 的 clean commit `37c808f5a` 通过 release regression（unit `3908 passed`、frontend
+全过、`dirty=false`、`failures=[]`）与 holdout（`166 passed`）并部署 Kali
+`r217-37c808f5a`。真实历史取消复验成功：paused run 转为 cancelled，追加
+`report.started/report.completed/run.cancelled`，重复取消保持事件数不变。
+
+随后按真实用户路径创建 `eng_v3_acceptance_20261217_215608` 并发起唯一 live acceptance
+`v3-c4becc23717644d7afffacc191330aca`（只给自然语言 web objective，默认能力包、
+`kali-full`、`max_steps=96`）。运行正常推进到 32 turns：
+
+- evidence 20，model calls 34，cache `92.93%`，contract failures 0，duplicates 9；
+- 尚未形成 accepted finding；在第 31 次 browser navigation 后，事件时间从
+  `2026-12-17T21:57:04Z` 跳到 `2026-12-18T03:54:39Z`（约 5h58m，与宿主休眠/时钟跳跃一致），
+  随后以 `platform_failed` 结束，summary 为 `runtime v3 execution crashed: LeaseConflict:
+  event append requires current run lease`。
+
+根因有两层：
+
+1. `RuntimeV3EventStore.append_event` 把 lease `expires_at` 直接当作原 owner 的写入拒绝条件；
+   TTL 本应只限制其他 worker 何时可以接管。宿主休眠/时钟跳跃后，原 owner 尚未被接管，
+   主线程恢复写事件时却先于续租线程看到过期 lease，于是把健康运行打成平台失败。
+2. manager 的续租线程只要遇到一次瞬时 store/SQLite 异常就立刻设置 cancel 并退出，
+   没有在 TTL 窗口内重试，导致可恢复基础设施抖动被放大为整轮回退。
+
+修复为 owner fencing：append 只要求当前 lease 行存在且 owner 与之相同；其他 worker 只有在
+lease 过期后才能接管，接管后旧 owner 因 owner 不匹配被拒绝。manager 续租在 lease TTL
+窗口内对瞬时异常按 `LEASE_RENEW_RETRY_SECONDS` 重试，只有明确 `LeaseConflict` 竞争接管才
+进入取消控制。新增回归：同一 owner 在过期后仍可写、另一 worker 接管后旧 owner 立即被
+fence、manager 续租经两次瞬时异常仍继续且最终释放 lease；原有等待者和 takeover 测试保持。
+该修复尚未宣称 live 通过，必须先重新 clean release regression/holdout、重新打包部署，
+再从自然语言目标重跑唯一验收。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -426,4 +427,40 @@ def test_renewed_owner_can_continue_but_previous_owner_cannot_write_after_takeov
             {"owner": "worker-a"},
             idempotency_key="stale-worker-a",
             lease=first,
+        )
+
+
+def test_expired_owner_can_continue_until_another_worker_takes_over(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import netsec_agent_framework.runtime_v3.event_store as event_store_module
+
+    store = _store(tmp_path)
+    base = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    monkeypatch.setattr(event_store_module, "_utc_now", lambda: base)
+    old = store.acquire_lease("run-1", "worker-a", ttl_seconds=10)
+    monkeypatch.setattr(
+        event_store_module,
+        "_utc_now",
+        lambda: base + timedelta(seconds=20),
+    )
+
+    store.append_event(
+        "run-1",
+        RunEventType.RUN_STARTED,
+        {"owner": "worker-a-after-sleep"},
+        idempotency_key="same-owner-after-expiry",
+        lease=old,
+    )
+
+    replacement = store.acquire_lease("run-1", "worker-b", ttl_seconds=10)
+    assert replacement.owner_id == "worker-b"
+    with pytest.raises(LeaseConflict):
+        store.append_event(
+            "run-1",
+            RunEventType.MODEL_DECISION,
+            {"owner": "stale-worker-a"},
+            idempotency_key="stale-owner-after-takeover",
+            lease=old,
         )

@@ -408,11 +408,13 @@ class RuntimeV3SQLiteStore:
                         "SELECT * FROM runtime_v3_run_leases WHERE run_id = ?",
                         (run_id,),
                     ).fetchone()
-                    now = _utc_now()
+                    # Lease expiry gates when a different worker may take over.
+                    # Once a worker is superseded its owner_id changes and stale
+                    # appends fail. The current owner may continue after a sleep
+                    # or clock jump until that takeover actually happens.
                     if (
                         current_lease is None
                         or current_lease["owner_id"] != lease.owner_id
-                        or datetime.fromisoformat(current_lease["expires_at"]) <= now
                     ):
                         raise LeaseConflict("event append requires current run lease")
                 existing = self._existing_idempotent_event(
