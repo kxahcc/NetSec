@@ -21,10 +21,6 @@ fi
 # report the manifest embedded in the new zip while the process is executing
 # old Python code from site-packages.
 export PYTHONPATH="$ROOT/services/api:$ROOT/services/agent-framework:$ROOT/services/web-intel-agent:$ROOT/services/skill-service:$ROOT/services/knowledge-service:$ROOT/packages/contracts:$ROOT${PYTHONPATH:+:$PYTHONPATH}"
-# The server's safe fallback is projection-only, which observes tasks but never
-# claims them. This product launch script owns task execution, so make that
-# authority explicit while still allowing an operator to force projection mode.
-export NETSEC_V2_AGENT_WORKER_EXECUTION_MODE="${NETSEC_V2_AGENT_WORKER_EXECUTION_MODE:-execution}"
 export NETSEC_LLM_REQUEST_TIMEOUT_SECONDS="${NETSEC_LLM_REQUEST_TIMEOUT_SECONDS:-120}"
 export NETSEC_LLM_REQUEST_RETRIES="${NETSEC_LLM_REQUEST_RETRIES:-1}"
 # glibc creates one malloc arena per CPU by default. Long Agent runs allocate large

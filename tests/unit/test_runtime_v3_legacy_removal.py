@@ -63,6 +63,13 @@ def test_legacy_execution_switch_is_not_a_server_setting() -> None:
         ServerSettings(allow_legacy_execution=True)
 
 
+def test_launch_script_has_no_legacy_worker_switch() -> None:
+    script = (
+        ROOT / "deploy" / "scripts" / "kali" / "start-control-plane.sh"
+    ).read_text(encoding="utf-8")
+    assert "NETSEC_V2_AGENT_WORKER_EXECUTION_MODE" not in script
+
+
 def test_system_status_names_runtime_v3_as_the_only_execution_owner() -> None:
     app = create_app(store=InMemoryControlPlaneStore())
     client = TestClient(app)
