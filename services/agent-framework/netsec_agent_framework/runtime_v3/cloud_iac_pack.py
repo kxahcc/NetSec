@@ -240,15 +240,15 @@ def inspect_terraform(
     )
     limit = bounded_int(arguments, "limit", default=250, minimum=1, maximum=1000)
     try:
-        payload = json.loads(text)
+        document = json.loads(text)
     except ValueError as exc:
         raise CapabilityArgumentError("Terraform input must be valid JSON") from exc
-    if not isinstance(payload, Mapping):
+    if not isinstance(document, Mapping):
         raise CapabilityArgumentError("Terraform JSON root must be an object")
-    if "planned_values" in payload or "resource_changes" in payload:
-        model = _parse_plan_log(payload, limit=limit)
-    elif "resources" in payload:
-        model = _parse_state(payload, limit=limit)
+    if "planned_values" in document or "resource_changes" in document:
+        model = _parse_plan_log(document, limit=limit)
+    elif "resources" in document:
+        model = _parse_state(document, limit=limit)
     else:
         raise CapabilityArgumentError(
             "JSON is neither a Terraform plan nor Terraform state"
