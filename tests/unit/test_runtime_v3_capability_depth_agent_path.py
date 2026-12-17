@@ -260,6 +260,36 @@ def _build_case(case_id: str, workspace: Path) -> dict[str, Any]:
         header = ident + struct.pack("<HHIQQQIHHHHHH", 4, 62, 1, 0, 0, 0, 0, 64, 56, 0, 64, 0, 0)
         (workspace / "core.bin").write_bytes(header)
         return {"path": "core.bin"}
+    if case_id == "nmap":
+        (workspace / "scan.xml").write_text(
+            '<nmaprun scanner="nmap" version="7.94">'
+            '<host><status state="up" /><address addr="10.0.0.2" addrtype="ipv4" /></host>'
+            '</nmaprun>',
+            encoding="utf-8",
+        )
+        return {"path": "scan.xml"}
+    if case_id == "sarif":
+        return {"data": json.dumps({"version": "2.1.0", "runs": []})}
+    if case_id == "osv":
+        return {
+            "data": json.dumps(
+                {"vulns": [{"schema_version": "1.6.0", "id": "OSV-2026-1"}]}
+            )
+        }
+    if case_id == "volatility":
+        return {"data": json.dumps([{"PID": 1, "ImageFileName": "System"}])}
+    if case_id == "registry":
+        return {
+            "data": (
+                "Windows Registry Editor Version 5.00\r\n\r\n"
+                "[HKEY_CURRENT_USER\\Software\\Fixture]\r\n"
+                "\"Value\"=\"ok\"\r\n"
+            )
+        }
+    if case_id == "junit":
+        return {
+            "data": '<testsuite name="fixture"><testcase name="ok" /></testsuite>'
+        }
     raise AssertionError(f"unknown capability depth case: {case_id}")
 
 
@@ -286,9 +316,15 @@ def _build_case(case_id: str, workspace: Path) -> dict[str, Any]:
         ("browser", "forensics-browser", "forensics.browser.history.inspect", "forensics"),
         ("host", "host-baseline", "host.linux.config.inspect", "host"),
         ("core", "pwn-core", "pwn.core.inspect", "pwn"),
+        ("nmap", "recon-results", "recon.nmap.xml.inspect", "recon"),
+        ("sarif", "vuln-reports", "vuln.sarif.inspect", "vulnerability_discovery"),
+        ("osv", "vuln-reports", "supply_chain.osv.inspect", "vulnerability_discovery"),
+        ("volatility", "forensics-artifacts", "forensics.volatility.inspect", "forensics"),
+        ("registry", "forensics-artifacts", "forensics.registry.reg.inspect", "forensics"),
+        ("junit", "repair-evidence", "repair.junit.inspect", "repair"),
     ],
 )
-def test_wave3_wave4_capability_reaches_model_evidence_and_terminal_path(
+def test_capability_depth_reaches_model_evidence_and_terminal_path(
     tmp_path: Path,
     case_id: str,
     pack: str,

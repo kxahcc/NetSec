@@ -1122,6 +1122,10 @@ def test_product_catalog_derives_options_from_registered_runtime_data(
         "forensics-browser",
         "host-baseline",
         "pwn-core",
+        "recon-results",
+        "vuln-reports",
+        "forensics-artifacts",
+        "repair-evidence",
     } <= {item.pack_id for item in catalog.capability_packs}
     assert {item.profile_id for item in catalog.environments} >= {
         "kali-full",

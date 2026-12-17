@@ -31,6 +31,10 @@ from .browser_forensics_pack import build_browser_forensics_pack
 from .host_baseline_pack import build_host_baseline_pack
 from .api_contract_pack import build_api_contract_pack
 from .pwn_core_pack import build_pwn_core_pack
+from .nmap_results_pack import build_nmap_results_pack
+from .sarif_osv_pack import build_sarif_osv_pack
+from .forensics_export_pack import build_forensics_export_pack
+from .junit_evidence_pack import build_junit_evidence_pack
 from .domain_primitives import (
     archive_list,
     binary_inspect,
@@ -1219,6 +1223,10 @@ def build_domain_pack_registry(
             build_host_baseline_pack(workspace),
             build_api_contract_pack(workspace),
             build_pwn_core_pack(workspace),
+            build_nmap_results_pack(workspace),
+            build_sarif_osv_pack(workspace),
+            build_forensics_export_pack(workspace),
+            build_junit_evidence_pack(workspace),
         )
     )
     packs.extend(extra_packs)

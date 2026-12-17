@@ -2781,6 +2781,31 @@
       "verification_scope": "product"
     },
     {
+      "requirement_id": "V3-CAPABILITY-DEPTH-WAVE7",
+      "phase": "3",
+      "owner": "capability-packs",
+      "status": "verified",
+      "design_section": "28-unified-capability-matrix; Wave 7 scan/report, forensic export and repair evidence normalization",
+      "tests": [
+        "tests/unit/test_runtime_v3_capability_depth_wave7.py",
+        "tests/unit/test_runtime_v3_capability_depth_agent_path.py",
+        "tests/unit/test_runtime_v3_capability_packs.py",
+        "tests/unit/test_runtime_v3_domain_agents.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/evidence_artifact_support.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/nmap_results_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/sarif_osv_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/forensics_export_pack.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/junit_evidence_pack.py",
+        "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
+      ],
+      "blocking": true,
+      "notes": "Wave 7 adds declarative read-only providers for Nmap XML, SARIF 2.1.0, OSV, Volatility JSON/NDJSON, Windows Registry Editor exports and JUnit XML. Outputs are bounded, secret-redacted, report truncation and malformed records, reject unsafe XML declarations and never fabricate vulnerability, exploitability or repair-success verdicts. Product-path tests prove model visibility, ToolRuntime execution, evidence capture and normal terminal completion without Kernel, Judge, termination, settlement, command-parser or frontend workflow branches.",
+      "verification_scope": "product"
+    },
+    {
       "requirement_id": "V3-NO-DOMAIN-WORKFLOW-GUARD",
       "phase": "3",
       "owner": "architecture",

@@ -126,6 +126,10 @@ def test_configured_default_packs_are_the_runtime_pack_source() -> None:
         "forensics-browser",
         "host-baseline",
         "pwn-core",
+        "recon-results",
+        "vuln-reports",
+        "forensics-artifacts",
+        "repair-evidence",
     )
 
 

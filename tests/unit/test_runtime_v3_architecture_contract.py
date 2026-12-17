@@ -94,6 +94,10 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
         "forensics-browser",
         "host-baseline",
         "pwn-core",
+        "recon-results",
+        "vuln-reports",
+        "forensics-artifacts",
+        "repair-evidence",
     )
 
     capabilities = (
@@ -227,6 +231,11 @@ def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:
         "api_contract_pack.py",
         "proto_contract_pack.py",
         "pwn_core_pack.py",
+        "nmap_results_pack.py",
+        "sarif_osv_pack.py",
+        "forensics_export_pack.py",
+        "junit_evidence_pack.py",
+        "evidence_artifact_support.py",
     ):
         path = RUNTIME / name
         source = path.read_text(encoding="utf-8")

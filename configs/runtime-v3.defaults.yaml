@@ -65,4 +65,8 @@ runtime:
       - forensics-browser
       - host-baseline
       - pwn-core
+      - recon-results
+      - vuln-reports
+      - forensics-artifacts
+      - repair-evidence
 

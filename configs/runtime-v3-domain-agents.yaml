@@ -196,7 +196,7 @@ agents:
 
   - task_types: [forensics]
     pack_id: forensics
-    supporting_pack_ids: [forensics-sqlite, forensics-disk, forensics-browser]
+    supporting_pack_ids: [forensics-sqlite, forensics-disk, forensics-browser, forensics-artifacts]
     profile:
       profile_id: runtime-v3-forensics-agent
       version: "1"
@@ -265,7 +265,7 @@ agents:
 
   - task_types: [recon, osint]
     pack_id: recon
-    supporting_pack_ids: [osint, exec-whitebox]
+    supporting_pack_ids: [osint, exec-whitebox, recon-results]
     profile:
       profile_id: runtime-v3-recon-osint-agent
       version: "1"
@@ -336,7 +336,7 @@ agents:
 
   - task_types: [vulnerability_discovery, repair]
     pack_id: vulnerability-discovery
-    supporting_pack_ids: [repair, repair-projectgraph, supply-chain, exec-whitebox, api-schema]
+    supporting_pack_ids: [repair, repair-projectgraph, repair-evidence, supply-chain, vuln-reports, exec-whitebox, api-schema]
     profile:
       profile_id: runtime-v3-vulnerability-repair-agent
       version: "1"

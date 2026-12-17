@@ -153,6 +153,25 @@ Current first-party pack depth includes:
   PRSTATUS registers, SIGINFO signal/code/fault address and NT_FILE mappings.
   Unsupported architectures or note formats remain explicit limitations; no
   exploitability verdict is fabricated.
+- Nmap XML result normalization in `recon-results`: hosts, addresses, hostnames,
+  ports, service metadata and script output are projected with bounded counts,
+  explicit truncation and secret/URL redaction. DOCTYPE/ENTITY declarations and
+  structural-depth excess fail closed; the provider reports scan facts without a
+  vulnerability verdict;
+- SARIF/OSV result normalization in `vuln-reports`: SARIF 2.1.0 rules,
+  locations, code-flow steps, suppressions and fingerprints, plus OSV aliases,
+  affected ranges/versions, severity and references, are projected with honest
+  counts, truncation and secret redaction. Scanner/advisory output remains an
+  observation and never becomes an accepted finding by itself;
+- memory and registry export inspection in `forensics-artifacts`: Volatility
+  JSON/NDJSON rows and Windows Registry Editor text exports are projected with
+  bounded fields, typed values, nested-value truncation markers, malformed-line
+  observations and sensitive-key redaction. Memory/heap conclusions are not
+  fabricated from an export;
+- JUnit result inspection in `repair-evidence`: suites and testcases are
+  projected as passed/failed/error/skipped facts with bounded redacted
+  diagnostics. A green or failed test report is evidence for model reasoning,
+  not an automatic repair-success verdict.
 
 `capability.search` returns the manifest hash and provenance for each match and
 records the full active manifests in its observation. Activation includes the
@@ -163,7 +182,7 @@ These domain primitives are regression fixtures for the capability-pack
 boundary. Later capability waves add declarative packs and provider handlers
 without modifying Kernel, Judge, termination, settlement or command parsing.
 
-Every Wave 3/Wave 4/Wave 5/Wave 6 capability is also exercised through the product run manager,
+Every Wave 3 through Wave 7 capability is also exercised through the product run manager,
 model-visible capability catalog, ToolRuntime, evidence ledger and model
 observation tail. Unit-level handler checks alone cannot close the capability
 requirements.

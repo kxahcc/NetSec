@@ -46,6 +46,10 @@ profiles:
       - forensics-browser
       - host-baseline
       - pwn-core
+      - recon-results
+      - vuln-reports
+      - forensics-artifacts
+      - repair-evidence
     available_providers: [internal_service, native_process, python_runtime]
   container-portable:
     kind: container
@@ -92,6 +96,10 @@ profiles:
       - forensics-browser
       - host-baseline
       - pwn-core
+      - recon-results
+      - vuln-reports
+      - forensics-artifacts
+      - repair-evidence
     available_providers: [internal_service, container_process, python_runtime]
     limits:
       container:

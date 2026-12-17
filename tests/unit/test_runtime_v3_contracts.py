@@ -82,6 +82,10 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
         "forensics-browser",
         "host-baseline",
         "pwn-core",
+        "recon-results",
+        "vuln-reports",
+        "forensics-artifacts",
+        "repair-evidence",
     ]
     assert set(config["runtime"]) == {
         "environment",
