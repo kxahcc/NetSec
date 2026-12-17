@@ -36,7 +36,7 @@ export function RuntimeV3RunsPanel({
   const runs = useMemo(() => query.data || [], [query.data]);
   const metrics = useMemo(() => {
     const active = runs.filter((run) => ["planned", "running"].includes(run.status)).length;
-    const evidence = runs.reduce((total, run) => total + Number(run.evidence_count || 0), 0);
+    const evidence = runs.reduce((total, run) => total + run.evidence_count, 0);
     const finalReports = runs.filter((run) => run.report_status === "final").length;
     return { active, evidence, finalReports };
   }, [runs]);
@@ -140,9 +140,9 @@ export function RuntimeV3RunsPanel({
                         {run.objective || run.run_id}
                       </strong>
                       <span className="runtime-v3-run-card-metrics">
-                        <span>{L("runtimeV3.runs.turns", { count: run.turn_count || 0 })}</span>
-                        <span>{L("runtimeV3.runs.evidenceCount", { count: run.evidence_count || 0 })}</span>
-                        <span>{L("runtimeV3.runs.observationsCount", { count: run.observation_count || 0 })}</span>
+                        <span>{L("runtimeV3.runs.turns", { count: run.turn_count })}</span>
+                        <span>{L("runtimeV3.runs.evidenceCount", { count: run.evidence_count })}</span>
+                        <span>{L("runtimeV3.runs.observationsCount", { count: run.observation_count })}</span>
                       </span>
                       <span className="runtime-v3-run-card-footer">
                         <code>{run.run_id}</code>

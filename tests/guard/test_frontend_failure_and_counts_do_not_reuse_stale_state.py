@@ -33,5 +33,8 @@ def test_task_evidence_count_prefers_canonical_zero_instead_of_falling_through()
     v3_runs = (
         ROOT / "apps/web/src/components/runtime-v3-runs-panel.tsx"
     ).read_text(encoding="utf-8")
-    assert "{run.evidence_count} evidence" in v3_runs
+    assert (
+        'L("runtimeV3.runs.evidenceCount", { count: run.evidence_count })'
+        in v3_runs
+    )
     assert "run.evidence_count ||" not in v3_runs
