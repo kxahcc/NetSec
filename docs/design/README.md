@@ -17,6 +17,9 @@ This directory contains maintained design documents that support the root
   R0 is not frozen until these are resolved.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
+- `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent
+  Tree/context/decision-summary, result pages, responsive/localization and
+  browser acceptance blueprint.
 - `NetSec Agent V2系统设计白皮书.md`: V2 architecture history and current
   compatibility details.
 - `NetSec Agent V2系统说明.md`: product concepts and legacy runtime behavior.

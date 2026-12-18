@@ -36,6 +36,7 @@ CAPABILITY_RESULT_MATRIX = (
     ROOT / "docs" / "design" / "capability-result-test-matrix.md"
 )
 R0_AUDIT = ROOT / "docs" / "audit" / "r0-design-audit-2026-12-18.md"
+FRONTEND_EXPERIENCE = ROOT / "docs" / "design" / "frontend-experience-blueprint.md"
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -283,6 +284,7 @@ def test_r0_harness_design_package_is_linked_and_still_reviewable() -> None:
     decisions = " ".join(R0_DECISIONS.read_text(encoding="utf-8").split())
     matrix = " ".join(CAPABILITY_RESULT_MATRIX.read_text(encoding="utf-8").split())
     audit = " ".join(R0_AUDIT.read_text(encoding="utf-8").split())
+    frontend = " ".join(FRONTEND_EXPERIENCE.read_text(encoding="utf-8").split())
     design_index = (ROOT / "docs" / "design" / "README.md").read_text(
         encoding="utf-8"
     )
@@ -292,15 +294,18 @@ def test_r0_harness_design_package_is_linked_and_still_reviewable() -> None:
         R0_DECISIONS,
         CAPABILITY_RESULT_MATRIX,
         R0_AUDIT,
+        FRONTEND_EXPERIENCE,
     ):
         assert path.is_file(), path
 
     assert "docs/design/agent-harness-blueprint.md" in plan
     assert "docs/design/r0-design-decisions.md" in plan
+    assert "docs/design/frontend-experience-blueprint.md" in plan
     assert "docs/audit/r0-design-audit-2026-12-18.md" in plan
     assert "agent-harness-blueprint.md" in design_index
     assert "r0-design-decisions.md" in design_index
     assert "capability-result-test-matrix.md" in design_index
+    assert "frontend-experience-blueprint.md" in design_index
 
     assert "AgentInstance" in product
     assert "3.4.1 AgentInstantiation and Preset" in product
@@ -314,12 +319,29 @@ def test_r0_harness_design_package_is_linked_and_still_reviewable() -> None:
     ):
         assert marker in harness, marker
 
-    assert "状态：打开" in decisions
-    for number in range(1, 9):
-        assert f"D-0{number}" in decisions
+    assert "D-01 至 D-08 已由操作员评审确认" in decisions
+    for number in range(1, 11):
+        assert f"D-{number:02d}" in decisions
+    assert "real_world" in decisions
+    assert "Long-running Campaign" in decisions
+    assert "reasoning_effort" in harness
+    assert "real_world" in harness
+    assert "Preset 与 Role 目录自评" in harness
+    assert "frontend-experience-blueprint.md" in product
 
     assert "T0 Contract" in matrix
     assert "T5 Live" in matrix
+    assert "Real-world Campaign" in matrix
     assert "状态：R0 文档包已完成内部审计" in audit
     assert "R0 尚未退出" in audit
+
+    for marker in (
+        "AgentTree",
+        "ContextInspector",
+        "DecisionPanel",
+        "EvaluatorTrace",
+        "私有 chain-of-thought",
+        "390×844",
+    ):
+        assert marker in frontend, marker
 

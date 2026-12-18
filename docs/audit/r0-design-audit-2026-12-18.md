@@ -1,11 +1,13 @@
 # R0 整体设计审计（2026-12-18）
 
-状态：R0 文档包已完成内部审计；R0 尚未退出，等待操作员确认 D-01 至 D-08。
+状态：R0 文档包已完成内部审计；D-01 至 D-08 已记录操作员确认及修订；
+R0 尚未退出，等待 D-09 长任务连续性模型和 Preset/Role 目录自评的最终确认。
 
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](../design/product-blueprint.md)、
 [`agent-harness-blueprint.md`](../design/agent-harness-blueprint.md)、
-[`capability-result-test-matrix.md`](../design/capability-result-test-matrix.md)
+[`capability-result-test-matrix.md`](../design/capability-result-test-matrix.md)、
+[`frontend-experience-blueprint.md`](../design/frontend-experience-blueprint.md)
 
 ## 1. 审计范围与方法
 
@@ -36,6 +38,7 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 | 竞赛/headless 端到端 | 通过 | 同一 Runtime/Kernel/AgentInstance 架构；main 读题、调度多角色、调用基础/专业工具、提交官方 Evaluator、消费反馈并循环至真实终态；不新建第二套执行路径 |
 | 能力结果与测试映射 | 通过（初稿） | 每个域列出已有依据、目标结构化结果、页面、测试层与待补缺口；具体 provider/domain 细节仍需 R1+ 模块设计 |
 | 与 Runtime V3 权威不冲突 | 通过 | 明确 Kernel/Judge/Evaluator/终态不改；Preset/Role/AgentInstance 是 Harness/产品持久化层；Benchmark 不是项目级模式 |
+| 前端操作与可观测体验 | 通过（设计） | 已定义统一设计 token/页面壳、Agent 对话、任务跟踪、ContextInspector、可披露 DecisionPanel、AgentTree 子 Agent、EvaluatorTrace、Evidence/ProofChain、状态矩阵、本地化与 390×844 无溢出；不伪造/泄露私有思维链 |
 
 ## 3. 与当前代码基础的差距（R1/R2 任务）
 
@@ -89,26 +92,49 @@ profile 需要专门实现与测试。
 `docs/design/product-blueprint.md` 的产品页面/WorkSession/ProjectResourcePolicy/Project 读模型
 仍未实现；本轮通过线上页面审计和 `r0` 设计已确认，不应在没有 R1/R2 数据基础前启动页面重写。
 
-## 4. 当前未闭合的 R0 决策
+### 3.7 前端可观测与体验
 
-`r0-design-decisions.md` 的 D-01 至 D-08 尚未由操作员确认，重点包括：
+现有前端已有 V3 Task/Run/Assets/Reports 基础页和窄屏修复，但尚未实现 AgentTree、独立
+ContextInspector、安全的 DecisionPanel/reflection、EvaluatorTrace、完整项目/任务管理页面
+及统一 UI 设计系统。`frontend-experience-blueprint.md` 已定义目标页面结构和验收规则；
+这些属于 R3/R4 实现范围，不能用静态页面或接口存在冒充完成。
 
-- Preset 初始目录与 competition 是否独立 Preset；
-- 子实例是否可选 Preset、并行/写操作策略；
-- 全局模型配置与 Preset 的边界；
-- 记忆共享/可信提升与竞赛关闭范围；
-- Headless 竞赛官方提交授权；
-- 常驻基础工具策略拒绝语义；
-- 新项目资源默认 fail-closed 及 Prompt/Description 定制边界。
+## 4. 当前决策状态与剩余确认项
+
+### 4.1 已确认（2026-12-18）
+
+- **D-01（修订确认）**：增加 `real_world` Preset；`competition` 不单列，由 `main`/允许的起始
+  Preset + Competition/Evaluator Adapter 组合；`assessment` 作为有界/受控评估 Preset；
+- **D-02**：子实例可带可选 Preset，受父 Preset/平台/项目/Run 白名单和预算约束；
+- **D-03**：允许并行只读 Agent，写操作由平台强制租约/串行/幂等/清理/readback；
+- **D-04（修订确认）**：默认沿用全局角色模型配置；派遣者可指定 reasoning effort 和预算/额度，
+  最终解析结果冻结到 AgentInstance；
+- **D-05**：AgentInstance 工作记忆私有，WorkSession/Project/Global 分层；未验证内容不能自动提升；
+  竞赛默认关闭跨 Run 记忆；
+- **D-06**：Headless 竞赛由 Manifest/Adapter 预授权官方 submission；交互式保持审批策略；
+- **D-07（澄清确认）**：常驻基础工具不隐藏；完全放开/开放授权模式下，环境支持且位于 scope/RoE 内的
+  基础工具不再因额外通用策略被拒绝；平台硬边界和清理仍不可越过；
+- **D-08（修订确认）**：不开放用户直接编辑系统 Prompt；新项目初始化应有基础支撑能力，不是全部
+  默认关闭；外部/高风险/实验性资源仍需显式启用。
+
+### 4.2 仍需确认
+
+- **D-09 长任务连续性**：推荐使用“持久 Campaign/WorkSession + 有界可恢复 Run”，通过 lease/
+  checkpoint/idempotency/readback 和持久化 waiting 状态保证重启后继续；不能以单个无限上下文 Run
+  代替持久化。详见 `r0-design-decisions.md` D-09；
+- **D-10 Preset/Role 目录自评（Harness blueprint §14）**：建议在 H-M1 前确认是否拆分
+  Recon/OSINT、Vulnerability Research/Repair、Cloud/Adversarial 三个合并 Role，并将
+  `binary_and_exploitation_analyst` 重命名为 `binary_and_pwn_analyst`。
 
 ## 5. 审计结论与下一步
 
-**R0 文档包内部一致，整体设计方向通过内部审计；R0 状态为“待操作员决策确认”，不是完成/冻结。**
+R0 文档包内部一致，整体设计方向通过内部审计；D-01 至 D-08 的操作员意见已合并。R0 状态仍为
+“待 D-09 与 Role 目录自评确认”，不是完成/冻结。
 
-操作员确认/调整 D-01 至 D-08 后：
+确认 D-09 与 Role 目录自评后：
 
 1. 更新 `r0-design-decisions.md` 结论与本审计状态；
-2. 冻结 R0 并进入 H-M1（配置/注册表）和 H-M2（AgentInstance/委派）详细设计；
+2. 冻结 R0 并进入 H-M1（配置/注册表）和 H-M2（AgentInstance/委派/长任务连续性）详细设计；
 3. 之后再进入 R1 实现和 H-M3/H-M4 上下文/记忆/工具渐进披露验证；
 4. 页面前端只有在项目/Harness 合同和 API/read model 通过审计后进入 R3。
 

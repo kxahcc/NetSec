@@ -85,20 +85,23 @@ AgentInstance 不是第二个 Run，也不是独立真相源。若需要独立�
 | Skill | 具体方法、检查清单、脚本/参考资源，按需加载 | 改变 Kernel、终止规则或强制固定流程 |
 | AgentInstance | 本次 Preset×Role 解析后的实际实例、目标、上下文和预算 | 共享真相的最终判定 |
 
-### 3.2 Preset 的初始家族（待 R0 决策确认）
+### 3.2 Preset 的初始家族（R0 修订）
 
 Preset 是配置，不是代码分支。初始建议：
 
 - `main`：根组织者，用于 Agent 对话与竞赛/headless 默认启动；重视项目状态、工作板、
   结构化委派和结果综合；
 - `general`：直接完成通用安全任务的工作者，保留完整基础工具，适合被委派为通用执行实例；
-- `assessment`：面向已有授权项目的评估/靶场探索，强调范围、覆盖、证据和报告；
+- `real_world`：面向真实授权环境和长期持续任务的 Preset，强调范围、RoE、变更/清理规范、
+  证据持久化、连续 Campaign 与恢复；
+- `assessment`：面向有界/受控评估或靶场任务，强调范围、覆盖、证据和报告；与 `real_world`
+  的区别是生命周期/持续性策略而不是另一套执行引擎；
 - `ctf`：面向 CTF/flag/答案类问题的求解组织方式，接收官方验证反馈，可调度专业 Role；
 - `benchmark`：面向官方 Evaluator/Oracle/Submission 契约的交付组织方式；不包含任何具体
   Benchmark URL、payload schema 或固定工具序列。
 
-是否增加 `competition` 作为独立 Preset，还是由 Competition Adapter 与 `main`/`ctf`/`benchmark`
-组合，列入 R0 决策清单，不在代码里硬编码。
+`competition` 不单独增加 Preset；竞赛由 Competition/Evaluator Adapter 与 `main`（默认组织者）
+或策略允许的 `ctf`/`benchmark` 起始 Preset 组合，不在代码里硬编码。
 
 ### 3.3 解析与合并规则
 
@@ -109,7 +112,9 @@ Preset 是配置，不是代码分支。初始建议：
 3. DeliveryContract、Adapter、Evaluator 与官方验收权只由 RunContract/Adapter 决定；
 4. 通用执行纪律、上下文/记忆预算和委派上限由 Preset 与平台上限决定；
 5. 领域方法、推荐 packs/Skills 和委派角色偏好由 Role 提供，但不能突破平台/项目边界；
-6. 模型路由由全局模型配置与角色绑定解析；Preset 不直接写 provider/key，最终模型绑定冻结到实例；
+6. 模型路由由全局模型配置与角色绑定解析；默认使用相同的全局模型配置，但派遣者可指定
+   `reasoning_effort` 和 token/cost/time/steps 等额度，必须在平台/项目上限内并随实例冻结；
+   Preset 不直接写 provider/key，也不默认复制模型配置；
 7. 解析结果写入 EffectiveAgentProfile 哈希，Run/AgentInstance 恢复时使用冻结版本。
 
 ## 4. 常驻基础工具与渐进披露
@@ -129,6 +134,8 @@ Preset 是配置，不是代码分支。初始建议：
 常驻层不等于无限制：仍需 scope、RoE、effect class、审批、超时、artifact 绑定和输出约束。
 Preset/Role 不能通过提示词隐藏或删除常驻工具；项目/运行策略可以 deny/approval-gate，
 此时模型必须看到明确原因（policy denied、environment unsupported、provider unavailable 等）。
+在完全放开/开放授权模式（如 `open_mode`）下，环境支持且位于授权 scope/RoE 内的基础工具不应
+再因额外通用策略被拒绝；平台硬边界、清理/readback 和秘密隔离仍不可越过。
 
 ### 4.2 Level 1—4：专业能力渐进披露
 
@@ -240,6 +247,25 @@ Preset/Role 不能通过提示词隐藏或删除常驻工具；项目/运行策�
 [Competition Harness](../runtime-v3-contracts/26-competition-harness.md) 的隔离、可杀死的
 wall-time、附件防穿越、会话恢复、保留策略和 secret 规则；Harness 不重新实现另一套竞赛容器或终态逻辑。
 
+### 6.6 长任务持久化与连续运行（D-09）
+
+面向 `real_world`、竞赛/靶场 headless 等长任务，采用 **Long-running Campaign + Durable Run**
+模型，而不是无限生命周期的单一 Run：
+
+- Catalog 层（Project/WorkSession）保存长期目标、scope/RoE、启用资源、时间窗、总预算、触发/
+  续跑策略和关联 Run 列表；WorkSession 可表示一个持续 Campaign；
+- Run 仍保持有界、可 checkpoint、可恢复、可终态；长 wall-time 的 Run 必须持续写事件/checkpoint、
+  受 lease/heartbeat 和预算控制，不能依赖易失的进程内上下文；
+- supervisor/recovery 根据 lease 接管崩溃/失联的 owner，从事件 cursor/checkpoint 恢复；pending
+  action 用幂等键持久化，状态未知的副作用先 readback/补偿/清理再决定重试，禁止盲目重复；
+- provider、网络、Evaluator pending 或审批等待是可恢复的持久化等待状态，带原因、退避和重试计划，
+  不能误判为终态；只有明确终态/取消/预算终止才结束；
+- Campaign 可在前一个 Run 结束/等待/失败后，依据策略在同一项目/会话中创建后续 Run，复用项目
+  资产/证据/受控记忆，保持覆盖连续性；不能靠无边成长上下文“一直跑”；
+- 竞赛 headless 复用 Challenge/Competition 隔离、wall-time、取消、恢复与结果保留规则；不依赖 UI；
+- “不中断”承诺的是状态不丢、进度可恢复、危险动作不重复、等待不误判、授权/规则允许时自动续跑；
+  外部环境故障无法消除，此时必须显示真实 `waiting/paused/partial/failed`。
+
 ## 7. 上下文与缓存架构
 
 ### 7.1 每个 AgentInstance 的上下文分层
@@ -344,7 +370,8 @@ Preset/Role/Skill/Tool 不能通过提示词改写前面的平台不变量或 Ju
 
 - Preset/Role 不保存 provider secret；模型通过全局 ModelConfig 和角色角色绑定解析，
   最终 provider/model/route 在每个 AgentInstance 创建时冻结；
-- Preset 可以声明所需模型角色/能力（例如组织者 vs 领域推理），但不得绕过全局配置；
+- 默认使用相同的全局模型配置；派遣者可在平台/项目上限内为本次 AgentInstance 选择
+  `reasoning_effort` 和 token/cost/time/steps 等额度；选择结果冻结并可审计，不能绕过全局配置；
 - 每个 AgentInstance 有独立 steps/token/cost/time budget，父子预算有总量约束；
 - provider/protocol/tool/scope/approval/evaluator 失败按结构化 observation 返回，不把
   provider 失败伪装成任务失败或成功；
@@ -404,18 +431,50 @@ Live acceptance 只在离线 golden trace、holdout 和回归门禁全部通过�
 
 推荐实施顺序：H-M1 -> H-M2/H-M3 -> H-M4 -> H-M5 -> H-M6。具体子模块在进入实现前需各自详细设计。
 
-## 14. R0 待评审决策
+## 14. Preset 与 Role 目录自评及 Prompt 归属
 
-以下决策需要操作员评审后才能冻结 R0；详细选项、推荐与影响见
-[`r0-design-decisions.md`](r0-design-decisions.md)：
+### 14.1 Preset
 
-- D-01 Preset 正式目录与竞赛入口；
-- D-02 子 Agent 的 Preset 选择与委派边界；
-- D-03 并行 Agent 与同目标副作用策略；
-- D-04 模型路由与全局模型配置边界；
-- D-05 分层记忆共享、提升与竞赛关闭范围；
-- D-06 Headless 竞赛的自动提交/审批策略；
-- D-07 常驻基础工具与策略拒绝语义；
-- D-08 项目默认资源策略与 Prompt/Description 定制边界。
+`main / general / real_world / assessment / ctf / benchmark` 的划分是合理的，但必须保持边界：
 
-R0 只有在这些决策有明确记录、Harness/Product/Capability 文档完成交叉审计后才算冻结。
+- `main` 是组织者，不绑定固定领域；`general` 是可直接工作的通用执行者；
+- `real_world` 与 `assessment` 的主要区别是持续生命周期、长期 Campaign、变更/审批/恢复策略；
+  若后续发现二者上下文过多重叠，可将 `assessment` 作为 `general + 评估交付模板`，不保留为
+  独立核心 Preset（作为 R1 目录评审的收缩选项）；
+- `ctf` 与 `benchmark` 的区别是交付/验证契约（flag/答案 vs 官方 Evaluator/Oracle），两者
+  都可调度专业 Role；不新增 `competition` Preset；
+- Preset 只携带通用纪律、基础工具使用规则、上下文/记忆/委派策略和通用 Skill 基线；专业 packs/
+  Skills/领域方法放到 Role + Skill，防止 Preset×Role 组合产生冲突或重复提示词。
+
+### 14.2 Role
+
+当前 16 个领域 Role 方向基本正确；建议在 R1/H-M1 目录实现前评审以下收敛/拆分：
+
+- **建议拆分**：`reconnaissance_and_osint_analyst` → `reconnaissance_analyst` + `osint_analyst`
+  （网络/资产探测与公开来源研究是不同工具、证据和风险模型）；
+  `vulnerability_discovery_and_repair_analyst` → `vulnerability_research_analyst` + `repair_engineer`
+  （发现/验证与修复/回归交付不是同一目标）；
+  `cloud_and_adversarial_security_analyst` → `cloud_security_analyst` +
+  `adversarial_security_analyst`（云资源/IAM/K8s 与对抗仿真/检测/C2 差异很大）；
+- **建议重命名**：`binary_and_exploitation_analyst` → `binary_and_pwn_analyst`，避免与跨域
+  `exploitation_analyst` 混淆；
+- **暂时保留合并**：`host_and_directory_security_analyst` 可继续覆盖 Host/AD；当 Kerberos/AD 深度
+  能力成为独立 holdout 后可再拆分；
+- **保持区分**：`ctf_solver`（flag/答案类 CTF）与 `evaluated_challenge_solver`（官方 Evaluator/
+  Benchmark 交付）分别绑定不同交付/验证合同；`web_security_analyst` 与 `api_security_analyst`
+  分别保留；
+- Role 调整属于 R0 目录提案，不修改当前可执行配置；最终名单确认后在 H-M1 统一切换并保留
+  migration/alias。
+
+### 14.3 Prompt/Description 作者归属
+
+平台/Preset/Role/Skill/Tool/Adapter 的结构化 Prompt 和描述由系统维护者编写、版本化并评审，
+普通用户不能直接编辑系统 Prompt。每个 Preset/Role 的提示词只写自身职责和约束，由 Registry 在
+运行时确定性组合；禁止复制整段通用说明、写死工具序列或引用具体靶场名称。Prompt 变更必须通过
+冲突/缓存/版本/回归测试。
+
+## 15. R0 决策状态
+
+截至 2026-12-18，D-01 至 D-08 已获操作员确认并记录修订；D-09 的 Campaign + 可恢复 Run
+连续性模型和 D-10 Preset/Role 目录自评仍待操作员最终确认。详细结论、修订和待确认问题见
+[`r0-design-decisions.md`](r0-design-decisions.md)。在 D-09 和 D-10 确认并完成跨文档审计前，R0 不冻结。

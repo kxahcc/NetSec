@@ -12,6 +12,9 @@ R0 multi-agent/Harness execution details are defined in
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md); cross-domain
 structured results and verification layers are defined in
 [`capability-result-test-matrix.md`](capability-result-test-matrix.md).
+Frontend interaction, task tracking, context/decision display, Agent Tree and
+browser-acceptance requirements are defined in
+[`frontend-experience-blueprint.md`](frontend-experience-blueprint.md).
 
 This blueprint defines the overall product model. Each module below still needs
 its own detailed design before implementation; page layout, endpoint payloads,
@@ -180,11 +183,13 @@ from five inputs:
 
 1. **Execution Preset**: how the agent works (common safety/evidence discipline,
    resident guidance, default tool behavior, context/memory policy and
-   delegation policy). Initial preset families under review are `main` (root
-   organizer), `general` (focused generic worker), `assessment` (authorized
-   project assessment), `ctf` (challenge/flag-oriented work) and `benchmark`
-   (official evaluation/submission-oriented work). Preset names are catalog
-   data, not kernel branches.
+   delegation policy). R0 preset families are `main` (root organizer),
+   `general` (focused generic worker), `real_world` (persistent authorized
+   real-world operation/campaign), `assessment` (bounded/controlled assessment),
+   `ctf` (challenge/flag-oriented work) and `benchmark` (official
+   evaluation/submission-oriented work). Competition is not a standalone preset;
+   it is composed from `main` or an allowed entry preset plus a Competition/
+   Evaluator adapter. Preset names are catalog data, not kernel branches.
 2. **Role**: what specialist problem the agent solves (Web/API, Recon &
    OSINT, Crypto, RE, Pwn, Forensics, Host/AD, Cloud, Repair, etc.).
 3. **Project Policy**: which global resources the project permits.
@@ -347,6 +352,28 @@ and recovery semantics remain governed by the Runtime V3 competition contracts;
 the Harness only adds Preset/Role/AgentInstance composition, progressive
 disclosure and context/memory isolation.
 
+### 4.6 Real-world long-running campaign workflow
+
+Authorized real-world operations use the `real_world` preset under the same
+Project/WorkSession/Run architecture:
+
+1. The Project persists scope, RoE, resource policy, budgets and cumulative
+   assets/findings/reports. A WorkSession may represent a long-running campaign
+   with objective/coverage policy, time windows, scheduling/trigger rules and a
+   total campaign budget.
+2. Each Run remains a bounded, checkpointed, resumable, terminal execution.
+   Campaign continuity is achieved by resuming an interrupted Run or starting a
+   linked follow-up Run in the same project/session, rather than one unbounded
+   context. Restart recovery uses event cursors, leases, idempotency, readback and
+   cleanup verification.
+3. Provider/network/evaluator/approval waits are persistent waiting states with
+   backoff and reason, not false terminal failures. Scope changes and high-risk
+   resource enablement still require explicit operator approval.
+4. The operator sees continuous coverage, health, last/next activity, resource
+   usage and any blocked reason in Project Management/Project Tasks. The system
+   may auto-continue within the campaign policy/budget; otherwise it pauses
+   truthfully with a resumable checkpoint.
+
 ## 5. Navigation and shell
 
 ### 5.1 Primary information architecture
@@ -438,7 +465,9 @@ reserved for module designs.
   prepared Professional Task).
 - **Display logic:** current-project/scope strip; conversation thread with
   operator messages, authorization cards and Run cards; compact evidence and
-  report links; recent Runs belong to the conversation or project context.
+  report links; recent Runs belong to the conversation or project context;
+  Agent Tree/context/decision-summary panels are accessible without mixing them
+  into the conversation prose.
 - **Empty/failure:** new conversation shows a purpose statement and a few
   capability-neutral examples; missing model/connection is a truthful warning
   with settings link; scope denial shows the exact rejected target.

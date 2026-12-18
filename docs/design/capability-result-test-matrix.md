@@ -80,7 +80,8 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 | --- | --- | --- | --- | --- |
 | Competition / Headless | 现有 CompetitionHarness、ChallengeSession、Adapter/Evaluator、runtime event store；尚无 R0 多 Agent/竞赛总体结果投影 | problem/attachments 读取、根/子 AgentInstance 树、题目分类、提交 attempt、官方 evaluator status/score/feedback、answer/flag/solution、result bundle | headless CLI/API、专业任务、项目任务、报告 | H-M5：读题→调度→工具→提交→官方反馈闭环；隔离/恢复/时限/取消；多 Role 竞赛样题；T5 仅在离线通过后 |
 | Benchmark / CTF Adapter | 现有 declarative adapter/evaluator contract；项目仍有 legacy benchmark_mode/proof_channels 输入 | adapter/submission contract、official submission id/attempt/redacted payload hash、evaluator 反馈、official final verdict | 专业模式、项目任务、报告 | T1 adapter contract；T2 result/projection；T3 多角色 Benchmark/CTF golden trace；T4 专业任务页；T5 官方平台 live |
-| Agent orchestration / Preset × Role | 现有 Runtime V3 role catalog、delegation prototype、capability pack search/activate、context builder、memory ports | AgentInstance/root-child tree、Preset/Role/EffectiveProfile hash、delegation request/result、tool/skill activation、context/cache/memory metrics | Agent 对话、专业模式、项目任务、运行分析 | H-M1/M2/M3/M4：配置注册表、常驻基础工具、渐进披露、上下文/缓存、分层记忆、隔离/并发/恢复；先离线 golden/fault gate |
+| Real-world Campaign | 现有 Runtime Run/lease/recovery/approval/mutation 基础；尚无 Campaign 持续编排和跨 Run 连续性投影 | Campaign/WorkSession 状态、范围/RoE/预算/时间窗、Run 链与调度、checkpoint/cursor、waiting/resume、连续资产/发现覆盖、审批/清理/health | 项目管理、项目任务、资产、运行分析、报告 | H-M5：重启/节点接管、等待 provider/evaluator/approval、幂等/readback、自动续跑/暂停、真实终态；跨 Run 记忆按策略；T5 live 仅在离线门禁后 |
+| Agent orchestration / Preset × Role | 现有 Runtime V3 role catalog、delegation prototype、capability pack search/activate、context builder、memory ports | AgentInstance/root-child tree、Preset/Role/EffectiveProfile hash、delegation request/result、thinking effort/额度、tool/skill activation、context/cache/memory metrics | Agent 对话、专业模式、项目任务、运行分析 | H-M1/M2/M3/M4：配置注册表、常驻基础工具、渐进披露、上下文/缓存、分层记忆、隔离/并发/恢复；先离线 golden/fault gate |
 
 ## 4. R0 能力结果对象的最低公共契约
 
