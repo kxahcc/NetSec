@@ -56,6 +56,7 @@ from .agent_instances import (
     ResolvedChildAgentInstance,
     RuntimeV3AgentInstanceResolver,
 )
+from .agent_instance_events import AgentInstanceEventStore
 from .evidence import EvidenceLedger
 from .providers import (
     BrowserAdapter,
@@ -149,6 +150,7 @@ __all__ = [
     "DomainAgentSurface",
     "InProcessDelegationPort",
     "ResolvedChildAgentInstance",
+    "AgentInstanceEventStore",
     "RuntimeV3AgentInstanceResolver",
     "CORE_MAIN_AGENT_PROFILE_ID",
     "CORE_MAIN_AGENT_ROLE",

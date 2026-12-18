@@ -52,6 +52,9 @@ class DelegationPort(Protocol):
         depth: int,
         budget: DelegationBudget,
         observations: tuple[Observation, ...],
+        event_store: Any | None = None,
+        lease: Any | None = None,
+        control_check: Any | None = None,
     ) -> DelegationResult | Mapping[str, Any]: ...
 
 

@@ -12,6 +12,7 @@ from netsec_runtime_v3_contracts import (
     ActionKind,
     AgentStep,
     AgentAction,
+    ArtifactRef,
     CapabilityDescriptor,
     CapabilityPreflightItem,
     DelegationBudget,
@@ -81,6 +82,15 @@ class _CloseSnapshot:
     source_sha256: str
 
 
+@dataclass(frozen=True)
+class _RunRestore:
+    observations: tuple[Observation, ...] = ()
+    latest_evaluator: EvaluatorFeedback | None = None
+    pending_action: Mapping[str, Any] | None = None
+    start_step: int = 0
+    terminal: KernelResult | None = None
+
+
 class _NullCheckpoint:
     def load(self, run_id: str):  # noqa: ANN001
         return None
@@ -129,6 +139,14 @@ def _action_id(run_id: str, step: int, action: AgentAction) -> str:
         ).encode("utf-8")
     ).hexdigest()
     return f"action-{digest[:24]}"
+
+
+def _event_belongs_to_instance(
+    event: RunEvent,
+    agent_instance_id: str,
+) -> bool:
+    owner = str(event.payload.get("agent_instance_id") or "")
+    return not owner or not agent_instance_id or owner == agent_instance_id
 
 
 class AgentKernel:
@@ -303,9 +321,14 @@ class AgentKernel:
         )
 
     @staticmethod
-    def _restore_transcript(events: Sequence[RunEvent]) -> list[dict[str, Any]]:
+    def _restore_transcript(
+        events: Sequence[RunEvent],
+        agent_instance_id: str = "",
+    ) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for event in events:
+            if not _event_belongs_to_instance(event, agent_instance_id):
+                continue
             if event.event_type == RunEventType.MODEL_DECISION:
                 action = event.payload.get("action")
                 if not isinstance(action, Mapping):
@@ -389,6 +412,37 @@ class AgentKernel:
                 "target": observation.target,
                 "capability_id": observation.source_capability,
             }
+        return {"pending": pending}
+
+    def _effective_mutation_state(
+        self,
+        observations: Sequence[Observation],
+    ) -> dict[str, Any]:
+        pending = dict(self._mutation_state(observations).get("pending", {}))
+        provider = getattr(self.tools, "pending_mutations", None)
+        if callable(provider):
+            try:
+                shared = tuple(provider())
+            except Exception:  # noqa: BLE001 - tool port may not expose live state
+                shared = ()
+            for mutation in shared:
+                if str(getattr(mutation, "state", "")) != "cleanup_pending":
+                    continue
+                mutation_id = str(getattr(mutation, "mutation_id", "") or "")
+                if not mutation_id:
+                    continue
+                pending.setdefault(
+                    mutation_id,
+                    {
+                        "observation_id": str(
+                            getattr(mutation, "mutation_observation_id", "") or ""
+                        ),
+                        "target": str(getattr(mutation, "target", "") or ""),
+                        "capability_id": str(
+                            getattr(mutation, "capability_id", "") or ""
+                        ),
+                    },
+                )
         return {"pending": pending}
 
     @staticmethod
@@ -568,7 +622,7 @@ class AgentKernel:
         effect = self._action_effect_class(action, capabilities)
         if (
             effect != EffectClass.READ_ONLY
-            and self._mutation_state(observations).get("pending")
+            and self._effective_mutation_state(observations).get("pending")
         ):
             return False
         cached = self._cached_tool_result(run_id, action, capabilities)
@@ -758,7 +812,7 @@ class AgentKernel:
             ),
             pending_action=dict(pending_action) if pending_action else None,
             latest_evaluator_feedback=latest_evaluator,
-            mutation_state=self._mutation_state(observations),
+            mutation_state=self._effective_mutation_state(observations),
             terminal_candidates=tuple(terminal_candidates),
             build_identity=self.build_identity,
             model_identity=self.model_identity,
@@ -1027,7 +1081,7 @@ class AgentKernel:
     ) -> KernelResult:
         if (
             status == RunStatus.SUCCEEDED
-            and self._mutation_state(observations).get("pending")
+            and self._effective_mutation_state(observations).get("pending")
         ):
             status = RunStatus.PARTIAL
             reason = TerminationReason.CLEANUP_UNVERIFIED
@@ -1212,7 +1266,7 @@ class AgentKernel:
             latest_evaluator,
             capability_preflight=capability_preflight,
             pending_mutation_ids=tuple(
-                self._mutation_state(observations).get("pending", {})
+                self._effective_mutation_state(observations).get("pending", {})
             ),
         )
         capabilities = capabilities_after_preflight(
@@ -1437,7 +1491,7 @@ class AgentKernel:
         latest_evaluator: EvaluatorFeedback | None,
     ) -> KernelResult | None:
         pending_mutation_ids = tuple(
-            self._mutation_state(observations).get("pending", {})
+            self._effective_mutation_state(observations).get("pending", {})
         )
         finish_decision = self.termination_evaluator.evaluate_finish(
             task,
@@ -1573,7 +1627,7 @@ class AgentKernel:
         latest_evaluator: EvaluatorFeedback | None,
     ) -> tuple[EvaluatorFeedback | None, KernelResult | None]:
         pending_mutation_ids = tuple(
-            self._mutation_state(observations).get("pending", {})
+            self._effective_mutation_state(observations).get("pending", {})
         )
         cleanup_decision = self.termination_evaluator.evaluate_submission(
             pending_mutation_ids=pending_mutation_ids
@@ -2057,6 +2111,9 @@ class AgentKernel:
                 depth=depth + 1,
                 budget=budget,
                 observations=tuple(observations),
+                event_store=self.event_store,
+                lease=self.lease,
+                control_check=self.control_check,
             )
             result = (
                 raw
@@ -2093,6 +2150,27 @@ class AgentKernel:
                 summary += "\nUnresolved gaps:\n" + "\n".join(
                     f"- {item}" for item in result.unresolved_gaps
                 )
+            shared_evidence_refs: list[EvidenceRef] = []
+            shared_artifact_refs: list[ArtifactRef] = []
+            if self.evidence_ledger is not None:
+                for evidence_id in result.evidence_refs:
+                    try:
+                        record = self.evidence_ledger.evidence(evidence_id)
+                    except KeyError:
+                        continue
+                    shared_evidence_refs.append(
+                        EvidenceRef(
+                            evidence_id=record.evidence_id,
+                            observation_id=record.observation_id,
+                            artifact=record.artifact,
+                            target=record.target,
+                            kind=record.kind,
+                            summary=record.summary,
+                            observed_at=record.observed_at,
+                        )
+                    )
+                    if record.artifact is not None:
+                        shared_artifact_refs.append(record.artifact)
             observation = Observation(
                 observation_id=f"obs-{run_id}-{step}-delegation-result",
                 run_id=run_id,
@@ -2108,6 +2186,12 @@ class AgentKernel:
                 source_capability="delegation",
                 trust_level="platform",
                 summary=summary[:4000],
+                evidence_refs=tuple(shared_evidence_refs),
+                artifact_refs=tuple(
+                    {
+                        item.artifact_id: item for item in shared_artifact_refs
+                    }.values()
+                ),
                 payload={
                     "delegation_attempt": True,
                     "delegation_status": result.status,
@@ -2301,7 +2385,7 @@ class AgentKernel:
             "observations": [item.model_dump(mode="json") for item in observations],
             "evidence": [item.model_dump(mode="json") for item in evidence_records],
             "findings": [item.model_dump(mode="json") for item in findings],
-            "mutation_state": self._mutation_state(observations),
+            "mutation_state": self._effective_mutation_state(observations),
             "latest_evaluator": (
                 latest_evaluator.model_dump(mode="json")
                 if latest_evaluator is not None
@@ -2543,9 +2627,12 @@ class AgentKernel:
     @staticmethod
     def _restore_steps(
         events: Sequence[RunEvent],
+        agent_instance_id: str = "",
     ) -> list[AgentStep]:
         restored: list[AgentStep] = []
         for event in events:
+            if not _event_belongs_to_instance(event, agent_instance_id):
+                continue
             if event.event_type != RunEventType.STEP_COMPLETED:
                 continue
             raw = event.payload.get("agent_step")
@@ -2638,12 +2725,24 @@ class AgentKernel:
         step = 0
         if self.event_store is not None:
             events = self.event_store.events(run_id)
-            self._transcripts[run_id] = self._restore_transcript(events)
-            self._steps_by_run[run_id] = self._restore_steps(events)
+            task = self.event_store.task(run_id)
+            own_events = tuple(
+                event
+                for event in events
+                if _event_belongs_to_instance(event, task.agent_instance_id)
+            )
+            self._transcripts[run_id] = self._restore_transcript(
+                own_events,
+                task.agent_instance_id,
+            )
+            self._steps_by_run[run_id] = self._restore_steps(
+                own_events,
+                task.agent_instance_id,
+            )
             if self.evidence_ledger is not None:
                 self.evidence_ledger.restore_from_events(events)
             latest_state_event: RunEvent | None = None
-            for event in events:
+            for event in own_events:
                 if event.event_type == RunEventType.OBSERVATION_RECORDED:
                     raw = event.payload.get("observation")
                     if isinstance(raw, Mapping):
@@ -2671,9 +2770,8 @@ class AgentKernel:
                     step=max((item.step for item in observations), default=0),
                     observations=tuple(observations),
                     answer=str(latest_state_event.payload.get("answer") or ""),
-                    steps=tuple(self._restore_steps(events)),
+                    steps=tuple(self._restore_steps(own_events, task.agent_instance_id)),
                 )
-            task = self.event_store.task(run_id)
             checkpoint = self.event_store.load_checkpoint(run_id)
             if checkpoint:
                 pending_action = checkpoint.pending_action
@@ -2778,72 +2876,89 @@ class AgentKernel:
         )
         return decision
 
-    def run(self, task: TaskSpec, *, run_id: str) -> KernelResult:  # noqa: PLR0912
-        capabilities = self._capabilities_for_task(task)
-        self._tasks[run_id] = task
+    def _restore_event_run(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        capabilities: Sequence[CapabilityDescriptor],
+    ) -> _RunRestore:
+        if self.event_store is None:
+            return _RunRestore()
+        self.event_store.create_run(run_id, task)
+        existing = tuple(self.event_store.events(run_id))
+        own_events = tuple(
+            event
+            for event in existing
+            if _event_belongs_to_instance(event, task.agent_instance_id)
+        )
+        self._transcripts[run_id] = self._restore_transcript(
+            own_events,
+            task.agent_instance_id,
+        )
+        self._steps_by_run[run_id] = self._restore_steps(
+            own_events,
+            task.agent_instance_id,
+        )
+        if self.evidence_ledger is not None:
+            self.evidence_ledger.restore_from_events(existing)
         observations: list[Observation] = []
+        all_observations: list[Observation] = []
         latest_evaluator: EvaluatorFeedback | None = None
-        pending_action: Mapping[str, Any] | None = None
-        start_step = 0
-
-        if self.event_store is not None:
-            self.event_store.create_run(run_id, task)
-            existing = self.event_store.events(run_id)
-            self._transcripts[run_id] = self._restore_transcript(existing)
-            self._steps_by_run[run_id] = self._restore_steps(existing)
-            if self.evidence_ledger is not None:
-                self.evidence_ledger.restore_from_events(existing)
-            for event in existing:
-                if event.event_type == RunEventType.OBSERVATION_RECORDED:
-                    raw = event.payload.get("observation")
-                    if isinstance(raw, Mapping):
-                        observations.append(Observation.model_validate(raw))
-                elif event.event_type == RunEventType.EVALUATOR_FEEDBACK:
-                    raw = event.payload.get("feedback")
-                    if isinstance(raw, Mapping):
-                        latest_evaluator = EvaluatorFeedback.model_validate(raw)
-                elif event.event_type in {
+        for event in existing:
+            if event.event_type == RunEventType.OBSERVATION_RECORDED:
+                raw = event.payload.get("observation")
+                if isinstance(raw, Mapping):
+                    restored_observation = Observation.model_validate(raw)
+                    all_observations.append(restored_observation)
+                    if _event_belongs_to_instance(event, task.agent_instance_id):
+                        observations.append(restored_observation)
+            elif event.event_type == RunEventType.EVALUATOR_FEEDBACK:
+                if not _event_belongs_to_instance(event, task.agent_instance_id):
+                    continue
+                raw = event.payload.get("feedback")
+                if isinstance(raw, Mapping):
+                    latest_evaluator = EvaluatorFeedback.model_validate(raw)
+        self._restore_tool_result_cache(run_id, own_events, capabilities)
+        latest_state_event = next(
+            (
+                event
+                for event in reversed(own_events)
+                if event.event_type
+                in {
                     RunEventType.RUN_FINISHED,
                     RunEventType.RUN_CANCELLED,
-                }:
-                    continue
-            self._restore_tool_result_cache(run_id, existing, capabilities)
-            latest_state_event = next(
-                (
-                    event
-                    for event in reversed(existing)
-                    if event.event_type
-                    in {
-                        RunEventType.RUN_FINISHED,
-                        RunEventType.RUN_CANCELLED,
-                        RunEventType.RUN_RESUMED,
-                    }
-                ),
-                None,
+                    RunEventType.RUN_RESUMED,
+                }
+            ),
+            None,
+        )
+        if latest_state_event is not None and latest_state_event.event_type in {
+            RunEventType.RUN_FINISHED,
+            RunEventType.RUN_CANCELLED,
+        }:
+            default_status = (
+                RunStatus.CANCELLED
+                if latest_state_event.event_type == RunEventType.RUN_CANCELLED
+                else RunStatus.FAILED
             )
-            if latest_state_event is not None and latest_state_event.event_type in {
-                RunEventType.RUN_FINISHED,
-                RunEventType.RUN_CANCELLED,
-            }:
-                default_status = (
-                    RunStatus.CANCELLED
-                    if latest_state_event.event_type == RunEventType.RUN_CANCELLED
-                    else RunStatus.FAILED
-                )
-                status = RunStatus(
-                    str(latest_state_event.payload.get("status") or default_status)
-                )
-                reason = TerminationReason(
-                    str(
-                        latest_state_event.payload.get("reason")
-                        or (
-                            TerminationReason.CANCELLED.value
-                            if status == RunStatus.CANCELLED
-                            else TerminationReason.MODEL_FINISHED.value
-                        )
+            status = RunStatus(
+                str(latest_state_event.payload.get("status") or default_status)
+            )
+            reason = TerminationReason(
+                str(
+                    latest_state_event.payload.get("reason")
+                    or (
+                        TerminationReason.CANCELLED.value
+                        if status == RunStatus.CANCELLED
+                        else TerminationReason.MODEL_FINISHED.value
                     )
                 )
-                return KernelResult(
+            )
+            return _RunRestore(
+                observations=tuple(observations),
+                latest_evaluator=latest_evaluator,
+                terminal=KernelResult(
                     run_id=run_id,
                     status=status,
                     reason=reason,
@@ -2851,89 +2966,121 @@ class AgentKernel:
                     observations=tuple(observations),
                     answer=str(latest_state_event.payload.get("answer") or ""),
                     steps=tuple(self._steps_by_run.get(run_id, ())),
-                )
-            checkpoint = self.event_store.load_checkpoint(run_id)
-            restore_tools = getattr(self.tools, "restore_state", None)
-            if callable(restore_tools):
-                restore_tools(existing, tuple(observations))
-            if checkpoint:
-                available_observations = {item.observation_id for item in observations}
-                missing_observations = (
-                    set(checkpoint.observation_pointers) - available_observations
-                )
-                available_evidence = {
-                    evidence.evidence_id
-                    for item in observations
-                    for evidence in item.evidence_refs
-                }
-                missing_evidence = (
-                    set(checkpoint.evidence_pointers) - available_evidence
-                )
-                available_artifacts = {
-                    artifact.artifact_id
-                    for item in observations
-                    for artifact in item.artifact_refs
-                }
-                missing_artifacts = (
-                    set(checkpoint.artifact_pointers) - available_artifacts
-                )
-                if missing_observations or missing_evidence or missing_artifacts:
-                    missing = sorted(
-                        missing_observations | missing_evidence | missing_artifacts
-                    )
-                    raise RecoveryConflict(
-                        "checkpoint references missing recovery objects: "
-                        + ",".join(missing)
-                    )
-                if isinstance(checkpoint.state.get("next_step"), int):
-                    start_step = int(checkpoint.state["next_step"])
-                latest_evaluator = (
-                    checkpoint.latest_evaluator_feedback or latest_evaluator
-                )
-                pending_action = checkpoint.pending_action
-            elif observations:
-                start_step = max(item.step for item in observations) + 1
-            started = any(
-                event.event_type == RunEventType.RUN_STARTED for event in existing
+                ),
             )
-            if not started:
-                self._append_event(
-                    run_id,
-                    RunEventType.RUN_STARTED,
-                    {"task_id": task.task_id},
-                    actor="platform",
-                    idempotency_key="run-started",
+
+        checkpoint = self.event_store.load_checkpoint(run_id)
+        restore_tools = getattr(self.tools, "restore_state", None)
+        if callable(restore_tools):
+            restore_tools(existing, tuple(all_observations))
+        start_step = 0
+        pending_action: Mapping[str, Any] | None = None
+        if checkpoint:
+            available_observations = {item.observation_id for item in observations}
+            missing_observations = set(checkpoint.observation_pointers) - available_observations
+            available_evidence = {
+                evidence.evidence_id
+                for item in observations
+                for evidence in item.evidence_refs
+            }
+            missing_evidence = set(checkpoint.evidence_pointers) - available_evidence
+            available_artifacts = {
+                artifact.artifact_id
+                for item in observations
+                for artifact in item.artifact_refs
+            }
+            missing_artifacts = set(checkpoint.artifact_pointers) - available_artifacts
+            if missing_observations or missing_evidence or missing_artifacts:
+                missing = sorted(
+                    missing_observations | missing_evidence | missing_artifacts
                 )
-            elif existing[-1].event_type != RunEventType.RUN_RESUMED:
-                resume_sequence = existing[-1].sequence if existing else 0
-                self._append_event(
-                    run_id,
-                    RunEventType.RUN_RESUMED,
-                    {"event_cursor": resume_sequence},
-                    actor="operator",
-                    idempotency_key=f"run-resumed:{resume_sequence}",
+                raise RecoveryConflict(
+                    "checkpoint references missing recovery objects: "
+                    + ",".join(missing)
                 )
-            self.event_store.set_run_status(run_id, RunStatus.RUNNING)
-        else:
-            previous = self.checkpoint.load(run_id) or {}
-            start_step = int(previous.get("step") or 0)
-            raw_evaluator = previous.get("latest_evaluator_feedback")
-            if isinstance(raw_evaluator, Mapping):
-                latest_evaluator = EvaluatorFeedback.model_validate(raw_evaluator)
-            raw_pending = previous.get("pending_action")
-            if isinstance(raw_pending, Mapping):
-                pending_action = raw_pending
-            if isinstance(previous.get("terminal"), Mapping):
-                terminal = previous["terminal"]
-                return KernelResult(
-                    run_id=run_id,
-                    status=RunStatus(str(terminal.get("status") or "failed")),
-                    reason=TerminationReason(
-                        str(terminal.get("reason") or "model_finished")
-                    ),
-                    step=max(start_step - 1, 0),
-                    observations=tuple(observations),
-                )
+            if isinstance(checkpoint.state.get("next_step"), int):
+                start_step = int(checkpoint.state["next_step"])
+            latest_evaluator = checkpoint.latest_evaluator_feedback or latest_evaluator
+            pending_action = checkpoint.pending_action
+        elif observations:
+            start_step = max(item.step for item in observations) + 1
+
+        started = any(
+            event.event_type == RunEventType.RUN_STARTED for event in own_events
+        )
+        if not started:
+            self._append_event(
+                run_id,
+                RunEventType.RUN_STARTED,
+                {"task_id": task.task_id},
+                actor="platform",
+                idempotency_key="run-started",
+            )
+        elif existing[-1].event_type != RunEventType.RUN_RESUMED:
+            resume_sequence = existing[-1].sequence if existing else 0
+            self._append_event(
+                run_id,
+                RunEventType.RUN_RESUMED,
+                {"event_cursor": resume_sequence},
+                actor="operator",
+                idempotency_key=f"run-resumed:{resume_sequence}",
+            )
+        self.event_store.set_run_status(run_id, RunStatus.RUNNING)
+        return _RunRestore(
+            observations=tuple(observations),
+            latest_evaluator=latest_evaluator,
+            pending_action=pending_action,
+            start_step=start_step,
+        )
+
+    def _restore_in_memory_run(self, run_id: str) -> _RunRestore:
+        previous = self.checkpoint.load(run_id) or {}
+        start_step = int(previous.get("step") or 0)
+        latest_evaluator: EvaluatorFeedback | None = None
+        raw_evaluator = previous.get("latest_evaluator_feedback")
+        if isinstance(raw_evaluator, Mapping):
+            latest_evaluator = EvaluatorFeedback.model_validate(raw_evaluator)
+        pending_action: Mapping[str, Any] | None = None
+        raw_pending = previous.get("pending_action")
+        if isinstance(raw_pending, Mapping):
+            pending_action = raw_pending
+        terminal: KernelResult | None = None
+        if isinstance(previous.get("terminal"), Mapping):
+            raw_terminal = previous["terminal"]
+            terminal = KernelResult(
+                run_id=run_id,
+                status=RunStatus(str(raw_terminal.get("status") or "failed")),
+                reason=TerminationReason(
+                    str(raw_terminal.get("reason") or "model_finished")
+                ),
+                step=max(start_step - 1, 0),
+                observations=(),
+            )
+        return _RunRestore(
+            latest_evaluator=latest_evaluator,
+            pending_action=pending_action,
+            start_step=start_step,
+            terminal=terminal,
+        )
+
+    def run(self, task: TaskSpec, *, run_id: str) -> KernelResult:  # noqa: PLR0912
+        capabilities = self._capabilities_for_task(task)
+        self._tasks[run_id] = task
+        restore = (
+            self._restore_event_run(
+                task=task,
+                run_id=run_id,
+                capabilities=capabilities,
+            )
+            if self.event_store is not None
+            else self._restore_in_memory_run(run_id)
+        )
+        observations = list(restore.observations)
+        latest_evaluator = restore.latest_evaluator
+        pending_action = restore.pending_action
+        start_step = restore.start_step
+        if restore.terminal is not None:
+            return restore.terminal
 
         if pending_action:
             _, latest_evaluator, pause_after_recovery = self._recover_pending_action(

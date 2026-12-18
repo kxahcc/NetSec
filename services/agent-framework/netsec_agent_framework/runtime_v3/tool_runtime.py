@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from datetime import datetime
+from threading import RLock
 from typing import Any
 
 from netsec_runtime_v3_contracts import (
@@ -66,6 +68,47 @@ class ToolRuntime:
         self._mutations: dict[str, MutationRecord] = {}
         self._observations: dict[str, Observation] = {}
         self._artifacts: dict[str, ArtifactRef] = {}
+        self._state_lock = RLock()
+        self._execution_lock = RLock()
+        self._target_locks: dict[str, RLock] = {}
+        self._observation_rank: dict[str, int] = {}
+        self._next_observation_rank = 1
+
+    def _target_lock(self, target: str) -> RLock:
+        with self._state_lock:
+            return self._target_locks.setdefault(target, RLock())
+
+    def _mutation_target_key(
+        self,
+        *,
+        capability: CapabilityDescriptor | None,
+        arguments: Mapping[str, Any],
+        task: TaskSpec,
+    ) -> str:
+        if capability is None:
+            return ""
+        try:
+            target = self._target(arguments, capability, task)
+            decision = self.policy.evaluate(capability, target)
+        except Exception:  # noqa: BLE001 - execution will return a typed observation
+            return ""
+        if not decision.allowed:
+            return ""
+        return decision.normalized_target or target or self._runtime_target(task)
+
+    def _assign_observation_rank_locked(self, observation: Observation) -> None:
+        if observation.observation_id in self._observation_rank:
+            return
+        self._observation_rank[observation.observation_id] = self._next_observation_rank
+        self._next_observation_rank += 1
+
+    def _observation_rank_of(self, observation_id: str) -> int:
+        return self._observation_rank.get(observation_id, 10**12)
+
+    def _record_observation(self, observation: Observation) -> None:
+        with self._state_lock:
+            self._observations[observation.observation_id] = observation
+            self._assign_observation_rank_locked(observation)
 
     def execute(
         self,
@@ -83,23 +126,53 @@ class ToolRuntime:
                 task=task,
                 arguments=arguments,
             )
+            self._record_observation(observation)
+            return observation
         elif capability_id == "mutation.verify_cleanup":
-            observation = self._verify_mutation_cleanup(
-                run_id=run_id,
-                step=step,
-                task=task,
-                arguments=arguments,
-            )
+            with self._execution_lock:
+                observation = self._verify_mutation_cleanup(
+                    run_id=run_id,
+                    step=step,
+                    task=task,
+                    arguments=arguments,
+                )
+                self._record_observation(observation)
+            return observation
         else:
-            observation = self._execute(
-                run_id=run_id,
-                step=step,
-                task=task,
-                capability_id=capability_id,
-                arguments=arguments,
+            capability = self._capability(task, capability_id)
+            effect_class = (
+                resolve_effect_class(capability, arguments)
+                if capability is not None
+                else EffectClass.READ_ONLY
             )
-        self._observations[observation.observation_id] = observation
-        return observation
+            concurrency_safe = bool(
+                capability is not None
+                and capability.metadata.get("concurrency_safe") is True
+            )
+            target_key = (
+                self._mutation_target_key(
+                    capability=capability,
+                    arguments=arguments,
+                    task=task,
+                )
+                if effect_class != EffectClass.READ_ONLY
+                else ""
+            )
+            execution_guard = (
+                nullcontext() if concurrency_safe else self._execution_lock
+            )
+            target_guard = self._target_lock(target_key) if target_key else nullcontext()
+            with execution_guard:
+                with target_guard:
+                    observation = self._execute(
+                        run_id=run_id,
+                        step=step,
+                        task=task,
+                        capability_id=capability_id,
+                        arguments=arguments,
+                    )
+                    self._record_observation(observation)
+            return observation
 
     def _read_artifact(
         self,
@@ -129,7 +202,8 @@ class ToolRuntime:
                 str(exc),
             )
         reference = str(arguments.get("ref") or "").strip()
-        artifact = self._artifacts.get(reference)
+        with self._state_lock:
+            artifact = self._artifacts.get(reference)
         if artifact is None:
             return self._error(
                 run_id,
@@ -364,7 +438,8 @@ class ToolRuntime:
                             "rollback_observation_id": observation.observation_id,
                         }
                     )
-                    self._mutations[mutation_id] = updated
+                    with self._state_lock:
+                        self._mutations[mutation_id] = updated
                     observation = observation.model_copy(
                         update={
                             "cleanup_required": False,
@@ -381,17 +456,18 @@ class ToolRuntime:
                     f"{run_id}|{step}|{action_hash}".encode("utf-8")
                 ).hexdigest()[:24]
                 mutation_state = "cleanup_pending" if cleanup_required else "applied"
-                self._mutations[mutation_id] = MutationRecord(
-                    mutation_id=mutation_id,
-                    capability_id=capability_id,
-                    target=policy.normalized_target,
-                    state=mutation_state,
-                    baseline_observation_id=(
-                        baseline.observation_id if baseline is not None else ""
-                    ),
-                    mutation_observation_id=observation.observation_id,
-                    summary=observation.summary,
-                )
+                with self._state_lock:
+                    self._mutations[mutation_id] = MutationRecord(
+                        mutation_id=mutation_id,
+                        capability_id=capability_id,
+                        target=policy.normalized_target,
+                        state=mutation_state,
+                        baseline_observation_id=(
+                            baseline.observation_id if baseline is not None else ""
+                        ),
+                        mutation_observation_id=observation.observation_id,
+                        summary=observation.summary,
+                    )
                 observation = observation.model_copy(
                     update={
                         "side_effect_possible": True,
@@ -441,13 +517,15 @@ class ToolRuntime:
         run_id: str,
         target: str,
     ) -> MutationRecord | None:
-        for mutation in reversed(tuple(self._mutations.values())):
+        del run_id
+        with self._state_lock:
+            mutations = tuple(self._mutations.values())
+            observations = dict(self._observations)
+        for mutation in reversed(mutations):
             if mutation.state != "cleanup_pending":
                 continue
-            observation = self._observations.get(mutation.mutation_observation_id)
-            if observation is None:
-                continue
-            if observation.run_id != run_id or mutation.target != target:
+            observation = observations.get(mutation.mutation_observation_id)
+            if observation is None or mutation.target != target:
                 continue
             return mutation
         return None
@@ -458,10 +536,11 @@ class ToolRuntime:
         target: str,
         step: int,
     ) -> Observation | None:
+        del run_id, step
         excluded = {"artifact.read", "capability.search", "mutation.verify_cleanup"}
-        for observation in reversed(tuple(self._observations.values())):
-            if observation.run_id != run_id or observation.step >= step:
-                continue
+        with self._state_lock:
+            observations = tuple(self._observations.values())
+        for observation in reversed(observations):
             if observation.target != target:
                 continue
             if observation.payload.get("effect_class") != EffectClass.READ_ONLY.value:
@@ -484,6 +563,7 @@ class ToolRuntime:
         step: int,
         observation: Observation,
     ) -> Observation:
+        del run_id, step
         if observation.error_code is not None or observation.status not in {
             "ok",
             "error",
@@ -493,7 +573,10 @@ class ToolRuntime:
         if observation.trust_level == "platform":
             return observation
         candidates: list[tuple[int, MutationRecord, Observation]] = []
-        for mutation in self._mutations.values():
+        with self._state_lock:
+            mutations = tuple(self._mutations.values())
+            observations = dict(self._observations)
+        for mutation in mutations:
             if (
                 mutation.state != "cleanup_pending"
                 or not mutation.baseline_observation_id
@@ -501,35 +584,25 @@ class ToolRuntime:
                 or mutation.target != observation.target
             ):
                 continue
-            mutation_observation = self._observations.get(
-                mutation.mutation_observation_id
-            )
-            rollback_observation = self._observations.get(
-                mutation.rollback_observation_id
-            )
-            baseline_observation = self._observations.get(
-                mutation.baseline_observation_id
-            )
+            mutation_observation = observations.get(mutation.mutation_observation_id)
+            rollback_observation = observations.get(mutation.rollback_observation_id)
+            baseline_observation = observations.get(mutation.baseline_observation_id)
             if (
                 mutation_observation is None
                 or rollback_observation is None
                 or baseline_observation is None
             ):
                 continue
-            if mutation_observation.run_id != run_id:
-                continue
             if baseline_observation.target != mutation.target:
                 continue
             if baseline_observation.error_code is not None:
                 continue
-            if not (
-                baseline_observation.step
-                < mutation_observation.step
-                < rollback_observation.step
-                < step
-            ):
+            baseline_rank = self._observation_rank_of(baseline_observation.observation_id)
+            mutation_rank = self._observation_rank_of(mutation_observation.observation_id)
+            rollback_rank = self._observation_rank_of(rollback_observation.observation_id)
+            if not (baseline_rank < mutation_rank < rollback_rank):
                 continue
-            candidates.append((rollback_observation.step, mutation, baseline_observation))
+            candidates.append((rollback_rank, mutation, baseline_observation))
         if not candidates:
             return observation
         _rollback_step, selected, baseline = max(
@@ -543,7 +616,8 @@ class ToolRuntime:
                 "readback_observation_id": observation.observation_id,
             }
         )
-        self._mutations[mutation_id] = updated
+        with self._state_lock:
+            self._mutations[mutation_id] = updated
         return observation.model_copy(
             update={
                 "payload": {
@@ -566,16 +640,12 @@ class ToolRuntime:
         events: Sequence[RunEvent],
         observations: Sequence[Observation],
     ) -> None:
-        self._observations.update(
-            {item.observation_id: item for item in observations}
-        )
-        self._artifacts.update(
-            {
-                artifact.artifact_id: artifact
-                for item in observations
-                for artifact in item.artifact_refs
-            }
-        )
+        with self._state_lock:
+            for observation in observations:
+                self._observations[observation.observation_id] = observation
+                self._assign_observation_rank_locked(observation)
+                for artifact in observation.artifact_refs:
+                    self._artifacts[artifact.artifact_id] = artifact
         self._restore_mutations(observations)
         restore_capabilities = getattr(self.registry, "restore_from_observations", None)
         if callable(restore_capabilities):
@@ -629,6 +699,10 @@ class ToolRuntime:
             self.approvals.restore(approval_id, decision)
 
     def _restore_mutations(self, observations: Sequence[Observation]) -> None:
+        with self._state_lock:
+            self._restore_mutations_locked(observations)
+
+    def _restore_mutations_locked(self, observations: Sequence[Observation]) -> None:
         for observation in observations:
             payload = observation.payload
             mutation_id = str(payload.get("mutation_id") or "")
@@ -732,6 +806,22 @@ class ToolRuntime:
         rollback_observation_id: str,
         readback_observation_id: str,
     ) -> MutationRecord:
+        with self._state_lock:
+            return self._complete_mutation_locked(
+                mutation_id,
+                baseline_observation_id=baseline_observation_id,
+                rollback_observation_id=rollback_observation_id,
+                readback_observation_id=readback_observation_id,
+            )
+
+    def _complete_mutation_locked(
+        self,
+        mutation_id: str,
+        *,
+        baseline_observation_id: str,
+        rollback_observation_id: str,
+        readback_observation_id: str,
+    ) -> MutationRecord:
         if not all(
             (
                 baseline_observation_id,
@@ -753,6 +843,19 @@ class ToolRuntime:
         )
         self._mutations[mutation_id] = updated
         return updated
+
+    def pending_mutations(self) -> tuple[MutationRecord, ...]:
+        with self._state_lock:
+            return tuple(
+                sorted(
+                    (
+                        mutation
+                        for mutation in self._mutations.values()
+                        if mutation.state == "cleanup_pending"
+                    ),
+                    key=lambda item: item.mutation_id,
+                )
+            )
 
     def _verify_mutation_cleanup(
         self,
@@ -787,7 +890,9 @@ class ToolRuntime:
                 "missing cleanup evidence: " + ",".join(missing),
             )
         mutation_id = str(arguments["mutation_id"])
-        mutation = self._mutations.get(mutation_id)
+        with self._state_lock:
+            mutation = self._mutations.get(mutation_id)
+            observations = dict(self._observations)
         if mutation is None:
             return self._error(
                 run_id,
@@ -805,7 +910,7 @@ class ToolRuntime:
                 ActionErrorCode.INVALID_ARGUMENT,
                 "baseline, rollback and readback must be distinct observations",
             )
-        referenced = tuple(self._observations.get(item) for item in ids)
+        referenced = tuple(observations.get(item) for item in ids)
         if any(item is None for item in referenced):
             return self._error(
                 run_id,
@@ -817,9 +922,7 @@ class ToolRuntime:
         baseline, rollback, readback = (
             item for item in referenced if item is not None
         )
-        mutation_observation = self._observations.get(
-            mutation.mutation_observation_id
-        )
+        mutation_observation = observations.get(mutation.mutation_observation_id)
         if mutation_observation is None:
             return self._error(
                 run_id,
@@ -828,11 +931,11 @@ class ToolRuntime:
                 ActionErrorCode.INVALID_ARGUMENT,
                 "mutation observation is unavailable",
             )
-        if not (
-            baseline.step < mutation_observation.step
-            < rollback.step
-            <= readback.step
-        ):
+        baseline_rank = self._observation_rank_of(baseline.observation_id)
+        mutation_rank = self._observation_rank_of(mutation_observation.observation_id)
+        rollback_rank = self._observation_rank_of(rollback.observation_id)
+        readback_rank = self._observation_rank_of(readback.observation_id)
+        if not (baseline_rank < mutation_rank < rollback_rank < readback_rank):
             return self._error(
                 run_id,
                 step,
@@ -959,7 +1062,8 @@ class ToolRuntime:
             media_type="application/octet-stream",
             summary=observation.summary[:500],
         )
-        self._artifacts[artifact.artifact_id] = artifact
+        with self._state_lock:
+            self._artifacts[artifact.artifact_id] = artifact
         evidence_id = (
             "evidence-"
             + hashlib.sha256(
@@ -1127,6 +1231,9 @@ class ToolRuntimeAdapter:
 
     def cleanup_runtime(self) -> None:
         self.runtime.cleanup_runtime()
+
+    def pending_mutations(self) -> tuple[MutationRecord, ...]:
+        return self.runtime.pending_mutations()
 
     def preflight_for_task(self, task: TaskSpec):
         return self.runtime.preflight(task)

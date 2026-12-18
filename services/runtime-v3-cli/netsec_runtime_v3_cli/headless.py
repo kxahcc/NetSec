@@ -433,6 +433,7 @@ def _openai_compatible_bundle(
         capabilities=capabilities,
         domain_agents=domain_agents,
         harness_registry=harness_registry,
+        evidence_ledger=ledger,
     )
     return ProviderBundle(
         model=model,

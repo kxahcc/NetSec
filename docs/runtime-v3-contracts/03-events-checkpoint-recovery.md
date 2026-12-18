@@ -14,6 +14,12 @@ payload, payload_sha256, prev_event_sha256
 The run event stream is the durable source of truth. Action and tool operations
 use idempotency keys. `(run_id, sequence)` is unique.
 
+Child AgentInstances write their action, observation, evidence and mutation
+events into the parent Run with `correlation_id`/`agent_instance_id` provenance.
+Their lifecycle uses `agent_instance.started/completed/paused/cancelled` event
+types and never changes the parent Run's terminal state; only the parent Run
+owns the final report and terminal reducer.
+
 Sequence identity is contiguous from 1. Full projection and cursor reads
 validate the rolling hash from the expected predecessor (or the empty genesis
 prefix), and a missing cursor or deleted event prefix fails closed. Event

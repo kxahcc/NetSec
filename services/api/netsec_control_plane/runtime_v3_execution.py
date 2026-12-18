@@ -1264,6 +1264,7 @@ class RuntimeV3RunManager:
             capabilities=capabilities,
             domain_agents=self.domain_agent_registry,
             harness_registry=self.harness_registry,
+            evidence_ledger=ledger,
         )
         return RuntimeV3ExecutionBundle(
             model=planner_model,

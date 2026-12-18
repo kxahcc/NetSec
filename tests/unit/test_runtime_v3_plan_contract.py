@@ -354,7 +354,8 @@ def test_r0_harness_design_package_is_linked_and_frozen() -> None:
     assert "R0 已冻结" in harness
 
     assert "R0 — 设计冻结" in roadmap
-    assert "H1.1–H1.3、H2.1 已实现并验证" in roadmap
+    assert "H1.1–H1.3、H2.1–H2.2 已实现并验证" in roadmap
+    assert "H2.3 仍为 TODO" in roadmap
     assert "R1 — Harness 核心与合同实现" in roadmap
     assert "R5 — 跨领域成熟与发布基线" in roadmap
     assert "Sustained Operation" in roadmap

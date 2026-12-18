@@ -203,6 +203,10 @@ class ActionErrorCode(StrEnum):
 class RunEventType(StrEnum):
     RUN_CREATED = "run.created"
     RUN_STARTED = "run.started"
+    AGENT_INSTANCE_STARTED = "agent_instance.started"
+    AGENT_INSTANCE_COMPLETED = "agent_instance.completed"
+    AGENT_INSTANCE_PAUSED = "agent_instance.paused"
+    AGENT_INSTANCE_CANCELLED = "agent_instance.cancelled"
     MODEL_DECISION = "model.decision"
     STEP_COMPLETED = "step.completed"
     ACTION_ACCEPTED = "action.accepted"

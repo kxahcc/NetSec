@@ -1,8 +1,8 @@
 # H-M2 AgentInstance、委派合同与运行边界详细设计
 
-状态：H2.1 已按本设计实现并通过 AgentInstance 解析、委派策略、结构化回执与 Runtime V3
-回归测试（2026-12-18）；H2.2（共享 Run 事件流、并发锁/租约、取消传播）与 H2.3
-（持久化恢复、Sustained Operation 调度）仍为 `TODO`，实现状态以
+状态：H2.1 与 H2.2 已按本设计实现并通过 AgentInstance 解析、共享 Run 事件流、并发锁/租约、
+取消传播、结构化回执与 Runtime V3 回归测试（2026-12-18）；H2.3（跨进程持久化恢复、
+Sustained Operation 调度）仍为 `TODO`，实现状态以
 [`r0-implementation-roadmap.md`](r0-implementation-roadmap.md) 为准。
 
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
@@ -89,14 +89,51 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 
 任何一步失败都返回明确的结构化拒绝（或 block observation），不触发隐式 fallback 或越权执行。
 
-## 5. 并发、副作用与取消（H2.2，待实现）
+## 5. 并发、共享 Run 事件流与取消（H2.2，已实现）
 
-- 只读、独立子问题可在预算内并行；每个子实例有独立上下文/工作记忆和事件 correlation；
-- 同目标写操作由平台 per-target mutation lock + lease 串行化；幂等键跨进程持久化；
-- 审批绑定目标、动作哈希和父实例；清理必须 baseline → compensating action → same-path
-  readback 全部满足才算 clean；
-- 取消/超时从父实例向下传播，已终态的子实例保留真实历史状态，不重写为成功或失败；
-- 共享证据/审批/预算由平台合并，子实例不能覆盖其他实例的 working memory 或 artifact。
+### 5.1 共享 Run 事件流
+
+`AgentInstanceEventStore` 为子 Agent 提供隔离的虚拟 Run 视图，但把所有可审计事件写入父 Run：
+
+- 子实例的 model/action/observation/evidence/tool/mutation 事件以 child `correlation_id` 写入父 Run；
+- 子实例生命周期使用 `agent_instance.started / completed / paused / cancelled` 事件，不会改变父 Run 的终态；
+- 子实例的 checkpoint 留在实例视图，父 Run 的 checkpoint 不被覆盖；
+- 所有子事件 idempotency key 带 `agent-instance:{instance_id}:` 前缀，避免与父/兄弟实例冲突；
+- 单个 AgentInstance 的 `RUN_CREATED`、报告生命周期不转发，父 Run 仍是唯一报告与终态真相。
+
+### 5.2 租约、幂等与共享证据
+
+- 子实例继承父 Run 的 lease；代理写入仍然携带父 lease，租约被接管后旧 owner 的写入被 `LeaseConflict` 拒绝；
+- 子实例共享父 `EvidenceLedger`，证据按 observation/artifact/target 身份绑定；父回执携带可用证据引用，父后续可继续引用；
+- 子实例的审批与 mutation 状态使用同一个 ToolRuntime，不创建第二套审批/清理记录；
+- 父 Run 恢复时，子事件不得直接进入父模型 transcript/observation；父只恢复自己的观察和 `DelegationResult`，证据账本可恢复全部 canonical evidence。
+
+### 5.3 并行只读与目标写锁
+
+- `InProcessDelegationPort.delegate_many` 使用有界线程池并发执行独立子实例，结果按请求顺序合并；
+- 能力可通过 `CapabilityDescriptor.metadata["concurrency_safe"] = true` 声明并发安全；未声明的 provider 默认走 ToolRuntime 执行串行锁，避免共享进程/会话竞态；
+- 同目标 mutation 使用 `ToolRuntime` per-target lock；同一 ToolRuntime 内的 mutation scope 共享，父子/兄弟实例不能并发写同一目标；
+- mutation 状态不再按实例 run_id 隔离，而是按共享 Run 的 ToolRuntime 作用域和目标规范化身份绑定；
+- baseline/mutation/rollback/readback 使用共享 observation 顺序 rank 校验，不能用不同实例各自的 step 数字伪造先后关系；
+- 默认 provider（未声明并发安全）保持串行执行；声明并发安全的只读/目标独立能力可以并行执行。
+
+### 5.4 取消与审批传播
+
+- Kernel 的 `control_check` 透传给子 AgentKernel；父 Run 请求 `cancel` 后，子实例在下一个 loop 边界如实返回 `cancelled`；
+- 子实例的 `cancelled` 只产生 `agent_instance.cancelled`，父 Run 继续由自身 Kernel 处理终态；
+- 审批 gate 由同一 ToolRuntime 共享，审批 id 仍绑定 action hash、target 和 scope hash；
+- 未清理 mutation 通过共享 ToolRuntime 的 `pending_mutations()` 进入父 Kernel/Context 的有效 mutation 状态，父不能带着子实例的 pending mutation 成功结束。
+
+### 5.5 测试门
+
+- 子事件写入父 Run、父状态仍为 RUNNING；
+- stale lease 拒绝子写入；
+- 父取消在子 loop 边界传播；
+- 子证据进入共享 EvidenceLedger 和父回执；
+- 同目标跨实例 mutation 串行、补偿与 readback 后重新放行；
+- `delegate_many` 并发执行且事件仍写入同一 Run。
+
+跨进程节点接管、子实例崩溃后独立恢复和 Sustained Operation 自动续跑仍由 H2.3 验收。
 
 ## 6. 持久化与恢复（H2.3，待实现）
 
@@ -111,11 +148,12 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 
 ## 7. 与现有实现的边界
 
-- 现有 `InProcessDelegationPort` 可先通过 H2.1 接入冻结解析、预算校验和扩展回执 provenance；
-- **在 H2.2 完成前，不在文档或界面中宣称子实例已经共享持久 Run 事件流、已获得跨进程租约或
-  已完成并发清理保证**；
-- H2.2/H2.3 必须在共享 EventStore、lease/heartbeat、幂等副作用、取消传播、checkpoint 恢复
-  的 golden/fault tests 全部通过后才能标记 VERIFIED。
+- H2.1/H2.2 已接入冻结解析、共享 Run 事件代理、父 lease fencing、共享证据、目标 mutation 锁、
+  取消传播和并发委派；
+- 当前实现是同一 Runtime/ToolRuntime/SQLite 进程内的共享真相与并发保护；跨进程租约竞争、节点接管、
+  子实例崩溃恢复和 Sustained Operation 调度仍属于 H2.3，不能把 H2.2 通过表述为跨进程恢复完成。
+- H2.3 必须在 event cursor/checkpoint、重启/节点接管、waiting/resume、预算/取消/清理和
+  golden/fault injection 测试全部通过后才能标记 VERIFIED。
 
 ## 8. 验收门
 
