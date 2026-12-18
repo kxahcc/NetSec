@@ -1,6 +1,6 @@
 # NetSec Agent V3 Harness、Agent 组合与竞赛执行蓝图
 
-状态：R0 设计草案（2026-12-18，等待操作员评审 D 系列决策后冻结）
+状态：R0 设计确认并冻结（2026-12-18；跨文档审计与 D-01 至 D-10 已关闭；不代表 R1 已实现）
 权威来源：根目录 [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md) 以及
 [`docs/runtime-v3-contracts/`](../runtime-v3-contracts/README.md)
@@ -39,6 +39,8 @@ Runtime 自动完成专业竞赛/headless 任务。它是 R1 实现的设计输�
 | Run | 一次持久执行、证据、验证、清理和终态单元 | Runtime V3 event store |
 | AgentInstance | Run 内一个实际工作的 Agent：根或子实例，拥有自己的 Preset、Role、目标、上下文、记忆、工具、预算和返回结果 | Harness/runtime provenance，统一写入同一 Run 事件流 |
 | ExecutionPreset | “怎样工作”的可复用配置：通用纪律、基础工具使用规范、默认 Skills、上下文/记忆/委派策略和入口分类 | 全局配置目录（版本化） |
+| TargetContext | 任务所处目标语境：`lab` / `live` / `competition` | RunContract/Project/Adapter 数据，不是 Preset |
+| ContinuityMode | 任务时间连续性：`single_run` / `sustained`（持续作业） | Sustained Operation WorkSession 配置，不是 Preset |
 | Role | “解决哪类专业问题”的专业身份：domain、任务类型、领域方法论、推荐能力包/Skills、重点证据 | Role registry（版本化） |
 | EffectiveAgentProfile | Preset、Role、ProjectPolicy、RunContract、Environment 解析后的单个 AgentInstance 冻结配置 | Run/AgentInstance provenance |
 | DeliveryContract | 任务交付与验收契约（报告、flag、官方 Evaluator、trace、repair 等），只来自真实 adapter/outcome/evaluator | Run/TaskSpec 与 Adapter registry |
@@ -85,27 +87,45 @@ AgentInstance 不是第二个 Run，也不是独立真相源。若需要独立�
 | Skill | 具体方法、检查清单、脚本/参考资源，按需加载 | 改变 Kernel、终止规则或强制固定流程 |
 | AgentInstance | 本次 Preset×Role 解析后的实际实例、目标、上下文和预算 | 共享真相的最终判定 |
 
-### 3.2 Preset 的初始家族（R0 修订）
+### 3.2 Preset、TargetContext 与 ContinuityMode 的正交模型
 
-Preset 是配置，不是代码分支。初始建议：
+Preset 是配置，不是代码分支；但目标环境与持续时间不属于 Preset 枚举，而是两个正交维度：
+
+**Preset（起始工作/协调姿态）**
 
 - `main`：根组织者，用于 Agent 对话与竞赛/headless 默认启动；重视项目状态、工作板、
   结构化委派和结果综合；
-- `general`：直接完成通用安全任务的工作者，保留完整基础工具，适合被委派为通用执行实例；
-- `real_world`：面向真实授权环境和长期持续任务的 Preset，强调范围、RoE、变更/清理规范、
-  证据持久化、连续 Campaign 与恢复；
-- `assessment`：面向有界/受控评估或靶场任务，强调范围、覆盖、证据和报告；与 `real_world`
-  的区别是生命周期/持续性策略而不是另一套执行引擎；
+- `general`：直接完成通用安全/探索任务的工作者，保留完整基础工具，适合被委派为通用执行实例；
+- `assessment`：广义评估/收集/探索任务族，覆盖资产探测收集、供应链搜集探索、云资产探索、
+  OSINT/开源情报、Web/API/Host 评估、审计和报告等；它不是“有界一次性”或“lab 专用”；
 - `ctf`：面向 CTF/flag/答案类问题的求解组织方式，接收官方验证反馈，可调度专业 Role；
 - `benchmark`：面向官方 Evaluator/Oracle/Submission 契约的交付组织方式；不包含任何具体
   Benchmark URL、payload schema 或固定工具序列。
 
-`competition` 不单独增加 Preset；竞赛由 Competition/Evaluator Adapter 与 `main`（默认组织者）
-或策略允许的 `ctf`/`benchmark` 起始 Preset 组合，不在代码里硬编码。
+**TargetContext（目标场景）**
+
+- `lab`：受控靶场/训练环境；
+- `live`：实网环境，指真实授权业务/生产/云环境（不是靶场，也不是竞赛题）；决定更严格的
+  change/RoE/影响/清理与会话上下文，不表示“长期运行”；
+- `competition`：竞赛/评测上下文，由 Competition/Evaluator Adapter 声明官方规则和目标边界。
+
+**ContinuityMode（时间连续性）**
+
+- `single_run`：单次有界执行（默认）；
+- `sustained`：持续作业（D-09），通过持久 Sustained Operation/WorkSession + 多个有界可恢复 Run
+  承载；可与 `assessment + live`、`assessment + lab` 或竞赛等组合。
+
+**Delivery/VerificationContract（交付与验证）** 由 Adapter/Outcome/Evaluator 目录决定：
+报告/证据、flag/答案、官方 Evaluator/Oracle、lab trace、repair patch/tests 等；不独立成为项目模式。
+
+`competition` 不单独增加 Preset；竞赛由 Preset（`main/ctf/benchmark` 等）+ `TargetContext=competition` +
+Competition/Evaluator Adapter 组合。Professional Mode 可把常用组合显示为模板，例如
+“实网评估 Live Assessment” = `assessment + live`，但不把它们压回单一 Preset 枚举。
 
 ### 3.3 解析与合并规则
 
-`resolve(preset, role, project_policy, run_contract, environment)` 必须确定性、可哈希：
+`resolve(preset, role, target_context, continuity_mode, project_policy, run_contract, environment)`
+必须确定性、可哈希：
 
 1. 平台安全、授权、证据和终态不变量不可被覆盖；
 2. scope、资源、工具可用性取平台/项目/运行/环境的交集，只能收窄，不能扩权；
@@ -249,18 +269,19 @@ wall-time、附件防穿越、会话恢复、保留策略和 secret 规则；Har
 
 ### 6.6 长任务持久化与连续运行（D-09）
 
-面向 `real_world`、竞赛/靶场 headless 等长任务，采用 **Long-running Campaign + Durable Run**
+面向 `continuity_mode=sustained` 的持续作业（可正交组合 `assessment/ctf/benchmark`、
+`target_context=live/lab/competition` 等），采用 **Sustained Operation + Durable Run**
 模型，而不是无限生命周期的单一 Run：
 
 - Catalog 层（Project/WorkSession）保存长期目标、scope/RoE、启用资源、时间窗、总预算、触发/
-  续跑策略和关联 Run 列表；WorkSession 可表示一个持续 Campaign；
+  续跑策略和关联 Run 列表；WorkSession 可表示一个 Sustained Operation（持续作业）；
 - Run 仍保持有界、可 checkpoint、可恢复、可终态；长 wall-time 的 Run 必须持续写事件/checkpoint、
   受 lease/heartbeat 和预算控制，不能依赖易失的进程内上下文；
 - supervisor/recovery 根据 lease 接管崩溃/失联的 owner，从事件 cursor/checkpoint 恢复；pending
   action 用幂等键持久化，状态未知的副作用先 readback/补偿/清理再决定重试，禁止盲目重复；
 - provider、网络、Evaluator pending 或审批等待是可恢复的持久化等待状态，带原因、退避和重试计划，
   不能误判为终态；只有明确终态/取消/预算终止才结束；
-- Campaign 可在前一个 Run 结束/等待/失败后，依据策略在同一项目/会话中创建后续 Run，复用项目
+- Sustained Operation 可在前一个 Run 结束/等待/失败后，依据策略在同一项目/会话中创建后续 Run，复用项目
   资产/证据/受控记忆，保持覆盖连续性；不能靠无边成长上下文“一直跑”；
 - 竞赛 headless 复用 Challenge/Competition 隔离、wall-time、取消、恢复与结果保留规则；不依赖 UI；
 - “不中断”承诺的是状态不丢、进度可恢复、危险动作不重复、等待不误判、授权/规则允许时自动续跑；
@@ -336,7 +357,7 @@ AgentInstance 绑定，而不是从摘要或模型记忆重建真相。
 
 ### 9.1 记录模型
 
-建立统一版本化注册表（文件形式与详细 schema 由 R0 模块设计确定）：
+建立统一版本化注册表（文件形式与详细 schema 由 H-M1 模块设计确定）：
 
 - `registry_id/version`、作用域（platform/preset/role/skill/tool/adapter）；
 - 受众（model-facing / operator-facing）、语言/本地化说明；
@@ -368,7 +389,7 @@ Preset/Role/Skill/Tool 不能通过提示词改写前面的平台不变量或 Ju
 
 ## 10. 模型路由、预算与故障反馈
 
-- Preset/Role 不保存 provider secret；模型通过全局 ModelConfig 和角色角色绑定解析，
+- Preset/Role 不保存 provider secret；模型通过全局 ModelConfig 和模型角色绑定解析，
   最终 provider/model/route 在每个 AgentInstance 创建时冻结；
 - 默认使用相同的全局模型配置；派遣者可在平台/项目上限内为本次 AgentInstance 选择
   `reasoning_effort` 和 token/cost/time/steps 等额度；选择结果冻结并可审计，不能绕过全局配置；
@@ -416,13 +437,13 @@ Live acceptance 只在离线 golden trace、holdout 和回归门禁全部通过�
 - Memory scope/write policy/expiry/delete 与 competition 默认关闭规则；
 - Competition/headless result bundle 与 Product WorkSession/Project Task 的映射。
 
-这些候选必须由 R0/R1 专门模块设计和合同测试确认，不能直接改 Kernel 里的领域分支。
+这些候选必须由 R1 专门模块设计和合同测试确认，不能直接改 Kernel 里的领域分支。
 
 ## 13. Harness 模块计划与依赖
 
 | 模块 | 范围 | 前置 |
 | --- | --- | --- |
-| H-M1 配置与注册表 | Preset/Role/Skill/Tool/Prompt/Description registry、版本/hash/兼容校验 | R0 决策确认 |
+| H-M1 配置与注册表 | Preset/Role/Skill/Tool/Prompt/Description registry、版本/hash/兼容校验 | R0 已冻结 |
 | H-M2 AgentInstance 与委派 | root/child provenance、DelegationRequest/Result、预算/取消/并发/租约与清理 | H-M1 |
 | H-M3 常驻工具与渐进披露 | BaseTools 稳定层、capability/skill 搜索激活、provider preflight、缓存策略 | H-M1 |
 | H-M4 上下文与记忆 | 每实例 ContextBuilder、追加历史、压缩/恢复、四层 Memory 与隔离 | H-M1/M2 |
@@ -431,40 +452,62 @@ Live acceptance 只在离线 golden trace、holdout 和回归门禁全部通过�
 
 推荐实施顺序：H-M1 -> H-M2/H-M3 -> H-M4 -> H-M5 -> H-M6。具体子模块在进入实现前需各自详细设计。
 
-## 14. Preset 与 Role 目录自评及 Prompt 归属
+## 14. Preset/TargetContext/Continuity 与 Role 覆盖设计自评
 
-### 14.1 Preset
+### 14.1 Preset 和正交维度
 
-`main / general / real_world / assessment / ctf / benchmark` 的划分是合理的，但必须保持边界：
+R0 确认的起始 Preset 为 `main / general / assessment / ctf / benchmark`：
 
 - `main` 是组织者，不绑定固定领域；`general` 是可直接工作的通用执行者；
-- `real_world` 与 `assessment` 的主要区别是持续生命周期、长期 Campaign、变更/审批/恢复策略；
-  若后续发现二者上下文过多重叠，可将 `assessment` 作为 `general + 评估交付模板`，不保留为
-  独立核心 Preset（作为 R1 目录评审的收缩选项）；
-- `ctf` 与 `benchmark` 的区别是交付/验证契约（flag/答案 vs 官方 Evaluator/Oracle），两者
-  都可调度专业 Role；不新增 `competition` Preset；
+- `assessment` 是广义评估/收集/探索任务族：资产探测收集、供应链搜集探索、云资产探索、
+  OSINT/开源情报、Web/API/Host 评估、审计和报告等都可以选择 `assessment` 与相应 Role/Skill；
+- `ctf` 面向 flag/答案/挑战求解，`benchmark` 面向官方 Evaluator/Oracle/Submission 交付；
+- `live` 是 `TargetContext` 值（`lab / live / competition`），不是 Preset：
+  它表示实网环境（真实授权业务/生产/云环境），不等同于“长期运行”；
+- `continuity_mode` 是 `single_run / sustained`，不是 Preset：持续作业通过 Sustained Operation
+  与可恢复 Run 实现，可与 `assessment + live` 或 `assessment + lab` 等组合；
+- `competition` 不单列 Preset，由 `TargetContext=competition` + Preset（`main/ctf/benchmark` 等）
+  + Competition/Evaluator Adapter 组成；Professional Mode 可以显示组合模板，如
+  `Live Assessment` = `assessment + live + single_run`、
+  `Sustained Live Assessment` = `assessment + live + sustained`；
 - Preset 只携带通用纪律、基础工具使用规则、上下文/记忆/委派策略和通用 Skill 基线；专业 packs/
-  Skills/领域方法放到 Role + Skill，防止 Preset×Role 组合产生冲突或重复提示词。
+  Skills/领域方法放到 Role + Skill，避免 Preset×Role 组合重复或冲突。
 
-### 14.2 Role
+### 14.2 Role 覆盖设计（最终方向）
 
-当前 16 个领域 Role 方向基本正确；建议在 R1/H-M1 目录实现前评审以下收敛/拆分：
+Role 必须真正支撑所有能力域。H-M1 采用以下 19 个领域 Role 目录，另保留 3 个核心模型角色
+（`main_agent`、`evidence_judge`、`objective_verifier`），并建立
+Role-Capability Coverage Matrix；任何 capability pack/domain 至少要落到一个 Role 或
+`general` + Skill 的合作路径，禁止形成孤立无指导的能力：
 
-- **建议拆分**：`reconnaissance_and_osint_analyst` → `reconnaissance_analyst` + `osint_analyst`
-  （网络/资产探测与公开来源研究是不同工具、证据和风险模型）；
-  `vulnerability_discovery_and_repair_analyst` → `vulnerability_research_analyst` + `repair_engineer`
-  （发现/验证与修复/回归交付不是同一目标）；
-  `cloud_and_adversarial_security_analyst` → `cloud_security_analyst` +
-  `adversarial_security_analyst`（云资源/IAM/K8s 与对抗仿真/检测/C2 差异很大）；
-- **建议重命名**：`binary_and_exploitation_analyst` → `binary_and_pwn_analyst`，避免与跨域
-  `exploitation_analyst` 混淆；
-- **暂时保留合并**：`host_and_directory_security_analyst` 可继续覆盖 Host/AD；当 Kerberos/AD 深度
-  能力成为独立 holdout 后可再拆分；
-- **保持区分**：`ctf_solver`（flag/答案类 CTF）与 `evaluated_challenge_solver`（官方 Evaluator/
-  Benchmark 交付）分别绑定不同交付/验证合同；`web_security_analyst` 与 `api_security_analyst`
-  分别保留；
-- Role 调整属于 R0 目录提案，不修改当前可执行配置；最终名单确认后在 H-M1 统一切换并保留
-  migration/alias。
+| 能力域 | Role / 协作角色 | 能力覆盖要点 |
+| --- | --- | --- |
+| Web | `web_security_analyst` | HTTP、浏览器、会话、输入处理、客户端行为、Web 漏洞 |
+| API | `api_security_analyst` | REST/GraphQL/gRPC、契约差异、授权/对象权限/状态转换 |
+| 源码/白盒/供应链 | `whitebox_code_analyst` | 源码、调用/数据流、依赖/SBOM、patch diff；与 OSINT/Recon 协作供应链探索 |
+| 密码 | `cryptography_analyst` | 编码、古典/现代密码、数论、协议与密钥分析 |
+| 逆向 | `reverse_engineer` | ELF/PE/Mach-O/APK、反汇编/反编译、控制流 |
+| 取证 | `digital_forensics_analyst` | 磁盘、内存、网络、日志、浏览器、注册表、时间线 |
+| CTF | `ctf_solver` | challenge 阅读、flag/答案、挑战交付 |
+| 资产探测 | `reconnaissance_analyst` | DNS/TLS/CIDR/端口/服务/技术栈与资产覆盖 |
+| OSINT | `osint_analyst` | 公开来源、实体关系、证书/组织/人员、来源可信度 |
+| 二进制/Pwn | `binary_and_pwn_analyst` | mitigation、栈/堆、ROP、shellcode、远程进程 |
+| 漏洞研究 | `vulnerability_research_analyst` | 白盒/黑盒发现、模糊测试、patch diff、CVE 复现 |
+| 修复 | `repair_engineer` | patch/diff、构建/测试、回归、修复证明 |
+| 漏洞利用 | `exploitation_analyst` | 跨域 PoC、payload、利用链、影响证明 |
+| 端到端渗透 | `end_to_end_pentesting_analyst` | 多入口/多身份/多阶段攻击链 |
+| 云安全 | `cloud_security_analyst` | AWS/Azure/GCP、IAM、对象存储、K8s/Serverless、云资产探索 |
+| 对抗安全 | `adversarial_security_analyst` | C2、持久化、规避、检测与授权仿真 |
+| Misc | `miscellaneous_challenge_solver` | 编码、隐写、压缩包、算法、协议、非常规输入 |
+| Host / AD | `host_and_directory_security_analyst` | Host/AD 暂时合并；AD 深度成熟后再独立拆分 |
+| Benchmark/Evaluator | `evaluated_challenge_solver` | 官方 Evaluator/Oracle/Benchmark 提交与反馈 |
+
+供应链暂不单列 Role：由 `whitebox_code_analyst`（依赖/SBOM/源码/CI 配置）、
+`osint_analyst`（供应商/公开暴露/来源）与 `reconnaissance_analyst`（外部资产/域名）协作，
+使用 `supply-chain`/依赖能力包；若供应链形成独立交付/证据模型和 holdout，再在目录评审中拆分。
+`assessment` 可与上述任一 Role 组合，覆盖资产探测收集、供应链探索、云资产探索、OSINT/开源情报、
+评估和报告；`target_context` 决定 lab/live/competition，`continuity_mode` 决定 single_run/sustained，
+不把三者混成一个枚举。
 
 ### 14.3 Prompt/Description 作者归属
 
@@ -475,6 +518,10 @@ Live acceptance 只在离线 golden trace、holdout 和回归门禁全部通过�
 
 ## 15. R0 决策状态
 
-截至 2026-12-18，D-01 至 D-08 已获操作员确认并记录修订；D-09 的 Campaign + 可恢复 Run
-连续性模型和 D-10 Preset/Role 目录自评仍待操作员最终确认。详细结论、修订和待确认问题见
-[`r0-design-decisions.md`](r0-design-decisions.md)。在 D-09 和 D-10 确认并完成跨文档审计前，R0 不冻结。
+截至 2026-12-18，D-01 至 D-10 已结合操作员反馈完成设计结论并经跨文档审计关闭：正交
+Preset/TargetContext/Continuity 模型、`live`（实网环境）语义、`sustained`（持续作业）连续性、
+Role 全能力覆盖和 Prompt 作者归属均已明确。详见
+[`r0-design-decisions.md`](r0-design-decisions.md)、
+[`r0-design-audit-2026-12-18.md`](../audit/r0-design-audit-2026-12-18.md) 与
+[`r0-implementation-roadmap.md`](r0-implementation-roadmap.md)。R0 已冻结；进入 R1 前仍须按路线图
+完成 H-M1/H-M2 模块级详细设计，且不得把设计冻结表述为业务功能已经实现。

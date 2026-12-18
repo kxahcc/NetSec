@@ -63,7 +63,7 @@ unreachability stay blocking.
 An ordinary authorized target does not receive a synthetic benchmark objective.
 The objective adapter contract is created only when the scope explicitly sets
 `benchmark_mode=true` and supplies a `benchmark_adapter`. DVWA-style and other
-real-world engagements continue through normal Host exploration, coverage,
+live-environment engagements continue through normal Host exploration, coverage,
 evidence, Judge and reporting paths without requiring a proof channel or flag
 schema.
 

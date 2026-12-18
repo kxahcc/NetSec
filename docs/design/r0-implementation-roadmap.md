@@ -1,0 +1,173 @@
+# NetSec Agent V3 R0 收口与实施路线追踪
+
+状态：R0 整体设计收口（2026-12-18）；R1–R5 尚未开始。
+Authority: [`最终改进方案.md`](../../最终改进方案.md)、
+[`product-blueprint.md`](product-blueprint.md)、
+[`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
+[`capability-result-test-matrix.md`](capability-result-test-matrix.md)、
+[`frontend-experience-blueprint.md`](frontend-experience-blueprint.md)
+
+本文件同时是后续执行的路线图与监督台账。每个阶段/任务只有满足“交付物 + 自动测试 + 可审计证据 +
+阶段门禁”后，才允许从 `TODO` 改为 `VERIFIED`；设计文档写完不等于实现完成。
+
+## 1. R0 收口结论
+
+R0 整体设计已经形成闭环：
+
+- 项目、WorkSession、Run、AgentInstance、Preset、Role、TargetContext、ContinuityMode、
+  DeliveryContract 的职责明确；
+- Run 是唯一执行/证据/终态单元；一个 Run 可以有多个 Preset×Role 的 AgentInstance；
+- Agent Chat 从 `main` 组织，可创建/加入项目但必须确认授权；Professional Mode 基于已有项目，
+  可指定 Preset、TargetContext、ContinuityMode、Role、DeliveryContract；
+- 专业能力的常驻基础层、渐进披露/召回、四层记忆、上下文/缓存、Prompt/Description Registry、
+  多 Agent 委派与竞赛/真实场景持久化已定义；
+- 前端 Agent 对话、任务跟踪、AgentTree、ContextInspector、DecisionPanel、EvaluatorTrace、
+  ProofChain、响应式/本地化与真实状态体验已定义；
+- 能力结果、页面映射、测试层与当前能力差距已列入矩阵；
+- D-01 至 D-10 设计决策已关闭（详见 `r0-design-decisions.md` 与
+  `docs/audit/r0-design-audit-2026-12-18.md`）。
+
+### 1.1 最终配置维度（不可混淆）
+
+| 维度 | 值 | 说明 |
+| --- | --- | --- |
+| `preset` | `main / general / assessment / ctf / benchmark` | 起始工作/协调姿态；`assessment` 是广义评估/收集/探索，可覆盖资产、供应链、云资产、OSINT、审计和报告 |
+| `target_context` | `lab / live / competition` | 目标场景；`live` 表示实网环境（真实授权业务/生产/云环境），不是持续时间 |
+| `continuity_mode` | `single_run / sustained` | 单次执行/持续作业；`sustained` 通过 Sustained Operation + 可恢复 Run 实现 |
+| `delivery_contract` | 报告/flag/官方 Evaluator/trace/repair 等 | 只从真实 Adapter/Outcome/Evaluator 目录选择 |
+| `role` | 专业领域 Role | 19 个领域 Role 的目标目录；与 Preset、TargetContext、ContinuityMode 正交 |
+| `environment` | Local VM/Container/Sandbox/MCP 等 | 执行环境，不等于 TargetContext |
+
+目标环境与持续时间不再混入 Preset 枚举：使用 `live`（实网环境）与 `sustained`（持续作业）。
+`competition` 不单列 Preset，由 `target_context=competition` + Preset + Adapter 组合。
+
+## 2. 分阶段路线与任务划分
+
+### R0 — 设计冻结（已完成）
+
+| Task ID | 任务 | 产出/证据 | 状态 |
+| --- | --- | --- | --- |
+| R0-01 | 多 Agent/Project/WorkSession/Run/AgentInstance 产品蓝图 | `product-blueprint.md`、根方案 amendment | VERIFIED |
+| R0-02 | Preset/TargetContext/ContinuityMode/Role、常驻工具、渐进披露、上下文、记忆、Prompt Registry、Sustained Operation、竞赛 headless | `agent-harness-blueprint.md` | VERIFIED |
+| R0-03 | 能力结果与 T0–T5 测试矩阵 | `capability-result-test-matrix.md` | VERIFIED |
+| R0-04 | 前端体验/AgentTree/ContextInspector/DecisionPanel/EvaluatorTrace/状态矩阵/响应式 | `frontend-experience-blueprint.md` | VERIFIED |
+| R0-05 | D-01 至 D-10 决策记录、最终命名、跨文档审计与路线追踪 | `r0-design-decisions.md`、`r0-design-audit-2026-12-18.md`、本文件 | VERIFIED |
+
+R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心概念/页面/能力/测试有映射；
+未开始业务实现；无 live run。R0 已在设计层关闭。
+
+### R1 — Harness 核心与合同实现
+
+目标：先实现真正的能力组织/上下文/记忆/委派/持续作业基础，不先改页面。
+
+| Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| H1.1 | Preset/TargetContext/ContinuityMode/Role/Skill/Tool/Prompt/Description Registry schema 与校验 | R0 | schema、版本/hash/兼容性单测、非法组合负例 | TODO |
+| H1.2 | 19 个领域 Role 覆盖矩阵、拆分/重命名 migration/alias、Role-Capability Coverage 测试 | H1.1 | Role 目录配置、coverage matrix、无孤立 pack 测试 | TODO |
+| H1.3 | 确定性 Prompt/Description composer（平台/Preset/Role/Skill/Tool/Adapter） | H1.1 | 组合顺序/哈希/冲突/缓存测试、无目标或 benchmark 特判 | TODO |
+| H2.1 | Root/Child AgentInstance、DelegationRequest/Result、Preset×Role×TargetContext×ContinuityMode 冻结解析 | H1.1 | provenance、结构化回执/证据引用/预算/取消/白名单测试 | TODO |
+| H2.2 | 并行只读、租约/心跳、同目标 mutation lock、幂等、审批、清理/readback、取消传播 | H2.1 | 并发/冲突/故障注入/恢复/无重复副作用测试 | TODO |
+| H2.3 | Sustained Operation + Durable Run：持久调度、event cursor/checkpoint、waiting（provider/evaluator/approval）、节点接管、自动续跑/暂停 | H2.1/H2.2 | 重启/节点接管/waiting/resume/预算/取消/不误判终态 golden trace | TODO |
+| H3.1 | 常驻基础工具注册/preflight、环境不可用/策略拒绝原因、open/full 授权语义、稳定 schema | H1.1 | base tool 合同、环境/策略/approval 测试、cache 稳定测试 | TODO |
+| H3.2 | Capability/Skill 搜索-激活-粘性、Provider 预检、能力不可用原因、无固定 workflow | H3.1 | pack 激活/缓存/失效/未知 gap 测试、无固定工具序列 | TODO |
+| H4.1 | AgentInstance ContextBuilder：稳定前缀、追加历史、动态尾部、artifact/evidence 指针、checkpoint 压缩 | H2.1/H3.1 | 前缀 hash、append-only、压缩/恢复、cache >=90% 回放测试 | TODO |
+| H4.2 | 四层 Memory、写入/召回/可信提升/过期删除、竞赛关闭跨 Run、跨项目隔离 | H2.1 | 隔离/污染/提升/删除/恢复/secret 测试 | TODO |
+| H5.1 | Competition headless 自动读题-调度-提交-官方反馈闭环、结果 bundle、隔离/时限/重启 | H2,H3,H4, competition contracts | 多 Role 竞赛 golden trace、fake evaluator accepted/pending/rejected、隔离/恢复测试 | TODO |
+| H5.2 | `target_context=live` 评估/作业路径：RoE/审批/change/cleanup、single_run 与 sustained 组合 | H2,H3,H4 | live context policy、持续作业/审批/清理/恢复 golden trace | TODO |
+| H6.1 | Harness 指标：cache、context、active tools、delegation quality、memory isolation、recovery | H2–H5 | 指标采样、阈值/回归测试、报告 | TODO |
+| H6.2 | Golden trace/fault injection 汇总与 R1 门禁 | H1–H6.1 | 离线全套测试、无 live；所有未决失败登记 | TODO |
+
+R1 退出条件：上述任务全部 `VERIFIED`，离线 golden trace、故障注入、恢复、缓存/上下文/记忆/隔离门禁通过；
+不改产品页面代码、不启动 live run 直到 R1 门禁通过。
+
+### R2 — 产品数据基础与能力结果投影
+
+目标：把项目、会话、AgentInstance、资源策略、能力结果和项目聚合建立成稳定 API/存储。
+
+| Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| D2.1 | Project/Engagement/ScopeSnapshot 身份映射与兼容迁移设计/实现 | R1,H1.1 | API schema、迁移/回滚/历史 provenance 测试 | TODO |
+| D2.2 | WorkSession（Agent 对话/专业任务）与 Run root/AgentInstance 树持久化 | R1,H2.1 | 数据库/API/恢复/权限/项目归属测试 | TODO |
+| D2.3 | ProjectResourcePolicy（global -> project -> run 交集）与读写/审批接口 | H1.2,H3.1 | 越权拒绝、默认基础资源、readback/审计测试 | TODO |
+| D2.4 | 项目读模型：累计 Assets/Coverage、Findings、Reports/Dossier，重建与查询 | R1,H4.2 | rebuild、provenance、分页、空/未知状态测试 | TODO |
+| D2.5 | 代表性能力结果 schema/Normalizer：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark | capability matrix | T0–T2 schema/归一化/去重/脱敏测试 | TODO |
+| D2.6 | 控制面 API/versioning/contract tests 与无第二真相审计 | D2.1–D2.5 | API 契约、negative/permission、重建一致性测试 | TODO |
+
+R2 退出条件：数据模型与 API 可重复构建项目视图、资源策略严格收窄、能力结果有真实 producer；
+无 UI 大改，不改 Kernel/Judge/Evaluator 终态语义。
+
+### R3 — 统一工作台与核心操作页
+
+| Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| U3.1 | 全局导航分组、固定当前项目 ContextBar、上下文列表列/路由迁移与旧路径重定向 | R2 | 路由/导航/项目切换/桌面与窄屏浏览器测试 | TODO |
+| U3.2 | Agent 对话：自然语言、项目复用/创建授权确认、Run 卡、AgentTree、ContextInspector、DecisionPanel、专业模式交接 | R1/R2/U3.1 | 真实 API + 浏览器状态矩阵；授权确认前不起 Run；0 console error | TODO |
+| U3.3 | Professional Mode：已有项目 guard、Preset/TargetContext/ContinuityMode/Role/DeliveryContract、专业任务会话、EvaluatorTrace | R1/R2/U3.1 | 真实 API + 浏览器；项目/会话隔离；evaluator 状态真实 | TODO |
+| U3.4 | Project Management：项目列表/创建/编辑抽屉、基础可用资源画像、RoE/配额渐进披露、资源矩阵 | R2/U3.1 | 项目 CRUD/回读/权限/默认资源/窄屏测试 | TODO |
+| U3.5 | Project Tasks：项目内 Run 列表/详情/筛选、AgentTree、审批/暂停/恢复/取消、证据/报告入口 | R1/R2/U3.1 | 真实 API + 浏览器；各状态/错误/恢复验证 | TODO |
+| U3.6 | R3 视觉与可访问性验收：信息层级、渐进披露、zh/en、无障碍、390×844 无溢出 | U3.1–U3.5 | 浏览器截图/记录/状态矩阵；不靠接口返回替代 UI 验收 | TODO |
+
+R3 退出条件：页面只通过真实 API 读数据；所有空/加载/失败/权限/只读/部分状态可操作；所有主操作有
+明确结果；Agent 对话与专业任务历史分离；项目创建不隐式启动 Run。
+
+### R4 — 结果页面与能力域扩展
+
+| Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| V4.1 | Assets & Attack Surface：累计资产/覆盖/来源/provenance，可选图与默认表格 | D2.4/D2.5/U3.1 | 规范化结果投影测试 + 浏览器空/错误/未知覆盖状态 | TODO |
+| V4.2 | Run Analytics：真实 KPI/cache/cost/contract failure、异常卡、下钻到 Agent/步骤/证据 | R1/D2.4/U3.5 | 真实 metrics fixture/浏览器；无 producer 显示未采集 | TODO |
+| V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、ProofChain、导出/来源 | D2.4 + runtime reports | report/evidence 来源链测试 + 浏览器 | TODO |
+| V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵 | H1.2/D2.3/U3.4 | 健康/schema/版本/使用/project binding 测试 + 浏览器 | TODO |
+| V4.5 | System Settings 清理与真实 readback 验收 | R2/U3.1 | 全局设置/健康/凭据脱敏测试；无旧 V2 空壳 | TODO |
+| V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 每域 T0–T3；真实 fixture/离线 evaluator；更新矩阵 | TODO |
+| V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 每域 T0–T3/T4；缺口明确列项，不允许“有 shell 就算支持” | TODO |
+
+R4 退出条件：每个页面元素都能映射到 producer/read model/API/test；项目报告不重新判定 Finding；
+所有能力域在矩阵中有真实状态与下一缺口；UI 图表均有可读表格/数值。
+
+### R5 — 跨领域成熟与发布基线
+
+| Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
+| --- | --- | --- | --- | --- |
+| G5.1 | 跨领域 golden traces：多 Agent Web/Recon/OSINT、Crypto/RE/Web 竞赛、live assessment、持续作业 | R1–R4 | 离线 trace/replay、故障注入、预算/取消/恢复/清理结果 | TODO |
+| G5.2 | 安全/隔离/记忆/秘密/资源边界审计与负例 | R1–R4 | scope/RoE/审批/跨项目 memory/secret/资源越权测试 | TODO |
+| G5.3 | 性能与缓存门禁：steady-state cache≥90%、上下文水位、工具延迟、成本、持续性 | R1/R4 | 指标报告、失败阈值、回归对比 | TODO |
+| G5.4 | 正式 live acceptance（授权目标/官方平台） | G5.1–G5.3 | 真实模型/目标/官方反馈的完整结果与 truthful terminal | TODO |
+| G5.5 | 发布基线冻结与扩展规范：新域只加 pack/provider/role/skill/preset/adapter/fixture | 全部 | 干净提交、manifest/SBOM、回归/能力矩阵、禁止 Kernel/UI 业务分支审计 | TODO |
+
+R5 退出条件：离线门禁全部通过后才允许 live acceptance；capability floor/recall 不退化；
+所有结果和页面可从同一 Runtime V3 证据链解释；新领域扩展不触碰 Kernel/Judge/Evaluator/页面业务分支。
+
+## 3. 决策到任务的追踪
+
+| 决策 | 对应任务 | 关键验收 |
+| --- | --- | --- |
+| D-01 正交 Preset/TargetContext/ContinuityMode；competition 不单列 | H1.1/H1.2/H2.1/U3.3 | 非法组合拒绝；live/sustained 语义不回退为 Preset |
+| D-02 子 Agent 可选 Preset、白名单/预算 | H2.1/H2.2 | 越权 delegate 拒绝；parent/child provenance |
+| D-03 并行只读、写操作锁/幂等/清理 | H2.2/H6.2 | 并发/冲突/取消/readback 测试 |
+| D-04 全局模型 + 派遣 reasoning effort/额度 | H1.1/H2.1/H6.1 | 冻结模型与额度、无 provider 泄漏 |
+| D-05 四层记忆、证据提升、竞赛关闭 | H4.2/H6.1 | 跨项目隔离、不可信内容不提升、删除/过期 |
+| D-06 headless 官方提交预授权 | H5.1/U3.3 | Evaluator accepted/pending/rejected 闭环、官方权威 |
+| D-07 常驻基础工具/open 模式策略语义 | H3.1/H3.2 | 工具可见/不可用原因、硬边界不可绕过 |
+| D-08 基础支撑能力 + 无用户 Prompt 编辑 | H1.3/R2/U3.4/U3.3 | 新项目开箱可用、外部资源显式确认、Prompt Registry |
+| D-09 `sustained` Sustained Operation + Durable Run | H2.3/H5.1/H5.2/G5.1 | 重启/节点接管/waiting/resume/自动续跑/无无限 Run |
+| D-10 19 Role 目录 + coverage matrix | H1.2/V4.6/V4.7 | 无孤立 capability pack、无无角色方法指导域 |
+
+## 4. 监督与防跑偏门禁
+
+1. 每个 Task 开工前必须有模块详细设计（输入、输出、状态、API/producer 映射、失败/回退、测试）。
+2. 状态变更必须有 `commit + tests + evidence`；不允许仅改文档/接口存在就标记 `VERIFIED`。
+3. 任何新增需要修改 Kernel、命令/参数解析、Judge/Evaluator 权威、终态结算或前端业务分支的领域/靶场，
+   立即停止并回到能力/Preset/Role/Adapter/Skill/Provider 扩展路径。
+4. R0/R1 期间不启动 live run；R2 可以用 fixture/replay；R3 只用真实本地 API/浏览器；R5 live 只在
+   离线门禁通过后。
+5. 每个阶段完成后做阶段审计并在本文件更新状态；任何设计修改必须同步改 `r0-design-decisions.md`/
+   相关设计文档并补回归测试，不允许只在实现里偷偷改。
+6. 最终报告必须列出：通过的测试/门禁、未通过的已知项、能力矩阵变化、缓存/上下文/成本指标、
+   是否满足“新增领域不改核心”的扩展证明。
+
+## 5. R0 最终确认
+
+R0 设计包已完成整体自审：产品实体/页面、Harness 多 Agent/工具/上下文/记忆/持续作业、竞赛/
+Benchmark、能力结果与测试矩阵、前端体验和 D-01 至 D-10 均已闭环。剩余内容属于**模块级详细设计**
+和实现验证，不属于 R0 架构未决项；每个模块进入实现前仍必须按本路线补详细设计。

@@ -1,8 +1,9 @@
-# 能力结果与测试矩阵（R0 初稿）
+# 能力结果与测试矩阵（R0 冻结基线）
 
-状态：R0 设计初稿（2026-12-18），供操作员评审；表中的当前成熟度来自既有
+状态：R0 设计基线已冻结（2026-12-18）；表中的当前成熟度来自既有
 [`28-unified-capability-matrix.md`](../runtime-v3-contracts/28-unified-capability-matrix.md)
-和现有代码/测试，不代表已经完成新的结构化结果采集或页面投影。
+和现有代码/测试，不代表已经完成新的结构化结果采集或页面投影。模块级 provider/domain 验收细节
+在进入对应 R1–R4 任务前仍需按路线图补详细设计。
 
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
@@ -80,8 +81,8 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 | --- | --- | --- | --- | --- |
 | Competition / Headless | 现有 CompetitionHarness、ChallengeSession、Adapter/Evaluator、runtime event store；尚无 R0 多 Agent/竞赛总体结果投影 | problem/attachments 读取、根/子 AgentInstance 树、题目分类、提交 attempt、官方 evaluator status/score/feedback、answer/flag/solution、result bundle | headless CLI/API、专业任务、项目任务、报告 | H-M5：读题→调度→工具→提交→官方反馈闭环；隔离/恢复/时限/取消；多 Role 竞赛样题；T5 仅在离线通过后 |
 | Benchmark / CTF Adapter | 现有 declarative adapter/evaluator contract；项目仍有 legacy benchmark_mode/proof_channels 输入 | adapter/submission contract、official submission id/attempt/redacted payload hash、evaluator 反馈、official final verdict | 专业模式、项目任务、报告 | T1 adapter contract；T2 result/projection；T3 多角色 Benchmark/CTF golden trace；T4 专业任务页；T5 官方平台 live |
-| Real-world Campaign | 现有 Runtime Run/lease/recovery/approval/mutation 基础；尚无 Campaign 持续编排和跨 Run 连续性投影 | Campaign/WorkSession 状态、范围/RoE/预算/时间窗、Run 链与调度、checkpoint/cursor、waiting/resume、连续资产/发现覆盖、审批/清理/health | 项目管理、项目任务、资产、运行分析、报告 | H-M5：重启/节点接管、等待 provider/evaluator/approval、幂等/readback、自动续跑/暂停、真实终态；跨 Run 记忆按策略；T5 live 仅在离线门禁后 |
-| Agent orchestration / Preset × Role | 现有 Runtime V3 role catalog、delegation prototype、capability pack search/activate、context builder、memory ports | AgentInstance/root-child tree、Preset/Role/EffectiveProfile hash、delegation request/result、thinking effort/额度、tool/skill activation、context/cache/memory metrics | Agent 对话、专业模式、项目任务、运行分析 | H-M1/M2/M3/M4：配置注册表、常驻基础工具、渐进披露、上下文/缓存、分层记忆、隔离/并发/恢复；先离线 golden/fault gate |
+| Live-environment Sustained Operation | 现有 Runtime Run/lease/recovery/approval/mutation 基础；尚无 Sustained Operation 持续编排和跨 Run 连续性投影 | Sustained Operation/WorkSession 状态、TargetContext=live、范围/RoE/预算/时间窗、Run 链与调度、checkpoint/cursor、waiting/resume、连续资产/发现覆盖、审批/清理/health | 项目管理、项目任务、资产、运行分析、报告 | H-M5：重启/节点接管、等待 provider/evaluator/approval、幂等/readback、自动续跑/暂停、真实终态；跨 Run 记忆按策略；T5 live 仅在离线门禁后 |
+| Agent orchestration / Preset × Role | 现有 Runtime V3 role catalog、delegation prototype、capability pack search/activate、context builder、memory ports | AgentInstance/root-child tree、Preset/TargetContext/ContinuityMode/Role/EffectiveProfile hash、delegation request/result、thinking effort/额度、tool/skill activation、context/cache/memory metrics | Agent 对话、专业模式、项目任务、运行分析 | H-M1/M2/M3/M4：配置注册表、常驻基础工具、渐进披露、上下文/缓存、分层记忆、隔离/并发/恢复；先离线 golden/fault gate |
 
 ## 4. R0 能力结果对象的最低公共契约
 
@@ -111,7 +112,7 @@ redaction / secret_policy
 - 每个新结果字段必须有 producer、projection、page mapping 和 fixture，否则不展示；
 - 脱敏/截断/artifact 指针遵循统一规则，flag/secret/凭据不进入列表明文。
 
-## 5. R0 之后的能力扩展顺序（初稿）
+## 5. R0 之后的能力扩展顺序
 
 按照“基础平台 -> 代表域 -> 结果/页面 -> 其余域”的顺序推进：
 
@@ -121,9 +122,16 @@ redaction / secret_policy
 4. **深度扩展**：RE/Pwn/Whitebox/Repair/Cloud/Adversarial/Forensics/OSINT 的 provider、结果 schema、holdout 和 UI 映射逐项升级；
 5. **成熟基线**：每个域按 T0-T5 矩阵报告，不以“路由存在”或“工具存在”冒充能力完成。
 
-## 6. 需要操作员/模块设计补充确认
+## 6. R1+ 模块级详细设计的待落实项（不重开 R0）
 
-- 首批代表性垂直切片是否采用 Recon/OSINT + Web/API + Crypto/CTF 这三条？
-- 资产/覆盖/项目记忆的事实规范化，由平台投影还是 domain pack 提供哪些字段？
-- Competition/benchmark 的结果 bundle 需要哪些对外字段（answer、flag、score、submission id、trace、report）？
-- 各域“允许展示的原始证据”与“必须脱敏/只显示摘要”的边界，是否按安全等级统一规定？
+下列内容属于模块级 schema/字段设计，不改变已冻结的 R0 边界：
+
+- 首批代表性垂直切片按路线图落实：Recon/OSINT + Web/API（项目累积资产/发现/证据）、
+  Crypto/CTF/Benchmark headless 提交、Host/AD bounded fixture；
+- 资产/覆盖/项目记忆的具体规范化字段由 BP-M2/BP-M8 与 H-M4 补齐，但权威边界不变：
+  domain pack 声明并归一化自身结果，平台负责 canonical identity、证据绑定与项目投影；
+- Competition/benchmark 结果 bundle 的高层字段已由产品蓝图确定为 answer/flag/solution、
+  官方 verdict、Run/report/artifact 引用、trace summary 和 truthful terminal reason，
+  精确 schema 在 H-M5 模块设计冻结；
+- 各域“允许展示的原始证据”与“必须脱敏/只显示摘要”的边界在对应结果 schema 中逐项声明，
+  但必须服从平台统一 secret/redaction 规则。

@@ -37,6 +37,7 @@ CAPABILITY_RESULT_MATRIX = (
 )
 R0_AUDIT = ROOT / "docs" / "audit" / "r0-design-audit-2026-12-18.md"
 FRONTEND_EXPERIENCE = ROOT / "docs" / "design" / "frontend-experience-blueprint.md"
+R0_ROADMAP = ROOT / "docs" / "design" / "r0-implementation-roadmap.md"
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -258,7 +259,7 @@ def test_product_blueprint_is_the_supported_overall_product_baseline() -> None:
     assert "../design/product-blueprint.md" in frontend_contract
 
     for marker in (
-        "Status: R0 multi-agent product baseline (2026-12-18); overall structure accepted, R0 Harness/decision review in progress.",
+        "Status: R0 multi-agent product baseline (2026-12-18); R0 Harness/decision design frozen after cross-document audit; R1 implementation is not started.",
         "### 3.4 WorkSession kinds",
         "`agent_chat`",
         "`professional_task`",
@@ -277,7 +278,7 @@ def test_product_blueprint_is_the_supported_overall_product_baseline() -> None:
     assert "No live run was started" in audit
 
 
-def test_r0_harness_design_package_is_linked_and_still_reviewable() -> None:
+def test_r0_harness_design_package_is_linked_and_frozen() -> None:
     plan = " ".join(PLAN.read_text(encoding="utf-8-sig").split())
     product = " ".join(PRODUCT_BLUEPRINT.read_text(encoding="utf-8").split())
     harness = " ".join(HARNESS_BLUEPRINT.read_text(encoding="utf-8").split())
@@ -285,6 +286,7 @@ def test_r0_harness_design_package_is_linked_and_still_reviewable() -> None:
     matrix = " ".join(CAPABILITY_RESULT_MATRIX.read_text(encoding="utf-8").split())
     audit = " ".join(R0_AUDIT.read_text(encoding="utf-8").split())
     frontend = " ".join(FRONTEND_EXPERIENCE.read_text(encoding="utf-8").split())
+    roadmap = " ".join(R0_ROADMAP.read_text(encoding="utf-8").split())
     design_index = (ROOT / "docs" / "design" / "README.md").read_text(
         encoding="utf-8"
     )
@@ -295,17 +297,24 @@ def test_r0_harness_design_package_is_linked_and_still_reviewable() -> None:
         CAPABILITY_RESULT_MATRIX,
         R0_AUDIT,
         FRONTEND_EXPERIENCE,
+        R0_ROADMAP,
     ):
         assert path.is_file(), path
 
     assert "docs/design/agent-harness-blueprint.md" in plan
     assert "docs/design/r0-design-decisions.md" in plan
     assert "docs/design/frontend-experience-blueprint.md" in plan
+    assert "docs/design/r0-implementation-roadmap.md" in plan
     assert "docs/audit/r0-design-audit-2026-12-18.md" in plan
     assert "agent-harness-blueprint.md" in design_index
     assert "r0-design-decisions.md" in design_index
     assert "capability-result-test-matrix.md" in design_index
     assert "frontend-experience-blueprint.md" in design_index
+    assert "r0-implementation-roadmap.md" in design_index
+    for frozen_document in (product, harness, decisions, matrix, audit, frontend, roadmap):
+        assert "real_world" not in frozen_document
+        assert "long-running" not in frozen_document
+    assert "19 个领域 Role" in harness
 
     assert "AgentInstance" in product
     assert "3.4.1 AgentInstantiation and Preset" in product
@@ -319,21 +328,34 @@ def test_r0_harness_design_package_is_linked_and_still_reviewable() -> None:
     ):
         assert marker in harness, marker
 
-    assert "D-01 至 D-08 已由操作员评审确认" in decisions
+    assert "D-01 至 D-10 已结合操作员 2026-12-18 反馈完成设计决策并通过" in decisions
+    assert "R0 设计包已冻结" in decisions
     for number in range(1, 11):
         assert f"D-{number:02d}" in decisions
-    assert "real_world" in decisions
-    assert "Long-running Campaign" in decisions
+    assert "TargetContext" in decisions
+    assert "ContinuityMode" in decisions
+    assert "live" in decisions
+    assert "sustained" in decisions
+    assert "Sustained Operation" in decisions
     assert "reasoning_effort" in harness
-    assert "real_world" in harness
-    assert "Preset 与 Role 目录自评" in harness
+    assert "live" in harness
+    assert "sustained" in harness
+    assert "Preset/TargetContext/Continuity 与 Role 覆盖设计自评" in harness
     assert "frontend-experience-blueprint.md" in product
 
     assert "T0 Contract" in matrix
     assert "T5 Live" in matrix
-    assert "Real-world Campaign" in matrix
-    assert "状态：R0 文档包已完成内部审计" in audit
-    assert "R0 尚未退出" in audit
+    assert "Live-environment Sustained Operation" in matrix
+    assert "状态：R0 整体设计与决策审计完成并已冻结" in audit
+    assert "R0 设计基线已冻结" in audit
+    assert "R1 implementation is not started" in product
+    assert "R0 已冻结" in harness
+
+    assert "R0 — 设计冻结" in roadmap
+    assert "R1 — Harness 核心与合同实现" in roadmap
+    assert "R5 — 跨领域成熟与发布基线" in roadmap
+    assert "Sustained Operation" in roadmap
+    assert "TargetContext" in roadmap
 
     for marker in (
         "AgentTree",

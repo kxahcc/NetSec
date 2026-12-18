@@ -13,8 +13,11 @@ This directory contains maintained design documents that support the root
   AgentInstance/Run ownership, resident base tools, progressive capability
   disclosure, context/cache, layered memory, prompt/description registry,
   multi-agent delegation and competition/headless orchestration.
-- `r0-design-decisions.md`: open R0 operator decisions (D-01 through D-08).
-  R0 is not frozen until these are resolved.
+- `r0-design-decisions.md`: closed R0 operator decisions (D-01 through D-10)
+  and their final terminology, including `live`, `sustained` and Sustained
+  Operation.
+- `r0-implementation-roadmap.md`: frozen R0-to-R5 implementation roadmap,
+  task IDs, dependencies, exit gates and operator-visible verification ledger.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent

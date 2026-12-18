@@ -1,7 +1,7 @@
-# NetSec Agent V3 前端体验与可观测界面蓝图（R0 初稿）
+# NetSec Agent V3 前端体验与可观测界面蓝图（R0 冻结基线）
 
-状态：R0 设计草案（2026-12-18），配合 `product-blueprint.md` 与
-`agent-harness-blueprint.md`，供 R3/R4 页面模块细化后实施。
+状态：R0 设计基线已冻结（2026-12-18），配合 `product-blueprint.md` 与
+`agent-harness-blueprint.md`；R3/R4 实施前仍需按模块完成页面详细设计、接口契约和浏览器验收。
 
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
@@ -121,7 +121,8 @@ decision event，不能由前端编造。
 - 顶部是已有项目上下文；无项目时只显示“去项目管理创建/选择”，不提供隐式创建；
 - 左侧是专业任务会话列表（独立于 Agent 对话），每项显示 Preset/Role、交付/验收方式、状态、
   最近活动；
-- 主区是新建/当前任务：任务目标、起始 Preset/Role、交付/验证方式、环境、能力包和按需显示的
+- 主区是新建/当前任务：任务目标、起始 Preset/Role、TargetContext（实验靶场/实网环境/竞赛评测）、
+  ContinuityMode（单次执行/持续作业）、交付/验证方式、环境、能力包和按需显示的
   Adapter/任务包/提交字段；高级项折叠；
 - 启动后主区切换为专业任务追踪：AgentTree、Run 时间线、Evidence、DecisionPanel、
   EvaluatorTrace、Artifacts 和 Report；
@@ -141,6 +142,9 @@ decision event，不能由前端编造。
 
 - 固定项目上下文；按来源（Agent 对话/专业模式）、状态、任务类型、验证方式筛选；
 - Run 列表与详情双栏：详情包含概览、AgentTree、时间线、审批、证据、Evaluator、Artifacts、Report；
+- 对 `continuity_mode=sustained` 的 Sustained Operation 增加独立状态区：总体状态、最近/下一次 Run、
+  时间窗/调度、总预算、最近 checkpoint、waiting/blocked 原因和自动续跑策略；每个 Run 仍从属于
+  该持续作业并可在列表中展开；
 - 暂停/恢复/取消/审批操作带真实状态和失败恢复提示；
 - 可从 Run 返回源会话/专业任务，保持项目与来源关系。
 

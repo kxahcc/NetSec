@@ -1,7 +1,7 @@
 # NetSec Agent V3 Product Blueprint
 
-Status: R0 multi-agent product baseline (2026-12-18); overall structure
-accepted, R0 Harness/decision review in progress.
+Status: R0 multi-agent product baseline (2026-12-18); R0 Harness/decision
+design frozen after cross-document audit; R1 implementation is not started.
 Authority: root [`最终改进方案.md`](../../最终改进方案.md). This document is the
 maintained product/UI supporting design for entities, page responsibilities,
 operator workflows and collected result surfaces. Runtime execution, evidence,
@@ -179,30 +179,34 @@ records; the session is not a second execution state machine.
 One Run is not limited to one Agent profile. The Run owns a **root binding**
 and may create multiple **AgentInstances** through model-driven delegation.
 Each AgentInstance has its own immutable resolved `EffectiveAgentProfile`, built
-from five inputs:
+from six inputs:
 
 1. **Execution Preset**: how the agent works (common safety/evidence discipline,
    resident guidance, default tool behavior, context/memory policy and
    delegation policy). R0 preset families are `main` (root organizer),
-   `general` (focused generic worker), `real_world` (persistent authorized
-   real-world operation/campaign), `assessment` (bounded/controlled assessment),
-   `ctf` (challenge/flag-oriented work) and `benchmark` (official
-   evaluation/submission-oriented work). Competition is not a standalone preset;
-   it is composed from `main` or an allowed entry preset plus a Competition/
-   Evaluator adapter. Preset names are catalog data, not kernel branches.
+   `general` (focused generic worker), `assessment` (broad assessment/
+   collection/exploration; includes asset, supply-chain, cloud-asset and OSINT
+   exploration), `ctf` (challenge/flag-oriented work) and `benchmark` (official
+   evaluation/submission-oriented work). Preset names are catalog data, not
+   kernel branches.
 2. **Role**: what specialist problem the agent solves (Web/API, Recon &
    OSINT, Crypto, RE, Pwn, Forensics, Host/AD, Cloud, Repair, etc.).
-3. **Project Policy**: which global resources the project permits.
-4. **Run/Delivery Contract**: task objective, scope, outcome and verification
-   authority.
-5. **Execution Environment**: which base tools, providers and capability packs
-   are actually available.
+3. **TargetContext**: `lab` (controlled lab/range), `live` (authorized live
+   business/production/cloud environment) or `competition` (competition/evaluator
+   context). `live` is an environment semantic, not a duration or a preset.
+4. **ContinuityMode**: `single_run` or `sustained` (a Sustained Operation that
+   coordinates persistent, resumable Runs). It is orthogonal to Preset and
+   TargetContext.
+5. **Project Policy**: which global resources the project permits.
+6. **Run/Delivery Contract and Execution Environment**: task objective, scope,
+   outcome, verification authority, base tools, providers and capability packs.
 
 Platform safety, scope and verification invariants are immutable and cannot be
 widened by a Preset or Role. Presets and Roles can request resources only inside
 the project/run intersection. `main` is the default root preset for Agent Chat
 and headless competition runs; Professional Mode may start directly with a
-selected Preset and Role. Any agent whose delegation policy permits it may
+selected Preset, TargetContext, ContinuityMode and Role. Any agent whose
+delegation policy permits it may
 delegate further, subject to platform role/preset allowlists, depth, count and
 budget limits.
 
@@ -276,13 +280,11 @@ confirmation before it can affect a Run.
    creates a project; when none exists, it links to Project Management.
 2. Operator creates or opens a Professional Task Session for that project. The
    session list is separate from Agent Chat conversations.
-3. Operator selects the starting Preset and Role and defines the objective/prompt
-   and explicitly chooses:
-   objective and task type;
-   domain Agent/role;
-   delivery and verification contract from registered options;
-   execution environment and capability packs;
-   adapter, task package and submission channel only when required.
+3. Operator defines the objective and selects the starting Preset, Role,
+   TargetContext (`lab/live/competition`), ContinuityMode
+   (`single_run/sustained`), delivery/verification contract from registered
+   options, execution environment and capability packs. Adapter, task package
+   and submission channel appear only when the selected contract requires them.
 4. Server validates all selections against the project's scope and enabled
    resources, freezes the Run contract and launches the same Runtime V3 kernel
    used by Agent Chat.
@@ -352,17 +354,19 @@ and recovery semantics remain governed by the Runtime V3 competition contracts;
 the Harness only adds Preset/Role/AgentInstance composition, progressive
 disclosure and context/memory isolation.
 
-### 4.6 Real-world long-running campaign workflow
+### 4.6 Live-environment and sustained-operation workflow
 
-Authorized real-world operations use the `real_world` preset under the same
-Project/WorkSession/Run architecture:
+Authorized live-environment operations use `TargetContext=live` (typically with
+`assessment` or another valid Preset) under the same Project/WorkSession/Run
+architecture. `ContinuityMode=single_run` is a bounded assessment; `sustained`
+creates a Sustained Operation:
 
 1. The Project persists scope, RoE, resource policy, budgets and cumulative
-   assets/findings/reports. A WorkSession may represent a long-running campaign
-   with objective/coverage policy, time windows, scheduling/trigger rules and a
-   total campaign budget.
+   assets/findings/reports. In `sustained` mode a WorkSession represents a
+   Sustained Operation with objective/coverage policy, time windows,
+   scheduling/trigger rules and a total operation budget.
 2. Each Run remains a bounded, checkpointed, resumable, terminal execution.
-   Campaign continuity is achieved by resuming an interrupted Run or starting a
+   Sustained Operation continuity is achieved by resuming an interrupted Run or starting a
    linked follow-up Run in the same project/session, rather than one unbounded
    context. Restart recovery uses event cursors, leases, idempotency, readback and
    cleanup verification.
@@ -371,7 +375,7 @@ Project/WorkSession/Run architecture:
    resource enablement still require explicit operator approval.
 4. The operator sees continuous coverage, health, last/next activity, resource
    usage and any blocked reason in Project Management/Project Tasks. The system
-   may auto-continue within the campaign policy/budget; otherwise it pauses
+   may auto-continue within the Sustained Operation policy/budget; otherwise it pauses
    truthfully with a resumable checkpoint.
 
 ## 5. Navigation and shell
@@ -481,7 +485,7 @@ reserved for module designs.
 - **Primary action:** launch or continue a professional task. The page cannot
   create a project.
 - **Operation logic:** select existing project -> select/new professional task
-  session -> choose starting Preset and Role -> set objective and explicit
+  session -> choose starting Preset, TargetContext, ContinuityMode and Role -> set objective and explicit
   delivery/verification contract -> choose task type/environment/capability
   packs and required adapter/package/submission fields -> server validation ->
   Run linked to this Professional Task Session. The starting agent may delegate
@@ -833,7 +837,7 @@ No live acceptance run is required or permitted as a substitute for a module's
 offline design/tests. Live Runs remain final acceptance only after offline
 gates pass.
 
-## 12. Overall acceptance and open module decisions
+## 12. Overall acceptance and module-design dependencies
 
 ### 12.1 Overall blueprint acceptance
 
@@ -853,9 +857,9 @@ This overall blueprint is accepted when:
 
 The audit result for this baseline is recorded in
 [`docs/audit/product-blueprint-audit-2026-12-18.md`](../audit/product-blueprint-audit-2026-12-18.md).
-The R0 multi-agent/preset/role revision is tracked in
-[`r0-design-decisions.md`](r0-design-decisions.md); R0 is not closed until the
-operator reviews those decisions.
+The R0 multi-agent/preset/role revision and R0 Harness decisions are closed and
+frozen in [`r0-design-decisions.md`](r0-design-decisions.md). Implementation
+begins only after the module-level detailed designs and R1 gates are satisfied.
 
 ### 12.2 Decisions deliberately deferred to module designs
 
@@ -876,9 +880,11 @@ The following are not allowed to be guessed during UI implementation:
    losing historical scope/provenance.
 7. Canonical asset identity, dedup keys, coverage states and relation types.
 8. Route names, legacy redirects and localization/key naming.
-9. Harness-level composition decisions (preset catalog, child preset selection,
-   parallel agents, resident base tools, memory sharing, model routing and
-   headless competition auto-submission) are tracked in `r0-design-decisions.md`.
+9. Module-level schemas for implementing the closed R0 Harness composition
+   decisions (preset catalog, child preset selection, parallel agents, resident
+   base tools, memory sharing, model routing and headless competition
+   auto-submission); the business decisions themselves are frozen in
+   `r0-design-decisions.md` and are not reopened by module design.
 
 These decisions are dependencies of the module designs; they do not reopen the
 overall entity boundaries above.
