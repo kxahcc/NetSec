@@ -29,9 +29,14 @@ Required components:
 - `read_only`, `mutating` and `external_side_effect` come from the capability
   descriptor and cannot be downgraded by tool output;
 - mutating observations carry mutation identity and cleanup state;
-- mutation identity is scoped to run/step/action hash, so repeating the same
-  action in a later step is a new mutation occurrence and cannot collide with a
-  prior durable event key;
+- an exact tool-action signature with a definitive result is cached at the
+  Kernel boundary: a repeated call is rejected from execution and receives a
+  bounded `cache_reused` observation. Read-only cache keys are scoped to a state
+  epoch and invalidated after side effects; side-effect keys persist until
+  verified cleanup. Retryable failures and pending approvals are not frozen
+  cache entries;
+- mutation identity remains scoped to run/step/action hash for the first actual
+  execution, so it cannot collide with a prior durable event key;
 - a mutation cannot be called clean without baseline, rollback and same-path
   readback observations;
 - oversized output is stored as an artifact and represented by a bounded
@@ -58,6 +63,15 @@ Browser and shell state are run resources, not one-shot adapter calls.
 - task-scoped `web.http.request` preserves an internal origin-scoped cookie jar
   across HTTP steps without exposing cookie values as evidence. Cookies are
   never sent to a different scheme/host/port in the same task;
+- task-scoped `web.session.login` discovers visible form username/password/submit
+  elements generically, submits them through the persistent browser context and
+  returns post-login page evidence without echoing credentials. It is an
+  external-side-effect tool with `requires_cleanup=false`: the browser session is
+  a platform-owned task resource closed by runtime cleanup, not a target mutation
+  that forces the model to log out and lose its authenticated session. Successful
+  login cookies are bridged internally to the task's HTTP cookie jar so browser
+  and HTTP capabilities observe the same authenticated session; cookie values
+  never enter observations, summaries or model context;
 - browser `create`, `close` and `list` without a target are bound to the task's
   authorized target for policy evaluation but perform no network request;
 - terminal close, cancellation and manager `finally` paths call registered
@@ -81,7 +95,10 @@ Each browser capability enforces its own operation allow-list at the handler
 boundary, so passing `evaluate` through the inspect schema cannot bypass effect
 classification. Existing-session operations without a URL bind to the task's
 authorized target. Browser fill/wait are local read-only interactions; click and
-press remain external side effects with cleanup obligations.
+press remain external side effects with cleanup obligations. `web.session.login`
+is the generic form-login exception: it mutates only the platform-owned browser
+session resource, carries no compensating target cleanup debt, and relies on
+terminal browser cleanup rather than model-authored logout.
 
 Process execution is conservative by default. A reviewed basename allow-list for
 known read-only scanning/analysis binaries resolves as read-only; interpreters,

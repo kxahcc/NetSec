@@ -56,6 +56,7 @@ from .providers import (
 from .source_graph_pack import build_source_graph_pack
 from .sqlite_forensics_pack import build_sqlite_forensics_pack
 from .repair_project_pack import build_repair_project_pack
+from .web_session import build_browser_session_login_handler
 
 
 PROCESS_READ_ONLY_BINARIES = (
@@ -553,6 +554,21 @@ def build_domain_pack_registry(
         forced_operation="evaluate",
     )
 
+    def sync_login_http_cookies(
+        task: TaskSpec,
+        url: str,
+        cookies: Mapping[str, str],
+    ) -> None:
+        origin = http_origin(url)
+        with http_sessions_lock:
+            stored = http_sessions.setdefault(http_session_key(task), {})
+            stored[origin] = dict(cookies)
+
+    session_login = build_browser_session_login_handler(
+        browser_driver,
+        cookie_sync=sync_login_http_cookies,
+    )
+
     def cleanup_browser() -> None:
         close_all = getattr(browser_driver, "close_all", None)
         if callable(close_all):
@@ -644,7 +660,7 @@ def build_domain_pack_registry(
         _descriptor(
             "web.http.request",
             ("web", "http"),
-            "Perform an HTTP web request. Write methods require approval and mutation cleanup.",
+            "Perform an HTTP web request using the task-scoped persistent cookie jar. Put form/API fields in body and headers; cookies persist across calls without session handles. GET/HEAD/OPTIONS are read-only; write methods require approval and mutation cleanup.",
             scope_type="network",
             risk="medium",
             supports_cleanup=True,
@@ -676,6 +692,27 @@ def build_domain_pack_registry(
     )
     if browser is not None:
         web_caps += (
+            _descriptor(
+                "web.session.login",
+                ("web", "auth", "browser", "session"),
+                "Authenticate through a web application's form login in the task-scoped persistent browser session. Discovers visible username/password/submit fields generically, submits credentials, waits for navigation, and returns the resulting page evidence without echoing credentials.",
+                scope_type="network",
+                effect=EffectClass.EXTERNAL_SIDE_EFFECT,
+                risk="high",
+                supports_cleanup=False,
+                metadata={
+                    "requires_cleanup": False,
+                    "implicit_session": True,
+                },
+                input_schema={
+                    "url": {"type": "string", "required": True},
+                    "username": {"type": "string", "required": True},
+                    "password": {"type": "string", "required": True},
+                    "username_selector": {"type": "string", "required": False},
+                    "password_selector": {"type": "string", "required": False},
+                    "submit_selector": {"type": "string", "required": False},
+                },
+            ),
             _descriptor(
                 "web.browser.inspect",
                 ("web", "browser"),
@@ -756,6 +793,9 @@ def build_domain_pack_registry(
                         "web.browser.inspect": {
                             CapabilityProviderKind.PYTHON_RUNTIME: inspect_browser,
                         },
+                        "web.session.login": {
+                            CapabilityProviderKind.PYTHON_RUNTIME: session_login,
+                        },
                         "web.browser.evaluate": {
                             CapabilityProviderKind.PYTHON_RUNTIME: evaluate_browser,
                         },
@@ -778,7 +818,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "shell.exec",
                         ("shell", "exec"),
-                        "Execute a shell command in the task-scoped Kali workspace. The platform returns raw output and does not parse or rewrite the command.",
+                        "Execute a raw shell command in the task-scoped workspace. Compound or stateful shell work may require a baseline and cleanup. For a single standard CLI binary prefer exec.process.run (argv policy classifies read-only tools), and for target HTTP prefer web.http.request or web.session.login.",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
                         metadata={
@@ -797,7 +837,7 @@ def build_domain_pack_registry(
                     _descriptor(
                         "exec.process.run",
                         ("exec",),
-                        "Run any installed security CLI through the configured execution environment, including nmap, ffuf, sqlmap, nuclei, curl, openssl, readelf, objdump, r2, gdb, binwalk and Python.",
+                        "Run a single installed security CLI through the configured execution environment, including nmap, ffuf, sqlmap, nuclei, curl, openssl, readelf, objdump, r2, gdb, binwalk and Python. Read-only known binaries are classified from argv; use shell.exec for compound shell expressions or pipes.",
                         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
                         risk="high",
                         supports_cleanup=True,

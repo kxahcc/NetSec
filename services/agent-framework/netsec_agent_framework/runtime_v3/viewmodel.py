@@ -84,7 +84,10 @@ class RuntimeV3ViewModelProjector:
         contract_failure_count = 0
         duplicate_action_count = 0
         action_by_id: dict[str, dict[str, object]] = {}
+        action_step_by_id: dict[str, int] = {}
         accepted_tool_signatures: set[str] = set()
+        repeatable_tool_signatures: set[str] = set()
+        accepted_tool_signature_by_step: dict[int, str] = {}
 
         for event in events:
             if event.event_type in {
@@ -154,7 +157,13 @@ class RuntimeV3ViewModelProjector:
             if event.event_type == RunEventType.MODEL_DECISION:
                 action = event.payload.get("action")
                 if isinstance(action, Mapping):
-                    action_by_id[str(event.payload.get("action_id") or event.action_id)] = dict(action)
+                    action_id = str(
+                        event.payload.get("action_id") or event.action_id
+                    )
+                    action_by_id[action_id] = dict(action)
+                    action_step_by_id[action_id] = int(
+                        event.payload.get("step") or 0
+                    )
             elif event.event_type in {
                 RunEventType.ACTION_ACCEPTED,
                 RunEventType.ACTION_REJECTED,
@@ -171,9 +180,16 @@ class RuntimeV3ViewModelProjector:
                             sort_keys=True,
                             ensure_ascii=False,
                         )
-                        if signature in accepted_tool_signatures:
+                        if (
+                            signature in accepted_tool_signatures
+                            and signature not in repeatable_tool_signatures
+                        ):
                             duplicate_action_count += 1
                         accepted_tool_signatures.add(signature)
+                        repeatable_tool_signatures.discard(signature)
+                        accepted_tool_signature_by_step[
+                            action_step_by_id.get(action_id, -1)
+                        ] = signature
                 actions.append(
                     ActionView(
                         action_id=action_id,
@@ -226,6 +242,15 @@ class RuntimeV3ViewModelProjector:
                 raw = event.payload.get("observation")
                 if isinstance(raw, Mapping):
                     observation = Observation.model_validate(raw)
+                    accepted_signature = accepted_tool_signature_by_step.pop(
+                        observation.step,
+                        "",
+                    )
+                    if accepted_signature:
+                        if observation.retryable or observation.status == "pending":
+                            repeatable_tool_signatures.add(accepted_signature)
+                        else:
+                            repeatable_tool_signatures.discard(accepted_signature)
                     if observation.error_code == ActionErrorCode.INVALID_ARGUMENT:
                         contract_failure_count += 1
                     usage = observation.payload.get("usage")

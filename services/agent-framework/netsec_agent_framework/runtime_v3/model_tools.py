@@ -23,7 +23,9 @@ _CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
         "name": "record_observation",
         "description": (
             "Record a factual semantic observation supported by prior tool "
-            "results or evidence. Do not use for speculation."
+            "results or evidence. A distinct confirmed security issue stated "
+            "here is submitted for independent Judge review as a finding "
+            "candidate. Do not use for speculation."
         ),
         "parameters": {
             "type": "object",

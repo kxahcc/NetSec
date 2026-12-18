@@ -29,7 +29,7 @@ allowed.
 | Domain | Current V3 status | Existing surface | Next extension |
 | --- | --- | --- | --- |
 | Recon | partial | recon pack DNS/reverse-DNS/TLS/TCP/HTTP, CIDR/wildcard scope, bounded network expansion and Nmap XML result normalization | persistent asset graph, ASN expansion, active scanner provider depth and holdouts |
-| Web Security | implemented | HTTP, cookies/session, browser, source/file, shell | deeper browser/WebSocket/gRPC packs |
+| Web Security | implemented | HTTP cookie jar, generic form login, browser/session, source/file, shell/process | deeper browser/WebSocket/gRPC packs |
 | API Security | implemented as Web subdomain | HTTP/API sessions, OpenAPI/Swagger inspection and diff, GraphQL SDL/introspection, AsyncAPI and gRPC proto inspection | live subscription/replay transport providers |
 | Cryptography | implemented | transforms, number theory, bounded RSA structural analysis, Python/OpenSSL/CLI | Z3/Sage-backed provider pack and crypto holdouts |
 | Reverse Engineering | partial | file inspection, strings, ELF symbols/disassembly, PE/Mach-O structural inspection, APK/AXML manifest and package structure, shell, r2/gdb | JADX/Ghidra decompiler provider packs and deeper DEX analysis |

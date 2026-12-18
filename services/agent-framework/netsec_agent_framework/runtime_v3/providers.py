@@ -1165,6 +1165,25 @@ class PlaywrightBrowserDriver:
             arguments,
         ).result()
 
+    def cookies_for_url(self, session_id: str, url: str) -> dict[str, str]:
+        """Return browser cookie values for internal HTTP-session bridging only."""
+
+        def collect() -> dict[str, str]:
+            session = self._sessions.get(str(session_id))
+            if session is None or not url:
+                return {}
+            try:
+                cookies = session["context"].cookies([str(url)])
+            except Exception:  # noqa: BLE001 - internal bridge degrades to no cookies
+                return {}
+            return {
+                str(item.get("name") or ""): str(item.get("value") or "")
+                for item in cookies
+                if str(item.get("name") or "")
+            }
+
+        return self._executor.submit(collect).result()
+
     def _execute_sync(
         self,
         operation: str,

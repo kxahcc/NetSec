@@ -3221,6 +3221,45 @@
       "blocking": true,
       "notes": "Persistent shell, browser and HTTP cookie sessions are task-scoped platform resources with implicit handles. The model cannot pass session ids; provider schemas and guards reject legacy explicit session workflow APIs while preserving state across steps and closing resources on cleanup. Browser close/list and missing-session observations expose only semantic state or counts, never internal handles.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P2-IDEMPOTENT-TOOL-REUSE",
+      "phase": "2",
+      "owner": "tool-runtime",
+      "status": "verified",
+      "design_section": "13-phase-2-tool-runtime; exact action reuse without re-execution",
+      "tests": [
+        "tests/unit/test_runtime_v3_kernel.py",
+        "tests/unit/test_runtime_v3_viewmodel.py",
+        "tests/unit/test_runtime_v3_execution.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py",
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
+      "blocking": true,
+      "notes": "The Kernel caches definitive exact tool-action signatures and rejects a repeated call from execution while returning a bounded cache_reused observation. Read-only keys are state-epoch scoped and invalidated by side effects; side-effect keys persist until verified cleanup. Retryable failures and pending approvals remain retryable, and duplicate metrics do not misclassify legitimate retries.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P3-WEB-SESSION-LOGIN",
+      "phase": "3",
+      "owner": "domain-packs",
+      "status": "verified",
+      "design_section": "13-phase-2-tool-runtime; 28-unified-capability-matrix; generic form login",
+      "tests": [
+        "tests/unit/test_runtime_v3_domain_packs.py",
+        "tests/unit/test_runtime_v3_tool_runtime.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
+      ],
+      "blocking": true,
+      "notes": "web.session.login is a generic model-selected web-api capability that discovers visible username/password/submit fields, submits through the task-scoped persistent browser session, returns bounded post-login evidence and removes credentials from output. Successful cookies bridge internally to the task HTTP jar so browser and HTTP tools share authentication without exposing cookie values. It is external-side-effect with requires_cleanup=false because the browser session is closed by platform cleanup, avoiding target-mutation debt and login/logout loops without any DVWA field, URL or workflow branch.",
+      "verification_scope": "product"
     }
   ]
 }

@@ -4329,6 +4329,48 @@ Agent 展示的 `Observation.payload`（headers、status、output_excerpt 等）
 Ruff/compile 通过。该修复需重新 clean release regression/holdout、重新打包部署后再继续
 live acceptance。
 
+### R279 Form-login 会话能力与幂等 action reuse（2026-12-18）
+
+R278 的 clean commit `6f3510fb6` 通过 release regression（unit `3914 passed`、frontend
+全过、`dirty=false`、`failures=[]`）与 holdout（`166 passed`）并部署 Kali
+`r221-6f3510fb6`。live acceptance `v3-c734d643804f43ecb8dc0474d8e92212` 运行到 96 turns
+以 `partial / budget_exhausted` 结束：evidence 74、findings 2、contract failures 0、
+cache 96.71%，但 duplicates 52。逐事件复盘有三个通用能力缺陷：
+
+1. `web.browser.evaluate` 提交登录是 external side effect，平台要求 target baseline/rollback；
+   模型先以错误 selector（页面实际为 `username/password`）尝试 fill，再用 JS submit 后为了
+   消 mutation debt 反复 navigate logout，认证会话因此反复丢失；
+2. `shell.exec`/`exec.process.run` 没有与 root task 匹配的 exact baseline，模型多次执行
+   `id/pwd/ls` 等只读意图都被 `baseline_required` 挡住，消耗多轮；
+3. Kernel 没有 action-result 复用层，相同 GET/browser navigate/blocked shell 被反复作为新的
+   accepted tool action 执行，duplicates 最终到 52，且模型无法从平台获知“该结果已存在”。
+
+本轮按通用能力而非 DVWA 特例修复：
+
+- 在 `web-api` 增加模型可选的 `web.session.login`：只依赖页面可见 password input 与同 form
+  的 username/submit 元素，自动 fill/click（无 submit 时 press Enter）、等待导航并回传
+  post-login URL/title/cookie names/body excerpt；凭据不回显、HTML/文本中的密码值也会替换；
+  成功会话的 cookie 值仅在平台内部桥接到同 task 的 HTTP cookie jar，让 browser/http
+  capabilities 共享认证态但不向模型或 evidence 暴露 cookie 值；不包含 DVWA URL、字段名、
+  selector 或固定流程；
+- 该能力是 browser task resource 状态变更而非目标业务 mutation：`requires_cleanup=false`，
+  执行后不产生 target rollback 债务，浏览器 context 在运行/取消清理时统一关闭，避免模型
+  为了清债而 logout 丢掉认证会话；
+- Kernel 增加 exact action-result cache：相同 capability+arguments 的确定性结果在重复请求时
+  不执行第二次，记录 `action.rejected` 并返回带 `cache_reused=true` 的 bounded observation。
+  read-only key 绑定 state epoch，任何 side effect 会失效旧只读缓存；side-effect key 保留到
+  verified cleanup；retryable failure/pending approval 不冻结，允许合法重试；ViewModel 只把
+  非 retryable 的重复 accepted tool action 计为 duplicate；
+- 更新 `shell.exec`/`exec.process.run`/`web.http.request` 工具描述与稳定 prompt：目标 HTTP
+  走 `web.http.request`/`web.session.login`，标准单 CLI 走 `exec.process.run`，raw shell
+  只用于复合/有状态命令；证据确认独立问题时调用 `record_observation` 提交 claim。
+
+新增回归：`web.session.login` 经 ToolRuntime/auto approval 在无 baseline 情况下完成登录、
+凭据不进入 payload、会话产生但不带 cleanup debt；相同成功 tool action 只执行一次并得到
+cached observation、duplicate metric=0；side effect 会失效旧 read-only cache，使登录后同 URL
+重新读取。定向 domain-pack/kernel/ViewModel 测试与 Ruff/compile 通过。该修复仍需重新
+clean release regression/holdout、重新打包部署，之后才能再次 live 验收。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     AgentKernel,
     ArtifactStore,
+    InMemoryApprovalGate,
     McpToolAdapter,
     PolicyEngine,
     ScopeEnvelope,
@@ -820,6 +822,129 @@ def test_browser_capability_routes_to_browser_handler(tmp_path: Path) -> None:
     assert "session_id" not in observation.payload
     assert "session_id" not in evaluated.payload
     assert calls == ["navigate", "evaluate"]
+
+
+def test_web_session_login_discovers_form_and_persists_without_cleanup_debt(
+    tmp_path: Path,
+) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    http_headers: list[dict[str, str]] = []
+
+    def http_transport(method, url, **kwargs):
+        del method
+        http_headers.append(dict(kwargs.get("headers") or {}))
+        return {"status": 200, "headers": {}, "body": b"authenticated", "url": url}
+
+    class LoginDriver:
+        def cookies_for_url(self, session_id, url):
+            del session_id, url
+            return {"PHPSESSID": "session-value", "security": "low"}
+
+        def execute(self, operation, arguments):
+            calls.append((operation, dict(arguments)))
+            if operation == "evaluate" and "form_found" in str(
+                arguments.get("expression") or ""
+            ):
+                payload = {
+                    "form_found": True,
+                    "username": {"name": "username", "id": "", "tag": "input"},
+                    "password": {"name": "password", "id": "", "tag": "input"},
+                    "submit": {"name": "Login", "id": "", "tag": "input"},
+                }
+                return {
+                    "status": "ok",
+                    "summary": "form discovery",
+                    "artifact_bytes": json.dumps(payload).encode(),
+                    "payload": {},
+                }
+            if operation == "evaluate":
+                probe = {
+                    "href": "https://target.test/dashboard",
+                    "title": "Dashboard",
+                    "login_form_present": False,
+                    "body_text": "Welcome admin; submitted secret-password",
+                    "html_excerpt": "<h1>Dashboard</h1>secret-password",
+                }
+                return {
+                    "status": "ok",
+                    "summary": "probe",
+                    "artifact_bytes": json.dumps(probe).encode(),
+                    "payload": {"cookie_names": ["PHPSESSID", "security"]},
+                }
+            return {
+                "status": "ok",
+                "summary": f"browser {operation}",
+                "target": arguments.get("url") or "https://target.test/dashboard",
+                "artifact_bytes": b"",
+                "payload": {},
+            }
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        browser_driver=LoginDriver(),
+        http_transport=http_transport,
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(
+            scope=ScopeEnvelope(("https://target.test",)),
+            workspace=workspace,
+        ),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(auto_approve=True),
+    )
+    task = TaskSpec(
+        task_id="task-login",
+        objective="Authenticate to the authorized web application.",
+        task_type="web",
+        target="https://target.test",
+        capability_packs=("web-api",),
+    )
+
+    observation = runtime.execute(
+        run_id="run-login",
+        step=0,
+        task=task,
+        capability_id="web.session.login",
+        arguments={
+            "url": "https://target.test/login",
+            "username": "admin",
+            "password": "secret-password",
+        },
+    )
+
+    assert observation.status == "ok"
+    assert observation.cleanup_required is False
+    assert observation.payload["login_form_present"] is False
+    assert observation.payload["url"] == "https://target.test/dashboard"
+    assert observation.payload["cookie_names"] == ["PHPSESSID", "security"]
+    assert "secret-password" not in str(observation.payload)
+    assert "session-value" not in str(observation)
+    assert [operation for operation, _ in calls] == [
+        "navigate",
+        "evaluate",
+        "fill",
+        "fill",
+        "click",
+        "wait",
+        "evaluate",
+    ]
+    http_observation = runtime.execute(
+        run_id="run-login",
+        step=1,
+        task=task,
+        capability_id="web.http.request",
+        arguments={"method": "GET", "url": "https://target.test/dashboard"},
+    )
+    assert http_observation.status == "ok"
+    assert "PHPSESSID=session-value" in (http_headers[-1].get("Cookie") or "")
+    assert "security=low" in (http_headers[-1].get("Cookie") or "")
 
 
 def test_remote_mcp_tool_is_data_driven_and_runs_in_mcp_only_environment(

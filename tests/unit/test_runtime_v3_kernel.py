@@ -23,6 +23,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     AgentAction,
     ArtifactRef,
     CapabilityDescriptor,
+    EffectClass,
     EvaluatorFeedback,
     EvidenceRef,
     ModelVisibleContext,
@@ -165,6 +166,133 @@ def test_kernel_runs_tool_observation_then_model_finish() -> None:
     assert len(result.observations) == 2
 
 
+def test_identical_successful_tool_action_reuses_cached_observation(
+    tmp_path: Path,
+) -> None:
+    class CountingTools:
+        def __init__(self) -> None:
+            self.executions = 0
+
+        def execute(self, run_id, step, action, task) -> Observation:
+            del action, task
+            self.executions += 1
+            return Observation(
+                observation_id=f"obs-count-{self.executions}",
+                run_id=run_id,
+                step=step,
+                kind="tool",
+                status="ok",
+                summary="stable output",
+                payload={"output_excerpt": "stable output"},
+            )
+
+    tools = CountingTools()
+    repeated = AgentAction(
+        kind=ActionKind.TOOL,
+        tool_id="shell.execute",
+        arguments={"command": "echo stable"},
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    result = AgentKernel(
+        model=QueueModel(
+            [
+                repeated,
+                repeated,
+                AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+            ]
+        ),
+        tools=tools,
+        capabilities=_capabilities(),
+        verifier=ConstantVerifier("accepted"),
+        event_store=store,
+        max_steps=4,
+    ).run(_task("general"), run_id="run-dedupe")
+    view = RuntimeV3ViewModelProjector().project("run-dedupe", store)
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert tools.executions == 1
+    assert sum(1 for item in result.observations if item.kind == "tool") == 2
+    assert any(item.payload.get("cache_reused") is True for item in result.observations)
+    assert view.summary.duplicate_action_count == 0
+    assert sum(
+        1
+        for event in store.events("run-dedupe")
+        if event.event_type == RunEventType.ACTION_REJECTED
+    ) == 1
+    store.close()
+
+
+def test_side_effect_invalidates_prior_readonly_reuse_cache() -> None:
+    class CountingTools:
+        def __init__(self) -> None:
+            self.executed: list[tuple[str, int]] = []
+
+        def execute(self, run_id, step, action, task) -> Observation:
+            del task
+            self.executed.append((action.tool_id, step))
+            return Observation(
+                observation_id=f"obs-state-{step}",
+                run_id=run_id,
+                step=step,
+                kind="state_check",
+                status="ok",
+                summary=f"{action.tool_id}-{step}",
+                payload={"output_excerpt": f"{action.tool_id}-{step}"},
+            )
+
+    capabilities = (
+        CapabilityDescriptor(
+            capability_id="web.http",
+            domains=("web",),
+            description="Read target.",
+            effect_class=EffectClass.READ_ONLY,
+        ),
+        CapabilityDescriptor(
+            capability_id="web.session.login",
+            domains=("web",),
+            description="Change session state.",
+            effect_class=EffectClass.EXTERNAL_SIDE_EFFECT,
+            metadata={"requires_cleanup": False},
+        ),
+    )
+    read = AgentAction(
+        kind=ActionKind.TOOL,
+        tool_id="web.http",
+        arguments={"url": "https://target.test/account"},
+    )
+    login = AgentAction(
+        kind=ActionKind.TOOL,
+        tool_id="web.session.login",
+        arguments={"url": "https://target.test/login"},
+    )
+    tools = CountingTools()
+    result = AgentKernel(
+        model=QueueModel(
+            [
+                read,
+                login,
+                read,
+                AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+            ]
+        ),
+        tools=tools,
+        capabilities=capabilities,
+        verifier=ConstantVerifier("accepted"),
+        max_steps=5,
+    ).run(_task("general"), run_id="run-epoch")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert tools.executed == [
+        ("web.http", 0),
+        ("web.session.login", 1),
+        ("web.http", 2),
+    ]
+    assert not any(
+        item.payload.get("cache_reused") is True
+        for item in result.observations
+    )
+
+
 def test_kernel_projects_prior_actions_and_observations_into_next_context() -> None:
     tools = RecordingTools(
         [
@@ -292,8 +420,16 @@ def test_same_content_artifact_can_be_bound_to_multiple_observations(
     )
     model = QueueModel(
         [
-            AgentAction(kind=ActionKind.TOOL, tool_id="shell.execute"),
-            AgentAction(kind=ActionKind.TOOL, tool_id="shell.execute"),
+            AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="shell.execute",
+                arguments={"command": "first"},
+            ),
+            AgentAction(
+                kind=ActionKind.TOOL,
+                tool_id="shell.execute",
+                arguments={"command": "second"},
+            ),
             AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
         ]
     )

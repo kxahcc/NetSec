@@ -54,10 +54,12 @@ Runtime V3 has exactly one capability catalog. The former V2 ToolSpec bridge,
 they created a second model-visible tool system and repeatedly pulled V2 parser,
 cleanup and workflow state back into V3.
 
-Professional local tools are reached through `shell.exec` and discovered from
-the stable command catalog plus their normal `--help` output. Reusable programmatic
-tool families are declared directly as V3 capability descriptors with provider
-handlers. Remote tools enter only through configured MCP adapters. V2 ToolSpecs
+Professional local tools are reached through `shell.exec`/`exec.process.run` and
+discovered from the stable command catalog plus their normal `--help` output.
+Reusable programmatic tool families are declared directly as V3 capability
+descriptors with provider handlers; `web-api` includes the generic persistent
+browser form-login capability `web.session.login`. Remote tools enter only
+through configured MCP adapters. V2 ToolSpecs
 are not imported by V3 and cannot become model-facing capabilities by adding a
 migration entry.
 

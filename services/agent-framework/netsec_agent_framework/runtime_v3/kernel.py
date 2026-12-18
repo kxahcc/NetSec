@@ -46,7 +46,7 @@ from .ports import (
 )
 from .memory import NullMemoryPort
 from .context import RuntimeV3ContextBuilder
-from .capabilities import capabilities_after_preflight
+from .capabilities import capabilities_after_preflight, resolve_effect_class
 from .errors import (
     DeadlineExceededError,
     ModelProtocolError,
@@ -187,6 +187,8 @@ class AgentKernel:
         self._tasks: dict[str, TaskSpec] = {}
         self._steps_by_run: dict[str, list[AgentStep]] = {}
         self._transcripts: dict[str, list[dict[str, Any]]] = {}
+        self._tool_result_cache: dict[str, dict[str, Observation]] = {}
+        self._tool_state_epoch: dict[str, int] = {}
 
     def _capabilities_for_task(
         self, task: TaskSpec
@@ -388,6 +390,254 @@ class AgentKernel:
                 "capability_id": observation.source_capability,
             }
         return {"pending": pending}
+
+    @staticmethod
+    def _tool_action_signature(action: AgentAction) -> str:
+        visible_arguments = {
+            str(key): value
+            for key, value in action.arguments.items()
+            if str(key).casefold() not in PLATFORM_ONLY_MODEL_FIELDS
+        }
+        encoded = json.dumps(
+            {
+                "capability_id": action.tool_id,
+                "arguments": visible_arguments,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _action_effect_class(
+        action: AgentAction,
+        capabilities: Sequence[CapabilityDescriptor],
+    ) -> EffectClass:
+        capability = next(
+            (item for item in capabilities if item.capability_id == action.tool_id),
+            None,
+        )
+        if capability is None:
+            return EffectClass.EXTERNAL_SIDE_EFFECT
+        return resolve_effect_class(capability, action.arguments)
+
+    def _tool_cache_key(
+        self,
+        run_id: str,
+        action: AgentAction,
+        capabilities: Sequence[CapabilityDescriptor],
+    ) -> tuple[str, EffectClass]:
+        effect = self._action_effect_class(action, capabilities)
+        signature = self._tool_action_signature(action)
+        if effect == EffectClass.READ_ONLY:
+            epoch = self._tool_state_epoch.get(run_id, 0)
+            return f"read:{epoch}:{signature}", effect
+        return f"{effect.value}:{signature}", effect
+
+    def _cached_tool_result(
+        self,
+        run_id: str,
+        action: AgentAction,
+        capabilities: Sequence[CapabilityDescriptor],
+    ) -> Observation | None:
+        key, _effect = self._tool_cache_key(run_id, action, capabilities)
+        return self._tool_result_cache.get(run_id, {}).get(key)
+
+    def _remember_tool_result(
+        self,
+        run_id: str,
+        action: AgentAction,
+        capabilities: Sequence[CapabilityDescriptor],
+        observation: Observation,
+    ) -> None:
+        if observation.status == "pending":
+            return
+        if observation.retryable and observation.kind != "baseline_required":
+            return
+        key, effect = self._tool_cache_key(run_id, action, capabilities)
+        cache = self._tool_result_cache.setdefault(run_id, {})
+        cache[key] = observation
+        if effect == EffectClass.READ_ONLY:
+            if observation.status == "ok" and observation.error_code is None:
+                for cached_key, cached in list(cache.items()):
+                    if cached.kind == "baseline_required":
+                        cache.pop(cached_key, None)
+            if observation.payload.get("cleanup_verified") is True:
+                for cached_key in list(cache):
+                    if not cached_key.startswith("read:"):
+                        cache.pop(cached_key, None)
+            return
+        epoch = self._tool_state_epoch.get(run_id, 0) + 1
+        self._tool_state_epoch[run_id] = epoch
+        current_prefix = f"read:{epoch}:"
+        for cached_key in list(cache):
+            if cached_key.startswith("read:") and not cached_key.startswith(
+                current_prefix
+            ):
+                cache.pop(cached_key, None)
+
+    def _reused_observation(
+        self,
+        original: Observation,
+        *,
+        run_id: str,
+        step: int,
+    ) -> Observation:
+        output_excerpt = str(original.payload.get("output_excerpt") or "")
+        return original.model_copy(
+            update={
+                "observation_id": f"obs-{run_id}-{step}-reused",
+                "run_id": run_id,
+                "step": step,
+                "summary": (
+                    "Previously obtained result reused without re-execution: "
+                    + original.summary[:3500]
+                ),
+                "artifact_refs": (),
+                "budget_consumed": False,
+                "retryable": False,
+                "side_effect_possible": False,
+                "cleanup_required": False,
+                "payload": {
+                    "output_excerpt": output_excerpt,
+                    "cache_reused": True,
+                },
+            }
+        )
+
+    def _restore_tool_result_cache(
+        self,
+        run_id: str,
+        events: Sequence[RunEvent],
+        capabilities: Sequence[CapabilityDescriptor],
+    ) -> None:
+        self._tool_result_cache[run_id] = {}
+        self._tool_state_epoch[run_id] = 0
+        actions_by_id: dict[str, AgentAction] = {}
+        action_steps: dict[str, int] = {}
+        accepted_by_step: dict[int, AgentAction] = {}
+        for event in events:
+            payload = event.payload
+            if event.event_type == RunEventType.MODEL_DECISION:
+                raw = payload.get("action")
+                if isinstance(raw, Mapping):
+                    try:
+                        action = AgentAction.model_validate(raw)
+                    except ValueError:
+                        continue
+                    action_id = str(payload.get("action_id") or event.action_id)
+                    actions_by_id[action_id] = action
+                    action_steps[action_id] = int(payload.get("step") or 0)
+            elif event.event_type == RunEventType.ACTION_ACCEPTED:
+                action_id = str(payload.get("action_id") or event.action_id)
+                action = actions_by_id.get(action_id)
+                if action is not None and action.kind == ActionKind.TOOL:
+                    accepted_by_step[action_steps.get(action_id, 0)] = action
+            elif event.event_type == RunEventType.OBSERVATION_RECORDED:
+                raw = payload.get("observation")
+                if not isinstance(raw, Mapping):
+                    continue
+                try:
+                    observation = Observation.model_validate(raw)
+                except ValueError:
+                    continue
+                action = accepted_by_step.pop(observation.step, None)
+                if action is not None:
+                    self._remember_tool_result(
+                        run_id,
+                        action,
+                        capabilities,
+                        observation,
+                    )
+
+    def _reuse_cached_tool_if_available(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        action_id: str,
+        capabilities: Sequence[CapabilityDescriptor],
+        observations: list[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> bool:
+        if action.kind != ActionKind.TOOL:
+            return False
+        effect = self._action_effect_class(action, capabilities)
+        if (
+            effect != EffectClass.READ_ONLY
+            and self._mutation_state(observations).get("pending")
+        ):
+            return False
+        cached = self._cached_tool_result(run_id, action, capabilities)
+        if cached is None:
+            return False
+        reused = self._reused_observation(cached, run_id=run_id, step=step)
+        summary = (
+            "duplicate tool action suppressed; cached prior observation "
+            "reused without re-execution"
+        )
+        self._append_event(
+            run_id,
+            RunEventType.ACTION_REJECTED,
+            {
+                "action_id": action_id,
+                "kind": action.kind.value,
+                "summary": summary,
+            },
+            actor="platform",
+            idempotency_key=f"action:{action_id}",
+        )
+        self._record_step(
+            run_id=run_id,
+            step=step,
+            status="rejected",
+            action_id=action_id,
+            summary=summary,
+        )
+        observations.append(reused)
+        self._record_observation(
+            run_id,
+            step,
+            reused,
+            next_step=step + 1,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
+        return True
+
+    def _record_model_decision(
+        self,
+        *,
+        run_id: str,
+        step: int,
+        action: AgentAction,
+        action_id: str,
+    ) -> None:
+        model_usage = dict(getattr(self.model, "last_usage", {}) or {})
+        self._append_event(
+            run_id,
+            RunEventType.MODEL_DECISION,
+            {
+                "step": step,
+                "action": action.model_dump(mode="json"),
+                "action_id": action_id,
+                "usage": model_usage,
+                "model_invocation": bool(
+                    getattr(self.model, "last_model_invocation", True)
+                ),
+            },
+            actor="model",
+            idempotency_key=f"model:{run_id}:{step}",
+        )
+        self._record_transcript_action(
+            run_id,
+            step=step,
+            action_id=action_id,
+            action=action,
+        )
 
     @staticmethod
     def _claim_evidence_refs(
@@ -1862,7 +2112,8 @@ class AgentKernel:
         pending: Mapping[str, Any] | None,
         observations: list[Observation],
         latest_evaluator: EvaluatorFeedback | None,
-    ) -> None:
+        capabilities: Sequence[CapabilityDescriptor],
+    ) -> Observation | None:
         platform_only_arguments = platform_only_fields(action.arguments)
         if platform_only_arguments:
             observation = Observation(
@@ -1888,7 +2139,7 @@ class AgentKernel:
                 observations=observations,
                 latest_evaluator=latest_evaluator,
             )
-            return
+            return observation
         if rejected:
             observation = Observation(
                 observation_id=f"obs-{run_id}-{step}-capability",
@@ -1910,7 +2161,7 @@ class AgentKernel:
                 observations=observations,
                 latest_evaluator=latest_evaluator,
             )
-            return
+            return observation
         assert pending is not None
         started_invocation = ToolInvocation.model_validate(
             pending["invocation"]
@@ -1982,7 +2233,13 @@ class AgentKernel:
             observations=observations,
             latest_evaluator=latest_evaluator,
         )
-        return
+        self._remember_tool_result(
+            run_id,
+            action,
+            capabilities,
+            observation,
+        )
+        return observation
 
     def _close_snapshot(
         self,
@@ -2164,7 +2421,10 @@ class AgentKernel:
         )
         cleanup_required = (
             capability is None
-            or capability.effect_class != EffectClass.READ_ONLY
+            or (
+                capability.effect_class != EffectClass.READ_ONLY
+                and capability.metadata.get("requires_cleanup", True) is not False
+            )
         )
         self._append_event(
             run_id,
@@ -2509,6 +2769,7 @@ class AgentKernel:
                     RunEventType.RUN_CANCELLED,
                 }:
                     continue
+            self._restore_tool_result_cache(run_id, existing, capabilities)
             latest_state_event = next(
                 (
                     event
@@ -2714,24 +2975,8 @@ class AgentKernel:
                 continue
 
             action_id = _action_id(run_id, step, action)
-            model_usage = dict(getattr(self.model, "last_usage", {}) or {})
-            self._append_event(
-                run_id,
-                RunEventType.MODEL_DECISION,
-                {
-                    "step": step,
-                    "action": action.model_dump(mode="json"),
-                    "action_id": action_id,
-                    "usage": model_usage,
-                    "model_invocation": bool(
-                        getattr(self.model, "last_model_invocation", True)
-                    ),
-                },
-                actor="model",
-                idempotency_key=f"model:{run_id}:{step}",
-            )
-            self._record_transcript_action(
-                run_id,
+            self._record_model_decision(
+                run_id=run_id,
                 step=step,
                 action_id=action_id,
                 action=action,
@@ -2742,6 +2987,16 @@ class AgentKernel:
                 action.kind == ActionKind.TOOL
                 and action.tool_id not in available_ids
             )
+            if not rejected and self._reuse_cached_tool_if_available(
+                    run_id=run_id,
+                    step=step,
+                    action_id=action_id,
+                    action=action,
+                    capabilities=capabilities,
+                    observations=observations,
+                    latest_evaluator=latest_evaluator,
+            ):
+                continue
             pending = None
             if not rejected and action.kind == ActionKind.TOOL:
                 invocation = ToolInvocation(
@@ -2916,6 +3171,7 @@ class AgentKernel:
                     pending=pending,
                     observations=observations,
                     latest_evaluator=latest_evaluator,
+                    capabilities=capabilities,
                 )
                 continue
 
