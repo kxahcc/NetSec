@@ -44,8 +44,8 @@ _CORE_DEFINITIONS: tuple[RuntimeV3ModelRoleDefinition, ...] = (
         domains=("general",),
         summary=(
             "Primary Runtime V3 agent. It understands the objective, plans the "
-            "investigation, selects capabilities, delegates when useful and "
-            "drives the run to an evidence-bound result."
+            "investigation, selects capabilities and drives the run to an "
+            "evidence-bound result."
         ),
     ),
     RuntimeV3ModelRoleDefinition(

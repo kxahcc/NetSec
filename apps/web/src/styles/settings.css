@@ -613,6 +613,10 @@
   gap: 0.9rem;
   align-content: start;
   min-width: 0;
+  max-height: 760px;
+  overflow-y: auto;
+  padding-right: 0.35rem;
+  scrollbar-gutter: stable;
 }
 
 .role-profile-group {
