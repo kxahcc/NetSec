@@ -20,6 +20,14 @@ ReportView
 The UI must not import obligation/debt/settlement/repair types or infer success
 from model text.
 
+Product-level entity ownership, cross-page navigation, WorkSession separation
+and project/global resource layering follow
+[`../design/product-blueprint.md`](../design/product-blueprint.md). This file
+remains the authority for the canonical Run ViewModel and field mapping. Page
+names and scope descriptions later in this document that still mention a
+global Task Center or the current Scope page describe migration status until
+the corresponding product module is implemented.
+
 ## Compatibility matrix
 
 | Legacy API field | V3 projection | Compatibility rule |

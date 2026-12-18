@@ -23,6 +23,13 @@ PHASE8_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "19-phase-8-cutover.m
 ARCHITECTURE_MAP = (
     ROOT / "docs" / "runtime-v3-contracts" / "21-runtime-architecture-map.md"
 )
+FRONTEND_VIEWMODEL_CONTRACT = (
+    ROOT / "docs" / "runtime-v3-contracts" / "07-frontend-run-viewmodel.md"
+)
+PRODUCT_BLUEPRINT = ROOT / "docs" / "design" / "product-blueprint.md"
+PRODUCT_BLUEPRINT_AUDIT = (
+    ROOT / "docs" / "audit" / "product-blueprint-audit-2026-12-18.md"
+)
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -224,4 +231,41 @@ def test_phase8_and_architecture_map_use_scoped_release_evidence() -> None:
     assert "Provider adaptation" in architecture
     assert "Phase 8 blocking" in architecture
     assert "21-runtime-architecture-map.md" in index
+
+
+def test_product_blueprint_is_the_supported_overall_product_baseline() -> None:
+    plan = " ".join(PLAN.read_text(encoding="utf-8-sig").split())
+    blueprint = " ".join(PRODUCT_BLUEPRINT.read_text(encoding="utf-8").split())
+    audit = " ".join(PRODUCT_BLUEPRINT_AUDIT.read_text(encoding="utf-8").split())
+    design_index = (ROOT / "docs" / "design" / "README.md").read_text(
+        encoding="utf-8"
+    )
+    frontend_contract = FRONTEND_VIEWMODEL_CONTRACT.read_text(encoding="utf-8")
+
+    assert PRODUCT_BLUEPRINT.is_file()
+    assert PRODUCT_BLUEPRINT_AUDIT.is_file()
+    assert "docs/design/product-blueprint.md" in plan
+    assert "docs/audit/product-blueprint-audit-2026-12-18.md" in plan
+    assert "overall product blueprint amendment" in plan
+    assert "product-blueprint.md" in design_index
+    assert "../design/product-blueprint.md" in frontend_contract
+
+    for marker in (
+        "Status: overall design baseline accepted after audit (2026-12-18).",
+        "### 3.4 WorkSession kinds",
+        "`agent_chat`",
+        "`professional_task`",
+        "Professional Mode never creates a project",
+        "Projects do not have a Benchmark mode",
+        "### 3.6 Resource layering",
+        "## 6. Page blueprints (overall)",
+        "## 8. Capability result collection contract",
+        "UI element -> product read field -> API projection -> runtime/capability producer -> test/fixture",
+        "## 11. Module breakdown and implementation sequence",
+    ):
+        assert marker in blueprint, marker
+
+    assert "The overall product blueprint passes the structural design audit" in audit
+    assert "The current implementation is not yet aligned" in audit
+    assert "No live run was started" in audit
 
