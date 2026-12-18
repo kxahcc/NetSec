@@ -107,9 +107,15 @@ def _compose_capability_policy(
 ) -> CapabilityAccessPolicy:
     denied = tuple(sorted({item for policy in policies for item in policy.denied_capability_ids}))
     discovery = all(policy.discovery_enabled for policy in policies)
+    authorization_mode = (
+        "open"
+        if all(policy.authorization_mode == "open" for policy in policies)
+        else "standard"
+    )
     if all(policy.allow_all for policy in policies):
         return CapabilityAccessPolicy(
             allow_all=True,
+            authorization_mode=authorization_mode,
             discovery_enabled=discovery,
             denied_capability_ids=denied,
         )
@@ -118,6 +124,7 @@ def _compose_capability_policy(
         policy = restricted[0]
         return CapabilityAccessPolicy(
             allow_all=False,
+            authorization_mode=authorization_mode,
             discovery_enabled=discovery,
             allowed_domains=tuple(sorted(set(policy.allowed_domains))),
             allowed_capability_ids=tuple(sorted(set(policy.allowed_capability_ids))),
@@ -134,6 +141,7 @@ def _compose_capability_policy(
         allowed_capabilities = current if allowed_capabilities is None else allowed_capabilities & current
     return CapabilityAccessPolicy(
         allow_all=False,
+        authorization_mode=authorization_mode,
         discovery_enabled=discovery,
         allowed_capability_ids=tuple(sorted(allowed_capabilities or ())),
         denied_capability_ids=denied,

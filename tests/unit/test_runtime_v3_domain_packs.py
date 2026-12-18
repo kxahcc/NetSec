@@ -53,7 +53,7 @@ class DiscoveryModel:
     ) -> AgentAction:
         active = {item.capability_id for item in capabilities}
         if self.phase == 0:
-            assert active == {"capability.search", "artifact.read"}
+            assert {"capability.search", "artifact.read"} <= active
             self.phase = 1
             return AgentAction(
                 kind=ActionKind.TOOL,
@@ -111,6 +111,8 @@ def _run(
         environment=ExecutionEnvironmentSpec(
             environment_id="local",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_shell=True,
+            supports_persistent_workspace=True,
         ),
         policy=PolicyEngine(
             scope=ScopeEnvelope(("https://target.test",)),
@@ -282,6 +284,7 @@ def test_whitebox_missing_file_is_a_normal_observation_not_a_crash(tmp_path: Pat
         environment=ExecutionEnvironmentSpec(
             environment_id="local",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_persistent_workspace=True,
         ),
         policy=PolicyEngine(scope=ScopeEnvelope(()), workspace=workspace),
         artifacts=ArtifactStore(tmp_path / "artifacts"),
@@ -326,6 +329,7 @@ def test_http_host_header_cannot_rebind_the_authorized_authority(tmp_path: Path)
         environment=ExecutionEnvironmentSpec(
             environment_id="local",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_browser=True,
         ),
         policy=PolicyEngine(
             scope=ScopeEnvelope(("https://allowed.test",)),
@@ -891,6 +895,7 @@ def test_web_session_login_discovers_form_and_persists_without_cleanup_debt(
         environment=ExecutionEnvironmentSpec(
             environment_id="local",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_browser=True,
         ),
         policy=PolicyEngine(
             scope=ScopeEnvelope(("https://target.test",)),

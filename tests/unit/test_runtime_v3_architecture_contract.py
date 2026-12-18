@@ -191,6 +191,7 @@ def test_core_loop_has_no_security_domain_branches_or_tool_sequences() -> None:
         "termination.py",
         "evidence.py",
         "action_contract.py",
+        "base_tools.py",
     ):
         tree = ast.parse((RUNTIME / name).read_text(encoding="utf-8"))
         for node in ast.walk(tree):

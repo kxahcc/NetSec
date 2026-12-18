@@ -12,6 +12,7 @@ from netsec_runtime_v3_contracts import (
     PLATFORM_ONLY_MODEL_FIELDS,
     ActionKind,
     CapabilityDescriptor,
+    is_resident_base_capability,
     platform_only_fields,
 )
 
@@ -351,7 +352,13 @@ def native_action_tools(
     capability_names: dict[str, str] = {}
     control_names: dict[str, ActionKind] = {}
     if ActionKind.TOOL in allowed:
-        for capability in sorted(capabilities, key=lambda item: item.capability_id):
+        for capability in sorted(
+            capabilities,
+            key=lambda item: (
+                0 if is_resident_base_capability(item) else 1,
+                item.capability_id,
+            ),
+        ):
             name = capability_tool_name(capability.capability_id)
             capability_names[name] = capability.capability_id
             tools.append(

@@ -264,6 +264,8 @@ def test_openai_compatible_portable_provider_runs_real_agent_loop(
                 "kind": "local_vm",
                 "network_policy": "operator_trusted",
                 "filesystem_policy": "run_workspace",
+                "supports_shell": True,
+                "supports_persistent_workspace": True,
             },
         }
         challenge_path.write_text(yaml.safe_dump(challenge), encoding="utf-8")

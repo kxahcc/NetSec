@@ -5265,6 +5265,55 @@ Guard 调整说明：
   migration contracts：`57 passed`。
 - Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
 
+### R282 H3.1 常驻基础工具、preflight 与 open/full 授权收口（2026-12-18）
+
+H3.1 的根因缺口是：Runtime V3 虽已有统一 Capability/Pack 机制，但 Level 0 基础工具仍藏在
+`web-api` / `exec-whitebox` 等需激活 Pack 中，没有独立 resident 身份；环境 feature 未参与
+preflight；ToolRuntime 不执行 `CapabilityAccessPolicy`，特殊路径（`artifact.read`）也未经过
+显式 deny；模型看不到 unavailable 的 capability health。直接给某类题目补工具或分支会继续扩张
+Workflow 债务，因此本轮以“resident capability 数据 + 统一执行边界”收口。
+
+实现内容：
+
+- `netsec_runtime_v3_contracts.base_tools` 固化 resident base ID 与 environment feature
+  需求清单；覆盖 capability/artifact、shell/process/Python/QuickJS、workspace read/write、
+  HTTP 与 browser/session descriptors。
+- `CapabilityPackRegistry` 支持 `resident_capability_ids`：未激活任何 Pack 时 resident
+  descriptors 已进入目录；pack 授权/激活只控制 specialist 部分，不能隐藏基础工具。
+- Browser descriptors 始终注册，驱动缺失由 preflight 报 unavailable；新增
+  `python.execute` 经配置的 process provider/runner 执行，不绕过执行环境。
+- `CapabilityRegistry.preflight/resolve` 与 `ToolRuntime.execute` 统一检查 environment feature；
+  参数校验先于环境判断，保持错误语义稳定。`ToolRuntimeAdapter` 返回完整注册目录供
+  ContextBuilder 投影 health/guidance，Kernel 仍只把 available 能力放入可调用 tool schema。
+- `native_action_tools` 采用 resident-first 稳定排序；Pack 激活只在尾部追加 specialist schema，
+  不移动既有 resident tool 位置。
+- `ToolRuntime` 在统一入口执行 `CapabilityAccessPolicy`；Preset/Role allowlist 不能隐藏基础
+  工具，显式 deny 对普通工具及 `artifact.read` 等专用路径均返回 `POLICY_BLOCKED`。
+- `CapabilityAccessPolicy` 新增 `authorization_mode: standard | open`；组合策略只有全部为
+  open 才保持 open。open 模式对授权 scope 内、环境支持的 resident base tool 采用
+  `policy_approved` 平台审批并持久化为 `approval_source=platform_policy`，但 scope、raw
+  execution trust、baseline/cleanup/readback 和显式 deny 保持硬边界。
+
+Guard 调整说明：
+
+- 旧 domain/tool-runtime/browser fixtures 未声明 `supports_shell`、`supports_persistent_workspace`
+  或 `supports_browser`，隐含“环境 feature 不参与执行”。H3.1 后这些字段是真实执行合同，
+  相关 fixture 已显式声明支持，不删除环境校验。
+- 旧 Domain DiscoveryModel 断言首轮只有 `capability.search + artifact.read`；R0 D-07 要求
+  resident base tools 从 turn zero 存在，现改为断言核心搜索/证据入口与 resident 集合并存。
+- Architecture guard 将 `base_tools.py` 纳入禁止 task-type 分支/固定工具序列扫描，确保基础
+  工具继续是数据与统一合同，不退化成 workflow DSL。
+
+定向验证：
+
+- 新增 `test_runtime_v3_base_tools.py`：8 个用例覆盖无 Pack resident 注册、schema 稳定、
+  环境不可用说明/执行阻断、allowlist 不隐藏/显式 deny、open 平台自动审批、standard 人工
+  审批、scope/cleanup/deny 硬边界及 Python base tool。
+- Runtime V3 全量：`749 passed, 2 skipped`。
+- `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture /
+  migration contracts：`57 passed`。
+- Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
+
 ### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
 
 `reporting.py` 仍同时承载报告 DTO、旧 snapshot 兼容、事实投影、正文生成和 Markdown

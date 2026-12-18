@@ -237,6 +237,7 @@ def test_real_domain_pack_holdout_uses_actual_handlers_and_evidence(
             kind=ExecutionEnvironmentKind.LOCAL_VM,
             supports_shell=True,
             supports_binary_execution=True,
+            supports_persistent_workspace=True,
         ),
         policy=PolicyEngine(
             scope=ScopeEnvelope(scope_targets),

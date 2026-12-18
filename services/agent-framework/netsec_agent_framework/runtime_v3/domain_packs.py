@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -13,9 +14,11 @@ from netsec_runtime_v3_contracts import (
     CapabilityPackDefinition,
     CapabilityProviderKind,
     EffectClass,
+    RESIDENT_BASE_CAPABILITY_IDS,
     TaskSpec,
 )
 
+from .base_tools import browser_base_capabilities, python_base_capability
 from .capability_packs import CapabilityPack, CapabilityPackRegistry
 from .advanced_security_packs import build_advanced_security_packs
 from .ad_ldif_pack import build_ad_ldif_pack
@@ -390,6 +393,11 @@ def build_domain_pack_registry(
         active_process_provider == CapabilityProviderKind.NATIVE_PROCESS
     ):
         active_process_runner = LocalProcessRunner()
+    python_binary = (
+        sys.executable
+        if isinstance(active_process_runner, LocalProcessRunner)
+        else "python3"
+    )
     http_sessions: dict[str, dict[str, dict[str, str]]] = {}
     http_sessions_lock = RLock()
 
@@ -613,6 +621,37 @@ def build_domain_pack_registry(
                 "stderr": result.stderr,
             },
         }
+
+    def python_execute(arguments, task, provider):
+        del task, provider
+        runner = active_process_runner or LocalProcessRunner()
+        try:
+            result = runner.run(
+                [python_binary, "-c", str(arguments["script"])],
+                cwd=str(workspace),
+            )
+        except ToolTimeoutError as exc:
+            return {
+                "kind": "python_error",
+                "status": "error",
+                "error_code": "timeout",
+                "retryable": True,
+                "summary": str(exc),
+            }
+        return {
+            "kind": "python_result",
+            "status": "ok" if result.exit_code == 0 else "error",
+            "summary": (
+                result.stdout
+                or result.stderr
+                or f"python exited {result.exit_code}"
+            )[:500],
+            "payload": {
+                "exit_code": result.exit_code,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+            },
+        }
     external_handlers = (
         build_external_domain_handlers(
             active_process_runner,
@@ -690,88 +729,7 @@ def build_domain_pack_registry(
             },
         ),
     )
-    if browser is not None:
-        web_caps += (
-            _descriptor(
-                "web.session.login",
-                ("web", "auth", "browser", "session"),
-                "Authenticate through a web application's form login in the task-scoped persistent browser session. Discovers visible username/password/submit fields generically, submits credentials, waits for navigation, and returns the resulting page evidence without echoing credentials.",
-                scope_type="network",
-                effect=EffectClass.EXTERNAL_SIDE_EFFECT,
-                risk="high",
-                supports_cleanup=False,
-                metadata={
-                    "requires_cleanup": False,
-                    "implicit_session": True,
-                },
-                input_schema={
-                    "url": {"type": "string", "required": True},
-                    "username": {"type": "string", "required": True},
-                    "password": {"type": "string", "required": True},
-                    "username_selector": {"type": "string", "required": False},
-                    "password_selector": {"type": "string", "required": False},
-                    "submit_selector": {"type": "string", "required": False},
-                },
-            ),
-            _descriptor(
-                "web.browser.inspect",
-                ("web", "browser"),
-                "Create, navigate or inspect a persistent browser session.",
-                scope_type="network",
-                metadata={
-                    "target_free_operations": ["create", "close", "list"],
-                    "implicit_session": True,
-                },
-                input_schema={
-                    "operation": {"type": "string", "required": False},
-                    "url": {"type": "string", "required": False},
-                    "selector": {"type": "string", "required": False},
-                },
-            ),
-            _descriptor(
-                "web.browser.evaluate",
-                ("web", "browser"),
-                "Execute JavaScript in an existing browser session. Arbitrary JavaScript may cause target side effects, so approval and cleanup proof are required.",
-                scope_type="network",
-                effect=EffectClass.EXTERNAL_SIDE_EFFECT,
-                risk="high",
-                supports_cleanup=True,
-                metadata={"implicit_session": True},
-                input_schema={
-                    "expression": {"type": "string", "required": True},
-                },
-            ),
-            _descriptor(
-                "web.browser.interact",
-                ("web", "browser"),
-                "Interact with a persistent browser session using click, fill, press or wait.",
-                scope_type="network",
-                effect=EffectClass.EXTERNAL_SIDE_EFFECT,
-                risk="high",
-                supports_cleanup=True,
-                metadata={
-                    "implicit_session": True,
-                    "effect_policy": {
-                        "argument": "operation",
-                        "default_effect": "external_side_effect",
-                        "rules": [
-                            {
-                                "values": ["fill", "wait"],
-                                "effect_class": "read_only",
-                            }
-                        ],
-                    },
-                },
-                input_schema={
-                    "operation": {"type": "string", "required": True},
-                    "url": {"type": "string", "required": False},
-                    "selector": {"type": "string", "required": False},
-                    "value": {"type": "string", "required": False},
-                    "expression": {"type": "string", "required": False},
-                    "key": {"type": "string", "required": False},
-                },
-            ),
-        )
+    web_caps += browser_base_capabilities()
     packs = [
         CapabilityPack(
             CapabilityPackDefinition(
@@ -865,6 +823,7 @@ def build_domain_pack_registry(
                             "path": {"type": "string", "required": True},
                         },
                     ),
+                    python_base_capability(python_binary),
                     CapabilityDescriptor(
                         capability_id="quickjs.execute",
                         domains=("quickjs", "compute", "exec"),
@@ -886,6 +845,7 @@ def build_domain_pack_registry(
                     {
                         "shell.exec": {active_process_provider: shell_exec},
                         "exec.process.run": {active_process_provider: process},
+                        "python.execute": {active_process_provider: python_execute},
                     }
                     if active_process_runner is not None
                     else {}
@@ -1272,6 +1232,7 @@ def build_domain_pack_registry(
     packs.extend(extra_packs)
     return CapabilityPackRegistry(
         packs,
+        resident_capability_ids=tuple(sorted(RESIDENT_BASE_CAPABILITY_IDS)),
         initial_pack_ids=(),
         allowed_pack_ids=allowed_pack_ids,
     )

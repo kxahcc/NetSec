@@ -244,6 +244,8 @@ def test_domain_agent_profiles_project_role_skills_and_expected_capabilities(
     environment = ExecutionEnvironmentSpec(
         environment_id="domain-agent-local",
         kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_shell=True,
+            supports_persistent_workspace=True,
     )
     builder = RuntimeV3ContextBuilder().with_role_catalog(
         surfaces.role_catalog()

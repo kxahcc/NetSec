@@ -8,6 +8,8 @@ from typing import Any, Iterable, Literal, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .base_tools import is_resident_base_capability
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -487,6 +489,7 @@ class SkillReference(V3Model):
 
 class CapabilityAccessPolicy(V3Model):
     allow_all: bool = True
+    authorization_mode: Literal["standard", "open"] = "standard"
     discovery_enabled: bool = True
     allowed_domains: tuple[str, ...] = Field(default_factory=tuple)
     allowed_capability_ids: tuple[str, ...] = Field(default_factory=tuple)
@@ -495,7 +498,11 @@ class CapabilityAccessPolicy(V3Model):
     def allows(self, capability: CapabilityDescriptor) -> bool:
         if capability.capability_id in self.denied_capability_ids:
             return False
-        if "core" in capability.domains:
+        if (
+            self.authorization_mode == "open"
+            or "core" in capability.domains
+            or is_resident_base_capability(capability)
+        ):
             return True
         if self.allow_all:
             return True

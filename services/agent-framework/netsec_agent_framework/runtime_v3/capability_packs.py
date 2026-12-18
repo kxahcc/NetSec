@@ -36,6 +36,7 @@ class CapabilityPackRegistry(CapabilityRegistry):
         *,
         core_capabilities: Sequence[CapabilityDescriptor] = (),
         core_handlers: Mapping[CapabilityProviderKind, CapabilityHandler] | None = None,
+        resident_capability_ids: Sequence[str] = (),
         initial_pack_ids: Sequence[str] = (),
         allowed_pack_ids: Sequence[str] | None = None,
     ) -> None:
@@ -152,6 +153,14 @@ class CapabilityPackRegistry(CapabilityRegistry):
             capability for pack in packs for capability in pack.definition.capabilities
         )
         super().__init__(capabilities, self._core_handlers)
+        resident_ids = frozenset(str(item) for item in resident_capability_ids)
+        unknown_resident = sorted(resident_ids - set(self._capabilities))
+        if unknown_resident:
+            raise ValueError(
+                "resident base capabilities are not registered: "
+                + ",".join(unknown_resident)
+            )
+        self._resident_capability_ids = resident_ids
         for pack in packs:
             if pack.cleanup is not None:
                 self.register_cleanup(pack.cleanup)
@@ -186,6 +195,10 @@ class CapabilityPackRegistry(CapabilityRegistry):
     def active_pack_ids(self) -> tuple[str, ...]:
         with self._lock:
             return tuple(sorted(self._active_pack_ids))
+
+    @property
+    def resident_capability_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._resident_capability_ids))
 
     @property
     def installed_pack_ids(self) -> tuple[str, ...]:
@@ -323,6 +336,13 @@ class CapabilityPackRegistry(CapabilityRegistry):
         selected: list[CapabilityDescriptor] = [
             item for item in self._capabilities.values() if "core" in item.domains
         ]
+        selected.extend(
+            self._capabilities[capability_id]
+            for capability_id in sorted(self._resident_capability_ids)
+            if capability_id not in {
+                item.capability_id for item in selected
+            }
+        )
         selected.extend(self._core_capabilities)
         for pack_id in sorted(active):
             pack = self._packs.get(pack_id)
@@ -330,7 +350,12 @@ class CapabilityPackRegistry(CapabilityRegistry):
                 selected.extend(pack.definition.capabilities)
         if task.capability_ids:
             wanted = set(task.capability_ids)
-            selected = [item for item in selected if item.capability_id in wanted]
+            selected = [
+                item
+                for item in selected
+                if item.capability_id in wanted
+                or item.capability_id in self._resident_capability_ids
+            ]
         visible = tuple({item.capability_id: item for item in selected}.values())
         if include_hidden:
             return visible

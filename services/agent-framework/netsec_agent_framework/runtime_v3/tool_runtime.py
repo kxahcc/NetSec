@@ -12,6 +12,7 @@ from netsec_runtime_v3_contracts import (
     AgentAction,
     ActionErrorCode,
     ArtifactRef,
+    CapabilityAccessPolicy,
     CapabilityDescriptor,
     EffectClass,
     EvidenceRef,
@@ -21,6 +22,8 @@ from netsec_runtime_v3_contracts import (
     RunEvent,
     RunEventType,
     TaskSpec,
+    environment_support_reason,
+    is_resident_base_capability,
 )
 
 from .arguments import (
@@ -119,6 +122,16 @@ class ToolRuntime:
         capability_id: str,
         arguments: Mapping[str, Any],
     ) -> Observation:
+        registered = self._capability(task, capability_id)
+        if registered is not None:
+            if not self._access_policy(task).allows(registered):
+                return self._error(
+                    run_id,
+                    step,
+                    capability_id,
+                    ActionErrorCode.POLICY_BLOCKED,
+                    f"tool policy denied capability: {capability_id}",
+                )
         if capability_id == "artifact.read":
             observation = self._read_artifact(
                 run_id=run_id,
@@ -275,6 +288,18 @@ class ToolRuntime:
                 ActionErrorCode.INVALID_ARGUMENT,
                 str(exc),
             )
+        environment_reason = environment_support_reason(
+            capability_id,
+            self.environment,
+        )
+        if environment_reason:
+            return self._error(
+                run_id,
+                step,
+                capability_id,
+                ActionErrorCode.CAPABILITY_UNAVAILABLE,
+                environment_reason,
+            )
         if not target and (
             not capability.requires_scope or capability.scope_type == "none"
         ):
@@ -363,11 +388,17 @@ class ToolRuntime:
         )
         approval: ApprovalDecision | None = None
         if approval_required:
+            access_policy = self._access_policy(task)
+            policy_approved = bool(
+                access_policy.authorization_mode == "open"
+                and is_resident_base_capability(capability)
+            )
             approval = self.approvals.request(
                 action_hash=action_hash,
                 target=policy.normalized_target,
                 risk=capability.risk,
                 scope_hash=self.policy.scope_hash,
+                policy_approved=policy_approved,
             )
             if approval.status != "approved":
                 pending_approval = Observation(
@@ -665,7 +696,7 @@ class ToolRuntime:
 
     def restore_approvals(self, events: Sequence[RunEvent]) -> None:
         requests: dict[str, RunEvent] = {}
-        decisions: dict[str, str] = {}
+        decisions: dict[str, RunEvent] = {}
         for event in events:
             approval_id = str(event.payload.get("approval_id") or "")
             if not approval_id:
@@ -673,9 +704,7 @@ class ToolRuntime:
             if event.event_type == RunEventType.APPROVAL_REQUESTED:
                 requests[approval_id] = event
             elif event.event_type == RunEventType.APPROVAL_DECIDED:
-                decisions[approval_id] = str(
-                    event.payload.get("decision") or "rejected"
-                )
+                decisions[approval_id] = event
         for approval_id, event in requests.items():
             raw_expiry = str(event.payload.get("expires_at") or "")
             try:
@@ -694,9 +723,14 @@ class ToolRuntime:
                 risk=str(event.payload.get("risk") or ""),
                 scope_hash=str(event.payload.get("scope_hash") or ""),
                 expires_at=expires_at,
+                source=str(event.payload.get("source") or ""),
             )
-        for approval_id, decision in decisions.items():
-            self.approvals.restore(approval_id, decision)
+        for approval_id, event in decisions.items():
+            self.approvals.restore(
+                approval_id,
+                str(event.payload.get("decision") or "rejected"),
+                source=str(event.payload.get("source") or ""),
+            )
 
     def _restore_mutations(self, observations: Sequence[Observation]) -> None:
         with self._state_lock:
@@ -1110,6 +1144,14 @@ class ToolRuntime:
         )
 
     @staticmethod
+    def _access_policy(task: TaskSpec) -> CapabilityAccessPolicy:
+        return (
+            task.agent_profile.tool_policy
+            if task.agent_profile is not None
+            else CapabilityAccessPolicy()
+        )
+
+    @staticmethod
     def _target(
         arguments: Mapping[str, Any],
         capability: CapabilityDescriptor,
@@ -1198,17 +1240,8 @@ class ToolRuntimeAdapter:
         self,
         task: TaskSpec,
     ) -> tuple[CapabilityDescriptor, ...]:
-        capabilities = model_visible_capabilities(
+        return model_visible_capabilities(
             self.runtime.registry.capabilities_for_task(task)
-        )
-        health = {
-            item.capability_id: item for item in self.runtime.preflight(task)
-        }
-        return tuple(
-            item
-            for item in capabilities
-            if health.get(item.capability_id) is None
-            or health[item.capability_id].status != "unavailable"
         )
 
     def decide_approval(

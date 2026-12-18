@@ -1,6 +1,6 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
-状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3 已实现并验证；其余 R1 任务为 TODO）。
+状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1 已实现并验证；其余 R1 任务为 TODO）。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -68,7 +68,7 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 | H2.1 | Root/Child AgentInstance、DelegationRequest/Result、Preset×Role×TargetContext×ContinuityMode 冻结解析 | H1.1 | provenance、结构化回执/证据引用/预算/取消/白名单测试 | VERIFIED |
 | H2.2 | 并行只读、租约/心跳、同目标 mutation lock、幂等、审批、清理/readback、取消传播 | H2.1 | 并发/冲突/故障注入/恢复/无重复副作用测试 | VERIFIED |
 | H2.3 | Sustained Operation + Durable Run：持久调度、event cursor/checkpoint、waiting（provider/evaluator/approval）、节点接管、自动续跑/暂停 | H2.1/H2.2 | `h-m3-sustained-operation-design.md`；重启/预留恢复/节点接管/waiting/resume/预算/取消/清理/不误判终态离线 golden trace | VERIFIED |
-| H3.1 | 常驻基础工具注册/preflight、环境不可用/策略拒绝原因、open/full 授权语义、稳定 schema | H1.1 | base tool 合同、环境/策略/approval 测试、cache 稳定测试 | TODO |
+| H3.1 | 常驻基础工具注册/preflight、环境不可用/策略拒绝原因、open/full 授权语义、稳定 schema | H1.1 | `h-m3-base-tools-and-authorization-design.md`；base tool 合同、环境/策略/approval 测试、resident-first schema 稳定性测试 | VERIFIED |
 | H3.2 | Capability/Skill 搜索-激活-粘性、Provider 预检、能力不可用原因、无固定 workflow | H3.1 | pack 激活/缓存/失效/未知 gap 测试、无固定工具序列 | TODO |
 | H4.1 | AgentInstance ContextBuilder：稳定前缀、追加历史、动态尾部、artifact/evidence 指针、checkpoint 压缩 | H2.1/H3.1 | 前缀 hash、append-only、压缩/恢复、cache >=90% 回放测试 | TODO |
 | H4.2 | 四层 Memory、写入/召回/可信提升/过期删除、竞赛关闭跨 Run、跨项目隔离 | H2.1 | 隔离/污染/提升/删除/恢复/secret 测试 | TODO |
@@ -78,13 +78,22 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 | H6.2 | Golden trace/fault injection 汇总与 R1 门禁 | H1–H6.1 | 离线全套测试、无 live；所有未决失败登记 | TODO |
 
 模块详细设计：[`h-m1-configuration-registry-design.md`](h-m1-configuration-registry-design.md)、
-[`h-m2-agent-instance-delegation-design.md`](h-m2-agent-instance-delegation-design.md)。
+[`h-m2-agent-instance-delegation-design.md`](h-m2-agent-instance-delegation-design.md)、
+[`h-m3-base-tools-and-authorization-design.md`](h-m3-base-tools-and-authorization-design.md)。
 截至 2026-12-18，H1.1–H1.3 与 H2.1–H2.2 已按这些设计实现并通过定向与 Runtime V3 回归测试；
 H2.3 已由最小协调器实现：Operation Store 只保存协调状态和租约，RunManager 负责
 start/resume/pause/cancel，RunEvent/checkpoint 继续是执行与终态真相。`revision` 作为 fencing
 epoch，同 owner 续租不变、接管递增；审批 pending 在 Kernel 中立即进入 `awaiting_approval`，
 不会消费后续模型动作。离线覆盖预留后崩溃复用、provider/evaluator 退避恢复、durable approval
 signal、预算/时间窗、取消传播、cleanup guard 和租约接管 fencing；未以 live run 替代回归门。
+
+H3.1 已建立 resident base capability 清单与统一 preflight：基础工具无需 Pack 激活即进入统一
+Capability 目录；环境 feature 缺失或 Provider/handler 不可用会进入模型可见 health/guidance，
+但不会进入可调用 tool schema。Preset/Role allowlist 不能隐藏基础工具，显式 deny 在 ToolRuntime
+执行边界返回 `POLICY_BLOCKED`；`authorization_mode=open` 只对授权 scope 内的 resident base tool
+采用可审计 `platform_policy` 自动审批，scope、raw-execution trust、baseline/cleanup/readback 和
+显式 deny 均保持硬边界。resident tools 在 native schema 中优先稳定排序，Pack 激活只在尾部增加
+specialist tools；Python base tool 经配置的 ExecutionEnvironment 运行。
 
 R1 退出条件：上述任务全部 `VERIFIED`，离线 golden trace、故障注入、恢复、缓存/上下文/记忆/隔离门禁通过；
 不改产品页面代码、不启动 live run 直到 R1 门禁通过。

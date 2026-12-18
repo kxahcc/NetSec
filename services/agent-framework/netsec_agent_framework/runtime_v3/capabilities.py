@@ -16,6 +16,7 @@ from netsec_runtime_v3_contracts import (
     ExecutionEnvironmentSpec,
     Observation,
     TaskSpec,
+    environment_support_reason,
 )
 
 from .arguments import (
@@ -235,6 +236,19 @@ class CapabilityRegistry:
     ) -> tuple[CapabilityPreflightItem, ...]:
         items: list[CapabilityPreflightItem] = []
         for capability in self.capabilities_for_task(task):
+            environment_reason = environment_support_reason(
+                capability.capability_id,
+                environment,
+            )
+            if environment_reason:
+                items.append(
+                    CapabilityPreflightItem(
+                        capability_id=capability.capability_id,
+                        status="unavailable",
+                        reason=environment_reason,
+                    )
+                )
+                continue
             candidates = self._provider_candidates(capability, environment)
             if not candidates:
                 items.append(
@@ -332,6 +346,17 @@ class CapabilityRegistry:
                 environment_id=environment.environment_id,
                 available=False,
                 unavailable_reason="capability is not registered",
+            )
+        environment_reason = environment_support_reason(
+            capability.capability_id,
+            environment,
+        )
+        if environment_reason:
+            return CapabilityResolution(
+                capability_id=capability_id,
+                environment_id=environment.environment_id,
+                available=False,
+                unavailable_reason=environment_reason,
             )
         advertised_candidates = self._provider_candidates(capability, environment)
         candidates = self._viable_provider_candidates(capability, environment)

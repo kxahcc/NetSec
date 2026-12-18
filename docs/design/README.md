@@ -27,6 +27,9 @@ This directory contains maintained design documents that support the root
 - `h-m3-sustained-operation-design.md`: H2.3 detail design for the durable
   Sustained Operation coordinator, bounded Run chain, waiting/resume policy,
   operation-level lease fencing and restart/takeover acceptance matrix.
+- `h-m3-base-tools-and-authorization-design.md`: H3.1 design for resident base
+  capabilities, environment/provider preflight, stable model tool schema and
+  standard/open authorization semantics without bypassing hard boundaries.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent

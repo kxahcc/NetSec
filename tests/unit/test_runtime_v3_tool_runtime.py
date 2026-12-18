@@ -201,6 +201,7 @@ def test_provider_response_target_cannot_override_the_policy_target(
         environment=ExecutionEnvironmentSpec(
             environment_id="local",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_browser=True,
         ),
         policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
         artifacts=ArtifactStore(tmp_path / "artifacts"),
@@ -284,6 +285,7 @@ def test_raw_execution_requires_an_explicit_environment_trust_boundary(
         environment=ExecutionEnvironmentSpec(
             environment_id="unclassified",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_shell=True,
         ),
         policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
         artifacts=ArtifactStore(tmp_path / "artifacts"),
@@ -488,6 +490,7 @@ def test_session_operation_without_url_is_bound_to_the_task_scope(
         environment=ExecutionEnvironmentSpec(
             environment_id="local",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_browser=True,
         ),
         policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
         artifacts=ArtifactStore(tmp_path / "artifacts"),
@@ -531,6 +534,7 @@ def test_browser_fill_is_local_but_click_requires_side_effect_cleanup(
         environment=ExecutionEnvironmentSpec(
             environment_id="local",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_browser=True,
         ),
         policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
         artifacts=ArtifactStore(tmp_path / "artifacts"),
@@ -600,6 +604,7 @@ def test_browser_cookie_values_never_enter_observation_or_artifact(
         environment=ExecutionEnvironmentSpec(
             environment_id="local",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_browser=True,
         ),
         policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
         artifacts=ArtifactStore(tmp_path / "artifacts"),
@@ -767,6 +772,7 @@ def test_session_management_operation_is_bound_to_the_task_scope(
         environment=ExecutionEnvironmentSpec(
             environment_id="local",
             kind=ExecutionEnvironmentKind.LOCAL_VM,
+            supports_browser=True,
         ),
         policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
         artifacts=ArtifactStore(tmp_path / "artifacts"),

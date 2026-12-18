@@ -26,6 +26,7 @@ class _ApprovalRecord:
     scope_hash: str
     status: str
     expires_at: datetime
+    source: str = "operator"
 
 
 class InMemoryApprovalGate:
@@ -57,9 +58,12 @@ class InMemoryApprovalGate:
         risk: str,
         scope_hash: str = "",
         ttl_seconds: int = 900,
+        policy_approved: bool = False,
     ) -> ApprovalDecision:
         approval_id = self.approval_id(action_hash, target, risk, scope_hash)
         now = self._clock()
+        approved_by_policy = self.auto_approve or policy_approved
+        source = "platform_policy" if approved_by_policy else "operator"
         with self._lock:
             stored = self._decisions.get(approval_id)
             if stored is None:
@@ -69,8 +73,9 @@ class InMemoryApprovalGate:
                     target=target,
                     risk=risk,
                     scope_hash=scope_hash,
-                    status="approved" if self.auto_approve else "pending",
+                    status="approved" if approved_by_policy else "pending",
                     expires_at=now + timedelta(seconds=max(1, ttl_seconds)),
+                    source=source,
                 )
             elif (
                 stored.action_hash != action_hash
@@ -110,9 +115,7 @@ class InMemoryApprovalGate:
             scope_hash=record.scope_hash,
             expires_at=record.expires_at,
             source=(
-                "platform_policy"
-                if record.status == "approved" and self.auto_approve
-                else "operator"
+                record.source if record.status == "approved" else "operator"
             ),
         )
 
@@ -147,6 +150,7 @@ class InMemoryApprovalGate:
         risk: str = "",
         scope_hash: str = "",
         expires_at: datetime | None = None,
+        source: str = "",
     ) -> None:
         if status not in {"pending", "approved", "rejected", "expired"}:
             return
@@ -173,4 +177,8 @@ class InMemoryApprovalGate:
                 or (existing.scope_hash if existing is not None else ""),
                 status=status,
                 expires_at=effective_expiry,
+                source=(
+                    source
+                    or (existing.source if existing is not None else "operator")
+                ),
             )
