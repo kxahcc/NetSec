@@ -70,7 +70,10 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # bounded archives under the configured package root and never executes package
 # content. The dedicated API/security tests assert that contract, so the closed
 # route snapshot advances by one.
-_EXPECTED_ROUTE_COUNT = 347
+# The V3 role-model catalog endpoint (`/model-provider/v3-roles`) is a
+# deliberate product capability: it exposes the V3 core + domain roles and
+# their resolved profiles to Settings without reviving the V2 role list.
+_EXPECTED_ROUTE_COUNT = 348
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -81,6 +84,7 @@ _CRITICAL_PATHS = (
     "/knowledge:search",
     "/evidence-learning:lookup",
     "/probe-specs",
+    "/model-provider/v3-roles",
     "/runtime-v3/runs",
     "/runtime-v3/engagements/{engagement_id}/runs",
     "/runtime-v3/runs/{run_id}",
