@@ -37,6 +37,8 @@ class CapabilityPackRegistry(CapabilityRegistry):
         core_capabilities: Sequence[CapabilityDescriptor] = (),
         core_handlers: Mapping[CapabilityProviderKind, CapabilityHandler] | None = None,
         resident_capability_ids: Sequence[str] = (),
+        skill_search_enabled: bool = False,
+        skill_search_handler: CapabilityHandler | None = None,
         initial_pack_ids: Sequence[str] = (),
         allowed_pack_ids: Sequence[str] | None = None,
     ) -> None:
@@ -100,6 +102,7 @@ class CapabilityPackRegistry(CapabilityRegistry):
         self._allowed_pack_ids = requested_allowed
         self._core_capabilities = tuple(core_capabilities)
         self._core_handlers = dict(core_handlers or {})
+        self._skill_search_handler = skill_search_handler
         self._active_pack_roots: set[str] = set()
         self._active_pack_ids: set[str] = set()
         self._deactivated_pack_ids: set[str] = set()
@@ -109,8 +112,19 @@ class CapabilityPackRegistry(CapabilityRegistry):
         search = CapabilityDescriptor(
             capability_id="capability.search",
             domains=("core",),
-            description="Search and activate a capability pack for an observed gap.",
-            input_schema={"query": {"type": "string"}},
+            description=(
+                "Search installed capability packs for an observed gap, or "
+                "explicitly activate/deactivate a pack by pack_id. Search results "
+                "can be inspected with activate=false; the first match may be "
+                "activated when activate=true, and activation is sticky in this Run."
+            ),
+            input_schema={
+                "operation": {"type": "string", "required": False},
+                "query": {"type": "string", "required": False},
+                "pack_id": {"type": "string", "required": False},
+                "activate": {"type": "boolean", "required": False},
+                "limit": {"type": "integer", "required": False},
+            },
             requires_scope=False,
             scope_type="none",
             provider_chain=(CapabilityProviderKind.INTERNAL_SERVICE,),
@@ -149,7 +163,30 @@ class CapabilityPackRegistry(CapabilityRegistry):
             scope_type="none",
             provider_chain=(CapabilityProviderKind.INTERNAL_SERVICE,),
         )
-        capabilities = (search, mutation_verify, artifact_read, *core_capabilities) + tuple(
+        builtin = [search, mutation_verify, artifact_read]
+        if skill_search_enabled:
+            builtin.append(
+                CapabilityDescriptor(
+                    capability_id="skill.search",
+                    domains=("core", "skill"),
+                    description=(
+                        "Search approved Skill methodology for an observed gap, "
+                        "then explicitly activate or deactivate a skill_id for this "
+                        "Run. Activation is sticky and adds only methodology guidance."
+                    ),
+                    input_schema={
+                        "operation": {"type": "string", "required": False},
+                        "query": {"type": "string", "required": False},
+                        "skill_id": {"type": "string", "required": False},
+                        "version": {"type": "string", "required": False},
+                        "limit": {"type": "integer", "required": False},
+                    },
+                    requires_scope=False,
+                    scope_type="none",
+                    provider_chain=(CapabilityProviderKind.INTERNAL_SERVICE,),
+                )
+            )
+        capabilities = (*builtin, *core_capabilities) + tuple(
             capability for pack in packs for capability in pack.definition.capabilities
         )
         super().__init__(capabilities, self._core_handlers)
@@ -190,6 +227,12 @@ class CapabilityPackRegistry(CapabilityRegistry):
             CapabilityProviderKind.INTERNAL_SERVICE,
             self._artifact_read_handler,
         )
+        if skill_search_enabled and skill_search_handler is not None:
+            self.register_handler(
+                "skill.search",
+                CapabilityProviderKind.INTERNAL_SERVICE,
+                skill_search_handler,
+            )
 
     @property
     def active_pack_ids(self) -> tuple[str, ...]:
@@ -369,23 +412,93 @@ class CapabilityPackRegistry(CapabilityRegistry):
         task: TaskSpec,
         provider: CapabilityProviderKind,
     ) -> Observation | Mapping[str, Any]:
+        del provider
+        operation = str(arguments.get("operation") or "search").strip().casefold()
+        pack_id = str(arguments.get("pack_id") or "").strip()
+        limit = max(1, min(int(arguments.get("limit") or 5), 20))
+        if operation not in {"search", "activate", "deactivate"}:
+            return _catalog_error(
+                "unsupported capability catalog operation",
+                operation=operation,
+            )
+        if operation in {"activate", "deactivate"} and not pack_id:
+            return _catalog_error(
+                f"{operation} requires pack_id",
+                operation=operation,
+            )
+
         query = str(arguments.get("query") or task.objective)
-        results = self.search(query)
+        results: tuple[CapabilitySearchResult, ...] = ()
         activated: list[str] = []
-        if bool(arguments.get("activate", True)):
-            for result in results[:1]:
+        deactivated: tuple[str, ...] = ()
+        try:
+            if operation == "search":
+                results = self.search(query, limit=limit)
+                if results and bool(arguments.get("activate", True)):
+                    with self._lock:
+                        before = set(self._active_pack_ids)
+                        self._activate_pack_closure_locked(results[0].pack_id)
+                        activated = sorted(self._active_pack_ids - before)
+            elif operation == "activate":
                 with self._lock:
-                    activated.extend(self._activate_pack_closure_locked(result.pack_id))
+                    before = set(self._active_pack_ids)
+                    self._activate_pack_closure_locked(pack_id)
+                    activated = sorted(self._active_pack_ids - before)
+                results = (self._pack_result(pack_id),)
+            else:
+                deactivated = self.deactivate_pack(pack_id)
+        except (KeyError, ValueError) as exc:
+            return _catalog_error(
+                str(exc) or "capability catalog operation failed",
+                operation=operation,
+                pack_id=pack_id,
+            )
+
+        gap: dict[str, Any] = {}
+        if operation == "search" and not results:
+            gap = {
+                "kind": "unknown_capability_gap",
+                "query": query,
+                "catalog_pack_count": len(self._allowed_pack_ids),
+            }
+            summary = "no installed capability pack matched the observed gap"
+        elif operation == "search":
+            summary = "capability packs matched the observed gap"
+        elif operation == "activate":
+            summary = f"activated capability pack: {pack_id}"
+        else:
+            summary = f"deactivated capability pack: {pack_id}"
         return {
             "kind": "capability_catalog",
             "status": "ok",
-            "summary": "capability packs matched the observed gap",
+            "summary": summary,
             "payload": {
+                "operation": operation,
+                "query": query,
                 "results": [item.model_dump(mode="json") for item in results],
                 "activated_packs": list(dict.fromkeys(activated)),
+                "deactivated_packs": list(deactivated),
                 "active_pack_manifests": list(self.active_pack_manifests),
+                "gap": gap,
             },
         }
+
+    def _pack_result(self, pack_id: str) -> CapabilitySearchResult:
+        definition = self._packs[pack_id].definition
+        return CapabilitySearchResult(
+            pack_id=definition.pack_id,
+            version=definition.version,
+            owner=definition.owner,
+            source=definition.source,
+            domains=definition.domains,
+            description=definition.description,
+            capability_ids=tuple(
+                item.capability_id for item in definition.capabilities
+            ),
+            dependencies=definition.dependencies,
+            manifest_hash=definition.manifest_hash,
+            score=0,
+        )
 
     def _activate_pack_closure_locked(self, pack_id: str) -> tuple[str, ...]:
         if pack_id not in self._packs:
@@ -474,3 +587,15 @@ class CapabilityPackRegistry(CapabilityRegistry):
 
 def _readable_pack_id(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def _catalog_error(
+    summary: str,
+    **payload: Any,
+) -> dict[str, Any]:
+    return {
+        "kind": "capability_catalog_error",
+        "status": "error",
+        "summary": summary,
+        "payload": payload,
+    }

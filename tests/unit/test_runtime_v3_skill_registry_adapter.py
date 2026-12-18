@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -48,6 +49,23 @@ class _OnDemandRegistry:
 
     def list_skills(self, **_kwargs):
         raise AssertionError("V3 adapter must load only referenced Skills")
+
+
+class _SearchRegistry(_OnDemandRegistry):
+    def __init__(self, skills: tuple[NetSecSkill, ...]) -> None:
+        super().__init__(skills)
+        self.search_calls: list[tuple[str, int]] = []
+        self.closest_calls: list[tuple[str, int]] = []
+
+    def search(self, query: str, *, max_results: int = 10, **_kwargs):
+        self.search_calls.append((query, max_results))
+        if query == "no-match":
+            return ()
+        return ((self.skills[("evidence-review", "2.1.0")], 27, ("name:evidence",)),)
+
+    def closest(self, query: str, *, limit: int = 3):
+        self.closest_calls.append((query, limit))
+        return ("evidence-review",)
 
 
 def _record(
@@ -211,4 +229,118 @@ def test_run_manager_hydrates_requested_external_skills_from_registry(
 
     assert [item.skill_id for item in task.skills] == ["evidence-review"]
     assert task.skills[0].guidance == record.body
+    manager.store.close()
+
+
+def test_skill_catalog_search_activate_and_gap_are_progressive() -> None:
+    record = _record(body="# Evidence review\n\nUse the bound response.")
+    registry = _SearchRegistry((record,))
+    adapter = RuntimeV3SkillRegistryAdapter(registry)
+    handler = adapter.agent_handler()
+    task = TaskSpec(task_id="skill-gap", objective="Review evidence.")
+
+    searched = handler(
+        {"operation": "search", "query": "evidence", "limit": 4},
+        task,
+        object(),
+    )
+    assert searched["status"] == "ok"
+    assert searched["payload"]["results"][0]["skill_id"] == "evidence-review"
+    assert searched["payload"]["results"][0]["version"] == "2.1.0"
+    assert searched["payload"]["results"][0]["score"] == 27
+    assert "guidance" not in searched["payload"]["results"][0]
+    assert "body" not in searched["payload"]["results"][0]
+    assert registry.search_calls == [("evidence", 4)]
+
+    unknown = handler(
+        {"operation": "search", "query": "no-match"},
+        task,
+        object(),
+    )
+    assert unknown["payload"]["results"] == []
+    assert unknown["payload"]["gap"]["kind"] == "unknown_skill_gap"
+    assert unknown["payload"]["gap"]["closest"] == ["evidence-review"]
+    assert registry.closest_calls == [("no-match", 3)]
+
+    activated = handler(
+        {"operation": "activate", "skill_id": "evidence-review"},
+        task,
+        object(),
+    )
+    assert activated["status"] == "ok"
+    assert activated["payload"]["activated_skills"] == ["evidence-review"]
+    manifest = activated["payload"]["activated_skill_manifests"][0]
+    assert manifest["skill_id"] == "evidence-review"
+    assert manifest["guidance"] == record.body
+
+    mismatch = handler(
+        {
+            "operation": "activate",
+            "skill_id": "evidence-review",
+            "version": "9.9.9",
+        },
+        task,
+        object(),
+    )
+    assert mismatch["status"] == "error"
+    assert "version mismatch" in mismatch["summary"]
+
+    deactivated = handler(
+        {"operation": "deactivate", "skill_id": "evidence-review"},
+        task,
+        object(),
+    )
+    assert deactivated["payload"]["deactivated_skills"] == ["evidence-review"]
+
+
+def test_run_manager_production_bundle_registers_skill_catalog_handler(
+    tmp_path: Path,
+) -> None:
+    record = _record()
+    registry = _SearchRegistry((record,))
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "skill-manager.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+        provider_factory=lambda _status: SimpleNamespace(),
+        skill_registry=registry,
+    )
+    request = RuntimeV3RunRequest(
+        objective="Search an approved Skill on demand.",
+        target="https://target.test",
+        task_type="general",
+        environment={
+            "environment_id": "skill-local",
+            "kind": "local_vm",
+            "network_policy": "operator_trusted",
+            "supports_shell": True,
+            "supports_persistent_workspace": True,
+        },
+    )
+    task = manager._task_for("run-skill-manager", request)
+    manager.store.create_run("run-skill-manager", task)
+
+    bundle = manager._production_bundle(task, request)
+    runtime = bundle.tools.runtime
+    assert "skill.search" in {
+        item.capability_id
+        for item in runtime.registry.capabilities_for_task(task)
+    }
+    health = next(
+        item
+        for item in runtime.preflight(task)
+        if item.capability_id == "skill.search"
+    )
+    assert health.status == "available"
+    observation = runtime.execute(
+        run_id="run-skill-manager",
+        step=0,
+        task=task,
+        capability_id="skill.search",
+        arguments={"operation": "search", "query": "evidence"},
+    )
+    assert observation.status == "ok"
+    assert observation.payload["results"][0]["skill_id"] == "evidence-review"
     manager.store.close()

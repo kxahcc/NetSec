@@ -5314,6 +5314,49 @@ Guard 调整说明：
   migration contracts：`57 passed`。
 - Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
 
+### R283 H3.2 Capability/Skill 渐进披露、粘性与 Gap 收口（2026-12-18）
+
+H3.2 的缺口在于：Capability Pack 只有“query 自动激活首个结果”和内部 restore，模型无法显式
+查看候选、指定 pack 激活/停用或得到结构化未知 gap；Skill 只有 profile 静态 hydrate，没有
+Runtime 层 metadata 搜索、closest gap、Run 级动态激活与恢复；动态 Skill 如果直接改写 stable
+system prompt 会破坏缓存前缀。本轮把这些能力收口到统一 catalog，不给任务类型或已知靶场加
+专用工具序列。
+
+实现内容：
+
+- `capability.search` 增加结构化 schema 与操作：`search` 可 `activate=false` 只查看候选并保持
+  旧 query-only 兼容激活；`activate/deactivate` 按 `pack_id` 操作依赖闭包；结果返回
+  `activated_packs/deactivated_packs`，由 observation 顺序恢复粘性；
+- 未匹配 query 返回显式 `unknown_capability_gap`（query/catalog 数量），错误 operation 或
+  非法 pack 返回类型化 catalog error；ToolRuntime 在 catalog observation 上附带已激活 Pack
+  与不可用能力的精简 Provider preflight，Context 下一轮继续给 health/reason；
+- 新增 resident `skill.search` 核心 capability；无 Skill registry 的 portable 环境保留
+  descriptor 但 preflight 为 unavailable，生产 Manager 在有 registry 时注入 handler；
+- `RuntimeV3SkillRegistryAdapter` 新增 metadata search/activate 与 closest：搜索不返回/不读取
+  Skill body，未知 query 给 `unknown_skill_gap + closest`；激活严格校验 approved、版本与 guidance
+  上限，返回 bounded manifest；deactivate 仅是本 Run 行为，不修改全局 registry；
+- `ContextBuilder` 只接受 `source_capability=skill.search` 的成功 observation，按顺序重建
+  Run 级动态 Skill；Role/Preset 基线 Skill 不可被 payload 删除，伪造其他工具来源的 activation
+  字段会被忽略；
+- `ModelVisibleContext` 新增 `dynamic_skills`；`ProviderNativeModelCall` 将其投影到 current-state
+  的 `additional_skills` 尾部。system stable contract、`stable_prefix_sha256`、
+  `prompt_bundle_hash` 与 append-only history 均不因动态 Skill 激活而变化；
+- 生产 `RuntimeV3RunManager._production_bundle` 将 Skill registry handler 接入统一
+  `CapabilityPackRegistry`，portable core 不依赖 control-plane。
+
+定向验证：
+
+- 新增 `test_runtime_v3_progressive_disclosure.py`：覆盖 Capability 显式 search/activate/
+  deactivate、依赖与 observation 恢复、未知 gap、catalog 后 Provider preflight、Skill 搜索/
+  激活/停用、durable 重建、Role 基线不可删、伪造来源拒绝，以及动态 Skill 下 system/prefix/
+  prompt bundle 不变、只进入 current-state `additional_skills`。
+- `test_runtime_v3_skill_registry_adapter.py` 新增轻量 metadata、closest gap、版本拒绝与
+  Manager 生产 bundle wiring 回归。
+- Runtime V3 全量：`755 passed, 2 skipped`。
+- `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture /
+  migration contracts：`57 passed`。
+- Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
+
 ### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
 
 `reporting.py` 仍同时承载报告 DTO、旧 snapshot 兼容、事实投影、正文生成和 Markdown

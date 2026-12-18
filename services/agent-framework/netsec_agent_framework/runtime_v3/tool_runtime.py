@@ -458,6 +458,26 @@ class ToolRuntime:
         )
         payload = dict(observation.payload)
         payload["effect_class"] = effect_class.value
+        if capability_id == "capability.search" and observation.status == "ok":
+            relevant_capabilities = {
+                str(capability.get("capability_id") or "")
+                for manifest in payload.get("active_pack_manifests") or ()
+                if isinstance(manifest, Mapping)
+                for capability in manifest.get("capabilities") or ()
+                if isinstance(capability, Mapping)
+            }
+            payload["capability_preflight"] = [
+                {
+                    "capability_id": item.capability_id,
+                    "status": item.status,
+                    "reason": item.reason,
+                }
+                for item in self.preflight(task)
+                if (
+                    item.capability_id in relevant_capabilities
+                    or item.status != "available"
+                )
+            ][:32]
         observation = observation.model_copy(update={"payload": payload})
 
         if effect_class != EffectClass.READ_ONLY:

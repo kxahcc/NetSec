@@ -8,7 +8,7 @@ registry service.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from netsec_runtime_v3_contracts import (
@@ -56,6 +56,186 @@ class RuntimeV3SkillRegistryAdapter:
                     f"registry metadata: {type(exc).__name__}: {exc}"
                 ) from exc
         return self._to_manifest(record, reference=reference)
+
+    def search(self, query: str, *, limit: int = 5) -> dict[str, Any]:
+        """Search lightweight Skill metadata without loading methodology bodies."""
+
+        normalized = str(query or "").strip()
+        raw_results: tuple[tuple[Any, int, tuple[str, ...]], ...] = ()
+        if normalized and callable(getattr(self.registry, "search", None)):
+            raw_results = tuple(
+                self.registry.search(
+                    normalized,
+                    max_results=max(1, min(int(limit), 20)),
+                )
+            )
+        results: list[dict[str, Any]] = []
+        for raw, score, reasons in raw_results:
+            record = self._record(raw)
+            if record.status is not SkillStatus.APPROVED:
+                continue
+            results.append(
+                {
+                    "skill_id": record.name,
+                    "version": record.version,
+                    "title": str(record.title or record.name)[:240],
+                    "summary": str(record.summary or "")[:800],
+                    "kind": record.kind.value,
+                    "domains": list(
+                        _unique(
+                            (
+                                *record.applies_to.vulnerability_families,
+                                *record.tags,
+                            )
+                        )
+                    )[:16],
+                    "triggers": list(
+                        _unique(
+                            (
+                                *record.applies_to.technologies,
+                                *record.applies_to.services,
+                                *record.applies_to.vulnerability_families,
+                                *record.tags,
+                            )
+                        )
+                    )[:24],
+                    "score": int(score),
+                    "match_reasons": list(reasons or ())[:16],
+                }
+            )
+        closest: list[str] = []
+        if not results and normalized and callable(
+            getattr(self.registry, "closest", None)
+        ):
+            closest = [
+                str(item)
+                for item in self.registry.closest(normalized, limit=3)
+                if str(item).strip()
+            ]
+        return {
+            "query": normalized,
+            "results": results,
+            "closest": closest,
+        }
+
+    def activate(self, skill_id: str, *, version: str = "") -> SkillManifest:
+        normalized = str(skill_id or "").strip()
+        if not normalized:
+            raise RuntimeV3SkillLoadError("skill_id is required")
+        record = self._record(self.registry.get_skill(normalized))
+        requested_version = str(version or record.version).strip()
+        return self._to_manifest(
+            record,
+            reference=SkillReference(
+                skill_id=record.name,
+                version=requested_version,
+            ),
+        )
+
+    def agent_handler(self):
+        """Return the Runtime V3 skill.search capability handler."""
+
+        def handler(
+            arguments: Mapping[str, Any],
+            task: Any,
+            provider: Any,
+        ) -> Mapping[str, Any]:
+            del provider
+            return self._agent_catalog_call(arguments, task)
+
+        return handler
+
+    def _agent_catalog_call(
+        self,
+        arguments: Mapping[str, Any],
+        task: Any,
+    ) -> Mapping[str, Any]:
+        operation = str(arguments.get("operation") or "search").strip().casefold()
+        skill_id = str(arguments.get("skill_id") or "").strip()
+        version = str(arguments.get("version") or "").strip()
+        if operation not in {"search", "activate", "deactivate"}:
+            return {
+                "kind": "skill_catalog_error",
+                "status": "error",
+                "summary": "unsupported skill catalog operation",
+                "payload": {"operation": operation},
+            }
+        if operation in {"activate", "deactivate"} and not skill_id:
+            return {
+                "kind": "skill_catalog_error",
+                "status": "error",
+                "summary": f"{operation} requires skill_id",
+                "payload": {"operation": operation},
+            }
+        if operation == "search":
+            query = str(arguments.get("query") or getattr(task, "objective", ""))
+            found = self.search(
+                query,
+                limit=int(arguments.get("limit") or 5),
+            )
+            gap: dict[str, Any] = {}
+            if not found["results"]:
+                gap = {
+                    "kind": "unknown_skill_gap",
+                    "query": found["query"],
+                    "closest": found["closest"],
+                }
+            return {
+                "kind": "skill_catalog",
+                "status": "ok",
+                "summary": (
+                    "approved skills matched the observed gap"
+                    if found["results"]
+                    else "no approved skill matched the observed gap"
+                ),
+                "payload": {
+                    "operation": "search",
+                    "query": found["query"],
+                    "results": found["results"],
+                    "closest": found["closest"],
+                    "gap": gap,
+                    "activated_skills": [],
+                    "deactivated_skills": [],
+                },
+            }
+        if operation == "deactivate":
+            return {
+                "kind": "skill_catalog",
+                "status": "ok",
+                "summary": f"deactivated skill: {skill_id}",
+                "payload": {
+                    "operation": "deactivate",
+                    "skill_id": skill_id,
+                    "activated_skills": [],
+                    "deactivated_skills": [skill_id],
+                },
+            }
+        try:
+            manifest = self.activate(skill_id, version=version)
+        except Exception as exc:  # noqa: BLE001 - unavailable Skill is data
+            return {
+                "kind": "skill_catalog_error",
+                "status": "error",
+                "summary": f"skill is unavailable: {type(exc).__name__}: {exc}",
+                "payload": {
+                    "operation": "activate",
+                    "skill_id": skill_id,
+                    "version": version,
+                },
+            }
+        return {
+            "kind": "skill_catalog",
+            "status": "ok",
+            "summary": f"activated skill: {manifest.skill_id}@{manifest.version}",
+            "payload": {
+                "operation": "activate",
+                "skill_id": manifest.skill_id,
+                "version": manifest.version,
+                "activated_skills": [manifest.skill_id],
+                "activated_skill_manifests": [manifest.model_dump(mode="json")],
+                "deactivated_skills": [],
+            },
+        }
 
     def _to_manifest(
         self,
@@ -125,3 +305,9 @@ class RuntimeV3SkillRegistryAdapter:
                 f"Skill {identity} cannot be represented as a V3 manifest: "
                 f"{type(exc).__name__}: {exc}"
             ) from exc
+
+    @staticmethod
+    def _record(value: Any) -> NetSecSkill:
+        if isinstance(value, NetSecSkill):
+            return value
+        return NetSecSkill.model_validate(value)

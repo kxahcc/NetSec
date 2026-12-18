@@ -1,6 +1,6 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
-状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1 已实现并验证；其余 R1 任务为 TODO）。
+状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1–H3.2 已实现并验证；其余 R1 任务为 TODO）。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -69,7 +69,7 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 | H2.2 | 并行只读、租约/心跳、同目标 mutation lock、幂等、审批、清理/readback、取消传播 | H2.1 | 并发/冲突/故障注入/恢复/无重复副作用测试 | VERIFIED |
 | H2.3 | Sustained Operation + Durable Run：持久调度、event cursor/checkpoint、waiting（provider/evaluator/approval）、节点接管、自动续跑/暂停 | H2.1/H2.2 | `h-m3-sustained-operation-design.md`；重启/预留恢复/节点接管/waiting/resume/预算/取消/清理/不误判终态离线 golden trace | VERIFIED |
 | H3.1 | 常驻基础工具注册/preflight、环境不可用/策略拒绝原因、open/full 授权语义、稳定 schema | H1.1 | `h-m3-base-tools-and-authorization-design.md`；base tool 合同、环境/策略/approval 测试、resident-first schema 稳定性测试 | VERIFIED |
-| H3.2 | Capability/Skill 搜索-激活-粘性、Provider 预检、能力不可用原因、无固定 workflow | H3.1 | pack 激活/缓存/失效/未知 gap 测试、无固定工具序列 | TODO |
+| H3.2 | Capability/Skill 搜索-激活-粘性、Provider 预检、能力不可用原因、无固定 workflow | H3.1 | `h-m3-progressive-disclosure-design.md`；pack 显式/兼容激活、动态 Skill、未知 gap、preflight、缓存前缀稳定与无固定工具序列测试 | VERIFIED |
 | H4.1 | AgentInstance ContextBuilder：稳定前缀、追加历史、动态尾部、artifact/evidence 指针、checkpoint 压缩 | H2.1/H3.1 | 前缀 hash、append-only、压缩/恢复、cache >=90% 回放测试 | TODO |
 | H4.2 | 四层 Memory、写入/召回/可信提升/过期删除、竞赛关闭跨 Run、跨项目隔离 | H2.1 | 隔离/污染/提升/删除/恢复/secret 测试 | TODO |
 | H5.1 | Competition headless 自动读题-调度-提交-官方反馈闭环、结果 bundle、隔离/时限/重启 | H2,H3,H4, competition contracts | 多 Role 竞赛 golden trace、fake evaluator accepted/pending/rejected、隔离/恢复测试 | TODO |
@@ -79,7 +79,8 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 
 模块详细设计：[`h-m1-configuration-registry-design.md`](h-m1-configuration-registry-design.md)、
 [`h-m2-agent-instance-delegation-design.md`](h-m2-agent-instance-delegation-design.md)、
-[`h-m3-base-tools-and-authorization-design.md`](h-m3-base-tools-and-authorization-design.md)。
+[`h-m3-base-tools-and-authorization-design.md`](h-m3-base-tools-and-authorization-design.md)、
+[`h-m3-progressive-disclosure-design.md`](h-m3-progressive-disclosure-design.md)。
 截至 2026-12-18，H1.1–H1.3 与 H2.1–H2.2 已按这些设计实现并通过定向与 Runtime V3 回归测试；
 H2.3 已由最小协调器实现：Operation Store 只保存协调状态和租约，RunManager 负责
 start/resume/pause/cancel，RunEvent/checkpoint 继续是执行与终态真相。`revision` 作为 fencing
@@ -94,6 +95,14 @@ Capability 目录；环境 feature 缺失或 Provider/handler 不可用会进入
 采用可审计 `platform_policy` 自动审批，scope、raw-execution trust、baseline/cleanup/readback 和
 显式 deny 均保持硬边界。resident tools 在 native schema 中优先稳定排序，Pack 激活只在尾部增加
 specialist tools；Python base tool 经配置的 ExecutionEnvironment 运行。
+
+H3.2 已完成渐进披露：`capability.search` 支持显式 search（可 `activate=false`）、activate、
+deactivate，兼容 query-only 激活首匹配；激活/停用依赖闭包与 observation 回放保持粘性，未知
+query 返回 `unknown_capability_gap`，ToolRuntime 在结果与下一轮 Context 中附带 Provider
+preflight。内部 `skill.search` 只返回轻量 metadata，未知查询带 closest 候选；激活返回 bounded
+SkillManifest 并进入 `ModelVisibleContext.dynamic_skills`，只投影到 current-state 的
+`additional_skills`，不改变 system/stable prefix/prompt bundle/history。Role 基线 Skill 不可被
+目录 payload 删除，动态 Skill 不改变工具权限；恢复完全从 durable observations 重建。
 
 R1 退出条件：上述任务全部 `VERIFIED`，离线 golden trace、故障注入、恢复、缓存/上下文/记忆/隔离门禁通过；
 不改产品页面代码、不启动 live run 直到 R1 门禁通过。

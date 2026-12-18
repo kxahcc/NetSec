@@ -1315,6 +1315,7 @@ class ModelVisibleContext(V3Model):
     completion_instruction: str = ""
     agent_profile: AgentProfileSpec | None = None
     skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
+    dynamic_skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
     available_roles: tuple[AgentRoleSummary, ...] = Field(default_factory=tuple)
     allowed_actions: tuple[ActionKind, ...] = Field(
         default_factory=lambda: default_allowed_actions("general")

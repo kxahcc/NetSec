@@ -30,6 +30,9 @@ This directory contains maintained design documents that support the root
 - `h-m3-base-tools-and-authorization-design.md`: H3.1 design for resident base
   capabilities, environment/provider preflight, stable model tool schema and
   standard/open authorization semantics without bypassing hard boundaries.
+- `h-m3-progressive-disclosure-design.md`: H3.2 design for explicit capability
+  search/activation/deactivation, durable Skill discovery and sticky dynamic
+  methodology projection that preserves prompt-cache prefixes.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent

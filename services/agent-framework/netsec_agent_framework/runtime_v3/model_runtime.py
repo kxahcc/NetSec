@@ -350,6 +350,9 @@ class ProviderNativeModelCall:
         _append_history_messages(messages, history_payload, catalog)
         current_state = {
             "turn": context_payload.get("step", 0),
+            "additional_skills": [
+                item.model_dump(mode="json") for item in context.dynamic_skills
+            ],
             "evaluator_feedback": _evaluator_feedback_projection(
                 context_payload.get("latest_evaluator_feedback")
             ),

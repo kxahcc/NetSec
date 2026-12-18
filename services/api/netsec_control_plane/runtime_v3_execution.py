@@ -1429,6 +1429,11 @@ class RuntimeV3RunManager:
             process_provider=self._process_provider_for(environment),
             browser_driver=self._browser_driver_for(environment, policy),
             allowed_pack_ids=_allowed_pack_ids(environment),
+            skill_search_handler=(
+                self.skill_registry_adapter.agent_handler()
+                if self.skill_registry_adapter is not None
+                else None
+            ),
         )
         approval_gate = InMemoryApprovalGate(
             auto_approve=str(

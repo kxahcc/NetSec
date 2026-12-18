@@ -370,6 +370,10 @@ class RuntimeV3ContextBuilder:
         outcome = _task_outcome_projection(task)
         profile = task.agent_profile
         active_skills = _active_skills(task)
+        dynamic_skills = _runtime_activated_skills(
+            observations,
+            baseline_rows=active_skills,
+        )
         visible_capabilities = _profile_visible_capabilities(
             capabilities,
             profile,
@@ -559,6 +563,10 @@ class RuntimeV3ContextBuilder:
             skills=tuple(
                 _bounded_skill_manifest(item, max_skill_chars) for item in active_skills
             ),
+            dynamic_skills=tuple(
+                _bounded_skill_manifest(item, max_skill_chars)
+                for item in dynamic_skills
+            ),
             available_roles=self._available_roles(task),
             allowed_actions=task.allowed_actions,
             stable_prefix_sha256=_canonical_sha256(stable_prefix_payload),
@@ -682,6 +690,47 @@ def _active_skills(task: TaskSpec) -> tuple[SkillManifest, ...]:
         for ref in profile.skill_refs
         if (ref.skill_id, ref.version) in by_ref
     )
+
+
+def _runtime_activated_skills(
+    observations: Sequence[Observation],
+    *,
+    baseline_rows: Sequence[SkillManifest] = (),
+) -> tuple[SkillManifest, ...]:
+    """Project Run-local Skill activations from durable observations.
+
+    Only the internal ``skill.search`` capability may carry this payload. The
+    result is folded in observation order, so pause/resume/restart reproduces
+    the same dynamic guidance without mutating the stable task prefix.
+    """
+
+    baseline_ids = {item.skill_id for item in baseline_rows}
+    active: dict[str, SkillManifest] = {}
+    for observation in observations:
+        if observation.source_capability != "skill.search":
+            continue
+        if observation.status != "ok":
+            continue
+        payload = observation.payload
+        raw_manifests = payload.get("activated_skill_manifests")
+        if isinstance(raw_manifests, (list, tuple)):
+            for raw in raw_manifests[:8]:
+                try:
+                    manifest = SkillManifest.model_validate(raw)
+                except Exception:  # noqa: BLE001 - malformed activation is ignored
+                    continue
+                if manifest.skill_id in baseline_ids:
+                    continue
+                active[manifest.skill_id] = manifest
+                if len(active) > 8:
+                    active.pop(next(iter(active)))
+        raw_deactivated = payload.get("deactivated_skills")
+        if isinstance(raw_deactivated, (list, tuple)):
+            for raw_id in raw_deactivated:
+                skill_id = str(raw_id).strip()
+                if skill_id and skill_id not in baseline_ids:
+                    active.pop(skill_id, None)
+    return tuple(active.values())
 
 
 def _bounded_skill_manifest(

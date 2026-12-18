@@ -383,6 +383,7 @@ def build_domain_pack_registry(
     process_provider: CapabilityProviderKind | None = None,
     extra_packs: tuple[CapabilityPack, ...] = (),
     allowed_pack_ids: tuple[str, ...] | None = None,
+    skill_search_handler=None,
 ) -> CapabilityPackRegistry:
     web_http_adapter = HttpAdapter(transport=http_transport)
     browser = _browser_handler(browser_driver)
@@ -1233,6 +1234,8 @@ def build_domain_pack_registry(
     return CapabilityPackRegistry(
         packs,
         resident_capability_ids=tuple(sorted(RESIDENT_BASE_CAPABILITY_IDS)),
+        skill_search_enabled=True,
+        skill_search_handler=skill_search_handler,
         initial_pack_ids=(),
         allowed_pack_ids=allowed_pack_ids,
     )

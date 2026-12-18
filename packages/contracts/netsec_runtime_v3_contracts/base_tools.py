@@ -10,6 +10,7 @@ from typing import Any
 RESIDENT_BASE_CAPABILITY_IDS = frozenset(
     {
         "capability.search",
+        "skill.search",
         "artifact.read",
         "shell.exec",
         "exec.process.run",

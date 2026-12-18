@@ -27,7 +27,8 @@ Registry 的一层，不是第二套工具系统、固定阶段或命令 DSL：
   `web.browser.inspect`、`web.browser.evaluate`、`web.browser.interact`。
 
 控制动作（`finish/ask/reflect/delegate/record_observation`）继续由 Kernel 的原生 action
-合同提供，不伪装成 Capability。Skill registry 渐进检索在 H3.2 与 Capability 激活一起收口。
+合同提供，不伪装成 Capability。Skill registry 渐进检索已由 H3.2
+[`h-m3-progressive-disclosure-design.md`](h-m3-progressive-disclosure-design.md) 收口。
 
 ## 3. 环境与 Provider Preflight
 
