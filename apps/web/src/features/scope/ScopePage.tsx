@@ -101,7 +101,7 @@ export function ScopePage({
   onOpenTasks: (engagementId?: string) => void;
   onRefresh: () => void;
   selectExistingEngagement: (engagementId: string) => Promise<unknown> | unknown;
-  createEngagement: () => Promise<unknown> | unknown;
+  createEngagement: (body?: unknown) => Promise<unknown> | unknown;
   createDemoEngagement: () => Promise<unknown> | unknown;
   adjustEngagementQuotas: () => Promise<unknown> | unknown;
 }) {
@@ -261,7 +261,7 @@ export function ScopePage({
     }
     setCreating(true);
     try {
-      const payload = (await api.createEngagement({
+      await createEngagement({
         engagement_id: engagementForm.engagementId.trim() || undefined,
         title: projectName.trim() || undefined,
         root_domains: csv(engagementForm.rootDomains),
@@ -284,8 +284,7 @@ export function ScopePage({
         // engagement: agent summaries, next actions and report narrative are
         // authored in it from the first worker turn.
         response_language: responseLanguage,
-      })) as EngagementSummary;
-      await selectExistingEngagement(payload.engagement_id);
+      });
     } catch (error) {
       setCreateError(error instanceof Error ? error.message : String(error));
     } finally {

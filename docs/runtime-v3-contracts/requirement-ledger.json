@@ -3447,7 +3447,7 @@
         "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"
       ],
       "blocking": true,
-      "notes": "Agent Chat remains the free-form model-led entry. Professional Mode is the controlled entry: its authorized-project form stores targets and RoE only and never starts a run implicitly, while its shared RuntimeV3RunComposer with catalog-driven role selection launches the same Runtime V3 pipeline. Engagement run creation accepts and validates explicit agent_profile_id/agent_role against the domain Agent registry, rejects unknown, mismatched or task-incompatible roles without creating a run, preserves capability packs, and reconstructs explicit role provenance from stored tasks for recovery/resume.",
+      "notes": "Agent Chat remains the free-form model-led entry. Professional Mode is the controlled entry: its authorized-project form stores targets and RoE only and never starts a run implicitly, while its shared RuntimeV3RunComposer with catalog-driven role selection launches the same Runtime V3 pipeline. Project creation caches the returned engagement before changing currentEngagementId, so catalog refresh cannot revert the selection. Engagement run creation accepts and validates explicit agent_profile_id/agent_role against the domain Agent registry, rejects unknown, mismatched or task-incompatible roles without creating a run, preserves capability packs, and reconstructs explicit role provenance from stored tasks for recovery/resume.",
       "verification_scope": "product"
     }
   ]

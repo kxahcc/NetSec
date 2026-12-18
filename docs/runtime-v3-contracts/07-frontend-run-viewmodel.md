@@ -166,7 +166,10 @@ Mode. It has one authorization responsibility and one execution
 responsibility:
 
 - the authorization section creates, edits and selects projects, targets, RoE
-  and quotas; creating or selecting a project never starts a run;
+  and quotas; creating or selecting a project never starts a run. Project
+  creation goes through the shared workflow action, which inserts the returned
+  project summary into the engagement catalog before changing the current id,
+  so the lifecycle reconciler cannot roll the selection back during refresh;
 - the task section embeds the same `RuntimeV3RunComposer` used by Agent Chat,
   but enables catalog-driven role selection and uses the page-specific submit
   label. Task types, domain Agents, environments, capability packs, adapters

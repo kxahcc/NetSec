@@ -348,16 +348,22 @@ def test_scope_creation_is_authorization_only_and_professional_panel_starts_v3()
         / "scope"
         / "ProfessionalTaskPanel.tsx"
     ).read_text(encoding="utf-8")
+    workflow_actions = (
+        ROOT / "apps" / "web" / "src" / "app" / "useEngagementWorkflowActions.ts"
+    ).read_text(encoding="utf-8")
     assert "def _execute_engagement_agent_graph(" not in app_source
     assert "run_agent_worker_runner(" not in app_source
-    create = scope_page.index("api.createEngagement")
-    select = scope_page.index("selectExistingEngagement", create)
-    assert select > create
+    assert "api.createEngagement" not in scope_page
+    assert "createEngagement({" in scope_page
     assert "api.startRuntimeV3EngagementRun" not in scope_page
     assert "ProfessionalTaskPanel" in scope_page
     assert "RuntimeV3RunComposer" in professional_panel
     assert 'variant="bare"' in professional_panel
     assert "showRoleSelection" in professional_panel
+    workflow_create = workflow_actions.index("async function createEngagement")
+    cache_new = workflow_actions.index("cacheNewEngagement", workflow_create)
+    set_current = workflow_actions.index("setCurrentEngagementId", cache_new)
+    assert cache_new < set_current
 
 
 def test_frontend_has_no_retired_agent_runtime_execution_calls() -> None:

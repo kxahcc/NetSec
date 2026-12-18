@@ -205,7 +205,8 @@ def test_professional_mode_directs_catalog_roles_without_implicit_project_run() 
     styles = (WEB / "styles" / "foundation.css").read_text(encoding="utf-8")
 
     assert "ProfessionalTaskPanel" in scope
-    assert "api.createEngagement" in scope
+    assert "api.createEngagement" not in scope
+    assert "createEngagement({" in scope
     assert "selectExistingEngagement" in scope
     assert "api.startRuntimeV3EngagementRun" not in scope
     assert 'task_type: benchmarkMode ? "benchmark" : "web"' not in scope

@@ -697,21 +697,29 @@ export function useEngagementWorkflowActions({
     return payload;
   }
 
-  async function createEngagement() {
-    const payload = (await api.createEngagement({
-      engagement_id: engagementForm.engagementId || undefined,
-      root_domains: csv(engagementForm.rootDomains),
-      cidrs: csv(engagementForm.cidrs),
-      asns: csv(engagementForm.asns),
-      risk_mode: engagementForm.riskMode,
-    })) as EngagementResponse;
+  async function createEngagement(customBody?: unknown) {
+    const payload = (await api.createEngagement(
+      customBody ?? {
+        engagement_id: engagementForm.engagementId || undefined,
+        root_domains: csv(engagementForm.rootDomains),
+        cidrs: csv(engagementForm.cidrs),
+        asns: csv(engagementForm.asns),
+        risk_mode: engagementForm.riskMode,
+      },
+    )) as EngagementResponse;
     advanceSelectionGeneration();
+    // The current-project selector must see the durable project before the
+    // engagement id changes. Otherwise the lifecycle reconciler observes a
+    // current id missing from its stale catalog and immediately restores the
+    // previous project, which strands the Professional Mode composer on the
+    // wrong authorization scope until a full reload.
     cacheNewEngagement(payload, "scope_confirmation", false);
     setBlankConversationIntentImmediately(false);
     setCurrentEngagementId(payload.engagement_id);
     setNotice(L("generated.createdEngagement", { value1: payload.engagement_id }));
     await refreshGlobal();
     await refreshEngagement(payload.engagement_id);
+    return payload;
   }
 
   async function createDemoEngagement() {
