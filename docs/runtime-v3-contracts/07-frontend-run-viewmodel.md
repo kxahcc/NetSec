@@ -69,3 +69,30 @@ replace Cockpit, Task Center, Reports or Host with bare text panels:
 - the final report renders canonical `ReportView.markdown`; the browser never
   manufactures missing findings or report prose.
 
+## Conversation-first product hierarchy
+
+The Cockpit must remain an operating workspace, not a form dump. Its stable
+composition is:
+
+- a full-width product overview with V3 run status and observation count;
+- a conversation-first main column showing the selected run objective, bounded
+  latest observations, confirmed findings, final-report readiness and the
+  compact run composer;
+- a context rail containing the current mission/target, active-run metrics,
+  recent runs and direct links to Task Center and Reports;
+- a collapsed full run manager for switching every engagement-scoped run and
+  inspecting the complete evidence/report projection.
+
+The composer keeps natural-language intent, task type and execution environment
+visible. Capability packs, resource scope, approved assets, adapter, maximum
+steps and task package stay in an explicit advanced section. Selecting another
+run, changing locale or resizing the viewport must not require a different page
+or domain-specific form.
+
+Task Center must show projects with an empty default filter; an engagement id
+is a selected scope, not a free-text filter value. Reports metrics must derive
+from the same engagement-scoped Runtime V3 run list used by the run panel, not
+from stale legacy report props. Run provenance is collapsible and pack labels
+use localized presentation names while preserving the canonical pack identifier
+as secondary metadata.
+

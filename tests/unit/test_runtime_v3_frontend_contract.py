@@ -188,6 +188,7 @@ def test_runtime_v3_workspaces_restore_structured_ui_and_complete_i18n() -> None
         WEB / "components" / "runtime-v3-runs-panel.tsx",
         WEB / "components" / "runtime-v3-run-composer.tsx",
         WEB / "components" / "runtime-v3-run-panel.tsx",
+        WEB / "components" / "runtime-v3-cockpit-workspace.tsx",
         WEB / "features" / "cockpit" / "AgentCockpitPage.tsx",
         WEB / "features" / "tasks" / "TaskCenterPage.tsx",
         WEB / "features" / "reports" / "ReportsPage.tsx",
@@ -261,3 +262,77 @@ def test_runtime_v3_workspaces_restore_structured_ui_and_complete_i18n() -> None
     index = (WEB.parent / "index.html").read_text(encoding="utf-8")
     assert "NetSec Agent V3 Console" in index
     assert "NetSec Agent V2 Console" not in index
+
+
+def test_task_center_default_project_filter_is_not_a_search_term() -> None:
+    local_state = (WEB / "app" / "useConsoleLocalState.ts").read_text(encoding="utf-8")
+    task_center = (WEB / "features" / "tasks" / "TaskCenterPage.tsx").read_text(
+        encoding="utf-8"
+    )
+    workspace_elements = (WEB / "app" / "consoleWorkspaceElements.tsx").read_text(
+        encoding="utf-8"
+    )
+
+    assert 'useState("all")' not in local_state
+    assert 'useState("")' in local_state
+    assert 'rawProjectFilter.toLowerCase() === "all"' in task_center
+    assert 'runtimeV3.tasks.projectsNoMatch' in task_center
+    assert 'ctx.setTaskCenterProjectFilter(engagementId)' not in workspace_elements
+
+
+def test_runtime_v3_cockpit_restores_conversation_hierarchy_and_compact_composer() -> None:
+    cockpit = (WEB / "features" / "cockpit" / "AgentCockpitPage.tsx").read_text(
+        encoding="utf-8"
+    )
+    workspace = (WEB / "components" / "runtime-v3-cockpit-workspace.tsx").read_text(
+        encoding="utf-8"
+    )
+    composer = (WEB / "components" / "runtime-v3-run-composer.tsx").read_text(
+        encoding="utf-8"
+    )
+    styles = (WEB / "styles" / "foundation.css").read_text(encoding="utf-8")
+
+    assert "RuntimeV3CockpitWorkspace" in cockpit
+    assert "AdvancedSection" in cockpit
+    assert "RuntimeV3RunsPanel" in cockpit
+    assert "RuntimeV3RunComposer" in workspace
+    assert 'variant="embedded"' in workspace
+    assert "runtime-v3-conversation-feed" in workspace
+    assert "runtimeV3.cockpit.latestProgress" in workspace
+    assert "runtimeV3ObservationKindLabel" in workspace
+    assert "runtimeV3ObservationStatusLabel" in workspace
+    assert "Collapse" in composer
+    assert "runtime-v3-composer-advanced" in composer
+    assert "runtimeV3.composer.defaultPackSummary" in composer
+    assert "RuntimeV3RunComposer" in composer
+    for selector in (
+        ".runtime-v3-cockpit-layout",
+        ".runtime-v3-conversation-feed",
+        ".runtime-v3-cockpit-side",
+        ".runtime-v3-composer-embedded",
+        ".runtime-v3-markdown h1",
+    ):
+        assert selector in styles
+
+
+def test_reports_metrics_and_run_details_derive_from_runtime_v3_projection() -> None:
+    reports = (WEB / "features" / "reports" / "ReportsPage.tsx").read_text(
+        encoding="utf-8"
+    )
+    run_panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(
+        encoding="utf-8"
+    )
+    runs_panel = (WEB / "components" / "runtime-v3-runs-panel.tsx").read_text(
+        encoding="utf-8"
+    )
+
+    assert "runtimeV3Runs(100, engagementId)" in reports
+    assert "evidenceTotal" in reports
+    assert "finalReports" in reports
+    assert "RuntimeV3RunsPanel" in reports
+    assert "showComposer={false}" in reports
+    assert "runtime-v3-provenance-collapse" in run_panel
+    assert "runtimeV3PackLabel" in run_panel
+    assert "runtime-v3-runs-layout" in runs_panel
+    assert 'variant="embedded"' in runs_panel
+    assert "composerOpen" in runs_panel

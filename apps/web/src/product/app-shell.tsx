@@ -224,7 +224,7 @@ function UserStatusChip() {
 
       <Layout className="operator-shell framework-body">
         {!compactNavigation ? (
-          <Sider width={236} className="workspace-sidebar framework-sider" theme="light">
+          <Sider width={252} className="workspace-sidebar framework-sider" theme="light">
             {sidebarContent}
           </Sider>
         ) : null}

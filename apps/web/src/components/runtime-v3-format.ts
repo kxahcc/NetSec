@@ -34,6 +34,24 @@ export function runtimeV3EnvironmentKindLabel(L: Localizer, kind: string): strin
   return L(`runtimeV3.environmentKind.${kind || "unknown"}`);
 }
 
+export function runtimeV3PackLabel(L: Localizer, packId: string): string {
+  const key = `runtimeV3.pack.${packId}`;
+  const label = L(key);
+  return label === key ? packId.replace(/[-_]+/g, " ") : label;
+}
+
+export function runtimeV3ObservationKindLabel(L: Localizer, kind: string): string {
+  const key = `runtimeV3.observationKind.${kind}`;
+  const label = L(key);
+  return label === key ? kind.replace(/[._-]+/g, " ") : label;
+}
+
+export function runtimeV3ObservationStatusLabel(L: Localizer, status: string): string {
+  const key = `runtimeV3.observationStatus.${status}`;
+  const label = L(key);
+  return label === key ? status.replace(/[._-]+/g, " ") : label;
+}
+
 export function runtimeV3EventLabel(L: Localizer, eventType: string): string {
   const normalized = String(eventType || "unknown").replace(/\./g, "_");
   const key = `runtimeV3.event.${normalized}`;

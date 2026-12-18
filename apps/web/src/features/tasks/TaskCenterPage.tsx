@@ -67,10 +67,12 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
   const missions = Array.isArray(props.missions) ? props.missions : [];
   const engagementId = props.engagementId || "";
   const selectedMissionId = props.selectedMissionId || "";
-  const projectFilter = String(props.projectFilter || "").trim().toLowerCase();
+  const rawProjectFilter = String(props.projectFilter || "").trim();
+  const projectFilter = rawProjectFilter.toLowerCase() === "all" ? "" : rawProjectFilter.toLowerCase();
   const selectedEngagement = engagements.find((item) => item.engagement_id === engagementId) || null;
   const selectedMission = missions.find((item) => item.mission_id === selectedMissionId) || null;
   const projectMissions = missions.filter((item) => item.engagement_id === engagementId);
+  const activeMissions = missions.filter((item) => ["planned", "running", "waiting_user"].includes(item.status)).length;
   const pendingActions = (props.actionRequests || []).filter((item) =>
     ["proposed", "waiting_user", "failed"].includes(item.status),
   ).length;
@@ -97,9 +99,8 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
             value: missions.length,
           },
           {
-            label: L("runtimeV3.tasks.metricSelected"),
-            value: selectedMission?.title || (selectedEngagement ? projectDisplayTitle(selectedEngagement) : L("runtimeV3.tasks.noProject")),
-            hint: selectedMission?.mission_id || selectedEngagement?.engagement_id,
+            label: L("runtimeV3.tasks.metricActive"),
+            value: activeMissions,
           },
           {
             label: L("runtimeV3.tasks.metricPending"),
@@ -136,7 +137,7 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
           <Input
             allowClear
             prefix={<SearchOutlined />}
-            value={props.projectFilter || ""}
+            value={projectFilter ? props.projectFilter : ""}
             placeholder={L("runtimeV3.tasks.filterPlaceholder")}
             onChange={(event) => props.onProjectFilterChange?.(event.target.value)}
           />
@@ -168,7 +169,10 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
             })}
           </div>
         ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("runtimeV3.tasks.projectsEmpty")} />
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={L(engagements.length ? "runtimeV3.tasks.projectsNoMatch" : "runtimeV3.tasks.projectsEmpty")}
+          />
         )}
       </Panel>
 

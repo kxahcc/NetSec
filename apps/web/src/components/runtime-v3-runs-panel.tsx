@@ -1,5 +1,5 @@
-import { ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons";
-import { Alert, Button, Empty, Skeleton, Tag, Typography } from "antd";
+import { PlusOutlined, ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { Alert, Button, Empty, Skeleton, Space, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
@@ -21,17 +21,27 @@ const { Paragraph, Text } = Typography;
 export function RuntimeV3RunsPanel({
   engagementId,
   showComposer = true,
+  selectedRunId: controlledRunId,
+  onSelectRun,
 }: {
   engagementId?: string;
   showComposer?: boolean;
+  selectedRunId?: string;
+  onSelectRun?: (runId: string) => void;
 }) {
   const { L } = useI18n();
-  const [selectedRunId, setSelectedRunId] = useState("");
+  const [internalSelectedRunId, setInternalSelectedRunId] = useState("");
+  const [composerOpen, setComposerOpen] = useState<boolean | null>(null);
+  const selectedRunId = controlledRunId || internalSelectedRunId;
+  const selectRun = (runId: string) => {
+    if (!controlledRunId) setInternalSelectedRunId(runId);
+    onSelectRun?.(runId);
+  };
   const query = useQuery({
     queryKey: ["runtime-v3-runs", engagementId || "all"],
     queryFn: () =>
       api.runtimeV3Runs(100, engagementId) as Promise<RuntimeV3RunSummary[]>,
-    refetchInterval: 3000,
+    refetchInterval: 4000,
   });
   const runs = useMemo(() => query.data || [], [query.data]);
   const metrics = useMemo(() => {
@@ -42,37 +52,49 @@ export function RuntimeV3RunsPanel({
   }, [runs]);
 
   useEffect(() => {
+    if (controlledRunId) return;
     if (!runs.length) {
-      if (selectedRunId) setSelectedRunId("");
+      if (internalSelectedRunId) setInternalSelectedRunId("");
       return;
     }
-    if (!selectedRunId || !runs.some((run) => run.run_id === selectedRunId)) {
-      setSelectedRunId(runs[0].run_id);
+    if (!internalSelectedRunId || !runs.some((run) => run.run_id === internalSelectedRunId)) {
+      setInternalSelectedRunId(runs[0].run_id);
     }
-  }, [runs, selectedRunId]);
+  }, [controlledRunId, internalSelectedRunId, runs]);
+
+  const defaultComposerOpen = !query.isLoading && !query.isError && runs.length === 0;
+  const showComposerPanel = Boolean(
+    engagementId
+      && showComposer
+      && (composerOpen ?? defaultComposerOpen),
+  );
 
   return (
     <div className="span-12 runtime-v3-runs-panel">
-      {engagementId && showComposer ? (
-        <RuntimeV3RunComposer
-          engagementId={engagementId}
-          onCreated={(runId) => setSelectedRunId(runId)}
-        />
-      ) : null}
-
       <section className="panel runtime-v3-runs-section">
         <div className="panel-head runtime-v3-runs-head">
           <div>
             <p className="eyebrow">{L("runtimeV3.runs.eyebrow")}</p>
             <h2>{L("runtimeV3.runs.title")}</h2>
           </div>
-          <Button
-            icon={<ReloadOutlined />}
-            loading={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            {L("runtimeV3.runs.refresh")}
-          </Button>
+          <Space wrap>
+            {engagementId && showComposer ? (
+              <Button
+                type={showComposerPanel ? "default" : "primary"}
+                icon={<PlusOutlined />}
+                onClick={() => setComposerOpen(!showComposerPanel)}
+              >
+                {showComposerPanel ? L("runtimeV3.composer.hide") : L("runtimeV3.composer.eyebrow")}
+              </Button>
+            ) : null}
+            <Button
+              icon={<ReloadOutlined />}
+              loading={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              {L("runtimeV3.runs.refresh")}
+            </Button>
+          </Space>
         </div>
         <Paragraph type="secondary" className="runtime-v3-section-description">
           {L("runtimeV3.runs.description")}
@@ -95,6 +117,17 @@ export function RuntimeV3RunsPanel({
             <strong>{metrics.finalReports}</strong>
           </div>
         </div>
+
+        {showComposerPanel && engagementId ? (
+          <RuntimeV3RunComposer
+            engagementId={engagementId}
+            variant="embedded"
+            onCreated={(runId) => {
+              setComposerOpen(false);
+              selectRun(runId);
+            }}
+          />
+        ) : null}
 
         {query.isLoading ? (
           <div className="runtime-v3-runs-layout">
@@ -121,7 +154,7 @@ export function RuntimeV3RunsPanel({
                       role="listitem"
                       aria-pressed={selected}
                       className={`runtime-v3-run-card${selected ? " selected" : ""}`}
-                      onClick={() => setSelectedRunId(run.run_id)}
+                      onClick={() => selectRun(run.run_id)}
                     >
                       <span className="runtime-v3-run-card-top">
                         <Tag color={runtimeV3StatusTone(run.status)}>

@@ -4371,6 +4371,48 @@ cached observation、duplicate metric=0；side effect 会失效旧 read-only cac
 重新读取。定向 domain-pack/kernel/ViewModel 测试与 Ruff/compile 通过。该修复仍需重新
 clean release regression/holdout、重新打包部署，之后才能再次 live 验收。
 
+### R280 Frontend product hierarchy, V3 truth and i18n closure（2026-12-18）
+
+产品不变量：Runtime V3 前端必须继承 V2 成熟的操作层级，主对话/运行进度优先，配置按需
+展开，所有统计来自同一批 engagement-scoped V3 run 投影；中文/英文界面不得暴露裸 key、
+未本地化标题或依赖视口宽度的横向溢出。
+
+根因不是样式微调，而是 V3 cutover 时把 Cockpit 退化成“概览 + 表单 + 运行列表”：
+
+1. V2 的主对话/进度视图与右侧下一步栏被移除，运行创建表单永久展开并占据首屏；
+2. Task Center 的 `taskCenterProjectFilter` 初始为字面量 `all`，又被当作自由文本搜索词，
+   导致项目列表默认显示“还没有可选项目”；从 Scope 进入时还把 engagement id 写进搜索框；
+3. Reports 顶部指标仍读旧 `evidenceCount/eventCount` props，实际已有 74 evidence 的 V3 run
+   页面却显示 0；`RuntimeV3RunPanel` 的隐式 grid 轨道被长标题/标签撑宽，造成横向溢出；
+4. 运行来源与 40 个能力包在默认视图中形成长文本墙，中文标题残留 `Agent Cockpit`、`Runtime
+   V3`、`Scope`、`Evaluator`、`Claim`、`Verdict` 等英文，观测 kind/status 也直接显示后端枚举。
+
+本轮按通用产品结构修复，不加入任何 DVWA/benchmark 特判：
+
+- 新增 `RuntimeV3CockpitWorkspace`：主轴展示选中运行的任务目标、最近去重后的观察进度、确认
+  发现与最终报告状态；右侧 sticky rail 展示当前任务/目标、当前运行指标与最近运行；完整运行
+  列表与证据/报告详情通过折叠的 `RuntimeV3RunsPanel` 和 Reports 页进入；
+- `RuntimeV3RunComposer` 改为紧凑模式：默认只保留任务目标、任务类型、执行环境与启动按钮，
+  能力包、资源作用域、已批准资产、最大步数、适配器与任务包进入“高级运行配置”折叠；折叠字段
+  提交时使用 catalog 默认值兜底，不因隐藏字段丢失默认能力包；
+- Task Center 初始筛选改为空串，并把历史 `all` 视为空筛选；从 Scope 进入不再把 engagement id
+  写进自由搜索框，项目列表默认可见且可滚动；
+- Reports 指标改为直接聚合 engagement-scoped Runtime V3 runs（运行数、证据、定稿报告、进行中），
+  不再显示陈旧 0；运行面板用 `grid-template-columns: minmax(0, 1fr)` 与 `min-width: 0` 消除
+  横向溢出；运行来源折叠，能力包使用本地化名称并以 canonical pack id 作次级标识；
+- 新增/修正 zh-CN 与 en-US 的 `runtimeV3.*` 文案（6099 keys），覆盖观察 kind/status、运行
+  策略、40 个能力包、Cockpit、Composer、Task Center、Reports 和 Host；中文标题不再使用
+  `Agent Cockpit`/`Canonical Runtime V3` 等；侧栏宽度调到 252px，避免英文导航无谓截断；
+- 报告 Markdown 标题/正文尺寸收敛，canonical report 的 H1/run id 不再以超大字号撑爆版面。
+
+验证：`npm run typecheck`、`npm run check:i18n`、`npm run build`（含 bundle budget）通过；
+新增前端合同/guard 覆盖默认筛选、Cockpit 对话层级、紧凑 Composer、V3 Reports 指标与折叠
+来源，定向 `pytest` 13 passed。Playwright（Edge）在 1440×1000 与 390×844 实测 Cockpit、
+Task Center、Reports、Settings、Scope 与英文模式：`document.body.scrollWidth ==
+clientWidth`，无横向溢出；Task Center 项目列表默认显示，新建运行可展开，Reports 显示
+74 evidence/1 final report，Cockpit 显示 96 observations + 2 findings。该修复仍需 clean
+release regression/holdout、重新打包部署到 Kali 并复核 `/health` 后才能作为新的发布基线。
+
 ### R269 Phase 2 controlled task package and Host product surface closure（2026-12-16）
 
 继续产品化路线，不启动 live run，也不把任务包解释成领域 workflow：

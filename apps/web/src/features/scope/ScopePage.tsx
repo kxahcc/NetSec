@@ -380,7 +380,11 @@ export function ScopePage({
         title={L("nav.scope")}
         description={L("nav.scope.desc")}
         metrics={[
-          { label: L("generated.currentEngagement"), value: activeEngagement ? projectDisplayTitle(activeEngagement) : (currentEngagementId || L("generated.none.7bc15827")) },
+          {
+            label: L("scope.projectCount"),
+            value: String(engagements.length),
+            hint: activeEngagement ? projectDisplayTitle(activeEngagement) : (currentEngagementId || undefined),
+          },
           { label: L("generated.allowedRoots.f774fbd5"), value: String(activeEngagement?.scope_snapshot?.allowed_roots?.length || 0) },
           { label: L("generated.riskMode"), value: riskModeLabel(engagementForm.riskMode) },
           { label: L("generated.quotaChanges"), value: String(quotaState?.adjustment_count || 0) },

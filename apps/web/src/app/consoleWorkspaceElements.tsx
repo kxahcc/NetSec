@@ -331,7 +331,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onBackToCockpit={() => ctx.setActiveWorkspace("cockpit")}
         onOpenTasks={(engagementId) => {
           if (engagementId) {
-            ctx.setTaskCenterProjectFilter(engagementId);
+            ctx.setTaskCenterProjectFilter("");
             void ctx.selectEngagementInPlace(engagementId).catch(() => undefined);
           }
           openWorkspace("runtime");

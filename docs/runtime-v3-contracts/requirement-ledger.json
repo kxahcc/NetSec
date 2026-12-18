@@ -3260,6 +3260,47 @@
       "blocking": true,
       "notes": "web.session.login is a generic model-selected web-api capability that discovers visible username/password/submit fields, submits through the task-scoped persistent browser session, returns bounded post-login evidence and removes credentials from output. Successful cookies bridge internally to the task HTTP jar so browser and HTTP tools share authentication without exposing cookie values. It is external-side-effect with requires_cleanup=false because the browser session is closed by platform cleanup, avoiding target-mutation debt and login/logout loops without any DVWA field, URL or workflow branch.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P8-FRONTEND-AGENT-WORKSPACE",
+      "phase": "8",
+      "owner": "web-ui",
+      "status": "verified",
+      "design_section": "07-frontend-run-viewmodel; conversation-first Cockpit and compact Composer hierarchy",
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "apps/web/src/features/cockpit/AgentCockpitPage.tsx",
+        "apps/web/src/components/runtime-v3-cockpit-workspace.tsx",
+        "apps/web/src/components/runtime-v3-run-composer.tsx",
+        "apps/web/src/styles/foundation.css",
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+      ],
+      "blocking": true,
+      "notes": "Cockpit restores the mature V2 hierarchy with a conversation-first workspace: objective, latest observations, findings and final-report state live in the main column, while mission context, current-run metrics and recent runs live in a sticky side rail. Full run/evidence/report detail remains available through an explicit collapsed manager and the Reports workspace. The catalog-driven Composer keeps intent, task type and environment visible while moving capability packs, scope, assets, adapter, max steps and task package into an advanced collapse. No target, benchmark or legacy workflow branch is introduced.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P8-FRONTEND-V3-TRUTH",
+      "phase": "8",
+      "owner": "web-ui",
+      "status": "verified",
+      "design_section": "07-frontend-run-viewmodel; Task Center filter and Reports metric truth",
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/guard/test_frontend_failure_and_counts_do_not_reuse_stale_state.py"
+      ],
+      "evidence": [
+        "apps/web/src/app/useConsoleLocalState.ts",
+        "apps/web/src/features/tasks/TaskCenterPage.tsx",
+        "apps/web/src/features/reports/ReportsPage.tsx",
+        "apps/web/src/components/runtime-v3-run-panel.tsx",
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+      ],
+      "blocking": true,
+      "notes": "Task Center no longer initializes its project filter to the literal 'all' or reuses an engagement id as free-text search; project cards render by default. Reports metrics are aggregated from engagement-scoped Runtime V3 runs rather than stale legacy report/evidence props. Run provenance is collapsible, capability-pack text uses localized labels, and the report renderer bounds heading and body typography so canonical Markdown stays readable. All new runtimeV3 copy has both zh-CN and en-US entries.",
+      "verification_scope": "product"
     }
   ]
 }

@@ -1,14 +1,17 @@
 import { FolderOpenOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Button, Descriptions, Empty, Space, Tag, Typography } from "antd";
+import { Button, Empty, Space, Tag, Typography } from "antd";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 
-import { Badge, Panel } from "../../components/ui";
+import { api } from "../../api";
+import { Panel } from "../../components/ui";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { RuntimeV3RunsPanel } from "../../components/runtime-v3-runs-panel";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { useI18n } from "../../i18n";
-import type { Mission } from "../../types";
+import type { Mission, RuntimeV3RunSummary } from "../../types";
 
-const { Text } = Typography;
+const { Paragraph, Text } = Typography;
 
 type ReportsPageProps = {
   L?: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -32,12 +35,22 @@ export function ReportsPage(props: ReportsPageProps) {
   const { L } = useI18n();
   const missions = Array.isArray(props.missions) ? props.missions : [];
   const engagementId = props.currentEngagementId || "";
-  const selectedMission = missions.find((item) => item.mission_id === props.selectedMissionId) || null;
-  const reportStatusLabel = props.reportStatus === "live_summary"
-    ? L("report.lifecycle.live")
-    : props.reportStatus
-      ? L(`report.lifecycle.status.${props.reportStatus}`)
-      : L("runtimeV3.reports.noMission");
+  const selectedMission = missions.find((item) => item.mission_id === props.selectedMissionId)
+    || missions.find((item) => item.engagement_id === engagementId)
+    || null;
+  const runsQuery = useQuery({
+    queryKey: ["runtime-v3-runs", engagementId || "all"],
+    queryFn: () => api.runtimeV3Runs(100, engagementId) as Promise<RuntimeV3RunSummary[]>,
+    enabled: Boolean(engagementId),
+    refetchInterval: 4000,
+  });
+  const runs = useMemo(() => runsQuery.data || [], [runsQuery.data]);
+  const evidenceTotal = runs.reduce((total, run) => total + Number(run.evidence_count || 0), 0);
+  const finalReports = runs.filter((run) => run.report_status === "final").length;
+  const activeRuns = runs.filter((run) => ["planned", "running", "paused"].includes(run.status)).length;
+  const streamLabel = props.liveEventsEnabled
+    ? L("runtimeV3.reports.live")
+    : L("runtimeV3.reports.paused");
 
   return (
     <div className="span-12 runtime-v3-page-stack">
@@ -47,33 +60,35 @@ export function ReportsPage(props: ReportsPageProps) {
         description={L("runtimeV3.reports.description")}
         metrics={[
           {
-            label: L("runtimeV3.reports.metricEvidence"),
-            value: Number(props.evidenceCount || 0),
+            label: L("runtimeV3.runs.total"),
+            value: runs.length,
           },
           {
-            label: L("runtimeV3.reports.metricEvents"),
-            value: Number(props.eventCount || 0),
+            label: L("runtimeV3.runs.evidence"),
+            value: evidenceTotal,
           },
           {
-            label: L("runtimeV3.reports.metricReport"),
-            value: reportStatusLabel,
+            label: L("runtimeV3.runs.finalReports"),
+            value: finalReports,
           },
           {
-            label: L("runtimeV3.reports.metricStream"),
-            value: props.liveEventsEnabled ? L("runtimeV3.reports.live") : L("runtimeV3.reports.paused"),
-            tone: props.liveEventsEnabled ? "success" : "warn",
-            statusLabel: props.liveEventsEnabled ? L("runtimeV3.reports.live") : L("runtimeV3.reports.paused"),
+            label: L("runtimeV3.runs.active"),
+            value: activeRuns,
           },
         ]}
         actions={(
           <Space wrap>
-            <Button icon={<ReloadOutlined />} onClick={() => props.onRefresh?.()}>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={runsQuery.isFetching}
+              onClick={() => {
+                void runsQuery.refetch();
+                props.onRefresh?.();
+              }}
+            >
               {L("common.refresh")}
             </Button>
-            <Button
-              icon={<FolderOpenOutlined />}
-              onClick={() => props.onOpenWorkspace?.("runtime")}
-            >
+            <Button icon={<FolderOpenOutlined />} onClick={() => props.onOpenWorkspace?.("runtime")}>
               {L("runtimeV3.reports.openTaskCenter")}
             </Button>
           </Space>
@@ -87,48 +102,17 @@ export function ReportsPage(props: ReportsPageProps) {
         onSelectEngagement={(value) => props.onSelectEngagement?.(value)}
       />
 
-      <Panel
-        span="span-12"
-        eyebrow={L("runtimeV3.reports.eyebrow")}
-        title={L("runtimeV3.reports.canonicalTitle")}
-      >
-        <div className="runtime-v3-report-scope">
-          <div className="runtime-v3-report-scope-copy">
-            <Text strong>{selectedMission?.title || L("runtimeV3.reports.noMission")}</Text>
-            <Text type="secondary">{L("runtimeV3.reports.canonicalHint")}</Text>
-          </div>
-          <Descriptions
-            size="small"
-            column={{ xs: 1, sm: 2, lg: 4 }}
-            items={[
-              {
-                key: "mission",
-                label: L("runtimeV3.reports.selectedMission"),
-                children: selectedMission?.mission_id || L("runtimeV3.reports.noMission"),
-              },
-              {
-                key: "report",
-                label: L("runtimeV3.reports.reportStatus"),
-                children: <Tag>{reportStatusLabel}</Tag>,
-              },
-              {
-                key: "evidence",
-                label: L("runtimeV3.reports.metricEvidence"),
-                children: Number(props.evidenceCount || 0),
-              },
-              {
-                key: "stream",
-                label: L("runtimeV3.reports.metricStream"),
-                children: (
-                  <Badge tone={props.liveEventsEnabled ? "success" : "warn"}>
-                    {props.liveEventsEnabled ? L("runtimeV3.reports.live") : L("runtimeV3.reports.paused")}
-                  </Badge>
-                ),
-              },
-            ]}
-          />
+      <section className="panel span-12 runtime-v3-reports-banner">
+        <div className="runtime-v3-reports-banner-copy">
+          <p className="eyebrow">{L("runtimeV3.reports.scopeEyebrow")}</p>
+          <h2>{selectedMission?.title || L("runtimeV3.reports.noMission")}</h2>
+          <Paragraph>{L("runtimeV3.reports.canonicalHint")}</Paragraph>
         </div>
-      </Panel>
+        <div className="runtime-v3-reports-banner-status">
+          <Tag color={props.liveEventsEnabled ? "green" : "default"}>{streamLabel}</Tag>
+          {selectedMission ? <Text code>{selectedMission.mission_id}</Text> : null}
+        </div>
+      </section>
 
       {engagementId ? (
         <RuntimeV3RunsPanel engagementId={engagementId} showComposer={false} />

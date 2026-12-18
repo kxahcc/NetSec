@@ -2739,8 +2739,16 @@ h3 {
 
 .runtime-v3-run-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.95rem;
   align-content: start;
+  min-width: 0;
+}
+
+.runtime-v3-run-panel > *,
+.runtime-v3-run-hero,
+.runtime-v3-run-tabs {
+  min-width: 0;
 }
 
 .runtime-v3-run-loading {
@@ -2944,6 +2952,11 @@ h3 {
 .runtime-v3-markdown h1,
 .runtime-v3-markdown h2,
 .runtime-v3-markdown h3 { line-height: 1.35; color: var(--ink); }
+.runtime-v3-markdown h1 { margin-bottom: 0.7rem; font-size: 1.18rem; letter-spacing: -0.02em; }
+.runtime-v3-markdown h2 { margin: 1rem 0 0.45rem; font-size: 1.02rem; }
+.runtime-v3-markdown h3 { margin: 0.85rem 0 0.35rem; font-size: 0.92rem; }
+.runtime-v3-markdown p,
+.runtime-v3-markdown li { font-size: 0.86rem; line-height: 1.65; }
 .runtime-v3-markdown code {
   padding: 0.08rem 0.28rem;
   border-radius: 6px;
@@ -3134,6 +3147,10 @@ h3 {
 .runtime-v3-mission-list {
   display: grid;
   gap: 0.65rem;
+  max-height: 480px;
+  overflow-y: auto;
+  padding-right: 0.12rem;
+  scrollbar-width: thin;
 }
 
 .runtime-v3-project-card-head,
@@ -3211,5 +3228,598 @@ h3 {
   .runtime-v3-page-stack > .span-7,
   .runtime-v3-page-stack > .span-8 {
     grid-column: 1 / -1;
+  }
+}
+
+/* Runtime V3 cockpit and compact composer: restore the mature Agent workspace
+   hierarchy (conversation first, context rail second, configuration on demand)
+   instead of placing a full-page form ahead of the run history. */
+.runtime-v3-cockpit-workspace {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.runtime-v3-cockpit-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 332px);
+  gap: 1rem;
+  align-items: start;
+}
+
+.runtime-v3-cockpit-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 620px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.runtime-v3-cockpit-main-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  padding: 1.05rem 1.1rem 0.86rem;
+  border-bottom: 1px solid rgba(214, 224, 230, 0.72);
+  background:
+    radial-gradient(circle at 100% 0%, rgba(37, 99, 235, 0.09), transparent 34%),
+    rgba(255, 255, 255, 0.92);
+}
+
+.runtime-v3-cockpit-title {
+  display: grid;
+  gap: 0.22rem;
+  min-width: 0;
+}
+
+.runtime-v3-cockpit-title p {
+  margin-bottom: 0;
+}
+
+.runtime-v3-cockpit-title h2 {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  font-size: clamp(1.08rem, 1.45vw, 1.34rem);
+  line-height: 1.36;
+  letter-spacing: -0.025em;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.runtime-v3-cockpit-title > .ant-typography {
+  max-width: 76ch;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.runtime-v3-cockpit-actions {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
+
+.runtime-v3-cockpit-run-select {
+  min-width: 220px;
+  max-width: 360px;
+}
+
+.runtime-v3-cockpit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+  align-items: center;
+  padding: 0.68rem 1.1rem;
+  border-bottom: 1px solid rgba(214, 224, 230, 0.62);
+  background: rgba(248, 251, 253, 0.82);
+}
+
+.runtime-v3-cockpit-meta .ant-typography {
+  font-size: 0.72rem;
+}
+
+.runtime-v3-conversation-feed {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 0.82rem;
+  align-content: start;
+  min-height: 300px;
+  max-height: 540px;
+  padding: 1rem 1.05rem;
+  overflow-y: auto;
+  background:
+    radial-gradient(circle at 4% 0%, rgba(37, 99, 235, 0.045), transparent 30%),
+    linear-gradient(180deg, rgba(249, 252, 254, 0.82), rgba(246, 249, 251, 0.7));
+  scrollbar-width: thin;
+}
+
+.runtime-v3-conversation-empty {
+  display: grid;
+  min-height: 270px;
+  align-content: center;
+  justify-items: center;
+  gap: 0.52rem;
+  padding: 1.5rem;
+  text-align: center;
+}
+
+.runtime-v3-conversation-empty-icon {
+  color: #2563eb;
+  font-size: 2.3rem;
+  opacity: 0.74;
+}
+
+.runtime-v3-conversation-empty .ant-typography {
+  max-width: 52ch;
+}
+
+.runtime-v3-conversation-loading {
+  padding: 0.35rem;
+}
+
+.runtime-v3-message {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 0.62rem;
+  width: min(94%, 860px);
+}
+
+.runtime-v3-message.model,
+.runtime-v3-message.judge {
+  margin-left: auto;
+}
+
+.runtime-v3-message-avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 0.96rem;
+}
+
+.runtime-v3-message.model .runtime-v3-message-avatar {
+  background: #eaf3ff;
+  color: #2563eb;
+}
+
+.runtime-v3-message.judge .runtime-v3-message-avatar {
+  background: #eafaf0;
+  color: #15803d;
+}
+
+.runtime-v3-message-card {
+  display: grid;
+  gap: 0.42rem;
+  min-width: 0;
+  padding: 0.78rem 0.86rem;
+  border: 1px solid rgba(214, 224, 230, 0.92);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 10px 24px rgba(16, 24, 40, 0.045);
+}
+
+.runtime-v3-message.operator .runtime-v3-message-card {
+  border-color: rgba(147, 197, 253, 0.62);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(239, 246, 255, 0.78));
+}
+
+.runtime-v3-message-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.3rem 0.75rem;
+  align-items: center;
+}
+
+.runtime-v3-message-head .ant-typography:first-child {
+  font-size: 0.82rem;
+}
+
+.runtime-v3-message-head .ant-typography:last-child {
+  font-size: 0.72rem;
+}
+
+.runtime-v3-message-body {
+  min-width: 0;
+}
+
+.runtime-v3-message-body .ant-typography {
+  margin-bottom: 0.24rem;
+  line-height: 1.58;
+}
+
+.runtime-v3-progress-list {
+  display: grid;
+  gap: 0.46rem;
+}
+
+.runtime-v3-progress-item {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: 0.52rem;
+  padding: 0.54rem 0.62rem;
+  border: 1px solid rgba(214, 224, 230, 0.78);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.runtime-v3-progress-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 0.36rem;
+  border-radius: 999px;
+  background: #98a2b3;
+  box-shadow: 0 0 0 3px rgba(152, 162, 179, 0.13);
+}
+
+.runtime-v3-progress-dot.success {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.14);
+}
+
+.runtime-v3-progress-dot.processing {
+  background: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+}
+
+.runtime-v3-progress-dot.warning {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16);
+}
+
+.runtime-v3-progress-dot.error {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15);
+}
+
+.runtime-v3-progress-copy {
+  display: grid;
+  gap: 0.16rem;
+  min-width: 0;
+}
+
+.runtime-v3-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.runtime-v3-progress-head strong {
+  font-size: 0.78rem;
+}
+
+.runtime-v3-progress-copy .ant-typography {
+  font-size: 0.78rem;
+}
+
+.runtime-v3-cockpit-findings {
+  display: grid;
+  gap: 0.42rem;
+}
+
+.runtime-v3-cockpit-finding {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.65rem;
+  align-items: flex-start;
+  padding: 0.56rem 0.64rem;
+  border: 1px solid rgba(187, 247, 208, 0.9);
+  border-radius: 13px;
+  background: #f7fef9;
+}
+
+.runtime-v3-cockpit-finding > div {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.runtime-v3-cockpit-finding strong {
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.runtime-v3-cockpit-side {
+  display: grid;
+  gap: 0.82rem;
+  align-content: start;
+  min-width: 0;
+  position: sticky;
+  top: calc(var(--topbar-height) + 1rem);
+}
+
+.runtime-v3-rail-card {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.92rem;
+}
+
+.runtime-v3-rail-card h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.36;
+}
+
+.runtime-v3-rail-card .eyebrow {
+  margin-bottom: -0.22rem;
+}
+
+.runtime-v3-rail-card .ant-descriptions {
+  margin-top: 0.05rem;
+}
+
+.runtime-v3-rail-card .ant-descriptions-item-label,
+.runtime-v3-rail-card .ant-descriptions-item-content {
+  font-size: 0.76rem;
+}
+
+.runtime-v3-rail-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.46rem;
+}
+
+.runtime-v3-rail-metric {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.58rem 0.64rem;
+  border: 1px solid rgba(214, 224, 230, 0.78);
+  border-radius: 13px;
+  background: linear-gradient(180deg, #fff, #f7fafc);
+}
+
+.runtime-v3-rail-metric span {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+}
+
+.runtime-v3-rail-metric strong {
+  color: var(--ink);
+  font-size: 1.08rem;
+  line-height: 1.13;
+  letter-spacing: -0.03em;
+}
+
+.runtime-v3-rail-actions {
+  margin-top: 0.12rem;
+}
+
+.runtime-v3-recent-runs {
+  display: grid;
+  gap: 0.44rem;
+}
+
+.runtime-v3-recent-run {
+  display: grid;
+  gap: 0.2rem;
+  width: 100%;
+  padding: 0.6rem 0.66rem;
+  border: 1px solid rgba(214, 224, 230, 0.82);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.86);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+}
+
+.runtime-v3-recent-run:hover,
+.runtime-v3-recent-run.selected {
+  border-color: rgba(59, 130, 246, 0.6);
+  background: #f0f7ff;
+}
+
+.runtime-v3-recent-run:hover {
+  transform: translateY(-1px);
+}
+
+.runtime-v3-recent-run-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.runtime-v3-recent-run-head .ant-typography {
+  font-size: 0.69rem;
+}
+
+.runtime-v3-recent-run strong {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.runtime-v3-recent-run > .ant-typography {
+  font-size: 0.7rem;
+}
+
+.runtime-v3-cockpit-composer {
+  padding: 0.9rem 1rem 1rem;
+  border-top: 1px solid rgba(214, 224, 230, 0.72);
+  background: linear-gradient(180deg, rgba(248, 251, 253, 0.7), rgba(241, 246, 250, 0.92));
+}
+
+.runtime-v3-composer-embedded {
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.runtime-v3-embedded-composer-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.85rem;
+  align-items: flex-end;
+  margin-bottom: 0.68rem;
+}
+
+.runtime-v3-embedded-composer-head h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.runtime-v3-embedded-composer-head .ant-typography {
+  max-width: 48ch;
+  font-size: 0.76rem;
+  line-height: 1.42;
+  text-align: right;
+}
+
+.runtime-v3-composer-form {
+  gap: 0.68rem;
+}
+
+.runtime-v3-form-section {
+  padding: 0.8rem 0.86rem;
+}
+
+.runtime-v3-pack-count {
+  display: block;
+  margin: -0.24rem 0 0.55rem;
+  font-size: 0.74rem;
+}
+
+.runtime-v3-composer-advanced {
+  margin-top: -0.08rem;
+  border: 1px solid rgba(214, 224, 230, 0.82) !important;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.runtime-v3-composer-advanced .ant-collapse-header {
+  padding: 0.62rem 0.74rem !important;
+}
+
+.runtime-v3-composer-advanced .ant-collapse-content-box {
+  padding: 0.08rem 0.74rem 0.74rem !important;
+}
+
+.runtime-v3-composer-advanced-label {
+  display: grid;
+  gap: 0.14rem;
+}
+
+.runtime-v3-composer-advanced-label strong {
+  font-size: 0.84rem;
+}
+
+.runtime-v3-composer-advanced-label .ant-typography {
+  font-size: 0.74rem;
+}
+
+.runtime-v3-composer-package {
+  margin-top: 0.2rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid rgba(214, 224, 230, 0.68);
+}
+
+.runtime-v3-reports-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.92rem 1rem;
+}
+
+.runtime-v3-reports-banner-copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.runtime-v3-reports-banner-copy h2 {
+  margin: 0;
+  font-size: 1.06rem;
+  line-height: 1.4;
+}
+
+.runtime-v3-reports-banner-copy .ant-typography {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.runtime-v3-reports-banner-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.runtime-v3-run-objective {
+  display: -webkit-box;
+  margin: 0 !important;
+  overflow: hidden;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.runtime-v3-provenance-collapse {
+  border-top: 1px solid rgba(214, 224, 230, 0.72);
+}
+
+.runtime-v3-provenance-collapse .ant-collapse-header {
+  padding: 0.64rem 0 !important;
+}
+
+.runtime-v3-provenance-collapse .ant-collapse-content-box {
+  padding: 0.22rem 0 0 !important;
+}
+
+.runtime-v3-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.72rem;
+  align-items: baseline;
+}
+
+@media (max-width: 1120px) {
+  .runtime-v3-cockpit-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .runtime-v3-cockpit-side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    position: static;
+  }
+}
+
+@media (max-width: 760px) {
+  .runtime-v3-cockpit-main-head,
+  .runtime-v3-embedded-composer-head,
+  .runtime-v3-reports-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .runtime-v3-cockpit-actions {
+    justify-content: flex-start;
+  }
+
+  .runtime-v3-cockpit-run-select {
+    width: 100%;
+    max-width: none;
+  }
+
+  .runtime-v3-cockpit-side {
+    grid-template-columns: 1fr;
+  }
+
+  .runtime-v3-embedded-composer-head .ant-typography {
+    max-width: none;
+    text-align: left;
   }
 }
