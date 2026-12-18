@@ -186,7 +186,7 @@ export function useConsoleLifecycleEffects({
     // The report page owns its scope through the task switcher (project vs
     // mission). A lifecycle-driven conversation sync would silently jump the
     // report back to the last mission, so it is disabled there.
-    const SCOPE_OWNING_WORKSPACES = new Set(["runtime", "assets", "host", "deeptest", "reports"]);
+    const SCOPE_OWNING_WORKSPACES = new Set(["runtime", "assets", "analytics", "reports"]);
     if (SCOPE_OWNING_WORKSPACES.has(activeWorkspace)) return;
     if (blankConversationIntent) return;
     const persistedConversation = agentConversations.find(
@@ -251,18 +251,15 @@ export function useConsoleLifecycleEffects({
           return sessionHostRunId;
         }
         if (activeSession.agent_role !== "host_pentest") {
-          if (activeWorkspace !== "host") return "";
+          return "";
         }
       }
       if (current && hostRuns.some((run) => run.run_id === current)) {
         return current;
       }
-      if (activeWorkspace === "host") {
-        return missionHostRuns[0]?.run_id || hostRuns[0]?.run_id || "";
-      }
       return "";
     });
-  }, [activeWorkspace, agentRuntime?.sessions, hostRuns, missions, selectedMissionId, selectedRuntimeSessionId]);
+  }, [agentRuntime?.sessions, hostRuns, missions, selectedMissionId, selectedRuntimeSessionId]);
 
   useEffect(() => {
     if (!hostEvidenceSyncsForSelectedRun.length) {

@@ -1,23 +1,24 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const file = path.resolve("src/features/deeptest/DeepTestPage.tsx");
+const file = path.resolve("src/features/analytics/RuntimeV3AnalyticsPage.tsx");
 const source = fs.readFileSync(file, "utf8");
 
-const playbookCalls = source.match(/api\.playbooks\(\)/g)?.length ?? 0;
-if (playbookCalls !== 1) {
-  throw new Error(`DeepTestPage must load static playbooks once, found ${playbookCalls} call(s).`);
+if (!source.includes("runtimeV3Runs(100, engagementId)")) {
+  throw new Error("Runtime analytics must load engagement-scoped Runtime V3 runs once per query.");
+}
+if (!source.includes("runtimeV3Run(selectedRunId)")) {
+  throw new Error("Runtime analytics must fetch detailed evidence only for the selected run.");
+}
+for (const retired of ["api.channelJournal", "api.webTraffic", "api.engagementAnalytics"]) {
+  if (source.includes(retired)) {
+    throw new Error(`Runtime analytics must not depend on retired legacy API ${retired}.`);
+  }
+}
+if (/setInterval\s*\(/.test(source)) {
+  throw new Error("Runtime analytics must not implement ad-hoc setInterval polling; use the shared query cache.");
 }
 
-const eventPollStart = source.indexOf("const timer = window.setInterval(async () =>");
-const eventPollEnd = source.indexOf("}, 10000);", eventPollStart);
-if (eventPollStart < 0 || eventPollEnd < 0) {
-  throw new Error("DeepTestPage event polling block was not found.");
-}
-
-const eventPollBlock = source.slice(eventPollStart, eventPollEnd);
-if (eventPollBlock.includes("setRefreshToken")) {
-  throw new Error("Event polling must update its cursor without triggering a full workbench refresh.");
-}
-
-console.log("deep-test polling contract: static catalogs load once; event polling does not fan out full refreshes");
+console.log(
+  "runtime analytics polling contract: one shared run query, selected-run detail only, no legacy fan-out",
+);

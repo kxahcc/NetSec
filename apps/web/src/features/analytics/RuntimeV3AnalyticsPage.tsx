@@ -1,0 +1,555 @@
+import { FileTextOutlined, ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  Empty,
+  Progress,
+  Segmented,
+  Select,
+  Skeleton,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+
+import { api } from "../../api";
+import { WorkspaceOverview } from "../../components/product-workspace";
+import {
+  formatRuntimeV3Cost,
+  runtimeV3CachePercent,
+  runtimeV3ObservationKindLabel,
+  runtimeV3ReportStatusLabel,
+  runtimeV3ReportStatusTone,
+  runtimeV3StatusLabel,
+  runtimeV3StatusTone,
+  runtimeV3TaskTypeLabel,
+} from "../../components/runtime-v3-format";
+import { useI18n } from "../../i18n";
+import { formatCount } from "../../product/number-format";
+import { projectOptionLabel } from "../../product/project-presentation";
+import { usePaging } from "../../product/table-paging";
+import { formatTimestamp } from "../../product/time-format";
+import type {
+  EngagementSummary,
+  RuntimeV3Artifact,
+  RuntimeV3Evidence,
+  RuntimeV3Finding,
+  RuntimeV3Observation,
+  RuntimeV3RunSummary,
+  RuntimeV3RunViewModel,
+} from "../../types";
+
+const { Paragraph, Text } = Typography;
+
+type RuntimeV3AnalyticsPageProps = {
+  engagementId?: string;
+  engagements?: EngagementSummary[];
+  onSelectEngagement?: (engagementId: string) => void;
+  onOpenWorkspace?: (workspace: string) => void;
+};
+
+type StatusFilter = "all" | "active" | "finished" | "attention";
+
+type BreakdownRow = {
+  key: string;
+  label: string;
+  count: number;
+  percent: number;
+};
+
+function cachePercent(run: RuntimeV3RunSummary): number {
+  return runtimeV3CachePercent(
+    Number(run.prompt_tokens || 0),
+    Number(run.cached_prompt_tokens || 0),
+    Number(run.cache_hit_rate || 0),
+  );
+}
+
+function countBy<T>(rows: T[], keyOf: (row: T) => string): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const key = keyOf(row).trim();
+    if (!key) continue;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return [...counts.entries()].sort((left, right) => right[1] - left[1]);
+}
+
+function breakdownRows(
+  rows: Array<[string, number]>,
+  label: (key: string) => string,
+): BreakdownRow[] {
+  const total = rows.reduce((sum, [, count]) => sum + count, 0);
+  return rows.slice(0, 6).map(([key, count]) => ({
+    key,
+    label: label(key),
+    count,
+    percent: total ? Math.max(1, Math.round((count / total) * 100)) : 0,
+  }));
+}
+
+export function RuntimeV3AnalyticsPage({
+  engagementId = "",
+  engagements = [],
+  onSelectEngagement,
+  onOpenWorkspace,
+}: RuntimeV3AnalyticsPageProps) {
+  const { L } = useI18n();
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [taskTypeFilter, setTaskTypeFilter] = useState("all");
+  const [selectedRunId, setSelectedRunId] = useState("");
+  const paging = usePaging(
+    8,
+    (total) => L("analytics.pagingTotal", { total }),
+    { showSizeChanger: false },
+  );
+
+  const runsQuery = useQuery({
+    queryKey: ["runtime-v3-runs", engagementId || "all"],
+    queryFn: () => api.runtimeV3Runs(100, engagementId) as Promise<RuntimeV3RunSummary[]>,
+    enabled: Boolean(engagementId),
+    refetchInterval: 4000,
+  });
+  const runs = useMemo(() => runsQuery.data || [], [runsQuery.data]);
+  const taskTypes = useMemo(
+    () => [...new Set(runs.map((run) => run.task_type).filter(Boolean))].sort(),
+    [runs],
+  );
+  const filteredRuns = useMemo(
+    () => runs.filter((run) => {
+      if (taskTypeFilter !== "all" && run.task_type !== taskTypeFilter) return false;
+      if (statusFilter === "active") return ["planned", "running", "paused"].includes(run.status);
+      if (statusFilter === "finished") return run.status === "succeeded";
+      if (statusFilter === "attention") return ["partial", "failed", "cancelled"].includes(run.status);
+      return true;
+    }),
+    [runs, statusFilter, taskTypeFilter],
+  );
+
+  useEffect(() => {
+    paging.clampTo(filteredRuns.length);
+  }, [filteredRuns.length, paging.clampTo]);
+
+  useEffect(() => {
+    if (!filteredRuns.length) {
+      setSelectedRunId("");
+      return;
+    }
+    if (!selectedRunId || !filteredRuns.some((run) => run.run_id === selectedRunId)) {
+      setSelectedRunId(filteredRuns[0].run_id);
+    }
+  }, [filteredRuns, selectedRunId]);
+
+  const selectedSummary = filteredRuns.find((run) => run.run_id === selectedRunId) || null;
+  const viewQuery = useQuery({
+    queryKey: ["runtime-v3-run-view", selectedRunId],
+    queryFn: () => api.runtimeV3Run(selectedRunId) as Promise<RuntimeV3RunViewModel>,
+    enabled: Boolean(selectedRunId),
+    retry: false,
+    refetchInterval: selectedSummary && ["planned", "running", "paused"].includes(selectedSummary.status)
+      ? 2500
+      : false,
+    refetchIntervalInBackground: true,
+  });
+  const view = viewQuery.data || null;
+
+  const totalPrompt = runs.reduce((sum, run) => sum + Number(run.prompt_tokens || 0), 0);
+  const totalCached = runs.reduce((sum, run) => sum + Number(run.cached_prompt_tokens || 0), 0);
+  const totalCompletion = runs.reduce((sum, run) => sum + Number(run.completion_tokens || 0), 0);
+  const totalTokens = totalPrompt + totalCompletion;
+  const totalModelCalls = runs.reduce((sum, run) => sum + Number(run.model_calls || 0), 0);
+  const totalTurns = runs.reduce((sum, run) => sum + Number(run.turn_count || 0), 0);
+  const totalObservations = runs.reduce((sum, run) => sum + Number(run.observation_count || 0), 0);
+  const totalEvidence = runs.reduce((sum, run) => sum + Number(run.evidence_count || 0), 0);
+  const totalCost = runs.reduce((sum, run) => sum + Number(run.estimated_cost_usd || 0), 0);
+  const contractFailures = runs.reduce((sum, run) => sum + Number(run.contract_failure_count || 0), 0);
+  const duplicateActions = runs.reduce((sum, run) => sum + Number(run.duplicate_action_count || 0), 0);
+  const activeRuns = runs.filter((run) => ["planned", "running", "paused"].includes(run.status)).length;
+  const finalReports = runs.filter((run) => run.report_status === "final").length;
+  const aggregateCache = runtimeV3CachePercent(totalPrompt, totalCached, 0);
+
+  const evidenceMix = useMemo<BreakdownRow[]>(
+    () => breakdownRows(
+      countBy<RuntimeV3Evidence>(view?.evidence || [], (item) => item.kind),
+      (kind) => runtimeV3ObservationKindLabel(L, kind),
+    ),
+    [L, view?.evidence],
+  );
+  const observationMix = useMemo<BreakdownRow[]>(
+    () => breakdownRows(
+      countBy<RuntimeV3Observation>(view?.observations || [], (item) => item.kind),
+      (kind) => runtimeV3ObservationKindLabel(L, kind),
+    ),
+    [L, view?.observations],
+  );
+  const artifactTypes = useMemo<BreakdownRow[]>(
+    () => breakdownRows(
+      countBy<RuntimeV3Artifact>(view?.artifacts || [], (item) => item.media_type || "application/octet-stream"),
+      (kind) => kind,
+    ),
+    [view?.artifacts],
+  );
+
+  const columns: ColumnsType<RuntimeV3RunSummary> = [
+    {
+      title: L("analytics.column.run"),
+      key: "run",
+      width: 230,
+      render: (_, run) => (
+        <div className="runtime-v3-analytics-run-cell">
+          <Text strong title={run.objective}>{run.objective || run.run_id}</Text>
+          <Text code>{run.run_id}</Text>
+        </div>
+      ),
+    },
+    {
+      title: L("analytics.column.status"),
+      key: "status",
+      width: 90,
+      render: (_, run) => <Tag color={runtimeV3StatusTone(run.status)}>{runtimeV3StatusLabel(L, run.status)}</Tag>,
+    },
+    {
+      title: L("analytics.column.type"),
+      key: "type",
+      width: 92,
+      render: (_, run) => runtimeV3TaskTypeLabel(L, run.task_type),
+    },
+    {
+      title: L("analytics.column.turns"),
+      key: "turns",
+      width: 58,
+      render: (_, run) => formatCount(run.turn_count),
+    },
+    {
+      title: L("analytics.column.evidence"),
+      key: "evidence",
+      width: 60,
+      render: (_, run) => formatCount(run.evidence_count),
+    },
+    {
+      title: L("analytics.column.report"),
+      key: "report",
+      width: 86,
+      render: (_, run) => (
+        <Tag color={runtimeV3ReportStatusTone(run.report_status)}>
+          {runtimeV3ReportStatusLabel(L, run.report_status)}
+        </Tag>
+      ),
+    },
+    {
+      title: L("analytics.column.cache"),
+      key: "cache",
+      width: 70,
+      render: (_, run) => `${cachePercent(run)}%`,
+    },
+    {
+      title: L("analytics.column.cost"),
+      key: "cost",
+      width: 80,
+      align: "right",
+      render: (_, run) => formatRuntimeV3Cost(Number(run.estimated_cost_usd || 0)),
+    },
+  ];
+
+  const refresh = () => {
+    void runsQuery.refetch();
+    if (selectedRunId) void viewQuery.refetch();
+  };
+
+  return (
+    <div className="span-12 runtime-v3-page-stack runtime-v3-analytics-page">
+      <WorkspaceOverview
+        eyebrow={L("analytics.eyebrow")}
+        title={L("analytics.title")}
+        description={L("analytics.description")}
+        metrics={[
+          { label: L("analytics.metricRuns"), value: formatCount(runs.length) },
+          { label: L("analytics.metricActive"), value: formatCount(activeRuns) },
+          { label: L("analytics.metricEvidence"), value: formatCount(totalEvidence) },
+          { label: L("analytics.metricReports"), value: formatCount(finalReports) },
+        ]}
+        actions={(
+          <Space wrap>
+            <Button icon={<ReloadOutlined />} loading={runsQuery.isFetching} onClick={refresh}>
+              {L("common.refresh")}
+            </Button>
+            <Button onClick={() => onOpenWorkspace?.("runtime")}>{L("analytics.openTaskCenter")}</Button>
+            <Button icon={<FileTextOutlined />} onClick={() => onOpenWorkspace?.("reports")}>
+              {L("analytics.openReports")}
+            </Button>
+          </Space>
+        )}
+      >
+        {engagements.length > 1 ? (
+          <div className="runtime-v3-project-picker">
+            <Text type="secondary">{L("analytics.project")}</Text>
+            <Select
+              value={engagementId || undefined}
+              placeholder={L("analytics.projectPlaceholder")}
+              onChange={(value) => onSelectEngagement?.(String(value))}
+              options={engagements.map((engagement) => ({
+                value: engagement.engagement_id,
+                label: projectOptionLabel(engagement),
+              }))}
+            />
+          </div>
+        ) : null}
+      </WorkspaceOverview>
+
+      <section className="panel span-12 runtime-v3-analytics-efficiency">
+        <div className="runtime-v3-section-head-row">
+          <div>
+            <p className="eyebrow">{L("analytics.efficiencyEyebrow")}</p>
+            <h2>{L("analytics.efficiencyTitle")}</h2>
+          </div>
+          <Text type="secondary">{L("analytics.efficiencyHint")}</Text>
+        </div>
+        <div className="runtime-v3-analytics-kpis">
+          <AnalyticsKpi label={L("analytics.metricTurns")} value={formatCount(totalTurns)} />
+          <AnalyticsKpi label={L("analytics.metricModelCalls")} value={formatCount(totalModelCalls)} />
+          <AnalyticsKpi label={L("analytics.metricTokens")} value={formatCount(totalTokens)} />
+          <AnalyticsKpi label={L("analytics.metricCache")} value={`${aggregateCache}%`} />
+          <AnalyticsKpi label={L("analytics.metricCost")} value={formatRuntimeV3Cost(totalCost)} />
+          <AnalyticsKpi label={L("analytics.metricObservations")} value={formatCount(totalObservations)} />
+          <AnalyticsKpi
+            label={L("analytics.metricContractFailures")}
+            value={formatCount(contractFailures)}
+            tone={contractFailures ? "danger" : "ok"}
+          />
+          <AnalyticsKpi
+            label={L("analytics.metricDuplicates")}
+            value={formatCount(duplicateActions)}
+            tone={duplicateActions ? "warn" : "ok"}
+          />
+        </div>
+      </section>
+
+      <div className="runtime-v3-analytics-layout">
+        <section className="panel runtime-v3-analytics-runs">
+          <div className="runtime-v3-section-head-row">
+            <div>
+              <p className="eyebrow">{L("analytics.runsEyebrow")}</p>
+              <h2>{L("analytics.runsTitle")}</h2>
+            </div>
+            <Text type="secondary">{L("analytics.runsHint")}</Text>
+          </div>
+          <div className="runtime-v3-analytics-filters">
+            <Segmented
+              value={statusFilter}
+              onChange={(value) => {
+                setStatusFilter(String(value) as StatusFilter);
+                paging.reset();
+              }}
+              options={[
+                { value: "all", label: L("analytics.statusAll") },
+                { value: "active", label: L("analytics.statusActive") },
+                { value: "finished", label: L("analytics.statusFinished") },
+                { value: "attention", label: L("analytics.statusAttention") },
+              ]}
+            />
+            <Select
+              value={taskTypeFilter}
+              onChange={(value) => {
+                setTaskTypeFilter(String(value));
+                paging.reset();
+              }}
+              options={[
+                { value: "all", label: L("analytics.allTaskTypes") },
+                ...taskTypes.map((taskType) => ({
+                  value: taskType,
+                  label: runtimeV3TaskTypeLabel(L, taskType),
+                })),
+              ]}
+            />
+          </div>
+          {runsQuery.isLoading ? (
+            <Skeleton active paragraph={{ rows: 8 }} />
+          ) : runsQuery.isError ? (
+            <Alert
+              type="error"
+              showIcon
+              message={L("analytics.loadFailed")}
+              description={(runsQuery.error as Error)?.message}
+            />
+          ) : filteredRuns.length ? (
+            <Table<RuntimeV3RunSummary>
+              className="runtime-v3-analytics-table"
+              rowKey="run_id"
+              size="small"
+              columns={columns}
+              dataSource={filteredRuns}
+              pagination={paging.pagination}
+              scroll={{ x: 766 }}
+              rowClassName={(run) => run.run_id === selectedRunId ? "runtime-v3-analytics-row selected" : "runtime-v3-analytics-row"}
+              onRow={(run) => ({ onClick: () => setSelectedRunId(run.run_id) })}
+            />
+          ) : (
+            <div className="runtime-v3-analytics-empty">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={(
+                  <span>
+                    <strong>{runs.length ? L("analytics.noFilterMatch") : L("analytics.noRuns")}</strong>
+                    <Text type="secondary">
+                      {runs.length ? L("analytics.noFilterMatchHint") : L("analytics.noRunsHint")}
+                    </Text>
+                  </span>
+                )}
+              />
+            </div>
+          )}
+        </section>
+
+        <aside className="panel runtime-v3-analytics-detail">
+          <div className="runtime-v3-section-head-row">
+            <div>
+              <p className="eyebrow">{L("analytics.detailEyebrow")}</p>
+              <h2>{L("analytics.detailTitle")}</h2>
+            </div>
+            {selectedSummary ? (
+              <Tag color={runtimeV3ReportStatusTone(selectedSummary.report_status)}>
+                {runtimeV3ReportStatusLabel(L, selectedSummary.report_status)}
+              </Tag>
+            ) : null}
+          </div>
+          {!selectedRunId || !selectedSummary ? (
+            <div className="runtime-v3-analytics-empty">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={(
+                  <span>
+                    <strong>{L("analytics.detailEmpty")}</strong>
+                    <Text type="secondary">{L("analytics.detailEmptyHint")}</Text>
+                  </span>
+                )}
+              />
+            </div>
+          ) : viewQuery.isLoading ? (
+            <Skeleton active paragraph={{ rows: 9 }} />
+          ) : viewQuery.isError || !view ? (
+            <Alert
+              type="warning"
+              showIcon
+              message={L("analytics.detailFailed")}
+              description={L("analytics.detailFailedHint")}
+            />
+          ) : (
+            <>
+              <div className="runtime-v3-analytics-detail-run">
+                <Text strong>{selectedSummary.objective || selectedSummary.run_id}</Text>
+                <div className="runtime-v3-tag-row">
+                  <Tag color={runtimeV3StatusTone(selectedSummary.status)}>
+                    {runtimeV3StatusLabel(L, selectedSummary.status)}
+                  </Tag>
+                  <Tag>{runtimeV3TaskTypeLabel(L, selectedSummary.task_type)}</Tag>
+                  <Text code>{selectedSummary.run_id}</Text>
+                </div>
+              </div>
+              <div className="runtime-v3-analytics-detail-kpis">
+                <DetailKpi label={L("analytics.detailEvidence")} value={view.evidence.length} />
+                <DetailKpi label={L("runtimeV3.run.metricFindings")} value={view.findings.length} />
+                <DetailKpi label={L("analytics.detailClaims")} value={view.claims.length} />
+                <DetailKpi label={L("analytics.detailVerdicts")} value={view.verdicts.length} />
+                <DetailKpi label={L("analytics.detailArtifacts")} value={view.artifacts.length} />
+                <DetailKpi label={L("analytics.metricTurns")} value={selectedSummary.turn_count} />
+              </div>
+              <Button
+                type="primary"
+                block
+                icon={<FileTextOutlined />}
+                onClick={() => onOpenWorkspace?.("reports")}
+              >
+                {L("analytics.openSelectedReport")}
+              </Button>
+              <Breakdown title={L("analytics.evidenceMix")} rows={evidenceMix} />
+              <Breakdown title={L("analytics.observationMix")} rows={observationMix} />
+              {artifactTypes.length ? <Breakdown title={L("analytics.artifactMix")} rows={artifactTypes} /> : null}
+              <FindingPreview findings={view.findings.slice(0, 3)} L={L} />
+            </>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function AnalyticsKpi({
+  label,
+  value,
+  tone = "default",
+}: {
+  label: string;
+  value: string;
+  tone?: "default" | "ok" | "warn" | "danger";
+}) {
+  return (
+    <div className={`runtime-v3-analytics-kpi ${tone}`}>
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function DetailKpi({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="runtime-v3-analytics-detail-kpi">
+      <span>{label}</span>
+      <strong>{formatCount(value)}</strong>
+    </div>
+  );
+}
+
+function Breakdown({ title, rows }: { title: string; rows: BreakdownRow[] }) {
+  return (
+    <section className="runtime-v3-analytics-breakdown">
+      <Text strong>{title}</Text>
+      {rows.length ? (
+        <div className="runtime-v3-analytics-breakdown-list">
+          {rows.map((row) => (
+            <div className="runtime-v3-analytics-breakdown-row" key={row.key}>
+              <span className="runtime-v3-analytics-breakdown-head">
+                <span>{row.label}</span>
+                <strong>{formatCount(row.count)}</strong>
+              </span>
+              <Progress percent={row.percent} showInfo={false} size="small" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Text type="secondary">—</Text>
+      )}
+    </section>
+  );
+}
+
+function FindingPreview({
+  findings,
+  L,
+}: {
+  findings: RuntimeV3Finding[];
+  L: (key: string, params?: Record<string, string | number | boolean>) => string;
+}) {
+  return (
+    <section className="runtime-v3-analytics-breakdown">
+      <Text strong>{L("analytics.latestFindings")}</Text>
+      {findings.length ? (
+        <div className="runtime-v3-analytics-findings">
+          {findings.map((finding) => (
+            <div className="runtime-v3-analytics-finding" key={finding.finding_id}>
+              <Text strong>{finding.title || L("runtimeV3.run.findingFallback")}</Text>
+              <Text type="secondary">
+                {L("runtimeV3.runs.evidenceCount", { count: finding.evidence_ids.length })}
+              </Text>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Text type="secondary">{L("analytics.noFindings")}</Text>
+      )}
+    </section>
+  );
+}

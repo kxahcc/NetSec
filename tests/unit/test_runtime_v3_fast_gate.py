@@ -47,8 +47,11 @@ def test_runtime_v3_execution_selects_api_and_default_entry_checks() -> None:
     assert "tests/unit/test_runtime_v3_portability.py" in tests
 
 
-def test_host_workspace_cutover_selects_frontend_contract() -> None:
-    tests = _module().select_tests(["apps/web/src/features/host/HostPage.tsx"])
+def test_analytics_and_assets_workspaces_select_frontend_contract() -> None:
+    tests = _module().select_tests([
+        "apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx",
+        "apps/web/src/features/assets/AssetsPage.tsx",
+    ])
 
     assert "tests/unit/test_runtime_v3_frontend_contract.py" in tests
 

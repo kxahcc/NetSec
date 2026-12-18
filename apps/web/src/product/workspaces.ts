@@ -2,8 +2,7 @@ export type WorkspaceId =
   | "cockpit"
   | "runtime"
   | "assets"
-  | "host"
-  | "deeptest"
+  | "analytics"
   | "reports"
   | "knowledge"
   | "skills"
@@ -53,20 +52,12 @@ export const PRODUCT_WORKSPACES: ProductWorkspace[] = [
     productRole: "primary",
   },
   {
-    id: "host",
-    labelKey: "nav.host",
-    descriptionKey: "nav.host.desc",
-    icon: "DeploymentUnitOutlined",
-    path: "/host",
-    productRole: "advanced",
-  },
-  {
-    id: "deeptest",
-    labelKey: "nav.deeptest",
-    descriptionKey: "nav.deeptest.desc",
+    id: "analytics",
+    labelKey: "nav.analytics",
+    descriptionKey: "nav.analytics.desc",
     icon: "DashboardOutlined",
-    path: "/deeptest",
-    productRole: "advanced",
+    path: "/analytics",
+    productRole: "management",
   },
   {
     id: "reports",

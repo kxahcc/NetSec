@@ -407,11 +407,34 @@ for (const note of loopNotes) {
     );
   }
 }
-const deepTestPage = path.join(webRoot, "src", "features", "deeptest", "DeepTestPage.tsx");
-if (!fs.readFileSync(deepTestPage, "utf8").includes("isPlatformLoopNote(")) {
+const legacyDeepTestPage = path.join(webRoot, "src", "features", "deeptest", "DeepTestPage.tsx");
+if (fs.existsSync(legacyDeepTestPage)) {
   failures.push(
-    "src/features/deeptest/DeepTestPage.tsx must ask product/run-vocabulary whether a channel's next action is the platform's loop note",
+    "the legacy channel/canary dashboard returned at src/features/deeptest/DeepTestPage.tsx; analytics must consume Runtime V3 runs only",
   );
+}
+const analyticsPage = path.join(
+  webRoot,
+  "src",
+  "features",
+  "analytics",
+  "RuntimeV3AnalyticsPage.tsx",
+);
+if (!fs.existsSync(analyticsPage)) {
+  failures.push("src/features/analytics/RuntimeV3AnalyticsPage.tsx is missing");
+} else {
+  const analyticsSource = fs.readFileSync(analyticsPage, "utf8");
+  for (const helper of [
+    "runtimeV3StatusLabel",
+    "runtimeV3ReportStatusLabel",
+    "runtimeV3TaskTypeLabel",
+  ]) {
+    if (!analyticsSource.includes(helper)) {
+      failures.push(
+        `RuntimeV3AnalyticsPage.tsx must render run vocabulary through ${helper}`,
+      );
+    }
+  }
 }
 
 /**

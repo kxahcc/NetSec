@@ -120,6 +120,7 @@ def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     assert view.status_code == 200
     body = view.json()
     assert body["summary"]["status"] == "succeeded"
+    assert body["summary"]["engagement_id"] == "eng-1"
     assert body["evidence"][0]["evidence_id"] == "evidence-1"
     assert "obligation_id" not in view.text
     assert "settlement" not in view.text
@@ -139,6 +140,7 @@ def test_runtime_v3_viewmodel_and_resource_routes(tmp_path: Path) -> None:
     assert "event: runtime-v3-event" in stream.text
     assert "id: 3" in stream.text
     assert runs.json()[0]["run_id"] == "run-1"
+    assert runs.json()[0]["engagement_id"] == "eng-1"
 
 
 def test_retired_v2_compatibility_routes_are_not_registered(tmp_path: Path) -> None:
@@ -183,6 +185,9 @@ def test_runtime_v3_run_list_honors_engagement_scope_filter(
     scoped = client.get("/runtime-v3/runs?engagement_id=eng-2")
 
     assert {item["run_id"] for item in all_runs.json()} == {"run-1", "run-2"}
+    by_run_id = {item["run_id"]: item for item in all_runs.json()}
+    assert by_run_id["run-1"]["engagement_id"] == "eng-1"
+    assert by_run_id["run-2"]["engagement_id"] == "eng-2"
     assert [item["run_id"] for item in scoped.json()] == ["run-2"]
 
 

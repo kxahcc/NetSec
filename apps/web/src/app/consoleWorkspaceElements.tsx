@@ -22,10 +22,9 @@ import type { useSkillActions } from "./useSkillActions";
 import {
   AgentCockpitPage,
   AssetsPage,
-  DeepTestPage,
-  HostPage,
   KnowledgePage,
   ReportsPage,
+  RuntimeV3AnalyticsPage,
   ScopePage,
   SettingsPage,
   SkillsPage,
@@ -114,35 +113,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
   const activeConversationDisplayTitle = activeMission && activeConversation
     ? conversationRecordProductTitle(activeConversation, activeMission, L, activeConversationBranchOrdinal)
     : "";
-  const activeMissionEvidence = activeMission
-    ? ctx.evidenceRefs.filter((item) => activeMission.evidence_refs.includes(item.evidence_id) || item.mission_id === activeMission.mission_id)
-    : ctx.evidenceRefs;
-  const activeConversationEvents = ctx.conversationTimeline?.events || [];
-  const latestHostMission =
-    activeMission?.mission_type === "host_pentest"
-      ? activeMission
-      : [...ctx.missions]
-          .filter((mission) => mission.mission_type === "host_pentest" && mission.host_run_ids.length)
-          .sort((left, right) => {
-            const leftRunIds = new Set(left.host_run_ids);
-            const rightRunIds = new Set(right.host_run_ids);
-            const leftUpdated = Math.max(
-              0,
-              ...ctx.hostRuns
-                .filter((run) => leftRunIds.has(run.run_id))
-                .map((run) => new Date(String(run.updated_at || run.created_at || "")).getTime()),
-            );
-            const rightUpdated = Math.max(
-              0,
-              ...ctx.hostRuns
-                .filter((run) => rightRunIds.has(run.run_id))
-                .map((run) => new Date(String(run.updated_at || run.created_at || "")).getTime()),
-            );
-            return rightUpdated - leftUpdated;
-          })[0] || null;
-  const hostScopeMission = latestHostMission || activeMission;
-  const hostScopeMissionId = hostScopeMission?.mission_id || ctx.selectedMissionId;
-
   return {
     settings: (
       <SettingsPage
@@ -316,7 +286,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         setEngagementForm={ctx.setEngagementForm}
         engagements={ctx.engagements}
         missions={ctx.missions}
-        missionsLoaded={ctx.missionsLoaded}
         riskModes={RISK_MODES}
         riskModeLabel={ctx.riskModeLabel}
         quotaState={ctx.quotaState}
@@ -345,110 +314,32 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
     ),
     runtime: (
       <TaskCenterPage
-        L={L}
-        t={t}
         engagementId={ctx.currentEngagementId}
         engagements={ctx.engagements}
-        missions={ctx.missions}
-        missionDetail={ctx.missionDetail}
-        selectedMissionId={ctx.selectedMissionId}
-        selectedConversationId={ctx.selectedConversationId}
-        engagementCatalogLoaded={ctx.engagementCatalogLoaded}
-        missionsLoaded={ctx.missionsLoaded}
-        actionRequests={ctx.actionRequests}
-        agentGraphRuns={ctx.agentFrameworkRuns}
-        latestAgentGraphRun={ctx.agentFrameworkRuns[0] || null}
-        selectedRuntimeTask={ctx.selectedRuntimeTask}
         projectFilter={ctx.taskCenterProjectFilter}
         onProjectFilterChange={ctx.setTaskCenterProjectFilter}
         onSelectEngagement={ctx.selectEngagementInPlace}
         riskModeLabel={ctx.riskModeLabel}
         onRefresh={() => runAction(ctx.refreshGlobal, L("generated.refreshMissionsFailed"))}
         onOpenCockpit={() => ctx.setActiveWorkspace("cockpit")}
-        onSelectMission={ctx.selectMission}
-        onSelectConversation={(conversation) => {
-          const mission = ctx.missions.find((item) => item.mission_id === conversation.mission_id);
-          if (!mission) throw new Error(L("generated.conversationMissionNotFound"));
-          return ctx.selectMission(mission, conversation.conversation_id);
-        }}
         onOpenWorkspace={openWorkspace}
-        onOpenReport={async (mission) => {
-          await ctx.selectMission(mission);
-          openWorkspace("reports");
-        }}
-        // The project the operator is looking at is not always the project the console has
-        // selected (the task center filters the catalog by project), so acting on the
-        // action's own argument is the only correct behaviour: the earlier "only if it is
-        // the current engagement" guard turned the button into a silent no-op for every
-        // other row. The refresh reloads the project catalog, which is where the badge and
-        // this button's label come from.
-        onControlProjectLifecycle={(engagementId, action) =>
-          runAction(
-            async () => {
-              await (action === "cancel"
-                ? api.cancelEngagementLifecycle(engagementId, {
-                    actor_id: "operator",
-                    reason: "cancelled from the task centre",
-                  })
-                : api.restoreEngagementLifecycle(engagementId, {
-                    actor_id: "operator",
-                    reason: "restored from the task centre",
-                  }));
-              await ctx.refreshEngagement(engagementId);
-            },
-            action === "cancel"
-              ? L("generated.cancelProjectFailed")
-              : L("generated.restoreProjectFailed"),
-          )
-        }
-        runAction={runAction}
       />
     ),
     assets: (
       <AssetsPage
-        L={L}
-        t={t}
         engagementId={ctx.currentEngagementId}
-        assets={ctx.assets}
-        assetGraph={ctx.assetGraph}
-        selectedAssetIds={ctx.selectedAssetIds}
-        webAssessment={ctx.webAssessment}
-        flowState={ctx.flowState}
-        lastWebProbe={ctx.lastWebProbe}
-        hostRuns={ctx.hostRuns}
-        notice={ctx.notice}
-        assetForm={ctx.assetForm}
-        setAssetForm={ctx.setAssetForm}
-        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshAssetsFailed"))}
-        onOpenHost={() => openWorkspace("runtime")}
-        onOpenReports={() => openWorkspace("reports")}
-        selectedMissionId={ctx.selectedMissionId}
-        onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
+        engagements={ctx.engagements}
+        linkedRunId={runtimeV3RunIdForTask(ctx.selectedRuntimeTask)}
         onSelectEngagement={ctx.selectEngagementInPlace}
-        runAction={runAction}
-        toggleAsset={ctx.toggleAsset}
-        selectAssets={ctx.selectAssets}
-        runPassiveDiscovery={ctx.runPassiveDiscovery}
-        approveSelectedAssets={ctx.approveSelectedAssets}
-        rejectSelectedAssets={ctx.rejectSelectedAssets}
-        approveAllCandidates={ctx.approveAllCandidates}
-        approveAsset={ctx.approveAsset}
-        rejectAsset={ctx.rejectAsset}
-        probeAsset={ctx.probeAsset}
-        runWebSurfaceProbe={ctx.runWebSurfaceProbe}
-        prepareHostRuns={ctx.prepareHostRuns}
-        ingestCandidateAsset={ctx.ingestCandidateAsset}
+        onOpenWorkspace={openWorkspace}
       />
     ),
-    deeptest: (
-      <DeepTestPage
-        L={L}
+    analytics: (
+      <RuntimeV3AnalyticsPage
         engagementId={ctx.currentEngagementId}
-        runAction={runAction}
-        selectedMissionId={ctx.selectedMissionId}
-        missions={ctx.missions}
-        onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
+        engagements={ctx.engagements}
         onSelectEngagement={ctx.selectEngagementInPlace}
+        onOpenWorkspace={openWorkspace}
       />
     ),
     knowledge: (
@@ -521,81 +412,14 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         }}
       />
     ),
-    host: (
-      <HostPage
-        L={L}
-        t={t}
-        onOpenReports={() => openWorkspace("reports")}
-        selectedMissionId={hostScopeMissionId}
-        engagementId={ctx.currentEngagementId}
-        runtimeV3RunId={runtimeV3RunIdForTask(ctx.selectedRuntimeTask)}
-        onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
-        onSelectEngagement={ctx.selectEngagementInPlace}
-        onRefresh={() => {
-          if (!ctx.currentEngagementId) return;
-          void runAction(
-            async () => ctx.refreshEngagement(ctx.currentEngagementId),
-            L("generated.refreshHostFailed"),
-          );
-        }}
-      />
-    ),
     reports: (
       <ReportsPage
-        L={L}
-        t={t}
-        evidenceCount={(ctx.reportScope === "engagement" ? ctx.evidenceRefs : activeMissionEvidence).length}
-        evidenceRefs={ctx.reportScope === "engagement" ? ctx.evidenceRefs : activeMissionEvidence}
-        allEvidenceRefs={ctx.evidenceRefs}
-        eventCount={Number(
-          (ctx.reportScope === "engagement" ? ctx.engagementReport : ctx.missionReport)
-            ?.metrics?.event_count ??
-            (ctx.reportScope === "engagement" ? ctx.events : activeConversationEvents).length,
-        )}
-        reportStatus={
-          (ctx.reportScope === "engagement" ? ctx.engagementReport : ctx.missionReport)?.lifecycle_status || null
-        }
-        canDistillSkill={activeMissionEvidence.length > 0}
         liveEventsEnabled={ctx.liveEventsEnabled}
-        missions={ctx.missions}
-        selectedMissionId={ctx.selectedMissionId}
+        engagements={ctx.engagements}
         currentEngagementId={ctx.currentEngagementId}
-        onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
         onSelectEngagement={ctx.selectEngagementInPlace}
-        selectedConversationId={ctx.selectedConversationId}
-        responseLanguage={ctx.responseLanguage}
-        reportScope={ctx.reportScope}
-        onReportScopeChange={ctx.setReportScope}
-        onSelectReport={(mission) =>
-          runAction(async () => {
-            await ctx.refreshMission(mission.mission_id, mission.primary_conversation_id);
-          }, L("generated.switchReportFailed"))
-        }
         onOpenWorkspace={openWorkspace}
-        onDistillSkill={() =>
-          runAction(async () => {
-            await ctx.generateSkillDraft();
-            openWorkspace("skills");
-          }, L("generated.generateSkillDraftFailed"))
-        }
         onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshReportFailed"))}
-        reportProps={{
-          report: ctx.reportScope === "engagement" ? ctx.engagementReport : ctx.missionReport,
-          responseLanguage: ctx.responseLanguage,
-        }}
-        auditEventsProps={{
-          events: ctx.reportScope === "engagement" ? ctx.events : activeConversationEvents,
-          eventFeedStatus: ctx.eventFeedStatus,
-          liveEventsEnabled: ctx.liveEventsEnabled,
-          setLiveEventsEnabled: ctx.setLiveEventsEnabled,
-          eventFeedTransport: ctx.eventFeedTransport,
-          setEventFeedTransport: ctx.setEventFeedTransport,
-          eventStreamConnected: ctx.eventStreamConnected,
-          eventCursor: ctx.eventCursor,
-          currentEngagementId: ctx.currentEngagementId,
-          runAction,
-          pollEngagementEvents: ctx.pollEngagementEvents,
-        }}
       />
     ),
   };

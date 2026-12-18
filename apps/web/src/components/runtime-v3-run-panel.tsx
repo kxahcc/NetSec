@@ -44,6 +44,9 @@ import {
   runtimeV3EvaluatorStatusLabel,
   runtimeV3EvaluatorTone,
   runtimeV3EventLabel,
+  runtimeV3ObservationKindLabel,
+  runtimeV3ObservationSummary,
+  runtimeV3ObservationTrustLabel,
   runtimeV3PackLabel,
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
@@ -381,11 +384,17 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             {view.observations.length ? view.observations.map((item) => (
               <div className="runtime-v3-mini-card" key={item.observation_id}>
                 <SpaceHeader
-                  title={item.summary || L("runtimeV3.run.observationLabel", { id: item.observation_id })}
+                  title={
+                    runtimeV3ObservationSummary(L, item.kind, item.trust_level, item.summary)
+                    || runtimeV3ObservationKindLabel(L, item.kind)
+                    || L("runtimeV3.run.observationLabel", { id: item.observation_id })
+                  }
                   meta={item.target || formatTimestamp(item.occurred_at)}
                   tone={item.status === "ok" ? "success" : "warning"}
                 />
-                <Text type="secondary">{item.kind} · {item.trust_level}</Text>
+                <Text type="secondary">
+                  {runtimeV3ObservationKindLabel(L, item.kind)} · {runtimeV3ObservationTrustLabel(L, item.trust_level)}
+                </Text>
               </div>
             )) : <EmptyBlock title={L("runtimeV3.run.noObservations")} />}
           </section>

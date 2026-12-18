@@ -1,27 +1,31 @@
 import {
   AppstoreOutlined,
   FileTextOutlined,
-  FolderOpenOutlined,
   MessageOutlined,
   ReloadOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
 import { Button, Empty, Input, Space, Tag, Typography } from "antd";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 
-import { statusLabel } from "../../components/agent-conversation-labels";
-import { Badge, Panel } from "../../components/ui";
+import { api } from "../../api";
+import { ProjectScopeSwitcher } from "../../components/project-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import {
+  runtimeV3ReportStatusLabel,
+  runtimeV3ReportStatusTone,
+  runtimeV3StatusLabel,
+  runtimeV3StatusTone,
+  runtimeV3TaskTypeLabel,
+} from "../../components/runtime-v3-format";
 import { RuntimeV3RunsPanel } from "../../components/runtime-v3-runs-panel";
-import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
+import { Badge, Panel } from "../../components/ui";
 import { useI18n } from "../../i18n";
 import { projectDisplayTitle, projectTargetLabel } from "../../product/project-presentation";
-import type {
-  ActionRequest,
-  ConversationRecord,
-  EngagementSummary,
-  Mission,
-  MissionDetailResponse,
-} from "../../types";
+import { formatTimestamp } from "../../product/time-format";
+import { runtimeTaskTone } from "../../ui-format";
+import type { EngagementSummary, RuntimeV3RunSummary } from "../../types";
 
 const { Paragraph, Text } = Typography;
 
@@ -30,58 +34,59 @@ type TaskCenterPageProps = {
   t?: (key: string) => string;
   engagementId?: string;
   engagements?: EngagementSummary[];
-  missions?: Mission[];
-  missionDetail?: MissionDetailResponse | null;
-  selectedMissionId?: string;
-  selectedConversationId?: string;
-  engagementCatalogLoaded?: boolean;
-  missionsLoaded?: boolean;
-  actionRequests?: ActionRequest[];
+  riskModeLabel?: (mode?: string | null) => string;
   projectFilter?: string;
   onProjectFilterChange?: (value: string) => void;
   onSelectEngagement?: (engagementId: string) => void;
-  onSelectMission?: (mission: Mission, conversationId?: string) => Promise<unknown> | unknown;
-  onSelectConversation?: (conversation: ConversationRecord) => Promise<unknown> | unknown;
   onOpenCockpit?: () => void;
-  onOpenReport?: (mission: Mission) => Promise<unknown> | unknown;
-  onControlProjectLifecycle?: (
-    engagementId: string,
-    action: "cancel" | "restore",
-  ) => Promise<unknown> | unknown;
   onRefresh?: () => void;
   onOpenWorkspace?: (workspace: string) => void;
   [key: string]: unknown;
 };
 
-function missionTargetLabel(mission: Mission | undefined): string {
-  const target = mission?.target;
-  if (!target) return "";
-  return [target.url, target.ip, target.domain, target.service]
-    .filter(Boolean)
-    .join(" · ");
-}
-
 export function TaskCenterPage(props: TaskCenterPageProps) {
   const { L } = useI18n();
   const engagements = Array.isArray(props.engagements) ? props.engagements : [];
-  const missions = Array.isArray(props.missions) ? props.missions : [];
   const engagementId = props.engagementId || "";
-  const selectedMissionId = props.selectedMissionId || "";
   const rawProjectFilter = String(props.projectFilter || "").trim();
   const projectFilter = rawProjectFilter.toLowerCase() === "all" ? "" : rawProjectFilter.toLowerCase();
   const selectedEngagement = engagements.find((item) => item.engagement_id === engagementId) || null;
-  const selectedMission = missions.find((item) => item.mission_id === selectedMissionId) || null;
-  const projectMissions = missions.filter((item) => item.engagement_id === engagementId);
-  const activeMissions = missions.filter((item) => ["planned", "running", "waiting_user"].includes(item.status)).length;
-  const pendingActions = (props.actionRequests || []).filter((item) =>
-    ["proposed", "waiting_user", "failed"].includes(item.status),
-  ).length;
+  const selectedRunsQuery = useQuery({
+    queryKey: ["runtime-v3-runs", "selected", engagementId || "none"],
+    queryFn: () => api.runtimeV3Runs(100, engagementId) as Promise<RuntimeV3RunSummary[]>,
+    enabled: Boolean(engagementId),
+    refetchInterval: 4000,
+  });
+  const selectedRuns = Array.isArray(selectedRunsQuery.data) ? selectedRunsQuery.data : [];
+  const allRunsQuery = useQuery({
+    queryKey: ["runtime-v3-runs", "all"],
+    queryFn: () => api.runtimeV3Runs(200) as Promise<RuntimeV3RunSummary[]>,
+    refetchInterval: 10_000,
+    staleTime: 5_000,
+  });
+  const allRuns = Array.isArray(allRunsQuery.data) ? allRunsQuery.data : [];
+  const latestRunByEngagement = useMemo(() => {
+    // The API orders runs by updated_at descending, so the first run seen for
+    // an engagement is its most recent execution.
+    const latest = new Map<string, RuntimeV3RunSummary>();
+    for (const run of allRuns) {
+      const ownerId = run.engagement_id || "";
+      if (ownerId && !latest.has(ownerId)) latest.set(ownerId, run);
+    }
+    return latest;
+  }, [allRuns]);
   const filteredEngagements = engagements.filter((engagement) => {
     if (!projectFilter) return true;
     return `${projectDisplayTitle(engagement)} ${projectTargetLabel(engagement)} ${engagement.engagement_id}`
       .toLowerCase()
       .includes(projectFilter);
   });
+  const selectedEvidence = selectedRuns.reduce((total, run) => total + Number(run.evidence_count || 0), 0);
+  const selectedActive = selectedRuns.filter((run) => ["planned", "running"].includes(run.status)).length;
+  const selectedFinalReports = selectedRuns.filter((run) => run.report_status === "final").length;
+  const runMetric = (value: number) => (selectedRunsQuery.isLoading ? "—" : value);
+  const latestRun = selectedRuns[0] || null;
+  const scopeRoots = selectedEngagement?.scope_snapshot?.allowed_roots || [];
 
   return (
     <div className="span-12 runtime-v3-page-stack">
@@ -95,18 +100,16 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
             value: engagements.length,
           },
           {
-            label: L("runtimeV3.tasks.metricMissions"),
-            value: missions.length,
+            label: L("runtimeV3.tasks.metricCurrentRuns"),
+            value: runMetric(selectedRuns.length),
           },
           {
-            label: L("runtimeV3.tasks.metricActive"),
-            value: activeMissions,
+            label: L("runtimeV3.tasks.metricCurrentEvidence"),
+            value: runMetric(selectedEvidence),
           },
           {
-            label: L("runtimeV3.tasks.metricPending"),
-            value: pendingActions,
-            tone: pendingActions ? "warn" : "success",
-            statusLabel: pendingActions ? L("runtimeV3.tasks.missionStatus") : L("runtimeV3.status.succeeded"),
+            label: L("runtimeV3.tasks.metricCurrentActive"),
+            value: runMetric(selectedActive),
           },
         ]}
         actions={(
@@ -121,10 +124,9 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
         )}
       />
 
-      <TaskScopeSwitcher
-        selectedMissionId={selectedMissionId}
+      <ProjectScopeSwitcher
+        engagements={engagements}
         selectedEngagementId={engagementId}
-        onSelectMission={(mission) => void props.onSelectMission?.(mission as Mission)}
         onSelectEngagement={(value) => props.onSelectEngagement?.(value)}
       />
 
@@ -146,7 +148,9 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
           <div className="runtime-v3-project-list">
             {filteredEngagements.map((engagement) => {
               const selected = engagement.engagement_id === engagementId;
-              const count = missions.filter((mission) => mission.engagement_id === engagement.engagement_id).length;
+              const latest = latestRunByEngagement.get(engagement.engagement_id);
+              const title = projectDisplayTitle(engagement);
+              const target = projectTargetLabel(engagement);
               return (
                 <button
                   key={engagement.engagement_id}
@@ -156,13 +160,18 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
                 >
                   <span className="runtime-v3-project-card-head">
                     <AppstoreOutlined />
-                    <strong>{projectDisplayTitle(engagement)}</strong>
+                    <strong>{title}</strong>
                     {selected ? <Badge tone="info">{L("runtimeV3.tasks.selectedProject")}</Badge> : null}
                   </span>
-                  <Text type="secondary">{projectTargetLabel(engagement)}</Text>
+                  {title !== `Proj \u00b7 ${target}` ? <Text type="secondary">{target}</Text> : null}
                   <span className="runtime-v3-project-card-foot">
-                    <Tag>{L("runtimeV3.tasks.missionCount", { count })}</Tag>
-                    {engagement.cancelled ? <Tag color="red">{statusLabel("cancelled", L)}</Tag> : null}
+                    {engagement.cancelled ? (
+                      <Badge tone="danger">{runtimeV3StatusLabel(L, "cancelled")}</Badge>
+                    ) : latest ? (
+                      <Badge tone={runtimeTaskTone(latest.status)}>{runtimeV3StatusLabel(L, latest.status)}</Badge>
+                    ) : null}
+                    {latest ? <Tag>{runtimeV3TaskTypeLabel(L, latest.task_type)}</Tag> : null}
+                    <Text type="secondary" style={{ fontSize: 12 }}>{formatTimestamp(engagement.created_at)}</Text>
                   </span>
                 </button>
               );
@@ -178,62 +187,102 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
 
       <Panel
         span="span-7"
-        eyebrow={L("runtimeV3.tasks.missionsTitle")}
+        eyebrow={L("runtimeV3.tasks.projectDetailsEyebrow")}
         title={selectedEngagement ? projectDisplayTitle(selectedEngagement) : L("runtimeV3.tasks.noProject")}
       >
-        {projectMissions.length ? (
-          <div className="runtime-v3-mission-list">
-            {projectMissions.map((mission) => {
-              const selected = mission.mission_id === selectedMissionId;
-              return (
-                <button
-                  key={mission.mission_id}
-                  type="button"
-                  className={`runtime-v3-mission-card${selected ? " selected" : ""}`}
-                  onClick={() => void props.onSelectMission?.(mission)}
-                >
-                  <span className="runtime-v3-mission-card-head">
-                    <div>
-                      <Text strong>{mission.title || mission.mission_id}</Text>
-                      <Text type="secondary" className="runtime-v3-record-id">{mission.mission_id}</Text>
-                    </div>
-                    <Badge tone={mission.status === "failed" ? "danger" : mission.status === "completed" ? "success" : "info"}>
-                      {statusLabel(mission.status, L)}
-                    </Badge>
-                  </span>
-                  <Paragraph ellipsis={{ rows: 2 }}>{mission.objective || L("runtimeV3.tasks.noObjective")}</Paragraph>
-                  <span className="runtime-v3-mission-card-meta">
-                    <Text type="secondary">{missionTargetLabel(mission) || L("runtimeV3.tasks.noTarget")}</Text>
-                    {mission.report_status ? <Tag>{L(`report.lifecycle.status.${mission.report_status}`)}</Tag> : null}
-                  </span>
-                </button>
-              );
-            })}
+        {selectedEngagement ? (
+          <div className="runtime-v3-project-summary">
+            <Space wrap>
+              <Tag color="blue">Proj</Tag>
+              <Text code>{projectTargetLabel(selectedEngagement)}</Text>
+              {props.riskModeLabel ? (
+                <Tag>{props.riskModeLabel(selectedEngagement.scope_snapshot?.risk_mode)}</Tag>
+              ) : null}
+              {selectedEngagement.scope_snapshot?.benchmark_mode ? <Tag color="gold">Benchmark</Tag> : null}
+              {selectedEngagement.cancelled ? (
+                <Tag color="red">{runtimeV3StatusLabel(L, "cancelled")}</Tag>
+              ) : null}
+            </Space>
+
+            <div className="runtime-v3-metric-strip">
+              <div className="runtime-v3-metric">
+                <span>{L("runtimeV3.runs.total")}</span>
+                <strong>{runMetric(selectedRuns.length)}</strong>
+              </div>
+              <div className="runtime-v3-metric">
+                <span>{L("runtimeV3.runs.active")}</span>
+                <strong>{runMetric(selectedActive)}</strong>
+              </div>
+              <div className="runtime-v3-metric">
+                <span>{L("runtimeV3.runs.evidence")}</span>
+                <strong>{runMetric(selectedEvidence)}</strong>
+              </div>
+              <div className="runtime-v3-metric">
+                <span>{L("runtimeV3.runs.finalReports")}</span>
+                <strong>{runMetric(selectedFinalReports)}</strong>
+              </div>
+            </div>
+
+            <div className="soft-result-card">
+              <Text strong>{L("runtimeV3.tasks.authorizedScope")}</Text>
+              <div className="runtime-v3-tag-row">
+                {scopeRoots.length ? (
+                  scopeRoots.slice(0, 8).map((root) => <Text code key={root}>{root}</Text>)
+                ) : (
+                  <Text type="secondary">{L("runtimeV3.tasks.noTarget")}</Text>
+                )}
+              </div>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {L("scope.projectCreatedAt")}: {formatTimestamp(selectedEngagement.created_at)}
+              </Text>
+            </div>
+
+            {latestRun ? (
+              <div className="runtime-v3-record-card">
+                <p className="eyebrow">{L("runtimeV3.tasks.latestRun")}</p>
+                <Space wrap>
+                  <Tag color={runtimeV3StatusTone(latestRun.status)}>
+                    {runtimeV3StatusLabel(L, latestRun.status)}
+                  </Tag>
+                  <Tag>{runtimeV3TaskTypeLabel(L, latestRun.task_type)}</Tag>
+                  {latestRun.report_status ? (
+                    <Tag color={runtimeV3ReportStatusTone(latestRun.report_status)}>
+                      {runtimeV3ReportStatusLabel(L, latestRun.report_status)}
+                    </Tag>
+                  ) : null}
+                </Space>
+                <Paragraph ellipsis={{ rows: 2 }} style={{ margin: "8px 0 4px" }}>
+                  {latestRun.objective || L("runtimeV3.tasks.noObjective")}
+                </Paragraph>
+                <Text type="secondary">
+                  {L("runtimeV3.runs.turns", { count: latestRun.turn_count })} · {L("runtimeV3.runs.evidenceCount", { count: latestRun.evidence_count })}
+                </Text>
+              </div>
+            ) : (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  selectedRunsQuery.isLoading
+                    ? L("common.loading")
+                    : selectedRunsQuery.isError
+                      ? L("runtimeV3.runs.loadFailed")
+                      : L("runtimeV3.tasks.projectNoRuns")
+                }
+              />
+            )}
+
+            <Space wrap>
+              <Button icon={<MessageOutlined />} onClick={() => props.onOpenCockpit?.()}>
+                {L("runtimeV3.tasks.openCockpit")}
+              </Button>
+              <Button icon={<FileTextOutlined />} onClick={() => props.onOpenWorkspace?.("reports")}>
+                {L("runtimeV3.tasks.openReport")}
+              </Button>
+            </Space>
           </div>
         ) : (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={(
-              <span>
-                <strong>{L("runtimeV3.tasks.missionsEmpty")}</strong>
-                <Text type="secondary">{L("runtimeV3.tasks.selectMissionHint")}</Text>
-              </span>
-            )}
-          />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("runtimeV3.tasks.projectHint")} />
         )}
-        {selectedMission ? (
-          <div className="runtime-v3-mission-actions">
-            <Button icon={<FolderOpenOutlined />} onClick={() => props.onOpenCockpit?.()}>
-              {L("runtimeV3.tasks.openCockpit")}
-            </Button>
-            <Button
-              icon={<FileTextOutlined />}
-              onClick={() => void props.onOpenReport?.(selectedMission)}
-            >
-              {L("runtimeV3.tasks.openReport")}
-            </Button>
-          </div>
-        ) : null}
       </Panel>
 
       <RuntimeV3RunsPanel engagementId={engagementId} />

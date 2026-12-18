@@ -52,6 +52,32 @@ export function runtimeV3ObservationStatusLabel(L: Localizer, status: string): s
   return label === key ? status.replace(/[._-]+/g, " ") : label;
 }
 
+export function runtimeV3ObservationTrustLabel(L: Localizer, trust: string): string {
+  const key = `runtimeV3.trust.${trust || "unknown"}`;
+  const label = L(key);
+  return label === key ? (trust || L("runtimeV3.run.notAvailable")).replace(/[._-]+/g, " ") : label;
+}
+
+/**
+ * Platform observations carry fixed diagnostic sentences (for example the
+ * baseline-before-mutation gate). Localize those through their canonical kind
+ * instead of showing an English platform sentence in a Chinese console.
+ * Target/tool observations and model-authored verdicts keep their observed
+ * content unchanged.
+ */
+export function runtimeV3ObservationSummary(
+  L: Localizer,
+  kind: string,
+  trustLevel: string,
+  summary: string,
+): string {
+  const text = String(summary || "").trim();
+  if (!text || trustLevel !== "platform") return text;
+  const key = `runtimeV3.observationSummary.${kind || "unknown"}`;
+  const localized = L(key);
+  return localized === key ? text : localized;
+}
+
 export function runtimeV3EventLabel(L: Localizer, eventType: string): string {
   const normalized = String(eventType || "unknown").replace(/\./g, "_");
   const key = `runtimeV3.event.${normalized}`;

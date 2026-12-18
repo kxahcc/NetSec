@@ -15,13 +15,18 @@ export type ProjectNameSource = {
 export function projectDisplayTitle(engagement: ProjectNameSource): string {
   const title = engagement.scope_snapshot?.title?.trim();
   if (title) return title;
-  return projectTargetLabel(engagement);
+  return `Proj \u00b7 ${projectTargetLabel(engagement)}`;
 }
 
 export function projectTargetLabel(engagement: ProjectNameSource): string {
   const roots = engagement.scope_snapshot?.allowed_roots || [];
-  const target = roots.length
+  return roots.length
     ? String(roots[0]).replace(/^https?:\/\//, "").replace(/\/$/, "")
     : engagement.engagement_id;
-  return `Proj \u00b7 ${target}`;
+}
+
+export function projectOptionLabel(engagement: ProjectNameSource): string {
+  const title = projectDisplayTitle(engagement);
+  const target = projectTargetLabel(engagement);
+  return title.startsWith("Proj \u00b7 ") ? title : `${title} \u00b7 ${target}`;
 }

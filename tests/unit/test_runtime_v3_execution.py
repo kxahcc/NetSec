@@ -249,6 +249,7 @@ def test_default_v3_manager_runs_same_kernel_bundle_to_terminal_report(
     assert outcome.evidence_count == 1
     assert outcome.report_status == "final"
     view = RuntimeV3ViewModelProjector().project("v3-default", manager.store)
+    assert view.summary.engagement_id == "eng-1"
     assert view.summary.status == RunStatus.SUCCEEDED
     assert view.report.status == "final"
     manager.store.close()

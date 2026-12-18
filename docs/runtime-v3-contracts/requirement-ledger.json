@@ -2481,11 +2481,15 @@
       "phase": 6,
       "owner": "frontend",
       "status": "verified",
-      "design_section": "17-phase-6-api-frontend-migration; no legacy Host execution UI",
+      "design_section": "07-frontend-run-viewmodel; Host is a task type in unified Runtime V3, not a second workspace",
       "tests": ["tests/unit/test_runtime_v3_frontend_contract.py"],
-      "evidence": ["apps/web/src/features/host/HostPage.tsx"],
+      "evidence": [
+        "apps/web/src/product/workspace-router.tsx",
+        "apps/web/src/product/workspaces.ts",
+        "apps/web/src/app/consoleWorkspaceElements.tsx"
+      ],
       "blocking": true,
-      "notes": "Host workspace renders Runtime V3 run state or an explicit empty state; legacy obligation and Host-recovery panels are no longer rendered.",
+      "notes": "The dedicated Host pentest workspace is retired. /host redirects to Task Center, Host is an ordinary catalog task type inside Runtime V3, and the same Cockpit, Task Center, RunPanel, Evidence and Reports surfaces serve every domain.",
       "verification_scope": "product"
     },
     {
@@ -2997,16 +3001,17 @@
       "phase": "6",
       "owner": "frontend-product",
       "status": "verified",
-      "design_section": "17-phase-6-api-frontend-migration; Host product surface consumes V3 only",
+      "design_section": "07-frontend-run-viewmodel; unified V3 product surface and observed assets",
       "tests": [
         "tests/unit/test_runtime_v3_frontend_contract.py"
       ],
       "evidence": [
-        "apps/web/src/features/host/HostPage.tsx",
+        "apps/web/src/features/assets/AssetsPage.tsx",
+        "apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx",
         "apps/web/src/app/consoleWorkspaceElements.tsx"
       ],
       "blocking": true,
-      "notes": "The Host workspace receives only selected mission/engagement and Runtime V3 run identity. Legacy Host counts, coverage/debt/domain-ledger metrics and evidence/recovery props are removed from this surface while historical records remain untouched.",
+      "notes": "There is no standalone Host product surface. The Assets workspace derives authorized targets, observed endpoints, evidence mix and findings from one selected Runtime V3 run; legacy Stage 1/2 asset workflow and Host count props are removed. Historical records remain untouched.",
       "verification_scope": "product"
     },
     {
@@ -3300,6 +3305,92 @@
       ],
       "blocking": true,
       "notes": "Task Center no longer initializes its project filter to the literal 'all' or reuses an engagement id as free-text search; project cards render by default. Reports metrics are aggregated from engagement-scoped Runtime V3 runs rather than stale legacy report/evidence props. Run provenance is collapsible, capability-pack text uses localized labels, and the report renderer bounds heading and body typography so canonical Markdown stays readable. All new runtimeV3 copy has both zh-CN and en-US entries.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P8-OBSERVED-ASSET-SURFACE",
+      "phase": "8",
+      "owner": "web-ui",
+      "status": "verified",
+      "design_section": "07-frontend-run-viewmodel; Assets workspace derives authorized targets, endpoints, evidence and findings from Runtime V3",
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "apps/web/src/features/assets/AssetsPage.tsx",
+        "apps/web/src/styles/foundation.css",
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+      ],
+      "blocking": true,
+      "notes": "The legacy Stage 1/2 asset approval and handoff screen is deleted. The Assets workspace selects an engagement-scoped Runtime V3 run, normalizes observed endpoint targets, aggregates observation and evidence counts, links confirmed findings by canonical evidence ids, and renders an explicit empty state or bounded unavailable state. It makes no legacy listAssets, webAssessment or channel API calls.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P8-RUN-ANALYTICS-SURFACE",
+      "phase": "8",
+      "owner": "web-ui",
+      "status": "verified",
+      "design_section": "07-frontend-run-viewmodel; Run Analytics replaces legacy deep-test dashboard",
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/guard/test_generic_runtime_debt_does_not_regress.py"
+      ],
+      "evidence": [
+        "apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx",
+        "apps/web/src/components/runtime-v3-format.ts",
+        "apps/web/scripts/check-deeptest-polling.mjs",
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+      ],
+      "blocking": true,
+      "notes": "Deep-test channel, canary, traffic and legacy worker analytics are removed from the product UI. Run Analytics aggregates Runtime V3 run summaries and loads detailed evidence, observation, artifact and finding breakdowns only for the selected run. It exposes real cache, token, cost, contract-failure, duplicate-action and report metrics with status/task filters and an explicit empty state.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P8-PRODUCT-IA-CLEANUP",
+      "phase": "8",
+      "owner": "web-ui",
+      "status": "verified",
+      "design_section": "07-frontend-run-viewmodel; remove retired Host, worker, governance and Host-learning product surfaces",
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/unit/test_runtime_v3_fast_gate.py"
+      ],
+      "evidence": [
+        "apps/web/src/product/workspaces.ts",
+        "apps/web/src/product/workspace-router.tsx",
+        "apps/web/src/features/settings/SettingsPage.tsx",
+        "apps/web/src/components/project-scope-switcher.tsx",
+        "apps/web/scripts/check-page-glossary.mjs",
+        "apps/web/scripts/check-run-vocabulary.mjs",
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+      ],
+      "blocking": true,
+      "notes": "The primary navigation now describes the uniform Runtime V3 product: Agent Chat, Targets & Authorization, Task Center, Assets & Attack Surface, Run Analytics, Reports & Evidence, Knowledge, Skills and Settings. /host redirects to Task Center and /deeptest redirects to /analytics. Retired Stage-2 Host, legacy channel dashboard, V2 sub-agent validators, disconnected governance/notification controls, archive/project-memory panels and Host-learning governance are physically removed from the product surface. DeepSeek frontend defaults are flash-only, and V3 remains the only execution authority.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P8-RUN-BACKED-PROJECT-STATUS",
+      "phase": "8",
+      "owner": "web-ui",
+      "status": "verified",
+      "design_section": "07-frontend-run-viewmodel; project state and selectors derive from Runtime V3 runs, not retired mission or two-stage readiness state",
+      "tests": [
+        "tests/unit/test_runtime_v3_api.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py",
+        "apps/web/src/features/scope/ScopePage.tsx",
+        "apps/web/src/features/tasks/TaskCenterPage.tsx",
+        "apps/web/src/features/reports/ReportsPage.tsx",
+        "apps/web/src/components/project-scope-switcher.tsx",
+        "apps/web/src/styles/foundation.css",
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+      ],
+      "blocking": true,
+      "notes": "RunSummary now carries the canonical engagement_id from task metadata. Scope, Task Center and Reports group runs by that id and display the latest Runtime V3 status; the retired mission switcher and V2 mission status/phase badges are removed. Control Plane settings no longer renders the legacy two-stage Stage 2 readiness card. Workspace overview grids and project pickers are shrinkable and all primary workspaces have zero horizontal overflow at 390x844, verified in Chromium.",
       "verification_scope": "product"
     }
   ]

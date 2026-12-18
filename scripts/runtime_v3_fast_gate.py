@@ -173,7 +173,8 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "apps/web/src/app/useAssetHostActions.ts",
             "apps/web/src/app/useConsoleActionBundles.ts",
             "apps/web/src/components/runtime-v3-run-panel.tsx",
-            "apps/web/src/features/host/HostPage.tsx",
+            "apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx",
+            "apps/web/src/features/assets/AssetsPage.tsx",
             "apps/web/src/types/runtime-v3.ts",
         ),
         (

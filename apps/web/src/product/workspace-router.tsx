@@ -5,8 +5,7 @@ export type WorkspaceRouteElements = {
   cockpit: ReactNode;
   runtime: ReactNode;
   assets: ReactNode;
-  host: ReactNode;
-  deeptest: ReactNode;
+  analytics: ReactNode;
   reports: ReactNode;
   knowledge: ReactNode;
   skills: ReactNode;
@@ -25,8 +24,9 @@ export function WorkspaceRouter({ elements }: { elements: WorkspaceRouteElements
       <Route path="/task-center" element={<Navigate to="/tasks" replace />} />
       <Route path="/assets" element={elements.assets} />
       <Route path="/asset" element={<Navigate to="/assets" replace />} />
-      <Route path="/host" element={elements.host} />
-      <Route path="/deeptest" element={elements.deeptest} />
+      <Route path="/host" element={<Navigate to="/tasks" replace />} />
+      <Route path="/analytics" element={elements.analytics} />
+      <Route path="/deeptest" element={<Navigate to="/analytics" replace />} />
       <Route path="/reports" element={elements.reports} />
       <Route path="/report" element={<Navigate to="/reports" replace />} />
       <Route path="/knowledge" element={elements.knowledge} />

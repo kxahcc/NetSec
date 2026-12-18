@@ -6,26 +6,21 @@ import { useMemo } from "react";
 import { api } from "../../api";
 import { Panel } from "../../components/ui";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import { ProjectScopeSwitcher } from "../../components/project-scope-switcher";
 import { RuntimeV3RunsPanel } from "../../components/runtime-v3-runs-panel";
-import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { useI18n } from "../../i18n";
-import type { Mission, RuntimeV3RunSummary } from "../../types";
+import { projectDisplayTitle, projectTargetLabel } from "../../product/project-presentation";
+import type { EngagementSummary, RuntimeV3RunSummary } from "../../types";
 
 const { Paragraph, Text } = Typography;
 
 type ReportsPageProps = {
   L?: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t?: (key: string) => string;
-  evidenceCount?: number;
-  eventCount?: number;
-  reportStatus?: string | null;
   liveEventsEnabled?: boolean;
-  missions?: Mission[];
-  selectedMissionId?: string;
+  engagements?: EngagementSummary[];
   currentEngagementId?: string;
-  onSelectMission?: (mission: Mission) => Promise<unknown> | unknown;
   onSelectEngagement?: (engagementId: string) => void;
-  onSelectReport?: (mission: Mission) => Promise<unknown> | unknown;
   onRefresh?: () => void;
   onOpenWorkspace?: (workspace: string) => void;
   [key: string]: unknown;
@@ -33,11 +28,9 @@ type ReportsPageProps = {
 
 export function ReportsPage(props: ReportsPageProps) {
   const { L } = useI18n();
-  const missions = Array.isArray(props.missions) ? props.missions : [];
+  const engagements = Array.isArray(props.engagements) ? props.engagements : [];
   const engagementId = props.currentEngagementId || "";
-  const selectedMission = missions.find((item) => item.mission_id === props.selectedMissionId)
-    || missions.find((item) => item.engagement_id === engagementId)
-    || null;
+  const selectedEngagement = engagements.find((item) => item.engagement_id === engagementId) || null;
   const runsQuery = useQuery({
     queryKey: ["runtime-v3-runs", engagementId || "all"],
     queryFn: () => api.runtimeV3Runs(100, engagementId) as Promise<RuntimeV3RunSummary[]>,
@@ -95,22 +88,21 @@ export function ReportsPage(props: ReportsPageProps) {
         )}
       />
 
-      <TaskScopeSwitcher
-        selectedMissionId={props.selectedMissionId || ""}
+      <ProjectScopeSwitcher
+        engagements={engagements}
         selectedEngagementId={engagementId}
-        onSelectMission={(mission) => void props.onSelectMission?.(mission as Mission)}
         onSelectEngagement={(value) => props.onSelectEngagement?.(value)}
       />
 
       <section className="panel span-12 runtime-v3-reports-banner">
         <div className="runtime-v3-reports-banner-copy">
           <p className="eyebrow">{L("runtimeV3.reports.scopeEyebrow")}</p>
-          <h2>{selectedMission?.title || L("runtimeV3.reports.noMission")}</h2>
+          <h2>{selectedEngagement ? projectDisplayTitle(selectedEngagement) : L("runtimeV3.reports.noMission")}</h2>
+          {selectedEngagement ? <Text code>{projectTargetLabel(selectedEngagement)}</Text> : null}
           <Paragraph>{L("runtimeV3.reports.canonicalHint")}</Paragraph>
         </div>
         <div className="runtime-v3-reports-banner-status">
           <Tag color={props.liveEventsEnabled ? "green" : "default"}>{streamLabel}</Tag>
-          {selectedMission ? <Text code>{selectedMission.mission_id}</Text> : null}
         </div>
       </section>
 

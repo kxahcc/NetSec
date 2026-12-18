@@ -1,6 +1,7 @@
 export interface RuntimeV3RunSummary {
   run_id: string;
   task_id: string;
+  engagement_id?: string;
   objective: string;
   task_type: string;
   agent_role?: string;

@@ -76,15 +76,27 @@ global Reports entry. The remaining legacy report tabs are historical read-only
 data and are not the canonical execution/report authority. The Run Panel also
 exposes bounded action, observation and claim detail tabs for operational audit.
 
-The Host workspace now consumes only the selected mission/engagement and
-Runtime V3 run projection. Legacy Host run counts, evidence sync counts,
-coverage gaps, domain ledger, coverage debt and recovery payloads are no
-longer passed into the Host product surface. Historical records remain
+There is no longer a dedicated Host or Deep-Test workflow workspace. Host is an
+ordinary catalog task type inside the same Runtime V3 run model; `/host`
+redirects to Task Center and `/deeptest` redirects to Run Analytics. The Assets
+workspace derives authorized targets, observed endpoints, evidence mix and
+confirmed findings from the selected `RuntimeV3RunViewModel`; Run Analytics
+aggregates `RuntimeV3RunSummary` and selected-run detail only. Both remove the
+V2 Stage 1/2 asset flow, channel/canary/traffic dashboard, legacy obligation,
+coverage debt, worker and Host-recovery presentation payloads. Settings keeps
+only V3-backed operational controls and removes the retired validator, worker,
+disconnected governance and Host-learning panels. Historical records remain
 read-only data and are not deleted by this presentation boundary.
 
 New execution is V3-only. Historical runs may remain as read-only migration
 data, but no active frontend or API may use them to define the V3 model surface.
 Active product tasks are linked by `metadata.runtime_v3_run_id`.
+
+`GET /runtime-v3/runs` now includes `summary.engagement_id`, derived from the
+run task metadata. Scope cards and Task Center group runs by that canonical id
+and show run status instead of V2 mission status. The Control Plane settings
+panel does not render the legacy two-stage readiness payload; it keeps runtime
+health, model, database, RAG and tool checks only.
 
 ## Exit gate
 

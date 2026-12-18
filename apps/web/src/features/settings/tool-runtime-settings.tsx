@@ -94,8 +94,6 @@ export function ToolRuntimeSettings({
         <Space wrap size={[4, 4]}>
           <Tag>{item.category}</Tag>
           <Tag color={riskColor(item.risk_level)}>{riskLabel(item.risk_level, L)}</Tag>
-          {item.phases.slice(0, 2).map((phase) => <Tag key={phase}>{phase}</Tag>)}
-          {item.phases.length > 2 ? <Tag>+{item.phases.length - 2}</Tag> : null}
         </Space>
       ),
     },

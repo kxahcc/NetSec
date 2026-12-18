@@ -13,20 +13,19 @@ import {
   RadarChartOutlined,
 } from "@ant-design/icons";
 import { Alert, Button, Card, Collapse, Flex, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Tooltip, Typography } from "antd";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Badge, Panel } from "../../components/ui";
-import { phaseLabel } from "../../components/agent-conversation-labels";
 import { useAuth } from "../../features/auth/auth-context";
 import { useI18n } from "../../i18n";
 import { api } from "../../api";
 import { STAGE_PREFIX, stripStagePrefix } from "../../product/stage-labels";
-import { projectStatus, projectStatusLabel } from "../../product/project-status";
 import { projectDisplayTitle, projectTargetLabel } from "../../product/project-presentation";
 import { netsecQueryKeys } from "../../product/query-keys";
 import { runtimeTaskTone } from "../../ui-format";
-import type { EngagementSummary, LayeredQuotas, Mission, QuotaStateResponse } from "../../types";
+import { runtimeV3StatusLabel, runtimeV3StatusTone, runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
+import type { EngagementSummary, LayeredQuotas, Mission, QuotaStateResponse, RuntimeV3RunSummary } from "../../types";
 import { formatTimestamp } from "../../product/time-format";
 
 type EngagementFormState = {
@@ -58,7 +57,6 @@ export function ScopePage({
   setEngagementForm,
   engagements,
   missions,
-  missionsLoaded = true,
   riskModes,
   riskModeLabel,
   quotaState,
@@ -87,8 +85,6 @@ export function ScopePage({
   engagements: EngagementSummary[];
   /** Every project's conversations, so this page reports the same task state as the task center. */
   missions: Mission[];
-  /** False until the conversation catalog has answered: "not started" is a reading, not a default. */
-  missionsLoaded: boolean;
   riskModes: string[];
   riskModeLabel: (mode?: string | null) => string;
   quotaState: QuotaStateResponse | null;
@@ -132,6 +128,33 @@ export function ScopePage({
   const [projectStatusFilter, setProjectStatusFilter] = useState<string>("all");
   const [projectSort, setProjectSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
   const [projectVisibleLimit, setProjectVisibleLimit] = useState(40);
+  const runtimeRunsQuery = useQuery({
+    queryKey: ["runtime-v3-runs", "all"],
+    queryFn: () => api.runtimeV3Runs(200) as Promise<RuntimeV3RunSummary[]>,
+    refetchInterval: 10_000,
+    staleTime: 5_000,
+  });
+  const runtimeRuns = Array.isArray(runtimeRunsQuery.data) ? runtimeRunsQuery.data : [];
+  const latestRunByEngagement = useMemo(() => {
+    const latest = new Map<string, RuntimeV3RunSummary>();
+    for (const run of runtimeRuns) {
+      const engagementId = run.engagement_id || "";
+      if (!engagementId) continue;
+      const current = latest.get(engagementId);
+      // The API orders runs by updated_at descending; the first run for an
+      // engagement is its latest one.
+      if (!current) latest.set(engagementId, run);
+    }
+    return latest;
+  }, [runtimeRuns]);
+  const runOwnershipAvailable = runtimeRuns.some((run) => Boolean(run.engagement_id));
+  const projectRunStatus = (engagement: EngagementSummary): string => {
+    if (engagement.cancelled) return "cancelled";
+    const latest = latestRunByEngagement.get(engagement.engagement_id);
+    if (latest) return latest.status;
+    if (runtimeRunsQuery.isSuccess && (!runtimeRuns.length || runOwnershipAvailable)) return "not_started";
+    return "unknown";
+  };
   const { responseLanguage } = useI18n();
   const activeQuotaSignature = quotaState?.active_quotas
     ? quotaKeys
@@ -345,11 +368,7 @@ export function ScopePage({
       return false;
     }
     if (projectStatusFilter !== "all") {
-      const status = projectStatus(
-        missions.filter((mission) => mission.engagement_id === engagement.engagement_id),
-        engagement,
-      );
-      if (status !== projectStatusFilter) return false;
+      if (projectRunStatus(engagement) !== projectStatusFilter) return false;
     }
     return true;
   }).sort((left, right) => {
@@ -593,12 +612,13 @@ export function ScopePage({
                 onChange={setProjectStatusFilter}
                 options={[
                   { value: "all", label: L("generated.allProgress") },
-                  { value: "running", label: L("generated.running") },
-                  { value: "waiting_user", label: L("generated.needsReview.a45e4822") },
-                  { value: "paused", label: L("settings.status.paused") },
-                  { value: "completed", label: L("generated.completed") },
-                  { value: "failed", label: L("generated.failed") },
-                  { value: "cancelled", label: L("generated.cancelled") },
+                  { value: "planned", label: runtimeV3StatusLabel(L, "planned") },
+                  { value: "running", label: runtimeV3StatusLabel(L, "running") },
+                  { value: "paused", label: runtimeV3StatusLabel(L, "paused") },
+                  { value: "partial", label: runtimeV3StatusLabel(L, "partial") },
+                  { value: "succeeded", label: runtimeV3StatusLabel(L, "succeeded") },
+                  { value: "failed", label: runtimeV3StatusLabel(L, "failed") },
+                  { value: "cancelled", label: runtimeV3StatusLabel(L, "cancelled") },
                   { value: "not_started", label: L("settings.status.not_started") },
                 ]}
               />
@@ -621,28 +641,39 @@ export function ScopePage({
                   <Card key={engagement.engagement_id} size="small" className="project-card mission-card">
                     <Flex vertical gap={6} style={{ minWidth: 0 }}>
                       <Typography.Text strong ellipsis style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
-                      <Tooltip title={engagement.engagement_id}>
-                        <Typography.Text type="secondary" style={{ fontSize: 13, cursor: "help" }}>
-                          {projectTargetLabel(engagement)}
-                        </Typography.Text>
-                      </Tooltip>
+                      {projectDisplayTitle(engagement) !== `Proj \u00b7 ${projectTargetLabel(engagement)}` ? (
+                        <Tooltip title={engagement.engagement_id}>
+                          <Typography.Text type="secondary" style={{ fontSize: 13, cursor: "help" }}>
+                            {projectTargetLabel(engagement)}
+                          </Typography.Text>
+                        </Tooltip>
+                      ) : null}
                       <Space size={8} wrap>
-                        {/* The project's task state, from the same projection the task center
-                            uses. It is read-only here on purpose: every state change lives in
-                            one place, and this panel only points at it. */}
+                        {/* Project state comes from the latest Runtime V3 run in the
+                            engagement; retired V2 mission-stage labels do not drive it. */}
                         {(() => {
-                          if (!missionsLoaded) {
+                          if (runtimeRunsQuery.isPending && !engagement.cancelled) {
+                            return <Badge tone="neutral">{L("common.loading")}</Badge>;
+                          }
+                          const latestRun = latestRunByEngagement.get(engagement.engagement_id);
+                          const status = projectRunStatus(engagement);
+                          if (status === "unknown") {
                             return <Badge tone="neutral">—</Badge>;
                           }
-                          const status = projectStatus(
-                            missions.filter((mission) => mission.engagement_id === engagement.engagement_id),
-                            engagement,
-                          );
+                          const label = status === "not_started"
+                            ? L("settings.status.not_started")
+                            : runtimeV3StatusLabel(L, status);
                           return (
-                            <Badge tone={runtimeTaskTone(status)}>{projectStatusLabel(status, L)}</Badge>
+                            <>
+                              <Badge tone={runtimeTaskTone(status)}>{label}</Badge>
+                              {latestRun ? (
+                                <Tag color={runtimeV3StatusTone(latestRun.status)}>
+                                  {runtimeV3TaskTypeLabel(L, latestRun.task_type)}
+                                </Tag>
+                              ) : null}
+                            </>
                           );
                         })()}
-                        <Tag color="blue">{phaseLabel(engagement.current_phase, L)}</Tag>
                         <Tag>{riskModeLabel(engagement.scope_snapshot?.risk_mode)}</Tag>
                         {Boolean(engagement.scope_snapshot?.benchmark_mode) && <Tag color="gold">Benchmark</Tag>}
                         <Typography.Text type="secondary" style={{ fontSize: 12 }}>

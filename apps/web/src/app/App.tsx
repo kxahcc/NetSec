@@ -101,7 +101,7 @@ export default function App() {
   // subscribing to the live event stream there pulled multi-MB payloads for
   // large projects on every first paint.  Cockpit/assets/host keep live events.
   const eventFeedEngagementId =
-    ["assets", "host", "deeptest"].includes(activeWorkspace) &&
+    ["assets", "analytics"].includes(activeWorkspace) &&
     remoteState.engagements.some((engagement) => engagement.engagement_id === currentEngagementId)
       ? currentEngagementId
       : "";

@@ -45,7 +45,6 @@ import type {
   SkillSummary,
   SystemStatus,
   ToolAvailability,
-  WebAssessmentResponse,
 } from "../types";
 import { VISIBLE_ACTIVITY_EVENT_TYPES } from "../product/activity-event-types";
 
@@ -85,19 +84,17 @@ export function useConsoleQueryState({
   const isKnowledge = activeWorkspace === "knowledge";
   const isSkills = activeWorkspace === "skills";
   const isAssets = activeWorkspace === "assets";
-  const isDeepTest = activeWorkspace === "deeptest";
-  const isHost = activeWorkspace === "host";
+  const isAnalytics = activeWorkspace === "analytics";
   const isScope = activeWorkspace === "scope";
-  const needsToolAvailability = isSettings || isAssets;
+  const needsToolAvailability = isSettings;
   const needsKnowledgeCatalog = isSettings || isKnowledge;
-  // V3 Agent, Task Center and Reports pages are driven by Runtime V3 run views
-  // and do not subscribe to legacy conversation/mission/timeline read models.
-  // Only the remaining deep-test, asset-analysis and Host workspaces opt in.
-  const taskWorkspaces = isDeepTest || isAssets || isHost;
-  const needsGlobalMissionCatalog = taskWorkspaces || isScope;
-  const needsMissionDetail = taskWorkspaces;
-  const needsConversationState = isAssets || isHost;
-  const needsTaskCatalog = taskWorkspaces;
+  // V3 Agent, Task Center, Assets, Analytics and Reports consume Runtime V3
+  // run projections directly. Mission catalogs only supply project/task names.
+  const taskWorkspaces = isAnalytics;
+  const needsGlobalMissionCatalog = taskWorkspaces || isScope || isAssets || activeWorkspace === "runtime" || activeWorkspace === "reports";
+  const needsMissionDetail = false;
+  const needsConversationState = false;
+  const needsTaskCatalog = false;
 
   const health = useSafeQuery(global.health, () => api.health() as Promise<HealthStatus>);
   const systemStatus = useSafeQuery(
@@ -202,7 +199,7 @@ export function useConsoleQueryState({
       api.missionSkillSelection(scopedMissionId, {
         conversationId: scopedConversationId,
       }) as Promise<EngagementSkillSelectionResponse>,
-    hasMission && (isAssets || isHost || isSkills),
+    hasMission && isSkills,
   );
   const missionKnowledgeSelection = useSafeQuery(
     mission.knowledgeSelection(scopedMissionId, scopedConversationId),
@@ -216,27 +213,22 @@ export function useConsoleQueryState({
   const assets = useSafeQuery(
     engagement.assets(scopedEngagementId),
     () => api.listAssets(scopedEngagementId) as Promise<{ assets: Asset[] }>,
-    hasEngagement && isAssets,
+    false,
   );
   const flow = useSafeQuery(
     engagement.flow(scopedEngagementId),
     () => api.flowState(scopedEngagementId) as Promise<FlowStateResponse>,
-    hasEngagement && (isAssets || isHost),
-  );
-  const webAssessment = useSafeQuery(
-    engagement.webAssessment(scopedEngagementId),
-    () => api.webAssessment(scopedEngagementId) as Promise<WebAssessmentResponse>,
-    hasEngagement && (isAssets || isSkills),
+    false,
   );
   const assetGraph = useSafeQuery(
     engagement.assetGraph(scopedEngagementId),
     () => api.assetGraph(scopedEngagementId) as Promise<AssetGraphResponse>,
-    hasEngagement && isAssets,
+    false,
   );
   const evidence = useSafeQuery(
     engagement.evidence(scopedEngagementId),
     () => api.evidence(scopedEngagementId) as Promise<{ evidence_refs: EvidenceReference[] }>,
-    hasEngagement && isHost,
+    false,
   );
   const memory = useSafeQuery(
     engagement.conversationMemory(scopedEngagementId),
@@ -284,7 +276,7 @@ export function useConsoleQueryState({
   const engagementSkillSelection = useSafeQuery(
     engagement.skillSelection(scopedEngagementId),
     () => api.engagementSkillSelection(scopedEngagementId) as Promise<EngagementSkillSelectionResponse>,
-    hasEngagement && (isAssets || isHost || isSkills),
+    hasEngagement && isSkills,
   );
   const mergedConversations = mergeEngagementRows(
     pickList(engagementConversations.data, [], (value) => value?.conversations || []),
@@ -358,7 +350,7 @@ export function useConsoleQueryState({
       : EMPTY_QUERY_LIST,
     assets: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(assets.data, [], (value) => value?.assets || []),
     flowState: blankConversationIntent ? null : pickNullable(flow.data, null),
-    webAssessment: blankConversationIntent ? null : pickNullable(webAssessment.data, null),
+    webAssessment: null,
     assetGraph: blankConversationIntent ? null : pickNullable(assetGraph.data, null),
     evidenceRefs: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(evidence.data, [], (value) => value?.evidence_refs || []),
     agentFrameworkState: null as EngagementAgentFrameworkStateResponse | null,

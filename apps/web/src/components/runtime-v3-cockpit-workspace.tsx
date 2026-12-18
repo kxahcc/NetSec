@@ -27,6 +27,7 @@ import {
   runtimeV3EnvironmentKindLabel,
   runtimeV3ObservationKindLabel,
   runtimeV3ObservationStatusLabel,
+  runtimeV3ObservationSummary,
   runtimeV3ReportStatusLabel,
   runtimeV3ReportStatusTone,
   runtimeV3StatusLabel,
@@ -284,6 +285,12 @@ export function RuntimeV3CockpitWorkspace({
                         <div className="runtime-v3-progress-list">
                           {progress.map((item) => {
                             const tone = observationTone(item.status);
+                            const observationSummary = runtimeV3ObservationSummary(
+                              L,
+                              item.kind,
+                              item.trust_level,
+                              item.summary,
+                            );
                             return (
                               <div className="runtime-v3-progress-item" key={item.observation_id}>
                                 <span className={`runtime-v3-progress-dot ${tone}`} aria-hidden />
@@ -294,9 +301,9 @@ export function RuntimeV3CockpitWorkspace({
                                       {runtimeV3ObservationStatusLabel(L, item.status) || L("runtimeV3.run.notAvailable")}
                                     </Tag>
                                   </div>
-                                  {item.summary ? (
-                                    <Paragraph ellipsis={{ rows: 2 }} title={item.summary}>
-                                      {item.summary}
+                                  {observationSummary ? (
+                                    <Paragraph ellipsis={{ rows: 2 }} title={observationSummary}>
+                                      {observationSummary}
                                     </Paragraph>
                                   ) : null}
                                   <Text type="secondary">

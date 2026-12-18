@@ -296,7 +296,8 @@ def test_channel_journal_is_attempt_history_not_a_verdict_authority() -> None:
     graph_routes = _source(
         "services/api/netsec_control_plane/route_engagements_misc.py"
     )
-    deep_test_ui = _source("apps/web/src/features/deeptest/DeepTestPage.tsx")
+    assert not (ROOT / "apps/web/src/features/deeptest/DeepTestPage.tsx").exists()
+    analytics_ui = _source("apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx")
 
     assert (
         "Model-authored\n        ``channel_verdicts`` are deliberately ignored"
@@ -322,7 +323,7 @@ def test_channel_journal_is_attempt_history_not_a_verdict_authority() -> None:
     assert (
         "merge_channel_entries(\n                persisted_entries" not in graph_routes
     )
-    assert "steerVerdict" not in deep_test_ui
+    assert "steerVerdict" not in analytics_ui
 
 
 def test_legacy_agent_runtime_source_is_retired() -> None:

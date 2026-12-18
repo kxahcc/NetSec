@@ -53,7 +53,7 @@ export const TERMINAL_HOST_RUN_STATUSES = new Set([
 export const WORKSPACE_META = Object.fromEntries(PRODUCT_WORKSPACES.map((workspace) => [workspace.id, workspace])) as Record<WorkspaceId, (typeof PRODUCT_WORKSPACES)[number]>;
 
 export const WORKSPACE_ITEMS = PRODUCT_WORKSPACES.filter((workspace) =>
-  ["cockpit", "runtime", "assets", "host", "deeptest", "reports", "knowledge", "skills", "scope"].includes(workspace.id),
+  ["cockpit", "scope", "runtime", "assets", "analytics", "reports", "knowledge", "skills"].includes(workspace.id),
 );
 
 export const WORKSPACE_STORAGE_KEY = "netsec.v2.activeWorkspace";
@@ -74,6 +74,8 @@ export function readStoredWorkspace(): WorkspaceId {
     "/validation": "settings",
     "/scope": "scope",
     "/report": "reports",
+    "/deeptest": "analytics",
+    "/host": "runtime",
     "/settings/model": "settings",
     "/settings/validation": "settings",
   };

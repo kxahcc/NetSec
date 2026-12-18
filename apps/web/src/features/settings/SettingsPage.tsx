@@ -19,13 +19,8 @@ import {
   ReportSettings,
   RiskModeSettings,
   RoleModelSettings,
-  SubagentSettings,
 } from "./settings-sections";
-import { ArchivedConversationsCard } from "./ArchivedConversationsCard";
-import { GovernancePanel } from "./GovernancePanel";
 import { CredentialProvidersPanel } from "./CredentialProvidersPanel";
-import { IntelligenceGovernancePanel } from "./IntelligenceGovernancePanel";
-import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { RuntimeDataSettings } from "./runtime-data-settings";
 import { MODEL_AGENT_ROLES, storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
@@ -74,38 +69,12 @@ export function SettingsPage(props: SettingsPageProps) {
     queryFn: api.credentialProviders,
     staleTime: 15_000,
   });
-  const subagentProfilesQuery = useQuery({
-    queryKey: ["settings", "subagent-profiles"],
-    queryFn: api.subagentProfiles,
-    staleTime: 30_000,
-  });
-  const intelPendingQuery = useQuery({
-    queryKey: ["governance", "intel-pending"],
-    // Both governance queues expose {entries:[{status}]}; "candidate" is the
-    // state that waits for an operator decision.
-    queryFn: async () => {
-      const [cve, evidence] = await Promise.all([api.learnedCves(), api.evidenceLearning()]);
-      const pending = (payload: unknown) => {
-        const entries = (payload as { entries?: Array<{ status?: string }> } | undefined)?.entries;
-        return Array.isArray(entries)
-          ? entries.filter((entry) => entry?.status === "candidate").length
-          : 0;
-      };
-      return { pending_total: pending(cve) + pending(evidence) };
-    },
-    staleTime: 15_000,
-  });
   const providerRows =
     ((credentialProvidersQuery.data as { providers?: Array<{ state?: string }> } | undefined)
       ?.providers) || [];
   const usableProviderCount = providerRows.filter(
     (row) => row.state === "ready" || row.state === "degraded",
   ).length;
-  const subagentProfiles =
-    ((subagentProfilesQuery.data as { profiles?: unknown[] } | undefined)?.profiles) || [];
-  const intelPendingCount = Number(
-    (intelPendingQuery.data as { pending_total?: number } | undefined)?.pending_total || 0,
-  );
   const runtimeDatabase = runtimeConfigQuery.data?.active.database;
   const databaseMode = runtimeDatabase?.mode || systemStatus?.runtime?.database_mode;
   const latestKnowledgeIndex = knowledgeIndexRuns[0] || null;
@@ -221,46 +190,11 @@ export function SettingsPage(props: SettingsPageProps) {
       detail: toolDetail,
     },
     {
-      id: "settings-subagents",
-      title: L("settings.subagents"),
-      ready: true,
-      status: subagentProfiles.length ? L("settings.navCount", { count: subagentProfiles.length }) : "",
-      detail: L("settings.subagentsDetail"),
-    },
-    {
-      id: "settings-archived",
-      title: L("generated.archivedConversations"),
-      ready: true,
-      status: "",
-      detail: L("generated.archivedConversationsDetail"),
-    },
-    {
-      id: "settings-project-memory",
-      title: L("generated.projectMemoryNavTitle"),
-      ready: true,
-      status: "",
-      detail: L("generated.projectMemoryNavDetail"),
-    },
-    {
-      id: "settings-governance",
-      title: L("generated.governanceNavTitle"),
-      ready: true,
-      status: "",
-      detail: L("generated.governanceNavDetail"),
-    },
-    {
       id: "settings-credentials",
       title: L("settings.credentialsNavTitle"),
       ready: true,
       status: providerRows.length ? `${usableProviderCount}/${providerRows.length}` : "",
       detail: L("settings.credentialsNavDetail"),
-    },
-    {
-      id: "settings-intel",
-      title: L("settings.intel"),
-      ready: intelPendingCount === 0,
-      status: L("settings.intelNavPending", { count: intelPendingCount }),
-      detail: L("settings.intelDetail"),
     },
     {
       id: "settings-connection",
@@ -270,9 +204,7 @@ export function SettingsPage(props: SettingsPageProps) {
       detail: health?.status === "ok" ? L("generated.apiContractVerified") : L("generated.checkApiUrl"),
     },
   ];
-  const visibleSections = isAdmin
-    ? setupSections
-    : setupSections.filter((section) => !["settings-governance", "settings-intel"].includes(section.id));
+  const visibleSections = setupSections;
   const sectionItems = visibleSections.map((section) => ({
     key: section.id,
     label: (
@@ -346,7 +278,9 @@ export function SettingsPage(props: SettingsPageProps) {
                 <small>{activeSetupSection.detail}</small>
               </div>
               <Badge tone={activeSetupSection.ready ? "ok" : "warn"}>
-                {activeSetupSection.ready ? L("generated.ready.e2c1df9a") : L("generated.needsSetup")}
+                {activeSetupSection.ready
+                  ? L("generated.ready.e2c1df9a")
+                  : activeSetupSection.status || L("generated.needsSetup")}
               </Badge>
             </div>
 
@@ -358,16 +292,11 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-mcp" ? <McpConnectorSettings {...props} /> : null}
             {activeSection === "settings-data" ? <RuntimeDataSettings {...props} /> : null}
             {activeSection === "settings-tools" ? <KaliToolRuntimeSettings {...props} /> : null}
-            {activeSection === "settings-subagents" ? <SubagentSettings /> : null}
-            {activeSection === "settings-archived" ? <ArchivedConversationsCard /> : null}
-            {activeSection === "settings-project-memory" ? <ProjectMemoryCard /> : null}
-            {isAdmin && activeSection === "settings-governance" ? <GovernancePanel L={L} runAction={runAction} /> : null}
             {isAdmin && activeSection === "settings-credentials" ? (
               <Panel id="settings-credentials" title={t("settings.credentialsNavTitle")} eyebrow={t("settings.credentialsEyebrow")} span="span-12">
                 <CredentialProvidersPanel t={t} L={L} runAction={runAction} />
               </Panel>
             ) : null}
-            {isAdmin && activeSection === "settings-intel" ? <IntelligenceGovernancePanel /> : null}
           </main>
         </div>
       </Card>

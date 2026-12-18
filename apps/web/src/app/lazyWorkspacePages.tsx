@@ -8,10 +8,6 @@ export const AssetsPage = lazy(() =>
   import("../features/assets/AssetsPage").then((module) => ({ default: module.AssetsPage })),
 );
 
-export const HostPage = lazy(() =>
-  import("../features/host/HostPage").then((module) => ({ default: module.HostPage })),
-);
-
 export const KnowledgePage = lazy(() =>
   import("../features/knowledge/KnowledgePage").then((module) => ({ default: module.KnowledgePage })),
 );
@@ -36,6 +32,8 @@ export const TaskCenterPage = lazy(() =>
   import("../features/tasks/TaskCenterPage").then((module) => ({ default: module.TaskCenterPage })),
 );
 
-export const DeepTestPage = lazy(() =>
-  import("../features/deeptest/DeepTestPage").then((module) => ({ default: module.DeepTestPage })),
+export const RuntimeV3AnalyticsPage = lazy(() =>
+  import("../features/analytics/RuntimeV3AnalyticsPage").then((module) => ({
+    default: module.RuntimeV3AnalyticsPage,
+  })),
 );

@@ -96,3 +96,44 @@ from stale legacy report props. Run provenance is collapsible and pack labels
 use localized presentation names while preserving the canonical pack identifier
 as secondary metadata.
 
+## Unified product information architecture
+
+Runtime V3 is one execution model for Web, Host, Crypto, RE, Pwn, Forensics,
+Cloud and every other security domain. The primary navigation therefore has no
+separate Host Pentest or Deep-Test workflow page:
+
+- every primary workspace has the same project selector and stable header;
+- `Assets & Attack Surface` is derived only from the selected Runtime V3 run:
+  authorized targets, normalized observed endpoints, observation/evidence
+  counts, evidence mix and confirmed findings linked through evidence ids;
+- `Run Analytics` replaces the legacy channel/canary/traffic dashboard. It
+  aggregates engagement-scoped `RuntimeV3RunSummary` values and loads one
+  `RuntimeV3RunViewModel` only for the selected run to show evidence,
+  observation, artifact and finding breakdowns;
+- `/host` redirects to `/tasks` and `/deeptest` redirects to `/analytics`;
+  these redirects preserve bookmarks without retaining retired execution or
+  presentation surfaces;
+- Settings contains only V3-backed operational controls: model routes, risk
+  mode, report language, MCP connectors, data/RAG, tool inventory, credential
+  services and control-plane health. V2 sub-agent validators, worker limits,
+  disconnected hooks/notifications, Host-learning probes and legacy
+  archive/project-memory panels are removed from the product surface;
+- DeepSeek frontend presets are flash-only (`deepseek-flash`); no Pro model is
+  advertised or selected by normal product defaults.
+
+Project state is never inferred from retired V2 mission rows or Stage 1/2
+handoff fields. Task Center, Targets & Authorization and Reports use the
+engagement's latest Runtime V3 run for status, and project switching uses the
+shared `ProjectScopeSwitcher` rather than a mission switcher. `RunSummary`
+carries `engagement_id` so the frontend can group runs without per-project
+N+1 requests; the existing viewmodel and reports contract remain the only
+source of truth.
+
+The Control Plane settings domain shows only V3/runtime health checks. The
+legacy `/engagements/{id}/readiness` two-stage Stage 2 handoff card is removed
+from the product surface so the server can report historical readiness without
+the console presenting it as a current workflow requirement. On narrow
+viewports, workspace overviews and project pickers use constrained grid tracks
+and shrinkable selectors; every primary workspace must have zero document
+horizontal overflow at 390×844.
+

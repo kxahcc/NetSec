@@ -66,6 +66,7 @@ export function AgentCockpitPage(props: AgentCockpitPageProps) {
     || L("runtimeV3.cockpit.titleFallback");
   const modelLabel = props.modelLabel || L("runtimeV3.run.notAvailable");
   const accessLabel = props.accessLabel || L("runtimeV3.run.notAvailable");
+  const runHint = (runId?: string) => (runId && runId.length > 18 ? `${runId.slice(0, 18)}…` : runId);
 
   return (
     <div className="span-12 runtime-v3-page-stack">
@@ -87,7 +88,7 @@ export function AgentCockpitPage(props: AgentCockpitPageProps) {
             value: displayedRun
               ? runtimeV3StatusLabel(L, displayedRun.status)
               : L("runtimeV3.cockpit.notLinked"),
-            hint: displayedRun?.run_id || linkedRunId || undefined,
+            hint: runHint(displayedRun?.run_id || linkedRunId) || undefined,
           },
           {
             label: L("runtimeV3.cockpit.metricEvents"),

@@ -47,39 +47,93 @@ def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
         assert forbidden not in panel.casefold()
 
 
-def test_host_workspace_starts_and_renders_runtime_v3_without_legacy_debt_ui() -> None:
-    host_page = (WEB / "features" / "host" / "HostPage.tsx").read_text(encoding="utf-8")
-    host_actions = (WEB / "app" / "useAssetHostActions.ts").read_text(encoding="utf-8")
+def test_host_workspace_is_unified_into_runtime_v3_task_center() -> None:
+    router = (WEB / "product" / "workspace-router.tsx").read_text(encoding="utf-8")
+    workspaces = (WEB / "product" / "workspaces.ts").read_text(encoding="utf-8")
     workspace_elements = (WEB / "app" / "consoleWorkspaceElements.tsx").read_text(
         encoding="utf-8"
     )
 
-    assert "RuntimeV3RunPanel" in host_page
-    assert "runtimeV3RunId" in host_page
-    assert 'L("runtimeV3.host.noRun")' in host_page
-    assert "<ObligationBoard" not in host_page
-    assert "<HostRunEvidencePanel" not in host_page
-    assert "<HostRunRecoveryPanel" not in host_page
-    assert "startRuntimeV3EngagementRun" in host_actions
-    assert "createAgentRuntimeTask" not in host_actions
-    assert "prepare_host_runs" not in host_actions
-    assert "launched.task_id" in host_actions
-    for forbidden in (
-        "hostRunCount",
-        "evidenceCount",
-        "evidenceSyncCount",
-        "coverageGaps",
-        "domainLedger",
-        "coverageDebt",
-        "coverageStateAvailable",
-        "hostEvidenceProps",
-        "runRecoveryProps",
-        "coverage_debt",
-        "domain_ledger",
-    ):
-        assert forbidden not in host_page
+    # V3 has one run model for Web, Host, Crypto, RE and every other domain.
+    # A separate Stage 2 Host workspace is therefore retired instead of kept
+    # as a second product surface or compatibility façade.
+    assert not (WEB / "features" / "host" / "HostPage.tsx").exists()
+    assert 'path="/host" element={<Navigate to="/tasks" replace />}' in router
+    assert 'path="/analytics" element={elements.analytics}' in router
+    assert 'path="/deeptest" element={<Navigate to="/analytics" replace />}' in router
+    assert 'id: "analytics"' in workspaces
+    assert 'id: "host"' not in workspaces
+    assert "RuntimeV3AnalyticsPage" in workspace_elements
+    assert "HostPage" not in workspace_elements
+    assert "DeepTestPage" not in workspace_elements
     for forbidden in ("hostEvidenceProps", "runRecoveryProps", "selectedHostLoopState"):
         assert forbidden not in workspace_elements
+
+
+def test_assets_and_analytics_consume_runtime_v3_not_legacy_apis() -> None:
+    assets = (WEB / "features" / "assets" / "AssetsPage.tsx").read_text(encoding="utf-8")
+    analytics = (
+        WEB / "features" / "analytics" / "RuntimeV3AnalyticsPage.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "api.runtimeV3Runs(100, engagementId)" in assets
+    assert "api.runtimeV3Run(selectedRunId)" in assets
+    assert "api.listAssets" not in assets
+    assert "api.webAssessment" not in assets
+    assert "api.channelJournal" not in assets
+    assert "api.runtimeV3Runs(100, engagementId)" in analytics
+    assert "api.runtimeV3Run(selectedRunId)" in analytics
+    assert "api.channelJournal" not in analytics
+    assert "api.webTraffic" not in analytics
+
+
+def test_product_navigation_and_settings_remove_retired_v2_surfaces() -> None:
+    workspace_model = (WEB / "product" / "workspaces.ts").read_text(encoding="utf-8")
+    router = (WEB / "product" / "workspace-router.tsx").read_text(encoding="utf-8")
+    settings = (WEB / "features" / "settings" / "SettingsPage.tsx").read_text(
+        encoding="utf-8"
+    )
+    settings_sections = (
+        WEB / "features" / "settings" / "settings-sections.tsx"
+    ).read_text(encoding="utf-8")
+    settings_support = (
+        WEB / "features" / "settings" / "settings-support.ts"
+    ).read_text(encoding="utf-8")
+    i18n = (WEB / "i18n.tsx").read_text(encoding="utf-8")
+
+    assert 'id: "analytics"' in workspace_model
+    assert 'id: "host"' not in workspace_model
+    assert 'path="/analytics" element={elements.analytics}' in router
+    assert 'path="/host" element={<Navigate to="/tasks" replace />}' in router
+    assert (WEB / "components" / "project-scope-switcher.tsx").exists()
+    assert not (WEB / "components" / "task-scope-switcher.tsx").exists()
+    assert 'nav.analytics' in i18n
+    assert '"nav.host":' not in i18n
+    for retired in (
+        "SubagentSettings",
+        "GovernancePanel",
+        "IntelligenceGovernancePanel",
+        "ArchivedConversationsCard",
+        "ProjectMemoryCard",
+        "api.subagentProfiles",
+        "api.learnedCves",
+    ):
+        assert retired not in settings
+    assert 'export { SubagentSettings }' not in settings_sections
+    assert "ReadinessCard" not in settings_sections
+    assert not (WEB / "features" / "settings" / "ReadinessCard.tsx").exists()
+    assert 'defaultModel: "deepseek-flash"' in settings_support
+    assert 'defaultModel: "deepseek-v4-pro"' not in settings_support
+    for retired_file in (
+        WEB / "features" / "deeptest" / "DeepTestPage.tsx",
+        WEB / "features" / "host" / "HostPage.tsx",
+        WEB / "features" / "settings" / "subagent-settings.tsx",
+        WEB / "features" / "settings" / "GovernancePanel.tsx",
+        WEB / "features" / "settings" / "IntelligenceGovernancePanel.tsx",
+        WEB / "features" / "settings" / "ArchivedConversationsCard.tsx",
+        WEB / "features" / "settings" / "ProjectMemoryCard.tsx",
+    ):
+        assert not retired_file.exists(), str(retired_file)
 
 
 def test_v2_compatibility_facade_is_deleted() -> None:
@@ -176,7 +230,12 @@ def test_frontend_reports_and_runs_use_scoped_canonical_v3_surface() -> None:
     query_state = (WEB / "app" / "useConsoleQueryState.ts").read_text(encoding="utf-8")
     assert 'hasEngagement && (isCockpit || isAssets || isHost || isSkills)' not in query_state
     assert 'hasMission && (isCockpit ||' not in query_state
-    assert 'const taskWorkspaces = isDeepTest || isAssets || isHost;' in query_state
+    # Retired Host/DeepTest workspaces are no longer first-class console
+    # workspaces.  Only Analytics needs the mission catalog for scope names;
+    # Assets resolves its own engagement-scoped Runtime V3 run data.
+    assert 'const taskWorkspaces = isAnalytics;' in query_state
+    assert 'isDeepTest' not in query_state
+    assert 'isHost' not in query_state
     assert "engagement_id" in api
     assert "view.actions" in panel
     assert "view.observations" in panel
@@ -192,7 +251,8 @@ def test_runtime_v3_workspaces_restore_structured_ui_and_complete_i18n() -> None
         WEB / "features" / "cockpit" / "AgentCockpitPage.tsx",
         WEB / "features" / "tasks" / "TaskCenterPage.tsx",
         WEB / "features" / "reports" / "ReportsPage.tsx",
-        WEB / "features" / "host" / "HostPage.tsx",
+        WEB / "features" / "analytics" / "RuntimeV3AnalyticsPage.tsx",
+        WEB / "features" / "assets" / "AssetsPage.tsx",
     )
     texts = {path: path.read_text(encoding="utf-8") for path in component_paths}
     i18n = (WEB / "i18n.tsx").read_text(encoding="utf-8")
@@ -207,22 +267,28 @@ def test_runtime_v3_workspaces_restore_structured_ui_and_complete_i18n() -> None
     assert "WorkspaceOverview" in cockpit
     assert "WorkspaceOverview" in tasks
     assert "WorkspaceOverview" in reports
-    assert "TaskScopeSwitcher" in tasks
-    assert "TaskScopeSwitcher" in reports
+    assert "ProjectScopeSwitcher" in tasks
+    assert "ProjectScopeSwitcher" in reports
+    assert "TaskScopeSwitcher" not in tasks
+    assert "TaskScopeSwitcher" not in reports
     assert "ReactMarkdown" in run_panel
     assert "runtime-v3-run-hero" in run_panel
     assert "runtime-v3-form-section" in composer
     assert "runtime-v3-project-list" in tasks
-    assert "runtime-v3-mission-list" in tasks
+    assert "runtime-v3-mission-list" not in tasks
+    assert "missionTargetLabel" not in tasks
+    assert "missionsTitle" not in tasks
+    scope = (WEB / "features" / "scope" / "ScopePage.tsx").read_text(encoding="utf-8")
+    assert "api.runtimeV3Runs(200)" in scope
+    assert "latestRunByEngagement" in scope
+    assert "projectStatus(" not in scope
+    assert "phaseLabel(engagement.current_phase" not in scope
     assert "runtime-v3-markdown" in run_panel
 
     for path, text in texts.items():
-        if path.name == "HostPage.tsx":
-            assert 'L("runtimeV3.' in text
-        else:
-            assert "useI18n" in text
+        assert "useI18n" in text
 
-    pattern = re.compile(r'\b[Lt]\("(runtimeV3\.[^"]+)"')
+    pattern = re.compile(r'\b[Lt]\("((?:runtimeV3|analytics|assets\.workspace)\.[^"]+)"')
     used_keys: set[str] = set()
     for text in texts.values():
         used_keys.update(pattern.findall(text))
@@ -287,6 +353,9 @@ def test_runtime_v3_cockpit_restores_conversation_hierarchy_and_compact_composer
     workspace = (WEB / "components" / "runtime-v3-cockpit-workspace.tsx").read_text(
         encoding="utf-8"
     )
+    run_panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(
+        encoding="utf-8"
+    )
     composer = (WEB / "components" / "runtime-v3-run-composer.tsx").read_text(
         encoding="utf-8"
     )
@@ -301,6 +370,9 @@ def test_runtime_v3_cockpit_restores_conversation_hierarchy_and_compact_composer
     assert "runtimeV3.cockpit.latestProgress" in workspace
     assert "runtimeV3ObservationKindLabel" in workspace
     assert "runtimeV3ObservationStatusLabel" in workspace
+    assert "runtimeV3ObservationSummary" in workspace
+    assert "runtimeV3ObservationSummary" in run_panel
+    assert "runtimeV3ObservationTrustLabel" in run_panel
     assert "Collapse" in composer
     assert "runtime-v3-composer-advanced" in composer
     assert "runtimeV3.composer.defaultPackSummary" in composer
@@ -313,6 +385,8 @@ def test_runtime_v3_cockpit_restores_conversation_hierarchy_and_compact_composer
         ".runtime-v3-markdown h1",
     ):
         assert selector in styles
+    assert "grid-template-columns: minmax(0, 1fr)" in styles
+    assert "min-width: min(270px, 100%)" in styles
 
 
 def test_reports_metrics_and_run_details_derive_from_runtime_v3_projection() -> None:

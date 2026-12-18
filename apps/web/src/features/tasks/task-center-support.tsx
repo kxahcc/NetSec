@@ -231,7 +231,7 @@ export function buildRuntimePhaseStats(tasks: AgentRuntimeTask[], L: (keyOrZh: s
       id: "host",
       label: L("generated.hostPentest"),
       detail: L("generated.handoffProofLoop"),
-      workspace: "host",
+      workspace: "runtime",
       probes: ["host", "proof", "poc", "command_primitive"],
     },
     {
@@ -354,7 +354,7 @@ export function runtimeNextActionLabel(value: string | undefined, L: (keyOrZh: s
 
 export function taskResultWorkspace(task: AgentRuntimeTask): WorkspaceTarget {
   const probe = `${task.phase || ""} ${task.worker_kind || ""} ${task.agent_role || ""} ${task.next_action || ""}`.toLowerCase();
-  if (probe.includes("host") || task.host_run_id) return "host";
+  if (probe.includes("host") || task.host_run_id) return "runtime";
   if (probe.includes("report")) return "reports";
   if (probe.includes("knowledge")) return "knowledge";
   if (probe.includes("skill")) return "skills";
