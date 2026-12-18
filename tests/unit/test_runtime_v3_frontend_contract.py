@@ -235,6 +235,9 @@ def test_professional_mode_directs_catalog_roles_without_implicit_project_run() 
     assert '"scope.createAndStart": "Create authorized project"' in i18n
     assert ".professional-task-panel" in styles
     assert ".runtime-v3-composer-bare" in styles
+    assert ".scope-project-list {\n  grid-template-columns: minmax(0, 1fr);" in styles
+    assert ".professional-task-panel > * {\n  min-width: 0;\n  max-width: 100%;" in styles
+    assert "flex-direction: column;" in styles
 
 
 def test_react_spa_static_files_is_a_callable_static_files_subclass() -> None:

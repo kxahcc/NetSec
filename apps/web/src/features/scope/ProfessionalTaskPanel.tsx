@@ -1,5 +1,5 @@
 import { FolderOpenOutlined, PlusOutlined } from "@ant-design/icons";
-import { Alert, Button, Select, Space, Tag, Typography } from "antd";
+import { Alert, Button, Select, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 
 import { RuntimeV3RunComposer } from "../../components/runtime-v3-run-composer";
@@ -56,7 +56,7 @@ export function ProfessionalTaskPanel({
               <Typography.Text type="secondary">{activeTarget}</Typography.Text>
             ) : null}
           </div>
-          <Space className="professional-task-project-actions" wrap>
+          <div className="professional-task-project-actions">
             <Select
               aria-label={L("scope.professionalTaskChooseProject")}
               value={activeEngagement?.engagement_id}
@@ -86,7 +86,7 @@ export function ProfessionalTaskPanel({
                 {L("scope.openInTaskCenter")}
               </Button>
             ) : null}
-          </Space>
+          </div>
         </div>
       ) : null}
 

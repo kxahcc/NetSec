@@ -3684,8 +3684,14 @@ h3 {
 
 .professional-task-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.85rem;
   align-content: start;
+}
+
+.professional-task-panel > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .professional-task-panel > .panel-head {
@@ -3733,14 +3739,21 @@ h3 {
 }
 
 .professional-task-project-actions {
+  display: flex;
   flex: 0 1 640px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
   justify-content: flex-end;
+  min-width: 0;
   width: min(100%, 640px);
 }
 
 .professional-task-project-actions .ant-select {
-  width: min(420px, 100%);
-  min-width: 220px;
+  flex: 1 1 260px;
+  width: auto;
+  min-width: 0;
+  max-width: 420px;
 }
 
 .professional-task-scope-tags {
@@ -3762,6 +3775,17 @@ h3 {
   margin-inline-end: 0;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+.scope-project-list {
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+}
+
+.scope-project-list > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .runtime-v3-embedded-composer-head {
@@ -3935,13 +3959,17 @@ h3 {
   }
 
   .professional-task-project-actions {
+    flex-direction: column;
+    align-items: stretch;
     flex-basis: 100%;
-    justify-content: flex-start;
     width: 100%;
   }
 
-  .professional-task-project-actions .ant-select {
+  .professional-task-project-actions .ant-select,
+  .professional-task-project-actions .ant-btn {
+    flex: 0 0 auto;
     width: 100%;
+    max-width: 100%;
     min-width: 0;
   }
 }
