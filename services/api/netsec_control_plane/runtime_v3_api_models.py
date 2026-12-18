@@ -42,6 +42,9 @@ class RuntimeV3RunRequest(BaseModel):
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     agent_profile_id: str = Field(default="", max_length=160)
     agent_role: str = Field(default="", max_length=120)
+    preset_id: str = Field(default="", max_length=160)
+    target_context: Literal["lab", "live", "competition"] = "lab"
+    continuity_mode: Literal["single_run", "sustained"] = "single_run"
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None
     environment_profile: str = Field(default="", max_length=160)
@@ -98,6 +101,9 @@ class RuntimeV3EngagementRunCreateRequest(BaseModel):
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     agent_profile_id: str = Field(default="", max_length=160)
     agent_role: str = Field(default="", max_length=120)
+    preset_id: str = Field(default="", max_length=160)
+    target_context: Literal["lab", "live", "competition"] = "lab"
+    continuity_mode: Literal["single_run", "sustained"] = "single_run"
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None
     environment_profile: str = Field(default="", max_length=160)

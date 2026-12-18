@@ -1,6 +1,6 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
-状态：R0 整体设计收口（2026-12-18）；R1–R5 尚未开始。
+状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1 已实现并验证；H2.2–H2.3 及其余 R1 任务为 TODO）。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -62,10 +62,10 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| H1.1 | Preset/TargetContext/ContinuityMode/Role/Skill/Tool/Prompt/Description Registry schema 与校验 | R0 | schema、版本/hash/兼容性单测、非法组合负例 | TODO |
-| H1.2 | 19 个领域 Role 覆盖矩阵、拆分/重命名 migration/alias、Role-Capability Coverage 测试 | H1.1 | Role 目录配置、coverage matrix、无孤立 pack 测试 | TODO |
-| H1.3 | 确定性 Prompt/Description composer（平台/Preset/Role/Skill/Tool/Adapter） | H1.1 | 组合顺序/哈希/冲突/缓存测试、无目标或 benchmark 特判 | TODO |
-| H2.1 | Root/Child AgentInstance、DelegationRequest/Result、Preset×Role×TargetContext×ContinuityMode 冻结解析 | H1.1 | provenance、结构化回执/证据引用/预算/取消/白名单测试 | TODO |
+| H1.1 | Preset/TargetContext/ContinuityMode/Role/Skill/Tool/Prompt/Description Registry schema 与校验 | R0 | schema、版本/hash/兼容性单测、非法组合负例 | VERIFIED |
+| H1.2 | 19 个领域 Role 覆盖矩阵、拆分/重命名 migration/alias、Role-Capability Coverage 测试 | H1.1 | Role 目录配置、coverage matrix、无孤立 pack 测试 | VERIFIED |
+| H1.3 | 确定性 Prompt/Description composer（平台/Preset/Role/Skill/Tool/Adapter） | H1.1 | 组合顺序/哈希/冲突/缓存测试、无目标或 benchmark 特判 | VERIFIED |
+| H2.1 | Root/Child AgentInstance、DelegationRequest/Result、Preset×Role×TargetContext×ContinuityMode 冻结解析 | H1.1 | provenance、结构化回执/证据引用/预算/取消/白名单测试 | VERIFIED |
 | H2.2 | 并行只读、租约/心跳、同目标 mutation lock、幂等、审批、清理/readback、取消传播 | H2.1 | 并发/冲突/故障注入/恢复/无重复副作用测试 | TODO |
 | H2.3 | Sustained Operation + Durable Run：持久调度、event cursor/checkpoint、waiting（provider/evaluator/approval）、节点接管、自动续跑/暂停 | H2.1/H2.2 | 重启/节点接管/waiting/resume/预算/取消/不误判终态 golden trace | TODO |
 | H3.1 | 常驻基础工具注册/preflight、环境不可用/策略拒绝原因、open/full 授权语义、稳定 schema | H1.1 | base tool 合同、环境/策略/approval 测试、cache 稳定测试 | TODO |
@@ -76,6 +76,11 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 | H5.2 | `target_context=live` 评估/作业路径：RoE/审批/change/cleanup、single_run 与 sustained 组合 | H2,H3,H4 | live context policy、持续作业/审批/清理/恢复 golden trace | TODO |
 | H6.1 | Harness 指标：cache、context、active tools、delegation quality、memory isolation、recovery | H2–H5 | 指标采样、阈值/回归测试、报告 | TODO |
 | H6.2 | Golden trace/fault injection 汇总与 R1 门禁 | H1–H6.1 | 离线全套测试、无 live；所有未决失败登记 | TODO |
+
+模块详细设计：[`h-m1-configuration-registry-design.md`](h-m1-configuration-registry-design.md)、
+[`h-m2-agent-instance-delegation-design.md`](h-m2-agent-instance-delegation-design.md)。
+截至 2026-12-18，H1.1–H1.3 与 H2.1 已按这些设计实现并通过定向与 Runtime V3 回归测试；
+H2.2/H2.3 仍为 TODO，尚不宣称共享 Run 事件流、跨进程租约或 Sustained Operation 恢复已实现。
 
 R1 退出条件：上述任务全部 `VERIFIED`，离线 golden trace、故障注入、恢复、缓存/上下文/记忆/隔离门禁通过；
 不改产品页面代码、不启动 live run 直到 R1 门禁通过。

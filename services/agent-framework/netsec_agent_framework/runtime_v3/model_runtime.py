@@ -300,6 +300,7 @@ class ProviderNativeModelCall:
             "available_roles": [
                 item.model_dump(mode="json") for item in context.available_roles
             ],
+            "prompt_bundle_hash": context.prompt_bundle_hash,
             "evaluator_instruction": evaluator_instruction,
         }
         stable_contract_json = json.dumps(

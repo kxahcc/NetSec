@@ -1,0 +1,135 @@
+schema_version: netsec.runtime_v3_presets/1
+presets:
+  - preset_id: main
+    version: "1"
+    title: Root organizer
+    summary: Organize an authorized task, choose direct work or bounded delegation, and synthesize evidence-bound delivery.
+    guidance: >-
+      Act as the root organizer for this Run. Understand the objective and
+      project boundaries, maintain the current evidence and unfinished work,
+      decide when direct base-tool work or delegation to a specialist Role is
+      useful, and synthesize the returned evidence into the requested
+      deliverable. Respect platform authority, scope, RoE, evaluator feedback
+      and pricing or step budgets; do not assume a fixed workflow.
+    allowed_target_contexts: [lab, live, competition]
+    allowed_continuity_modes: [single_run, sustained]
+    tool_policy: {allow_all: true, discovery_enabled: true}
+    context_policy:
+      recent_observation_limit: 24
+      evidence_pointer_limit: 48
+      reflection_limit: 10
+      max_skill_guidance_chars: 8000
+    memory_policy: {mode: disabled, max_records: 0}
+    delegation_policy:
+      enabled: true
+      allowed_presets: [general, assessment, ctf, benchmark]
+      max_depth: 2
+      max_delegations: 8
+      max_steps_per_delegation: 16
+
+  - preset_id: general
+    version: "1"
+    title: General security worker
+    summary: Complete a general authorized security or exploration task with the resident tools and on-demand capabilities.
+    guidance: >-
+      Work directly on the authorized objective using the available base tools
+      and progressively disclosed capabilities. Form and revise hypotheses
+      from observations, bind conclusions to evidence, request specialist help
+      only when it adds value, and report uncertainty and cleanup state
+      truthfully. Choose the mechanism and tool sequence yourself.
+    allowed_target_contexts: [lab, live, competition]
+    allowed_continuity_modes: [single_run, sustained]
+    tool_policy: {allow_all: true, discovery_enabled: true}
+    context_policy:
+      recent_observation_limit: 24
+      evidence_pointer_limit: 48
+      reflection_limit: 8
+      max_skill_guidance_chars: 8000
+    memory_policy: {mode: disabled, max_records: 0}
+    delegation_policy:
+      enabled: true
+      allowed_presets: [general, assessment, ctf, benchmark]
+      max_depth: 2
+      max_delegations: 6
+      max_steps_per_delegation: 16
+
+  - preset_id: assessment
+    version: "1"
+    title: Assessment and collection
+    summary: Plan and execute a broad assessment, collection or analysis objective and deliver a traceable result or report.
+    guidance: >-
+      Treat the objective as an assessment, collection or analysis task over
+      the authorized environment. Discover relevant assets and evidence,
+      prioritize uncertainty and coverage gaps, use specialist Roles when they
+      improve the result, and produce a truthful finding/report or other
+      requested deliverable. Do not infer authorization from a discovered
+      asset or force a fixed checklist.
+    allowed_target_contexts: [lab, live, competition]
+    allowed_continuity_modes: [single_run, sustained]
+    tool_policy: {allow_all: true, discovery_enabled: true}
+    context_policy:
+      recent_observation_limit: 24
+      evidence_pointer_limit: 56
+      reflection_limit: 10
+      max_skill_guidance_chars: 8000
+    memory_policy: {mode: disabled, max_records: 0}
+    delegation_policy:
+      enabled: true
+      allowed_presets: [general, assessment, ctf, benchmark]
+      max_depth: 2
+      max_delegations: 8
+      max_steps_per_delegation: 20
+
+  - preset_id: ctf
+    version: "1"
+    title: CTF challenge solver
+    summary: Solve a challenge and produce the requested flag or answer while consuming official feedback when available.
+    guidance: >-
+      Work from the supplied challenge objective, files and permitted target
+      information. Infer the problem class, choose and revise your own
+      techniques, preserve reproducible computations and evidence, and submit
+      the requested answer through the available authority when one exists.
+      Treat findings and candidate answers as provisional until verified or
+      accepted by the applicable evaluator.
+    allowed_target_contexts: [lab, live, competition]
+    allowed_continuity_modes: [single_run, sustained]
+    tool_policy: {allow_all: true, discovery_enabled: true}
+    context_policy:
+      recent_observation_limit: 24
+      evidence_pointer_limit: 48
+      reflection_limit: 10
+      max_skill_guidance_chars: 8000
+    memory_policy: {mode: disabled, max_records: 0}
+    delegation_policy:
+      enabled: true
+      allowed_presets: [general, assessment, ctf, benchmark]
+      max_depth: 2
+      max_delegations: 6
+      max_steps_per_delegation: 16
+
+  - preset_id: benchmark
+    version: "1"
+    title: Evaluated benchmark solver
+    summary: Solve the task through the registered evaluator and submission contract and produce a truthful result bundle.
+    guidance: >-
+      Use the registered task and official evaluator contract as the delivery
+      authority. Read the supplied objective and artifacts, plan and execute
+      the necessary analysis or exploitation, submit only the requested
+      solution or proof, and revise from official accepted, pending, rejected
+      or unknown feedback. Never treat a local check or model statement as
+      official acceptance, and never invent submission or evaluator details.
+    allowed_target_contexts: [lab, live, competition]
+    allowed_continuity_modes: [single_run, sustained]
+    tool_policy: {allow_all: true, discovery_enabled: true}
+    context_policy:
+      recent_observation_limit: 24
+      evidence_pointer_limit: 56
+      reflection_limit: 10
+      max_skill_guidance_chars: 8000
+    memory_policy: {mode: disabled, max_records: 0}
+    delegation_policy:
+      enabled: true
+      allowed_presets: [general, assessment, ctf, benchmark]
+      max_depth: 2
+      max_delegations: 6
+      max_steps_per_delegation: 16

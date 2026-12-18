@@ -19,6 +19,7 @@ from netsec_agent_framework.runtime_v3 import (
     ArtifactStore,
     ContainerProcessRunner,
     EvidenceLedger,
+    EventStoreError,
     InMemoryApprovalGate,
     InProcessDelegationPort,
     LeaseConflict,
@@ -27,6 +28,8 @@ from netsec_agent_framework.runtime_v3 import (
     ModelProviderAdapter,
     PolicyEngine,
     PlaywrightBrowserDriver,
+    RunIdentityConflict,
+    RuntimeV3HarnessRegistry,
     RuntimeV3SQLiteStore,
     RuntimeV3ContextBuilder,
     RuntimeV3ViewModelProjector,
@@ -35,6 +38,7 @@ from netsec_agent_framework.runtime_v3 import (
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
+    default_runtime_v3_harness_registry,
     model_visible_capabilities,
 )
 from netsec_agent_framework.runtime_v3.execution_limits import (
@@ -189,6 +193,56 @@ def _allowed_pack_ids(
     )
 
 
+def _validate_stored_run_request(task: TaskSpec, request: RuntimeV3RunRequest) -> None:
+    mismatches: list[str] = []
+    if request.objective != task.objective:
+        mismatches.append("objective")
+    if request.task_type != task.task_type:
+        mismatches.append("task_type")
+    stored_scope_targets = tuple(
+        str(item) for item in (task.metadata.get("scope_targets") or ()) if str(item)
+    )
+    if tuple(request.scope_targets) != stored_scope_targets:
+        mismatches.append("scope_targets")
+    if request.target and request.target.rstrip("/") != task.target.rstrip("/"):
+        mismatches.append("target")
+    if (
+        request.resource_scope_targets
+        and request.resource_scope_targets != task.resource_scope_targets
+    ):
+        mismatches.append("resource_scope_targets")
+    if request.capability_packs and request.capability_packs != task.capability_packs:
+        mismatches.append("capability_packs")
+    if request.adapter_id != task.adapter_id:
+        mismatches.append("adapter_id")
+    profile = task.agent_profile
+    if profile is not None:
+        if request.agent_role and request.agent_role != profile.role:
+            mismatches.append("agent_role")
+        if request.agent_profile_id and request.agent_profile_id != profile.profile_id:
+            mismatches.append("agent_profile_id")
+        stored_preset = profile.preset_id or "general"
+        if request.preset_id and request.preset_id != stored_preset:
+            mismatches.append("preset_id")
+        stored_context = (
+            profile.target_context.value if profile.target_context is not None else "lab"
+        )
+        if request.target_context != stored_context:
+            mismatches.append("target_context")
+        stored_continuity = (
+            profile.continuity_mode.value
+            if profile.continuity_mode is not None
+            else "single_run"
+        )
+        if request.continuity_mode != stored_continuity:
+            mismatches.append("continuity_mode")
+    if mismatches:
+        raise RunIdentityConflict(
+            "existing run request does not match frozen TaskSpec: "
+            + ",".join(mismatches)
+        )
+
+
 class RuntimeV3RunManager:
     """Own background V3 execution for the default Web/API entrypoint."""
 
@@ -209,6 +263,7 @@ class RuntimeV3RunManager:
         memory: Any | None = None,
         context_builder: Any | None = None,
         domain_agent_registry: RuntimeV3DomainAgentRegistry | None = None,
+        harness_registry: RuntimeV3HarnessRegistry | None = None,
         skill_registry: Any | None = None,
     ) -> None:
         self.store = store
@@ -232,6 +287,14 @@ class RuntimeV3RunManager:
         self.domain_agent_registry = (
             domain_agent_registry or default_runtime_v3_domain_agents()
         )
+        if harness_registry is not None:
+            self.harness_registry = harness_registry
+        else:
+            default_harness = default_runtime_v3_harness_registry()
+            self.harness_registry = RuntimeV3HarnessRegistry(
+                presets=default_harness.presets,
+                domain_agents=self.domain_agent_registry,
+            )
         self.skill_registry_adapter = (
             RuntimeV3SkillRegistryAdapter(skill_registry)
             if skill_registry is not None
@@ -834,6 +897,14 @@ class RuntimeV3RunManager:
         return outcome
 
     def _task_for(self, run_id: str, request: RuntimeV3RunRequest) -> TaskSpec:
+        try:
+            stored_task = self.store.task(run_id)
+        except EventStoreError:
+            stored_task = None
+        if stored_task is not None:
+            _validate_stored_run_request(stored_task, request)
+            self._preflight_stored_task(stored_task, request)
+            return stored_task
         if request.adapter_id:
             try:
                 task = self.adapter_registry.compile(
@@ -910,15 +981,21 @@ class RuntimeV3RunManager:
                 ),
             )
         try:
-            task = self.domain_agent_registry.apply(
+            task = self.harness_registry.apply_task(
                 task,
                 agent_role=request.agent_role,
                 agent_profile_id=request.agent_profile_id,
+                preset_id=request.preset_id,
+                target_context=request.target_context,
+                continuity_mode=request.continuity_mode,
+                adapter_id=request.adapter_id,
             )
         except ValueError as exc:
             from netsec_v2_contracts import ContractViolation
 
             raise ContractViolation(str(exc)) from exc
+        if not task.agent_instance_id:
+            task = task.model_copy(update={"agent_instance_id": f"{run_id}-root"})
         if task.metadata.get("hydrate_skills_from_registry") is True:
             if task.agent_profile is None:
                 raise ValueError(
@@ -1005,6 +1082,49 @@ class RuntimeV3RunManager:
             }
         )
 
+    def _preflight_stored_task(
+        self,
+        task: TaskSpec,
+        request: RuntimeV3RunRequest,
+    ) -> None:
+        if task.adapter_id:
+            try:
+                compiled = self.adapter_registry.compile(
+                    task.adapter_id,
+                    task_id=task.task_id,
+                )
+            except KeyError as exc:
+                raise ValueError(
+                    f"adapter is not registered: {task.adapter_id}"
+                ) from exc
+            if compiled.task_type != task.task_type:
+                raise ValueError("stored task type does not match adapter")
+            if (
+                compiled.target
+                and task.target
+                and compiled.target.rstrip("/") != task.target.rstrip("/")
+            ):
+                raise ValueError("stored target does not match adapter")
+            _authorize_adapter_scope(
+                task,
+                request.scope_targets,
+                evaluator=self.adapter_registry.spec(task.adapter_id).evaluator,
+            )
+        elif task.task_type in {"ctf", "benchmark"}:
+            raise ValueError(
+                f"{task.task_type} execution requires a registered adapter and evaluator"
+            )
+        environment = self._environment_for_task(request=request)
+        if (
+            task.environment_id
+            and (request.environment is not None or request.environment_profile)
+            and environment.environment_id != task.environment_id
+        ):
+            raise ValueError(
+                "request environment does not match adapter environment_id"
+            )
+        _validate_adapter_task_contract(task)
+
     def _request_from_stored_task(self, run_id: str) -> RuntimeV3RunRequest:
         task = self.store.task(run_id)
         metadata = dict(task.metadata)
@@ -1020,6 +1140,17 @@ class RuntimeV3RunManager:
             capability_packs=task.capability_packs,
             agent_profile_id=profile.profile_id if profile is not None else "",
             agent_role=profile.role if profile is not None else "",
+            preset_id=profile.preset_id if profile is not None else "",
+            target_context=(
+                profile.target_context.value
+                if profile is not None and profile.target_context is not None
+                else "lab"
+            ),
+            continuity_mode=(
+                profile.continuity_mode.value
+                if profile is not None and profile.continuity_mode is not None
+                else "single_run"
+            ),
             adapter_id=task.adapter_id,
             environment=(
                 ExecutionEnvironmentSpec.model_validate(environment_raw)
@@ -1125,9 +1256,14 @@ class RuntimeV3RunManager:
         delegation_port = InProcessDelegationPort(
             model=planner_model,
             model_for_role=lambda role: self._model_for_role(role),
+            model_for_instance=lambda spec: self._model_for_role(
+                spec.role,
+                reasoning_effort=spec.reasoning_effort,
+            ),
             tools=runtime_tools,
             capabilities=capabilities,
             domain_agents=self.domain_agent_registry,
+            harness_registry=self.harness_registry,
         )
         return RuntimeV3ExecutionBundle(
             model=planner_model,
@@ -1154,7 +1290,7 @@ class RuntimeV3RunManager:
             delegation_port=delegation_port,
         )
 
-    def _model_for_role(self, role: str) -> Any:
+    def _model_for_role(self, role: str, *, reasoning_effort: str = "") -> Any:
         status = _role_status(
             self.model_status_provider,
             role,
@@ -1162,7 +1298,12 @@ class RuntimeV3RunManager:
             "host_pentest",
         )
         binding = _freeze_model_binding(status, role=role)
-        provider, provider_identity, model_identity = self._provider_from_binding(binding)
+        if str(reasoning_effort or "").strip():
+            binding["reasoning_effort"] = str(reasoning_effort).strip()
+        provider, provider_identity, model_identity = self._provider_from_binding(
+            binding,
+            reasoning_effort=str(binding.get("reasoning_effort") or "").strip(),
+        )
         return ModelProviderAdapter(
             call=OpenAICompatibleModelCall(
                 provider,
@@ -1223,6 +1364,8 @@ class RuntimeV3RunManager:
     def _provider_from_binding(
         self,
         status: Mapping[str, Any],
+        *,
+        reasoning_effort: str = "",
     ) -> tuple[Any, str, str]:
         configured = (
             status.get("configured", True)
@@ -1247,6 +1390,7 @@ class RuntimeV3RunManager:
                     model=_status_value(status, "model"),
                     auth_env=_status_value(status, "auth_env"),
                     backend=_status_value(status, "backend", "auto"),
+                    reasoning_effort=reasoning_effort or None,
                     timeout_seconds=120.0,
                     max_retries=1,
                 )

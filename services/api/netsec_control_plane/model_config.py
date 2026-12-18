@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .runtime_v3_model_roles import (
     is_runtime_v3_model_role,
+    runtime_v3_role_replacements,
     runtime_v3_domain_model_role_names,
     runtime_v3_model_role_names,
 )
@@ -1465,11 +1466,26 @@ def _with_default_role_profiles(document: ModelProviderConfigDocument) -> ModelP
         for role in (*MODEL_AGENT_ROLES, *runtime_v3_model_role_names())
     }
     persisted: dict[str, ModelRoleProfileDocument] = {}
+    alias_candidates: dict[str, list[ModelRoleProfileDocument]] = {}
     for raw_role, profile in document.role_profiles.items():
-        role = _validate_role(raw_role)
+        raw_value = str(raw_role or "").strip()
+        if raw_value in MODEL_AGENT_ROLES or is_runtime_v3_model_role(raw_value):
+            role = _validate_role(raw_value)
+        else:
+            replacements = runtime_v3_role_replacements(raw_value)
+            if not replacements:
+                raise ValueError(f"unsupported model role {raw_value!r}")
+            for replacement in replacements:
+                alias_candidates.setdefault(replacement, []).append(
+                    profile.model_copy(update={"role": replacement})
+                )
+            continue
         if profile.role != role:
             profile = profile.model_copy(update={"role": role})
         persisted[role] = profile
+    for replacement, candidates in alias_candidates.items():
+        if replacement not in persisted and candidates:
+            persisted[replacement] = candidates[0]
     # Runtime V3 previously bound its planner to the legacy host_pentest role
     # and its verifier to evidence_judge. Preserve explicit operator overrides
     # when migrating to the V3 role names, without overwriting a V3 profile.

@@ -577,6 +577,23 @@ class RuntimeV3ViewModelProjector:
                 agent_profile_version=(
                     profile.version if profile is not None else ""
                 ),
+                preset_id=profile.preset_id if profile is not None else "",
+                preset_version=profile.preset_version if profile is not None else "",
+                target_context=(
+                    profile.target_context.value
+                    if profile is not None and profile.target_context is not None
+                    else ""
+                ),
+                continuity_mode=(
+                    profile.continuity_mode.value
+                    if profile is not None and profile.continuity_mode is not None
+                    else ""
+                ),
+                agent_instance_id=task.agent_instance_id,
+                parent_agent_instance_id=task.parent_agent_instance_id,
+                effective_profile_hash=(
+                    profile.profile_hash if profile is not None else ""
+                ),
                 scope_targets=scope_targets,
                 resource_scope_targets=task.resource_scope_targets,
                 capability_packs=task.capability_packs,

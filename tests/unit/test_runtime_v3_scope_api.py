@@ -93,7 +93,7 @@ def test_engagement_v3_run_uses_control_plane_scope_and_links_task(
     assert catalog.status_code == 200, catalog.text
     catalog_payload = catalog.json()
     assert "cloud" in catalog_payload["task_types"]
-    assert len(catalog_payload["roles"]) == 16
+    assert len(catalog_payload["roles"]) == 19
     assert any(
         item["pack_id"] == "cloud"
         for item in catalog_payload["capability_packs"]
@@ -118,6 +118,9 @@ def test_engagement_v3_run_binds_explicit_domain_role_and_capability_packs(
             "title": "Explicit professional web run",
             "agent_role": "web_security_analyst",
             "agent_profile_id": "runtime-v3-web-agent",
+            "preset_id": "assessment",
+            "target_context": "live",
+            "continuity_mode": "sustained",
             "capability_packs": ["web-api"],
             "max_steps": 1,
         },
@@ -128,6 +131,10 @@ def test_engagement_v3_run_binds_explicit_domain_role_and_capability_packs(
     summary = client.get(f"/runtime-v3/runs/{run_id}").json()["summary"]
     assert summary["agent_role"] == "web_security_analyst"
     assert summary["agent_profile_id"] == "runtime-v3-web-agent"
+    assert summary["preset_id"] == "assessment"
+    assert summary["target_context"] == "live"
+    assert summary["continuity_mode"] == "sustained"
+    assert summary["agent_instance_id"].endswith("-root")
     assert summary["capability_packs"] == ["web-api"]
 
 
@@ -210,9 +217,18 @@ def test_runtime_v3_openapi_exposes_catalog_and_server_owned_profile(
     assert "capability_packs" in request_schema["properties"]
     assert "agent_profile_id" in request_schema["properties"]
     assert "agent_role" in request_schema["properties"]
+    assert "preset_id" in request_schema["properties"]
+    assert "target_context" in request_schema["properties"]
+    assert "continuity_mode" in request_schema["properties"]
     from netsec_control_plane.runtime_v3_api_models import RuntimeV3RunRequest
 
-    assert {"agent_profile_id", "agent_role"} <= set(RuntimeV3RunRequest.model_fields)
+    assert {
+        "agent_profile_id",
+        "agent_role",
+        "preset_id",
+        "target_context",
+        "continuity_mode",
+    } <= set(RuntimeV3RunRequest.model_fields)
     catalog_schema = schema["components"]["schemas"]["RuntimeV3CatalogResponse"]
     assert {"task_types", "roles", "capability_packs", "environments"} <= set(
         catalog_schema["properties"]

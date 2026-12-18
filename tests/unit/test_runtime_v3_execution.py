@@ -25,6 +25,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     LocalProcessRunner,
     LeaseConflict,
     PolicyEngine,
+    RunIdentityConflict,
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
     ScopeEnvelope,
@@ -1715,7 +1716,7 @@ def test_product_catalog_derives_options_from_registered_runtime_data(
 
     assert "cloud" in catalog.task_types
     assert "repair" in catalog.task_types
-    assert len(catalog.roles) == 16
+    assert len(catalog.roles) == 19
     assert any(item.role == "web_security_analyst" for item in catalog.roles)
     assert all(item.delegation_enabled for item in catalog.roles)
     assert any(item.pack_id == "cloud" for item in catalog.capability_packs)
@@ -1818,6 +1819,51 @@ def test_stored_run_request_preserves_explicit_agent_role_for_recovery(
     manager.store.close()
 
 
+def test_existing_run_reuses_frozen_task_after_registry_change(tmp_path: Path) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Preserve the frozen Agent profile across resume.",
+        task_type="web",
+        preset_id="assessment",
+        target_context="live",
+        continuity_mode="sustained",
+    )
+    original = manager._task_for("run-frozen-task", request)
+    manager.store.create_run("run-frozen-task", original)
+
+    class ExplodingHarness:
+        def apply_task(self, *args, **kwargs):
+            raise AssertionError("stored runs must not be recomposed")
+
+    manager.harness_registry = ExplodingHarness()
+    recovered = manager._task_for(
+        "run-frozen-task",
+        manager._request_from_stored_task("run-frozen-task"),
+    )
+
+    assert recovered == original
+    assert recovered.agent_profile is not None
+    assert recovered.agent_profile.profile_hash == original.agent_profile.profile_hash
+    assert recovered.agent_instance_id == "run-frozen-task-root"
+    with pytest.raises(RunIdentityConflict, match="preset_id"):
+        manager._task_for(
+            "run-frozen-task",
+            request.model_copy(update={"preset_id": "ctf"}),
+        )
+    with pytest.raises(RunIdentityConflict, match="scope_targets"):
+        manager._task_for(
+            "run-frozen-task",
+            request.model_copy(update={"scope_targets": ("https://example.test",)}),
+        )
+    manager.store.close()
+
+
 def test_run_summary_projects_role_environment_and_scope_provenance(
     tmp_path: Path,
 ) -> None:
@@ -1844,8 +1890,11 @@ def test_run_summary_projects_role_environment_and_scope_provenance(
         manager.store,
     ).summary
 
-    assert summary.agent_role == "cloud_and_adversarial_security_analyst"
-    assert summary.agent_profile_id == "runtime-v3-cloud-adversarial-agent"
+    assert summary.agent_role == "cloud_security_analyst"
+    assert summary.agent_profile_id == "runtime-v3-cloud-agent"
+    assert summary.preset_id == "general"
+    assert summary.target_context == "lab"
+    assert summary.continuity_mode == "single_run"
     assert summary.capability_packs == ("cloud", "osint-corroboration")
     assert summary.resource_scope_targets == ("aws:account:123456789012",)
     assert "https://example.test" in summary.scope_targets
@@ -1872,7 +1921,7 @@ def test_product_context_binds_the_declarative_role_catalog(tmp_path: Path) -> N
         ),
     )
 
-    assert len(builder.role_catalog) == 16
+    assert len(builder.role_catalog) == 19
     assert task.agent_profile is not None
     assert task.agent_profile.delegation_policy.enabled is True
     assert ActionKind.DELEGATE in task.allowed_actions

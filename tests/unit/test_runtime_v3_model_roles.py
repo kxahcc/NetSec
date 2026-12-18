@@ -63,11 +63,13 @@ def test_runtime_v3_model_role_catalog_is_runtime_roles_not_legacy_pipeline_role
     names = [item.role for item in definitions]
 
     assert names[:3] == list(CORE_MODEL_ROLES)
+    assert len(names) == 22
     assert "web_security_analyst" in names
     assert "cryptography_analyst" in names
     assert "ctf_solver" in names
     assert "evaluated_challenge_solver" in names
     assert "host_pentest" not in names
+    assert "cloud_and_adversarial_security_analyst" not in names
     assert "web_asset_intelligence" not in names
     assert "report_writer" not in names
     assert all(item.group in {"core", "domain"} for item in definitions)
@@ -174,6 +176,63 @@ def test_runtime_v3_role_api_exposes_and_persists_domain_role(tmp_path: Path) ->
     client.close()
 
 
+def test_legacy_domain_role_overrides_migrate_to_split_replacements(tmp_path: Path) -> None:
+    store = _store(tmp_path / "domain-role-migration")
+    store.config_path.parent.mkdir(parents=True, exist_ok=True)
+    store.config_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec-v2-model-provider/1",
+                "provider": "deepseek_official",
+                "backend": "litellm",
+                "model": "deepseek-flash",
+                "base_url": "https://api.deepseek.com",
+                "api_path": "/chat/completions",
+                "auth_env": "DEEPSEEK_API_KEY",
+                "role_profiles": {
+                    "cloud_and_adversarial_security_analyst": {
+                        "role": "cloud_and_adversarial_security_analyst",
+                        "inherit_default": False,
+                        "provider": "deepseek_official",
+                        "backend": "litellm",
+                        "model": "legacy-cloud-adversarial",
+                        "base_url": "https://api.deepseek.com",
+                        "api_path": "/chat/completions",
+                        "auth_env": "DEEPSEEK_API_KEY",
+                    },
+                    "binary_and_exploitation_analyst": {
+                        "role": "binary_and_exploitation_analyst",
+                        "inherit_default": False,
+                        "provider": "deepseek_official",
+                        "backend": "litellm",
+                        "model": "legacy-binary",
+                        "base_url": "https://api.deepseek.com",
+                        "api_path": "/chat/completions",
+                        "auth_env": "DEEPSEEK_API_KEY",
+                    },
+                    "adversarial_security_analyst": {
+                        "role": "adversarial_security_analyst",
+                        "inherit_default": False,
+                        "provider": "deepseek_official",
+                        "backend": "litellm",
+                        "model": "canonical-adversarial",
+                        "base_url": "https://api.deepseek.com",
+                        "api_path": "/chat/completions",
+                        "auth_env": "DEEPSEEK_API_KEY",
+                    },
+                },
+                "updated_by": "operator",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    migrated = store.get_config_document()
+    assert migrated.role_profiles["cloud_security_analyst"].model == "legacy-cloud-adversarial"
+    assert migrated.role_profiles["adversarial_security_analyst"].model == "canonical-adversarial"
+    assert migrated.role_profiles["binary_and_pwn_analyst"].model == "legacy-binary"
+
+
 def test_v3_execution_binds_domain_judge_verifier_and_delegated_role_models(tmp_path: Path) -> None:
     statuses = {
         "main_agent": _status("provider-main", "model-main"),
@@ -212,4 +271,6 @@ def test_v3_execution_binds_domain_judge_verifier_and_delegated_role_models(tmp_
     ]
     bundle.delegation_port.model_for_role("cryptography_analyst")
     assert observed[-1]["model"] == "model-crypto"
+    manager._model_for_role("web_security_analyst", reasoning_effort="high")
+    assert observed[-1]["reasoning_effort"] == "high"
     manager.store.close()

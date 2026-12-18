@@ -41,11 +41,13 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     PolicyEngine,
     RuntimeV3SQLiteStore,
     RuntimeV3ContextBuilder,
+    RuntimeV3HarnessRegistry,
     RuntimeV3ViewModelProjector,
     ScopeEnvelope,
     ToolRuntime,
     ToolRuntimeAdapter,
     build_domain_pack_registry,
+    default_runtime_v3_harness_registry,
     default_runtime_v3_domain_agents,
 )
 from netsec_agent_framework.runtime_v3.errors import (  # noqa: E402
@@ -419,11 +421,18 @@ def _openai_compatible_bundle(
     )
     tool_runtime = ToolRuntimeAdapter(runtime)
     capabilities = registry.capabilities_for_task(task)
+    domain_agents = default_runtime_v3_domain_agents()
+    default_harness = default_runtime_v3_harness_registry()
+    harness_registry = RuntimeV3HarnessRegistry(
+        presets=default_harness.presets,
+        domain_agents=domain_agents,
+    )
     delegation = InProcessDelegationPort(
         model=model,
         tools=tool_runtime,
         capabilities=capabilities,
-        domain_agents=default_runtime_v3_domain_agents(),
+        domain_agents=domain_agents,
+        harness_registry=harness_registry,
     )
     return ProviderBundle(
         model=model,
@@ -546,7 +555,16 @@ class HeadlessRunner:
                 }
             )
         agent_registry = domain_agent_registry or default_runtime_v3_domain_agents()
-        task = agent_registry.apply(task)
+        default_harness = default_runtime_v3_harness_registry()
+        harness_registry = RuntimeV3HarnessRegistry(
+            presets=default_harness.presets,
+            domain_agents=agent_registry,
+        )
+        task = harness_registry.apply_task(task)
+        if not task.agent_instance_id:
+            task = task.model_copy(
+                update={"agent_instance_id": f"{config.run_id}-root"}
+            )
         context_builder = RuntimeV3ContextBuilder().with_role_catalog(
             agent_registry.role_catalog()
         )

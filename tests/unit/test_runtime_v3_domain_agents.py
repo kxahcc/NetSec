@@ -76,7 +76,7 @@ EXPECTED_SURFACES = {
         "recon.dns.resolve",
     ),
     "osint": (
-        "recon",
+        "osint",
         "recon-source-reasoning",
         "osint.http.read",
     ),
@@ -96,7 +96,7 @@ EXPECTED_SURFACES = {
         "discovery.source.index",
     ),
     "repair": (
-        "vulnerability-discovery",
+        "repair",
         "discovery-repair-reasoning",
         "repair.file.write",
     ),
@@ -121,7 +121,7 @@ EXPECTED_SURFACES = {
         "cloud.cli.run",
     ),
     "adversarial": (
-        "cloud",
+        "adversarial",
         "cloud-adversarial-reasoning",
         "adversarial.command.run",
     ),
@@ -142,6 +142,8 @@ class AcceptedVerifier:
 def test_domain_agent_config_covers_every_vertical_slice_without_workflow() -> None:
     registry = load_runtime_v3_domain_agents(DEFAULT_DOMAIN_AGENT_CONFIG)
 
+    assert len(registry.surfaces) == 19
+    assert len(registry.role_names) == 19
     assert {task_type for surface in registry.surfaces for task_type in surface.task_types} == set(
         EXPECTED_SURFACES
     )
@@ -190,6 +192,48 @@ def test_domain_agent_config_covers_every_vertical_slice_without_workflow() -> N
         "solve_steps",
     }
     assert not (set(keys(payload)) & forbidden)
+
+
+def test_domain_agent_role_aliases_support_rename_and_task_type_split() -> None:
+    registry = load_runtime_v3_domain_agents(DEFAULT_DOMAIN_AGENT_CONFIG)
+
+    renamed = registry.resolve_role(
+        role="binary_and_exploitation_analyst",
+        task_type="pwn",
+    )
+    assert renamed is not None
+    assert renamed.profile.role == "binary_and_pwn_analyst"
+
+    recon = registry.resolve_role(
+        role="reconnaissance_and_osint_analyst",
+        task_type="recon",
+    )
+    osint = registry.resolve_role(
+        profile_id="runtime-v3-recon-osint-agent",
+        task_type="osint",
+    )
+    assert recon is not None and recon.profile.role == "reconnaissance_analyst"
+    assert osint is not None and osint.profile.role == "osint_analyst"
+
+    with pytest.raises(ValueError, match="ambiguous"):
+        registry.resolve_role(role="reconnaissance_and_osint_analyst")
+    with pytest.raises(ValueError, match="does not match"):
+        registry.resolve_role(
+            role="osint_analyst",
+            profile_id="runtime-v3-recon-osint-agent",
+            task_type="recon",
+        )
+
+    repair = registry.apply(
+        TaskSpec(
+            task_id="legacy-repair",
+            objective="Resolve a legacy combined role.",
+            task_type="repair",
+        ),
+        agent_role="vulnerability_discovery_and_repair_analyst",
+    )
+    assert repair.agent_profile is not None
+    assert repair.agent_profile.role == "repair_engineer"
 
 
 def test_domain_agent_profiles_project_role_skills_and_expected_capabilities(

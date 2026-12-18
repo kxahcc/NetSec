@@ -72,6 +72,20 @@ _CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
                     "type": "string",
                     "description": "Relevant context the specialist should receive.",
                 },
+                "preset": {
+                    "type": "string",
+                    "description": "Optional allowed execution preset for the specialist.",
+                },
+                "reasoning_effort": {
+                    "type": "string",
+                    "description": "Optional reasoning effort within platform limits.",
+                },
+                "max_steps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256,
+                    "description": "Optional requested step cap, bounded by platform policy.",
+                },
             },
             "required": ["role", "objective"],
             "additionalProperties": False,
@@ -172,6 +186,9 @@ class NativeToolCatalog:
                 "role": str(arguments.get("role") or ""),
                 "objective": str(arguments.get("objective") or ""),
                 "context": str(arguments.get("context") or ""),
+                "preset_id": str(arguments.get("preset") or ""),
+                "reasoning_effort": str(arguments.get("reasoning_effort") or ""),
+                "max_steps": int(arguments.get("max_steps") or 0),
             }
         elif kind == ActionKind.SUBMIT_SOLUTION:
             action = {
@@ -225,11 +242,20 @@ class NativeToolCatalog:
                     "reflection": str(action.get("reflection") or "")
                 }
             if kind == ActionKind.DELEGATE.value:
-                return str(spec["name"]), {
+                arguments = {
                     "role": str(action.get("role") or ""),
                     "objective": str(action.get("objective") or ""),
                     "context": str(action.get("context") or ""),
                 }
+                if str(action.get("preset_id") or "").strip():
+                    arguments["preset"] = str(action.get("preset_id") or "")
+                if str(action.get("reasoning_effort") or "").strip():
+                    arguments["reasoning_effort"] = str(
+                        action.get("reasoning_effort") or ""
+                    )
+                if int(action.get("max_steps") or 0) > 0:
+                    arguments["max_steps"] = int(action.get("max_steps") or 0)
+                return str(spec["name"]), arguments
             if kind == ActionKind.SUBMIT_SOLUTION.value:
                 return str(spec["name"]), {
                     "solution": str(action.get("solution") or "")

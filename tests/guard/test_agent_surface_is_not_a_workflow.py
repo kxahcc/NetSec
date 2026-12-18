@@ -9,7 +9,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 
-from netsec_runtime_v3_contracts import AgentProfileSpec, SkillManifest  # noqa: E402
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    AgentInstanceSpec,
+    AgentProfileSpec,
+    ExecutionPresetSpec,
+    PromptDescriptionRecord,
+    SkillManifest,
+)
 
 
 def test_agent_profile_and_skill_contracts_have_no_fixed_workflow_fields() -> None:
@@ -26,6 +32,9 @@ def test_agent_profile_and_skill_contracts_have_no_fixed_workflow_fields() -> No
     }
 
     assert not (set(AgentProfileSpec.model_fields) & forbidden)
+    assert not (set(ExecutionPresetSpec.model_fields) & forbidden)
+    assert not (set(PromptDescriptionRecord.model_fields) & forbidden)
+    assert not (set(AgentInstanceSpec.model_fields) & forbidden)
     assert not (set(SkillManifest.model_fields) & forbidden)
 
 
@@ -45,4 +54,12 @@ def test_skill_metadata_cannot_hide_a_fixed_workflow() -> None:
             skill_id="guard-skill",
             summary="Guard fixture.",
             metadata={"required_tools": ["curl", "nmap"]},
+        )
+
+
+def test_preset_metadata_cannot_hide_a_fixed_workflow() -> None:
+    with pytest.raises(ValueError, match="fixed workflow"):
+        ExecutionPresetSpec(
+            preset_id="guard-preset",
+            metadata={"nested": {"tool_sequence": ["curl", "nmap"]}},
         )

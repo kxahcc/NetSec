@@ -1,0 +1,517 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    AgentKernel,
+    InProcessDelegationPort,
+    RuntimeV3AgentInstanceResolver,
+    default_runtime_v3_domain_agents,
+    default_runtime_v3_harness_registry,
+    native_action_tools,
+)
+from netsec_agent_framework.runtime_v3 import kernel as kernel_module  # noqa: E402
+from netsec_agent_framework.runtime_v3.model_tools import (  # noqa: E402
+    ProviderToolInvocation,
+)
+from netsec_runtime_v3_contracts import (  # noqa: E402
+    ActionKind,
+    AgentAction,
+    AgentProfileSpec,
+    ArtifactRef,
+    ContinuityMode,
+    DelegationBudget,
+    DelegationPolicy,
+    DelegationRequest,
+    DelegationResult,
+    EvidenceRef,
+    Observation,
+    RunStatus,
+    TargetContext,
+    TaskSpec,
+    TerminationReason,
+    VerificationResult,
+)
+
+
+class _AcceptedVerifier:
+    def verify(self, task, action, observations) -> VerificationResult:
+        del task, action, observations
+        return VerificationResult(status="accepted")
+
+
+def _parent_task(registry):
+    return registry.apply_task(
+        TaskSpec(
+            task_id="parent-task",
+            objective="Coordinate an authorized assessment.",
+            task_type="web",
+        ),
+        agent_role="web_security_analyst",
+        preset_id="assessment",
+        target_context="live",
+        continuity_mode="sustained",
+    ).model_copy(update={"agent_instance_id": "run-1-root"})
+
+
+def test_agent_instance_resolution_freezes_dimensions_budget_and_provenance() -> None:
+    registry = default_runtime_v3_harness_registry()
+    parent = _parent_task(registry)
+    resolver = RuntimeV3AgentInstanceResolver(registry)
+
+    root = resolver.resolve_root(
+        task=parent,
+        run_id="run-1",
+        max_steps=96,
+    )
+    assert root.agent_instance_id == "run-1-root"
+    assert root.preset_id == "assessment"
+    assert root.role == "web_security_analyst"
+    assert root.target_context is TargetContext.LIVE
+    assert root.continuity_mode is ContinuityMode.SUSTAINED
+    assert root.effective_profile_hash == parent.agent_profile.profile_hash
+
+    request = DelegationRequest(
+        role="cryptography_analyst",
+        objective="Analyze the supplied cryptographic material.",
+        context="Only use the evidence already attached to this task.",
+        preset_id="assessment",
+        reasoning_effort="high",
+        max_steps=50,
+    )
+    budget = DelegationBudget(max_steps=12, remaining_parent_steps=5)
+    first = resolver.resolve_child(
+        parent_task=parent,
+        request=request,
+        run_id="run-1",
+        step=2,
+        depth=1,
+        budget=budget,
+        parent_instance_id="run-1-root",
+    )
+    second = resolver.resolve_child(
+        parent_task=parent,
+        request=request,
+        run_id="run-1",
+        step=2,
+        depth=1,
+        budget=budget,
+        parent_instance_id="run-1-root",
+    )
+
+    assert first.spec.agent_instance_id == second.spec.agent_instance_id
+    assert first.spec.agent_instance_id.startswith("run-1-agent-")
+    assert first.spec.parent_agent_instance_id == "run-1-root"
+    assert first.spec.preset_id == "assessment"
+    assert first.spec.role == "cryptography_analyst"
+    assert first.spec.target_context is TargetContext.LIVE
+    assert first.spec.continuity_mode is ContinuityMode.SUSTAINED
+    assert first.spec.max_steps == 5
+    assert first.spec.reasoning_effort == "high"
+    assert first.task.task_type == "cryptography"
+    assert first.task.agent_instance_id == first.spec.agent_instance_id
+    assert first.task.parent_agent_instance_id == "run-1-root"
+    assert first.task.agent_profile is not None
+    assert first.task.agent_profile.preset_id == "assessment"
+    assert ActionKind.SUBMIT_SOLUTION not in first.task.allowed_actions
+    assert ActionKind.ASK not in first.task.allowed_actions
+
+
+def test_child_resolution_fails_closed_outside_parent_policy() -> None:
+    registry = default_runtime_v3_harness_registry()
+    parent = _parent_task(registry)
+    assert parent.agent_profile is not None
+    restricted_profile = parent.agent_profile.model_copy(
+        update={
+            "delegation_policy": DelegationPolicy(
+                enabled=True,
+                allowed_roles=("cryptography_analyst",),
+                allowed_presets=("ctf",),
+                max_depth=1,
+                max_delegations=2,
+                max_steps_per_delegation=8,
+            )
+        }
+    )
+    restricted_parent = parent.model_copy(
+        update={"agent_profile": restricted_profile}
+    )
+    resolver = RuntimeV3AgentInstanceResolver(registry)
+    budget = DelegationBudget(max_steps=12, remaining_parent_steps=3)
+
+    with pytest.raises(ValueError, match="not allowed by the parent"):
+        resolver.resolve_child(
+            parent_task=restricted_parent,
+            request=DelegationRequest(role="web_security_analyst", objective="x"),
+            run_id="run-1",
+            step=0,
+            depth=1,
+            budget=budget,
+        )
+    with pytest.raises(ValueError, match="delegation preset"):
+        resolver.resolve_child(
+            parent_task=restricted_parent,
+            request=DelegationRequest(
+                role="cryptography_analyst",
+                objective="x",
+                preset_id="assessment",
+            ),
+            run_id="run-1",
+            step=0,
+            depth=1,
+            budget=budget,
+        )
+    with pytest.raises(ValueError, match="max_depth"):
+        resolver.resolve_child(
+            parent_task=restricted_parent,
+            request=DelegationRequest(
+                role="cryptography_analyst",
+                objective="x",
+                preset_id="ctf",
+            ),
+            run_id="run-1",
+            step=0,
+            depth=2,
+            budget=budget,
+        )
+
+    bounded = resolver.resolve_child(
+        parent_task=restricted_parent,
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="x",
+            preset_id="ctf",
+            max_steps=50,
+        ),
+        run_id="run-1",
+        step=0,
+        depth=1,
+        budget=budget,
+    )
+    assert bounded.spec.max_steps == 3
+
+
+def test_in_process_delegation_returns_frozen_provenance_and_truthful_gaps() -> None:
+    class ChildModel:
+        def __init__(self) -> None:
+            self.actions = [
+                AgentAction(
+                    kind=ActionKind.REFLECT,
+                    reflection="A bounded specialist result is ready.",
+                ),
+                AgentAction(
+                    kind=ActionKind.FINISH,
+                    finish_reason="specialist result ready",
+                ),
+            ]
+
+        def decide(self, context, capabilities):
+            del context, capabilities
+            return self.actions.pop(0)
+
+    harness = default_runtime_v3_harness_registry()
+    domain_agents = default_runtime_v3_domain_agents()
+    port = InProcessDelegationPort(
+        model=ChildModel(),
+        tools=None,
+        capabilities=(),
+        domain_agents=domain_agents,
+        harness_registry=harness,
+    )
+    parent = _parent_task(harness)
+    result = port.delegate(
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Inspect the supplied ciphertext.",
+            context="Return a concise evidence-bound conclusion.",
+        ),
+        task=parent,
+        run_id="run-1",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=4, remaining_parent_steps=4),
+        observations=(),
+    )
+
+    assert result.status == "partial"
+    assert result.role == "cryptography_analyst"
+    assert result.parent_agent_instance_id == "run-1-root"
+    assert result.agent_instance_id.startswith("run-1-agent-")
+    assert result.preset_id == "assessment"
+    assert result.target_context is TargetContext.LIVE
+    assert result.continuity_mode is ContinuityMode.SUSTAINED
+    assert len(result.effective_profile_hash) == 64
+    assert result.unresolved_gaps
+    assert result.blocking_reason
+    assert result.parent_budget_remaining_steps <= 4
+
+
+def test_in_process_delegation_passes_frozen_instance_to_model_selector() -> None:
+    class ChildModel:
+        def __init__(self) -> None:
+            self.actions = [
+                AgentAction(kind=ActionKind.FINISH, finish_reason="done")
+            ]
+
+        def decide(self, context, capabilities):
+            del context, capabilities
+            return self.actions.pop(0)
+
+    model = ChildModel()
+    captured = []
+    harness = default_runtime_v3_harness_registry()
+    port = InProcessDelegationPort(
+        model=model,
+        tools=None,
+        capabilities=(),
+        domain_agents=default_runtime_v3_domain_agents(),
+        harness_registry=harness,
+        model_for_instance=lambda spec: captured.append(spec) or model,
+    )
+    parent = _parent_task(harness)
+    result = port.delegate(
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Inspect the fixture.",
+            reasoning_effort="high",
+        ),
+        task=parent,
+        run_id="run-1",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=3, remaining_parent_steps=3),
+        observations=(),
+    )
+
+    assert len(captured) == 1
+    assert captured[0].agent_instance_id == result.agent_instance_id
+    assert captured[0].reasoning_effort == "high"
+    assert captured[0].preset_id == "assessment"
+
+
+def test_in_process_delegation_returns_evidence_and_artifact_references(
+    monkeypatch,
+) -> None:
+    class ChildModel:
+        def decide(self, context, capabilities):
+            del context, capabilities
+            raise AssertionError("patched child run should not invoke the model")
+
+    observation = Observation(
+        observation_id="child-observation",
+        run_id="run-1-child",
+        step=0,
+        kind="verdict",
+        summary="Child produced evidence.",
+        evidence_refs=(EvidenceRef(evidence_id="evidence-1", observation_id="child-observation"),),
+        artifact_refs=(ArtifactRef(artifact_id="artifact-1", uri="artifact://artifact-1"),),
+    )
+
+    def fake_run(self, task, *, run_id):
+        del self, task, run_id
+        return SimpleNamespace(
+            status=RunStatus.SUCCEEDED,
+            reason=TerminationReason.OBJECTIVE_VERIFIED,
+            step=1,
+            observations=(observation,),
+            answer="evidence-bound result",
+        )
+
+    monkeypatch.setattr(kernel_module.AgentKernel, "run", fake_run)
+    harness = default_runtime_v3_harness_registry()
+    port = InProcessDelegationPort(
+        model=ChildModel(),
+        tools=None,
+        capabilities=(),
+        domain_agents=default_runtime_v3_domain_agents(),
+        harness_registry=harness,
+    )
+    result = port.delegate(
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Inspect the fixture.",
+        ),
+        task=_parent_task(harness),
+        run_id="run-1",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=3, remaining_parent_steps=3),
+        observations=(),
+    )
+
+    assert result.status == "completed"
+    assert result.evidence_refs == ("evidence-1",)
+    assert result.artifact_refs == ("artifact-1",)
+    assert result.unresolved_gaps == ()
+
+
+def test_in_process_delegation_preserves_cancelled_child_status(monkeypatch) -> None:
+    class ChildModel:
+        def decide(self, context, capabilities):
+            del context, capabilities
+            raise AssertionError("patched child run should not invoke the model")
+
+    def fake_run(self, task, *, run_id):
+        del self, task, run_id
+        return SimpleNamespace(
+            status=RunStatus.CANCELLED,
+            reason=TerminationReason.CANCELLED,
+            step=0,
+            observations=(),
+            answer="",
+        )
+
+    monkeypatch.setattr(kernel_module.AgentKernel, "run", fake_run)
+    harness = default_runtime_v3_harness_registry()
+    port = InProcessDelegationPort(
+        model=ChildModel(),
+        tools=None,
+        capabilities=(),
+        domain_agents=default_runtime_v3_domain_agents(),
+        harness_registry=harness,
+    )
+    result = port.delegate(
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Inspect the fixture.",
+        ),
+        task=_parent_task(harness),
+        run_id="run-1",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=3, remaining_parent_steps=3),
+        observations=(),
+    )
+
+    assert result.status == "cancelled"
+    assert result.blocking_reason == "cancelled"
+    assert result.unresolved_gaps
+    assert result.agent_instance_id.startswith("run-1-agent-")
+
+
+class _RecordingDelegationPort:
+    def __init__(self) -> None:
+        self.calls = []
+
+    def delegate(self, **kwargs):
+        self.calls.append(kwargs)
+        return DelegationResult(status="completed", summary="specialist done")
+
+
+def test_kernel_passes_optional_delegation_configuration_and_enforces_policy() -> None:
+    profile = AgentProfileSpec(
+        profile_id="lead",
+        role="lead_security_agent",
+        delegation_policy=DelegationPolicy(
+            enabled=True,
+            allowed_roles=("web_specialist",),
+            allowed_presets=("assessment",),
+            max_depth=1,
+            max_delegations=2,
+            max_steps_per_delegation=6,
+        ),
+    )
+    task = TaskSpec(
+        task_id="delegation-options",
+        objective="Delegate with explicit options.",
+        agent_profile=profile,
+    )
+    port = _RecordingDelegationPort()
+
+    actions = [
+        AgentAction(
+            kind=ActionKind.DELEGATE,
+            role="web_specialist",
+            objective="Inspect the fixture.",
+            preset_id="assessment",
+            reasoning_effort="high",
+            max_steps=99,
+        ),
+        AgentAction(kind=ActionKind.FINISH, finish_reason="done"),
+    ]
+
+    class SequenceModel:
+        def decide(self, context, capabilities):
+            del context, capabilities
+            return actions.pop(0)
+
+    result = AgentKernel(
+        model=SequenceModel(),
+        tools=None,
+        capabilities=(),
+        verifier=_AcceptedVerifier(),
+        delegation_port=port,
+        max_steps=3,
+    ).run(task, run_id="run-delegation-options")
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert len(port.calls) == 1
+    request = port.calls[0]["request"]
+    assert request.preset_id == "assessment"
+    assert request.reasoning_effort == "high"
+    assert request.max_steps == 6
+
+    blocked_actions = [
+        AgentAction(
+            kind=ActionKind.DELEGATE,
+            role="web_specialist",
+            objective="Try a forbidden preset.",
+            preset_id="benchmark",
+        ),
+        AgentAction(kind=ActionKind.FINISH, finish_reason="policy observed"),
+    ]
+
+    class BlockedModel:
+        def decide(self, context, capabilities):
+            del context, capabilities
+            return blocked_actions.pop(0)
+
+    blocked_port = _RecordingDelegationPort()
+    blocked = AgentKernel(
+        model=BlockedModel(),
+        tools=None,
+        capabilities=(),
+        verifier=_AcceptedVerifier(),
+        delegation_port=blocked_port,
+        max_steps=3,
+    ).run(task, run_id="run-delegation-preset-block")
+    assert blocked_port.calls == []
+    assert any(
+        item.kind == "delegation_policy_blocked"
+        and "preset" in item.summary
+        for item in blocked.observations
+    )
+
+
+def test_native_delegate_tool_exposes_optional_policy_bounded_configuration() -> None:
+    catalog = native_action_tools((ActionKind.DELEGATE,), ())
+    tool = next(
+        item for item in catalog.tools if item["function"]["name"] == "delegate"
+    )
+    properties = tool["function"]["parameters"]["properties"]
+    assert {"role", "objective", "context", "preset", "reasoning_effort", "max_steps"} <= set(
+        properties
+    )
+    action = catalog.action_from_call(
+        ProviderToolInvocation(
+            name="delegate",
+            arguments={
+                "role": "cryptography_analyst",
+                "objective": "Analyze the fixture.",
+                "preset": "assessment",
+                "reasoning_effort": "high",
+                "max_steps": 4,
+            },
+        )
+    )
+    assert action["preset_id"] == "assessment"
+    assert action["reasoning_effort"] == "high"
+    assert action["max_steps"] == 4

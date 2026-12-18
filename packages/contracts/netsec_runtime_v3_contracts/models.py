@@ -136,6 +136,17 @@ class ExecutionEnvironmentKind(StrEnum):
     HYBRID = "hybrid"
 
 
+class TargetContext(StrEnum):
+    LAB = "lab"
+    LIVE = "live"
+    COMPETITION = "competition"
+
+
+class ContinuityMode(StrEnum):
+    SINGLE_RUN = "single_run"
+    SUSTAINED = "sustained"
+
+
 class CapabilityProviderKind(StrEnum):
     NATIVE_PROCESS = "native_process"
     CONTAINER_PROCESS = "container_process"
@@ -503,6 +514,8 @@ class MemoryProfilePolicy(V3Model):
 class DelegationPolicy(V3Model):
     enabled: bool = False
     allowed_roles: tuple[str, ...] = Field(default_factory=tuple)
+    allowed_presets: tuple[str, ...] = Field(default_factory=tuple)
+    default_child_preset: str = Field(default="", max_length=160)
     max_depth: int = Field(default=1, ge=0, le=4)
     max_delegations: int = Field(default=4, ge=0, le=64)
     max_steps_per_delegation: int = Field(default=12, ge=1, le=256)
@@ -512,30 +525,104 @@ class DelegationPolicy(V3Model):
         roles = tuple(item.strip() for item in self.allowed_roles if item.strip())
         if len(roles) != len(set(roles)):
             raise ValueError("delegation roles must be unique")
-        if roles != self.allowed_roles:
-            return self.model_copy(update={"allowed_roles": roles})
+        presets = tuple(item.strip() for item in self.allowed_presets if item.strip())
+        if len(presets) != len(set(presets)):
+            raise ValueError("delegation presets must be unique")
+        default_preset = self.default_child_preset.strip()
+        if default_preset and presets and default_preset not in presets:
+            raise ValueError("delegation default preset must be in allowed_presets")
+        if (
+            roles != self.allowed_roles
+            or presets != self.allowed_presets
+            or default_preset != self.default_child_preset
+        ):
+            return self.model_copy(
+                update={
+                    "allowed_roles": roles,
+                    "allowed_presets": presets,
+                    "default_child_preset": default_preset,
+                }
+            )
         return self
 
 
 class DelegationBudget(V3Model):
     max_steps: int = Field(ge=1, le=256)
     remaining_parent_steps: int = Field(default=0, ge=0)
+    reasoning_effort: str = Field(default="", max_length=32)
+    max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
+    max_cost_usd: float | None = Field(default=None, ge=0.0)
 
 
 class DelegationRequest(V3Model):
     role: str = Field(min_length=1, max_length=160)
     objective: str = Field(min_length=1, max_length=8000)
     context: str = Field(default="", max_length=8000)
+    preset_id: str = Field(default="", max_length=160)
+    reasoning_effort: str = Field(default="", max_length=32)
+    max_steps: int | None = Field(default=None, ge=1, le=256)
+    max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
+    max_cost_usd: float | None = Field(default=None, ge=0.0)
 
 
 class DelegationResult(V3Model):
-    status: Literal["completed", "partial", "failed", "blocked", "unavailable"]
+    status: Literal[
+        "completed",
+        "partial",
+        "failed",
+        "blocked",
+        "cancelled",
+        "unavailable",
+    ]
     summary: str = Field(min_length=1, max_length=8000)
     key_findings: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
+    unresolved_gaps: tuple[str, ...] = Field(default_factory=tuple)
+    blocking_reason: str = Field(default="", max_length=4000)
+    next_recommended_action: str = Field(default="", max_length=4000)
+    agent_instance_id: str = Field(default="", max_length=200)
+    parent_agent_instance_id: str = Field(default="", max_length=200)
+    preset_id: str = Field(default="", max_length=160)
+    role: str = Field(default="", max_length=160)
+    target_context: TargetContext | None = None
+    continuity_mode: ContinuityMode | None = None
+    effective_profile_hash: str = ""
     steps_used: int = Field(default=0, ge=0)
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
+    parent_budget_remaining_steps: int = Field(default=0, ge=0)
     model_identity: str = ""
+
+
+class AgentInstanceSpec(V3Model):
+    schema_version: Literal["netsec.runtime_v3_agent_instance/1"] = (
+        "netsec.runtime_v3_agent_instance/1"
+    )
+    agent_instance_id: str = Field(min_length=1, max_length=200)
+    run_id: str = Field(min_length=1, max_length=200)
+    parent_agent_instance_id: str = Field(default="", max_length=200)
+    depth: int = Field(default=0, ge=0, le=4)
+    preset_id: str = Field(min_length=1, max_length=160)
+    role: str = Field(min_length=1, max_length=160)
+    target_context: TargetContext = TargetContext.LAB
+    continuity_mode: ContinuityMode = ContinuityMode.SINGLE_RUN
+    effective_profile_hash: str = Field(min_length=1, max_length=128)
+    registry_version: str = Field(default="", max_length=128)
+    objective: str = Field(min_length=1, max_length=8000)
+    task_type: str = Field(default="general", max_length=80)
+    max_steps: int = Field(default=12, ge=1, le=256)
+    reasoning_effort: str = Field(default="", max_length=32)
+    max_tokens: int | None = Field(default=None, ge=1, le=2_000_000)
+    max_cost_usd: float | None = Field(default=None, ge=0.0)
+    model_identity: str = Field(default="", max_length=240)
+    provider_identity: str = Field(default="", max_length=240)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_agent_instance(self) -> AgentInstanceSpec:
+        _reject_workflow_metadata(self.metadata)
+        return self
 
 
 class AgentProfileSpec(V3Model):
@@ -545,7 +632,13 @@ class AgentProfileSpec(V3Model):
     profile_id: str = Field(min_length=1, max_length=160)
     version: str = Field(default="1", min_length=1, max_length=80)
     role: str = Field(min_length=1, max_length=160)
+    preset_id: str = Field(default="", max_length=160)
+    preset_version: str = Field(default="", max_length=80)
+    target_context: TargetContext | None = None
+    continuity_mode: ContinuityMode | None = None
+    registry_version: str = Field(default="", max_length=128)
     domains: tuple[str, ...] = Field(default_factory=tuple)
+    preset_guidance: str = Field(default="", max_length=16000)
     mission_guidance: str = Field(default="", max_length=16000)
     skill_refs: tuple[SkillReference, ...] = Field(default_factory=tuple)
     tool_policy: CapabilityAccessPolicy = Field(default_factory=CapabilityAccessPolicy)
@@ -570,6 +663,100 @@ class AgentProfileSpec(V3Model):
         refs = [(item.skill_id, item.version) for item in self.skill_refs]
         if len(refs) != len(set(refs)):
             raise ValueError("agent profile skill references must be unique")
+        _reject_workflow_metadata(self.metadata)
+        return self
+
+
+class ExecutionPresetSpec(V3Model):
+    schema_version: Literal["netsec.runtime_v3_execution_preset/1"] = (
+        "netsec.runtime_v3_execution_preset/1"
+    )
+    preset_id: str = Field(min_length=1, max_length=160)
+    version: str = Field(default="1", min_length=1, max_length=80)
+    title: str = Field(default="", max_length=160)
+    summary: str = Field(default="", max_length=1000)
+    guidance: str = Field(default="", max_length=16000)
+    allowed_roles: tuple[str, ...] = Field(default_factory=tuple)
+    allowed_target_contexts: tuple[TargetContext, ...] = Field(
+        default_factory=lambda: (
+            TargetContext.LAB,
+            TargetContext.LIVE,
+            TargetContext.COMPETITION,
+        )
+    )
+    allowed_continuity_modes: tuple[ContinuityMode, ...] = Field(
+        default_factory=lambda: (
+            ContinuityMode.SINGLE_RUN,
+            ContinuityMode.SUSTAINED,
+        )
+    )
+    default_skill_refs: tuple[SkillReference, ...] = Field(default_factory=tuple)
+    tool_policy: CapabilityAccessPolicy = Field(default_factory=CapabilityAccessPolicy)
+    context_policy: ContextProfilePolicy = Field(default_factory=ContextProfilePolicy)
+    memory_policy: MemoryProfilePolicy = Field(default_factory=MemoryProfilePolicy)
+    delegation_policy: DelegationPolicy = Field(default_factory=DelegationPolicy)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def preset_hash(self) -> str:
+        payload = self.model_dump(mode="json")
+        canonical = json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @model_validator(mode="after")
+    def validate_preset(self) -> ExecutionPresetSpec:
+        if not self.allowed_target_contexts:
+            raise ValueError("execution preset must allow at least one target context")
+        if len(self.allowed_target_contexts) != len(set(self.allowed_target_contexts)):
+            raise ValueError("execution preset target contexts must be unique")
+        if not self.allowed_continuity_modes:
+            raise ValueError("execution preset must allow at least one continuity mode")
+        if len(self.allowed_continuity_modes) != len(set(self.allowed_continuity_modes)):
+            raise ValueError("execution preset continuity modes must be unique")
+        if len(self.allowed_roles) != len(set(self.allowed_roles)):
+            raise ValueError("execution preset allowed roles must be unique")
+        refs = [(item.skill_id, item.version) for item in self.default_skill_refs]
+        if len(refs) != len(set(refs)):
+            raise ValueError("execution preset default skill refs must be unique")
+        _reject_workflow_metadata(self.metadata)
+        return self
+
+
+class PromptDescriptionRecord(V3Model):
+    schema_version: Literal["netsec.runtime_v3_prompt_description/1"] = (
+        "netsec.runtime_v3_prompt_description/1"
+    )
+    record_id: str = Field(min_length=1, max_length=200)
+    version: str = Field(default="1", min_length=1, max_length=80)
+    scope: Literal["platform", "preset", "role", "skill", "tool", "adapter"]
+    audience: Literal["model", "operator"]
+    locale: str = Field(default="en", min_length=2, max_length=32)
+    summary: str = Field(default="", max_length=2000)
+    body: str = Field(default="", max_length=32000)
+    source_ref: str = Field(default="", max_length=500)
+    compatibility: tuple[str, ...] = Field(default_factory=tuple)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def record_hash(self) -> str:
+        payload = self.model_dump(mode="json")
+        canonical = json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @model_validator(mode="after")
+    def validate_record(self) -> PromptDescriptionRecord:
+        if len(self.compatibility) != len(set(self.compatibility)):
+            raise ValueError("prompt compatibility entries must be unique")
         _reject_workflow_metadata(self.metadata)
         return self
 
@@ -615,6 +802,8 @@ class TaskSpec(V3Model):
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     agent_profile: AgentProfileSpec | None = None
+    agent_instance_id: str = Field(default="", max_length=200)
+    parent_agent_instance_id: str = Field(default="", max_length=200)
     skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
     adapter_id: str = ""
     environment_id: str = ""
@@ -1005,6 +1194,9 @@ class AgentAction(V3Model):
     role: str = Field(default="", max_length=160)
     objective: str = Field(default="", max_length=8000)
     context: str = Field(default="", max_length=8000)
+    preset_id: str = Field(default="", max_length=160)
+    reasoning_effort: str = Field(default="", max_length=32)
+    max_steps: int = Field(default=0, ge=0, le=256)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     solution: str = ""
     finish_reason: str = ""
@@ -1116,6 +1308,7 @@ class ModelVisibleContext(V3Model):
         default_factory=lambda: default_allowed_actions("general")
     )
     stable_prefix_sha256: str = ""
+    prompt_bundle_hash: str = ""
     history: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     latest_observations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     evidence_pointers: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
@@ -1193,6 +1386,13 @@ class RunSummary(V3Model):
     agent_role: str = ""
     agent_profile_id: str = ""
     agent_profile_version: str = ""
+    preset_id: str = ""
+    preset_version: str = ""
+    target_context: str = ""
+    continuity_mode: str = ""
+    agent_instance_id: str = ""
+    parent_agent_instance_id: str = ""
+    effective_profile_hash: str = ""
     scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)

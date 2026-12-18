@@ -1973,6 +1973,21 @@ class AgentKernel:
                 ),
             )
             return
+        if (
+            action.preset_id
+            and action.preset_id not in policy.allowed_presets
+        ):
+            self._record_delegation_block(
+                run_id=run_id,
+                step=step,
+                observations=observations,
+                latest_evaluator=latest_evaluator,
+                summary=(
+                    f"delegation preset {action.preset_id!r} is not allowed by "
+                    "the agent profile"
+                ),
+            )
+            return
         depth = int(task.delegation_depth)
         if depth >= policy.max_depth:
             self._record_delegation_block(
@@ -2025,6 +2040,13 @@ class AgentKernel:
             role=action.role,
             objective=action.objective,
             context=action.context,
+            preset_id=action.preset_id,
+            reasoning_effort=action.reasoning_effort,
+            max_steps=(
+                min(action.max_steps, policy.max_steps_per_delegation)
+                if action.max_steps > 0
+                else None
+            ),
         )
         try:
             raw = self.delegation_port.delegate(
@@ -2056,6 +2078,7 @@ class AgentKernel:
                     "delegation_attempt": True,
                     "delegation_role": action.role,
                     "delegation_depth": depth + 1,
+                    "delegation_preset": action.preset_id,
                 },
             )
         else:
@@ -2063,6 +2086,12 @@ class AgentKernel:
             if result.key_findings:
                 summary += "\nKey findings:\n" + "\n".join(
                     f"- {item}" for item in result.key_findings
+                )
+            if result.blocking_reason:
+                summary += "\nBlocked: " + result.blocking_reason
+            if result.unresolved_gaps:
+                summary += "\nUnresolved gaps:\n" + "\n".join(
+                    f"- {item}" for item in result.unresolved_gaps
                 )
             observation = Observation(
                 observation_id=f"obs-{run_id}-{step}-delegation-result",
@@ -2073,7 +2102,7 @@ class AgentKernel:
                     "ok"
                     if result.status in {"completed", "partial"}
                     else "blocked"
-                    if result.status in {"blocked", "unavailable"}
+                    if result.status in {"blocked", "unavailable", "cancelled"}
                     else "error"
                 ),
                 source_capability="delegation",
@@ -2084,6 +2113,15 @@ class AgentKernel:
                     "delegation_status": result.status,
                     "delegation_role": action.role,
                     "delegation_depth": depth + 1,
+                    "agent_instance_id": result.agent_instance_id,
+                    "parent_agent_instance_id": result.parent_agent_instance_id,
+                    "preset_id": result.preset_id or action.preset_id,
+                    "effective_profile_hash": result.effective_profile_hash,
+                    "evidence_refs": list(result.evidence_refs[:32]),
+                    "artifact_refs": list(result.artifact_refs[:32]),
+                    "unresolved_gaps": list(result.unresolved_gaps[:16]),
+                    "blocking_reason": result.blocking_reason,
+                    "parent_budget_remaining_steps": result.parent_budget_remaining_steps,
                     "steps_used": result.steps_used,
                     "prompt_tokens": result.prompt_tokens,
                     "completion_tokens": result.completion_tokens,

@@ -21,6 +21,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from .capabilities import capabilities_after_preflight
+from .prompt_composer import PromptComposer
 
 
 _SECRET_NAME = (
@@ -413,6 +414,21 @@ class RuntimeV3ContextBuilder:
             if profile is not None
             else 4
         )
+        prompt_bundle_hash = ""
+        if profile is not None:
+            prompt_bundle = PromptComposer().compose_for_profile(
+                profile=profile,
+                skills=active_skills,
+                capabilities=visible_capabilities,
+                adapter_id=task.adapter_id,
+                run_contract=(
+                    f"objective={task.objective}\n"
+                    f"target={task.target}\n"
+                    f"task_type={task.task_type}\n"
+                    f"outcome_kind={outcome['outcome_kind']}"
+                ),
+            )
+            prompt_bundle_hash = prompt_bundle.bundle_hash
         recent = tuple(observations[-recent_limit:])
         reflections = tuple(
             _redact(item.summary[: min(self.summary_chars, 200)])
@@ -546,6 +562,7 @@ class RuntimeV3ContextBuilder:
             available_roles=self._available_roles(task),
             allowed_actions=task.allowed_actions,
             stable_prefix_sha256=_canonical_sha256(stable_prefix_payload),
+            prompt_bundle_hash=prompt_bundle_hash,
             history=history,
             latest_observations=tuple(
                 {

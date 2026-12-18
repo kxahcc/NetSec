@@ -18,6 +18,12 @@ This directory contains maintained design documents that support the root
   Operation.
 - `r0-implementation-roadmap.md`: frozen R0-to-R5 implementation roadmap,
   task IDs, dependencies, exit gates and operator-visible verification ledger.
+- `h-m1-configuration-registry-design.md`: H1.1–H1.3 detail design for
+  Preset/Role/TargetContext/ContinuityMode schemas, 19-Role migration and
+  coverage, deterministic Prompt/Description composition and cache hashes.
+- `h-m2-agent-instance-delegation-design.md`: H2.1–H2.3 detail design for
+  AgentInstance resolution, delegation contracts, provenance, concurrency,
+  cleanup and durable recovery boundaries.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent

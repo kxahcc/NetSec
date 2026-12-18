@@ -1,0 +1,132 @@
+# H-M2 AgentInstance、委派合同与运行边界详细设计
+
+状态：H2.1 已按本设计实现并通过 AgentInstance 解析、委派策略、结构化回执与 Runtime V3
+回归测试（2026-12-18）；H2.2（共享 Run 事件流、并发锁/租约、取消传播）与 H2.3
+（持久化恢复、Sustained Operation 调度）仍为 `TODO`，实现状态以
+[`r0-implementation-roadmap.md`](r0-implementation-roadmap.md) 为准。
+
+Authority: [`最终改进方案.md`](../../最终改进方案.md)、
+[`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
+[`r0-design-decisions.md`](r0-design-decisions.md)、
+[`h-m1-configuration-registry-design.md`](h-m1-configuration-registry-design.md)
+
+## 1. 不变量
+
+1. **Run 是唯一执行、证据、审批和终态真相源**；AgentInstance 是 Run 内的执行参与者，
+   不是第二套 Run 或第二套结算。
+2. 每个 AgentInstance 在创建时冻结 `EffectiveAgentProfile`：
+   `Preset × Role × TargetContext × ContinuityMode × ProjectPolicy × RunContract × Environment`。
+3. 子实例只能继承或收窄父实例 scope、资源、预算和权限；不能提升权限、改写项目策略或
+   覆盖官方 Evaluator 权威。
+4. 父实例默认只接收结构化 `DelegationResult` 与证据/artifact 指针，不接收子实例全部原始
+   工具输出；需要下钻时显式读取。
+5. 委派、取消、失败、超时和清理都必须作为同一 Run 的真实状态事件可追溯；任何未知副作用
+   先 readback/补偿/清理，禁止盲目重放。
+
+## 2. AgentInstance 身份与冻结字段
+
+`AgentInstanceSpec` 至少冻结：
+
+- `agent_instance_id`、`run_id`、`parent_agent_instance_id`、`depth`；
+- `preset_id`、`role`、`target_context`、`continuity_mode`；
+- `effective_profile_hash`、`registry_version`；
+- 子目标 `objective`、`task_type`、允许的 scope/resource 子集；
+- `max_steps`、token/cost/time 预算和 remaining parent budget 快照；
+- 模型 provider/model/route 与 `reasoning_effort` 的冻结绑定；
+- 结构化返回 contract 与 provenance 元数据。
+
+根实例 ID 由 Run 创建时生成并冻结；子实例 ID 由平台生成，不能由模型伪造内部 ID 或修改
+父级绑定。模型只提交语义动作：目标、可选白名单内的 Preset、可选思考强度和有限步数请求，
+由平台解析和冻结。
+
+## 3. 委派合同
+
+### 3.1 `DelegationRequest`
+
+必需：
+
+- `role`、`objective`；
+
+可选：
+
+- `context`（父提供的任务相关事实/证据指针摘要，不透传无关历史）；
+- `preset_id`（必须在父级 Preset/Role/Project/Run 白名单内；未指定则继承父 Preset）；
+- `reasoning_effort`（在全局/项目/平台允许集合内）；
+- `max_steps`（只能请求不超过父策略和剩余预算的值，最终取最小值）。
+
+`target_context` 与 `continuity_mode` 在同一个 Run 内由父实例继承，子请求不能把它们切换成
+另一语义；独立根任务可在创建 Run 时显式选择。
+
+### 3.2 `DelegationResult`
+
+成功、部分、阻塞和失败都必须真实返回：
+
+- `status`：`completed | partial | failed | blocked | cancelled | unavailable`；
+- `summary`、`key_findings` 或 `deliverables`；
+- `evidence_refs`、`artifact_refs`、claim/verdict/evaluator 引用；
+- `agent_instance_id`、`parent_agent_instance_id`、`preset_id`、`role`、
+  `target_context`、`continuity_mode`、`effective_profile_hash`；
+- `unresolved_gaps`、`blocking_reason`、`next_recommended_action`；
+- 实际 steps/token/cost 消耗与剩余父预算；
+- 模型、provider 身份和登记的时间/环境 provenance。
+
+未验证候选必须标记为 candidate；不能把子实例 summary 自动提升为 confirmed finding。
+
+## 4. 解析流程（H2.1）
+
+`RuntimeV3AgentInstanceResolver.resolve_child(...)`：
+
+1. 读取父 `TaskSpec.agent_profile`，校验 delegation 已启用、目标 role 在白名单、深度/次数/步数
+   未超限；
+2. 用 `RuntimeV3HarnessRegistry` 解析子 Preset/Role/Profile；校验白名单、兼容性与
+   `target_context/continuity_mode` 继承；
+3. 计算受限预算：子请求上限、父委派策略上限、父剩余预算三者取最小值；
+4. 解析并冻结模型与 `reasoning_effort`；模型路由仍来自全局 ModelConfig；
+5. 生成冻结的子 `TaskSpec`（含 `agent_instance_id`/`parent_agent_instance_id`）和
+   `AgentInstanceSpec`，再交给 DelegationPort 执行；
+6. 结果回到父实例前通过统一 `DelegationResult` schema 校验和脱敏，写入同一 Run 的事件/
+   证据链路。
+
+任何一步失败都返回明确的结构化拒绝（或 block observation），不触发隐式 fallback 或越权执行。
+
+## 5. 并发、副作用与取消（H2.2，待实现）
+
+- 只读、独立子问题可在预算内并行；每个子实例有独立上下文/工作记忆和事件 correlation；
+- 同目标写操作由平台 per-target mutation lock + lease 串行化；幂等键跨进程持久化；
+- 审批绑定目标、动作哈希和父实例；清理必须 baseline → compensating action → same-path
+  readback 全部满足才算 clean；
+- 取消/超时从父实例向下传播，已终态的子实例保留真实历史状态，不重写为成功或失败；
+- 共享证据/审批/预算由平台合并，子实例不能覆盖其他实例的 working memory 或 artifact。
+
+## 6. 持久化与恢复（H2.3，待实现）
+
+- `RunEvent` 是唯一 append-only 真相；AgentInstance 的创建、委派、回执、取消和状态变化
+  写入同一 Run 事件流（以 correlation/instance id 关联）；
+- checkpoint/cursor 能恢复 AgentInstance 绑定、预算剩余、pending delegation 和父子关系；
+- provider/network/evaluator/approval waiting 是可恢复状态；恢复前必须 readback/确认未知
+  副作用；
+- Sustained Operation 只在相同 Project/WorkSession 下创建后续有界 Run，不把一个 Run 做成
+  无限上下文；竞赛/评测继续遵守 Competition/ChallengeSession 隔离、wall-time、取消与清理规则；
+- 恢复不得因模型摘要重建权限、证据或终态；必须恢复冻结配置和 durable event 指针。
+
+## 7. 与现有实现的边界
+
+- 现有 `InProcessDelegationPort` 可先通过 H2.1 接入冻结解析、预算校验和扩展回执 provenance；
+- **在 H2.2 完成前，不在文档或界面中宣称子实例已经共享持久 Run 事件流、已获得跨进程租约或
+  已完成并发清理保证**；
+- H2.2/H2.3 必须在共享 EventStore、lease/heartbeat、幂等副作用、取消传播、checkpoint 恢复
+  的 golden/fault tests 全部通过后才能标记 VERIFIED。
+
+## 8. 验收门
+
+### H2.1
+
+- 根/子 AgentInstance 冻结字段与确定性解析测试；
+- Preset/Role/TargetContext/ContinuityMode 维度继承、白名单、深度/次数/预算超限拒绝测试；
+- `DelegationResult` 结构化回执、证据/artifact 引用、未验证候选标记、诚实状态映射测试；
+- 旧仅含 `role/objective/context` 的调用保持兼容。
+
+### H2.2 / H2.3
+
+按 roadmap 的并发、锁/租约、幂等、清理/readback、取消传播、重启/节点接管、waiting/resume、
+不轻信摘要和禁止副作用重放的 fault-injection 与 golden trace 测试验收。

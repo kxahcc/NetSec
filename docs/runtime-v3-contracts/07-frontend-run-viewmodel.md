@@ -149,9 +149,11 @@ horizontal overflow at 390×844.
 
 The Settings model-role surface is catalog-driven from the Runtime V3 runtime
 role catalog, not from the retired eight-role V2 pipeline list. The catalog
-contains three core roles (`main_agent`, `evidence_judge`,
-`objective_verifier`) and the domain Agent roles declared in
-`configs/runtime-v3-domain-agents.yaml`. The API exposes role definitions and
+contains three core model roles (`main_agent`, `evidence_judge`,
+`objective_verifier`) and the 19 canonical domain Agent roles declared in
+`configs/runtime-v3-domain-agents.yaml`. Legacy combined domain-role names are
+mapped through the declarative `role_aliases` table; ambiguous split roles
+require the task type to choose a replacement. The API exposes role definitions and
 resolved role profiles at `GET /model-provider/v3-roles`; role overrides use
 the existing PUT role-profile route with validation against the V3 catalog.
 
@@ -161,6 +163,11 @@ uses `evidence_judge`, Objective Verifier uses `objective_verifier`, and a
 delegated child Agent resolves the model of its delegated domain role. Legacy
 `host_pentest` / `evidence_judge` overrides from old configuration files are
 migrated to the V3 role names without overwriting explicit V3 profiles.
+
+RunSummary also projects the frozen `preset_id`, `target_context`,
+`continuity_mode`, root/sub-agent instance identifiers and
+`effective_profile_hash` so later product views can explain which Agent binding
+produced a Run without exposing model-private planning text.
 
 System Settings contains only real service configuration. Per-engagement
 `risk_mode` authorization is removed from Settings and remains in the

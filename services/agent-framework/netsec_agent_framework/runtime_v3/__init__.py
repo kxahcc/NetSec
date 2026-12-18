@@ -29,11 +29,33 @@ from .memory import InMemoryMemoryPort, NullMemoryPort, SQLiteMemoryPort
 from .domain_packs import McpToolAdapter, build_domain_pack_registry
 from .domain_agents import (
     DomainAgentSurface,
+    RoleAliasSpec,
     RuntimeV3DomainAgentRegistry,
     default_runtime_v3_domain_agents,
     load_runtime_v3_domain_agents,
 )
+from .harness_registry import (
+    CORE_MAIN_AGENT_PROFILE_ID,
+    CORE_MAIN_AGENT_ROLE,
+    EffectiveAgentProfileResolution,
+    RuntimeV3HarnessRegistry,
+    RuntimeV3PresetRegistry,
+    default_runtime_v3_harness_registry,
+    load_runtime_v3_harness_registry,
+)
+from .prompt_composer import (
+    PLATFORM_INVARIANTS,
+    PromptBundle,
+    PromptComposer,
+    PromptDescriptionRegistry,
+    PromptSection,
+    build_prompt_description_registry,
+)
 from .delegation import InProcessDelegationPort
+from .agent_instances import (
+    ResolvedChildAgentInstance,
+    RuntimeV3AgentInstanceResolver,
+)
 from .evidence import EvidenceLedger
 from .providers import (
     BrowserAdapter,
@@ -126,8 +148,24 @@ __all__ = [
     "build_domain_pack_registry",
     "DomainAgentSurface",
     "InProcessDelegationPort",
+    "ResolvedChildAgentInstance",
+    "RuntimeV3AgentInstanceResolver",
+    "CORE_MAIN_AGENT_PROFILE_ID",
+    "CORE_MAIN_AGENT_ROLE",
+    "EffectiveAgentProfileResolution",
+    "PromptBundle",
+    "PromptComposer",
+    "PromptDescriptionRegistry",
+    "PromptSection",
+    "PLATFORM_INVARIANTS",
+    "RuntimeV3HarnessRegistry",
+    "RuntimeV3PresetRegistry",
+    "RoleAliasSpec",
     "RuntimeV3DomainAgentRegistry",
     "default_runtime_v3_domain_agents",
     "load_runtime_v3_domain_agents",
+    "load_runtime_v3_harness_registry",
+    "default_runtime_v3_harness_registry",
+    "build_prompt_description_registry",
 ]
 
