@@ -909,7 +909,16 @@ class RuntimeV3RunManager:
                     partial_allowed=True,
                 ),
             )
-        task = self.domain_agent_registry.apply(task)
+        try:
+            task = self.domain_agent_registry.apply(
+                task,
+                agent_role=request.agent_role,
+                agent_profile_id=request.agent_profile_id,
+            )
+        except ValueError as exc:
+            from netsec_v2_contracts import ContractViolation
+
+            raise ContractViolation(str(exc)) from exc
         if task.metadata.get("hydrate_skills_from_registry") is True:
             if task.agent_profile is None:
                 raise ValueError(
@@ -1000,6 +1009,7 @@ class RuntimeV3RunManager:
         task = self.store.task(run_id)
         metadata = dict(task.metadata)
         environment_raw = metadata.get("environment")
+        profile = task.agent_profile
         return RuntimeV3RunRequest(
             engagement_id=str(metadata.get("engagement_id") or ""),
             objective=task.objective,
@@ -1008,6 +1018,8 @@ class RuntimeV3RunManager:
             scope_targets=tuple(metadata.get("scope_targets") or ()),
             resource_scope_targets=task.resource_scope_targets,
             capability_packs=task.capability_packs,
+            agent_profile_id=profile.profile_id if profile is not None else "",
+            agent_role=profile.role if profile is not None else "",
             adapter_id=task.adapter_id,
             environment=(
                 ExecutionEnvironmentSpec.model_validate(environment_raw)

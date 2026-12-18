@@ -22,6 +22,8 @@ import type { RuntimeV3CatalogResponse, RuntimeV3PackageInstallResponse } from "
 import {
   runtimeV3EnvironmentKindLabel,
   runtimeV3PackLabel,
+  runtimeV3RoleDescription,
+  runtimeV3RoleLabel,
   runtimeV3TaskTypeLabel,
 } from "./runtime-v3-format";
 
@@ -33,6 +35,7 @@ interface ComposerValues {
   task_type: string;
   environment_profile: string;
   capability_packs: string[];
+  agent_profile_id?: string;
   adapter_id?: string;
   resource_scope_targets?: string;
   asset_ids?: string;
@@ -58,10 +61,16 @@ export function RuntimeV3RunComposer({
   engagementId,
   onCreated,
   variant = "panel",
+  showRoleSelection = false,
+  submitLabel,
+  initialObjective = "",
 }: {
   engagementId: string;
   onCreated?: (runId: string) => void;
-  variant?: "panel" | "embedded";
+  variant?: "panel" | "embedded" | "bare";
+  showRoleSelection?: boolean;
+  submitLabel?: string;
+  initialObjective?: string;
 }) {
   const { L } = useI18n();
   const [form] = Form.useForm<ComposerValues>();
@@ -77,24 +86,30 @@ export function RuntimeV3RunComposer({
   const taskType = Form.useWatch("task_type", form);
   const environmentProfile = Form.useWatch("environment_profile", form);
   const selectedPacks = Form.useWatch("capability_packs", form) || [];
+  const selectedAgentProfileId = Form.useWatch("agent_profile_id", form);
   const rootClassName = variant === "embedded"
     ? "runtime-v3-run-composer runtime-v3-composer-embedded"
-    : "panel span-12 runtime-v3-run-composer";
+    : variant === "bare"
+      ? "runtime-v3-run-composer runtime-v3-composer-bare"
+      : "panel span-12 runtime-v3-run-composer";
 
   useEffect(() => {
     initialized.current = false;
-  }, [engagementId]);
+    form.resetFields();
+  }, [engagementId, form]);
 
   useEffect(() => {
     if (!catalog || initialized.current) return;
     initialized.current = true;
     form.setFieldsValue({
+      objective: initialObjective.trim() || undefined,
       task_type: catalog.default_task_type,
       environment_profile: catalog.default_environment_profile || catalog.environments[0]?.profile_id || "",
       capability_packs: catalog.default_capability_packs,
+      agent_profile_id: undefined,
       max_steps: catalog.default_max_steps,
     });
-  }, [catalog, form]);
+  }, [catalog, form, initialObjective]);
 
   const environment = useMemo(
     () => catalog?.environments.find((item) => item.profile_id === environmentProfile),
@@ -119,6 +134,19 @@ export function RuntimeV3RunComposer({
       })),
     [catalog, taskType, L],
   );
+  const roleOptions = useMemo(() => {
+    if (!catalog) return [];
+    return catalog.roles
+      .filter((role) => role.task_types.includes(taskType || ""))
+      .map((role) => ({
+        value: role.profile_id || role.role,
+        label: `${runtimeV3RoleLabel(L, role.role)} · ${role.task_types.map((type) => runtimeV3TaskTypeLabel(L, type)).join(" / ")}`,
+      }));
+  }, [catalog, taskType, L]);
+  const selectedRole = useMemo(
+    () => (catalog?.roles || []).find((role) => (role.profile_id || role.role) === selectedAgentProfileId) || null,
+    [catalog, selectedAgentProfileId],
+  );
   useEffect(() => {
     if (!environment?.allowed_packs?.length) return;
     const allowed = new Set(environment.allowed_packs);
@@ -135,6 +163,13 @@ export function RuntimeV3RunComposer({
       form.setFieldsValue({ adapter_id: undefined });
     }
   }, [adapterOptions, form]);
+  useEffect(() => {
+    const selected = form.getFieldValue("agent_profile_id");
+    if (!selected) return;
+    if (!roleOptions.some((option) => option.value === selected)) {
+      form.setFieldsValue({ agent_profile_id: undefined });
+    }
+  }, [roleOptions, form]);
 
   const packageUpload = useMutation({
     mutationFn: async () => {
@@ -157,6 +192,9 @@ export function RuntimeV3RunComposer({
       const capabilityPacks = values.capability_packs?.length
         ? values.capability_packs
         : catalog?.default_capability_packs || [];
+      const chosenRole = values.agent_profile_id
+        ? catalog?.roles.find((role) => (role.profile_id || role.role) === values.agent_profile_id) || null
+        : null;
       return api.startRuntimeV3EngagementRun(engagementId, {
         objective,
         task_type: values.task_type,
@@ -164,6 +202,8 @@ export function RuntimeV3RunComposer({
         actor_id: "operator",
         environment_profile: values.environment_profile,
         capability_packs: capabilityPacks,
+        agent_profile_id: chosenRole?.profile_id || "",
+        agent_role: chosenRole?.role || "",
         adapter_id: values.adapter_id || "",
         resource_scope_targets: lines(values.resource_scope_targets),
         asset_ids: lines(values.asset_ids),
@@ -183,6 +223,7 @@ export function RuntimeV3RunComposer({
             catalog.environments[0]?.profile_id ||
             "",
           capability_packs: catalog.default_capability_packs,
+          agent_profile_id: undefined,
           max_steps: catalog.default_max_steps,
         });
       }
@@ -227,14 +268,7 @@ export function RuntimeV3RunComposer({
 
   return (
     <section className={rootClassName}>
-      {variant !== "embedded" ? (
-        <div className="panel-head runtime-v3-composer-head">
-          <div>
-            <p className="eyebrow">{L("runtimeV3.composer.eyebrow")}</p>
-            <h2>{L("runtimeV3.composer.title")}</h2>
-          </div>
-        </div>
-      ) : (
+      {variant === "embedded" ? (
         <div className="runtime-v3-embedded-composer-head">
           <div>
             <p className="eyebrow">{L("runtimeV3.composer.eyebrow")}</p>
@@ -242,8 +276,15 @@ export function RuntimeV3RunComposer({
           </div>
           <Text type="secondary">{L("runtimeV3.composer.quickHint")}</Text>
         </div>
-      )}
-      {variant !== "embedded" ? (
+      ) : variant === "panel" ? (
+        <div className="panel-head runtime-v3-composer-head">
+          <div>
+            <p className="eyebrow">{L("runtimeV3.composer.eyebrow")}</p>
+            <h2>{L("runtimeV3.composer.title")}</h2>
+          </div>
+        </div>
+      ) : null}
+      {variant === "panel" ? (
         <Paragraph type="secondary" className="runtime-v3-section-description">
           {L("runtimeV3.composer.description")}
         </Paragraph>
@@ -306,6 +347,29 @@ export function RuntimeV3RunComposer({
               </Form.Item>
             </Col>
           </Row>
+          {showRoleSelection && roleOptions.length ? (
+            <Form.Item
+              name="agent_profile_id"
+              label={L("runtimeV3.composer.agentRole")}
+              extra={
+                selectedRole
+                  ? runtimeV3RoleDescription(L, selectedRole.role) || L("runtimeV3.composer.agentRoleAutoHint")
+                  : L("runtimeV3.composer.agentRoleAutoHint")
+              }
+            >
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                options={roleOptions}
+                placeholder={L("runtimeV3.composer.agentRolePlaceholder")}
+              />
+            </Form.Item>
+          ) : showRoleSelection ? (
+            <Text type="secondary" className="runtime-v3-pack-count">
+              {L("runtimeV3.composer.agentRoleGeneralHint")}
+            </Text>
+          ) : null}
           <Text type="secondary" className="runtime-v3-pack-count">
             {L("runtimeV3.composer.defaultPackSummary", { count: selectedPackCount })}
           </Text>
@@ -479,7 +543,7 @@ export function RuntimeV3RunComposer({
             loading={create.isPending}
             icon={<PlayCircleOutlined />}
           >
-            {L("runtimeV3.composer.start")}
+            {submitLabel || L("runtimeV3.composer.start")}
           </Button>
           <Text type="secondary">{L("runtimeV3.composer.startHint")}</Text>
         </div>

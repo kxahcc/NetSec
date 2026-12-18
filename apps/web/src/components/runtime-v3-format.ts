@@ -30,6 +30,18 @@ export function runtimeV3TaskTypeLabel(L: Localizer, taskType: string): string {
   return L(`runtimeV3.taskType.${taskType || "general"}`);
 }
 
+export function runtimeV3RoleLabel(L: Localizer, role: string): string {
+  const key = `runtimeV3.role.${role || "unknown"}.label`;
+  const label = L(key);
+  return label === key ? (role || "").replace(/[_-]+/g, " ") : label;
+}
+
+export function runtimeV3RoleDescription(L: Localizer, role: string): string {
+  const key = `runtimeV3.role.${role || "unknown"}.description`;
+  const description = L(key);
+  return description === key ? "" : description;
+}
+
 export function runtimeV3EnvironmentKindLabel(L: Localizer, kind: string): string {
   return L(`runtimeV3.environmentKind.${kind || "unknown"}`);
 }

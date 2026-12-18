@@ -112,10 +112,79 @@ class RuntimeV3DomainAgentRegistry:
     def resolve(self, task_type: str) -> DomainAgentSurface | None:
         return self._by_task_type.get(task_type)
 
-    def apply(self, task: TaskSpec) -> TaskSpec:
+    def resolve_role(
+        self,
+        *,
+        role: str = "",
+        profile_id: str = "",
+    ) -> DomainAgentSurface | None:
+        role_value = str(role or "").strip()
+        profile_value = str(profile_id or "").strip()
+        if not role_value and not profile_value:
+            return None
+        by_role = (
+            next(
+                (
+                    surface
+                    for surface in self._surfaces
+                    if surface.profile.role == role_value
+                ),
+                None,
+            )
+            if role_value
+            else None
+        )
+        by_profile = (
+            next(
+                (
+                    surface
+                    for surface in self._surfaces
+                    if surface.profile.profile_id == profile_value
+                ),
+                None,
+            )
+            if profile_value
+            else None
+        )
+        if role_value and by_role is None:
+            raise ValueError(f"unknown Runtime V3 agent role: {role_value}")
+        if profile_value and by_profile is None:
+            raise ValueError(
+                f"unknown Runtime V3 agent profile: {profile_value}"
+            )
+        if by_role is not None and by_profile is not None and by_role is not by_profile:
+            raise ValueError(
+                f"agent role {role_value} does not match agent profile {profile_value}"
+            )
+        return by_role or by_profile
+
+    def apply(
+        self,
+        task: TaskSpec,
+        *,
+        agent_role: str = "",
+        agent_profile_id: str = "",
+    ) -> TaskSpec:
+        explicit = self.resolve_role(
+            role=agent_role,
+            profile_id=agent_profile_id,
+        )
+        if explicit is not None and task.task_type not in explicit.task_types:
+            raise ValueError(
+                f"agent role {explicit.profile.role} does not support task type "
+                f"{task.task_type}"
+            )
         if task.agent_profile is not None or task.skills:
+            if (
+                explicit is not None
+                and task.agent_profile is not None
+                and task.agent_profile.profile_id != explicit.profile.profile_id
+            ):
+                raise ValueError(
+                    "explicit agent role does not match the adapter task profile"
+                )
             return task
-        surface = self.resolve(task.task_type)
+        surface = explicit or self.resolve(task.task_type)
         if surface is None:
             return task
         allowed_actions = list(task.allowed_actions)

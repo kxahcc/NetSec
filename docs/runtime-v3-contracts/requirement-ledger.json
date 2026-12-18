@@ -3359,13 +3359,14 @@
         "apps/web/src/product/workspaces.ts",
         "apps/web/src/product/workspace-router.tsx",
         "apps/web/src/features/settings/SettingsPage.tsx",
+        "apps/web/src/features/scope/ProfessionalTaskPanel.tsx",
         "apps/web/src/components/project-scope-switcher.tsx",
         "apps/web/scripts/check-page-glossary.mjs",
         "apps/web/scripts/check-run-vocabulary.mjs",
         "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
       ],
       "blocking": true,
-      "notes": "The primary navigation now describes the uniform Runtime V3 product: Agent Chat, Targets & Authorization, Task Center, Assets & Attack Surface, Run Analytics, Reports & Evidence, Knowledge, Skills and Settings. /host redirects to Task Center and /deeptest redirects to /analytics. Retired Stage-2 Host, legacy channel dashboard, V2 sub-agent validators, disconnected governance/notification controls, archive/project-memory panels and Host-learning governance are physically removed from the product surface. DeepSeek frontend defaults are flash-only, and V3 remains the only execution authority.",
+      "notes": "The primary navigation now describes the uniform Runtime V3 product: Agent Chat, Professional Mode, Task Center, Assets & Attack Surface, Run Analytics, Reports & Evidence, Knowledge, Skills and Settings. /host redirects to Task Center and /deeptest redirects to /analytics. Retired Stage-2 Host, legacy channel dashboard, V2 sub-agent validators, disconnected governance/notification controls, archive/project-memory panels and Host-learning governance are physically removed from the product surface. DeepSeek frontend defaults are flash-only, and V3 remains the only execution authority.",
       "verification_scope": "product"
     },
     {
@@ -3417,6 +3418,36 @@
       ],
       "blocking": true,
       "notes": "Settings role models are driven by GET /model-provider/v3-roles and the V3 runtime catalog (three core roles plus the domain Agents from configs/runtime-v3-domain-agents.yaml), not the legacy eight V2 pipeline roles. Runtime V3 resolves primary domain role, Judge, Objective Verifier and delegated child models from the role profile, while legacy host_pentest/evidence_judge overrides migrate safely. Risk mode is removed from global Settings because it is per-engagement authorization state.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P8-PROFESSIONAL-MODE-ROLE-DIRECTION",
+      "phase": "8",
+      "owner": "runtime-and-web-ui",
+      "status": "verified",
+      "design_section": "最终改进方案 2026-12-18 professional-mode amendment; 07-frontend-run-viewmodel Professional Mode and role-directed runs; 17-phase-6-api-frontend-migration",
+      "tests": [
+        "tests/unit/test_runtime_v3_scope_api.py",
+        "tests/unit/test_runtime_v3_domain_agents.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py"
+      ],
+      "evidence": [
+        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_agents.py",
+        "services/api/netsec_control_plane/runtime_v3_api_models.py",
+        "services/api/netsec_control_plane/runtime_v3_app_integration.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py",
+        "apps/web/src/components/runtime-v3-run-composer.tsx",
+        "apps/web/src/features/scope/ProfessionalTaskPanel.tsx",
+        "apps/web/src/features/scope/ScopePage.tsx",
+        "apps/web/src/styles/foundation.css",
+        "apps/web/scripts/check-page-glossary.mjs",
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md",
+        "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"
+      ],
+      "blocking": true,
+      "notes": "Agent Chat remains the free-form model-led entry. Professional Mode is the controlled entry: its authorized-project form stores targets and RoE only and never starts a run implicitly, while its shared RuntimeV3RunComposer with catalog-driven role selection launches the same Runtime V3 pipeline. Engagement run creation accepts and validates explicit agent_profile_id/agent_role against the domain Agent registry, rejects unknown, mismatched or task-incompatible roles without creating a run, preserves capability packs, and reconstructs explicit role provenance from stored tasks for recovery/resume.",
       "verification_scope": "product"
     }
   ]

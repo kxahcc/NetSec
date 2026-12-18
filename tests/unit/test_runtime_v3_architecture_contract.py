@@ -327,16 +327,37 @@ def test_engagement_routes_do_not_restart_the_retired_langgraph() -> None:
         assert retired not in source
 
 
-def test_scope_create_and_start_dispatches_runtime_v3_after_identity_creation() -> None:
+def test_scope_creation_is_authorization_only_and_professional_panel_starts_v3() -> None:
+    """2026-12-18 professional-mode amendment: project creation stores authorization only.
+
+    Both Agent Chat and Professional Mode must enter the same Runtime V3 run
+    contract, with Professional Mode specifying the domain role explicitly
+    through the catalog-driven composer instead of implicitly launching a
+    hard-coded web/benchmark run from project creation.
+    """
     app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
     scope_page = (
         ROOT / "apps" / "web" / "src" / "features" / "scope" / "ScopePage.tsx"
     ).read_text(encoding="utf-8")
+    professional_panel = (
+        ROOT
+        / "apps"
+        / "web"
+        / "src"
+        / "features"
+        / "scope"
+        / "ProfessionalTaskPanel.tsx"
+    ).read_text(encoding="utf-8")
     assert "def _execute_engagement_agent_graph(" not in app_source
     assert "run_agent_worker_runner(" not in app_source
     create = scope_page.index("api.createEngagement")
-    start = scope_page.index("api.startRuntimeV3EngagementRun", create)
-    assert start > create
+    select = scope_page.index("selectExistingEngagement", create)
+    assert select > create
+    assert "api.startRuntimeV3EngagementRun" not in scope_page
+    assert "ProfessionalTaskPanel" in scope_page
+    assert "RuntimeV3RunComposer" in professional_panel
+    assert 'variant="bare"' in professional_panel
+    assert "showRoleSelection" in professional_panel
 
 
 def test_frontend_has_no_retired_agent_runtime_execution_calls() -> None:

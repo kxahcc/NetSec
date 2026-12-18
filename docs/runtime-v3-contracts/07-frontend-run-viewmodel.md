@@ -122,7 +122,7 @@ separate Host Pentest or Deep-Test workflow page:
   advertised or selected by normal product defaults.
 
 Project state is never inferred from retired V2 mission rows or Stage 1/2
-handoff fields. Task Center, Targets & Authorization and Reports use the
+handoff fields. Task Center, Professional Mode and Reports use the
 engagement's latest Runtime V3 run for status, and project switching uses the
 shared `ProjectScopeSwitcher` rather than a mission switcher. `RunSummary`
 carries `engagement_id` so the frontend can group runs without per-project
@@ -158,4 +158,27 @@ System Settings contains only real service configuration. Per-engagement
 `risk_mode` authorization is removed from Settings and remains in the
 professional authorization/task entry. No local-only settings toggle may
 masquerade as a system configuration.
+
+## Professional Mode and role-directed runs
+
+The sidebar page formerly called Targets & Authorization is the Professional
+Mode. It has one authorization responsibility and one execution
+responsibility:
+
+- the authorization section creates, edits and selects projects, targets, RoE
+  and quotas; creating or selecting a project never starts a run;
+- the task section embeds the same `RuntimeV3RunComposer` used by Agent Chat,
+  but enables catalog-driven role selection and uses the page-specific submit
+  label. Task types, domain Agents, environments, capability packs, adapters
+  and task packages come from `RuntimeV3CatalogResponse`, never a static role
+  table or benchmark-specific form.
+
+The composer submits optional `agent_profile_id` and `agent_role` alongside the
+ordinary run request. Omitting both preserves automatic task-type matching;
+supplying either validates the selected domain Agent against the registry and
+the task type. An incompatible or unknown selection is a contract error and
+must not create a run. The selection and capability packs survive storage and
+recovery so resumed runs retain their role provenance. The main conversation
+remains the free-form entry where the model chooses task type, role, tools and
+deliverable without forcing the operator through this form.
 

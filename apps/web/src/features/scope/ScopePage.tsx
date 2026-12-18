@@ -27,6 +27,7 @@ import { runtimeTaskTone } from "../../ui-format";
 import { runtimeV3StatusLabel, runtimeV3StatusTone, runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
 import type { EngagementSummary, LayeredQuotas, Mission, QuotaStateResponse, RuntimeV3RunSummary } from "../../types";
 import { formatTimestamp } from "../../product/time-format";
+import { ProfessionalTaskPanel } from "./ProfessionalTaskPanel";
 
 type EngagementFormState = {
   engagementId: string;
@@ -284,15 +285,6 @@ export function ScopePage({
         // authored in it from the first worker turn.
         response_language: responseLanguage,
       })) as EngagementSummary;
-      const objective = createObjectives.trim()
-        || `Assess the authorized targets for ${projectName.trim()} and produce evidence-backed findings.`;
-      await api.startRuntimeV3EngagementRun(payload.engagement_id, {
-        objective,
-        task_type: benchmarkMode ? "benchmark" : "web",
-        title: projectName.trim(),
-        actor_id: "operator",
-        metadata: { source: "scope_create_and_start" },
-      });
       await selectExistingEngagement(payload.engagement_id);
     } catch (error) {
       setCreateError(error instanceof Error ? error.message : String(error));
@@ -420,7 +412,17 @@ export function ScopePage({
         }
       />
 
-      <Panel title={L("scope.createTitle")} eyebrow={L("scope.createEyebrow")} span="span-7">
+      <ProfessionalTaskPanel
+        engagements={engagements}
+        activeEngagement={activeEngagement}
+        onSelectEngagement={(engagementId) => runAction(
+          () => selectExistingEngagement(engagementId),
+          L("generated.loadEngagementFailed"),
+        )}
+        onOpenTasks={onOpenTasks}
+      />
+
+      <Panel id="scope-project-create" title={L("scope.createTitle")} eyebrow={L("scope.createEyebrow")} span="span-7">
             <Typography.Paragraph type="secondary">
               {L("scope.createHint")}
             </Typography.Paragraph>

@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 
@@ -298,6 +299,56 @@ def test_domain_agent_registry_preserves_explicit_adapter_profile(tmp_path: Path
     )
 
     assert registry.apply(task) is task
+
+
+def test_domain_agent_registry_validates_explicit_role_selection() -> None:
+    registry = load_runtime_v3_domain_agents(DEFAULT_DOMAIN_AGENT_CONFIG)
+    web_task = TaskSpec(
+        task_id="explicit-role-selection",
+        objective="Select a catalog role explicitly.",
+        task_type="web",
+    )
+
+    selected = registry.apply(
+        web_task,
+        agent_role="web_security_analyst",
+        agent_profile_id="runtime-v3-web-agent",
+    )
+    assert selected.agent_profile is not None
+    assert selected.agent_profile.role == "web_security_analyst"
+    assert selected.agent_profile.profile_id == "runtime-v3-web-agent"
+
+    with pytest.raises(ValueError, match="does not support task type"):
+        registry.apply(
+            web_task,
+            agent_role="cryptography_analyst",
+            agent_profile_id="runtime-v3-crypto-agent",
+        )
+    with pytest.raises(ValueError, match="does not match"):
+        registry.apply(
+            web_task,
+            agent_role="web_security_analyst",
+            agent_profile_id="runtime-v3-crypto-agent",
+        )
+    with pytest.raises(ValueError, match="unknown Runtime V3 agent role"):
+        registry.apply(web_task, agent_role="not_a_registered_role")
+
+    adapter_profile = registry.resolve("web").profile.model_copy(
+        update={"profile_id": "adapter-owned-profile", "role": "adapter_role"}
+    )
+    adapter_task = TaskSpec(
+        task_id="adapter-profile-conflict",
+        objective="Reject an explicit role that conflicts with the adapter.",
+        task_type="web",
+        agent_profile=adapter_profile,
+        skills=registry.resolve("web").skills,
+    )
+    with pytest.raises(ValueError, match="explicit agent role does not match"):
+        registry.apply(
+            adapter_task,
+            agent_role="web_security_analyst",
+            agent_profile_id="runtime-v3-web-agent",
+        )
 
 
 def test_run_manager_applies_domain_profile_without_kernel_changes(tmp_path: Path) -> None:

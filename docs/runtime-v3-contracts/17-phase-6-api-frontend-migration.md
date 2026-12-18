@@ -25,6 +25,15 @@ headers/bodies, model secrets or platform control state.
 Run creation accepts `environment_profile` as a server-owned choice. Explicit
 `environment` and `environment_profile` together fail closed.
 
+Engagement run creation also accepts optional `agent_profile_id` and
+`agent_role`. Both are validated server-side against the declarative domain
+Agent catalog; unknown roles, mismatched role/profile pairs and roles that do
+not support the requested task type return a contract error without creating a
+run. Blank values keep automatic matching by task type. `capability_packs` are
+forwarded from the engagement request into `RuntimeV3RunManager`, and stored
+tasks preserve the resolved role/profile so recovery and resume do not lose the
+explicit professional selection.
+
 ## Controlled task-package upload
 
 When the selected run contract enables task packages, the product API exposes:
@@ -64,6 +73,14 @@ task type, environment profile, optional capability packs, adapter, resource
 scope prefixes, approved asset ids, task package and max steps. It does not
 hardcode per-domain forms or tool sequences; server-side business logic
 validates scope, environment allowlists and evaluator authority.
+
+Professional Mode embeds this same composer in its bare variant with
+catalog-driven domain-Agent selection. The page's authorized-project form is
+authorization-only: creating a project persists its scope and RoE and selects
+it, but never invokes run creation. Role options are filtered from
+`catalog.roles` by the selected task type; selecting a role displays its
+catalog description, and leaving it empty means automatic matching. This keeps
+the professional entry and Agent Chat on one Runtime V3 execution contract.
 
 Run Detail links each evidence row with an artifact binding to the existing
 run-scoped artifact download endpoint. A final report can be downloaded as

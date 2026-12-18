@@ -28,7 +28,7 @@ const generatedPath = path.join(webRoot, "src", "locales", "generated.ts");
 /** concept -> the locale key that owns its name, plus the wrong names to refuse. */
 export const PAGE_GLOSSARY = [
   { key: "nav.cockpit", bannedZh: ["驾驶舱", "会话驾驶舱"] },
-  { key: "nav.scope", bannedZh: ["授权页"] },
+  { key: "nav.scope", bannedZh: ["授权页", "目标与授权"] },
   { key: "nav.assets", bannedZh: ["攻击面页"] },
   { key: "nav.analytics", bannedZh: ["探测看板", "深测看板"] },
   { key: "nav.runtime", bannedZh: ["任务页"] },

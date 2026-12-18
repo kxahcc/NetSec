@@ -3674,6 +3674,96 @@ h3 {
   box-shadow: none !important;
 }
 
+.runtime-v3-composer-bare {
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.professional-task-panel {
+  display: grid;
+  gap: 0.85rem;
+  align-content: start;
+}
+
+.professional-task-panel > .panel-head {
+  margin-bottom: 0;
+}
+
+.professional-task-panel > .runtime-v3-section-description {
+  max-width: 100ch;
+  margin: 0 !important;
+}
+
+.professional-task-project-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem 1rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid rgba(214, 224, 230, 0.82);
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(247, 250, 252, 0.86));
+}
+
+.professional-task-project-copy {
+  display: grid;
+  flex: 1 1 280px;
+  gap: 0.16rem;
+  min-width: 0;
+}
+
+.professional-task-project-copy strong {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.professional-task-project-copy .ant-typography {
+  overflow-wrap: anywhere;
+  font-size: 0.78rem;
+}
+
+.professional-task-project-label {
+  font-weight: 650;
+}
+
+.professional-task-project-actions {
+  flex: 0 1 640px;
+  justify-content: flex-end;
+  width: min(100%, 640px);
+}
+
+.professional-task-project-actions .ant-select {
+  width: min(420px, 100%);
+  min-width: 220px;
+}
+
+.professional-task-scope-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.professional-task-scope-tags .ant-typography {
+  margin-right: 0.2rem;
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.professional-task-scope-tags .ant-tag {
+  max-width: 100%;
+  margin-inline-end: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .runtime-v3-embedded-composer-head {
   display: flex;
   justify-content: space-between;
@@ -3838,6 +3928,21 @@ h3 {
   .runtime-v3-embedded-composer-head .ant-typography {
     max-width: none;
     text-align: left;
+  }
+
+  .professional-task-project-row {
+    align-items: stretch;
+  }
+
+  .professional-task-project-actions {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .professional-task-project-actions .ant-select {
+    width: 100%;
+    min-width: 0;
   }
 }
 

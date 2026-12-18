@@ -172,6 +172,10 @@ def test_runtime_catalog_drives_generic_ui_without_domain_workflows() -> None:
     assert "catalog.capability_packs" in composer
     assert "catalog.environments" in composer
     assert "catalog?.adapters" in composer
+    assert "catalog?.roles" in composer
+    assert "showRoleSelection" in composer
+    assert "agent_profile_id" in composer
+    assert "agent_role" in composer
     assert "environment_profile" in composer
     assert "resource_scope_targets" in composer
     assert "task_package" in composer
@@ -187,6 +191,50 @@ def test_runtime_catalog_drives_generic_ui_without_domain_workflows() -> None:
         "workflow_steps",
     ):
         assert forbidden not in composer
+
+
+def test_professional_mode_directs_catalog_roles_without_implicit_project_run() -> None:
+    scope = (WEB / "features" / "scope" / "ScopePage.tsx").read_text(encoding="utf-8")
+    panel = (
+        WEB / "features" / "scope" / "ProfessionalTaskPanel.tsx"
+    ).read_text(encoding="utf-8")
+    composer = (WEB / "components" / "runtime-v3-run-composer.tsx").read_text(
+        encoding="utf-8"
+    )
+    i18n = (WEB / "i18n.tsx").read_text(encoding="utf-8")
+    styles = (WEB / "styles" / "foundation.css").read_text(encoding="utf-8")
+
+    assert "ProfessionalTaskPanel" in scope
+    assert "api.createEngagement" in scope
+    assert "selectExistingEngagement" in scope
+    assert "api.startRuntimeV3EngagementRun" not in scope
+    assert 'task_type: benchmarkMode ? "benchmark" : "web"' not in scope
+    assert "RuntimeV3RunComposer" in panel
+    assert 'variant="bare"' in panel
+    assert "showRoleSelection" in panel
+    assert "submitLabel" in panel
+    assert "initialObjective" in panel
+    assert "catalog?.roles" in composer
+    assert "roleOptions" in composer
+    assert "selectedRole" in composer
+    assert "runtimeV3RoleDescription" in composer
+    assert "agent_profile_id" in composer
+    assert "agent_role" in composer
+    for hardcoded_role in (
+        "web_security_analyst",
+        "cryptography_analyst",
+        "runtime-v3-web-agent",
+    ):
+        assert hardcoded_role not in panel
+        assert hardcoded_role not in scope
+    assert '"nav.scope": "专业模式"' in i18n
+    assert '"nav.scope": "Professional Mode"' in i18n
+    assert '"nav.scope": "目标与授权"' not in i18n
+    assert '"nav.scope": "Targets & Authorization"' not in i18n
+    assert '"scope.createAndStart": "创建授权项目"' in i18n
+    assert '"scope.createAndStart": "Create authorized project"' in i18n
+    assert ".professional-task-panel" in styles
+    assert ".runtime-v3-composer-bare" in styles
 
 
 def test_react_spa_static_files_is_a_callable_static_files_subclass() -> None:

@@ -104,6 +104,76 @@ def test_engagement_v3_run_uses_control_plane_scope_and_links_task(
     )
 
 
+def test_engagement_v3_run_binds_explicit_domain_role_and_capability_packs(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+
+    launched = client.post(
+        "/runtime-v3/engagements/eng-v3-scope/runs",
+        json={
+            "objective": "Assess the authorized web target with the selected domain Agent.",
+            "task_type": "web",
+            "title": "Explicit professional web run",
+            "agent_role": "web_security_analyst",
+            "agent_profile_id": "runtime-v3-web-agent",
+            "capability_packs": ["web-api"],
+            "max_steps": 1,
+        },
+    )
+
+    assert launched.status_code == 202, launched.text
+    run_id = launched.json()["run_id"]
+    summary = client.get(f"/runtime-v3/runs/{run_id}").json()["summary"]
+    assert summary["agent_role"] == "web_security_analyst"
+    assert summary["agent_profile_id"] == "runtime-v3-web-agent"
+    assert summary["capability_packs"] == ["web-api"]
+
+
+def test_engagement_v3_run_rejects_unknown_or_incompatible_domain_role(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    before = len(client.get("/runtime-v3/runs").json())
+
+    unknown = client.post(
+        "/runtime-v3/engagements/eng-v3-scope/runs",
+        json={
+            "objective": "Reject an unknown Agent role.",
+            "task_type": "web",
+            "agent_role": "not_a_registered_role",
+        },
+    )
+    incompatible = client.post(
+        "/runtime-v3/engagements/eng-v3-scope/runs",
+        json={
+            "objective": "Reject an incompatible Agent role.",
+            "task_type": "web",
+            "agent_role": "cryptography_analyst",
+            "agent_profile_id": "runtime-v3-crypto-agent",
+        },
+    )
+    mismatched = client.post(
+        "/runtime-v3/engagements/eng-v3-scope/runs",
+        json={
+            "objective": "Reject a mismatched Agent role and profile.",
+            "task_type": "web",
+            "agent_role": "web_security_analyst",
+            "agent_profile_id": "runtime-v3-crypto-agent",
+        },
+    )
+
+    assert unknown.status_code == 400
+    assert "unknown Runtime V3 agent role" in unknown.json()["detail"]
+    assert incompatible.status_code == 400
+    assert "does not support task type" in incompatible.json()["detail"]
+    assert mismatched.status_code == 400
+    assert "does not match" in mismatched.json()["detail"]
+    assert len(client.get("/runtime-v3/runs").json()) == before
+
+
 def test_engagement_v3_run_rejects_caller_supplied_scope_fields(
     tmp_path: Path,
     monkeypatch,
@@ -138,6 +208,11 @@ def test_runtime_v3_openapi_exposes_catalog_and_server_owned_profile(
     assert "environment_profile" in request_schema["properties"]
     assert "resource_scope_targets" in request_schema["properties"]
     assert "capability_packs" in request_schema["properties"]
+    assert "agent_profile_id" in request_schema["properties"]
+    assert "agent_role" in request_schema["properties"]
+    from netsec_control_plane.runtime_v3_api_models import RuntimeV3RunRequest
+
+    assert {"agent_profile_id", "agent_role"} <= set(RuntimeV3RunRequest.model_fields)
     catalog_schema = schema["components"]["schemas"]["RuntimeV3CatalogResponse"]
     assert {"task_types", "roles", "capability_packs", "environments"} <= set(
         catalog_schema["properties"]

@@ -1790,6 +1790,34 @@ def test_environment_profile_request_is_resolved_server_side(
     manager.store.close()
 
 
+def test_stored_run_request_preserves_explicit_agent_role_for_recovery(
+    tmp_path: Path,
+) -> None:
+    manager = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Preserve the explicit role contract across recovery.",
+        task_type="web",
+        agent_role="web_security_analyst",
+        agent_profile_id="runtime-v3-web-agent",
+        capability_packs=("web-api",),
+    )
+    task = manager._task_for("run-explicit-role-recovery", request)
+    manager.store.create_run("run-explicit-role-recovery", task)
+
+    recovered = manager._request_from_stored_task("run-explicit-role-recovery")
+
+    assert recovered.agent_role == "web_security_analyst"
+    assert recovered.agent_profile_id == "runtime-v3-web-agent"
+    assert recovered.capability_packs == ("web-api",)
+    manager.store.close()
+
+
 def test_run_summary_projects_role_environment_and_scope_provenance(
     tmp_path: Path,
 ) -> None:

@@ -40,6 +40,8 @@ class RuntimeV3RunRequest(BaseModel):
     scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    agent_profile_id: str = Field(default="", max_length=160)
+    agent_role: str = Field(default="", max_length=120)
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None
     environment_profile: str = Field(default="", max_length=160)
@@ -94,6 +96,8 @@ class RuntimeV3EngagementRunCreateRequest(BaseModel):
     asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     resource_scope_targets: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
+    agent_profile_id: str = Field(default="", max_length=160)
+    agent_role: str = Field(default="", max_length=120)
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None
     environment_profile: str = Field(default="", max_length=160)
