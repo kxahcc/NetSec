@@ -33,6 +33,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     RunEventType,
     RunStatus,
     TaskSpec,
+    TerminationReason,
 )
 
 
@@ -215,6 +216,30 @@ def test_approval_request_decision_and_resume_are_durable(tmp_path: Path) -> Non
 
     assert resumed.status == RunStatus.PAUSED
     assert resumed_tools.calls == 1
+
+
+def test_pending_approval_pauses_before_any_next_model_action(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "approval-pause.sqlite3")
+    tools = MutationTools()
+    result = _kernel(
+        _runtime(tmp_path, tools),
+        QueueModel(
+            [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.read"),
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
+            ]
+        ),
+        store,
+    ).run(_task(), run_id="run-approval-pause")
+
+    assert result.status == RunStatus.PAUSED
+    assert result.reason == TerminationReason.AWAITING_APPROVAL
+    assert tools.calls == 0
+    last = store.events("run-approval-pause")[-1]
+    assert last.event_type == RunEventType.RUN_PAUSED
+    assert last.payload["reason"] == "awaiting_approval"
 
 
 def test_preauthorized_environment_auto_approves_with_durable_audit(

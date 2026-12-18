@@ -57,6 +57,19 @@ from .agent_instances import (
     RuntimeV3AgentInstanceResolver,
 )
 from .agent_instance_events import AgentInstanceEventStore
+from .sustained_operation import (
+    OperationLease,
+    OperationRunRecord,
+    OperationStatus,
+    OperationWait,
+    OperationWaitKind,
+    RuntimeV3OperationStore,
+    SustainedOperationCoordinator,
+    SustainedOperationPolicy,
+    SustainedOperationSnapshot,
+    SustainedOperationSpec,
+    SustainedOperationState,
+)
 from .evidence import EvidenceLedger
 from .providers import (
     BrowserAdapter,
@@ -151,6 +164,17 @@ __all__ = [
     "InProcessDelegationPort",
     "ResolvedChildAgentInstance",
     "AgentInstanceEventStore",
+    "OperationLease",
+    "OperationRunRecord",
+    "OperationStatus",
+    "OperationWait",
+    "OperationWaitKind",
+    "RuntimeV3OperationStore",
+    "SustainedOperationCoordinator",
+    "SustainedOperationPolicy",
+    "SustainedOperationSnapshot",
+    "SustainedOperationSpec",
+    "SustainedOperationState",
     "RuntimeV3AgentInstanceResolver",
     "CORE_MAIN_AGENT_PROFILE_ID",
     "CORE_MAIN_AGENT_ROLE",

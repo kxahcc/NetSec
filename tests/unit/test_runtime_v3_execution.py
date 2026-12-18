@@ -32,6 +32,8 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     ToolRuntime,
     ToolRuntimeAdapter,
     ModelProviderAdapter,
+    OperationStatus,
+    SustainedOperationPolicy,
 )
 from netsec_agent_framework.runtime_v3.errors import ModelProtocolError  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
@@ -2862,15 +2864,21 @@ def test_lease_renewal_retries_transient_failure_without_cancelling(
 
     monkeypatch.setattr(store, "acquire_lease", flaky_acquire)
     manager._acquire_lease("lease-retry")
+    initial = manager._leases["lease-retry"]
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
         current = manager._leases.get("lease-retry")
-        if calls >= 4 and current is not None and current.revision > 1:
+        if (
+            calls >= 4
+            and current is not None
+            and current.expires_at > initial.expires_at
+        ):
             break
         time.sleep(0.01)
 
     assert calls >= 4
-    assert manager._leases["lease-retry"].revision > 1
+    assert manager._leases["lease-retry"].revision == initial.revision
+    assert manager._leases["lease-retry"].expires_at > initial.expires_at
     assert "cancel" not in manager._controls
     manager._release_lease("lease-retry")
     replacement = original_acquire("lease-retry", "replacement-worker")
@@ -3205,6 +3213,245 @@ def test_manager_approval_decision_is_durable(tmp_path: Path) -> None:
     assert any(
         event.event_type == RunEventType.APPROVAL_DECIDED
         and event.payload["approval_id"] == approval_id
+        for event in store.events(run_id)
+    )
+    store.close()
+
+
+def test_manager_sustained_operation_continues_bounded_runs_and_persists(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    request = RuntimeV3RunRequest(
+        objective="Continue one bounded run after another.",
+        target="https://target.test",
+        task_type="general",
+        continuity_mode="sustained",
+        max_steps=8,
+    )
+    operation = manager.start_sustained(
+        request,
+        operation_id="op-manager",
+        policy=SustainedOperationPolicy(
+            max_runs=2,
+            max_total_steps=20,
+            max_duration_seconds=3600,
+            continue_after_statuses=(RunStatus.SUCCEEDED,),
+        ),
+        bundle_factory=lambda task, run: _bundle(),
+    )
+    assert [run.run_id for run in operation.runs] == ["op-manager-run-001"]
+
+    def wait_for_run(run_id: str) -> None:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status = RuntimeV3ViewModelProjector().project(
+                run_id, store
+            ).summary.status
+            if status in {
+                RunStatus.SUCCEEDED,
+                RunStatus.PARTIAL,
+                RunStatus.FAILED,
+                RunStatus.CANCELLED,
+            }:
+                return
+            time.sleep(0.01)
+        raise AssertionError(f"run did not finish: {run_id}")
+
+    wait_for_run("op-manager-run-001")
+    manager.tick_sustained_operations()
+    assert [
+        run.run_id for run in manager.sustained_operation("op-manager").runs
+    ] == ["op-manager-run-001", "op-manager-run-002"]
+
+    wait_for_run("op-manager-run-002")
+    manager.tick_sustained_operations()
+    completed = manager.sustained_operation("op-manager")
+    assert completed.state.status == OperationStatus.SUCCEEDED
+    assert len(completed.runs) == 2
+    assert completed.state.total_steps >= 2
+
+    restarted = RuntimeV3RunManager(
+        store=RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3"),
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+    assert restarted.sustained_operation("op-manager").state.status == (
+        OperationStatus.SUCCEEDED
+    )
+    assert restarted.tick_sustained_operations() == ()
+    assert len(restarted.sustained_operation("op-manager").runs) == 2
+    store.close()
+
+
+def test_manager_sustained_operation_resumes_after_durable_approval(
+    tmp_path: Path,
+) -> None:
+    read_capability = CapabilityDescriptor(
+        capability_id="fixture.read",
+        domains=("fixture",),
+        description="Read fixture baseline state.",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        scope_type="none",
+        effect_class=EffectClass.READ_ONLY,
+    )
+    write_capability = CapabilityDescriptor(
+        capability_id="fixture.write",
+        domains=("fixture",),
+        description="Apply a fixture mutation.",
+        provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+        scope_type="none",
+        effect_class=EffectClass.MUTATING,
+        risk="high",
+    )
+    registry = CapabilityRegistry((read_capability, write_capability), {})
+
+    def read_handler(arguments, task, provider):
+        del arguments, provider
+        return Observation(
+            observation_id="obs-approval-read",
+            run_id="placeholder",
+            step=0,
+            kind="fixture_read",
+            summary="baseline read",
+            target=task.target,
+        )
+
+    def write_handler(arguments, task, provider):
+        del arguments, provider
+        return Observation(
+            observation_id="obs-approval-write",
+            run_id="placeholder",
+            step=0,
+            kind="mutation",
+            summary="mutation requested",
+            target=task.target,
+        )
+
+    registry.register_handler(
+        "fixture.read", CapabilityProviderKind.PYTHON_RUNTIME, read_handler
+    )
+    registry.register_handler(
+        "fixture.write", CapabilityProviderKind.PYTHON_RUNTIME, write_handler
+    )
+    runtime = ToolRuntime(
+        registry=registry,
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        policy=PolicyEngine(scope=ScopeEnvelope(("https://target.test",))),
+        artifacts=ArtifactStore(tmp_path / "artifacts"),
+        approvals=InMemoryApprovalGate(),
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    manager = RuntimeV3RunManager(
+        store=store,
+        artifact_directory=tmp_path / "artifacts",
+        workspace_directory=tmp_path / "workspace",
+        model_status_provider=lambda _role: {},
+        secret_provider=lambda: {},
+    )
+
+    class WriteThenAsk:
+        def __init__(self) -> None:
+            self.actions = [
+                AgentAction(kind=ActionKind.TOOL, tool_id="fixture.write"),
+                AgentAction(kind=ActionKind.ASK, question="Stop after approval."),
+            ]
+
+        def decide(self, context, capabilities) -> AgentAction:
+            del context, capabilities
+            return self.actions.pop(0)
+
+    calls = 0
+
+    def factory(task, request):
+        nonlocal calls
+        del request
+        calls += 1
+        model = ApprovalModel() if calls == 1 else WriteThenAsk()
+        return RuntimeV3ExecutionBundle(
+            model=model,
+            tools=ToolRuntimeAdapter(runtime),
+            capabilities=registry.capabilities_for_task(task),
+            verifier=FixtureVerifier(),
+            judge=FixtureJudge(),
+            evidence_ledger=EvidenceLedger(),
+            approval_gate=runtime.approvals,
+        )
+
+    operation = manager.start_sustained(
+        RuntimeV3RunRequest(
+            objective="Await approval, then continue this bounded run.",
+            target="https://target.test",
+            task_type="general",
+            continuity_mode="sustained",
+            capability_packs=("fixture",),
+            max_steps=8,
+        ),
+        operation_id="op-approval",
+        policy=SustainedOperationPolicy(max_runs=1),
+        bundle_factory=factory,
+    )
+    run_id = operation.runs[0].run_id
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if store.run_row(run_id)["terminal_reason"] == "awaiting_approval":
+            break
+        time.sleep(0.01)
+    else:
+        raise AssertionError("approval-pending run did not pause")
+
+    manager.tick_sustained_operations()
+    waiting = manager.sustained_operation("op-approval")
+    assert waiting.state.status == OperationStatus.WAITING
+    assert waiting.state.wait.signal == "approval_decided"
+    requested = next(
+        event
+        for event in store.events(run_id)
+        if event.event_type == RunEventType.APPROVAL_REQUESTED
+    )
+    approval_id = str(requested.payload["approval_id"])
+
+    manager.decide_approval(run_id, approval_id, approved=True)
+    manager.tick_sustained_operations()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if (
+            store.run_row(run_id)["terminal_reason"] == "awaiting_user"
+            and any(
+                event.event_type == RunEventType.MUTATION_STARTED
+                for event in store.events(run_id)
+            )
+        ):
+            break
+        time.sleep(0.01)
+    else:
+        row = store.run_row(run_id)
+        raise AssertionError(
+            "approved sustained run did not resume and execute: "
+            f"row={(row['status'], row['terminal_reason'])} "
+            f"operation={manager.sustained_operation('op-approval').state} "
+            f"tail={[event.payload for event in store.events(run_id)[-4:]]}"
+        )
+
+    resumed = manager.sustained_operation("op-approval")
+    assert len(resumed.runs) == 1
+    # One bundle rebuild performs the durable approval decision; the next one
+    # executes the resumed run.
+    assert calls == 3
+    assert any(
+        event.event_type == RunEventType.RUN_RESUMED
         for event in store.events(run_id)
     )
     store.close()

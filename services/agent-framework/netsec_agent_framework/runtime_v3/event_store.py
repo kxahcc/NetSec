@@ -415,6 +415,7 @@ class RuntimeV3SQLiteStore:
                     if (
                         current_lease is None
                         or current_lease["owner_id"] != lease.owner_id
+                        or int(current_lease["revision"]) != lease.revision
                     ):
                         raise LeaseConflict("event append requires current run lease")
                 existing = self._existing_idempotent_event(
@@ -669,11 +670,15 @@ class RuntimeV3SQLiteStore:
                     and datetime.fromisoformat(current["expires_at"]) > now
                 ):
                     raise LeaseConflict("run is leased by another worker")
-                revision = (
-                    int(current["revision"]) + 1
-                    if current is not None and current["owner_id"] == owner_id
-                    else 1
-                )
+                # revision is the fencing epoch, not a heartbeat counter.
+                # Same-owner renewal extends expiry without invalidating the
+                # already-issued token; takeover always advances the epoch.
+                if current is None:
+                    revision = 1
+                elif current["owner_id"] == owner_id:
+                    revision = int(current["revision"])
+                else:
+                    revision = int(current["revision"]) + 1
                 connection.execute(
                     """
                     INSERT INTO runtime_v3_run_leases
@@ -712,6 +717,25 @@ class RuntimeV3SQLiteStore:
             except Exception:
                 connection.rollback()
                 raise
+
+    def run_lease(self, run_id: str) -> RunLease | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT owner_id, revision, expires_at
+                FROM runtime_v3_run_leases
+                WHERE run_id = ?
+                """,
+                (run_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return RunLease(
+            run_id=run_id,
+            owner_id=str(row["owner_id"]),
+            revision=int(row["revision"]),
+            expires_at=row["expires_at"],
+        )
 
     def events(self, run_id: str, *, after: int = 0) -> tuple[RunEvent, ...]:
         cursor = max(0, int(after))

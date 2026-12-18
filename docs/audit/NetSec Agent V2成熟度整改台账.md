@@ -5215,6 +5215,56 @@ Ruff、compileall、`git diff --check` 通过。
 全部 report unit/guard、export API、writer no-body 与 architecture contract 共
 `258 passed`；Ruff、compileall、`git diff --check` 通过。
 
+### R281 H2.3 Sustained Operation 与 Durable Run 收口（2026-12-18）
+
+H2.3 的根因缺口不是“再包一层 scheduler”，而是此前只有单 Run 的 lease/checkpoint：
+没有持久化的长期作业协调实体，审批 pending 还会被 Kernel 当普通观察继续推进；同时
+Run lease 的 `revision` 被当作心跳计数，事件 append 只校验 owner，不能形成严格 fencing
+epoch。继续在此之上加 waiting 特判会扩张 Kernel/Workflow 债务，因此本轮按“一个协调器、
+一个有效 fencing token、RunEvent 仍为唯一执行真相”收口。
+
+实现内容：
+
+- 新增 `operation_contracts.py` / `operation_store.py`：仅用
+  `runtime_v3_operations` 与 `runtime_v3_operation_leases` 两张协调表持久化 spec/state、
+  Run 链、预算、时间窗与 lease；不复制 Run 事件、checkpoint、证据或终态。
+- 新增 `operation_run_view.py` / `operation_decisions.py`：只读投影 Run
+  event/cursor/step/pending-mutation/durable signal，并产生 wait/resume/continue/terminal
+  决策；不持有执行或 Judge 权威。
+- 新增 `operation_controls.py` / `operation_coordinator.py`：显式 signal/pause/resume/cancel
+  与单租约 tick；新建的后续 Run 仍由 `RuntimeV3RunManager` 启动，取消/恢复仍委托原
+  Run/Kernel 生命周期。
+- `RuntimeV3RunManager` 新增 sustained operation 入口与 supervisor tick，审批决策重建
+  bundle 时不再复用已释放 lease 的陈旧 paused Kernel；决策后释放临时 lease，并把 durable
+  approval signal 回送协调器。
+- Kernel 对 `approval.status=pending` 立即写 `run.paused / awaiting_approval`，不再消费
+  后续模型动作；`TerminationReason.AWAITING_APPROVAL` 成为正式等待原因。
+- Operation 覆盖有界 Run 数、总 step、时间窗、resume backoff/次数、provider/evaluator
+  waiting、approval/evaluator durable signal、cleanup guard、取消传播和预留后崩溃复用。
+
+Guard 调整说明：
+
+- 原 `test_renewed_owner_can_continue_but_previous_owner_cannot_write_after_takeover`
+  断言同 owner 续租使 revision 递增并继续接受旧 lease；历史审计证明该语义会让“续租后的
+  Kernel 快照”与接管 token 混为一谈。现改为：同 owner 续租只延长 expiry，revision 不变；
+  takeover 才递增 revision，append 同时校验 `owner_id + revision`，旧 owner/旧 epoch 均失败。
+  验收标准是新增 takeover 同 owner 名伪造 revision 仍被拒绝，以及续租不使有效 Kernel
+  token 失效。
+- `test_v3_sqlite_schema_is_additive_and_has_no_dual_write_tables` 增加上述两张 Operation
+  协调表；仍禁止任何第二套 Run/Event/Checkpoint/Evidence 表。
+- 新增 architecture guard：Operation 模块保持有界职责与行数上限，且不得引入 `task_type`、
+  `ToolRuntime` 或固定工具序列。
+
+定向验证：
+
+- `test_runtime_v3_sustained_operation.py`：13 个确定性/故障注入用例覆盖 run 链、
+  预留恢复、provider/evaluator/approval waiting、durable signal、显式 pause/manual resume、
+  预算/时间窗、取消、cleanup、lease takeover fencing。
+- Runtime V3 全量：`741 passed, 2 skipped`。
+- `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture /
+  migration contracts：`57 passed`。
+- Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
+
 ### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
 
 `reporting.py` 仍同时承载报告 DTO、旧 snapshot 兼容、事实投影、正文生成和 Markdown

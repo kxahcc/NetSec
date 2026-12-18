@@ -313,6 +313,7 @@ def test_r0_harness_design_package_is_linked_and_frozen() -> None:
     assert "r0-implementation-roadmap.md" in design_index
     assert "h-m1-configuration-registry-design.md" in design_index
     assert "h-m2-agent-instance-delegation-design.md" in design_index
+    assert "h-m3-sustained-operation-design.md" in design_index
     for frozen_document in (product, harness, decisions, matrix, audit, frontend, roadmap):
         assert "real_world" not in frozen_document
         assert "long-running" not in frozen_document
@@ -354,8 +355,8 @@ def test_r0_harness_design_package_is_linked_and_frozen() -> None:
     assert "R0 已冻结" in harness
 
     assert "R0 — 设计冻结" in roadmap
-    assert "H1.1–H1.3、H2.1–H2.2 已实现并验证" in roadmap
-    assert "H2.3 仍为 TODO" in roadmap
+    assert "H1.1–H1.3、H2.1–H2.3 已实现并验证" in roadmap
+    assert "H2.3 已由最小协调器实现" in roadmap
     assert "R1 — Harness 核心与合同实现" in roadmap
     assert "R5 — 跨领域成熟与发布基线" in roadmap
     assert "Sustained Operation" in roadmap

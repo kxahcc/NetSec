@@ -3346,7 +3346,7 @@ class AgentKernel:
                 continue
 
             if action.kind == ActionKind.TOOL:
-                self._execute_tool_action(
+                tool_observation = self._execute_tool_action(
                     run_id=run_id,
                     task=task,
                     step=step,
@@ -3358,6 +3358,19 @@ class AgentKernel:
                     latest_evaluator=latest_evaluator,
                     capabilities=capabilities,
                 )
+                if (
+                    tool_observation is not None
+                    and tool_observation.kind == "approval"
+                    and tool_observation.status == "pending"
+                ):
+                    return self._pause(
+                        task=task,
+                        run_id=run_id,
+                        step=step,
+                        reason=TerminationReason.AWAITING_APPROVAL,
+                        observations=observations,
+                        latest_evaluator=latest_evaluator,
+                    )
                 continue
 
         return self._terminal(

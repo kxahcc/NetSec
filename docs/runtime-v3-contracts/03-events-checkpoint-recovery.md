@@ -36,12 +36,20 @@ projection may never combine independently read state snapshots.
 Event append and checkpoint cursor update share one transaction boundary.
 Artifacts are referenced only after their content is durable and readable.
 
-Single-writer append is fenced by the current lease owner. Lease expiry grants
-another worker the right to take over; once ownership changes, appends carrying
-the old owner are rejected. Until such a takeover happens, the same owner may
-continue after a host sleep, pause or clock jump, and the manager retries a
-transient renewal failure inside the remaining lease window instead of turning
-one SQLite/provider hiccup into a platform failure.
+Single-writer append is fenced by the current lease `owner_id + revision`.
+`revision` is a fencing epoch rather than a heartbeat counter: same-owner
+renewal extends expiry without changing the token, while takeover advances the
+epoch. Appends carrying either an old owner or an old revision are rejected.
+Until takeover happens, the same owner may continue after a host sleep, pause
+or clock jump, and the manager retries a transient renewal failure inside the
+remaining lease window instead of turning one SQLite/provider hiccup into a
+platform failure.
+
+Sustained Operation coordination uses the same fencing rule in its own small
+lease table. It only schedules bounded Runs; Run events remain the sole
+execution, evidence and terminal truth. A coordinator records waiting timers,
+durable approval/evaluator signals, budget ceilings, deterministic Run links
+and cancellation intent without introducing a second workflow state machine.
 
 ## Checkpoint
 

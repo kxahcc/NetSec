@@ -41,6 +41,14 @@ from netsec_agent_framework.runtime_v3 import (
     default_runtime_v3_harness_registry,
     model_visible_capabilities,
 )
+from netsec_agent_framework.runtime_v3.sustained_operation import (
+    OperationRunRecord,
+    RuntimeV3OperationStore,
+    SustainedOperationCoordinator,
+    SustainedOperationPolicy,
+    SustainedOperationSnapshot,
+    SustainedOperationSpec,
+)
 from netsec_agent_framework.runtime_v3.execution_limits import (
     remaining_timeout_seconds,
 )
@@ -313,6 +321,18 @@ class RuntimeV3RunManager:
         self._terminal_observers: list[Callable[[str], None]] = []
         self._maintenance_callbacks: list[Callable[[], None]] = []
         self._lock = threading.RLock()
+        self.operation_store = RuntimeV3OperationStore(self.store.path)
+        self._operation_coordinator = SustainedOperationCoordinator(
+            operation_store=self.operation_store,
+            run_store=self.store,
+            executor=self,
+            owner_id=f"{self._lease_owner}-operations",
+            lease_ttl_seconds=LEASE_TTL_SECONDS,
+        )
+        self._operation_bundle_factories: dict[
+            str,
+            Callable[[TaskSpec, RuntimeV3RunRequest], RuntimeV3ExecutionBundle],
+        ] = {}
 
     def new_run_id(self) -> str:
         return f"v3-{uuid.uuid4().hex}"
@@ -437,6 +457,136 @@ class RuntimeV3RunManager:
             return binder(self.domain_agent_registry.role_catalog())
         return builder
 
+    def start_sustained(
+        self,
+        request: RuntimeV3RunRequest,
+        *,
+        operation_id: str = "",
+        project_id: str = "",
+        work_session_id: str = "",
+        policy: SustainedOperationPolicy | None = None,
+        bundle_factory: Callable[
+            [TaskSpec, RuntimeV3RunRequest], RuntimeV3ExecutionBundle
+        ]
+        | None = None,
+    ) -> SustainedOperationSnapshot:
+        if request.continuity_mode != "sustained":
+            raise ValueError(
+                "sustained operation requires continuity_mode=sustained"
+            )
+        effective_id = operation_id or f"operation-{uuid.uuid4().hex}"
+        project = project_id or request.engagement_id or effective_id
+        work_session = (
+            work_session_id
+            or str(request.metadata.get("work_session_id") or "")
+            or effective_id
+        )
+        self.operation_store.create(
+            SustainedOperationSpec(
+                operation_id=effective_id,
+                project_id=project,
+                work_session_id=work_session,
+                objective=request.objective,
+                run_template=request.model_dump(mode="json"),
+                policy=policy or SustainedOperationPolicy(),
+                metadata=dict(request.metadata),
+            )
+        )
+        if bundle_factory is not None:
+            self._operation_bundle_factories[effective_id] = bundle_factory
+        self._operation_coordinator.tick()
+        return self.operation_store.snapshot(effective_id)
+
+    def sustained_operation(self, operation_id: str) -> SustainedOperationSnapshot:
+        return self.operation_store.snapshot(operation_id)
+
+    def list_sustained_operations(
+        self,
+        *,
+        include_terminal: bool = False,
+    ) -> tuple[SustainedOperationSnapshot, ...]:
+        return self.operation_store.list_operations(
+            include_terminal=include_terminal
+        )
+
+    def tick_sustained_operations(self) -> tuple[SustainedOperationSnapshot, ...]:
+        return self._operation_coordinator.tick()
+
+    def signal_sustained_operation(
+        self,
+        operation_id: str,
+        signal: str,
+    ) -> SustainedOperationSnapshot:
+        return self._operation_coordinator.signal(operation_id, signal)
+
+    def pause_sustained_operation(
+        self,
+        operation_id: str,
+        *,
+        reason: str = "operator_request",
+    ) -> SustainedOperationSnapshot:
+        return self._operation_coordinator.pause(operation_id, reason=reason)
+
+    def resume_sustained_operation(
+        self,
+        operation_id: str,
+        *,
+        max_total_steps: int | None = None,
+    ) -> SustainedOperationSnapshot:
+        return self._operation_coordinator.resume(
+            operation_id,
+            max_total_steps=max_total_steps,
+        )
+
+    def cancel_sustained_operation(
+        self,
+        operation_id: str,
+        *,
+        reason: str = "operator_cancel",
+    ) -> SustainedOperationSnapshot:
+        return self._operation_coordinator.cancel(operation_id, reason=reason)
+
+    def start_sustained_run(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+    ) -> None:
+        request = self._request_from_operation(operation, run)
+        self.start(
+            request,
+            run_id=run.run_id,
+            bundle_factory=self._operation_bundle_factories.get(
+                operation.spec.operation_id
+            ),
+        )
+
+    def resume_sustained_run(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+        reason: str,
+    ) -> None:
+        del operation
+        self.resume(run.run_id, reason=reason)
+
+    def pause_sustained_run(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+        reason: str,
+    ) -> None:
+        del operation, reason
+        self.pause(run.run_id)
+
+    def cancel_sustained_run(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+        reason: str,
+    ) -> None:
+        del operation
+        self.cancel(run.run_id, reason=reason)
+
     def _acquire_lease(self, run_id: str) -> None:
         lease = self.store.acquire_lease(
             run_id,
@@ -558,20 +708,23 @@ class RuntimeV3RunManager:
 
     def decide_approval(self, run_id: str, approval_id: str, *, approved: bool) -> Any:
         with self._lock:
-            kernel = self._kernels.get(run_id)
+            active_thread = run_id in self._threads
+            kernel = self._kernels.get(run_id) if active_thread else None
+        leased_for_decision = False
         if kernel is None:
             request = self._request_from_stored_task(run_id)
             task = self.store.task(run_id)
             builder = self._bundle_factories.get(run_id) or self._production_bundle
             bundle = builder(task, request)
             with self._lock:
-                current_lease = self._leases.get(run_id)
+                current_lease = self._leases.get(run_id) if active_thread else None
             if current_lease is None:
                 current_lease = self.store.acquire_lease(
                     run_id,
                     self._lease_owner,
                     ttl_seconds=300,
                 )
+                leased_for_decision = True
                 with self._lock:
                     self._leases[run_id] = current_lease
             kernel = AgentKernel(
@@ -591,7 +744,25 @@ class RuntimeV3RunManager:
             )
             with self._lock:
                 self._kernels[run_id] = kernel
-        return kernel.decide_approval(run_id, approval_id, approved=approved)
+        try:
+            decision = kernel.decide_approval(
+                run_id, approval_id, approved=approved
+            )
+            try:
+                self._operation_coordinator.signal_run(
+                    run_id,
+                    "approval_decided",
+                )
+            except Exception:
+                logger.exception(
+                    "failed to propagate durable approval signal into operation"
+                )
+            return decision
+        finally:
+            if leased_for_decision:
+                self._release_lease(run_id)
+                with self._lock:
+                    self._kernels.pop(run_id, None)
 
     def pause(self, run_id: str) -> Any:
         summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
@@ -752,6 +923,12 @@ class RuntimeV3RunManager:
             def monitor() -> None:
                 while not self._supervisor_stop.wait(interval_seconds):
                     self.recover_running()
+                    try:
+                        self._operation_coordinator.tick()
+                    except Exception:
+                        logger.exception(
+                            "runtime v3 sustained operation tick failed"
+                        )
                     with self._lock:
                         callbacks = tuple(self._maintenance_callbacks)
                     for callback in callbacks:
@@ -1124,6 +1301,32 @@ class RuntimeV3RunManager:
                 "request environment does not match adapter environment_id"
             )
         _validate_adapter_task_contract(task)
+
+    def _request_from_operation(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+    ) -> RuntimeV3RunRequest:
+        template = RuntimeV3RunRequest.model_validate(
+            operation.spec.run_template
+        )
+        previous_run_id = (
+            operation.runs[run.sequence - 2].run_id
+            if run.sequence > 1 and len(operation.runs) >= run.sequence
+            else ""
+        )
+        return template.model_copy(
+            update={
+                "metadata": {
+                    **template.metadata,
+                    "project_id": operation.spec.project_id,
+                    "work_session_id": operation.spec.work_session_id,
+                    "sustained_operation_id": operation.spec.operation_id,
+                    "sustained_run_sequence": run.sequence,
+                    "previous_run_id": previous_run_id,
+                }
+            }
+        )
 
     def _request_from_stored_task(self, run_id: str) -> RuntimeV3RunRequest:
         task = self.store.task(run_id)

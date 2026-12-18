@@ -180,6 +180,7 @@ class TerminationReason(StrEnum):
     TOOL_FAILED = "tool_failed"
     CANCELLED = "cancelled"
     AWAITING_USER = "awaiting_user"
+    AWAITING_APPROVAL = "awaiting_approval"
     EVALUATOR_PENDING = "evaluator_pending"
     EVALUATOR_REJECTED = "evaluator_rejected"
     VERIFICATION_PENDING = "verification_pending"

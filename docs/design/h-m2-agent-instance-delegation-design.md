@@ -1,9 +1,8 @@
 # H-M2 AgentInstance、委派合同与运行边界详细设计
 
-状态：H2.1 与 H2.2 已按本设计实现并通过 AgentInstance 解析、共享 Run 事件流、并发锁/租约、
-取消传播、结构化回执与 Runtime V3 回归测试（2026-12-18）；H2.3（跨进程持久化恢复、
-Sustained Operation 调度）仍为 `TODO`，实现状态以
-[`r0-implementation-roadmap.md`](r0-implementation-roadmap.md) 为准。
+状态：H2.1、H2.2 与 H2.3 已按本设计实现并通过 AgentInstance 解析、共享 Run 事件流、并发锁/租约、
+取消传播、结构化回执、持久化恢复与 Sustained Operation 离线 golden trace（2026-12-18）。
+H2.3 协调器细节见 [`h-m3-sustained-operation-design.md`](h-m3-sustained-operation-design.md)。
 
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -133,13 +132,15 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 - 同目标跨实例 mutation 串行、补偿与 readback 后重新放行；
 - `delegate_many` 并发执行且事件仍写入同一 Run。
 
-跨进程节点接管、子实例崩溃后独立恢复和 Sustained Operation 自动续跑仍由 H2.3 验收。
+H2.3 以 Run lease fencing 和最小 Operation 协调器完成节点接管与自动续跑；子实例不做第二套
+独立 supervisor，父 Run 重启时按未知委派结果恢复并要求 readback，而不是盲目重放。
 
-## 6. 持久化与恢复（H2.3，待实现）
+## 6. 持久化与恢复（H2.3，已实现）
 
 - `RunEvent` 是唯一 append-only 真相；AgentInstance 的创建、委派、回执、取消和状态变化
   写入同一 Run 事件流（以 correlation/instance id 关联）；
 - checkpoint/cursor 能恢复 AgentInstance 绑定、预算剩余、pending delegation 和父子关系；
+  pending delegation 按未知结果恢复，不创建第二套子实例调度真相；
 - provider/network/evaluator/approval waiting 是可恢复状态；恢复前必须 readback/确认未知
   副作用；
 - Sustained Operation 只在相同 Project/WorkSession 下创建后续有界 Run，不把一个 Run 做成
@@ -150,10 +151,11 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 
 - H2.1/H2.2 已接入冻结解析、共享 Run 事件代理、父 lease fencing、共享证据、目标 mutation 锁、
   取消传播和并发委派；
-- 当前实现是同一 Runtime/ToolRuntime/SQLite 进程内的共享真相与并发保护；跨进程租约竞争、节点接管、
-  子实例崩溃恢复和 Sustained Operation 调度仍属于 H2.3，不能把 H2.2 通过表述为跨进程恢复完成。
-- H2.3 必须在 event cursor/checkpoint、重启/节点接管、waiting/resume、预算/取消/清理和
-  golden/fault injection 测试全部通过后才能标记 VERIFIED。
+- H2.3 已接入 `owner + revision` fencing、Operation lease/version CAS、有界 Run 链、
+  provider/evaluator/approval waiting、预算/时间窗、取消和清理保护；
+- Operation 只调度有界 Run，不复制 Run 执行、证据或终态；子实例仍只存在于父 Run 事件与
+  checkpoint 中；
+- H2.3 已由离线 golden/fault-injection 回归验收，未以 live run 作为调试器。
 
 ## 8. 验收门
 

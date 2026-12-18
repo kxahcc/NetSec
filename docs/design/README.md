@@ -24,6 +24,9 @@ This directory contains maintained design documents that support the root
 - `h-m2-agent-instance-delegation-design.md`: H2.1–H2.3 detail design for
   AgentInstance resolution, delegation contracts, provenance, concurrency,
   cleanup and durable recovery boundaries.
+- `h-m3-sustained-operation-design.md`: H2.3 detail design for the durable
+  Sustained Operation coordinator, bounded Run chain, waiting/resume policy,
+  operation-level lease fencing and restart/takeover acceptance matrix.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent

@@ -407,7 +407,8 @@ def test_renewed_owner_can_continue_but_previous_owner_cannot_write_after_takeov
     store = _store(tmp_path)
     first = store.acquire_lease("run-1", "worker-a")
     renewed = store.acquire_lease("run-1", "worker-a")
-    assert renewed.revision == first.revision + 1
+    assert renewed.revision == first.revision
+    assert renewed.expires_at >= first.expires_at
 
     store.append_event(
         "run-1",
@@ -427,6 +428,34 @@ def test_renewed_owner_can_continue_but_previous_owner_cannot_write_after_takeov
             {"owner": "worker-a"},
             idempotency_key="stale-worker-a",
             lease=first,
+        )
+
+
+def test_takeover_increments_fencing_revision_and_rejects_stale_token(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import netsec_agent_framework.runtime_v3.event_store as event_store_module
+
+    store = _store(tmp_path)
+    base = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    monkeypatch.setattr(event_store_module, "_utc_now", lambda: base)
+    old = store.acquire_lease("run-1", "worker-a", ttl_seconds=10)
+    monkeypatch.setattr(
+        event_store_module,
+        "_utc_now",
+        lambda: base + timedelta(seconds=20),
+    )
+    takeover = store.acquire_lease("run-1", "worker-b", ttl_seconds=10)
+
+    assert takeover.revision == old.revision + 1
+    with pytest.raises(LeaseConflict):
+        store.append_event(
+            "run-1",
+            RunEventType.RUN_STARTED,
+            {"owner": "worker-b", "stale": True},
+            idempotency_key="stale-epoch-same-owner-name",
+            lease=old.model_copy(update={"owner_id": "worker-b"}),
         )
 
 

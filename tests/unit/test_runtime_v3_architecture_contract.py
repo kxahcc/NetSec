@@ -413,6 +413,28 @@ def test_model_context_does_not_expose_platform_handles() -> None:
     assert '"artifact_id":' not in context
 
 
+def test_sustained_operation_stays_bounded_coordination_not_second_runtime() -> None:
+    limits = {
+        "operation_contracts.py": 220,
+        "operation_controls.py": 350,
+        "operation_coordinator.py": 600,
+        "operation_decisions.py": 220,
+        "operation_run_view.py": 200,
+        "operation_store.py": 350,
+        "sustained_operation.py": 80,
+    }
+    for filename, line_limit in limits.items():
+        source = (RUNTIME / filename).read_text(encoding="utf-8")
+        lines = source.splitlines()
+        assert len(lines) <= line_limit, (
+            f"{filename} exceeded its coordination boundary at {len(lines)} lines"
+        )
+        lowered = source.casefold()
+        assert "task_type" not in lowered
+        assert "tool_sequence" not in lowered
+        assert "toolruntime" not in lowered
+
+
 def test_control_plane_aggregates_cannot_regrow_into_monoliths() -> None:
     limits = {
         "app.py": (2_700, 2_550),

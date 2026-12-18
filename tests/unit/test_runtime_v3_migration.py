@@ -11,7 +11,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore  # noqa: E402
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    RuntimeV3OperationStore,
+    RuntimeV3SQLiteStore,
+)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     RuntimeSelection,
     RuntimeVersion,
@@ -32,6 +35,7 @@ def test_v3_sqlite_schema_is_additive_and_has_no_dual_write_tables(
 ) -> None:
     database = tmp_path / "additive.sqlite3"
     store = RuntimeV3SQLiteStore(database)
+    RuntimeV3OperationStore(database)
     store.create_run(
         "run-1",
         TaskSpec(
@@ -54,6 +58,8 @@ def test_v3_sqlite_schema_is_additive_and_has_no_dual_write_tables(
     assert tables == {
         "runtime_v3_checkpoints",
         "runtime_v3_events",
+        "runtime_v3_operation_leases",
+        "runtime_v3_operations",
         "runtime_v3_run_leases",
         "runtime_v3_runs",
     }
