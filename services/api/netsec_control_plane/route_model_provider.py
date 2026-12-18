@@ -22,6 +22,7 @@ from .model_config import (
     model_provider_capability,
     model_provider_capability_catalog,
 )
+from .runtime_v3_model_roles import runtime_v3_model_role_definitions
 from .app_helpers import (
     _model_provider_probe_tools,
     _temporary_model_provider_environment,
@@ -86,6 +87,28 @@ def register_model_provider_routes(
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         return model_provider_capability_catalog(status, role_profiles)
+
+    @app.get("/model-provider/v3-roles")
+    def model_provider_v3_roles(
+        request: Request,
+        owner_user_id: str | None = Query(default=None, max_length=120),
+    ) -> dict[str, Any]:
+        owner = _resolve_model_owner(request, owner_user_id)
+        try:
+            role_profiles = active_model_config_store.list_v3_role_statuses(owner=owner)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return {
+            "schema_version": "netsec.runtime_v3_model_roles/1",
+            "roles": [
+                definition.model_dump(mode="json")
+                for definition in runtime_v3_model_role_definitions()
+            ],
+            "role_profiles": [
+                profile.model_dump(mode="json")
+                for profile in role_profiles
+            ],
+        }
     @app.get("/model-provider:probe")
     def probe_model_provider(
         request: Request,
@@ -196,7 +219,7 @@ def register_model_provider_routes(
         return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)
     @app.put("/model-provider/roles/{role}", response_model=ModelRoleProfileStatusResponse)
     def update_model_role_profile(
-        role: ModelAgentRole,
+        role: str,
         request: ModelRoleProfileUpdateRequest,
     ) -> ModelRoleProfileStatusResponse:
         try:

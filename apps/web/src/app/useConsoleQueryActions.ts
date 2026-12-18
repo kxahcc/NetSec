@@ -28,7 +28,7 @@ export function useConsoleQueryActions({
   const setHealth = directSetter<QueryState["health"]>(queryClient, global.health, null);
   const setSystemStatus = directSetter<QueryState["systemStatus"]>(queryClient, global.systemStatus, null);
   const setModelProvider = fieldSetter<QueryState["modelProvider"]>(queryClient, global.modelProvider, "model_provider", null);
-  const setRoleProfiles = fieldSetter<QueryState["roleProfiles"]>(queryClient, global.modelProvider, "role_profiles", []);
+  const setRoleProfiles = fieldSetter<QueryState["roleProfiles"]>(queryClient, global.runtimeV3ModelRoles, "role_profiles", []);
   const setModelProviderCapabilities = directSetter<QueryState["modelProviderCapabilities"]>(
     queryClient,
     global.modelCapabilities,

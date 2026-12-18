@@ -18,20 +18,15 @@ import {
 } from "./settings-detail-panels";
 import type { Locale } from "../../i18n";
 import type {
-  ModelAgentRole,
   ModelProviderCapabilityCatalog,
   ModelProviderCheckResponse,
   ModelProviderStatus,
   RoleModelProviderStatus,
 } from "../../types";
 import {
-  MODEL_AGENT_ROLES,
   PRODUCT_PROVIDER_PRESETS,
-  RISK_MODE_DESCRIPTION_KEYS,
-  ROLE_LABELS,
   configSourceLabel,
   providerFamilyLabel,
-  roleDescription,
   roleProfileTone,
   routeSelectionLabel,
   settingsActionLabel,
@@ -287,68 +282,6 @@ export {
   RoleModelSettings,
 } from "./model-settings-sections";
 export { ToolRuntimeSettings as KaliToolRuntimeSettings } from "./tool-runtime-settings";
-
-export function RiskModeSettings({
-  L,
-  locale,
-  riskModes,
-  riskModeLabel,
-  engagementForm,
-  setEngagementForm,
-  intakeForm,
-  setIntakeForm,
-}: Pick<
-  SettingsPageProps,
-  | "L"
-  | "locale"
-  | "riskModes"
-  | "riskModeLabel"
-  | "engagementForm"
-  | "setEngagementForm"
-  | "intakeForm"
-  | "setIntakeForm"
->) {
-  return (
-    <Panel
-      id="settings-risk"
-      title={L("generated.riskMode")}
-      eyebrow={L("generated.executionBoundary")}
-      span="span-12"
-    >
-      <div className="risk-mode-card-grid">
-        {riskModes.map((mode) => {
-          const selected = engagementForm.riskMode === mode;
-          return (
-            <Button
-              type="text"
-              key={mode}
-              className={`risk-mode-card ${selected ? "selected" : ""}`}
-              onClick={() => {
-                setEngagementForm({ ...engagementForm, riskMode: mode });
-                setIntakeForm({ ...intakeForm, riskMode: mode });
-              }}
-            >
-              <div>
-                <strong>{riskModeLabel(mode)}</strong>
-                <span>{L(RISK_MODE_DESCRIPTION_KEYS[mode] || mode)}</span>
-              </div>
-              <Badge tone={selected ? "ok" : "neutral"}>
-                {selected
-                  ? L("generated.current.b2ea54b4")
-                  : L("generated.available.9b29bc8c")}
-              </Badge>
-            </Button>
-          );
-        })}
-      </div>
-      <p className="muted product-help-inline">
-        {L(
-          "generated.riskModeControlsHowThePlatformHandlesAgentProposedExecutionTheAuthorized",
-        )}
-      </p>
-    </Panel>
-  );
-}
 
 export function McpConnectorSettings({
   L,

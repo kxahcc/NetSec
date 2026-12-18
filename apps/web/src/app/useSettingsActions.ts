@@ -8,7 +8,6 @@ import type {
   MCPConnectorConfigResponse,
   MCPConnectorMutationResponse,
   MCPConnectorProbeResponse,
-  ModelAgentRole,
   ModelProviderCapabilityCatalog,
   ModelProviderCheckResponse,
   ModelProviderStatus,
@@ -16,14 +15,15 @@ import type {
   ModelRoleProfileStatusResponse,
   ModelRoleProfileUpdateRequest,
   RoleModelProviderStatus,
+  RuntimeV3ModelRoleCatalogResponse,
 } from "../types";
 import {
-  ROLE_LABELS,
   blankToNull,
   optionalFloat,
   optionalInt,
   parseFallbackRoutes,
 } from "../app-support";
+import { roleLabel } from "../features/settings/settings-support";
 import {
   buildMcpConnectorUpdateRequest,
 } from "./requestBuilders";
@@ -37,7 +37,7 @@ import type {
 type SettingsActionsDeps = {
   L: L10n;
   queryClient: QueryClient;
-  selectedModelRole: ModelAgentRole;
+  selectedModelRole: string;
   modelForm: ModelForm;
   setModelForm: Dispatch<SetStateAction<ModelForm>>;
   roleModelForm: RoleModelForm;
@@ -102,6 +102,12 @@ export function useSettingsActions({
     queryClient.setQueryData(netsecQueryKeys.global.modelCapabilities, payload);
   }
 
+  async function refreshRuntimeV3ModelRoles() {
+    const payload = (await api.runtimeV3ModelRoles()) as RuntimeV3ModelRoleCatalogResponse;
+    setRoleProfiles(payload.role_profiles || []);
+    queryClient.setQueryData(netsecQueryKeys.global.runtimeV3ModelRoles, payload);
+  }
+
   async function saveModelProvider() {
     const payload = (await api.updateModelProvider({
       provider: modelForm.provider,
@@ -117,8 +123,10 @@ export function useSettingsActions({
       actor_id: "operator",
     })) as ModelProviderStatusResponse;
     setModelProvider(payload.model_provider);
-    setRoleProfiles(payload.role_profiles || []);
     queryClient.setQueryData(netsecQueryKeys.global.modelProvider, payload);
+    await refreshRuntimeV3ModelRoles().catch(() => {
+      void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.runtimeV3ModelRoles });
+    });
     setModelForm((current) => ({ ...current, apiKey: "" }));
     void refreshModelProviderCapabilities().catch(() => {
       void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.modelCapabilities });
@@ -167,17 +175,19 @@ export function useSettingsActions({
     };
     const payload = (await api.updateModelRoleProfile(selectedModelRole, request)) as ModelRoleProfileStatusResponse;
     setModelProvider(payload.model_provider);
-    setRoleProfiles(payload.role_profiles || []);
     queryClient.setQueryData(netsecQueryKeys.global.modelProvider, {
       model_provider: payload.model_provider,
       role_profiles: payload.role_profiles || [],
     } satisfies ModelProviderStatusResponse);
+    await refreshRuntimeV3ModelRoles().catch(() => {
+      void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.runtimeV3ModelRoles });
+    });
     setRoleModelForm((current) => ({ ...current, apiKey: "", clearApiKey: false }));
     void refreshModelProviderCapabilities().catch(() => {
       void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.modelCapabilities });
     });
     setNotice(
-      L("generated.savedModelProfileWithoutExposingSecrets", { value1: ROLE_LABELS[selectedModelRole] }),
+      L("generated.savedModelProfileWithoutExposingSecrets", { value1: roleLabel(selectedModelRole, L) }),
     );
   }
 

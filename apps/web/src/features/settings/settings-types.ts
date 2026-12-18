@@ -11,11 +11,11 @@ import type {
   MCPConnectorProbeResponse,
   MCPConnectorStatus,
   MCPToolSchemaStatus,
-  ModelAgentRole,
   ModelProviderCapabilityCatalog,
   ModelProviderCheckResponse,
   ModelProviderStatus,
   RoleModelProviderStatus,
+  RuntimeV3ModelRoleDefinition,
   SystemStatus,
   ToolAvailability,
 } from "../../types";
@@ -89,19 +89,12 @@ export type SettingsPageProps = {
   modelForm: ModelForm;
   setModelForm: Dispatch<SetStateAction<ModelForm>>;
   roleProfiles: RoleModelProviderStatus[];
-  selectedModelRole: ModelAgentRole;
-  setSelectedModelRole: Dispatch<SetStateAction<ModelAgentRole>>;
+  runtimeV3ModelRoles: RuntimeV3ModelRoleDefinition[];
+  selectedModelRole: string;
+  setSelectedModelRole: Dispatch<SetStateAction<string>>;
   selectedRoleProfile: RoleModelProviderStatus | null;
   roleModelForm: RoleModelForm;
   setRoleModelForm: Dispatch<SetStateAction<RoleModelForm>>;
-  riskModes: string[];
-  riskModeLabel: (mode?: string | null) => string;
-  engagementForm: RuntimeFormWithRisk;
-  setEngagementForm: Dispatch<SetStateAction<any>>;
-  /** The engagement whose deployment readiness the settings page shows. */
-  currentEngagementId: string;
-  intakeForm: RuntimeFormWithRisk;
-  setIntakeForm: Dispatch<SetStateAction<any>>;
   mcpConnectorConfig: MCPConnectorConfigResponse | null;
   mcpConnectors: MCPConnectorStatus[];
   selectedMcpConnectorId: string;

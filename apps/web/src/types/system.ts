@@ -265,7 +265,7 @@ export interface ModelProviderRoute {
 }
 
 export interface RoleModelProviderStatus extends ModelProviderStatus {
-  role: ModelAgentRole;
+  role: string;
   inherit_default: boolean;
   inherited_from_default: boolean;
   profile_provider: string | null;

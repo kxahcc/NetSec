@@ -3392,6 +3392,32 @@
       "blocking": true,
       "notes": "RunSummary now carries the canonical engagement_id from task metadata. Scope, Task Center and Reports group runs by that id and display the latest Runtime V3 status; the retired mission switcher and V2 mission status/phase badges are removed. Control Plane settings no longer renders the legacy two-stage Stage 2 readiness card. Workspace overview grids and project pickers are shrinkable and all primary workspaces have zero horizontal overflow at 390x844, verified in Chromium.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-P8-MODEL-ROLE-CONFIG",
+      "phase": "8",
+      "owner": "runtime-and-web-ui",
+      "status": "verified",
+      "design_section": "最终改进方案 2026-12-18 V3 role-model and settings amendment; 07-frontend-run-viewmodel Runtime V3 model-role configuration",
+      "tests": [
+        "tests/unit/test_runtime_v3_model_roles.py",
+        "tests/unit/test_model_config.py",
+        "tests/unit/test_runtime_v3_execution.py",
+        "tests/unit/test_runtime_v3_frontend_contract.py"
+      ],
+      "evidence": [
+        "services/api/netsec_control_plane/runtime_v3_model_roles.py",
+        "services/api/netsec_control_plane/model_config.py",
+        "services/api/netsec_control_plane/route_model_provider.py",
+        "services/api/netsec_control_plane/runtime_v3_execution.py",
+        "services/agent-framework/netsec_agent_framework/runtime_v3/delegation.py",
+        "apps/web/src/app/useConsoleQueryState.ts",
+        "apps/web/src/features/settings/model-settings-sections.tsx",
+        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+      ],
+      "blocking": true,
+      "notes": "Settings role models are driven by GET /model-provider/v3-roles and the V3 runtime catalog (three core roles plus the domain Agents from configs/runtime-v3-domain-agents.yaml), not the legacy eight V2 pipeline roles. Runtime V3 resolves primary domain role, Judge, Objective Verifier and delegated child models from the role profile, while legacy host_pentest/evidence_judge overrides migrate safely. Risk mode is removed from global Settings because it is per-engagement authorization state.",
+      "verification_scope": "product"
     }
   ]
 }

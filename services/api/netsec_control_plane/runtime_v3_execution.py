@@ -128,19 +128,43 @@ def _freeze_model_binding(value: Any, *, role: str) -> dict[str, Any]:
     }
 
 
+def _role_status(
+    status_provider: Callable[[str], Any],
+    *roles: str,
+) -> Any:
+    last_error: Exception | None = None
+    for role in roles:
+        try:
+            return status_provider(role)
+        except (KeyError, ValueError) as exc:
+            last_error = exc
+    if last_error is not None:
+        raise last_error
+    return status_provider(roles[-1])
+
+
+def _primary_model_role(task: TaskSpec) -> str:
+    profile = getattr(task, "agent_profile", None)
+    role = str(getattr(profile, "role", "") or "").strip()
+    return role or "main_agent"
+
+
 def _freeze_role_bindings(
     status_provider: Callable[[str], Any],
+    *,
+    primary_role: str = "main_agent",
 ) -> dict[str, dict[str, Any]]:
+    primary = _role_status(status_provider, primary_role, "main_agent", "host_pentest")
     planner = _freeze_model_binding(
-        status_provider("host_pentest"),
+        primary,
         role="planner",
     )
     judge = _freeze_model_binding(
-        status_provider("evidence_judge"),
+        _role_status(status_provider, "evidence_judge", "host_pentest"),
         role="judge",
     )
     verifier = _freeze_model_binding(
-        status_provider("evidence_judge"),
+        _role_status(status_provider, "objective_verifier", "evidence_judge", "host_pentest"),
         role="objective_verifier",
     )
     return {
@@ -902,7 +926,10 @@ class RuntimeV3RunManager:
                     )
                 }
             )
-        model_bindings = _freeze_role_bindings(self.model_status_provider)
+        model_bindings = _freeze_role_bindings(
+            self.model_status_provider,
+            primary_role=_primary_model_role(task),
+        )
         model_binding = model_bindings["planner"]
         environment = self._environment_for_task(request=request)
         if task.environment_id:
@@ -1000,6 +1027,7 @@ class RuntimeV3RunManager:
         task: TaskSpec,
         request: RuntimeV3RunRequest,
     ) -> RuntimeV3ExecutionBundle:
+        primary_role = _primary_model_role(task)
         raw_bindings = task.metadata.get("model_bindings")
         bindings = raw_bindings if isinstance(raw_bindings, Mapping) else {}
         legacy_binding = task.metadata.get("model_binding")
@@ -1007,10 +1035,10 @@ class RuntimeV3RunManager:
         if not isinstance(planner_binding, Mapping):
             planner_binding = legacy_binding
         if not isinstance(planner_binding, Mapping):
-            planner_binding = _freeze_model_binding(
-                self.model_status_provider("host_pentest"),
-                role="planner",
-            )
+            planner_binding = _freeze_role_bindings(
+                self.model_status_provider,
+                primary_role=primary_role,
+            )["planner"]
         judge_binding = bindings.get("judge")
         if not isinstance(judge_binding, Mapping):
             judge_binding = planner_binding
@@ -1084,6 +1112,7 @@ class RuntimeV3RunManager:
         )
         delegation_port = InProcessDelegationPort(
             model=planner_model,
+            model_for_role=lambda role: self._model_for_role(role),
             tools=runtime_tools,
             capabilities=capabilities,
             domain_agents=self.domain_agent_registry,
@@ -1111,6 +1140,24 @@ class RuntimeV3RunManager:
                 else None
             ),
             delegation_port=delegation_port,
+        )
+
+    def _model_for_role(self, role: str) -> Any:
+        status = _role_status(
+            self.model_status_provider,
+            role,
+            "main_agent",
+            "host_pentest",
+        )
+        binding = _freeze_model_binding(status, role=role)
+        provider, provider_identity, model_identity = self._provider_from_binding(binding)
+        return ModelProviderAdapter(
+            call=OpenAICompatibleModelCall(
+                provider,
+                provider_identity=provider_identity,
+                model_identity=model_identity,
+            ),
+            max_attempts=2,
         )
 
     def _seed_task_package(self, workspace: Path, task: TaskSpec) -> None:

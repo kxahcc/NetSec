@@ -1,5 +1,5 @@
 import type { Localizer } from "../../i18n";
-import type { ModelAgentRole, RoleModelProviderStatus } from "../../types";
+import type { RoleModelProviderStatus } from "../../types";
 
 import {
   MODEL_AGENT_ROLES,
@@ -235,12 +235,22 @@ export const RISK_MODE_DESCRIPTION_KEYS: Record<string, string> = {
 
 export const ROLE_LABELS = MODEL_AGENT_ROLE_LABELS;
 
-export function roleLabel(role: ModelAgentRole, L: Localizer) {
-  return L(`settings.role.${role}.label`);
+export function roleLabel(role: string, L: Localizer) {
+  const v3Key = `runtimeV3.role.${role}.label`;
+  const v3Label = L(v3Key);
+  if (v3Label !== v3Key) return v3Label;
+  const legacyKey = `settings.role.${role}.label`;
+  const legacyLabel = L(legacyKey);
+  return legacyLabel === legacyKey ? role : legacyLabel;
 }
 
-export function roleDescription(role: ModelAgentRole, L: Localizer) {
-  return L(`settings.role.${role}.description`);
+export function roleDescription(role: string, L: Localizer) {
+  const v3Key = `runtimeV3.role.${role}.description`;
+  const v3Description = L(v3Key);
+  if (v3Description !== v3Key) return v3Description;
+  const legacyKey = `settings.role.${role}.description`;
+  const legacyDescription = L(legacyKey);
+  return legacyDescription === legacyKey ? "" : legacyDescription;
 }
 
 function localizedValue(L: Localizer, key: string, fallback: string): string {

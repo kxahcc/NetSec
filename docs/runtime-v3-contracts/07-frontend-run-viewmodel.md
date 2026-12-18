@@ -113,8 +113,8 @@ separate Host Pentest or Deep-Test workflow page:
 - `/host` redirects to `/tasks` and `/deeptest` redirects to `/analytics`;
   these redirects preserve bookmarks without retaining retired execution or
   presentation surfaces;
-- Settings contains only V3-backed operational controls: model routes, risk
-  mode, report language, MCP connectors, data/RAG, tool inventory, credential
+- Settings contains only V3-backed operational controls: model routes, report
+  language, MCP connectors, data/RAG, tool inventory, credential
   services and control-plane health. V2 sub-agent validators, worker limits,
   disconnected hooks/notifications, Host-learning probes and legacy
   archive/project-memory panels are removed from the product surface;
@@ -136,4 +136,26 @@ the console presenting it as a current workflow requirement. On narrow
 viewports, workspace overviews and project pickers use constrained grid tracks
 and shrinkable selectors; every primary workspace must have zero document
 horizontal overflow at 390×844.
+
+## Runtime V3 model-role configuration
+
+The Settings model-role surface is catalog-driven from the Runtime V3 runtime
+role catalog, not from the retired eight-role V2 pipeline list. The catalog
+contains three core roles (`main_agent`, `evidence_judge`,
+`objective_verifier`) and the domain Agent roles declared in
+`configs/runtime-v3-domain-agents.yaml`. The API exposes role definitions and
+resolved role profiles at `GET /model-provider/v3-roles`; role overrides use
+the existing PUT role-profile route with validation against the V3 catalog.
+
+Runtime V3 freezes role-specific model bindings at run creation: the primary
+domain Agent uses its own role profile (falling back to `main_agent`), Judge
+uses `evidence_judge`, Objective Verifier uses `objective_verifier`, and a
+delegated child Agent resolves the model of its delegated domain role. Legacy
+`host_pentest` / `evidence_judge` overrides from old configuration files are
+migrated to the V3 role names without overwriting explicit V3 profiles.
+
+System Settings contains only real service configuration. Per-engagement
+`risk_mode` authorization is removed from Settings and remains in the
+professional authorization/task entry. No local-only settings toggle may
+masquerade as a system configuration.
 

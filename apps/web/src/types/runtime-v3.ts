@@ -1,3 +1,5 @@
+import type { RoleModelProviderStatus } from "./system";
+
 export interface RuntimeV3RunSummary {
   run_id: string;
   task_id: string;
@@ -232,4 +234,21 @@ export interface RuntimeV3PackageInstallResponse {
   archive_bytes: number;
   file_count: number;
   extracted_bytes: number;
+}
+
+export interface RuntimeV3ModelRoleDefinition {
+  role: string;
+  group: "core" | "domain";
+  profile_id: string;
+  domains: string[];
+  task_types: string[];
+  summary: string;
+  skills: string[];
+  delegation_enabled: boolean;
+}
+
+export interface RuntimeV3ModelRoleCatalogResponse {
+  schema_version: string;
+  roles: RuntimeV3ModelRoleDefinition[];
+  role_profiles: RoleModelProviderStatus[];
 }

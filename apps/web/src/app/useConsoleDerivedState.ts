@@ -21,7 +21,6 @@ import type {
   HostRunRecord,
   HostTargetLoopStateResponse,
   MCPConnectorConfigResponse,
-  ModelAgentRole,
   ModelProviderStatus,
   QuotaStateResponse,
   RoleModelProviderStatus,
@@ -68,7 +67,7 @@ export function useConsoleDerivedState({
   currentEngagementId: string;
   quotaState: QuotaStateResponse | null;
   roleProfiles: RoleModelProviderStatus[];
-  selectedModelRole: ModelAgentRole;
+  selectedModelRole: string;
   mcpConnectorConfig: MCPConnectorConfigResponse | null;
   selectedMcpConnectorId: string;
   selectedMcpToolName: string;
@@ -123,7 +122,7 @@ export function useConsoleDerivedState({
     [mcpToolSchemas, selectedMcpConnectorId, selectedMcpToolName],
   );
   const hostModelProfile = useMemo(
-    () => roleProfiles.find((profile) => profile.role === "host_pentest") || null,
+    () => roleProfiles.find((profile) => profile.role === "main_agent") || null,
     [roleProfiles],
   );
   const hostModelReady = Boolean(hostModelProfile?.configured || modelProvider?.configured);

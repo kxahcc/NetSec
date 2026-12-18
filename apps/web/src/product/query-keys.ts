@@ -6,6 +6,7 @@ export const netsecQueryKeys = {
     runtimeConfig: ["netsec", "global", "runtime-config"] as const,
     modelProvider: ["netsec", "global", "model-provider"] as const,
     modelCapabilities: ["netsec", "global", "model-capabilities"] as const,
+    runtimeV3ModelRoles: ["netsec", "global", "runtime-v3-model-roles"] as const,
     mcpConnectors: ["netsec", "global", "mcp-connectors"] as const,
     agentFramework: ["netsec", "global", "agent-framework"] as const,
     engagements: ["netsec", "global", "engagements"] as const,

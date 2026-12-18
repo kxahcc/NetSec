@@ -3,8 +3,9 @@ import { ApiOutlined, FileSearchOutlined } from "@ant-design/icons";
 import { InputNumber } from "antd";
 
 import { Badge, Panel } from "../../components/ui";
+import { runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
 import { ModelRouteFields, applyModelProviderPreset, productProviderOptions } from "./model-route-fields";
-import { MODEL_AGENT_ROLES, PRODUCT_PROVIDER_PRESETS, providerFamilyLabel, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
+import { PRODUCT_PROVIDER_PRESETS, providerFamilyLabel, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
 import { ModelProviderCheckSummary, RoleProfileSummary, getBackendOptions, getProviderPresetMap } from "./settings-detail-panels";
 import type { SettingsPageProps } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
@@ -198,10 +199,12 @@ export function ModelProviderSettings({
 }
 
 export function RoleModelSettings({
+  L,
   t,
   locale,
   modelProviderCapabilities,
   roleProfiles,
+  runtimeV3ModelRoles,
   selectedModelRole,
   setSelectedModelRole,
   selectedRoleProfile,
@@ -211,10 +214,12 @@ export function RoleModelSettings({
   saveRoleModelProfile,
 }: Pick<
   SettingsPageProps,
+  | "L"
   | "t"
   | "locale"
   | "modelProviderCapabilities"
   | "roleProfiles"
+  | "runtimeV3ModelRoles"
   | "selectedModelRole"
   | "setSelectedModelRole"
   | "selectedRoleProfile"
@@ -226,35 +231,83 @@ export function RoleModelSettings({
   const providerPresetById = getProviderPresetMap(modelProviderCapabilities);
   const backendOptions = getBackendOptions(modelProviderCapabilities);
   const providerOptions = productProviderOptions();
+  const coreRoles = runtimeV3ModelRoles.filter((item) => item.group === "core");
+  const domainRoles = runtimeV3ModelRoles.filter((item) => item.group === "domain");
+  const selectedDefinition = runtimeV3ModelRoles.find((item) => item.role === selectedModelRole) || null;
 
   return (
     <Panel id="settings-roles" title={t("settings.roles.panelTitle")} eyebrow={t("settings.roles.panelEyebrow")} span="span-12">
       <div className="role-settings-layout">
-        <div className="role-profile-grid">
-          {MODEL_AGENT_ROLES.map((role) => {
-            const profile = roleProfiles.find((item) => item.role === role);
-            const selected = selectedModelRole === role;
-            return (
-              <Button type="text" className={`role-profile-card ${selected ? "selected" : ""}`} key={role} onClick={() => setSelectedModelRole(role)}>
-                <div>
-                  <strong>{roleLabel(role, t)}</strong>
-                  <span>{roleDescription(role, t)}</span>
+        <div className="role-profile-groups">
+          {[
+            { key: "core", title: L("runtimeV3.roles.group.core"), items: coreRoles },
+            { key: "domain", title: L("runtimeV3.roles.group.domain"), items: domainRoles },
+          ].map((group) => (
+            group.items.length ? (
+              <div className="role-profile-group" key={group.key}>
+                <p className="eyebrow">{group.title}</p>
+                <div className="role-profile-grid">
+                  {group.items.map((item) => {
+                    const role = item.role;
+                    const profile = roleProfiles.find((profile) => profile.role === role);
+                    const selected = selectedModelRole === role;
+                    const taskSummary = item.task_types.length
+                      ? item.task_types.map((type) => runtimeV3TaskTypeLabel(L, type)).join(" · ")
+                      : "";
+                    const description = taskSummary || roleDescription(role, L);
+                    return (
+                      <Button
+                        type="text"
+                        className={`role-profile-card ${selected ? "selected" : ""}`}
+                        key={role}
+                        onClick={() => setSelectedModelRole(role)}
+                      >
+                        <div>
+                          <strong>{roleLabel(role, L)}</strong>
+                          <span>{description}</span>
+                        </div>
+                        <Badge tone={profile?.configured ? "ok" : "warn"}>
+                          {profile?.inherit_default ? t("settings.roles.inherit") : profile?.configured ? t("settings.roles.override") : t("settings.roles.missing")}
+                        </Badge>
+                      </Button>
+                    );
+                  })}
                 </div>
-                <Badge tone={profile?.configured ? "ok" : "warn"}>
-                  {profile?.inherit_default ? t("settings.roles.inherit") : profile?.configured ? t("settings.roles.override") : t("settings.roles.missing")}
-                </Badge>
-              </Button>
-            );
-          })}
+              </div>
+            ) : null
+          ))}
         </div>
         <section className="settings-card">
           <div className="settings-section-head">
             <div>
               <p className="eyebrow">{t("settings.roles.editing")}</p>
-              <h3>{roleLabel(selectedModelRole, t)}</h3>
+              <h3>{roleLabel(selectedModelRole, L)}</h3>
             </div>
             {selectedRoleProfile ? <Badge tone={roleProfileTone(selectedRoleProfile)}>{routeSelectionLabel(selectedRoleProfile.selected_route, t)}</Badge> : null}
           </div>
+          {selectedDefinition ? (
+            <div className="soft-result-card">
+              <div className="runtime-v3-tag-row">
+                <Badge tone="info">
+                  {selectedDefinition.group === "core"
+                    ? L("runtimeV3.roles.group.core")
+                    : L("runtimeV3.roles.group.domain")}
+                </Badge>
+                {selectedDefinition.task_types.map((type) => (
+                  <Badge tone="neutral" key={type}>{runtimeV3TaskTypeLabel(L, type)}</Badge>
+                ))}
+                <Badge tone={selectedDefinition.delegation_enabled ? "ok" : "neutral"}>
+                  {selectedDefinition.delegation_enabled
+                    ? L("runtimeV3.roles.delegationEnabled")
+                    : L("runtimeV3.roles.delegationDisabled")}
+                </Badge>
+              </div>
+              <span>{roleDescription(selectedModelRole, L)}</span>
+              {selectedDefinition.skills.length ? (
+                <small>{L("runtimeV3.roles.skills")}: {selectedDefinition.skills.join(" · ")}</small>
+              ) : null}
+            </div>
+          ) : null}
           {selectedRoleProfile ? <RoleProfileSummary t={t} locale={locale} selectedRoleProfile={selectedRoleProfile} /> : null}
           <Form
             className="settings-antd-form"

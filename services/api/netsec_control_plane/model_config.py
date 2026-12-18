@@ -10,6 +10,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .runtime_v3_model_roles import (
+    is_runtime_v3_model_role,
+    runtime_v3_domain_model_role_names,
+    runtime_v3_model_role_names,
+)
+
 from agent.llm.litellm_provider import (
     litellm_api_base,
     litellm_custom_provider,
@@ -203,7 +209,7 @@ class ModelProviderCapabilityCatalog(BaseModel):
 class ModelProviderCheckRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    role: ModelAgentRole | None = None
+    role: str | None = Field(default=None, max_length=120)
     model_overrides: ModelProviderOverrides = Field(default_factory=ModelProviderOverrides)
     live_probe: bool = False
     include_tools: bool = True
@@ -219,7 +225,7 @@ class ModelRoleProfileDocument(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    role: ModelAgentRole
+    role: str
     inherit_default: bool = True
     #: Routing inheritance and budget inheritance are separate decisions. Old
     #: config files copied the then-current budget defaults into every role while
@@ -373,7 +379,7 @@ def _model_window_bounded_role_budget(
 class RoleModelProviderStatus(ModelProviderStatus):
     """Safe resolved runtime model policy for one Agent role."""
 
-    role: ModelAgentRole
+    role: str
     inherited_from_default: bool
     inherit_budget_default: bool = True
     profile_provider: str | None = None
@@ -519,14 +525,16 @@ class LocalModelConfigStore:
     def get_config_document(self, owner: str | None = None) -> ModelProviderConfigDocument:
         config_path, _secret_path = self.paths_for(owner)
         if not config_path.exists():
-            return ModelProviderConfigDocument(
-                provider=self.initial_defaults.provider,
-                backend=self.initial_defaults.backend,
-                model=self.initial_defaults.model,
-                base_url=self.initial_defaults.base_url,
-                api_path=self.initial_defaults.api_path,
-                auth_env=self.initial_defaults.auth_env,
-                role_profiles={role: default_role_profile(role) for role in MODEL_AGENT_ROLES},
+            return _with_default_role_profiles(
+                ModelProviderConfigDocument(
+                    provider=self.initial_defaults.provider,
+                    backend=self.initial_defaults.backend,
+                    model=self.initial_defaults.model,
+                    base_url=self.initial_defaults.base_url,
+                    api_path=self.initial_defaults.api_path,
+                    auth_env=self.initial_defaults.auth_env,
+                    role_profiles={},
+                )
             )
         with config_path.open("r", encoding="utf-8") as handle:
             payload = json.load(handle)
@@ -591,6 +599,9 @@ class LocalModelConfigStore:
 
     def list_role_statuses(self, owner: str | None = None) -> tuple[RoleModelProviderStatus, ...]:
         return tuple(self.get_role_status(role, owner=owner) for role in MODEL_AGENT_ROLES)
+
+    def list_v3_role_statuses(self, owner: str | None = None) -> tuple[RoleModelProviderStatus, ...]:
+        return tuple(self.get_role_status(role, owner=owner) for role in runtime_v3_model_role_names())
 
     def get_role_profile(
         self,
@@ -1248,7 +1259,7 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
     # recorded per-claim tool usage rather than picked round: measured p50/p90/
     # p95/max were host_pentest 7/119/140/213, web_asset_intelligence 8/19/29/35,
     # evidence_judge 21/-/-/24, knowledge 9/13/15/15.
-    defaults: dict[ModelAgentRole, dict[str, int | float | str | None]] = {
+    defaults: dict[str, dict[str, int | float | str | None]] = {
         "supervisor": {
             "temperature": 0.2,
             "max_context_tokens": 131072,
@@ -1341,7 +1352,23 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
     for values in defaults.values():
         values.setdefault("reasoning_effort", "low")
     defaults["report_writer"]["reasoning_effort"] = "high"
-    values = defaults[role_name]
+    if role_name == "main_agent":
+        values = {
+            **defaults["host_pentest"],
+            "notes": "Primary Runtime V3 Agent. Understands the objective, plans, selects capabilities, delegates when useful and drives the run to an evidence-bound result.",
+        }
+    elif role_name == "objective_verifier":
+        values = {
+            **defaults["evidence_judge"],
+            "notes": "Independent Runtime V3 objective verifier. Confirms the requested deliverable and external evaluator verdict without inventing evidence.",
+        }
+    elif role_name in runtime_v3_domain_model_role_names():
+        values = {
+            **defaults["host_pentest"],
+            "notes": "Runtime V3 domain Agent. Applies domain guidance and Skills to the objective while choosing capabilities, delegation and evidence-backed conclusions.",
+        }
+    else:
+        values = defaults[role_name]
     return ModelRoleProfileDocument(role=role_name, **values)
 
 
@@ -1433,20 +1460,35 @@ def _is_configured(
 
 
 def _with_default_role_profiles(document: ModelProviderConfigDocument) -> ModelProviderConfigDocument:
-    profiles: dict[str, ModelRoleProfileDocument] = {role: default_role_profile(role) for role in MODEL_AGENT_ROLES}
+    profiles: dict[str, ModelRoleProfileDocument] = {
+        role: default_role_profile(role)
+        for role in (*MODEL_AGENT_ROLES, *runtime_v3_model_role_names())
+    }
+    persisted: dict[str, ModelRoleProfileDocument] = {}
     for raw_role, profile in document.role_profiles.items():
         role = _validate_role(raw_role)
         if profile.role != role:
             profile = profile.model_copy(update={"role": role})
-        profiles[role] = profile
+        persisted[role] = profile
+    # Runtime V3 previously bound its planner to the legacy host_pentest role
+    # and its verifier to evidence_judge. Preserve explicit operator overrides
+    # when migrating to the V3 role names, without overwriting a V3 profile.
+    if "main_agent" not in persisted and "host_pentest" in persisted:
+        profiles["main_agent"] = persisted["host_pentest"].model_copy(update={"role": "main_agent"})
+    if "objective_verifier" not in persisted and "evidence_judge" in persisted:
+        profiles["objective_verifier"] = persisted["evidence_judge"].model_copy(
+            update={"role": "objective_verifier"}
+        )
+    profiles.update(persisted)
     return document.model_copy(update={"role_profiles": profiles})
 
 
-def _validate_role(role: ModelAgentRole | str) -> ModelAgentRole:
+def _validate_role(role: ModelAgentRole | str) -> str:
     normalized = str(role or "").strip()
-    if normalized not in MODEL_AGENT_ROLES:
-        raise ValueError(f"unsupported model role {role!r}; expected one of {', '.join(MODEL_AGENT_ROLES)}")
-    return normalized  # type: ignore[return-value]
+    if normalized in MODEL_AGENT_ROLES or is_runtime_v3_model_role(normalized):
+        return normalized
+    expected = (*MODEL_AGENT_ROLES, *runtime_v3_model_role_names())
+    raise ValueError(f"unsupported model role {role!r}; expected one of {', '.join(expected)}")
 
 
 def _validate_role_profile(profile: ModelRoleProfileDocument) -> None:

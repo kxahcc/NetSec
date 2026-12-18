@@ -38,6 +38,7 @@ import type {
   MissionListResponse,
   ModelProviderCapabilityCatalog,
   ModelProviderStatusResponse,
+  RuntimeV3ModelRoleCatalogResponse,
   OperatorIntakeHistoryResponse,
   QuotaStateResponse,
   ReportResponse,
@@ -108,6 +109,12 @@ export function useConsoleQueryState({
     global.modelCapabilities,
     () => api.modelProviderCapabilities() as Promise<ModelProviderCapabilityCatalog>,
     isSettings,
+  );
+  const runtimeV3ModelRoles = useSafeQuery(
+    global.runtimeV3ModelRoles,
+    () => api.runtimeV3ModelRoles() as Promise<RuntimeV3ModelRoleCatalogResponse>,
+    true,
+    { refetchInterval: backgroundAwareInterval(60_000) },
   );
   const mcpConnectors = useSafeQuery(
     global.mcpConnectors,
@@ -309,7 +316,8 @@ export function useConsoleQueryState({
     health: pickNullable(health.data, null),
     systemStatus: pickNullable(systemStatus.data, null),
     modelProvider: pickNullable(modelProvider.data, null)?.model_provider ?? null,
-    roleProfiles: pickList(modelProvider.data, [], (value) => value?.role_profiles || []),
+    roleProfiles: pickList(runtimeV3ModelRoles.data, [], (value) => value?.role_profiles || []),
+    runtimeV3ModelRoles: pickList(runtimeV3ModelRoles.data, [], (value) => value?.roles || []),
     modelProviderCapabilities: pickNullable(modelCapabilities.data, null),
     mcpConnectorConfig: pickNullable(mcpConnectors.data, null),
     engagements: pickList(engagements.data, [], (value) => value?.engagements || []),

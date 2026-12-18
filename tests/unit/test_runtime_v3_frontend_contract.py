@@ -346,6 +346,35 @@ def test_task_center_default_project_filter_is_not_a_search_term() -> None:
     assert 'ctx.setTaskCenterProjectFilter(engagementId)' not in workspace_elements
 
 
+def test_settings_role_models_use_runtime_v3_catalog_not_legacy_roles() -> None:
+    settings_page = (WEB / "features" / "settings" / "SettingsPage.tsx").read_text(
+        encoding="utf-8"
+    )
+    model_sections = (
+        WEB / "features" / "settings" / "model-settings-sections.tsx"
+    ).read_text(encoding="utf-8")
+    query_state = (WEB / "app" / "useConsoleQueryState.ts").read_text(
+        encoding="utf-8"
+    )
+    api = (WEB / "api.ts").read_text(encoding="utf-8")
+    settings_support = (
+        WEB / "features" / "settings" / "settings-support.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "runtimeV3ModelRoles" in settings_page
+    assert "runtimeV3ModelRoles" in model_sections
+    assert "runtimeV3.roles.group.core" in model_sections
+    assert "runtimeV3.roles.group.domain" in model_sections
+    assert "runtimeV3TaskTypeLabel" in model_sections
+    assert "MODEL_AGENT_ROLES" not in settings_page
+    assert "MODEL_AGENT_ROLES" not in model_sections
+    assert "api.runtimeV3ModelRoles()" in query_state
+    assert 'runtimeV3ModelRoles: () => requestJson("/model-provider/v3-roles")' in api
+    assert "runtimeV3.role.${role}.label" in settings_support
+    assert "settings-risk" not in settings_page
+    assert "RiskModeSettings" not in settings_page
+
+
 def test_runtime_v3_cockpit_restores_conversation_hierarchy_and_compact_composer() -> None:
     cockpit = (WEB / "features" / "cockpit" / "AgentCockpitPage.tsx").read_text(
         encoding="utf-8"

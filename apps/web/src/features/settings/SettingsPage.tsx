@@ -17,12 +17,11 @@ import {
   McpConnectorSettings,
   ModelProviderSettings,
   ReportSettings,
-  RiskModeSettings,
   RoleModelSettings,
 } from "./settings-sections";
 import { CredentialProvidersPanel } from "./CredentialProvidersPanel";
 import { RuntimeDataSettings } from "./runtime-data-settings";
-import { MODEL_AGENT_ROLES, storageBackendLabel } from "./settings-support";
+import { storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
 
 export function SettingsPage(props: SettingsPageProps) {
@@ -39,8 +38,7 @@ export function SettingsPage(props: SettingsPageProps) {
     modelProviderCapabilities,
     modelProviderCheck,
     roleProfiles,
-    riskModeLabel,
-    engagementForm,
+    runtimeV3ModelRoles,
     mcpConnectorConfig,
     knowledgeCatalog,
     knowledgeIndexRuns,
@@ -79,13 +77,17 @@ export function SettingsPage(props: SettingsPageProps) {
   const databaseMode = runtimeDatabase?.mode || systemStatus?.runtime?.database_mode;
   const latestKnowledgeIndex = knowledgeIndexRuns[0] || null;
   const configuredRoleCount = roleProfiles.filter((profile) => profile.configured).length;
-  const roleCount = MODEL_AGENT_ROLES.length;
-  const roleRouteStatus = L("settings.roles.roleCount", { count: roleCount });
-  const roleRouteDetail = configuredRoleCount === roleCount
-    ? L("settings.roles.allActive", { count: roleCount })
-    : modelProvider?.configured
-      ? L("settings.roles.activeCount", { active: configuredRoleCount, total: roleCount })
-      : L("settings.roles.waitingForDefault", { count: roleCount });
+  const roleCount = runtimeV3ModelRoles.length;
+  const roleRouteStatus = roleCount
+    ? L("settings.roles.roleCount", { count: roleCount })
+    : L("common.loading");
+  const roleRouteDetail = roleCount === 0
+    ? L("common.loading")
+    : configuredRoleCount === roleCount
+      ? L("settings.roles.allActive", { count: roleCount })
+      : modelProvider?.configured
+        ? L("settings.roles.activeCount", { active: configuredRoleCount, total: roleCount })
+        : L("settings.roles.waitingForDefault", { count: roleCount });
   const mcpMetrics = mcpConnectorConfig?.metrics || {};
   const vectorIndexReady = Boolean(latestKnowledgeIndex?.embedding_count);
   const knowledgeSourceReady = knowledgeCatalog.length > 0;
@@ -150,16 +152,9 @@ export function SettingsPage(props: SettingsPageProps) {
     {
       id: "settings-roles",
       title: L("generated.roleRoutes"),
-      ready: configuredRoleCount === roleCount,
+      ready: roleCount > 0 && configuredRoleCount === roleCount,
       status: roleRouteStatus,
       detail: roleRouteDetail,
-    },
-    {
-      id: "settings-risk",
-      title: L("generated.riskMode"),
-      ready: Boolean(engagementForm.riskMode),
-      status: riskModeLabel(engagementForm.riskMode),
-      detail: riskModeLabel(engagementForm.riskMode),
     },
     {
       id: "settings-report",
@@ -287,7 +282,6 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-connection" ? <ControlPlaneSettings {...props} /> : null}
             {activeSection === "settings-model" ? <ModelProviderSettings {...props} /> : null}
             {activeSection === "settings-roles" ? <RoleModelSettings {...props} /> : null}
-            {activeSection === "settings-risk" ? <RiskModeSettings {...props} /> : null}
             {activeSection === "settings-report" ? <ReportSettings L={L} t={t} /> : null}
             {activeSection === "settings-mcp" ? <McpConnectorSettings {...props} /> : null}
             {activeSection === "settings-data" ? <RuntimeDataSettings {...props} /> : null}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from netsec_runtime_v3_contracts import (
     DelegationBudget,
@@ -28,12 +28,14 @@ class InProcessDelegationPort:
         capabilities: Sequence[Any],
         domain_agents: RuntimeV3DomainAgentRegistry,
         max_provider_retries: int = 1,
+        model_for_role: Callable[[str], Any] | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
         self.capabilities = tuple(capabilities)
         self.domain_agents = domain_agents
         self.max_provider_retries = max(0, int(max_provider_retries))
+        self.model_for_role = model_for_role
 
     def _surface_for_role(self, role: str):
         for surface in self.domain_agents.surfaces:
@@ -76,7 +78,11 @@ class InProcessDelegationPort:
             delegation_depth=depth,
         )
         child = AgentKernel(
-            model=self.model,
+            model=(
+                self.model_for_role(surface.profile.role)
+                if self.model_for_role is not None
+                else self.model
+            ),
             tools=self.tools,
             capabilities=self.capabilities,
             context_builder=RuntimeV3ContextBuilder().with_role_catalog(

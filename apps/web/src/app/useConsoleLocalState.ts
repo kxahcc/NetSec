@@ -15,7 +15,6 @@ import type {
   KnowledgeSourceDiffResponse,
   KnowledgeSourceVersionRecord,
   LayeredQuotas,
-  ModelAgentRole,
 } from "../types";
 
 const REPORT_SCOPE_STORAGE_KEY = "netsec.v2.reportScope";
@@ -27,7 +26,7 @@ export function useConsoleLocalState({
 }) {
   const [apiBase, setApiBaseState] = useState(() => getApiBase());
   const [apiBaseDraft, setApiBaseDraft] = useState(() => getApiBase());
-  const [selectedModelRole, setSelectedModelRole] = useState<ModelAgentRole>("host_pentest");
+  const [selectedModelRole, setSelectedModelRole] = useState<string>("main_agent");
   const [selectedMcpConnectorId, setSelectedMcpConnectorId] = useState("");
   const [selectedMcpToolName, setSelectedMcpToolName] = useState("");
   const [blankConversationIntent, setBlankConversationIntent] = useState(readStoredBlankConversationIntent);

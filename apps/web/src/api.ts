@@ -444,6 +444,7 @@ export const api = {
     }),
   modelProvider: () => requestJson("/model-provider"),
   modelProviderCapabilities: () => requestJson("/model-provider/capabilities"),
+  runtimeV3ModelRoles: () => requestJson("/model-provider/v3-roles"),
   checkModelProvider: (body: unknown) =>
     requestJson("/model-provider:check", {
       method: "POST",
