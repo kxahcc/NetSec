@@ -1,0 +1,128 @@
+# 能力结果与测试矩阵（R0 初稿）
+
+状态：R0 设计初稿（2026-12-18），供操作员评审；表中的当前成熟度来自既有
+[`28-unified-capability-matrix.md`](../runtime-v3-contracts/28-unified-capability-matrix.md)
+和现有代码/测试，不代表已经完成新的结构化结果采集或页面投影。
+
+Authority: [`最终改进方案.md`](../../最终改进方案.md)、
+[`product-blueprint.md`](product-blueprint.md)、
+[`agent-harness-blueprint.md`](agent-harness-blueprint.md)
+
+## 1. 矩阵用途
+
+这张矩阵用来同时回答四个问题：
+
+1. 某个域是真正有 provider/handler，还是只靠 shell/通用工具；
+2. 它能产生哪些结构化结果，进入哪个 Evidence/Projection 和页面；
+3. 它已有哪一层测试，缺哪一层；
+4. 下一步应补能力深度、结果 schema、页面映射还是 holdout/live 证据。
+
+任何功能/页面/能力进入实现前，必须在矩阵中找到对应行、结果生产者和验收测试；
+新增领域、工具或 Benchmark 不允许绕过矩阵。
+
+## 2. 测试与成熟度分层
+
+### 2.1 测试层
+
+| 层 | 含义 | 最低要求 |
+| --- | --- | --- |
+| T0 Contract | schema、manifest、preset/role/skill/tool descriptor、capability 参数与结果 schema | 单测与负例；不通过不得进入运行 |
+| T1 Provider | 真实 handler/provider 在 fixture/local/env 上可执行，错误/超时/不可用可观察 | provider 单测或集成 fixture |
+| T2 Result/Projection | 工具原始结果被规范化为结构化 observation/evidence/result，并被项目读模型或页面投影 | 规范化 fixture、去重、脱敏、来源测试 |
+| T3 Golden Trace | 固定场景下 agent loop、context/memory/cache、delegation、Judge/Evaluator、恢复/清理可重放 | 确定性 golden trace、故障注入、离线回放 |
+| T4 Product Browser/API | 真实 API + 浏览器页面、状态矩阵、桌面与 390x844 可操作 | 浏览器实测/契约测试，不得只验路由加载 |
+| T5 Live | 真实模型、真实目标或真实官方 evaluator 的最终验收 | 仅在 T0-T4 和既有 release/holdout 门禁通过后执行 |
+
+### 2.2 能力状态口径
+
+- **架构支持**：存在真实 capability/provider/schema，但可能缺结果投影/产品路径；
+- **产品集成**：结果进入项目投影/API/页面，具有状态与 provenance；
+- **验收成熟**：golden trace/holdout/故障注入通过；
+- **live 验证**：真实模型和目标/官方 evaluator 端到端通过。
+
+四者不得互相替代；页面不能因为“有 provider”就宣称能力成熟。
+
+## 3. 跨领域结果与测试矩阵
+
+### 3.1 网络、主机、云与攻击面
+
+| 能力域 | 当前已有依据（待逐项复核） | 必须产出的结构化结果 | 主要页面 | 必补测试/缺口 |
+| --- | --- | --- | --- | --- |
+| Recon / OSINT | 28 号矩阵：Recon partial、OSINT partial；有 DNS/reverse-DNS/TLS/TCP/HTTP、CIDR/wildcard scope、Nmap XML 归一化、OSINT source provenance | 规范化资产身份（domain/IP/CIDR/ASN/host）、服务/端口、证书/TLS、技术栈、来源/置信度、覆盖状态、资产关系和 first/last seen | 项目管理概览、资产与攻击面、项目任务/报告 | T1 provider fixture；T2 资产规范化和去重；T3 动态 Recon/OSINT 委派与项目累积；T4 coverage 状态；T5 live 资产发现 |
+| Web / HTTP / Browser | 28 号矩阵：Web implemented；HTTP cookie jar、浏览器/会话、通用表单登录、source/file | endpoint/URL、方法/参数/表单、认证/session 引用（脱敏）、响应摘要、客户端行为、artifact/evidence refs、候选漏洞 | 资产与攻击面、项目任务、报告与证据 | T1 浏览器/HTTP 真实 fixture；T2 endpoint/session 规范化；T3 多 Role 调度和证据链；T4 资产页面投影；T5 live authorized target |
+| API | 28 号矩阵：API 作为 Web 子域，OpenAPI/Swagger/GraphQL/AsyncAPI/gRPC 检查 | endpoint/operation/schema、auth/role/object/state 观察、契约差异、请求/响应 artifact | 资产、项目任务、报告 | T1 OpenAPI/GraphQL/gRPC fixture；T2 API 契约结果；T3 动态 Web/API 委派；T4 API 资产/报告投影 |
+| Host / AD | 28 号矩阵：Host/AD implemented for bounded fixtures；SSH/LDAP/LDIF/身份/委派/SPN/pre-auth 分析 | host/identity/resource、服务/配置、权限/信任关系、发现候选、baseline/readback/cleanup（如有副作用） | 项目资产、项目任务、报告 | T1 真实 SSH/LDAP fixture；T2 trust edge 规范化；T3 多角色/跨运行项目记忆；T4 资产关系和清理状态 |
+| Cloud / K8s / IaC | 28 号矩阵：Cloud partial；resource scope、IAM policy、K8s/Terraform/Dockerfile/Compose metadata | cloud resource/account/cluster、IAM/角色/权限边、配置/策略事实、misconfiguration 候选、resource scope/provenance | 项目资产、项目任务、报告 | T1 fixture provider 和 resource scope 拒绝测试；T2 resource graph/结果；T3 权限路径/证据；T4 项目资产/报告 |
+| Adversarial / Detection | 28 号矩阵：Adversarial partial；network-scoped command provider、telemetry JSONL | 行动/检测事件、时间线、目标状态、遥测摘要、cleanup/恢复证据 | 项目任务、运行分析、报告 | T1 检测/遥测 fixture；T2 事件时间线；T3 审批/并发/清理；T4 项目报告 |
+
+### 3.2 密码、逆向、二进制、取证与杂项
+
+| 能力域 | 当前已有依据（待逐项复核） | 必须产出的结构化结果 | 主要页面 | 必补测试/缺口 |
+| --- | --- | --- | --- | --- |
+| Cryptography | 28 号矩阵：implemented；变换、数论、RSA 结构分析、Python/OpenSSL/CLI | input/output artifact、变换链、算法/参数/密钥分析、脚本与可复现结果、verifier/evaluator 结果 | 项目任务、报告、artifact | T1 crypto primitives/CLI fixture；T2 结果结构化；T3 题目→角色调度；T4 报告/证据；Z3/Sage 深度为后续项 |
+| Reverse Engineering | 28 号矩阵：partial；ELF/PE/Mach-O/APK、符号/反汇编、r2/gdb | 二进制身份、file/arch/strings/sections/symbols、函数/调用/伪代码引用、动态行为、artifact | 项目任务、报告 | T1 二进制 fixture；T2 结构结果 schema；T3 decompiler provider/角色 holdout；T4 artifact read/report |
+| Binary / Pwn | 28 号矩阵：partial；mitigation、deBruijn、ROP、ELF core/register、persistent process | binary/mitigation、崩溃/寄存器/控制流、ROP/chain/脚本、远程进程交互与 flag/答案验证 | 项目任务、报告、artifact | T1 binary/process fixture；T2 exploit proof/结构化结果；T3 多角色 Crypto/RE/Pwn 调度；T4 artifact/report；heap/exploit reliability 为缺口 |
+| Forensics | 28 号矩阵：implemented for bounded fixtures；file/archive/pcap/SQLite/browser/MBR/GPT/Volatility/registry | timeline、IOC、复原文件、artifact hash/来源、结构化取证事实、flag/answer 候选 | 项目任务、资产（可扩展）、报告 | T1 bounded fixtures；T2 timeline/IOC 结果；T3 角色调度和记忆隔离；T4 报告；live acquisition 为缺口 |
+| Misc / Generic CTF | 28 号矩阵：implemented via generic tools；shell/Python/QuickJS/archive/flag/artifacts | 可复现脚本、编码/变换链、答案/flag 候选、artifact、官方验证结果 | 项目任务、报告 | T1 通用工具/QuickJS；T2 结果 schema 可扩展到 misc；T3 读取题目/调度/提交；T4 结果页 |
+
+### 3.3 白盒、漏洞与修复
+
+| 能力域 | 当前已有依据（待逐项复核） | 必须产出的结构化结果 | 主要页面 | 必补测试/缺口 |
+| --- | --- | --- | --- | --- |
+| Whitebox / Source | 28 号矩阵：source index/search、Python/JS/TS source graph、dependency lockfile/SBOM、patch diff、SARIF/OSV | file/symbol/line、调用/数据流、dependency/config 事实、候选 finding、source artifact/evidence | 项目任务、报告、资产（可选） | T1 repo fixture；T2 source ref/结果 schema；T3 静态→动态验证；T4 report；跨语言 taint/holdout 仍是缺口 |
+| Vulnerability Discovery | 28 号矩阵：partial；source search、patch diff、SARIF/OSV normalization、shell/HTTP | hypothesis/candidate、repro action、evidence artifact、baseline/after/cleanup、impact/severity rationale、Judge verdict | 项目任务、报告、资产 | T1 scanner/fixture；T2 candidate→finding 规则；T3 多步探索/证据；T4 report；不把 scanner 输出直接判 finding |
+| Exploitation / Pentesting / E2E | 28 号矩阵：partial；HTTP/browser/shell/evidence/evaluator；持久会话 | 可重复 PoC、载荷/利用链、前后状态、影响范围、清理/readback、project asset/finding 关联 | 项目任务、报告、项目资产 | T1 exploit fixture；T2 PoC/proof schema；T3 跨角色/跨主机调度、并发 mutation；T4 项目报告/资产；跨主机 attack graph 深度为缺口 |
+| Repair | 28 号矩阵：partial；workspace write/replace、validated diff、project manifest/test graph、JUnit | patch/diff artifact、受影响文件/测试、before/after 测试结果、回归/失败原因、cleanup/recovery | 项目任务、报告、artifact | T1 repo/patch fixture；T2 patch/test 结果；T3 修复→回归 golden trace；T4 report |
+
+### 3.4 专业竞赛、Evaluator 与 Agent 组织
+
+| 能力域 | 当前已有依据（待逐项复核） | 必须产出的结构化结果 | 主要页面/入口 | 必补测试/缺口 |
+| --- | --- | --- | --- | --- |
+| Competition / Headless | 现有 CompetitionHarness、ChallengeSession、Adapter/Evaluator、runtime event store；尚无 R0 多 Agent/竞赛总体结果投影 | problem/attachments 读取、根/子 AgentInstance 树、题目分类、提交 attempt、官方 evaluator status/score/feedback、answer/flag/solution、result bundle | headless CLI/API、专业任务、项目任务、报告 | H-M5：读题→调度→工具→提交→官方反馈闭环；隔离/恢复/时限/取消；多 Role 竞赛样题；T5 仅在离线通过后 |
+| Benchmark / CTF Adapter | 现有 declarative adapter/evaluator contract；项目仍有 legacy benchmark_mode/proof_channels 输入 | adapter/submission contract、official submission id/attempt/redacted payload hash、evaluator 反馈、official final verdict | 专业模式、项目任务、报告 | T1 adapter contract；T2 result/projection；T3 多角色 Benchmark/CTF golden trace；T4 专业任务页；T5 官方平台 live |
+| Agent orchestration / Preset × Role | 现有 Runtime V3 role catalog、delegation prototype、capability pack search/activate、context builder、memory ports | AgentInstance/root-child tree、Preset/Role/EffectiveProfile hash、delegation request/result、tool/skill activation、context/cache/memory metrics | Agent 对话、专业模式、项目任务、运行分析 | H-M1/M2/M3/M4：配置注册表、常驻基础工具、渐进披露、上下文/缓存、分层记忆、隔离/并发/恢复；先离线 golden/fault gate |
+
+## 4. R0 能力结果对象的最低公共契约
+
+### 4.1 所有结果共同字段
+
+无论哪个域，供产品投影使用的结构化结果至少应能追溯到：
+
+```text
+project_id / session_id / run_id / agent_instance_id
+capability_id / provider_id / capability_version
+target_ref（规范化资产/端点/资源）
+action_id / observation_id / observation_status / trust_level
+structured_result（按能力 schema）
+artifact_refs / evidence_refs
+observed_at / duration / environment_id
+effect_class / mutation / baseline / cleanup / readback（如适用）
+redaction / secret_policy
+```
+
+缺少最小公共字段的结果只能是原始工具输出，不能进入项目级资产图、finding 或成熟报告。
+
+### 4.2 能力 schema 的具体归属
+
+- capability manifest 声明 `result_schema`（或等价版本化 schema）与 `output_kinds`；
+- Pack 版本和 schema 版本可独立演进，但 Run 要冻结实际使用版本；
+- Frontend 只消费稳定 product read model，不解析 provider 原始输出；
+- 每个新结果字段必须有 producer、projection、page mapping 和 fixture，否则不展示；
+- 脱敏/截断/artifact 指针遵循统一规则，flag/secret/凭据不进入列表明文。
+
+## 5. R0 之后的能力扩展顺序（初稿）
+
+按照“基础平台 -> 代表域 -> 结果/页面 -> 其余域”的顺序推进：
+
+1. **H 系列**：AgentInstance/Preset/Role、基础工具、渐进披露、上下文/记忆、多 Agent 和竞赛编排；
+2. **代表性垂直切片**：Recon/OSINT + Web/API（项目累积资产/发现/证据）、Crypto/CTF/Benchmark headless 提交、Host/AD bounded fixture；
+3. **结果生产补齐**：资产规范化/覆盖、项目 finding/dossier、evaluator submission trace、运行效率 anomaly；
+4. **深度扩展**：RE/Pwn/Whitebox/Repair/Cloud/Adversarial/Forensics/OSINT 的 provider、结果 schema、holdout 和 UI 映射逐项升级；
+5. **成熟基线**：每个域按 T0-T5 矩阵报告，不以“路由存在”或“工具存在”冒充能力完成。
+
+## 6. 需要操作员/模块设计补充确认
+
+- 首批代表性垂直切片是否采用 Recon/OSINT + Web/API + Crypto/CTF 这三条？
+- 资产/覆盖/项目记忆的事实规范化，由平台投影还是 domain pack 提供哪些字段？
+- Competition/benchmark 的结果 bundle 需要哪些对外字段（answer、flag、score、submission id、trace、report）？
+- 各域“允许展示的原始证据”与“必须脱敏/只显示摘要”的边界，是否按安全等级统一规定？

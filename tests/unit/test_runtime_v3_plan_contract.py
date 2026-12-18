@@ -30,6 +30,12 @@ PRODUCT_BLUEPRINT = ROOT / "docs" / "design" / "product-blueprint.md"
 PRODUCT_BLUEPRINT_AUDIT = (
     ROOT / "docs" / "audit" / "product-blueprint-audit-2026-12-18.md"
 )
+HARNESS_BLUEPRINT = ROOT / "docs" / "design" / "agent-harness-blueprint.md"
+R0_DECISIONS = ROOT / "docs" / "design" / "r0-design-decisions.md"
+CAPABILITY_RESULT_MATRIX = (
+    ROOT / "docs" / "design" / "capability-result-test-matrix.md"
+)
+R0_AUDIT = ROOT / "docs" / "audit" / "r0-design-audit-2026-12-18.md"
 
 
 def test_runtime_v3_plan_is_the_authoritative_document() -> None:
@@ -251,7 +257,7 @@ def test_product_blueprint_is_the_supported_overall_product_baseline() -> None:
     assert "../design/product-blueprint.md" in frontend_contract
 
     for marker in (
-        "Status: overall design baseline accepted after audit (2026-12-18).",
+        "Status: R0 multi-agent product baseline (2026-12-18); overall structure accepted, R0 Harness/decision review in progress.",
         "### 3.4 WorkSession kinds",
         "`agent_chat`",
         "`professional_task`",
@@ -268,4 +274,52 @@ def test_product_blueprint_is_the_supported_overall_product_baseline() -> None:
     assert "The overall product blueprint passes the structural design audit" in audit
     assert "The current implementation is not yet aligned" in audit
     assert "No live run was started" in audit
+
+
+def test_r0_harness_design_package_is_linked_and_still_reviewable() -> None:
+    plan = " ".join(PLAN.read_text(encoding="utf-8-sig").split())
+    product = " ".join(PRODUCT_BLUEPRINT.read_text(encoding="utf-8").split())
+    harness = " ".join(HARNESS_BLUEPRINT.read_text(encoding="utf-8").split())
+    decisions = " ".join(R0_DECISIONS.read_text(encoding="utf-8").split())
+    matrix = " ".join(CAPABILITY_RESULT_MATRIX.read_text(encoding="utf-8").split())
+    audit = " ".join(R0_AUDIT.read_text(encoding="utf-8").split())
+    design_index = (ROOT / "docs" / "design" / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+    for path in (
+        HARNESS_BLUEPRINT,
+        R0_DECISIONS,
+        CAPABILITY_RESULT_MATRIX,
+        R0_AUDIT,
+    ):
+        assert path.is_file(), path
+
+    assert "docs/design/agent-harness-blueprint.md" in plan
+    assert "docs/design/r0-design-decisions.md" in plan
+    assert "docs/audit/r0-design-audit-2026-12-18.md" in plan
+    assert "agent-harness-blueprint.md" in design_index
+    assert "r0-design-decisions.md" in design_index
+    assert "capability-result-test-matrix.md" in design_index
+
+    assert "AgentInstance" in product
+    assert "3.4.1 AgentInstantiation and Preset" in product
+    for marker in (
+        "Run 与 AgentInstance 的关系",
+        "ExecutionPreset",
+        "Level 0：常驻基础工具层",
+        "四层作用域",
+        "Prompt 与 Description Registry",
+        "竞赛/headless 端到端路径",
+    ):
+        assert marker in harness, marker
+
+    assert "状态：打开" in decisions
+    for number in range(1, 9):
+        assert f"D-0{number}" in decisions
+
+    assert "T0 Contract" in matrix
+    assert "T5 Live" in matrix
+    assert "状态：R0 文档包已完成内部审计" in audit
+    assert "R0 尚未退出" in audit
 

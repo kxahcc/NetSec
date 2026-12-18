@@ -1,11 +1,17 @@
 # NetSec Agent V3 Product Blueprint
 
-Status: overall design baseline accepted after audit (2026-12-18).  
+Status: R0 multi-agent product baseline (2026-12-18); overall structure
+accepted, R0 Harness/decision review in progress.
 Authority: root [`最终改进方案.md`](../../最终改进方案.md). This document is the
 maintained product/UI supporting design for entities, page responsibilities,
 operator workflows and collected result surfaces. Runtime execution, evidence,
 authority and terminal semantics remain governed by
 [`docs/runtime-v3-contracts/`](../runtime-v3-contracts/README.md).
+
+R0 multi-agent/Harness execution details are defined in
+[`agent-harness-blueprint.md`](agent-harness-blueprint.md); cross-domain
+structured results and verification layers are defined in
+[`capability-result-test-matrix.md`](capability-result-test-matrix.md).
 
 This blueprint defines the overall product model. Each module below still needs
 its own detailed design before implementation; page layout, endpoint payloads,
@@ -122,7 +128,8 @@ Project (persistent authorization and result container)
 | Project | Persistent authorization and results container | Created/edited by operator or Agent Chat confirmation; never destroyed by a run | Control-plane project owner | Existing `Engagement` + immutable `ScopeSnapshot`; product label becomes Project |
 | Project Resource Policy | Project-level subset/allowlist and non-secret binding of global resources | Edited in Project Management (or explicit approval from Agent Chat) | Control-plane project configuration | Future explicit project binding; today partially scattered in Mission/conversation events |
 | WorkSession | Operator work context: `agent_chat` or `professional_task` | Persistent; can own multiple Runs; independent from other session kinds | Control-plane product session layer | Future first-class product session; current V2 Mission/Conversation is not sufficient as the product model |
-| Run | One immutable execution attempt under a project and WorkSession | Planned -> running/paused -> terminal | Runtime V3 event store | Existing Runtime V3 Run/event/SQLite store |
+| Run | One immutable execution and evidence/terminal attempt under a project and WorkSession | Planned -> running/paused -> terminal | Runtime V3 event store | Existing Runtime V3 Run/event/SQLite store |
+| AgentInstance | One actor inside a Run: root or delegated specialist with its own Preset, Role, objective, context, memory, tools and budget | Created at Run start or delegation; frozen binding; terminal with its task | Harness/runtime provenance over the same Run event stream | Requires R0/R1 provenance extension; current delegation is only an in-process prototype |
 | Delivery/Verification Contract | How this professional task defines a deliverable and who accepts it | Frozen for a Run; editing creates a new version/session activity | Declarative adapter/outcome/evaluator contract on the TaskSpec/Run | Existing adapter/evaluator/OutcomeContract; product read projection still incomplete |
 | Evidence / Claim / Verdict / Finding | Run-level proof chain and Judge-accepted conclusions | Append-only within Run | Runtime V3 EvidenceLedger/Judge event stream | Existing Runtime V3 contracts and ViewModel |
 | Project Asset Projection | Canonical project-level inventory and observed surface | Rebuilt/updated from normalized observations across Runs | Project read-model projection, derived from Run observations | Not yet first-class in V3 product read model |
@@ -163,6 +170,41 @@ session provenance and immutable configuration; the product read layer uses
 that provenance to present the correct workspace. A Professional Task Session
 timeline and its status are projections over linked Run events and delivery
 records; the session is not a second execution state machine.
+
+### 3.4.1 AgentInstantiation and Preset × Role
+
+One Run is not limited to one Agent profile. The Run owns a **root binding**
+and may create multiple **AgentInstances** through model-driven delegation.
+Each AgentInstance has its own immutable resolved `EffectiveAgentProfile`, built
+from five inputs:
+
+1. **Execution Preset**: how the agent works (common safety/evidence discipline,
+   resident guidance, default tool behavior, context/memory policy and
+   delegation policy). Initial preset families under review are `main` (root
+   organizer), `general` (focused generic worker), `assessment` (authorized
+   project assessment), `ctf` (challenge/flag-oriented work) and `benchmark`
+   (official evaluation/submission-oriented work). Preset names are catalog
+   data, not kernel branches.
+2. **Role**: what specialist problem the agent solves (Web/API, Recon &
+   OSINT, Crypto, RE, Pwn, Forensics, Host/AD, Cloud, Repair, etc.).
+3. **Project Policy**: which global resources the project permits.
+4. **Run/Delivery Contract**: task objective, scope, outcome and verification
+   authority.
+5. **Execution Environment**: which base tools, providers and capability packs
+   are actually available.
+
+Platform safety, scope and verification invariants are immutable and cannot be
+widened by a Preset or Role. Presets and Roles can request resources only inside
+the project/run intersection. `main` is the default root preset for Agent Chat
+and headless competition runs; Professional Mode may start directly with a
+selected Preset and Role. Any agent whose delegation policy permits it may
+delegate further, subject to platform role/preset allowlists, depth, count and
+budget limits.
+
+The Run is still the single execution/evidence/terminal unit. AgentInstances
+share the Run event stream and canonical evidence ledger, but keep isolated
+contexts and working memory. The parent receives a structured result and
+evidence pointers, not the child's raw tool-output transcript.
 
 ### 3.5 Delivery and verification contract
 
@@ -207,8 +249,8 @@ confirmation before it can affect a Run.
 ### 4.1 Agent Chat workflow
 
 1. Operator sends a natural-language goal; a long pre-run form is not required.
-2. Model interprets target, intent, likely task type, suitable domain Agent and
-   expected deliverable.
+2. The root starts with the `main` preset and model-interprets target, intent,
+   likely task type, suitable Role/Preset and expected deliverable.
 3. Platform checks existing projects whose authorized scope covers the target.
    If an existing project is suitable, it proposes that binding.
 4. If no project covers the target, or the request would widen scope, the
@@ -229,7 +271,8 @@ confirmation before it can affect a Run.
    creates a project; when none exists, it links to Project Management.
 2. Operator creates or opens a Professional Task Session for that project. The
    session list is separate from Agent Chat conversations.
-3. Operator defines the objective/prompt and explicitly chooses:
+3. Operator selects the starting Preset and Role and defines the objective/prompt
+   and explicitly chooses:
    objective and task type;
    domain Agent/role;
    delivery and verification contract from registered options;
@@ -271,6 +314,38 @@ confirmation before it can affect a Run.
    relationship without merging their histories.
 4. This page is a project-scoped control/audit surface, not a global pile of
    unrelated runs and not the primary project creation form.
+
+### 4.5 Competition and headless end-to-end workflow
+
+Professional competitions are another composition of the same Run/AgentInstance
+architecture, not another execution pipeline:
+
+1. A competition/headless runner validates a task manifest containing the
+   problem prompt, attachments, target/scope, official evaluator/submission
+   contract, wall/time/budget limits, network policy and result extraction rule.
+2. Attachments are staged into an isolated session workspace. The Run starts
+   with an explicit root binding (`main` is the default organizer; a configured
+   competition/CTF/benchmark preset may be selected when the adapter allows it)
+   and the competition adapter's Official Evaluator contract.
+3. The root reads the problem/attachments, classifies the problem, plans, and
+   delegates to specialist Role/Preset instances as needed. Multiple roles can
+   run sequentially or in parallel within platform budget and resource policy.
+4. Specialists return structured findings/artifacts and evidence pointers; the
+   root synthesizes the answer or exploit/solution and submits only through the
+   adapter-controlled submission capability.
+5. Official accepted/pending/rejected/unknown feedback is returned as a normal
+   observation. The root may revise and resubmit until accepted or until a
+   truthful budget/time/terminal outcome. No model or UI text can override the
+   official evaluator.
+6. The headless result bundle contains the extracted answer/flag/solution,
+   official verdict, Run/report/artifact references, trace summary and truthful
+   terminal reason. The same Session can be shown in Professional Mode/Project
+   Tasks when an interactive product is attached to the session.
+
+Competition isolation, killable wall-time limits, attachment safety, retention
+and recovery semantics remain governed by the Runtime V3 competition contracts;
+the Harness only adds Preset/Role/AgentInstance composition, progressive
+disclosure and context/memory isolation.
 
 ## 5. Navigation and shell
 
@@ -377,14 +452,16 @@ reserved for module designs.
 - **Primary action:** launch or continue a professional task. The page cannot
   create a project.
 - **Operation logic:** select existing project -> select/new professional task
-  session -> set objective and explicit delivery/verification contract ->
-  choose task type/role/environment/capability packs and required
-  adapter/package/submission fields -> server validation -> Run linked to this
-  Professional Task Session.
+  session -> choose starting Preset and Role -> set objective and explicit
+  delivery/verification contract -> choose task type/environment/capability
+  packs and required adapter/package/submission fields -> server validation ->
+  Run linked to this Professional Task Session. The starting agent may delegate
+  to additional Role/Preset instances within its policy and budget.
 - **Display logic:** project authorization strip; dedicated Professional Task
-  Session list; task summary and frozen configuration; live Run timeline;
-  evidence; submission/evaluator attempts and feedback; official final result
-  and report. Agent Chat conversations never appear in this list.
+  Session list; task summary and frozen configuration; agent/delegation tree;
+  live Run timeline; evidence; submission/evaluator attempts and feedback;
+  official final result and report. Agent Chat conversations never appear in
+  this list.
 - **Empty/failure:** no project -> create/select via Project Management; no
   registered delivery adapter -> explain that the system lacks that
   capability instead of offering a fake mode; evaluator rejected/pending ->
@@ -419,8 +496,9 @@ reserved for module designs.
 - **Operation logic:** select project -> filter/select Run -> inspect frozen
   provenance and timeline -> act or jump to source session/report.
 - **Display logic:** project header, source/status/type/verification filters,
-  Run list with objective and provenance, detail with summary, timeline,
-  approvals, evidence, evaluator feedback, artifacts and report readiness.
+  Run list with objective and provenance, detail with root/child agent tree,
+  summary, timeline, approvals, evidence, evaluator feedback, artifacts and
+  report readiness.
 - **Empty/failure:** no Runs -> explain where Runs can be started (Agent Chat
   or Professional Mode); stale projection -> refresh/reconnect state; unknown
   source -> label unavailable rather than guessing.
@@ -528,6 +606,7 @@ truthful empty/unavailable state is defined.
 | Finding proof chain | Audit claim -> evidence -> artifact -> verdict | ClaimView, EvidenceView, ArtifactView, VerdictView, FindingView and mutation/cleanup proof where applicable | Reports & Evidence / Project Tasks |
 | Professional delivery trace | See exactly what was submitted and what official authority replied | Adapter/submission attempt, opaque submission id, payload hash/redacted summary, evaluator status/score/feedback and event sequence | Professional Mode / Project Tasks |
 | Agent conversation Run cards | Keep natural conversation without losing execution visibility | WorkSession link, RunSummary, source, latest state, evidence/report links | Agent Chat |
+| Agent/delegation tree | Show which Preset/Role instances worked, why they were delegated, what they returned and how evidence connects | AgentInstance ids/parentage, Preset/Role/EffectiveProfile hash, objective, status, structured result, evidence/artifact refs | Agent Chat / Professional Mode / Project Tasks |
 | Run efficiency and anomaly cards | Diagnose slow/expensive/cache-poor/repeatedly failing Runs | RunSummary metrics + capability-call/timeline metrics and explicit anomaly reasons | Run Analytics |
 | Project resource enablement matrix | Understand which global resources the project allows | Global resource catalog + ProjectResourcePolicy + run selection provenance | Project Management / global resource pages |
 | Report completeness/provenance panel | Show whether report is final, pending or failed and which events/evidence it covers | ReportView status/hashes/source events/evidence lineage | Reports & Evidence |
@@ -696,7 +775,7 @@ following modules each require a detailed design before code:
 
 | Module | Detailed design scope | Dependencies |
 | --- | --- | --- |
-| BP-M1 Product identity and persistence | Project-to-Engagement mapping, WorkSession kinds/persistence, Run provenance/source/session links, retention and migration boundaries | Runtime V3 contracts, control-plane stores |
+| BP-M1 Product identity and persistence | Project-to-Engagement mapping, WorkSession kinds/persistence, Run root binding and AgentInstance tree provenance, Preset/Role references, retention and migration boundaries | Runtime V3 contracts, control-plane stores, Harness blueprint |
 | BP-M2 Project resource policy and read model | ProjectResourcePolicy schema, global-to-project-to-run validation, project aggregate projections, API contracts and rebuild strategy | BP-M1, global resource stores |
 | BP-M3 Navigation and shell | Grouped navigation, current-project context, contextual list behavior, route/redirect plan, responsive shell | BP-M1/M2 |
 | BP-M4 Agent Chat | Natural-language flow, project binding/create confirmation, WorkSession behavior, Run cards, handoff to Professional Mode | BP-M1/M3 |
@@ -745,6 +824,9 @@ This overall blueprint is accepted when:
 
 The audit result for this baseline is recorded in
 [`docs/audit/product-blueprint-audit-2026-12-18.md`](../audit/product-blueprint-audit-2026-12-18.md).
+The R0 multi-agent/preset/role revision is tracked in
+[`r0-design-decisions.md`](r0-design-decisions.md); R0 is not closed until the
+operator reviews those decisions.
 
 ### 12.2 Decisions deliberately deferred to module designs
 
@@ -765,6 +847,9 @@ The following are not allowed to be guessed during UI implementation:
    losing historical scope/provenance.
 7. Canonical asset identity, dedup keys, coverage states and relation types.
 8. Route names, legacy redirects and localization/key naming.
+9. Harness-level composition decisions (preset catalog, child preset selection,
+   parallel agents, resident base tools, memory sharing, model routing and
+   headless competition auto-submission) are tracked in `r0-design-decisions.md`.
 
 These decisions are dependencies of the module designs; they do not reopen the
 overall entity boundaries above.

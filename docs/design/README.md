@@ -9,6 +9,14 @@ This directory contains maintained design documents that support the root
   layering and capability-result collection blueprint. It is the maintained
   product/UI baseline under the root plan; module-level detailed designs follow
   its BP-M1 through BP-M12 sequence.
+- `agent-harness-blueprint.md`: R0 Harness design for Preset × Role,
+  AgentInstance/Run ownership, resident base tools, progressive capability
+  disclosure, context/cache, layered memory, prompt/description registry,
+  multi-agent delegation and competition/headless orchestration.
+- `r0-design-decisions.md`: open R0 operator decisions (D-01 through D-08).
+  R0 is not frozen until these are resolved.
+- `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
+  connecting domain providers, structured results and verification layers.
 - `NetSec Agent V2系统设计白皮书.md`: V2 architecture history and current
   compatibility details.
 - `NetSec Agent V2系统说明.md`: product concepts and legacy runtime behavior.
