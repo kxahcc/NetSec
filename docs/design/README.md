@@ -49,6 +49,8 @@ This directory contains maintained design documents that support the root
 - `h-m6-harness-metrics-design.md`: H6.1 design for canonical Run-event cache,
   context, active-tool, delegation-quality, memory-isolation and recovery
   metrics, including fail-closed `not_measured` semantics and threshold gates.
+- `h-m6-r1-golden-fault-gate.md`: H6.2 offline R1 gate manifest, golden/fault
+  node coverage, fast-gate selection and clean-commit T3 closure contract.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent

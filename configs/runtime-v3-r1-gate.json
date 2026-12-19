@@ -1,0 +1,88 @@
+{
+  "schema_version": "netsec.runtime_v3_r1_gate_manifest/1",
+  "mode": "offline_only",
+  "phases": {
+    "H1.1": [
+      "tests/unit/test_runtime_v3_harness_registry.py"
+    ],
+    "H1.2": [
+      "tests/unit/test_runtime_v3_domain_agents.py"
+    ],
+    "H1.3": [
+      "tests/unit/test_runtime_v3_harness_registry.py",
+      "tests/unit/test_runtime_v3_agent_surface.py"
+    ],
+    "H2.1": [
+      "tests/unit/test_runtime_v3_agent_instances.py"
+    ],
+    "H2.2": [
+      "tests/unit/test_runtime_v3_agent_concurrency.py",
+      "tests/unit/test_runtime_v3_fault_recovery.py"
+    ],
+    "H2.3": [
+      "tests/unit/test_runtime_v3_sustained_operation.py"
+    ],
+    "H3.1": [
+      "tests/unit/test_runtime_v3_base_tools.py",
+      "tests/unit/test_runtime_v3_tool_runtime.py"
+    ],
+    "H3.2": [
+      "tests/unit/test_runtime_v3_progressive_disclosure.py",
+      "tests/unit/test_runtime_v3_capability_packs.py"
+    ],
+    "H4.1": [
+      "tests/unit/test_runtime_v3_context.py",
+      "tests/unit/test_runtime_v3_context_compaction.py"
+    ],
+    "H4.2": [
+      "tests/unit/test_runtime_v3_memory.py",
+      "tests/unit/test_runtime_v3_memory_isolation.py"
+    ],
+    "H5.1": [
+      "tests/unit/test_runtime_v3_competition_h51.py",
+      "tests/unit/test_runtime_v3_challenge_session.py",
+      "tests/unit/test_runtime_v3_competition_harness.py"
+    ],
+    "H5.2": [
+      "tests/unit/test_runtime_v3_live_context_h52.py",
+      "tests/unit/test_runtime_v3_live_sustained_h52.py",
+      "tests/unit/test_runtime_v3_scope_policy.py"
+    ],
+    "H6.1": [
+      "tests/unit/test_runtime_v3_harness_metrics_h61.py",
+      "tests/unit/test_runtime_v3_harness_recovery_h61.py",
+      "tests/unit/test_runtime_v3_metrics_gate.py"
+    ],
+    "H6.2": [
+      "tests/unit/test_runtime_v3_r1_gate.py"
+    ]
+  },
+  "crosscutting_tests": [
+    "tests/unit/test_runtime_v3_vertical_slice.py",
+    "tests/unit/test_runtime_v3_contracts.py",
+    "tests/unit/test_runtime_v3_event_store.py",
+    "tests/unit/test_runtime_v3_evidence_ledger.py",
+    "tests/unit/test_runtime_v3_recovery.py",
+    "tests/unit/test_runtime_v3_architecture_contract.py",
+    "tests/unit/test_runtime_v3_plan_contract.py",
+    "tests/unit/test_runtime_v3_requirement_ledger.py"
+  ],
+  "golden_fault_tests": [
+    "tests/unit/test_runtime_v3_vertical_slice.py::test_fake_provider_end_to_end_vertical_slice",
+    "tests/unit/test_runtime_v3_agent_concurrency.py::test_child_agent_events_are_written_to_parent_run_without_ending_it",
+    "tests/unit/test_runtime_v3_agent_concurrency.py::test_same_target_mutations_are_serialized_across_agent_instances",
+    "tests/unit/test_runtime_v3_agent_concurrency.py::test_parent_kernel_blocks_success_for_child_pending_mutation",
+    "tests/unit/test_runtime_v3_fault_recovery.py::test_restart_never_replays_a_pending_mutating_tool",
+    "tests/unit/test_runtime_v3_fault_recovery.py::test_restart_never_replays_a_pending_delegation",
+    "tests/unit/test_runtime_v3_sustained_operation.py::test_reserved_run_is_reused_after_a_crash_before_start",
+    "tests/unit/test_runtime_v3_sustained_operation.py::test_unverified_mutation_blocks_continuation_and_success",
+    "tests/unit/test_runtime_v3_context_compaction.py::test_provider_native_replay_keeps_stable_prefix_and_steady_cache_above_ninety_percent",
+    "tests/unit/test_runtime_v3_memory_isolation.py::test_competition_defaults_block_cross_run_until_explicit_opt_in",
+    "tests/unit/test_runtime_v3_memory_isolation.py::test_parent_and_child_agent_instances_have_private_working_memory",
+    "tests/unit/test_runtime_v3_competition_h51.py::test_competition_golden_trace_delegates_roles_and_consumes_rejected_feedback",
+    "tests/unit/test_runtime_v3_competition_h51.py::test_competition_pending_session_survives_restart_and_resumes",
+    "tests/unit/test_runtime_v3_live_sustained_h52.py::test_live_sustained_operation_golden_approval_cleanup_and_continuation",
+    "tests/unit/test_runtime_v3_harness_metrics_h61.py::test_real_kernel_samples_steady_cache_context_and_active_tools",
+    "tests/unit/test_runtime_v3_harness_recovery_h61.py::test_real_recovery_is_sampled_without_replay_and_detector_catches_replay"
+  ]
+}

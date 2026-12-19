@@ -47,6 +47,35 @@ def test_runtime_v3_execution_selects_api_and_default_entry_checks() -> None:
     assert "tests/unit/test_runtime_v3_portability.py" in tests
 
 
+def test_core_change_selects_complete_r1_golden_and_fault_suite() -> None:
+    tests = set(
+        _module().select_tests(
+            ["services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py"]
+        )
+    )
+    assert {
+        "tests/unit/test_runtime_v3_agent_concurrency.py",
+        "tests/unit/test_runtime_v3_context_compaction.py",
+        "tests/unit/test_runtime_v3_memory_isolation.py",
+        "tests/unit/test_runtime_v3_competition_h51.py",
+        "tests/unit/test_runtime_v3_live_sustained_h52.py",
+        "tests/unit/test_runtime_v3_harness_metrics_h61.py",
+        "tests/unit/test_runtime_v3_harness_recovery_h61.py",
+        "tests/unit/test_runtime_v3_r1_gate.py",
+        "tests/unit/test_runtime_v3_sustained_operation.py",
+    }.issubset(tests)
+
+
+def test_r1_gate_change_selects_its_manifest_and_fast_gate_contracts() -> None:
+    tests = set(
+        _module().select_tests(
+            ["scripts/runtime_v3_r1_gate.py", "configs/runtime-v3-r1-gate.json"]
+        )
+    )
+    assert "tests/unit/test_runtime_v3_r1_gate.py" in tests
+    assert "tests/unit/test_runtime_v3_fast_gate.py" in tests
+
+
 def test_analytics_and_assets_workspaces_select_frontend_contract() -> None:
     tests = _module().select_tests([
         "apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx",

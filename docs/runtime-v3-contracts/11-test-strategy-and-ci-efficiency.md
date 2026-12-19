@@ -44,6 +44,16 @@ python scripts/runtime_v3_fast_gate.py --full
 Unknown core changes fail closed and require either an explicit test list or the
 full gate. Unrelated documentation changes do not trigger runtime tests.
 
+## R1 offline closure
+
+`configs/runtime-v3-r1-gate.json` is the phase manifest for H1.1–H6.2. Runtime V3
+core changes select every manifest test through `runtime_v3_fast_gate.py`; the
+manifest contract test fails when a required test is missing from selection.
+`scripts/runtime_v3_r1_gate.py` runs the manifest offline, parses JUnit results,
+and requires every named golden/fault node to be executed and passed on a clean
+commit. `scripts/runtime_v3_fast_gate.py --full` remains the T3 full
+unit/guard/replay/frontend channel. Neither gate starts a live run.
+
 ## Retry rule
 
 A transient external test failure may retry once on the same commit. A
