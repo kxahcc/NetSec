@@ -128,7 +128,7 @@ def _freeze_model_binding(value: Any, *, role: str) -> dict[str, Any]:
         if isinstance(value, Mapping)
         else getattr(value, "configured", True)
     )
-    return {
+    binding = {
         "role": role,
         "configured": bool(configured),
         "provider": _status_value(value, "provider", "configured-provider"),
@@ -138,6 +138,17 @@ def _freeze_model_binding(value: Any, *, role: str) -> dict[str, Any]:
         "auth_env": _status_value(value, "auth_env"),
         "backend": _status_value(value, "backend", "auto"),
     }
+    for key in ("max_context_tokens", "context_window_tokens"):
+        raw = value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            parsed = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if parsed > 0:
+            binding[key] = parsed
+    return binding
 
 
 def _role_status(

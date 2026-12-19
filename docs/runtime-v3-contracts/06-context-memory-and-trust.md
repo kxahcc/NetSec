@@ -60,6 +60,29 @@ changes.
 Compaction preserves objective, unresolved evidence gaps, mutation/cleanup state,
 evaluator states and terminal candidates.
 
+H4.1 fixes the ContextBuilder compaction contract:
+
+- the frozen `model_binding` supplies the effective role `max_context_tokens`;
+  when a provider `context_window_tokens` is also present, the smaller value is
+  the safety ceiling. The context profile remains 900K/1M with cache-safe
+  watermarks 316,800/320,000 rather than treating the provider maximum as a
+  prompt target;
+- compaction triggers only at an explicit entries policy or a real provider
+  prompt high watermark after at least eight newly appended entries. Queued
+  native batch actions that do not call the provider do not overwrite the last
+  measured prompt token count; a successful compaction resets that measurement;
+- the cut is an action boundary so retained history starts with a complete
+  native `tool_calls`/`role=tool` pair. The retained tail and bounded checkpoint
+  target at most 25% of the watermark; a single unsplittable latest pair is kept
+  intact instead of corrupting pairing;
+- each generation incrementally summarizes only newly compacted rows and merges
+  the prior summary. It preserves task objective/scope/outcome, artifact refs,
+  unresolved observations, pending restoration, latest evaluator feedback and
+  terminal candidates without double-counting prior rows;
+- the checkpoint is a model-visible recovery summary, not a truth source. Scope,
+  permissions, evidence identity, mutation state, evaluator authority and
+  terminal state remain authoritative in canonical events and the EvidenceLedger.
+
 Forbidden in model context/action:
 
 ```
@@ -69,4 +92,3 @@ claim_repair, report_fields schema, oracle_response_contract
 
 Untrusted target/tool content is source-labelled and never promoted to platform
 instruction. Benchmark/competition mode disables cross-run memory by default.
-

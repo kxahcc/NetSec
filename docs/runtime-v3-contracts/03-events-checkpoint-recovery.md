@@ -64,6 +64,18 @@ Checkpoint contains:
 - terminal candidates;
 - build/model/provider identity.
 
+The checkpoint also carries `context_generation` and the latest
+`RunContextCompaction` (`generation`, `through_entry_count`, `through_turn`,
+`trigger_reason`, measured trigger tokens, retained count, bounded summary and
+timestamp). Context compaction is recorded as a distinct `context.compacted`
+event whose payload contains the same typed compaction record.
+
+Event append and checkpoint replacement are one transaction. The event is
+idempotent by run/generation/cutoff, participates in lease fencing and sequence
+hashing, and never deletes old observation, evidence, artifact or claim events.
+The compaction summary is a model-visible projection only; recovery never
+reconstructs authority from it.
+
 It does not contain a second aggregate truth copied from projections.
 
 ## Recovery
@@ -74,3 +86,13 @@ cancel race and report pending. Resume must never replay a destructive tool.
 Resume reuses the stored verdict/finding identity and does not recompute it from
 current code.
 
+Context-compaction recovery is fail-closed. For the active AgentInstance,
+`context.compacted` generations must be contiguous and cutoffs strictly advance;
+the cutoff must leave a valid retained tail. A durable checkpoint's
+`context_generation` and `RunContextCompaction` must exactly match the latest
+compaction event for that instance. A checkpoint generation without a
+compaction, a checkpoint compaction absent from the event stream, a cross-run/cross-instance
+payload, a corrupted tail boundary or a mismatch raises `RecoveryConflict`.
+Event-only restoration is accepted only when representing a forwarded child
+AgentInstance stream with no parent checkpoint; in-memory checkpoint ports apply
+the same validation without claiming durable cross-process recovery.

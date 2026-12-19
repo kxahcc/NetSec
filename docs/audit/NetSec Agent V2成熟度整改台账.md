@@ -5357,6 +5357,60 @@ system prompt 会破坏缓存前缀。本轮把这些能力收口到统一 catal
   migration contracts：`57 passed`。
 - Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
 
+### R284 H4.1 AgentInstance 上下文、缓存前缀与 Checkpoint 压缩收口（2026-12-19）
+
+H4.1 的根因缺口不是“再写一个摘要 prompt”，而是此前只有 ContextBuilder 的稳定字段和近期
+observation 投影，没有完整的 AgentInstance 上下文生命周期：模型历史缺少严格追加保证、没有
+受控高水位压缩边界、checkpoint 没有 context generation、恢复时也没有验证压缩与事件流一致。
+本轮以“稳定前缀 + append-only 原生消息历史 + 有界动态尾部 + 单事务 checkpoint 压缩”为唯一
+合同，不按任务类型选择压缩策略，不解析模型命令，不把摘要提升为证据、权限或终态权威。
+
+实现内容：
+
+- 冻结模型窗口：`_freeze_model_binding` 保留角色 `max_context_tokens` 与 provider
+  `context_window_tokens`；运行时取二者较小值作为安全上限。900K/1M profile 的 cache-safe
+  工作水位保持 316,800/320,000，不把 provider ceiling 当 prompt target；`target ratio` 保持
+  `<=0.25`，小窗口也不会产生高于窗口的水位。
+- 触发与边界：支持通用 entries checkpoint 策略和真实 prompt 高水位触发；只有实际 provider
+  调用更新最近 prompt 测量，批量排队动作不会覆盖，成功压缩后归零并要求重新测量和新增历史。
+  切点只落在 action 边界，保留完整 action/observation 尾窗；从未触发及两次压缩之间严格
+  append-only，不每轮重写历史。
+- 有界累积摘要：摘要保留 task objective/target/scope/outcome/交付要求、action/observation
+  统计、未决 observation、opaque artifact refs、pending mutation/cleanup、evaluator、terminal
+  candidates 和 canonical 计数；二次压缩只增量合并新进入前缀的行，不重复计数旧前缀，不因
+  新 generation 丢失旧 artifact 或未决状态；统一脱敏，不暴露内部 observation/evidence/
+  artifact/memory ID 或 secret。
+- 合同与事务：新增 `RunEventType.CONTEXT_COMPACTED`、`RunContextCompaction` 及
+  `RunCheckpoint.context_generation/context_compaction`；压缩事件与 checkpoint 通过
+  `append_event(..., checkpoint=...)` 在同一事务写入，使用 run/generation/cutoff 幂等键并继续
+  服从 lease fencing。canonical event、observation、evidence、artifact 和 finding 永不因压缩
+  删除；checkpoint 的 artifact pointers 同时覆盖 observation refs 与 evidence artifact。
+- 恢复：SQLite 重启按 AgentInstance 归属恢复 durable event 与 checkpoint，校验 generation
+  连续、cutoff 单调前移、尾窗存在、checkpoint 与最新事件的 compaction 完全一致；跨 run、
+  缺事件、缺 checkpoint、跳号、截断或不匹配均 `RecoveryConflict` fail-closed。内存 checkpoint
+  port 使用同一合同；新进程完整恢复仍由 durable EventStore 提供权威。父子实例按 owner 隔离，
+  父 transcript 不进入子上下文，子 compaction 不污染父 checkpoint。
+- Provider 原生投影：历史以 assistant 原生 `tool_calls` + 配对 `role=tool` 发送；压缩插入一条
+  deterministic `user` checkpoint 消息，之后继续追加，不发送 runtime wrapper。真实
+  `ProviderNativeModelCall` 消息回放按 tools -> messages 前缀顺序覆盖原生工具 schema 与历史，
+  验证 stable system/tool prefix 不变、checkpoint root 稳定，稳态 prefix-cache 命中 >=90%。
+- 模块边界：新增 `context_compaction.py` 负责预算/水位、切点、累积摘要、事务提交与恢复校验；
+  `task_context_projection.py` 成为 Context/Compaction 的共同 Task outcome/scope 投影来源；
+  `kernel.py` 仅保留接缝调用，规模 3,489 行且不超过 3,500 行聚合上限。设计见
+  `docs/design/h-m4-context-compaction-design.md`，路线 H4.1 更新为 `VERIFIED`。
+
+定向验证：
+
+- 新增 `test_runtime_v3_context_compaction.py`（13 个用例）：覆盖 900K/1M 水位与冻结窗口、
+  append-only 到显式/高水位压缩、切点/25% 尾窗、二次累积不重复计数、secret 脱敏、pending
+  mutation/evaluator/terminal 保留、跨 run/缺尾/gen 不匹配 fail-closed、事件与 checkpoint 原子
+  事务、旧 observation/artifact 保留、无过期 token 连续压缩、SQLite crash/resume 单一 summary、
+  父子 run 隔离，以及 `ProviderNativeModelCall` 稳态 cache >=90% 回放。
+- Runtime V3 全量：`769 passed, 2 skipped`。
+- `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
+  contracts：`58 passed`。
+- Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
+
 ### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
 
 `reporting.py` 仍同时承载报告 DTO、旧 snapshot 兼容、事实投影、正文生成和 Markdown

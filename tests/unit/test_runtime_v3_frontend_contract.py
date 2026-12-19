@@ -359,6 +359,7 @@ def test_runtime_v3_workspaces_restore_structured_ui_and_complete_i18n() -> None
         "runtimeV3.approvalStatus.pending",
         "runtimeV3.evaluatorStatus.accepted",
         "runtimeV3.event.run_finished",
+        "runtimeV3.event.context_compacted",
     )
     for key in dynamic_keys:
         assert f'"{key}"' in zh

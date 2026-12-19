@@ -230,6 +230,7 @@ class RunEventType(StrEnum):
     APPROVAL_DECIDED = "approval.decided"
     REPORT_STARTED = "report.started"
     REPORT_COMPLETED = "report.completed"
+    CONTEXT_COMPACTED = "context.compacted"
     RUN_PAUSED = "run.paused"
     RUN_RESUMED = "run.resumed"
     RUN_CANCELLED = "run.cancelled"
@@ -1160,6 +1161,23 @@ class RunEvent(V3Model):
     prev_event_sha256: str = ""
 
 
+class RunContextCompaction(V3Model):
+    schema_version: Literal["netsec.runtime_v3_context_compaction/1"] = (
+        "netsec.runtime_v3_context_compaction/1"
+    )
+    run_id: str = Field(min_length=1, max_length=240)
+    generation: int = Field(ge=1)
+    through_entry_count: int = Field(ge=1)
+    through_turn: int = Field(default=0, ge=0)
+    trigger_reason: Literal["entries", "prompt_high_watermark"] = (
+        "prompt_high_watermark"
+    )
+    trigger_prompt_tokens: int = Field(default=0, ge=0)
+    retained_entry_count: int = Field(default=0, ge=0)
+    summary: dict[str, Any] = Field(default_factory=dict)
+    compacted_at: datetime = Field(default_factory=utc_now)
+
+
 class RunCheckpoint(V3Model):
     schema_version: Literal["netsec.runtime_v3_checkpoint/1"] = (
         "netsec.runtime_v3_checkpoint/1"
@@ -1167,6 +1185,7 @@ class RunCheckpoint(V3Model):
     run_id: str
     event_sequence: int = Field(ge=0)
     context_generation: int = Field(default=0, ge=0)
+    context_compaction: RunContextCompaction | None = None
     observation_pointers: tuple[str, ...] = Field(default_factory=tuple)
     evidence_pointers: tuple[str, ...] = Field(default_factory=tuple)
     artifact_pointers: tuple[str, ...] = Field(default_factory=tuple)

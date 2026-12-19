@@ -33,6 +33,10 @@ This directory contains maintained design documents that support the root
 - `h-m3-progressive-disclosure-design.md`: H3.2 design for explicit capability
   search/activation/deactivation, durable Skill discovery and sticky dynamic
   methodology projection that preserves prompt-cache prefixes.
+- `h-m4-context-compaction-design.md`: H4.1 design for per-AgentInstance stable
+  context prefixes, append-only history, bounded dynamic tails, artifact and
+  evidence pointers, high-watermark checkpoint compaction, fail-closed recovery
+  and provider-native cache replay.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent
@@ -43,4 +47,3 @@ This directory contains maintained design documents that support the root
 - `NetSec Agent V2系统说明.md`: product concepts and legacy runtime behavior.
 - `NetSec Agent V2单一终止合同.md`: terminal-state contract retained as the V2
   compatibility baseline.
-

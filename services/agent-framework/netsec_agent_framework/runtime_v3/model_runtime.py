@@ -35,6 +35,16 @@ def _model_history_projection(history: object) -> list[dict[str, Any]]:
         if not isinstance(raw, Mapping):
             continue
         entry_type = str(raw.get("entry_type") or "observation")
+        if entry_type == "checkpoint":
+            checkpoint = raw.get("checkpoint")
+            projected.append(
+                {
+                    "entry_type": "checkpoint",
+                    "turn": raw.get("step", index),
+                    "checkpoint": dict(checkpoint) if isinstance(checkpoint, Mapping) else {},
+                }
+            )
+            continue
         if entry_type == "action":
             action_payload: Mapping[str, Any] = {}
             direct_action = raw.get("action")
@@ -158,6 +168,22 @@ def _append_history_messages(
 ) -> None:
     pending_tool_call_id = ""
     for row in history:
+        if str(row.get("entry_type") or "") == "checkpoint":
+            checkpoint = row.get("checkpoint")
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Compacted history checkpoint: "
+                    + json.dumps(
+                        dict(checkpoint) if isinstance(checkpoint, Mapping) else {},
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
+                }
+            )
+            pending_tool_call_id = ""
+            continue
         if str(row.get("entry_type") or "") == "action":
             action = row.get("action")
             if not isinstance(action, Mapping):

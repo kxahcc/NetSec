@@ -16,12 +16,14 @@ from netsec_runtime_v3_contracts import (
     ModelVisibleContext,
     ModelVisibleEvaluatorFeedback,
     Observation,
+    RunContextCompaction,
     SkillManifest,
     TaskSpec,
 )
 
 from .capabilities import capabilities_after_preflight
 from .prompt_composer import PromptComposer
+from .task_context_projection import task_outcome_projection, task_scope_values
 
 
 _SECRET_NAME = (
@@ -315,14 +317,33 @@ class RuntimeV3ContextBuilder:
         )
 
     def stable_prefix(self, task: TaskSpec) -> dict[str, str]:
-        outcome = _task_outcome_projection(task)
+        outcome = task_outcome_projection(task)
         profile = task.agent_profile
         active_skills = _active_skills(task)
         available_roles = self._available_roles(task)
+        scope_targets = tuple(
+            _redact(item)
+            for item in task_scope_values(
+                task,
+                "scope_targets",
+                fallback=task.target,
+            )
+        )
+        resource_scope_targets = tuple(
+            _redact(item)
+            for item in task_scope_values(
+                task,
+                "resource_scope_targets",
+                fallback="",
+                explicit=task.resource_scope_targets,
+            )
+        )
         prefix = {
             "objective": task.objective,
             "task_type": task.task_type,
             "target": task.target,
+            "scope_targets": " | ".join(scope_targets),
+            "resource_scope_targets": " | ".join(resource_scope_targets),
             "adapter_id": task.adapter_id,
             "outcome_kind": outcome["outcome_kind"],
             "requires_official_submission": str(
@@ -366,8 +387,9 @@ class RuntimeV3ContextBuilder:
         pending_mutation_ids: Sequence[str] = (),
         memory_records: Sequence[dict[str, Any]] = (),
         transcript: Sequence[Mapping[str, Any]] = (),
+        context_compaction: RunContextCompaction | Mapping[str, Any] | None = None,
     ) -> ModelVisibleContext:
-        outcome = _task_outcome_projection(task)
+        outcome = task_outcome_projection(task)
         profile = task.agent_profile
         active_skills = _active_skills(task)
         dynamic_skills = _runtime_activated_skills(
@@ -440,8 +462,36 @@ class RuntimeV3ContextBuilder:
             if item.kind == "reflection" and item.summary
         )
         recent_reflections = reflections[-reflection_limit:]
+        compaction = (
+            context_compaction
+            if isinstance(context_compaction, RunContextCompaction)
+            else RunContextCompaction.model_validate(context_compaction)
+            if context_compaction is not None
+            else None
+        )
+        if compaction is not None:
+            if compaction.run_id != run_id:
+                raise ValueError("context compaction belongs to another run")
+            if not transcript:
+                raise ValueError("context compaction references missing transcript")
+            if compaction.through_entry_count >= len(transcript):
+                raise ValueError(
+                    "context compaction does not retain a valid transcript tail"
+                )
         if transcript:
             history_items: list[dict[str, Any]] = []
+            if compaction is not None:
+                history_items.append(
+                    {
+                        "entry_type": "checkpoint",
+                        "step": compaction.through_turn,
+                        "checkpoint": {
+                            "generation": compaction.generation,
+                            "summary": _redact_payload(compaction.summary),
+                        },
+                    }
+                )
+                transcript = tuple(transcript)[compaction.through_entry_count :]
             for raw in transcript:
                 entry_type = str(raw.get("entry_type") or "observation")
                 if entry_type == "action":
@@ -638,46 +688,6 @@ class RuntimeV3ContextBuilder:
             ),
             guidance=capability_guidance,
         )
-
-
-def _task_outcome_projection(task: TaskSpec) -> dict[str, Any]:
-    contract = task.outcome_contract
-    evaluator_required = bool(
-        contract.evaluator_required
-        if contract is not None
-        else task.task_type in {"benchmark", "ctf"}
-    )
-    outcome_kind = (
-        contract.kind.value
-        if contract is not None
-        else ("benchmark" if task.task_type == "benchmark" else "ctf")
-        if task.task_type in {"benchmark", "ctf"}
-        else "open_ended"
-    )
-    success_conditions = (
-        tuple(contract.success_conditions) if contract is not None else ()
-    )
-    if evaluator_required:
-        completion_instruction = (
-            "This is an evaluated challenge. Work toward the official task goal "
-            "described by the objective and provided materials. Obtain the requested "
-            "flag, answer, solution, or proof required by that goal and submit it "
-            "with submit_solution. Discovering vulnerabilities is an intermediate "
-            "means, not task completion. The task is complete only when official "
-            "evaluator feedback accepts the submission; finish alone is not success."
-        )
-    else:
-        completion_instruction = (
-            "Achieve the stated objective using the provided target and materials. "
-            "Return a truthful partial or failed result if the objective cannot be "
-            "verified with available capabilities."
-        )
-    return {
-        "outcome_kind": outcome_kind,
-        "success_conditions": success_conditions,
-        "requires_official_submission": evaluator_required,
-        "completion_instruction": completion_instruction,
-    }
 
 
 def _active_skills(task: TaskSpec) -> tuple[SkillManifest, ...]:

@@ -187,6 +187,8 @@ def test_core_loop_has_no_security_domain_branches_or_tool_sequences() -> None:
     for name in (
         "kernel.py",
         "context.py",
+        "context_compaction.py",
+        "task_context_projection.py",
         "tool_runtime.py",
         "termination.py",
         "evidence.py",
@@ -209,6 +211,21 @@ def test_core_loop_has_no_security_domain_branches_or_tool_sequences() -> None:
                     if value in domain_types:
                         violations.append((name, f"task_type={value}"))
     assert violations == []
+
+
+def test_runtime_v3_harness_modules_stay_under_mechanical_boundaries() -> None:
+    limits = {
+        "kernel.py": 3_500,
+        "context.py": 1_000,
+        "context_compaction.py": 900,
+        "task_context_projection.py": 160,
+    }
+    for filename, limit in limits.items():
+        lines = (RUNTIME / filename).read_text(encoding="utf-8").splitlines()
+        assert len(lines) <= limit, (
+            f"{filename} regrew to {len(lines)} lines; move owned logic into a "
+            "focused module instead of expanding the core aggregate"
+        )
 
 
 def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:

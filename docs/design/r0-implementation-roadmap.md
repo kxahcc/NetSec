@@ -1,6 +1,6 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
-状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1–H3.2 已实现并验证；其余 R1 任务为 TODO）。
+状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1–H3.2、H4.1 已实现并验证；其余 R1 任务为 TODO）。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -70,7 +70,7 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 | H2.3 | Sustained Operation + Durable Run：持久调度、event cursor/checkpoint、waiting（provider/evaluator/approval）、节点接管、自动续跑/暂停 | H2.1/H2.2 | `h-m3-sustained-operation-design.md`；重启/预留恢复/节点接管/waiting/resume/预算/取消/清理/不误判终态离线 golden trace | VERIFIED |
 | H3.1 | 常驻基础工具注册/preflight、环境不可用/策略拒绝原因、open/full 授权语义、稳定 schema | H1.1 | `h-m3-base-tools-and-authorization-design.md`；base tool 合同、环境/策略/approval 测试、resident-first schema 稳定性测试 | VERIFIED |
 | H3.2 | Capability/Skill 搜索-激活-粘性、Provider 预检、能力不可用原因、无固定 workflow | H3.1 | `h-m3-progressive-disclosure-design.md`；pack 显式/兼容激活、动态 Skill、未知 gap、preflight、缓存前缀稳定与无固定工具序列测试 | VERIFIED |
-| H4.1 | AgentInstance ContextBuilder：稳定前缀、追加历史、动态尾部、artifact/evidence 指针、checkpoint 压缩 | H2.1/H3.1 | 前缀 hash、append-only、压缩/恢复、cache >=90% 回放测试 | TODO |
+| H4.1 | AgentInstance ContextBuilder：稳定前缀、追加历史、动态尾部、artifact/evidence 指针、checkpoint 压缩 | H2.1/H3.1 | `h-m4-context-compaction-design.md`；前缀 hash、append-only、压缩/恢复、cache >=90% 回放测试 | VERIFIED |
 | H4.2 | 四层 Memory、写入/召回/可信提升/过期删除、竞赛关闭跨 Run、跨项目隔离 | H2.1 | 隔离/污染/提升/删除/恢复/secret 测试 | TODO |
 | H5.1 | Competition headless 自动读题-调度-提交-官方反馈闭环、结果 bundle、隔离/时限/重启 | H2,H3,H4, competition contracts | 多 Role 竞赛 golden trace、fake evaluator accepted/pending/rejected、隔离/恢复测试 | TODO |
 | H5.2 | `target_context=live` 评估/作业路径：RoE/审批/change/cleanup、single_run 与 sustained 组合 | H2,H3,H4 | live context policy、持续作业/审批/清理/恢复 golden trace | TODO |
@@ -80,7 +80,8 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 模块详细设计：[`h-m1-configuration-registry-design.md`](h-m1-configuration-registry-design.md)、
 [`h-m2-agent-instance-delegation-design.md`](h-m2-agent-instance-delegation-design.md)、
 [`h-m3-base-tools-and-authorization-design.md`](h-m3-base-tools-and-authorization-design.md)、
-[`h-m3-progressive-disclosure-design.md`](h-m3-progressive-disclosure-design.md)。
+[`h-m3-progressive-disclosure-design.md`](h-m3-progressive-disclosure-design.md)、
+[`h-m4-context-compaction-design.md`](h-m4-context-compaction-design.md)。
 截至 2026-12-18，H1.1–H1.3 与 H2.1–H2.2 已按这些设计实现并通过定向与 Runtime V3 回归测试；
 H2.3 已由最小协调器实现：Operation Store 只保存协调状态和租约，RunManager 负责
 start/resume/pause/cancel，RunEvent/checkpoint 继续是执行与终态真相。`revision` 作为 fencing
@@ -103,6 +104,15 @@ preflight。内部 `skill.search` 只返回轻量 metadata，未知查询带 clo
 SkillManifest 并进入 `ModelVisibleContext.dynamic_skills`，只投影到 current-state 的
 `additional_skills`，不改变 system/stable prefix/prompt bundle/history。Role 基线 Skill 不可被
 目录 payload 删除，动态 Skill 不改变工具权限；恢复完全从 durable observations 重建。
+
+H4.1 已完成每个 AgentInstance 的稳定上下文与 checkpoint 压缩：stable system/task/scope/
+profile/role/tools prefix 在普通轮次不变，历史按原生 action/tool pair 追加；900K/1M profile
+保持 316.8K/320K cache-safe 水位，压缩目标不超过水位的 25%，切点只落在 action 边界并保留
+配对尾窗。压缩写入幂等 `context.compacted` 事件和同事务 checkpoint，摘要累积保存目标、
+scope/outcome、artifact 指针、未决观察、mutation/cleanup、evaluator 和终态候选并统一脱敏；
+SQLite 恢复对跨 run、generation、cutoff、尾部与 checkpoint 不匹配 fail-closed。provider-native
+消息回放证明 stable prefix 不变、压缩后重新 append-only，稳态 cache 命中 >=90%；未以 live run
+替代回归门。
 
 R1 退出条件：上述任务全部 `VERIFIED`，离线 golden trace、故障注入、恢复、缓存/上下文/记忆/隔离门禁通过；
 不改产品页面代码、不启动 live run 直到 R1 门禁通过。

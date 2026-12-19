@@ -24,6 +24,7 @@ from netsec_runtime_v3_contracts import (
     ModelVisibleContext,
     Observation,
     RunCheckpoint,
+    RunContextCompaction,
     RunEvent,
     RunEventType,
     RunLease,
@@ -47,6 +48,13 @@ from .ports import (
 )
 from .memory import NullMemoryPort
 from .context import RuntimeV3ContextBuilder
+from .context_compaction import (
+    checkpoint_context_fields,
+    commit_context_compaction,
+    model_prompt_tokens,
+    restore_memory_context_compaction_state,
+    restore_context_compaction_state,
+)
 from .capabilities import capabilities_after_preflight, resolve_effect_class
 from .errors import (
     DeadlineExceededError,
@@ -146,7 +154,9 @@ def _event_belongs_to_instance(
     agent_instance_id: str,
 ) -> bool:
     owner = str(event.payload.get("agent_instance_id") or "")
-    return not owner or not agent_instance_id or owner == agent_instance_id
+    if not agent_instance_id:
+        return not owner
+    return not owner or owner == agent_instance_id
 
 
 class AgentKernel:
@@ -207,6 +217,8 @@ class AgentKernel:
         self._transcripts: dict[str, list[dict[str, Any]]] = {}
         self._tool_result_cache: dict[str, dict[str, Observation]] = {}
         self._tool_state_epoch: dict[str, int] = {}
+        self._context_compactions: dict[str, RunContextCompaction] = {}
+        self._last_prompt_tokens: dict[str, int] = {}
 
     def _capabilities_for_task(
         self, task: TaskSpec
@@ -281,7 +293,50 @@ class AgentKernel:
             pending_mutation_ids=pending_mutation_ids,
             memory_records=memory_records,
             transcript=tuple(self._transcripts.get(run_id, ())),
+            context_compaction=self._context_compactions.get(run_id),
         )
+
+    def _maybe_compact_context(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        step: int,
+        observations: Sequence[Observation],
+        latest_evaluator: EvaluatorFeedback | None,
+    ) -> None:
+        transcript = tuple(self._transcripts.get(run_id, ()))
+        if not transcript:
+            return
+        proposed = commit_context_compaction(
+            task=task,
+            run_id=run_id,
+            step=step,
+            transcript=transcript,
+            previous=self._context_compactions.get(run_id),
+            last_prompt_tokens=self._last_prompt_tokens.get(run_id, 0),
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+            mutation_state=self._effective_mutation_state(observations),
+            terminal_candidates=(
+                (latest_evaluator.status,) if latest_evaluator is not None else ()
+            ),
+            make_checkpoint=self._checkpoint,
+            append_event=(
+                self._append_event if self.event_store is not None else None
+            ),
+            save_checkpoint=(
+                self.checkpoint.save if self.event_store is None else None
+            ),
+        )
+        if proposed is not None:
+            self._context_compactions[run_id] = proposed
+            self._last_prompt_tokens[run_id] = 0
+
+    def _observe_model_usage(self, run_id: str) -> None:
+        prompt_tokens = model_prompt_tokens(self.model)
+        if prompt_tokens:
+            self._last_prompt_tokens[run_id] = prompt_tokens
 
     def _record_transcript_action(
         self,
@@ -788,11 +843,14 @@ class AgentKernel:
         latest_evaluator: EvaluatorFeedback | None,
         pending_action: Mapping[str, Any] | None = None,
         terminal_candidates: Sequence[str] = (),
+        context_compaction: RunContextCompaction | None = None,
     ) -> RunCheckpoint:
+        compaction = context_compaction or self._context_compactions.get(run_id)
         return RunCheckpoint(
             run_id=run_id,
             event_sequence=0,
-            context_generation=0,
+            context_generation=compaction.generation if compaction else 0,
+            context_compaction=compaction,
             observation_pointers=tuple(
                 dict.fromkeys(item.observation_id for item in observations)
             ),
@@ -805,9 +863,17 @@ class AgentKernel:
             ),
             artifact_pointers=tuple(
                 dict.fromkeys(
-                    artifact.artifact_id
-                    for item in observations
-                    for artifact in item.artifact_refs
+                    [
+                        artifact.artifact_id
+                        for item in observations
+                        for artifact in item.artifact_refs
+                    ]
+                    + [
+                        evidence.artifact.artifact_id
+                        for item in observations
+                        for evidence in item.evidence_refs
+                        if evidence.artifact is not None
+                    ]
                 )
             ),
             pending_action=dict(pending_action) if pending_action else None,
@@ -1041,7 +1107,7 @@ class AgentKernel:
                 run_id,
                 {
                     "step": next_step,
-                    "context_generation": 0,
+                    **checkpoint_context_fields(checkpoint),
                     "pending_action": None,
                     "observation_pointers": list(checkpoint.observation_pointers),
                     "evidence_pointers": list(checkpoint.evidence_pointers),
@@ -1052,6 +1118,7 @@ class AgentKernel:
                         if latest_evaluator
                         else None
                     ),
+                    "last_prompt_tokens": self._last_prompt_tokens.get(run_id, 0),
                 },
             )
         task = self._tasks.get(run_id)
@@ -1185,6 +1252,7 @@ class AgentKernel:
                 {
                     "step": step + 1,
                     "terminal": {"status": status.value, "reason": reason.value},
+                    **checkpoint_context_fields(checkpoint),
                     "mutation_state": checkpoint.mutation_state,
                 },
             )
@@ -1257,6 +1325,13 @@ class AgentKernel:
         capability_preflight = (
             tuple(preflight_source(task)) if callable(preflight_source) else ()
         )
+        self._maybe_compact_context(
+            task=task,
+            run_id=run_id,
+            step=step,
+            observations=observations,
+            latest_evaluator=latest_evaluator,
+        )
         context = self._context(
             task,
             run_id,
@@ -1276,7 +1351,10 @@ class AgentKernel:
         action: AgentAction | None = None
         for attempt in range(self.provider_retry_limit + 1):
             try:
-                raw_action = self.model.decide(context, capabilities)
+                try:
+                    raw_action = self.model.decide(context, capabilities)
+                finally:
+                    self._observe_model_usage(run_id)
             except DeadlineExceededError as exc:
                 observation = Observation(
                     observation_id=f"obs-{run_id}-{step}-deadline",
@@ -2433,6 +2511,7 @@ class AgentKernel:
                 {
                     "step": step + 1,
                     "pending_action": None,
+                    **checkpoint_context_fields(checkpoint),
                     "mutation_state": checkpoint.mutation_state,
                     "latest_evaluator_feedback": (
                         latest_evaluator.model_dump(mode="json")
@@ -2970,6 +3049,18 @@ class AgentKernel:
             )
 
         checkpoint = self.event_store.load_checkpoint(run_id)
+        restored_compaction, restored_prompt_tokens = (
+            restore_context_compaction_state(
+                events=own_events,
+                checkpoint=checkpoint,
+                run_id=run_id,
+                transcript_entry_count=len(self._transcripts.get(run_id, ())),
+                agent_instance_id=task.agent_instance_id,
+            )
+        )
+        if restored_compaction is not None:
+            self._context_compactions[run_id] = restored_compaction
+        self._last_prompt_tokens[run_id] = restored_prompt_tokens
         restore_tools = getattr(self.tools, "restore_state", None)
         if callable(restore_tools):
             restore_tools(existing, tuple(all_observations))
@@ -2989,6 +3080,12 @@ class AgentKernel:
                 for item in observations
                 for artifact in item.artifact_refs
             }
+            available_artifacts.update(
+                evidence.artifact.artifact_id
+                for item in observations
+                for evidence in item.evidence_refs
+                if evidence.artifact is not None
+            )
             missing_artifacts = set(checkpoint.artifact_pointers) - available_artifacts
             if missing_observations or missing_evidence or missing_artifacts:
                 missing = sorted(
@@ -3036,6 +3133,14 @@ class AgentKernel:
     def _restore_in_memory_run(self, run_id: str) -> _RunRestore:
         previous = self.checkpoint.load(run_id) or {}
         start_step = int(previous.get("step") or 0)
+        compaction, prompt_tokens = restore_memory_context_compaction_state(
+            previous,
+            run_id=run_id,
+            transcript_entry_count=len(self._transcripts.get(run_id, ())),
+        )
+        if compaction is not None:
+            self._context_compactions[run_id] = compaction
+        self._last_prompt_tokens[run_id] = prompt_tokens
         latest_evaluator: EvaluatorFeedback | None = None
         raw_evaluator = previous.get("latest_evaluator_feedback")
         if isinstance(raw_evaluator, Mapping):
