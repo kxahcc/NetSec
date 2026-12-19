@@ -1,6 +1,7 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
-状态：R0 已冻结；R1 已完成（H1.1–H6.2 均已实现并验证，离线 R1 门与 T3 全量门在 clean commit 通过）；R2 尚未开始。
+状态：R0 已冻结；R1 已完成（H1.1–H6.2 均已实现并验证；R290 收口提交 `c079bd10e534924e105d88803afba8f01b242950`
+通过 R1 gate `323 passed / 0 skipped / 19 golden-fault passed` 与 T3 全量门）；R2 尚未开始。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -175,9 +176,19 @@ H4 compaction/memory、H5 competition/live 与 H6 metrics/recovery，未再出�
 deterministic replay `87/87`、frontend typecheck/build 均通过；`dirty=false`，未决失败为 0，未以 live
 run 调试或验收。设计见 `h-m6-r1-golden-fault-gate.md`；验证结果见 R289。
 
+R290 在 R1 关闭前完成最后一轮能力语义收口（实现 commit
+`c079bd10e534924e105d88803afba8f01b242950`）：同一 Run 的父子 Agent 共享 HTTP cookie jar、
+Browser、Shell/process 会话，不同 Run 严格隔离；纯本地只读 `PYTHON_RUNTIME` 能力按执行语义并发，
+共享会话、raw execution、远程/未知执行环境保持串行；正常 `model_finished` 子委派回执映射为
+`completed`，预算耗尽/暂停/清理未决仍为 `partial`，证据仍是候选并由父/根 Judge 或 Verifier 决定
+最终权威；补齐 `context_sample_coverage` 与 R1 required-test skip fail-closed。clean-commit 验收为
+R1 gate `323 passed / 0 failed / 0 skipped`、19/19 golden-fault passed，T3 unit `4055 passed`、
+guard `187 passed`、deterministic replay `87/87`、frontend typecheck/build 通过，未决失败为 0，未启动
+live run。
+
 R1 退出条件已满足并关闭：H1.1–H6.2 全部 `VERIFIED`；离线 golden trace、故障注入、恢复、
-缓存/上下文/记忆/租约/清理与隔离门禁通过；验证 commit `dbcf612c9` 无未决失败，且 R1 期间未启动
-live run。后续 R2 才进入产品数据基础与能力结果投影。
+缓存/上下文/记忆/租约/清理与隔离门禁通过；验证 commit `c079bd10e534924e105d88803afba8f01b242950`
+无未决失败，且 R1 期间未启动 live run。后续 R2 才进入产品数据基础与能力结果投影。
 
 ### R2 — 产品数据基础与能力结果投影
 

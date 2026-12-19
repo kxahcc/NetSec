@@ -39,6 +39,7 @@ terminal state or mutate event payloads directly.
 | `runtime_v3/execution_limits.py` | Platform-owned capability deadline propagated through provider calls | Retry policy, terminal state or model prompts |
 | `runtime_v3/event_store.py` | Durable ordered events, snapshots, leases | Vulnerability inference or model prompts |
 | `runtime_v3/tool_runtime.py` | Scope, policy, approval gate, effects, automatic per-target mutation lifecycle, artifacts and evidence capture | Choosing tools or accepting claims |
+| `runtime_v3/session_scope.py` | Run-scoped interactive session identity: shared by parent/child within one Run and isolated across Runs | Authentication state, tool choice, policy or durable evidence |
 | `runtime_v3/capability_packs.py` | Allowed/active pack catalog, search/activation and cleanup hooks | Benchmark policy or model preference |
 | `runtime_v3/domain_packs.py` | Declarative domain capabilities and persistent session handlers | Kernel lifecycle or durable truth |
 | `runtime_v3/domain_primitives.py` | Pure first-party crypto/binary/forensics/CTF inspection primitives | Workflow state, claim acceptance or target exploration policy |

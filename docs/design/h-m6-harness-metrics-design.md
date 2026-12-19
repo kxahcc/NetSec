@@ -105,6 +105,7 @@ AgentKernel 在完成某一轮 `ModelVisibleContext` 构造后，由
 | gate | 规则 | 缺测行为 |
 | --- | --- | --- |
 | `steady_state_cache_hit_rate` | 稳态 AgentInstances provider 调用聚合 ≥ 0.90 | 无稳态 cache 样本 → `not_measured` |
+| `context_sample_coverage` | 每次真实模型决策都必须携带一条有效且不越界的有界 context sample（覆盖率 = 1.0） | 无样本、malformed 或样本数不等于模型决策数 → `not_measured`，报告不能为 `passed` |
 | `stable_prefix_changes` | 同一 AgentInstance 的稳定前缀 hash 变化数 = 0 | 无 context sample → `not_measured` |
 | `memory_scope_violations` | 真实 recall 中跨 scope 记录数 = 0 | 无 recall sample → `not_measured` |
 | `delegation_result_contract` | 有委派请求时格式错误的结果状态数 = 0 | 无委派请求 → `not_applicable` |
@@ -127,5 +128,7 @@ H6.1 离线门必须覆盖：
    malformed contract gate failed；
 6. 真实 pending mutation 重启恢复不重放，同时合成重放 trace 能被检测并使 gate failed；
 7. malformed context sample 不破坏 ViewModel，显式计入 `malformed_samples` 并保持 `not_measured`；
-8. 机械行数门、Ruff、compileall、architecture contract 与受影响 Runtime V3 回归全部通过；
-9. 不以 live run 调试本阶段实现。
+8. 部分模型决策缺少 context sample 时，`context_sample_coverage` 必须是 `not_measured` 且整份报告为
+   `incomplete`，不能因其余 gate 通过而伪装成 clean pass；
+9. 机械行数门、Ruff、compileall、architecture contract 与受影响 Runtime V3 回归全部通过；
+10. 不以 live run 调试本阶段实现。

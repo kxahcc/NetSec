@@ -5592,6 +5592,49 @@ AgentProfile 标签：Runtime/ToolRuntime 没有 typed RoE 合同；环境级 `a
 - `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
   contracts：`58 passed`；Ruff、compileall、`git diff --check` 通过；未以 live run 作为集成调试器。
 
+### R290 R1 Agent 协作连续性、只读并发、委派回执与覆盖率收口（2026-12-19）
+
+R1 关闭前按“成熟 Agent 是否真的能协同工作”而不是“单测是否全绿”复核，发现四项会直接破坏
+自主安全 Agent 体验的实现缺口：
+
+1. 子 Agent 仍以自身 `task_id` 作为 HTTP/Browser/Shell/pwn process 会话键，父 Agent 已建立的
+   登录态与交互进程无法被专业子 Agent 复用；若同一 TaskSpec 被复用，不同 Run 还会串会话；
+2. 内置纯本地只读分析能力只认显式 `concurrency_safe` 标记，实际全部被 ToolRuntime 全局执行锁
+   串行化；同时 HTTP cookie jar 是共享隐式会话，不能因为 GET 是只读就误判为可并行；
+3. 无独立 Verifier 的子 Kernel 正常 `model_finished` 会以 `partial` 结束，委派边界原样映射，
+   导致父 Agent 永远收不到干净的专家完成回执；预算耗尽与正常收束没有在委派合同中区分；
+4. Harness 指标在部分模型决策缺少 context sample 时仍可能显示 clean pass；R1 required suite
+   出现 skip 时也未 fail-closed。
+
+实现内容：
+
+- 新增 `session_scope.py`（80 行机械上限）：RunManager 冻结每个 Run 唯一的
+  `session_scope_id`；子 AgentInstance 继承父 scope；HTTP cookie jar、Browser、Shell/process、
+  pwn interactive process 与 `web.session.login` 统一使用该内部 scope。同一 Run 父子共享登录/
+  交互状态，不同 Run 隔离；scope ID 不进入模型工具 schema；
+- `capabilities.execution_is_concurrency_safe()` 按执行语义分类：显式覆盖优先；只有
+  `READ_ONLY`、provider 链全为 `PYTHON_RUNTIME`、非 `raw_execution`、非 `implicit_session`
+  才允许绕过全局执行锁。为 `web.http.request`/`api.http.request` 与 pwn 交互进程补齐
+  `implicit_session` 语义；同目标 mutation lock、approval、baseline/rollback/readback 不变；
+- `InProcessDelegationPort` 将子 Kernel 正常的 `partial/model_finished` 在委派边界映射为
+  `completed`；预算耗尽、暂停、清理未决等仍为 `partial`，子证据继续是 candidate，父/根 Run 的
+  Judge、Verifier、Evaluator 仍是最终权威；
+- `harness_metrics.py` 新增 `context_sample_coverage` gate：模型决策数 > 0 时，missing/
+  malformed 非零或 valid sample 数不等于决策数即 `not_measured`，整份报告为 `incomplete`；
+- `runtime_v3_r1_gate.py` 要求 required suite 零 skip；R1 manifest 与 fast-gate 补齐
+  model_roles、phase2_lifecycle、skill_registry_adapter、agent_collaboration，并增加
+  父子会话共享、纯本地只读并发、子委派预算耗尽三类 golden/fault 节点。
+
+验证（clean commit `c079bd10e534924e105d88803afba8f01b242950`）：
+
+- `scripts/runtime_v3_r1_gate.py`：`passed=true`、`dirty=false`、`323 passed / 0 failed / 0 skipped`，
+  19/19 golden/fault 节点 passed；
+- `scripts/release_regression_gate.py`：`passed=true`、`dirty=false`，unit `4055 passed`、
+  guard `187 passed`、deterministic replay `87/87`、frontend typecheck/build 通过，failures=0；
+- 全量 `test_runtime_v3*.py` 预检：`817 passed, 2 skipped`（skip 仅为当前 Windows 主机 symlink
+  或可选 Playwright 环境不可用，不在 R1 required suite）；Ruff、compileall、`git diff --check` 通过；
+- 未修改任何 guard/acceptance 期望以迎合实现，未启动 live run；R1 阶段正式关闭，R2 尚未开始。
+
 ### R289 H6.2 R1 Golden Trace/Fault Injection 汇总、离线 R1 门与 R1 收口（2026-12-19）
 
 H6.2 发现的门禁缺口不是“测试不存在”，而是 `runtime_v3_fast_gate.py` 的核心变更选择表仍停留在早期
