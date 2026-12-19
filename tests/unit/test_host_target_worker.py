@@ -61,6 +61,91 @@ def test_provider_message_tool_calls_survive_a_one_shot_compatibility_iterator()
     assert decision["decision"] == "finish"
 
 
+def test_settlement_turn_budget_is_not_raised_to_proof_floor() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-budget",
+        host_run_id="run-budget",
+        target="http://target.test/",
+        budget={
+            "settlement_mode": True,
+            "max_turns": 16,
+            "max_settlement_turns": 16,
+            "proof_budget_handoff_turn": 0,
+        },
+    )
+
+    host_target_worker._apply_host_target_turn_budget(state, fallback=32)
+
+    assert state.budget["max_turns"] == 16
+    assert state.budget["effective_turn_limit"] == 16
+
+
+def test_proof_turn_budget_keeps_host_floor() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-proof-budget",
+        host_run_id="run-proof-budget",
+        target="http://target.test/",
+        budget={"max_turns": 32},
+    )
+
+    host_target_worker._apply_host_target_turn_budget(state, fallback=32)
+
+    assert state.budget["max_turns"] >= 96
+    assert state.budget["effective_turn_limit"] >= 96
+
+
+def test_host_target_worker_rejects_cross_run_state_source() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-identity",
+        host_run_id="source-run",
+        target="http://target.test/",
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="target_state_host_run_identity_mismatch:task=fork-run:state=source-run",
+    ):
+        host_target_worker._validate_host_target_execution_identity(
+            state,
+            task={"engagement_id": "eng-identity", "host_run_id": "fork-run"},
+        )
+
+
+def test_host_target_worker_rejects_task_metadata_run_collision() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-identity",
+        host_run_id="fork-run",
+        target="http://target.test/",
+    )
+
+    with pytest.raises(ValueError, match="task_host_run_identity_mismatch"):
+        host_target_worker._validate_host_target_execution_identity(
+            state,
+            task={
+                "engagement_id": "eng-identity",
+                "host_run_id": "fork-run",
+                "metadata": {"host_run_id": "source-run"},
+            },
+        )
+
+
+def test_host_target_worker_treats_null_metadata_run_as_absent() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-identity",
+        host_run_id="fork-run",
+        target="http://target.test/",
+    )
+
+    host_target_worker._validate_host_target_execution_identity(
+        state,
+        task={
+            "engagement_id": "eng-identity",
+            "host_run_id": "fork-run",
+            "metadata": {"host_run_id": None},
+        },
+    )
+
+
 def test_canonical_provider_result_consumes_a_result_only_generator_once() -> None:
     call = {
         "id": "call-finish",
@@ -319,6 +404,43 @@ def test_text_protocol_function_call_alias_is_executable() -> None:
     assert decision["tool_calls"][0]["tool_id"] == "tool_search"
     assert decision["tool_calls"][0]["arguments"] == {
         "query": "command injection"
+    }
+
+
+def test_double_nested_dynamic_tool_wrapper_is_fully_unwrapped() -> None:
+    result = SimpleNamespace(
+        message={"content": "probe"},
+        tool_calls=(
+            {
+                "id": "call-double-wrapper",
+                "function": {
+                    "name": "http_intruder",
+                    "arguments": json.dumps(
+                        {
+                            "arguments": {
+                                "tool_id": "http_intruder",
+                                "arguments": {
+                                    "url": "http://target.test/login.php",
+                                    "insertion_point": "form:password",
+                                    "payloads": ["bad-1", "known-valid"],
+                                },
+                            },
+                            "tool_id": "http_intruder",
+                        }
+                    ),
+                },
+            },
+        ),
+        usage={},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert decision["tool_calls"][0]["arguments"] == {
+        "url": "http://target.test/login.php",
+        "insertion_point": "form:password",
+        "payloads": ["bad-1", "known-valid"],
     }
 
 
@@ -1273,6 +1395,24 @@ def test_host_transcript_budget_tracks_the_configured_provider_window() -> None:
 def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
     assert host_target_worker._target_session_tool_limit(8, 8) == 256
     assert host_target_worker._target_session_tool_limit(512, 8) == 512
+
+
+def test_envelope_budget_cannot_shrink_an_explicit_resume_tool_allowance() -> None:
+    merged = host_target_worker._merge_host_target_envelope_budget(
+        {
+            "max_tool_calls": 608,
+            "context_budget_tokens": 900_000,
+        },
+        {
+            "max_tool_calls": 256,
+            "context_budget_tokens": 450_000,
+            "runtime_only": "ignored",
+        },
+    )
+
+    assert merged["max_tool_calls"] == 608
+    assert merged["context_budget_tokens"] == 450_000
+    assert "runtime_only" not in merged
 
 
 def test_host_usage_cost_is_recorded_as_a_live_session_reading() -> None:

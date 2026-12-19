@@ -157,6 +157,7 @@ def load_app_config(path: str | Path) -> AppConfig:
             allowed_hosts=tuple(str(v) for v in _tuple(scope_raw.get("allowed_hosts"))),
             denied_hosts=tuple(str(v) for v in _tuple(scope_raw.get("denied_hosts"))),
             allowed_endpoints=tuple(str(v) for v in _tuple(scope_raw.get("allowed_endpoints"))),
+            proof_channels=tuple(str(v) for v in _tuple(scope_raw.get("proof_channels"))),
             allow_subnet_targets=bool(scope_raw.get("allow_subnet_targets", False)),
             max_hosts_per_run=int(scope_raw.get("max_hosts_per_run", 1)),
         ),

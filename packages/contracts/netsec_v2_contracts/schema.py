@@ -13,6 +13,7 @@ from .models import (
     Asset,
     AssetAssessmentPackage,
     AssetRelation,
+    BenchmarkObjectiveAdapter,
     ConversationRecord,
     EvidenceReference,
     HostRunRecord,
@@ -39,6 +40,7 @@ ContractModelType: TypeAlias = type[BaseModel]
 CONTRACT_MODELS: tuple[ContractModelType, ...] = (
     LayeredQuotas,
     ScopePolicySnapshot,
+    BenchmarkObjectiveAdapter,
     Asset,
     AssetRelation,
     TargetBinding,

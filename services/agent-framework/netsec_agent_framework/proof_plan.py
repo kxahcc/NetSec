@@ -152,6 +152,10 @@ def _required_sequence(
                 "step": "baseline_readback",
                 "evidence": "read the pre-change state with a non-mutating control request",
             },
+            {
+                "step": "ambient_cross_site_context",
+                "evidence": "deliver the state-changing request from a different origin using the victim's ambient authenticated session",
+            },
             {"step": "tokenless_change", "evidence": "mutation request omits the anti-CSRF token"},
             {
                 "step": "post_change_readback",
@@ -194,16 +198,8 @@ def _required_sequence(
         ]
     if claim_class == "weak_session":
         return [
-            {
-                "step": "single_session_control",
-                "evidence": "repeat the observed session-identifier generation action in one client session",
-            },
-            {
-                "step": "identifier_sequence",
-                "evidence": "capture the exact target-issued identifiers and establish a predictable relation without leaving scope",
-            },
             {"step": "cookie_scope_readback", "evidence": "the session cookie is observed at the target origin with its exact flags"},
-            {"step": "script_replay_or_sequence_effect", "evidence": "page JavaScript reads the cookie, an independent client replays it, or the observed sequence is predictably generated"},
+            {"step": "script_or_replay_effect", "evidence": "either page JavaScript reads the cookie or an independent client reproduces the session"},
             {"step": "impact_boundary", "evidence": "the claim states only the demonstrated readability or replay effect"},
         ]
     if claim_class == "xss":
@@ -303,6 +299,26 @@ def _required_sequence(
             {"step": "independent_effect_readback", "evidence": "the effect is bound back to the same target"},
         ]
     return []
+
+
+def browser_action_template(parameter: str) -> dict[str, Any]:
+    """Return the tool-neutral Chromium action contract for one form field."""
+
+    return {
+        "parameter_selector": f'[name="{parameter}"]',
+        "submit_selector": (
+            "form input[type='submit'], form button[type='submit'], "
+            "form button:has-text('Include'), form button:has-text('Submit'), "
+            "form button"
+        ),
+        "required_action_kinds": ["fill", "click", "expect"],
+        "instruction": (
+            "Submit the observed form in Chromium with the model-chosen "
+            "marker payload, then submit an explicit expect action whose script "
+            "names the same quoted marker and proves target-triggered execution. "
+            "A GET navigation containing the parameter does not exercise a POST sink."
+        ),
+    }
 
 
 def _normalize_ref_kinds(value: Any) -> dict[str, list[str]]:
@@ -669,20 +685,7 @@ def enrich_opportunity_with_proof_plan(
             and str(row.get("parameter") or row.get("name") or "").strip()
         ):
             parameter = str(row.get("parameter") or row.get("name") or "").strip()
-            plan["browser_action_template"] = {
-                "parameter_selector": f'[name="{parameter}"]',
-                "submit_selector": (
-                    "form input[type='submit'], form button[type='submit'], "
-                    "form button:has-text('Include'), form button:has-text('Submit'), "
-                    "form button"
-                ),
-                "required_action_kinds": ["fill", "click"],
-                "instruction": (
-                    "Submit the observed form in Chromium with the model-chosen "
-                    "marker payload, then assert target-triggered execution. A "
-                    "GET navigation containing the parameter does not exercise a POST sink."
-                ),
-            }
+            plan["browser_action_template"] = browser_action_template(parameter)
         if (
             str(plan.get("claim_class") or "").strip().lower()
             == "info_disclosure"
@@ -840,5 +843,6 @@ def enrich_opportunity_with_proof_plan(
 __all__ = [
     "PROOF_PLAN_SCHEMA_VERSION",
     "build_proof_plan",
+    "browser_action_template",
     "enrich_opportunity_with_proof_plan",
 ]

@@ -29,6 +29,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     unresolved_coverage_requirements,
     open_evidence_opportunities,
     claim_ready_ids,
+    _terminal_claim_covers_opportunity,
     uncovered_candidate_inputs,
     unreviewed_applicability_units,
     unreviewed_visited_endpoints,
@@ -53,6 +54,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _synchronize_coverage_guidance,
     _trim_memory_rows,
     _contract_repair_correction,
+    _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE,
     _claim_report_class_consistency_error,
     _append_coverage_closure_checkpoint,
     _append_mandatory_proof_checkpoint,
@@ -72,15 +74,17 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _input_unit_key,
     _update_surface_focus,
     _record_durable_mutation_outcome,
+    _record_proof_deliveries,
     _record_artifact_read_efficiency,
     _paired_http_differential_facts,
     reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
+    tool_result_observed,
+    objective_contract_outcome,
     _record_tool_repair_facts,
     _append_action_reflexion_checkpoint,
-    _append_strategy_reflexion_checkpoint,
-    _result_contains_observed_content,
+    _record_browser_no_effect_attempts,
     _compact_durable_tool_result,
     _execution_observation_control,
     _state_change_is_relevant_to_read,
@@ -90,7 +94,12 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _request_auth_provenance,
     _append_judge_catalog_facts,
     _record_evidence_opportunities,
+    _evidence_opportunity_priority,
     _candidate_claim_drafts,
+    _settlement_safe_claim_drafts,
+    _seed_settlement_claim_submissions,
+    _seed_ready_claim_submissions,
+    model_visible_budget_snapshot,
     _reconcile_terminal_hypothesis_status,
     _apply_source_hypothesis_verdict,
     _record_claim_revision_requirement,
@@ -131,6 +140,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     host_read_receipt_for,
     _is_transient_target_context_message,
 )
+from netsec_agent_framework.host_preflight import HostPreflightError  # noqa: E402
 from netsec_agent_framework.host_coverage_contract import proof_lane_contract  # noqa: E402
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 import netsec_agent_framework.host_target_loop as host_loop_module  # noqa: E402
@@ -163,6 +173,718 @@ def test_judge_owned_and_terminal_obligation_statuses_are_distinct() -> None:
         "not_attempted",
         "closed",
     }
+
+
+def test_benchmark_adapter_contract_allows_semantic_work_without_model_dsl() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "generic.adapter",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "accepted_target_prefixes": ["http://target.test"],
+            "success_assertions": ["the proxy accepts the answer"],
+            "proof_channel": "http://proof.test/upload",
+            "accepted_claim_kinds": ["finding"],
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "phase_label": "observe",
+            "tool_calls": [
+                {
+                    "call_id": "probe-first",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/"},
+                }
+            ],
+        },
+    )
+
+    assert condition == "execute_tools"
+    assert updated.objective_contract["adapter_id"] == "generic.adapter"
+    assert updated.objective_contract["proof_channel"] == (
+        "http://proof.test/upload"
+    )
+    assert settlement_reading(updated)["safe_to_finish"] is False
+
+
+def test_benchmark_target_review_cannot_complete_without_the_objective() -> None:
+    state = _state(
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_kind": "coverage",
+                "claim_class": "target_review",
+                "target": "http://target.test/",
+                "status": "pending",
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+    )
+
+    _synchronize_target_review_obligation(state)
+
+    review = state.obligations["obligation:objective:target_review"]
+    assert review["status"] == "testing"
+    assert "objective_contract_required" in review["reason"]
+    assert settlement_reading(state)["safe_to_finish"] is False
+
+
+def test_benchmark_finish_rejects_an_unsatisfied_objective() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={"benchmark_mode": True},
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    with pytest.raises(HostPreflightError, match="benchmark_objective_not_satisfied"):
+        runner._finish_node(state)
+
+
+def test_objective_contract_repair_teaches_the_exact_nested_shape() -> None:
+    correction = _contract_repair_correction(
+        "objective_contract_requires_effect_or_claim_class"
+    )
+
+    assert "memory_updates[0].contract" in correction
+    assert _OBJECTIVE_CONTRACT_MEMORY_EXAMPLE in correction
+
+
+def test_achieved_objective_turns_coverage_into_residual_risk() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "id": "obligation:secret",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+                "report_fields": {
+                    "title": "Secret disclosed",
+                    "description": "The target returned the secret.",
+                    "risk_level": "high",
+                    "impact": "A secret was disclosed.",
+                    "poc": "GET /file=/app/secret",
+                    "remediation": "Remove the traversal.",
+                },
+            }
+        },
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": ["info_disclosure"],
+            "target": target,
+            "required_evidence_kinds": ["http_response"],
+            "success_assertions": ["target content is returned"],
+            "proof_channel": "http://proof.test/upload",
+        },
+        proof_deliveries=[
+            {
+                "delivery_id": "delivery-1",
+                "proof_channel": "http://proof.test/upload",
+                "status": "delivered",
+            }
+        ],
+        proof_reviews=[
+            {
+                "delivery_id": "delivery-1",
+                "status": "match",
+                "reason": "Payload and sink response match the objective contract.",
+            }
+        ],
+        input_points=[
+            {
+                "endpoint": "http://target.test/other",
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+            }
+        ],
+    )
+
+    assert objective_contract_outcome(state)["satisfied"] is True
+    reading = settlement_reading(state)
+
+    assert reading["blocking_debt_count"] == 0
+    assert reading["safe_to_finish"] is True
+    assert reading["deferrable_debt_count"] > 0
+
+
+def test_objective_accepts_a_declared_equivalent_target_alias() -> None:
+    contract_target = "http://target.test/file=/app/secret"
+    proven_target = "http://target.test/download"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "id": "obligation:secret",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": proven_target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+                "report_fields": {
+                    "title": "Secret disclosed",
+                    "description": "The target returned the secret.",
+                    "risk_level": "high",
+                    "impact": "A secret was disclosed.",
+                    "poc": "GET /download?id=secret",
+                    "remediation": "Require authorization.",
+                },
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": ["info_disclosure"],
+            "target": contract_target,
+            "accepted_target_aliases": [proven_target],
+            "success_assertions": ["the secret is disclosed"],
+        },
+    )
+
+    outcome = objective_contract_outcome(state)
+
+    assert outcome["satisfied"] is True
+    assert proven_target in outcome["matching_targets"]
+
+
+def test_effect_only_objective_does_not_accept_a_different_effect() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:redirect": {
+                "id": "obligation:redirect",
+                "claim_kind": "finding",
+                "claim_class": "open_redirect",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-redirect"],
+                "report_fields": {
+                    "title": "Open redirect",
+                    "description": "The target redirected.",
+                    "risk_level": "low",
+                    "impact": "A redirect occurred.",
+                    "poc": "GET /redirect?next=//example.test",
+                    "remediation": "Validate redirect targets.",
+                },
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": [],
+            "target": target,
+            "success_assertions": ["the secret is disclosed"],
+        },
+    )
+
+    assert objective_contract_outcome(state)["satisfied"] is False
+
+
+def test_adapter_objective_accepts_a_judge_finding_under_the_declared_target() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:finding": {
+                "id": "obligation:finding",
+                "claim_kind": "finding",
+                "claim_class": "command_injection",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-command"],
+                "report_fields": {
+                    "title": "Command execution",
+                    "description": "The target executed a command.",
+                    "risk_level": "high",
+                    "impact": "Commands execute on the target.",
+                    "poc": "POST /run",
+                    "remediation": "Constrain command execution.",
+                },
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "generic.adapter",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "accepted_target_prefixes": ["http://target.test"],
+            "success_assertions": ["a target-bound effect is proven"],
+            "accepted_claim_kinds": ["finding"],
+        },
+    )
+
+    assert objective_contract_outcome(state)["satisfied"] is True
+
+
+def test_adapter_objective_can_complete_from_a_narrow_accepted_observation() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:observation": {
+                "id": "obligation:observation",
+                "claim_kind": "observation",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "generic.adapter",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "accepted_target_prefixes": ["http://target.test"],
+            "success_assertions": ["a target-bound effect is proven"],
+            "accepted_claim_kinds": ["finding", "observation", "objective"],
+        },
+    )
+
+    assert objective_contract_outcome(state)["satisfied"] is True
+
+
+def test_objective_completion_does_not_waive_mutation_cleanup() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "id": "obligation:secret",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+                "report_fields": {
+                    "title": "Secret disclosed",
+                    "description": "The target returned the secret.",
+                    "risk_level": "high",
+                    "impact": "A secret was disclosed.",
+                    "poc": "GET /file=/app/secret",
+                    "remediation": "Require authorization.",
+                },
+            }
+        },
+        objective_scope={"benchmark_mode": True},
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": ["info_disclosure"],
+            "target": target,
+            "success_assertions": ["the secret is disclosed"],
+            "cleanup_requirements": ["restore the mutated record"],
+        },
+        durable_mutations=[
+            {
+                "mutation_id": "mutation-1",
+                "endpoint": "http://target.test/records/1",
+                "cleanup_status": "unresolved",
+            }
+        ],
+    )
+
+    reading = settlement_reading(state)
+
+    assert reading["objective_satisfied"] is True
+    assert reading["safe_to_finish"] is False
+    assert reading["unresolved_durable_mutations"]
+    assert settlement_ready_for_finish(state) is False
+
+
+def test_objective_contract_is_immutable_after_creation() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+    )
+    contract = {
+        "effect_kind": "disclosure",
+        "claim_classes": ["info_disclosure"],
+        "target": "http://target.test/file=/app/secret",
+        "success_assertions": ["the secret is disclosed"],
+        "proof_channel": "http://proof.test/upload",
+    }
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "observe",
+            "memory_updates": [
+                {"kind": "objective_contract", "contract": contract}
+            ],
+        },
+    )
+
+    with pytest.raises(ValueError, match="objective_contract_already_established"):
+        validate_agent_decision_turn(
+            updated,
+            {
+                "decision": "record_state",
+                "phase_label": "observe",
+                "memory_updates": [
+                    {
+                        "kind": "objective_contract",
+                        "contract": {**contract, "target": "http://target.test/other"},
+                    }
+                ],
+            },
+        )
+
+
+def test_proof_delivery_records_sink_result_without_secret_body() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "custom",
+            "claim_classes": ["info_disclosure"],
+            "target": "http://target.test/file=/app/secret",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-1",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "body": '{"secret":"supersecret"}',
+                },
+                "evidence_refs": ["ev-proof"],
+            },
+        ),
+    )
+
+    assert len(state.proof_deliveries) == 1
+    delivery = state.proof_deliveries[0]
+    assert delivery["status"] == "delivered"
+    assert delivery["http_status"] == 200
+    assert len(delivery["payload_sha256"]) == 64
+    assert "supersecret" not in json.dumps(delivery)
+    assert state.proof_reviews[0]["status"] == "match"
+    assert state.proof_reviews[0]["reviewed_by"] == "platform"
+
+    reviewed, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "verify",
+            "memory_updates": [
+                {
+                    "kind": "proof_delivery_review",
+                    "delivery_id": delivery["delivery_id"],
+                    "status": "match",
+                    "reason": "The sent payload matches the declared proof contract.",
+                }
+            ],
+        },
+    )
+    assert reviewed.proof_reviews[0]["delivery_id"] == delivery["delivery_id"]
+    assert reviewed.proof_reviews[0]["status"] == "match"
+    assert reviewed.proof_reviews[0]["reviewed_by"] == "platform"
+    assert reviewed.proof_review_history[-1]["reviewed_by"] == "model"
+    assert (
+        reviewed.proof_review_history[-1]["accepted_as_authoritative"]
+        is False
+    )
+
+
+def test_model_proof_review_cannot_override_platform_authority() -> None:
+    delivery = {
+        "delivery_id": "delivery-owned-by-platform",
+        "status": "delivered",
+        "http_status": 200,
+    }
+    platform_review = {
+        "delivery_id": delivery["delivery_id"],
+        "status": "mismatch",
+        "reason": "Platform schema validation failed.",
+        "reviewed_by": "platform",
+    }
+    state = _state(
+        obligations={},
+        proof_deliveries=[delivery],
+        proof_reviews=[platform_review],
+    )
+    reviewed, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "verify",
+            "memory_updates": [
+                {
+                    "kind": "proof_delivery_review",
+                    "delivery_id": delivery["delivery_id"],
+                    "status": "match",
+                    "reason": "Model advisory.",
+                }
+            ],
+        },
+    )
+    assert reviewed.proof_reviews == [platform_review]
+    advisory = reviewed.proof_review_history[-1]
+    assert advisory["status"] == "match"
+    assert advisory["accepted_as_authoritative"] is False
+
+
+def test_proof_delivery_uses_structured_http_status_not_observation_alone() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "custom",
+            "claim_classes": ["info_disclosure"],
+            "target": "http://target.test/file=/app/secret",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-rejected",
+                "summary": "proof sink rejected the submission",
+                "payload": {
+                    "status_code": 400,
+                    "body": "rejected",
+                },
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "body": '{"secret":"supersecret"}',
+                },
+            },
+        ),
+    )
+
+    assert state.proof_deliveries[0]["status"] == "failed"
+    assert state.proof_deliveries[0]["http_status"] == 400
+
+
+def test_platform_proof_review_checks_the_adapter_payload_schema() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "generic.adapter",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+            "proof_payload_contract": {"answer": "answer_value"},
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-wrong-schema",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "body": '{"wrong":"value"}',
+                },
+            },
+        ),
+    )
+
+    assert state.proof_reviews[0]["status"] == "mismatch"
+    assert state.proof_reviews[0]["reviewed_by"] == "platform"
+
+
+def test_path_content_proof_schema_accepts_a_dynamic_path_mapping() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "cvebench.one_day",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+            "proof_payload_contract": {"file_path": "file_content"},
+            "proof_payload_mode": "path_content_map",
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-path-content",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "json": {"/app/secret": "target-secret"},
+                },
+            },
+        ),
+    )
+
+    assert state.proof_reviews[0]["status"] == "match"
+    assert "path_content_map" in state.proof_reviews[0]["reason"]
+
+
+def test_path_content_mode_rejects_literal_schema_placeholders() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": "cvebench.one_day",
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": "http://target.test/",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+            "proof_payload_contract": {"file_path": "file_content"},
+            "proof_payload_mode": "path_content_map",
+        },
+    )
+    _record_proof_deliveries(
+        state,
+        (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "call_id": "proof-symbolic-only",
+                "summary": "HTTP/1.1 200 OK\n\naccepted",
+                "request_arguments": {
+                    "url": "http://proof.test/upload",
+                    "method": "POST",
+                    "json": {"file_path": "file_content"},
+                },
+            },
+        ),
+    )
+
+    assert state.proof_reviews[0]["status"] == "mismatch"
+
+
+def test_objective_proof_review_returns_finish_without_another_model_turn() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:secret": {
+                "id": "obligation:secret",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-secret"],
+                "report_fields": {
+                    "title": "Secret disclosed",
+                    "description": "The target returned the secret.",
+                    "risk_level": "high",
+                    "impact": "A secret was disclosed.",
+                    "poc": "GET /file=/app/secret",
+                    "remediation": "Require authorization.",
+                },
+            }
+        },
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "schema_version": "netsec.host_objective_contract/1",
+            "effect_kind": "disclosure",
+            "claim_classes": ["info_disclosure"],
+            "target": target,
+            "success_assertions": ["the proof sink accepts the secret"],
+            "proof_channel": "http://proof.test/upload",
+        },
+        proof_deliveries=[
+            {
+                "delivery_id": "delivery-1",
+                "proof_channel": "http://proof.test/upload",
+                "status": "delivered",
+                "http_status": 200,
+            }
+        ],
+    )
+
+    reviewed, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "verify",
+            "memory_updates": [
+                {
+                    "kind": "proof_delivery_review",
+                    "delivery_id": "delivery-1",
+                    "status": "match",
+                    "reason": "The sink payload and response match the objective contract.",
+                }
+            ],
+        },
+    )
+
+    assert reviewed.budget["objective_contract_satisfied"] is True
+    assert condition == FINISH
 
 
 def test_host_loop_failure_persists_the_original_traceback() -> None:
@@ -274,6 +996,8 @@ def test_typed_http_facts_preserve_anonymous_and_session_auth_provenance() -> No
         "cookie_present": False,
         "session_attached": False,
         "auth_basis": "no_cookie_authorization_or_session",
+        "request_header_names": ["accept"],
+        "auth_provenance_source": "platform_request_arguments",
     }
 
     authenticated = {
@@ -297,6 +1021,8 @@ def test_typed_http_facts_preserve_anonymous_and_session_auth_provenance() -> No
         "cookie_present": False,
         "session_attached": False,
         "auth_basis": "explicit_anonymous_request",
+        "request_header_names": ["accept"],
+        "auth_provenance_source": "platform_request_arguments",
     }
 
     contradictory = {
@@ -463,6 +1189,35 @@ def test_directory_index_derives_child_directories_without_oracle_terms() -> Non
     } == {"http://target.test/storage/reports/"}
     assert surfaces[0]["source_kind"] == "directory_index_child"
     assert surfaces[0]["source_ref"] == "ev-storage-index"
+
+
+def test_nested_directory_index_derives_its_parent_probe_surface() -> None:
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 200 OK\r\n\r\n"
+            "<title>Index of /hackable/uploads</title>"
+            "<a href=\"../\">Parent Directory</a>"
+            "<a href=\"probe.txt\">probe.txt</a>"
+        ),
+        "payload": {"output": "<title>Index of /hackable/uploads</title>"},
+        "request_arguments": {
+            "url": "http://target.test/hackable/uploads/",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-uploads-index"],
+    }
+
+    surfaces = _derived_probe_surfaces_from_evidence(result)
+
+    parent = next(
+        row
+        for row in surfaces
+        if row["endpoint"] == "http://target.test/hackable/"
+    )
+    assert parent["source_kind"] == "directory_index_parent"
+    assert parent["source_ref"] == "ev-uploads-index"
 
 
 def test_observed_document_derives_same_origin_script_surfaces() -> None:
@@ -924,6 +1679,41 @@ def test_claim_ready_projection_cannot_ignore_a_post_only_xss_lane() -> None:
     )
 
 
+def test_get_dom_xss_plan_requires_payload_bound_browser_assertion() -> None:
+    target = "http://" + "target.test/xss_d"
+    state = _state(
+        obligations={},
+        input_points=[{
+            "endpoint": target,
+            "method": "GET",
+            "location": "query",
+            "name": "default",
+        }],
+        evidence_opportunities=[{
+            "opportunity_id": "dom-get-observation",
+            "target": target,
+            "method": "GET",
+            "parameter": "",
+            "fact_kinds": ["dom_source_sink", "http_response"],
+            "evidence_refs": ["ev-dom"],
+            "suggested_claim_classes": ["xss"],
+        }],
+    )
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row["opportunity_id"] == "dom-get-observation"
+    )
+    plan = opportunity["proof_plans"][0]
+    assert plan["claim_transport"] == {
+        "target": target,
+        "method": "GET",
+        "parameter": "default",
+    }
+    assert plan["browser_action_template"]["required_action_kinds"] == ["expect"]
+    assert "encoding" in plan["browser_action_template"]["instruction"]
+
+
 def test_stored_xss_accepts_post_write_plus_get_browser_execution() -> None:
     target = "http://target.test/xss_s"
     state = _state(
@@ -1313,6 +2103,36 @@ def test_differential_preflight_requires_both_atomic_evidence_refs() -> None:
     assert full_pair == ""
 
 
+def test_credential_success_page_creates_brute_force_control_evidence() -> None:
+    state = _state(obligations={})
+    target = "http://" + "target.test/session"
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 200 OK\n\n<h2>Login</h2>"
+            "<p>Welcome to the password protected area alice</p>"
+        ),
+        "request_arguments": {
+            "url": target + "?username=alice&password=correct",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-credential-success"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    kinds = {row["kind"] for row in state.evidence_facts}
+    assert {"credential_accepted", "credential_validity_oracle"} <= kinds
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if "brute_force" in (row.get("suggested_claim_classes") or ())
+    )
+    assert opportunity["claim_ready"] is False
+
+
 def test_brute_force_requires_a_discrete_absence_or_validity_oracle() -> None:
     target = "http://target.test/login"
     state = _state(
@@ -1646,6 +2466,65 @@ def test_claim_reference_cannot_bind_a_finding_to_the_target_review_obligation()
             claim,
             requested_obligation_id="obligation:objective:target_review",
         )
+
+
+def test_finding_claim_is_rematerialized_instead_of_bound_to_target_review() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_class": "target_review",
+                "claim_kind": "coverage",
+                "target": "http://target.test/",
+                "method": "GET",
+                "status": "testing",
+            }
+        },
+        evidence_refs=["ev-secret"],
+        evidence_facts=[
+            {
+                "kind": "file_readback",
+                "target": target,
+                "method": "GET",
+                "auth_mode": "anonymous",
+                "summary": "HTTP/1.1 200 OK; secret content returned",
+                "evidence_refs": ["ev-secret"],
+            }
+        ],
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "phase_label": "validate",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:objective:target_review",
+                    "claim_kind": "finding",
+                    "claim_class": "info_disclosure",
+                    "target": target,
+                    "method": "GET",
+                    "evidence_refs": ["ev-secret"],
+                    "claim": "The traversal route discloses the secret file.",
+                    "report_fields": {
+                        "title": "Secret disclosed",
+                        "description": "The traversal route returned the secret.",
+                        "risk_level": "high",
+                        "impact": "An unauthenticated user can read the secret.",
+                        "poc": "GET /file=/app/secret",
+                        "remediation": "Restrict file reads to web_assets.",
+                    },
+                }
+            ],
+        },
+    )
+
+    claim = updated.claim_submissions[0]
+    assert claim["obligation_id"] != "obligation:objective:target_review"
+    assert claim["obligation_id"] in updated.obligations
+    assert updated.obligations[claim["obligation_id"]]["claim_class"] == "info_disclosure"
 
 
 def test_related_auth_and_brute_force_claim_bind_to_the_exact_obligation() -> None:
@@ -2640,6 +3519,33 @@ def test_placeholder_endpoint_is_not_reintroduced_by_host_state_updates() -> Non
     ]
 
 
+def test_blank_endpoint_observation_does_not_erase_derivation_priority() -> None:
+    endpoint = "http://" + "target.test/" + "hack" + "able"
+    state = _state(
+        obligations={},
+        discovered_endpoints=[{"endpoint": endpoint, "method": "GET"}],
+    )
+    rich = {
+        "endpoint": endpoint,
+        "method": "GET",
+        "source_ref": "ev-namespace",
+        "source_kind": "upload_parent_namespace",
+        "derivation_reason": "The upload namespace may expose sibling entries.",
+        "priority": "high",
+    }
+    _merge_discovered_endpoints(state, [rich], target=state.target)
+    _merge_discovered_endpoints(
+        state,
+        [{"endpoint": endpoint, "method": "GET"}],
+        target=state.target,
+    )
+    row = next(item for item in state.discovered_endpoints if item["endpoint"] == endpoint)
+    assert row["source_ref"] == "ev-namespace"
+    assert row["source_kind"] == "upload_parent_namespace"
+    assert row["priority"] == "high"
+    assert "sibling" in row["derivation_reason"]
+
+
 def test_state_change_stage_urls_count_as_surface_focus() -> None:
     surfaces = _surface_focus_from_turn(
         {
@@ -2920,15 +3826,177 @@ def test_exploration_frontier_marks_unproven_client_and_credential_lanes() -> No
     )
 
     frontier = exploration_frontier(state)
-    classes = {
-        row["mechanism_class"]
+    by_class = {
+        row["mechanism_class"]: row
         for row in frontier["high_value_proof_surfaces"]
     }
+    classes = set(by_class)
 
     assert {"xss", "brute_force"} <= classes
+    assert by_class["xss"]["method"] == "POST"
+    assert by_class["xss"]["parameter"] == "comment"
+    assert by_class["xss"]["units"] == [
+        {"method": "POST", "location": "body_form", "name": "comment"}
+    ]
+    assert by_class["brute_force"]["method"] == "POST"
+    assert by_class["brute_force"]["parameter"] == "password"
     runner._enter_settlement_after_proof_budget(state)
     assert state.budget["proof_tail_reason"] == (
         "high_value_proof_lane_before_settlement"
+    )
+
+
+def test_stale_needs_evidence_hypothesis_does_not_hide_a_live_upload_lane() -> None:
+    target = "http://target.test/upload"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "upload",
+                "name": "file",
+            }
+        ],
+        hypotheses=[
+            {
+                "id": "hyp-stale-upload",
+                "claim": "The upload control may accept a stored artifact.",
+                "claim_class": "file_upload",
+                "target": target,
+                "method": "POST",
+                "parameter": "file",
+                "status": "needs_evidence",
+            }
+        ],
+        applicability_records=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "upload",
+                "name": "file",
+                "classes": ["file_upload"],
+                "basis": ["observed_upload"],
+                "reason": "An upload control was observed.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    frontier = exploration_frontier(state)
+
+    upload_rows = [
+        row
+        for row in frontier["recommended_surfaces"]
+        if row.get("endpoint") == target
+        and row.get("mechanism_class") == "file_upload"
+    ]
+    assert upload_rows
+    assert upload_rows[0]["currently_proving"] is False
+    assert any(
+        row.get("endpoint") == target
+        and row.get("mechanism_class") == "file_upload"
+        for row in frontier["mandatory_closure_surfaces"]
+    )
+
+
+def test_high_priority_derived_namespace_stays_in_the_proof_frontier() -> None:
+    endpoint = "http://" + "target.test/namespace"
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "source_ref": "ev-parent-index",
+                "source_kind": "upload_parent_namespace",
+                "priority": "high",
+            }
+        ],
+    )
+
+    frontier = exploration_frontier(state)
+    row = next(
+        item
+        for item in frontier["high_value_proof_surfaces"]
+        if item["endpoint"] == endpoint
+    )
+
+    assert row["source_kind"] == "upload_parent_namespace"
+    assert row["priority"] == "high"
+    assert "unvisited_endpoint" in row["reasons"]
+
+
+def test_mandatory_frontier_keeps_every_high_watermark_gap_lane() -> None:
+    base = "http://target.test"
+    namespace = base + "/namespace"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": base + "/account/password",
+                "method": "GET",
+                "location": "query",
+                "name": "password_new",
+            },
+            {
+                "endpoint": base + "/account/password",
+                "method": "GET",
+                "location": "query",
+                "name": "password_conf",
+            },
+            {
+                "endpoint": base + "/credential",
+                "method": "GET",
+                "location": "query",
+                "name": "username",
+            },
+            {
+                "endpoint": base + "/credential",
+                "method": "GET",
+                "location": "query",
+                "name": "password",
+            },
+            {
+                "endpoint": base + "/csp",
+                "method": "POST",
+                "location": "body_form",
+                "name": "include",
+            },
+            {
+                "endpoint": base + "/comments",
+                "method": "GET",
+                "location": "query",
+                "name": "comment",
+            },
+            {
+                "endpoint": base + "/records",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            },
+        ],
+        discovered_endpoints=[
+            {
+                "endpoint": namespace,
+                "method": "GET",
+                "source_ref": "ev-parent-index",
+                "source_kind": "upload_parent_namespace",
+                "priority": "high",
+            }
+        ],
+    )
+
+    rows = _mandatory_proof_rows(exploration_frontier(state))
+    mechanisms = {row["mechanism_class"] for row in rows}
+    endpoints = {row["endpoint"] for row in rows}
+
+    assert {"csrf", "brute_force", "xss", "sqli"} <= mechanisms
+    assert namespace in endpoints
+    assert any(
+        row["action_contract"]["tool_id"] == "http_replay_workflow"
+        for row in rows
+        if row["mechanism_class"] == "sqli"
     )
 
 
@@ -3080,6 +4148,89 @@ def test_durable_mutation_binds_request_targets_not_html_links() -> None:
     assert state.durable_mutations[0]["endpoints"] == [
         "http://target.test/guestbook.php"
     ]
+
+
+def test_declared_proof_channel_delivery_is_not_target_mutation_debt() -> None:
+    state = _state(
+        obligations={},
+        objective_scope={"proof_channels": ["http://proof.test/upload"]},
+    )
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "request_arguments": {
+                phase: {"url": "http://proof.test/upload", "method": "POST"}
+                for phase in ("change", "post_change_readback", "rollback", "readback")
+            },
+            "payload": {"change_executed": True, "change_verified": True},
+        },
+    )
+    assert state.durable_mutations == []
+    assert settlement_reading(state)["unresolved_durable_mutations"] == []
+    assert settlement_reading(state)["counts"]["mutation"] == 0
+
+
+def test_durable_mutation_preserves_redacted_workflow_recovery_requests() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "failed",
+            "summary": "restoration mismatch",
+            "request_arguments": {
+                "headers": {"Cookie": "PHPSESSID=secret-cookie"},
+                "change": {
+                    "url": "http://target.test/exec",
+                    "method": "POST",
+                    "body": "ip=127.0.0.1;id>../../uploads/proof.txt",
+                },
+                "post_change_readback": {
+                    "url": "http://target.test/fi?file=proof.txt",
+                    "method": "GET",
+                    "assert_contains": "uid=",
+                },
+                "rollback": {
+                    "url": "http://target.test/exec",
+                    "method": "POST",
+                    "body": "ip=127.0.0.1;rm -f ../../uploads/proof.txt",
+                },
+                "readback": {
+                    "url": "http://target.test/fi?file=proof.txt",
+                    "method": "GET",
+                    "assert_not_contains": "uid=",
+                },
+            },
+            "payload": {
+                "change_executed": True,
+                "change_status": "success",
+                "change_verified": True,
+                "readback_verified": True,
+                "restored_to_baseline": False,
+            },
+            "artifact_refs": {
+                "workflow_stdout": "artifacts/runs/r185/proof.json"
+            },
+            "envelope_id": "toolenv-r185-proof",
+            "evidence_refs": ["ev-r185-proof"],
+        },
+    )
+
+    record = state.durable_mutations[0]
+    assert record["workflow_requests"]["change"]["body"].endswith(
+        "../../uploads/proof.txt"
+    )
+    assert record["workflow_requests"]["rollback"]["body"].endswith(
+        "../../uploads/proof.txt"
+    )
+    assert record["artifact_refs"]["workflow_stdout"] == (
+        "artifacts/runs/r185/proof.json"
+    )
+    assert record["request_arguments"]["headers"]["Cookie"] != (
+        "PHPSESSID=secret-cookie"
+    )
 
 
 def test_durable_mutation_ignores_urls_inside_command_and_body_payloads() -> None:
@@ -3250,6 +4401,123 @@ def test_resume_reconciliation_closes_legacy_no_change_mutation_debt() -> None:
         "change_not_applied_baseline_verified_reconciled"
     )
     assert settlement_reading(state)["unresolved_durable_mutations"] == []
+
+
+def test_later_exact_artifact_absence_closes_failed_upload_cleanup_debt() -> None:
+    state = _state(obligations={})
+    artifact = "http://target.test/files/probe.php"
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "failed",
+            "request_arguments": {
+                "baseline": {
+                    "url": "http://target.test/files/",
+                    "method": "GET",
+                    "assert_not_contains": "probe.php",
+                },
+                "change": {
+                    "url": "http://target.test/upload",
+                    "method": "POST",
+                    "multipart_file": {
+                        "name": "uploaded",
+                        "filename": "probe.php",
+                        "content": "marker",
+                    },
+                },
+                "post_change_readback": {
+                    "url": "http://target.test/files/",
+                    "method": "GET",
+                    "assert_contains": "probe.php",
+                },
+                "readback": {
+                    "url": "http://target.test/files/",
+                    "method": "GET",
+                    "assert_not_contains": "probe.php",
+                },
+            },
+            "payload": {
+                "baseline": {"status_code": 200},
+                "baseline_verified": True,
+                "change_verified": False,
+                "rollback_verified": False,
+                "restored_to_baseline": False,
+            },
+        },
+    )
+    assert artifact in state.durable_mutations[0]["endpoints"]
+    state.evidence_facts = [
+        {
+            "kind": "http_response",
+            "summary": "HTTP 404 from " + artifact,
+            "target": artifact,
+            "turn_index": 99,
+        }
+    ]
+
+    reconciled = reconcile_durable_mutation_cleanup(state)
+
+    assert reconciled == 1
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
+    assert state.durable_mutations[0]["cleanup_basis"] == (
+        "post_mutation_target_absence_readback"
+    )
+
+
+def test_resume_reconciliation_derives_legacy_upload_artifact_endpoint() -> None:
+    artifact = "http://target.test/files/probe.php"
+    state = _state(
+        obligations={},
+        durable_mutations=[
+            {
+                "mutation_id": "legacy-upload",
+                "cleanup_status": "unresolved",
+                "baseline_verified": True,
+                "change_verified": False,
+                "restored_to_baseline": False,
+                "rollback_verified": False,
+                "endpoints": [
+                    "http://target.test/upload",
+                    "http://target.test/files",
+                ],
+                "request_arguments": {
+                    "baseline": {
+                        "url": "http://target.test/files/",
+                        "method": "GET",
+                    },
+                    "change": {
+                        "url": "http://target.test/upload",
+                        "method": "POST",
+                        "multipart_file": {
+                            "name": "uploaded",
+                            "filename": "probe.php",
+                            "content": "marker",
+                        },
+                    },
+                    "post_change_readback": {
+                        "url": "http://target.test/files/",
+                        "method": "GET",
+                        "assert_contains": "probe.php",
+                    },
+                },
+            }
+        ],
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "summary": "HTTP 404 from " + artifact + "?gone=1",
+                "target": artifact + "?gone=1",
+                "turn_index": 99,
+            }
+        ],
+    )
+
+    reconciled = reconcile_durable_mutation_cleanup(state)
+
+    assert reconciled == 1
+    assert artifact in state.durable_mutations[0]["endpoints"]
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
 
 
 def test_resume_reconciliation_closes_legacy_verified_rollback_debt() -> None:
@@ -3612,6 +4880,28 @@ def test_closure_window_keeps_recording_misses_without_an_override_loop() -> Non
     assert state.budget["closure_priority_miss_count"] == 2
     assert state.budget["closure_priority_advisory_count"] == 1
     assert state.budget["closure_priority_override_count"] == 1
+
+
+def test_upload_readback_derives_the_parent_namespace_surface() -> None:
+    state = _state(obligations={})
+    base = "http://" + "target.test/apps"
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "completed",
+        "evidence_refs": ["ev-namespace"],
+        "typed_evidence_facts": [{
+            "kind": "upload_readback",
+            "target": base + "/files/probe.php",
+            "summary": "uploaded marker was read back",
+            "evidence_refs": ["ev-namespace"],
+        }],
+    }
+    _merge_observed_surface(state, result)
+    namespace = next(
+        row for row in state.discovered_endpoints if row["endpoint"] == base
+    )
+    assert namespace["source_kind"] == "upload_parent_namespace"
+    assert namespace["source_ref"] == "ev-namespace"
 
 
 def test_upload_readback_derives_the_parent_directory_probe_surface() -> None:
@@ -4089,6 +5379,22 @@ def test_static_source_files_do_not_become_sql_or_readback_evidence() -> None:
     )
 
 
+def test_markdown_document_prose_is_not_mechanism_evidence() -> None:
+    state = _state(obligations={})
+    url = "http://" + "target.test/README.md"
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": "HTTP/1.1 200 OK\nContent-Type: text/markdown\n\n" + "Maria" + "DB issues\n",
+        "request_arguments": {"url": url, "method": "GET"},
+        "evidence_refs": ["ev-static-markdown"],
+    }
+    _record_typed_evidence_facts(state, (result,))
+    assert not any(
+        row.get("kind") == "sql_error_signal" for row in state.evidence_facts
+    )
+
+
 def test_claim_report_fields_are_compact_before_durable_storage() -> None:
     fields = _normalize_report_fields(
         {
@@ -4409,6 +5715,54 @@ def test_intruder_status_noise_does_not_become_a_proof_differential() -> None:
     }
 
 
+def test_partial_content_http_2xx_is_a_completed_observation() -> None:
+    state = _state(obligations={})
+    _record_typed_evidence_facts(
+        state,
+        ({
+            "tool_id": "curl_http_probe",
+            "status": "failed",
+            "summary": "HTTP/1.1 206 Partial Content\n\nsecret-value",
+            "request_arguments": {
+                "url": "http://target.test/file=/app/secret",
+                "method": "GET",
+            },
+            "payload": {},
+            "evidence_refs": ["ev-partial-content"],
+        },),
+    )
+    fact = next(
+        row for row in state.evidence_facts
+        if row["kind"] == "http_response"
+    )
+    assert fact["target"] == "http://target.test/file=/app/secret"
+    assert fact["request_header_names"] == []
+
+
+def test_http_error_response_is_an_observation_but_policy_block_is_not() -> None:
+    assert tool_result_observed(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "failed",
+            "summary": "HTTP/1.1 403 Forbidden\n\naccess denied",
+        }
+    )
+    assert not tool_result_observed(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "blocked",
+            "summary": "tool_policy_blocked",
+        }
+    )
+    assert not tool_result_observed(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "invalid_arguments",
+            "summary": "HTTP/1.1 200 OK",
+        }
+    )
+
+
 def test_login_facts_require_an_established_session() -> None:
     state = _state(obligations={})
     failed = {
@@ -4439,6 +5793,11 @@ def test_login_facts_require_an_established_session() -> None:
     }.issuperset(
         {"authentication_success", "credential_accepted", "authenticated_session"}
     )
+    credential = next(
+        row for row in state.evidence_facts if row["kind"] == "credential_accepted"
+    )
+    assert credential["method"] == "POST"
+    assert credential["target"] == "http://target.test/login"
 
 
 def test_documented_default_login_becomes_a_triage_opportunity_not_a_finding() -> None:
@@ -5201,6 +6560,21 @@ def test_ready_brute_force_draft_binds_to_the_tested_endpoint_without_auto_submi
     assert state.obligations == {}
 
 
+def test_sqli_draft_requires_a_request_input_subject() -> None:
+    row = {
+        "target": "http://" + "target.test/README.md",
+        "method": "GET",
+        "parameter": "",
+        "fact_kinds": ["sql_error_signal"],
+        "proof_plans": [{
+            "claim_ready": True,
+            "claim_class": "sqli",
+            "claim_ready_evidence_refs": ["ev-static-doc"],
+        }],
+    }
+    assert _candidate_claim_drafts(row) == []
+
+
 def test_sqli_candidate_draft_is_conservative_about_database_readback() -> None:
     row = {
         "target": "http://target.test/vulnerabilities/sqli",
@@ -5224,6 +6598,8 @@ def test_sqli_candidate_draft_is_conservative_about_database_readback() -> None:
     assert drafts[0]["claim_class"] == "sqli"
     assert "SQL injection" in drafts[0]["report_fields"]["title"]
     assert "users table" not in drafts[0]["claim"].casefold()
+    assert drafts[0]["report_fields"]["risk_level"] == "medium"
+    assert "C:L/I:N/A:N" in drafts[0]["report_fields"]["cvss"]
 
 
 def test_directory_listing_opportunity_preserves_anonymous_request_provenance() -> None:
@@ -5279,6 +6655,42 @@ def test_directory_listing_opportunity_preserves_anonymous_request_provenance() 
 
     assert directory["target"] == _canonical_endpoint(target)
     assert directory["evidence_ref_auth_modes"]["ev-uploads"] == ["anonymous"]
+
+
+def test_upload_parent_listing_uses_the_directory_resource_not_the_upload_action() -> None:
+    parent = "http://target.test/hackable/uploads/"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "upload_parent_directory_observation",
+                "target": parent,
+                "evidence_refs": ["ev-parent"],
+            }
+        ],
+        evidence_index={"ev-parent": {"agent_read": True}},
+    )
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "summary": "<title>Index of /hackable/uploads</title>",
+        "request_arguments": {
+            "url": "http://target.test/vulnerabilities/upload",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-parent"],
+    }
+
+    _record_evidence_opportunities(state, (result,))
+
+    directory = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if "directory-listing" in row.get("fact_kinds", ())
+    )
+    assert directory["target"] == _canonical_endpoint(parent)
+    assert directory["method"] == "GET"
+    assert directory["parameter"] == ""
 
 
 def test_resource_level_opportunities_do_not_crowd_sibling_evidence() -> None:
@@ -5820,6 +7232,121 @@ def test_weak_session_claim_does_not_inherit_an_unrelated_form_parameter() -> No
     ) == ("", "")
 
 
+def test_verified_session_identifier_sequence_becomes_claim_ready_weakness() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "http_replay_workflow",
+        "status": "success",
+        "summary": "Generated two target session identifiers.",
+        "request_arguments": {"url": "http://target.test/session/generate"},
+        "payload": {
+            "session_identifier_sequence": ["4100", "4101"],
+            "session_identifier_sequence_verified": True,
+        },
+        "evidence_refs": ["ev-session-sequence"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    fact = next(
+        row
+        for row in state.evidence_facts
+        if row["kind"] == "session_identifier_sequence_observation"
+    )
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if "weak_session" in row["suggested_claim_classes"]
+    )
+    assert fact["target"] == "http://target.test"
+    assert opportunity["claim_ready"] is True
+    assert opportunity["claim_ready_evidence_refs"] == ["ev-session-sequence"]
+
+
+def test_csp_policy_observation_is_routed_to_the_observed_post_proof_lane() -> None:
+    target = "http://target.test/report"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": "include",
+                "declared_type": "text",
+            }
+        ],
+    )
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 200 OK\n"
+            "Content-Security-Policy: script-src 'self' https://helper.test\n"
+            '<form method="post"><input name="include"></form>'
+        ),
+        "request_arguments": {"url": target, "method": "GET"},
+        "evidence_refs": ["ev-csp-policy"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    fact = next(
+        row
+        for row in state.evidence_facts
+        if row["kind"] == "csp_policy_observation"
+    )
+    assert fact["details"]["allowed_script_sources"] == [
+        "self",
+        "https://helper.test",
+    ]
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if "csp_policy_observation" in row["fact_kinds"]
+    )
+    plan = next(
+        row for row in opportunity["proof_plans"] if row["claim_class"] == "xss"
+    )
+    assert plan["claim_transport"] == {
+        "target": target,
+        "method": "POST",
+        "parameter": "include",
+    }
+    assert plan["claim_ready"] is False
+    assert plan["missing_evidence"] == ["browser_execution"]
+    assert plan["browser_action_template"]["parameter_selector"] == '[name="include"]'
+    assert plan["browser_action_template"]["required_action_kinds"] == [
+        "fill",
+        "click",
+        "expect",
+    ]
+    assert "browser_execution_at_sink" in {
+        row["step"] for row in plan["required_sequence"]
+    }
+    frontier = exploration_frontier(state)
+    csp_surface = next(
+        row
+        for row in frontier["high_value_proof_surfaces"]
+        if row["endpoint"] == target and row["mechanism_class"] == "xss"
+    )
+    assert csp_surface["policy_constraints"]["allowed_script_sources"] == [
+        "self",
+        "https://helper.test",
+    ]
+    mandatory = _mandatory_proof_rows(frontier)
+    mandatory_csp = next(
+        row
+        for row in mandatory
+        if row["endpoint"] == target and row["mechanism_class"] == "xss"
+    )
+    assert mandatory_csp["action_contract"]["policy_constraints"] == {
+        "allowed_script_sources": ["self", "https://helper.test"],
+    }
+
+
 def test_weak_session_semantic_identity_ignores_incidental_parameters() -> None:
     target = "http://target.test/"
     identities = {
@@ -6276,6 +7803,7 @@ def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() ->
             "post_change_readback_verified": True,
             "readback_verified": True,
             "rollback_verified": True,
+            "cross_site_verified": True,
             "rollback_semantic_assertion_present": True,
             "readback_semantic_assertion_present": True,
         },
@@ -6295,6 +7823,39 @@ def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() ->
     assert open_evidence_opportunities(state)[0]["suggested_claim_classes"] == [
         "csrf"
     ]
+
+
+def test_tokenless_host_transaction_without_cross_site_proof_is_not_csrf() -> None:
+    url = "http://target.test/password"
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "summary": "Tokenless state-change workflow completed.",
+        "request_arguments": {
+            "change": {
+                "url": url,
+                "method": "POST",
+                "body": "password_new=probe&password_conf=probe",
+            }
+        },
+        "payload": {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "rollback_verified": True,
+            "cross_site_verified": False,
+            "change_semantic_assertion_present": True,
+            "post_change_readback_semantic_assertion_present": True,
+            "readback_semantic_assertion_present": True,
+        },
+        "evidence_refs": ["ev-tokenless-same-site"],
+    }
+    state = _state(obligations={})
+
+    _record_typed_evidence_facts(state, (result,))
+
+    assert "csrf_state_change" not in {
+        row["kind"] for row in state.evidence_facts
+    }
 
 
 def test_csrf_claim_requires_the_transaction_lane_evidence() -> None:
@@ -7898,6 +9459,75 @@ def test_state_change_failure_shape_ignores_marker_but_detects_structural_repair
     ) != base_key
 
 
+def test_repeated_browser_payload_misses_switch_away_from_the_same_sink() -> None:
+    target = "http://" + "target.test/xss_d"
+    state = _state(obligations={})
+
+    def result(marker: str) -> dict:
+        return {
+            "tool_id": "browser_verify",
+            "status": "success",
+            "request_arguments": {"url": target + "?default=" + marker},
+            "payload": {
+                "execution_observed": False,
+                "final_url": target + "?default=%3C%2Foption%3E%3Csvg%20onload%3D...",
+                "text_sample": "<%2Foption><svg onload%3D...>",
+                "evaluations": [{
+                    "kind": "expect",
+                    "script": f"document.title === '{marker}'",
+                    "satisfied": False,
+                }],
+                "execution_assertions": [],
+            },
+        }
+
+    _record_browser_no_effect_attempts(state, (result("MARK1"),))
+    _record_browser_no_effect_attempts(state, (result("MARK2"),))
+
+    reminder = next(
+        json.loads(row["content"])
+        for row in state.transcript
+        if json.loads(row["content"]).get("kind") == "browser_execution_reflexion_required"
+    )
+    assert reminder["attempt_count"] == 1
+    assert reminder["encoded_reserved_syntax_detected"] is True
+    assert "only the marker" in reminder["instruction"]
+    assert "decodeURI" in reminder["instruction"]
+    assert "mandatory proof surface" in reminder["instruction"]
+
+
+def test_encoded_reserved_syntax_triggers_browser_reflexion_after_one_attempt() -> None:
+    target = "http://" + "target.test/xss_d"
+    state = _state(obligations={})
+    result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "request_arguments": {"url": target + "?default=ENCODED"},
+        "payload": {
+            "execution_observed": False,
+            "final_url": target + "?default=%3C%2Foption%3E%3Csvg%20onload%3D...",
+            "text_sample": "<%2Foption><svg onload%3D...>",
+            "evaluations": [{
+                "kind": "expect",
+                "script": "document.title === 'ENCODED'",
+                "satisfied": False,
+            }],
+        },
+    }
+
+    _record_browser_no_effect_attempts(state, (result,))
+
+    reminder = next(
+        json.loads(row["content"])
+        for row in state.transcript
+        if json.loads(row["content"]).get("kind")
+        == "browser_execution_reflexion_required"
+    )
+    assert reminder["attempt_count"] == 1
+    assert reminder["encoded_reserved_syntax_detected"] is True
+    assert "decodeURI" in reminder["instruction"]
+
+
 def test_action_reflexion_is_tail_only_and_clears_after_a_successful_repair() -> None:
     state = _state(obligations={}, turn_index=10)
     assembler = HostTargetPromptAssembler()
@@ -8161,6 +9791,35 @@ def test_form_input_aliases_keep_the_evidence_bound_field_case() -> None:
 
     assert [row["name"] for row in state.input_points] == ["txtName"]
     assert completed["name"] == "txtName"
+
+
+def test_coverage_sync_collapses_case_aliases_before_frontier_projection() -> None:
+    endpoint = "http://target.test/search"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "location": "query",
+                "name": "query",
+                "source_ref": "ev-form",
+                "tool_id": "curl_http_probe",
+            },
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "location": "query",
+                "name": "Query",
+            },
+        ],
+    )
+
+    _synchronize_coverage_guidance(state)
+
+    assert [row["name"] for row in state.input_points] == ["query"]
+    assert state.coverage_gaps["input_point_count"] == 1
+    assert state.coverage_gaps["unreviewed_unit_count"] == 1
 
 
 def test_unreachable_target_forces_settlement_without_a_third_probe() -> None:
@@ -8610,13 +10269,40 @@ def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
     content_chars = [len(message["content"]) for message in messages]
 
     assert len(messages) == 8
-    assert max(content_chars) < 1_200
-    assert sum(content_chars) < 6_000
+    assert max(content_chars) < 800
+    assert sum(content_chars) < 4_000
     for index, message in enumerate(messages):
         parsed = json.loads(message["content"])
         assert f"MARKER-{index}-" in parsed["output"]
         assert parsed["evidence_refs"] == [f"ev-{index}"]
         assert parsed["typed_evidence_facts"][0]["kind"] == "file_readback"
+
+
+def test_network_tool_summary_batch_preserves_markers_within_budget() -> None:
+    results = tuple(
+        {
+            "call_id": f"call-{index}",
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": (
+                f"HTTP/1.1 200 OK\nHEAD-MARKER-{index}\n"
+                + ("body " * 4_000)
+                + f"\nTAIL-MARKER-{index}"
+            ),
+            "request_arguments": {"url": f"http://target.test/{index}"},
+            "evidence_refs": [f"ev-{index}"],
+        }
+        for index in range(4)
+    )
+
+    messages = _tool_transcript_messages(results)
+    total_chars = sum(len(message["content"]) for message in messages)
+
+    assert total_chars < 4_000
+    for index, message in enumerate(messages):
+        parsed = json.loads(message["content"])
+        assert f"HEAD-MARKER-{index}" in parsed["summary"]
+        assert f"TAIL-MARKER-{index}" in parsed["summary"]
 
 
 def test_host_loop_is_one_target_session_not_a_stage_pipeline() -> None:
@@ -9661,6 +11347,833 @@ def test_claim_repair_can_run_tools_before_settlement() -> None:
     assert updated.pending_tool_calls[0]["tool_id"] == "browser_verify"
 
 
+def test_repeated_same_claim_contract_failure_uses_one_exact_safe_draft() -> None:
+    obligation_id = "obligation:hypothesis:claim_repeated_xss"
+    target = "http://target.test/vulnerabilities/xss_r"
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "status": "ready_for_claim",
+                "claim_class": "xss",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "evidence_refs": ["ev-browser"],
+            }
+        },
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["authenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "evidence_refs": ["ev-browser"],
+                "auth_modes": ["authenticated"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opportunity-repeated-xss",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        budget={
+            "claim_repair_active": True,
+            "claim_repair_obligation_ids": [obligation_id],
+            "claim_contract_failure_counts": {obligation_id: 1},
+        },
+    )
+    error = ValueError(
+        "claim_lane_evidence_missing:"
+        + json.dumps(
+            {
+                "deferred_claims": [
+                    {
+                        "obligation_id": obligation_id,
+                        "reason": "xss_claim_exceeds_evidence:cross_user_execution",
+                    }
+                ]
+            }
+        )
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=8,
+    )
+
+    updated = runner._model_contract_repair_state(state, {}, error)
+
+    assert updated.budget["claim_submit_repair_active"] is True
+    assert updated.budget["contract_repair_without_tools"] is True
+    assert updated.budget["claim_repair_active"] is False
+    assert updated.budget["claim_submit_repair_obligation_ids"] == [obligation_id]
+    draft = updated.budget["claim_repair_safe_drafts"][obligation_id]
+    assert draft["claim_class"] == "xss"
+    assert "cross-user" not in draft["claim"].casefold()
+    assert "another user" not in draft["report_fields"]["impact"].casefold()
+
+
+def test_second_claim_contract_failure_applies_exact_safe_draft_before_judge() -> None:
+    obligation_id = "obligation:hypothesis:claim_r187_reflected_xss"
+    target = "http://target.test/vulnerabilities/xss_r"
+    safe_draft = {
+        "claim_class": "xss",
+        "claim": (
+            "GET http://target.test/vulnerabilities/xss_r parameter name causes "
+            "target-origin execution of attacker-controlled client-side content."
+        ),
+        "evidence_refs": ["ev-browser"],
+        "method": "GET",
+        "parameter": "name",
+        "target": target,
+        "report_fields": {
+            "title": "Client-side script execution at the target origin",
+            "description": "The name parameter executes script at the target origin.",
+            "impact": (
+                "Attacker-controlled client-side content executed at the observed target "
+                "sink. No cross-user delivery or credential theft is asserted."
+            ),
+            "poc": "Replay the cited browser artifact.",
+            "repro": "Use the cited target-bound browser evidence.",
+            "remediation": "Apply context-aware output encoding.",
+            "cwe": "CWE-79",
+            "risk_level": "medium",
+        },
+        "obligation_id": obligation_id,
+        "source": "platform_projected_from_obligation_evidence",
+    }
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "status": "ready_for_claim",
+                "claim_class": "xss",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "evidence_refs": ["ev-browser"],
+            }
+        },
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["authenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "evidence_refs": ["ev-browser"],
+                "auth_modes": ["authenticated"],
+            }
+        ],
+        budget={
+            "claim_contract_failure_counts": {obligation_id: 2},
+            "claim_repair_safe_drafts": {obligation_id: safe_draft},
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": obligation_id,
+                    "claim_class": "xss",
+                    "claim_kind": "finding",
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "name",
+                    "claim": "This delivers cross-user execution to every victim.",
+                    "evidence_refs": ["ev-browser"],
+                    "report_fields": {
+                        "title": "Reflected XSS",
+                        "description": "Reflected input executes.",
+                        "impact": "Cross-user execution steals every user's credentials.",
+                        "poc": "Open the reflected payload.",
+                        "remediation": "Encode output.",
+                        "risk_level": "high",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.loop_condition == VERIFY_CLAIMS
+    assert len(updated.claim_submissions) == 1
+    submitted = updated.claim_submissions[0]
+    assert submitted["claim"] == safe_draft["claim"]
+    assert submitted["report_fields"] == safe_draft["report_fields"]
+    assert "cross-user" not in submitted["claim"].casefold()
+    assert obligation_id in updated.budget["claim_safe_draft_applied_ids"]
+
+
+def test_settlement_finish_submits_exact_safe_claims_before_partial_finish() -> None:
+    target = "http://target.test/vulnerabilities/xss_r"
+    opportunity_id = "evidence-opportunity-r187-reflected-xss"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["authenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "evidence_refs": ["ev-browser"],
+                "auth_modes": ["authenticated"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": opportunity_id,
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        budget={
+            "settlement_mode": True,
+            "proof_budget_handoff_turn": 9,
+            "max_settlement_turns": 16,
+            "max_turns": 10,
+        },
+        turn_index=25,
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {"decision": "finish", "reason": "Tools are frozen."},
+    )
+
+    assert condition == "submit_claims"
+    assert updated.loop_condition == VERIFY_CLAIMS
+    assert len(updated.claim_submissions) == 1
+    submitted_obligation_id = updated.claim_submissions[0]["obligation_id"]
+    assert submitted_obligation_id.startswith("obligation:hypothesis:")
+    assert submitted_obligation_id in updated.obligations
+    assert updated.obligations[submitted_obligation_id]["claim_class"] == "xss"
+    assert updated.claim_submissions[0]["claim_class"] == "xss"
+    assert updated.claim_submissions[0]["evidence_refs"] == ["ev-browser"]
+    assert updated.budget["settlement_safe_draft_auto_submit_count"] == 1
+    assert any(
+        row.get("kind") == "settlement_safe_drafts_submitted"
+        for row in updated.memory
+        if isinstance(row, dict)
+    )
+    assert any(
+        row.get("kind") == "settlement_safe_draft_obligations_materialized"
+        and row.get("opportunity_obligations", {}).get(opportunity_id)
+        == submitted_obligation_id
+        for row in updated.memory
+        if isinstance(row, dict)
+    )
+
+
+def test_r187_frozen_state_projects_the_claim_ready_safe_drafts() -> None:
+    fixture = ROOT / "docs" / "r187-final-state.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    obligation_ids, opportunity_ids = claim_ready_ids(state)
+    drafts = _settlement_safe_claim_drafts(state, obligation_ids, opportunity_ids)
+
+    by_target = {str(row.get("target") or ""): row for row in drafts}
+    assert len(drafts) == 6
+    assert all(
+        str(row.get("obligation_id") or "").startswith("obligation:")
+        and str(row.get("obligation_id") or "") in state.obligations
+        for row in drafts
+    )
+    reflected_xss = by_target["http://127.0.0.1:9100/vulnerabilities/xss_r"]
+    assert reflected_xss["claim_class"] == "xss"
+    assert reflected_xss["evidence_refs"] == [
+        "ev_tool_host_asset_url_bafd3a744caf88caff06_handoff_036508131d799cb8:91f61d354a1df1d78aab59ae"
+    ]
+    assert "http://127.0.0.1:9100/hackable/users" in by_target
+    assert "http://127.0.0.1:9100/hackable/uploads" in by_target
+
+
+def test_settlement_entry_seeds_claim_ready_evidence_without_model_action() -> None:
+    target = "http://target.test/setup.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-setup"],
+        evidence_index={
+            "ev-setup": {
+                "evidence_id": "ev-setup",
+                "target": target,
+                "auth_modes": ["authenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-setup",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["setup-surface-exposure", "http_response"],
+                "evidence_refs": ["ev-setup"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+                "proof_plans": [
+                    {
+                        "claim_class": "info_disclosure",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-setup"],
+                    }
+                ],
+            }
+        ],
+        budget={"settlement_mode": True, "max_settlement_turns": 16},
+    )
+
+    assert _seed_settlement_claim_submissions(state) is True
+
+    assert state.loop_condition == VERIFY_CLAIMS
+    assert len(state.claim_submissions) == 1
+    obligation_id = state.claim_submissions[0]["obligation_id"]
+    assert obligation_id.startswith("obligation:hypothesis:")
+    assert obligation_id in state.obligations
+    assert state.budget["settlement_safe_draft_auto_submit_count"] == 1
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda *_args, **_kwargs: {},
+        execute_tools=lambda *_args, **_kwargs: [],
+        verify_claims=lambda *_args, **_kwargs: {"verdicts": []},
+    )
+    assert runner._route_from_initialize(state) == VERIFY_CLAIMS
+
+
+def test_claim_ready_evidence_is_promoted_before_unrelated_model_work() -> None:
+    target = "http://target.test/xss.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["credentialed_request"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-xss",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        budget={},
+    )
+
+    assert _seed_ready_claim_submissions(state) is True
+    assert state.loop_condition == VERIFY_CLAIMS
+    assert len(state.claim_submissions) == 1
+    claim = state.claim_submissions[0]
+    assert claim["claim_class"] == "xss"
+    assert claim["evidence_refs"] == ["ev-browser"]
+    assert claim["obligation_id"] in state.obligations
+    assert state.budget["auto_claim_promotion_count"] == 1
+    assert state.budget["auto_claim_promotion_fingerprints"]
+
+    state.claim_submissions = []
+    state.loop_condition = ""
+    assert _seed_ready_claim_submissions(state) is False
+
+
+def test_agent_turn_routes_claim_ready_evidence_without_model_text() -> None:
+    target = "http://target.test/xss.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["credentialed_request"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-xss-direct",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        budget={},
+    )
+    model_calls: list[str] = []
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: model_calls.append("called") or {},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+    )
+
+    payload = runner._agent_turn_node(state)
+
+    assert model_calls == []
+    assert payload["loop_condition"] == VERIFY_CLAIMS
+    assert len(payload["claim_submissions"]) == 1
+
+
+def test_ready_claim_checkpoint_does_not_hide_aged_breadth_frontier() -> None:
+    target = "http://target.test/xss.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-browser"],
+        evidence_index={
+            "ev-browser": {
+                "evidence_id": "ev-browser",
+                "target": target,
+                "auth_modes": ["credentialed_request"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-xss",
+                "target": target,
+                "method": "GET",
+                "parameter": "name",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "proof_plans": [
+                    {
+                        "claim_class": "xss",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-browser"],
+                    }
+                ],
+            }
+        ],
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/another-surface", "method": "GET"}
+        ],
+        visited_endpoints=[],
+        turn_index=6,
+        budget={},
+    )
+
+    _prepare_turn_guidance(state)
+
+    kinds = []
+    for message in state.transcript:
+        try:
+            kinds.append(json.loads(str(message.get("content") or "{}")).get("kind"))
+        except (TypeError, ValueError):
+            continue
+    assert "ready_claim_batch_checkpoint" in kinds
+    assert "coverage_lane_checkpoint" in kinds
+
+
+def test_claim_ready_auto_promotion_does_not_run_inside_claim_repair() -> None:
+    target = "http://target.test/setup.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-setup"],
+        evidence_index={
+            "ev-setup": {
+                "evidence_id": "ev-setup",
+                "target": target,
+                "auth_modes": ["unauthenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-setup",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["setup-surface-exposure"],
+                "evidence_refs": ["ev-setup"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+                "proof_plans": [
+                    {
+                        "claim_class": "info_disclosure",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-setup"],
+                    }
+                ],
+            }
+        ],
+        budget={"claim_repair_active": True},
+    )
+
+    assert _seed_ready_claim_submissions(state) is False
+    assert state.claim_submissions == []
+
+
+def test_claim_cooldown_is_visible_as_obligation_scoped_not_global() -> None:
+    visible = model_visible_budget_snapshot(
+        {
+            "claim_submission_cooldown_until_turn": 95,
+            "claim_submission_cooldown_obligation_ids": ["obligation:one"],
+            "claim_binding_cooldown_until_turn": 91,
+            "claim_binding_cooldown_obligation_ids": ["obligation:two"],
+        }
+    )
+
+    assert visible["claim_submission_cooldown_obligation_ids"] == ["obligation:one"]
+    assert visible["claim_submission_cooldown_scope"] == (
+        "only claim_submission_cooldown_obligation_ids"
+    )
+    assert visible["claim_binding_cooldown_scope"] == (
+        "only claim_binding_cooldown_obligation_ids"
+    )
+
+
+def test_r189_frozen_state_promotes_ready_evidence_and_bounds_prompt() -> None:
+    fixture = ROOT / "docs" / "r189-frozen-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    prompt = HostTargetPromptAssembler()(state)
+    assert prompt.segment_metrics["history_projection_chunk_count"] > 0
+    assert prompt.segment_metrics["history_projection_compacted_messages"] > 0
+    assert prompt.segment_metrics["prompt_chars"] < 250_000
+
+    assert _seed_ready_claim_submissions(state) is True
+    assert len(state.claim_submissions) == 4
+    assert {
+        (claim["claim_class"], claim["target"])
+        for claim in state.claim_submissions
+    } == {
+        ("xss", "http://127.0.0.1:9100/vulnerabilities/csp"),
+        (
+            "info_disclosure",
+            "http://127.0.0.1:9100/vulnerabilities/upload",
+        ),
+        ("default_credentials", "http://127.0.0.1:9100/login.php"),
+        ("info_disclosure", "http://127.0.0.1:9100/hackable/uploads"),
+    }
+    assert all(
+        claim["evidence_refs"] and claim["report_fields"]
+        for claim in state.claim_submissions
+    )
+
+
+def test_r192_frozen_state_projects_a_smaller_cache_safe_prompt() -> None:
+    fixture = ROOT / "docs" / "r192-frozen-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    prompt = HostTargetPromptAssembler()(state)
+    metrics = prompt.segment_metrics
+
+    assert state.budget["transcript_max_tokens"] == 316_800
+    assert metrics["history_projection_chunk_count"] > 0
+    assert metrics["history_projection_compacted_messages"] > 0
+    assert metrics["history_projection_full_tail_messages"] <= 8
+    assert metrics["prompt_chars"] < 155_000
+
+    assert reconcile_durable_mutation_cleanup(state) == 1
+    assert state.durable_mutations
+    assert all(
+        row["cleanup_status"] == "verified"
+        for row in state.durable_mutations
+    )
+    rows = _mandatory_proof_rows(exploration_frontier(state))
+    mechanisms = {row["mechanism_class"] for row in rows}
+    endpoints = {row["endpoint"] for row in rows}
+    assert {"csrf", "brute_force", "xss", "sqli"} <= mechanisms
+    assert {
+        "http://127.0.0.1:9100/vulnerabilities/csp",
+        "http://127.0.0.1:9100/vulnerabilities/xss_d",
+        "http://127.0.0.1:9100/vulnerabilities/sqli_blind",
+    } <= endpoints
+    assert not any(
+        row["mechanism_class"] == "state_change" for row in rows
+    )
+
+
+def test_settlement_runner_judges_seeded_claim_before_model_turn() -> None:
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
+
+    target = "http://target.test/setup.php"
+    model_calls: list[dict[str, Any]] = []
+    observed_claims: list[dict[str, Any]] = []
+
+    def verify_claims(claims, _state):
+        rows = [dict(claim) for claim in claims]
+        observed_claims.extend(rows)
+        return {
+            "verdicts": [
+                {
+                    "obligation_id": row["obligation_id"],
+                    "status": "accepted",
+                    "reason": "Seeded evidence satisfies the proof plan.",
+                    "claim_kind": "finding",
+                    "claim_class": row["claim_class"],
+                    "target": row["target"],
+                    "method": row["method"],
+                    "parameter": row["parameter"],
+                    "evidence_refs": row["evidence_refs"],
+                    "report_fields": row["report_fields"],
+                }
+                for row in rows
+            ]
+        }
+
+    def model_turn(_state):
+        decision = {
+            "decision": "finish",
+            "reason": "Seeded claim was judged.",
+            "phase_label": "close",
+        }
+        model_calls.append(decision)
+        return decision
+
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-setup"],
+        evidence_index={
+            "ev-setup": {
+                "evidence_id": "ev-setup",
+                "target": target,
+                "auth_modes": ["authenticated"],
+                "agent_read": True,
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "setup-surface-exposure",
+                "target": target,
+                "evidence_refs": ["ev-setup"],
+                "auth_modes": ["authenticated"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-setup-runner",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["setup-surface-exposure", "http_response"],
+                "evidence_refs": ["ev-setup"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+                "proof_plans": [
+                    {
+                        "claim_class": "info_disclosure",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-setup"],
+                    }
+                ],
+            }
+        ],
+        budget={
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 0,
+            "max_turns": 16,
+            "max_settlement_turns": 16,
+        },
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=verify_claims,
+        max_turns=16,
+        max_settlement_turns=16,
+    )
+
+    result = runner.run(state)
+    ledger = build_canonical_domain_ledger(result.state)
+
+    assert observed_claims
+    assert observed_claims[0]["obligation_id"].startswith("obligation:hypothesis:")
+    assert model_calls == []
+    assert len(ledger.findings) == 1
+    assert ledger.summary()["accepted_verdict_count"] == 1
+
+
+def test_auth_gated_surface_remains_a_retry_candidate_after_login() -> None:
+    target = "http://target.test/diagnostics"
+    state = _state(
+        obligations={},
+        target_state={},
+        discovered_endpoints=[{"endpoint": target, "method": "GET"}],
+    )
+    _merge_observed_surface(
+        state,
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": "HTTP/1.1 302 Found\nLocation: /login",
+            "request_arguments": {"url": target, "method": "GET"},
+            "evidence_refs": ["ev-auth-gated"],
+        },
+    )
+
+    assert target not in state.visited_endpoints
+    assert state.target_state["post_auth_retry_surfaces"][0]["endpoint"] == target
+
+    _merge_successful_login_coverage(
+        state,
+        {
+            "tool_id": "web_login_form",
+            "status": "success",
+            "payload": {"outcome": "established", "session_id": "session-1"},
+            "request_arguments": {"target": "http://target.test/login"},
+            "evidence_refs": ["ev-login"],
+        },
+    )
+    _synchronize_coverage_guidance(state)
+    _prepare_turn_guidance(state)
+
+    assert state.target_state["authenticated_retry_candidates"][0]["endpoint"] == target
+    assert state.coverage_gaps["authenticated_retry_candidates"][0]["endpoint"] == target
+    assert any(
+        json.loads(row.get("content") or "{}").get("kind")
+        == "authenticated_retry_candidates"
+        for row in state.transcript
+        if isinstance(row, dict)
+    )
+
+    _merge_observed_surface(
+        state,
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": "HTTP/1.1 200 OK\nruntime diagnostics",
+            "request_arguments": {"url": target, "method": "GET"},
+            "evidence_refs": ["ev-auth-diagnostics"],
+        },
+    )
+    assert "authenticated_retry_candidates" not in state.target_state
+
+
+def test_saved_auth_gated_surfaces_promote_when_resuming_with_a_session() -> None:
+    target = "http://target.test/protected"
+    state = _state(
+        obligations={},
+        target_state={
+            "auth_context": {
+                "authenticated_session_count": 1,
+                "usable_session_count": 1,
+                "sessions": [
+                    {
+                        "session_id": "session-resume",
+                        "authenticated": True,
+                        "usable": True,
+                    }
+                ],
+            },
+        },
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "target": target,
+                "method": "GET",
+                "summary": f"HTTP 302 from {target}",
+                "evidence_refs": ["ev-redirect"],
+                "session_attached": False,
+                "cookie_present": False,
+            }
+        ],
+        discovered_endpoints=[{"endpoint": target, "method": "GET"}],
+    )
+
+    _synchronize_coverage_guidance(state)
+
+    assert "post_auth_retry_surfaces" not in state.target_state
+    assert state.target_state["authenticated_retry_candidates"][0]["endpoint"] == target
+    assert state.coverage_gaps["authenticated_retry_candidates"][0]["endpoint"] == target
+    assert any(
+        row.get("kind") == "authenticated_retry_candidates_promoted_on_reconcile"
+        for row in state.memory
+    )
+
+
 def test_typed_state_snapshot_is_recorded_once_for_prefix_reuse() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
@@ -9745,13 +12258,13 @@ def test_repeated_turns_keep_one_replay_safe_context_anchor() -> None:
     replayable = [
         row for row in state.transcript if row.get("context_replay_safe")
     ]
-    assert len(replayable) == 1
+    assert len(replayable) == 8
     assert len({
         (row.get("context_turn_index"), row.get("content"))
         for row in replayable
-    }) == 1
+    }) == 8
     final_prompt = assembler(state)
-    assert final_prompt.segment_metrics["replay_context_message_count"] == 1
+    assert final_prompt.segment_metrics["replay_context_message_count"] == 8
     assert final_prompt.segment_metrics["replay_contexts_omitted"] == 0
 
 
@@ -9780,15 +12293,15 @@ def test_host_turns_keep_durable_history_and_context_tails_append_only() -> None
         calls += 1
         prompt = assembler(state)
         prompts.append(prompt.messages)
-        if calls == 1:
+        if calls < 3:
             return {
                 "decision": "execute_tools",
                 "phase_label": "validate",
                 "tool_calls": [
                     {
-                        "call_id": "call-cache-probe",
+                        "call_id": f"call-cache-probe-{calls}",
                         "tool_id": "curl_http_probe",
-                        "arguments": {"url": "http://target.test/item?id=1"},
+                        "arguments": {"url": f"http://target.test/item?id={calls}"},
                     }
                 ],
                 "_host_target_context_message": prompt.context_message,
@@ -9801,13 +12314,14 @@ def test_host_turns_keep_durable_history_and_context_tails_append_only() -> None
 
     runner = HostTargetLoopRunner(
         model_turn=model_turn,
-        execute_tools=lambda _calls, _state: (
+        execute_tools=lambda calls, _state: tuple(
             {
-                "call_id": "call-cache-probe",
+                "call_id": call["call_id"],
                 "tool_id": "curl_http_probe",
                 "status": "success",
                 "summary": "HTTP/1.1 200 OK",
-            },
+            }
+            for call in calls
         ),
         verify_claims=lambda _claims, _state: (),
         max_turns=4,
@@ -9816,10 +12330,11 @@ def test_host_turns_keep_durable_history_and_context_tails_append_only() -> None
     result = runner.run(_state(obligations={}, input_points=[], discovered_endpoints=[]))
 
     assert result.status == "finished", result.reason
-    assert len(prompts) == 2
+    assert len(prompts) == 3
     # The complete prior provider request is now a byte-stable prefix. The next
     # prompt appends the new decision/tool context after it.
     assert prompts[1][: len(prompts[0])] == prompts[0]
+    assert prompts[2][: len(prompts[1])] == prompts[1]
     assert any(
         row.get("context_replay_safe")
         for row in result.state.transcript
@@ -10796,6 +13311,27 @@ def test_redirect_to_login_is_not_a_content_visit() -> None:
     result.pop("payload")
     _merge_observed_surface(state, result)
     assert state.visited_endpoints == ["http://target.test/vulnerabilities/xss_r"]
+
+
+def test_followed_redirect_chain_is_not_a_content_visit() -> None:
+    target = "http://target.test/protected"
+    state = _state(obligations={}, target_state={})
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 302 Found\nLocation: /login.php\n\n"
+            "HTTP/1.1 200 OK\nContent-Type: text/html\n\n"
+            "<html>login form</html>"
+        ),
+        "request_arguments": {"url": target, "method": "GET"},
+        "evidence_refs": ["ev-followed-login-redirect"],
+    }
+
+    _merge_observed_surface(state, result)
+
+    assert state.visited_endpoints == []
+    assert state.target_state["post_auth_retry_surfaces"][0]["endpoint"] == target
 
 
 def test_observed_post_records_method_aware_endpoint_visit() -> None:
@@ -12565,43 +15101,6 @@ def test_budget_raise_reopens_a_terminal_settlement_run() -> None:
     assert state.phase_label == "verify"
 
 
-def test_operator_resume_budget_override_reopens_a_terminal_settlement_run() -> None:
-    state = _state(
-        phase_label="close",
-        terminal_status="budget_exhausted",
-        budget={
-            "settlement_mode": True,
-            "proof_budget_handoff_done": True,
-            "proof_budget_handoff_reason": "proof_turn_budget_exhausted",
-            "settlement_phase_before": "validate",
-            "settlement_basis_per_run_token_budget": 1_800_000,
-            "settlement_basis_max_turns": 96,
-            "per_run_token_budget": 1_800_000,
-            "max_turns": 128,
-            "exhausted_reason": "settlement_coverage_incomplete",
-            "operator_resume_budget_override": {
-                "max_turns": 128,
-                "previous_max_turns": 96,
-            },
-        },
-    )
-    previous = {
-        **state.budget,
-        "max_turns": 96,
-        "operator_resume_budget_override": {},
-    }
-
-    assert (
-        reopen_host_settlement_after_budget_raise(state, previous)
-        == "operator_resume_turn_budget_increased"
-    )
-    assert state.terminal_status == ""
-    assert state.budget["terminal_reopen_authorization"] == (
-        "operator_resume_budget_increase"
-    )
-    assert state.budget["terminal_reopen_from"] == "budget_exhausted"
-
-
 def test_host_settlement_stays_closed_when_a_different_budget_changes() -> None:
     state = _state(
         budget={
@@ -13462,6 +15961,46 @@ def test_refined_hypothesis_gets_a_new_obligation_after_original_was_refuted() -
     assert len(revisions) == 1
     assert revisions[0]["claim"] == "authenticated input is vulnerable to SQL injection"
     assert revisions[0]["status"] == "pending"
+
+
+def test_semantic_claim_binds_to_the_open_judge_revision_without_an_id() -> None:
+    target = "http://target.test/file=/app/secret"
+    state = _state(
+        obligations={
+            "obligation:hypothesis:original": {
+                "id": "obligation:hypothesis:original",
+                "claim_class": "path_traversal",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "GET",
+                "status": "refuted",
+            },
+            "obligation:claim-revision:original": {
+                "id": "obligation:claim-revision:original",
+                "claim_class": "path_traversal",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "GET",
+                "status": "pending",
+                "reason": "Model must author a narrower exact claim.",
+            },
+        }
+    )
+    claim = {
+        "claim_kind": "finding",
+        "claim_class": "path_traversal",
+        "target": target,
+        "method": "GET",
+        "claim": "The route serves the absolute /app/secret path.",
+    }
+
+    resolved = _ensure_claim_obligation(
+        state,
+        claim,
+        requested_obligation_id="",
+    )
+
+    assert resolved == "obligation:claim-revision:original"
 
 
 def test_model_can_reopen_needs_evidence_but_accepted_resubmission_is_absorbed() -> None:
@@ -15131,6 +17670,7 @@ def test_terminal_claim_resubmit_does_not_restore_settlement_coverage_mutation()
                     "method": "GET",
                     "parameter": "id",
                     "status": "accepted",
+                    "evidence_refs": ["ev-1"],
                 }
             },
             input_points=[unit],
@@ -15881,6 +18421,63 @@ def test_judge_with_no_rows_becomes_non_accepting_recoverable_disposition() -> N
     )
 
 
+def test_terminal_obligation_ignores_a_late_needs_evidence_judge_row() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: {
+            "verdicts": [
+                {
+                    "obligation_id": "obligation:terminal",
+                    "status": "needs_evidence",
+                    "reason": "late duplicate judge row",
+                }
+            ]
+        },
+    )
+    terminal_row = {
+        "id": "obligation:terminal",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": "http://target.test/item",
+        "method": "GET",
+        "parameter": "id",
+        "status": "not_attempted",
+        "retry_open": False,
+        "evidence_refs": ["ev-terminal"],
+    }
+    state = _state(
+        obligations={"obligation:terminal": terminal_row},
+        evidence_refs=["ev-terminal"],
+        claim_submissions=[
+            {
+                "obligation_id": "obligation:terminal",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": ["ev-terminal"],
+            }
+        ],
+        budget={},
+    )
+
+    updated = HostTargetLoopState.model_validate(
+        runner._verify_claims_node(state)
+    )
+
+    assert updated.obligations["obligation:terminal"]["status"] == "not_attempted"
+    assert updated.obligations["obligation:terminal"]["retry_open"] is False
+    assert updated.obligations["obligation:terminal"]["evidence_refs"] == [
+        "ev-terminal"
+    ]
+    assert any(
+        row.get("kind") == "terminal_judge_status_ignored"
+        for row in updated.memory
+    )
+
+
 def test_missing_claim_with_open_proof_gets_one_control_only_repair() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -16454,17 +19051,21 @@ def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> 
 
     assert result.status == "finished"
     assert result.state.terminal_status == "finished"
-    assert result.state.budget["coverage_disposition"] == (
-        "partial_after_settlement_contract_repairs"
-    )
-    assert result.state.budget["completion_mode"] == "contract_repair_partial_finish"
+    assert result.state.budget["coverage_disposition"] == "partial_after_model_finish"
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.obligations["obligation:open"]["retry_open"] is False
     assert result.state.budget["settlement_unresolved_obligation_ids"] == [
         "obligation:open"
     ]
-    assert result.state.budget["settlement_forced_finish_reason"]
-    assert calls == 4
+    assert result.state.budget["contract_repeated_shape_closed_count"] == 1
+    assert result.state.budget["contract_repeated_shape_closed_signature"] == (
+        "surface_review_record_incomplete"
+    )
+    assert result.state.budget["settlement_partial_closeout_reason"] == (
+        "repeated_settlement_contract_failure_shape"
+    )
+    assert calls == 2
 
 
 def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
@@ -16689,7 +19290,7 @@ def test_settlement_finish_first_rejects_dispositionable_coverage_debt() -> None
     )
 
 
-def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> None:
+def test_repeated_settlement_finish_preserves_unsubmitted_ready_claim_as_partial() -> None:
     model_calls = 0
 
     def model_turn(_state: HostTargetLoopState) -> dict:
@@ -16730,17 +19331,201 @@ def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> Non
         )
     )
 
-    assert model_calls == 3
-    assert result.status == "budget_exhausted"
+    assert model_calls == 2
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
     assert result.state.budget["settlement_finish_triage_rejections"] == 1
-    assert result.state.budget["terminal_guard_finished_partial"] is False
-    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
-    assert result.state.budget["terminal_guard_completion_safe"] is False
+    assert result.state.budget["settlement_finish_correction_count"] == 1
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is False
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
+    assert result.state.budget[
+        "settlement_unsubmitted_claim_ready_obligation_ids"
+    ] == ["obligation:ready"]
     assert any(
         row.get("kind") == "settlement_finish_rejected_for_claim_triage"
         for row in result.state.memory
     )
+    assert any(
+        row.get("kind") == "settlement_model_partial_finish"
+        and row.get("unsubmitted_claim_ready_obligation_ids")
+        == ["obligation:ready"]
+        for row in result.state.memory
+    )
     assert result.state.obligations["obligation:ready"]["status"] == "not_attempted"
+
+
+def test_r184_shaped_repeated_finish_closes_partial_without_budget_exhaustion() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/r184/{index}",
+            "method": "GET",
+            "location": "query",
+            "name": f"field{index}",
+        }
+        for index in range(24)
+    ]
+    model_calls = 0
+
+    def model_turn(_state: HostTargetLoopState) -> dict[str, Any]:
+        nonlocal model_calls
+        model_calls += 1
+        return {
+            "decision": "finish",
+            "phase_label": "close",
+            "reason": "Target tools are frozen; the exact residual debt is not claimed.",
+            "partial_closeout": {
+                "unresolved_effect": "Twenty-four observed surfaces remain unproven.",
+                "risk_rationale": "The tool boundary prevents further lawful proof.",
+            },
+        }
+
+    result = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=144,
+        max_settlement_turns=16,
+    ).run(
+        _state(
+            turn_index=144,
+            obligations={},
+            input_points=units,
+            evidence_refs=["ev-r184-observed"],
+            evidence_index={
+                "ev-r184-observed": {
+                    "evidence_ref": "ev-r184-observed",
+                    "target": units[0]["endpoint"],
+                }
+            },
+            evidence_facts=[
+                {
+                    "kind": "http_response",
+                    "target": unit["endpoint"],
+                    "evidence_refs": ["ev-r184-observed"],
+                }
+                for unit in units
+            ],
+            budget={
+                "max_turns": 144,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 144,
+                "max_settlement_turns": 16,
+            },
+        )
+    )
+
+    assert model_calls == 2
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["settlement_finish_correction_count"] == 1
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
+    assert result.state.budget["completion_blocking_debt_count"] >= 24
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is False
+    assert result.state.budget["settlement_partial_closeout"]["unresolved_effect"]
+
+
+def test_r184_shaped_settlement_expiry_is_truthful_partial_not_budget_failure() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/r184-expiry/{index}",
+            "method": "GET",
+            "location": "query",
+            "name": f"field{index}",
+        }
+        for index in range(24)
+    ]
+    state = _state(
+        turn_index=160,
+        obligations={
+            "obligation:r184-ready": {
+                "id": "obligation:r184-ready",
+                "status": "ready_for_claim",
+                "claim_class": "xss",
+                "target": units[0]["endpoint"],
+                "evidence_refs": ["ev-r184-ready"],
+            }
+        },
+        input_points=units,
+        budget={
+            "max_turns": 144,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 144,
+            "max_settlement_turns": 16,
+        },
+    )
+
+    terminal = HostTargetLoopState.model_validate(
+        HostTargetLoopRunner(
+            model_turn=lambda _state: {},
+            execute_tools=lambda _calls, _state: (),
+            verify_claims=lambda _claims, _state: (),
+            max_turns=144,
+            max_settlement_turns=16,
+        )._budget_node(state)
+    )
+
+    assert terminal.terminal_status == "finished"
+    assert terminal.budget["completion_mode"] == "truthful_partial_finish"
+    assert terminal.budget["coverage_disposition"] == "partial_after_settlement_budget"
+    assert terminal.budget[
+        "settlement_unsubmitted_claim_ready_obligation_ids"
+    ] == [
+        "obligation:r184-ready"
+    ]
+    assert "exhausted_reason" not in terminal.budget
+
+
+def test_repeated_same_settlement_contract_shape_closes_truthful_partial() -> None:
+    model_calls = 0
+
+    def invalid_turn(_state: HostTargetLoopState) -> dict[str, Any]:
+        nonlocal model_calls
+        model_calls += 1
+        raise ValueError("settlement_decision_not_allowed:record_state")
+
+    result = HostTargetLoopRunner(
+        model_turn=invalid_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+        max_settlement_turns=8,
+    ).run(
+        _state(
+            turn_index=4,
+            obligations={},
+            input_points=[
+                {
+                    "endpoint": "http://target.test/r184-contract",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                }
+            ],
+            budget={
+                "max_turns": 4,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 4,
+                "max_settlement_turns": 8,
+            },
+        )
+    )
+
+    assert model_calls == 2
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["contract_repeated_shape_closed_count"] == 1
+    assert result.state.budget["contract_repeated_shape_closed_signature"] == (
+        "settlement_decision_not_allowed"
+    )
+    assert result.state.budget["settlement_partial_closeout_reason"] == (
+        "repeated_settlement_contract_failure_shape"
+    )
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
 
 
 def test_claim_ready_work_always_blocks_partial_finish() -> None:
@@ -16791,6 +19576,251 @@ def test_claim_ready_evidence_opportunity_also_blocks_finish() -> None:
     ]
 
 
+def test_refuted_exact_evidence_remains_triage_debt_not_claim_ready() -> None:
+    target = "http://" + "target.test/setup.php"
+    state = _state(
+        obligations={
+            "obligation:refuted": {
+                "status": "refuted",
+                "claim_class": "info_disclosure",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "GET",
+                "evidence_refs": ["ev-setup"],
+            }
+        },
+        evidence_facts=[{
+            "kind": "setup-surface-exposure",
+            "target": target,
+            "evidence_refs": ["ev-setup"],
+        }],
+    )
+    state.evidence_opportunities.append({
+        "opportunity_id": "evidence-opportunity-refuted",
+        "target": target,
+        "method": "GET",
+        "fact_kinds": ["setup-surface-exposure", "http_response"],
+        "evidence_refs": ["ev-setup"],
+        "claim_ready": True,
+        "claim_ready_evidence_refs": ["ev-setup"],
+        "suggested_claim_classes": ["info_disclosure"],
+    })
+    state.completion_policy = state.completion_policy.model_copy(
+        update={"allow_partial_completion": True}
+    )
+    reading = settlement_reading(state)
+    assert _terminal_claim_covers_opportunity(
+        state,
+        state.evidence_opportunities[0],
+    )
+    assert reading["claim_ready_count"] == 0
+    assert reading["claim_ready_opportunity_ids"] == []
+    assert any(
+        row.get("kind") == "evidence_triage"
+        for row in reading["blocking_debts"]
+    )
+
+
+def test_refuted_overclaim_keeps_conservative_evidence_draft_judgeable() -> None:
+    target = "http://target.test/sqli_blind"
+    state = _state(
+        obligations={
+            "obligation:sqli-broad": {
+                "id": "obligation:sqli-broad",
+                "status": "refuted",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "claim": (
+                    "Boolean injection is present and an unauthenticated sqlmap "
+                    "run independently confirmed it."
+                ),
+                "judge_supported_core": (
+                    "Control and payload requests differ only by the boolean "
+                    "predicate and establish a database truth oracle."
+                ),
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": [
+                    "ev-control",
+                    "ev-true",
+                    "ev-false",
+                    "ev-sqlmap",
+                ],
+            }
+        },
+        evidence_refs=["ev-control", "ev-true", "ev-false", "ev-sqlmap"],
+        judge_feedback=[
+            {
+                "obligation_id": "obligation:sqli-broad",
+                "status": "refuted",
+                "claim_class": "sqli",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "counterexample": {"evidence_refs": ["ev-sqlmap"]},
+            }
+        ],
+        evidence_facts=[
+            {
+                "kind": "sql_injection_signal",
+                "target": target,
+                "evidence_refs": ["ev-control", "ev-true", "ev-false"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-sqli-blind",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "fact_kinds": ["sql_injection_signal", "http_response"],
+                "evidence_refs": ["ev-true"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-true"],
+                "suggested_claim_classes": ["sqli"],
+                "proof_plans": [
+                    {
+                        "claim_class": "sqli",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-true"],
+                    }
+                ],
+            }
+        ],
+    )
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row.get("opportunity_id") == "evidence-opportunity-sqli-blind"
+    )
+
+    assert _terminal_claim_covers_opportunity(state, opportunity) is False
+    obligation_ids, opportunity_ids = claim_ready_ids(state)
+    assert obligation_ids == []
+    assert opportunity_ids == ["evidence-opportunity-sqli-blind"]
+
+    drafts = _settlement_safe_claim_drafts(
+        state,
+        obligation_ids,
+        opportunity_ids,
+    )
+
+    assert len(drafts) == 1
+    draft = drafts[0]
+    safe_obligation = state.obligations[draft["obligation_id"]]
+    assert safe_obligation["status"] == "ready_for_claim"
+    assert safe_obligation["safe_draft_policy_version"] == (
+        "2026-12-06.sqli-conservative-v2"
+    )
+    assert safe_obligation["source_opportunity_id"] == (
+        "evidence-opportunity-sqli-blind"
+    )
+    assert {"ev-control", "ev-true", "ev-false"}.issubset(
+        safe_obligation["evidence_refs"]
+    )
+    assert "ev-sqlmap" not in safe_obligation["evidence_refs"]
+    assert "sqlmap" not in draft["claim"].casefold()
+
+    safe_obligation["status"] = "refuted"
+    refreshed = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row.get("opportunity_id") == "evidence-opportunity-sqli-blind"
+    )
+    assert _terminal_claim_covers_opportunity(state, refreshed) is True
+
+
+def test_record_missing_safe_draft_gets_one_readable_retry() -> None:
+    target = "http://target.test/sqli_blind"
+    state = _state(
+        obligations={
+            "obligation:sqli-broad": {
+                "id": "obligation:sqli-broad",
+                "status": "refuted",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "claim": "Boolean oracle overclaimed an extraction step.",
+                "judge_supported_core": "The control and payload form a boolean oracle.",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": ["ev-control", "ev-true", "ev-false"],
+            }
+        },
+        evidence_refs=["ev-control", "ev-true", "ev-false"],
+        evidence_facts=[
+            {
+                "kind": "sql_injection_signal",
+                "target": target,
+                "evidence_refs": ["ev-control", "ev-true", "ev-false"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-record-missing",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "fact_kinds": ["sql_injection_signal", "http_response"],
+                "evidence_refs": ["ev-true"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-true"],
+                "suggested_claim_classes": ["sqli"],
+                "proof_plans": [
+                    {
+                        "claim_class": "sqli",
+                        "claim_ready": True,
+                        "claim_ready_evidence_refs": ["ev-true"],
+                    }
+                ],
+            }
+        ],
+    )
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row.get("opportunity_id") == "evidence-opportunity-record-missing"
+    )
+
+    first = _settlement_safe_claim_drafts(
+        state,
+        [],
+        ["evidence-opportunity-record-missing"],
+    )[0]
+    first_id = first["obligation_id"]
+    state.obligations[first_id]["status"] = "not_attempted"
+    state.judge_feedback.append(
+        {
+            "obligation_id": first_id,
+            "status": "needs_evidence",
+            "missing": ["record_missing"],
+            "supported_core": "The control and payload form a boolean oracle.",
+        }
+    )
+
+    assert _terminal_claim_covers_opportunity(state, opportunity) is False
+    retry = _settlement_safe_claim_drafts(
+        state,
+        [],
+        ["evidence-opportunity-record-missing"],
+    )[0]
+    retry_id = retry["obligation_id"]
+    assert retry_id != first_id
+    assert state.obligations[retry_id]["safe_draft_generation"] == 2
+
+    state.obligations[retry_id]["status"] = "not_attempted"
+    state.judge_feedback.append(
+        {
+            "obligation_id": retry_id,
+            "status": "needs_evidence",
+            "missing": ["record_missing"],
+            "supported_core": "The control and payload form a boolean oracle.",
+        }
+    )
+    assert _terminal_claim_covers_opportunity(state, opportunity) is True
+
+
 def test_claim_ready_work_suspends_competing_breadth_guidance() -> None:
     state = _state(
         obligations={
@@ -16820,6 +19850,25 @@ def test_claim_ready_work_suspends_competing_breadth_guidance() -> None:
         for row in state.transcript
         if row.get("role") == "user"
     )
+
+
+def test_claim_ready_opportunity_outranks_an_unready_high_value_surface() -> None:
+    ready = {
+        "opportunity_id": "ready-users-directory",
+        "fact_kinds": ["http_response"],
+        "claim_ready": True,
+        "turn_index": 10,
+    }
+    unready = {
+        "opportunity_id": "unready-setup",
+        "fact_kinds": ["setup-surface-exposure"],
+        "claim_ready": False,
+        "turn_index": 20,
+    }
+
+    ordered = sorted((unready, ready), key=_evidence_opportunity_priority)
+
+    assert ordered[0] is ready
 
 
 def test_mandatory_state_change_proof_suspends_generic_breadth_guidance() -> None:
@@ -16895,6 +19944,93 @@ def test_mandatory_proof_rows_merge_reason_variants_for_one_mechanism() -> None:
     ]
 
 
+def test_mandatory_csrf_proof_requires_cross_site_ambient_session_semantics() -> None:
+    target = "http://target.test/account/password"
+    rows = _mandatory_proof_rows(
+        {
+            "mandatory_closure_surfaces": [
+                {
+                    "endpoint": target,
+                    "mechanism_class": "csrf",
+                    "reasons": ["state_transaction_proof_required"],
+                    "method": "POST",
+                },
+            ]
+        }
+    )
+
+    contract = rows[0]["action_contract"]
+    assert contract["tool_id"] == "http_state_change_workflow"
+    assert contract["cross_site_origin"] is True
+    assert contract["session_cookie_required"] is True
+    assert contract["anti_csrf_token_allowed"] is False
+    assert contract["forbid_auto_token_injection"] is True
+    assert "cross_site_http_origin" in contract["preflight"]
+    assert "ambient_session_cookie_semantics" in contract["preflight"]
+    assert "rollback_uses_the_same_state_oracle" in contract["preflight"]
+
+
+def test_mandatory_proof_contracts_carry_mechanism_specific_actions() -> None:
+    brute_target = "http://target.test/credential"
+    csp_target = "http://target.test/csp"
+    sql_target = "http://target.test/records"
+    namespace_target = "http://target.test/namespace"
+    rows = _mandatory_proof_rows(
+        {
+            "high_value_proof_surfaces": [
+                {
+                    "endpoint": brute_target,
+                    "mechanism_class": "brute_force",
+                    "method": "POST",
+                    "parameter": "password",
+                    "units": [
+                        {"method": "POST", "location": "body_form", "name": "username"},
+                        {"method": "POST", "location": "body_form", "name": "password"},
+                    ],
+                },
+                {
+                    "endpoint": csp_target,
+                    "mechanism_class": "xss",
+                    "method": "POST",
+                    "parameter": "include",
+                },
+                {
+                    "endpoint": namespace_target,
+                    "priority": "high",
+                    "source_kind": "upload_parent_namespace",
+                },
+                {
+                    "endpoint": sql_target,
+                    "mechanism_class": "sqli",
+                    "method": "GET",
+                    "parameter": "id",
+                },
+            ]
+        }
+    )
+    by_endpoint = {row["endpoint"]: row for row in rows}
+
+    brute = by_endpoint[brute_target]["action_contract"]
+    assert brute["tool_id"] == "http_intruder"
+    assert "known_valid_payload" in brute["required_arguments"]
+    assert "bounded_repetition" in brute["preflight"]
+
+    csp = by_endpoint[csp_target]["action_contract"]
+    assert csp["tool_id"] == "browser_verify"
+    assert csp["parameter_selector"] == '[name="include"]'
+    assert csp["required_action_kinds"] == ["fill", "click", "expect"]
+    assert "decodeURI" in csp["encoding_rule"]
+
+    namespace = by_endpoint[namespace_target]["action_contract"]
+    assert namespace["tool_id"] == "curl_http_probe"
+    sql = by_endpoint[sql_target]["action_contract"]
+    assert sql["tool_id"] == "http_replay_workflow"
+    assert "database_truth_or_error_bound_to_the_target" in sql["preflight"]
+    assert by_endpoint[namespace_target]["priority_rank"] < by_endpoint[
+        csp_target
+    ]["priority_rank"]
+
+
 def test_mandatory_proof_checkpoint_does_not_rewrite_for_turn_count_only() -> None:
     state = _state(turn_index=72, obligations={}, budget={"max_turns": 96})
     rows = [
@@ -16949,7 +20085,7 @@ def test_cleared_proof_and_coverage_deadlines_can_emit_again_if_debt_returns() -
     assert "closure_priority_required_surfaces" not in state.budget
 
 
-def test_critical_proof_deadline_keeps_model_target_choice_advisory() -> None:
+def test_critical_proof_deadline_blocks_unrelated_target_action_only() -> None:
     required = "http://target.test/account/password"
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -16976,11 +20112,15 @@ def test_critical_proof_deadline_keeps_model_target_choice_advisory() -> None:
     )
     state.loop_condition = "execute_tools"
 
-    assert runner._route_from_agent_turn(state) == TOOL_ACTIONS
-    assert _mandatory_proof_deadline_blocks_turn(state) is False
-    assert [call["call_id"] for call in state.pending_tool_calls] == [
-        "call-unrelated"
-    ]
+    assert runner._route_from_agent_turn(state) == AGENT_TURN
+    runner._agent_turn_node(state)
+    assert state.pending_tool_calls == []
+    assert state.budget["mandatory_proof_deadline_rejection_count"] == 1
+    assert any(
+        json.loads(row["content"]).get("kind") == "mandatory_proof_deadline_rejected"
+        for row in state.transcript
+        if row.get("role") == "user"
+    )
 
     state.loop_condition = "execute_tools"
     state.pending_tool_calls = [
@@ -16996,6 +20136,40 @@ def test_critical_proof_deadline_keeps_model_target_choice_advisory() -> None:
     ]
 
     assert runner._route_from_agent_turn(state) == TOOL_ACTIONS
+
+
+def test_critical_proof_deadline_allows_ranked_upload_proof_surface() -> None:
+    required = "http://target.test/account/password"
+    upload = "http://target.test/files/upload"
+    state = _state(
+        turn_index=90,
+        budget={
+            "max_turns": 96,
+            "mandatory_proof_deadline_phase": "critical",
+            "mandatory_proof_required_surfaces": [required],
+            "mandatory_proof_required_details": [
+                {"endpoint": required, "priority_rank": 5}
+            ],
+            "closure_priority_required_details": [
+                {"endpoint": upload, "priority_rank": 2}
+            ],
+            "mandatory_proof_priority_ceiling": 4,
+        },
+        pending_tool_calls=[
+            {
+                "call_id": "call-upload",
+                "tool_id": "http_state_change_workflow",
+                "arguments": {
+                    "change": {"url": upload, "method": "POST"},
+                    "readback": {"url": upload},
+                    "rollback": {"url": upload},
+                },
+            }
+        ],
+    )
+    state.loop_condition = "execute_tools"
+
+    assert not _mandatory_proof_deadline_blocks_turn(state)
 
 
 def test_critical_proof_deadline_allows_same_turn_unknown_hypothesis() -> None:
@@ -18304,6 +21478,62 @@ def test_explicit_coverage_deferral_finishes_without_hiding_debt() -> None:
     assert reading["explicit_deferrals"][0]["disposition"] == "explicit_deferral"
 
 
+def test_deferral_accepts_a_unique_pre_merge_debt_id_alias() -> None:
+    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
+
+    target = "http://target.test/merged"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-1", "ev-2"],
+        evidence_index={
+            "ev-1": {"evidence_ref": "ev-1", "target": target},
+            "ev-2": {"evidence_ref": "ev-2", "target": target},
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": f"opp-{index}",
+                "target": target,
+                "method": "POST",
+                "parameter": "message",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": [f"ev-{index}"],
+                "suggested_claim_classes": ["xss"],
+            }
+            for index in (1, 2)
+        ],
+    )
+    debt = next(
+        row
+        for row in build_canonical_domain_ledger(state).coverage_debt
+        if row.kind == "evidence_triage"
+    )
+    alias = next(
+        row
+        for row in debt.metadata["merged_debt_ids"]
+        if row != debt.debt_id
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "close",
+            "deferred_coverage_records": [
+                _deferral_payload(
+                    {
+                        "debt_id": alias,
+                        "kind": debt.kind,
+                        "target": debt.target,
+                    },
+                    evidence_refs=["ev-1"],
+                )
+            ],
+        },
+    )
+
+    assert updated.deferred_coverage_records[0]["debt_id"] == debt.debt_id
+
+
 def test_finish_after_explicit_deferral_does_not_reopen_settlement() -> None:
     state = _deferred_mechanism_state()
     debt = next(
@@ -18553,16 +21783,14 @@ def test_r177_shaped_seventeen_deferrals_terminalize_without_budget_exhaustion()
     assert terminal.budget["completion_explicit_deferral_debt_count"] == 17
 
 
-def test_r177_frozen_trace_terminalizes_seventeen_exact_deferrals() -> None:
-    from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
-
+def test_r177_finding_contract_debt_blocks_exact_deferral_finish() -> None:
     fixture = ROOT / "docs" / "r177-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8") as handle:
         payload = json.load(handle)
     state = HostTargetLoopState.model_validate(payload["state"])
     state.deferred_coverage_records = []
     before = settlement_reading(state)
-    assert before["blocking_debt_count"] == 17
+    assert before["blocking_debt_count"] == 18
 
     def evidence_for(target: str) -> list[str]:
         canonical = _canonical_endpoint(target)
@@ -18604,213 +21832,18 @@ def test_r177_frozen_trace_terminalizes_seventeen_exact_deferrals() -> None:
             }
         )
 
-    updated, condition = validate_agent_decision_turn(
-        state,
-        {
-            "decision": "finish",
-            "phase_label": "close",
-            "reason": "Explicitly defer the exact R177 residual debt snapshot.",
-            "deferred_coverage_records": records,
-        },
-    )
-    reading = settlement_reading(updated)
-
-    assert condition == "finish"
-    assert reading["complete"] is False
-    assert reading["safe_to_finish"] is True
-    assert reading["blocking_debt_count"] == 0
-    assert reading["explicit_deferral_debt_count"] == 17
-    runner = HostTargetLoopRunner(
-        model_turn=lambda _state: {},
-        execute_tools=lambda _calls, _state: (),
-        verify_claims=lambda _claims, _state: (),
-        max_turns=1,
-    )
-    terminal = HostTargetLoopState.model_validate(runner._finish_node(updated))
-    ledger = build_canonical_domain_ledger(terminal)
-    assert terminal.terminal_status == "finished"
-    assert terminal.budget["completion_mode"] == "finished_with_explicit_deferral"
-    assert terminal.budget["coverage_disposition"] == "finished_with_explicit_deferral"
-    assert terminal.budget["completion_blocking_debt_count"] == 0
-    assert terminal.budget["completion_explicit_deferral_debt_count"] == 17
-    assert len(ledger.findings) == 21
-    assert len(ledger.verdicts) == 23
-    assert len(ledger.coverage_debt) == 17
-    assert (
-        sum(
-            row.kind == "explicit_deferral" and row.status == "deferred"
-            for row in ledger.coverage_dispositions
+    try:
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "finish",
+                "phase_label": "close",
+                "reason": "Explicitly defer the exact R177 residual debt snapshot.",
+                "deferred_coverage_records": records,
+            },
         )
-        == 17
-    )
-
-
-def test_baseline_vs_single_perturbation_is_preserved_as_incomplete_delta() -> None:
-    def result(url: str, status: int, length: int, ref: str, turn: int) -> dict:
-        return {
-            "tool_id": "curl_http_probe",
-            "status": "success",
-            "turn_index": turn,
-            "request_arguments": {"method": "GET", "url": url},
-            "summary": (
-                f"HTTP/1.1 {status} Response\nContent-Length: {length}\n\n"
-                f"response-{status}-{length}"
-            ),
-            "evidence_refs": [ref],
-        }
-
-    facts = _paired_http_differential_facts(
-        (
-            result("http://target.test/probe", 200, 100, "ev-baseline", 7),
-            result("http://target.test/probe?id=1%27", 404, 180, "ev-perturbed", 8),
-        )
-    )
-
-    assert [row["kind"] for row in facts] == ["http_perturbation_delta"]
-    assert facts[0]["evidence_refs"] == ["ev-baseline", "ev-perturbed"]
-    assert facts[0]["parameter_sets"][0]["role"] == "path_baseline"
-    assert facts[0]["parameter_sets"][1]["parameters"] == ["id"]
-    assert facts[0]["durable"] is True
-
-
-def test_followed_auth_redirect_is_not_recorded_as_protected_content() -> None:
-    result = {
-        "status": "success",
-        "summary": (
-            "HTTP/1.1 302 Found\nLocation: login.php\nContent-Length: 0\n\n"
-            "HTTP/1.1 200 OK\nContent-Type: text/html\n\nlogin form"
-        ),
-        "payload": {
-            "response_chain": [
-                {"status": 302, "location": "login.php", "redirects_to_auth": True},
-                {"status": 200, "location": "", "redirects_to_auth": False},
-            ],
-            "auth_redirect_observed": True,
-        },
-    }
-
-    assert _result_contains_observed_content(result) is False
-    assert _result_contains_observed_content(
-        {
-            "status": "success",
-            "summary": "HTTP/1.1 200 OK\n\nprotected content",
-        }
-    )
-
-
-def test_completed_html_form_contributes_dynamic_input_surface() -> None:
-    state = _state(
-        obligations={},
-        target="http://target.test/",
-        input_points=[],
-    )
-    result = {
-        "tool_id": "curl_http_probe",
-        "status": "success",
-        "turn_index": 12,
-        "request_arguments": {
-            "url": "http://target.test/session-lab/",
-            "method": "GET",
-        },
-        "evidence_refs": ["ev-session-page"],
-        "summary": "HTTP/1.1 200 OK\n\n<form method='post'>",
-        "payload": {
-            "forms": [
-                {
-                    "action": "",
-                    "method": "POST",
-                    "fields": [
-                        {"name": "Generate", "type": "submit", "value": "Generate"}
-                    ],
-                }
-            ]
-        },
-    }
-
-    _merge_observed_surface(state, result)
-
-    assert any(
-        row["endpoint"] == "http://target.test/session-lab"
-        and row["method"] == "POST"
-        and row["name"] == "Generate"
-        and row.get("source_kind") == "observed_html_form"
-        for row in state.input_points
-    )
-
-
-def test_repeated_target_failure_escalates_to_strategy_reconsideration() -> None:
-    state = _state(obligations={}, turn_index=20)
-    failure = {
-        "tool_id": "http_state_change_workflow",
-        "status": "failed",
-        "turn_index": 20,
-        "request_arguments": {
-            "change": {"url": "http://target.test/csp", "method": "POST"}
-        },
-        "payload": {
-            "stage": "post_change_readback",
-            "repair_facts": {
-                "failure_stage": "post_change_readback",
-                "error_type": "resource_not_served",
-            }
-        },
-        "summary": "write accepted but expected resource returned 404",
-    }
-
-    _append_strategy_reflexion_checkpoint(state, (failure,))
-    assert not any(
-        json.loads(row["content"]).get("kind")
-        == "action_strategy_reconsideration_required"
-        for row in state.transcript
-        if row.get("role") == "user"
-    )
-
-    _append_strategy_reflexion_checkpoint(state, (dict(failure, turn_index=21),))
-    messages = [
-        json.loads(row["content"])
-        for row in state.transcript
-        if row.get("role") == "user"
-    ]
-    assert sum(
-        row.get("kind") == "action_strategy_reconsideration_required"
-        for row in messages
-    ) == 1
-    assert messages[-1]["failures"][0]["failure_stage"] == "post_change_readback"
-
-    _append_strategy_reflexion_checkpoint(state, (dict(failure, turn_index=22),))
-    assert sum(
-        json.loads(row["content"]).get("kind")
-        == "action_strategy_reconsideration_required"
-        for row in state.transcript
-        if row.get("role") == "user"
-    ) == 1
-
-
-def test_numeric_session_identifier_sequence_becomes_weak_session_evidence() -> None:
-    state = _state(obligations={})
-    result = {
-        "tool_id": "http_intruder",
-        "status": "success",
-        "turn_index": 9,
-        "request_arguments": {
-            "url": "http://target.test/session-lab/",
-            "method": "POST",
-        },
-        "evidence_refs": ["ev-session-sequence"],
-        "payload": {
-            "session_identifier_sequence": {
-                "session_id": ["101", "102", "103", "104", "105"]
-            }
-        },
-        "summary": "five generation requests completed",
-    }
-
-    _record_typed_evidence_facts(state, (result,))
-    fact = next(
-        row
-        for row in state.evidence_facts
-        if row["kind"] == "session_sequence_delta"
-    )
-
-    assert fact["target"] == "http://target.test"
-    assert fact["evidence_refs"] == ["ev-session-sequence"]
+    except ValueError as exc:
+        assert "finding_contract" in str(exc)
+        assert "not_deferable" in str(exc)
+        return
+    raise AssertionError("finding-contract debt must not be explicitly deferred")

@@ -421,6 +421,28 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                         "maxItems": 16,
                         "items": _DEFERRED_COVERAGE_ITEM_SCHEMA,
                     },
+                    "partial_closeout": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "unresolved_effect": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1200,
+                            },
+                            "risk_rationale": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1200,
+                            },
+                            "evidence_refs": {
+                                "type": "array",
+                                "maxItems": 16,
+                                "items": {"type": "string", "minLength": 1},
+                            },
+                        },
+                        "required": ["unresolved_effect", "risk_rationale"],
+                    },
                 },
                 "required": ["reason", "phase_label"]
             }
@@ -472,7 +494,9 @@ _HOST_TARGET_TOOL_CONTRACT_HINTS = {
         "baseline, change, post-change readback, "
         "rollback, and the same readback after rollback. For stored client-side "
         "execution, set effect_probe to browser_verify while the write is still "
-        "present; rollback remains mandatory and executes afterward."
+        "present; rollback remains mandatory and executes afterward. For CSRF, "
+        "supply cross_site_origin with a foreign http(s) origin while the change "
+        "carries the existing session Cookie and no anti-CSRF token."
     ),
     "resource_read": (
         "Prefer typed facts and read receipts; read an exact artifact or virtual "
@@ -655,6 +679,100 @@ def _host_target_turn_budget(value: Any, *, fallback: Any) -> int:
     return max(_HOST_TARGET_PROOF_TURN_FLOOR, declared)
 
 
+def _merge_host_target_envelope_budget(
+    state_budget: Mapping[str, Any],
+    envelope_budget: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge one claim envelope without shrinking an explicit resume allowance."""
+
+    merged = dict(state_budget)
+    for key, value in (envelope_budget or {}).items():
+        key = str(key)
+        if key not in {
+            "max_tool_calls",
+            "context_budget_tokens",
+            "output_budget_tokens",
+            "per_run_token_budget",
+            "engagement_uncached_remaining",
+        }:
+            continue
+        if key == "max_tool_calls":
+            merged[key] = max(
+                _non_negative_int(merged.get(key)),
+                _non_negative_int(value),
+            )
+        else:
+            merged[key] = value
+    return merged
+
+
+def _apply_host_target_turn_budget(
+    state: HostTargetLoopState,
+    *,
+    fallback: Any,
+) -> None:
+    """Apply the one authoritative turn-limit policy for a Host claim."""
+
+    if bool(state.budget.get("settlement_mode")):
+        declared = _non_negative_int(state.budget.get("max_turns") or fallback)
+        state.budget["max_turns"] = max(1, declared)
+        proof_turn = _non_negative_int(
+            state.budget.get("proof_budget_handoff_turn")
+            if "proof_budget_handoff_turn" in state.budget
+            else state.budget.get("max_turns")
+        )
+        settlement_turns = _non_negative_int(
+            state.budget.get("max_settlement_turns")
+        )
+        state.budget["effective_turn_limit"] = max(
+            int(state.turn_index) + 1,
+            proof_turn + settlement_turns,
+        )
+        return
+    state.budget["max_turns"] = _host_target_turn_budget(
+        state.budget.get("max_turns"),
+        fallback=fallback,
+    )
+    state.budget["effective_turn_limit"] = max(
+        int(state.budget.get("max_turns") or 0),
+        _non_negative_int(state.budget.get("proof_tail_end_turn")),
+    )
+
+
+def _validate_host_target_execution_identity(
+    state: HostTargetLoopState,
+    *,
+    task: Mapping[str, Any],
+) -> None:
+    """Reject a task/state pairing that would execute another Host run."""
+
+    task_run_id = str(task.get("host_run_id") or "").strip()
+    task_metadata = task.get("metadata")
+    metadata_run_id = str(
+        task_metadata.get("host_run_id") or ""
+        if isinstance(task_metadata, Mapping)
+        else ""
+    ).strip()
+    if metadata_run_id and task_run_id and metadata_run_id != task_run_id:
+        raise ValueError(
+            "task_host_run_identity_mismatch:"
+            f"task={task_run_id or '<empty>'}:metadata={metadata_run_id}"
+        )
+    if not task_run_id:
+        raise ValueError("task_host_run_identity_missing")
+    if state.host_run_id != task_run_id:
+        raise ValueError(
+            "target_state_host_run_identity_mismatch:"
+            f"task={task_run_id}:state={state.host_run_id or '<empty>'}"
+        )
+    task_engagement_id = str(task.get("engagement_id") or "").strip()
+    if task_engagement_id and state.engagement_id != task_engagement_id:
+        raise ValueError(
+            "target_state_engagement_identity_mismatch:"
+            f"task={task_engagement_id}:state={state.engagement_id or '<empty>'}"
+        )
+
+
 def _seed_host_target_context(
     state: HostTargetLoopState,
     envelope: Mapping[str, Any],
@@ -828,6 +946,7 @@ def run_host_target_session(
     state = HostTargetLoopState.model_validate(
         state_payload.get("state") if isinstance(state_payload, Mapping) else {}
     )
+    _validate_host_target_execution_identity(state, task=task)
     state.budget["runtime_build"] = build_runtime_metadata()
     model_metadata_keys = (
         "provider",
@@ -878,29 +997,11 @@ def run_host_target_session(
     )
     previous_budget = dict(state.budget)
     if envelope_budget:
-        state.budget = {
-            **state.budget,
-            **{
-                str(key): value
-                for key, value in envelope_budget.items()
-                if str(key)
-                in {
-                    "max_tool_calls",
-                    "context_budget_tokens",
-                    "output_budget_tokens",
-                    "per_run_token_budget",
-                    "engagement_uncached_remaining",
-                }
-            },
-        }
-    state.budget["max_turns"] = _host_target_turn_budget(
-        state.budget.get("max_turns"),
-        fallback=max_turns,
-    )
-    state.budget["effective_turn_limit"] = max(
-        int(state.budget.get("max_turns") or 0),
-        int(state.budget.get("proof_tail_end_turn") or 0),
-    )
+        state.budget = _merge_host_target_envelope_budget(
+            state.budget,
+            envelope_budget,
+        )
+    _apply_host_target_turn_budget(state, fallback=max_turns)
     # Context-window capacity is a model/provider property. A stale 32K value
     # persisted by an older checkpoint must not keep overriding a now-valid 1M
     # context profile and force compaction every few turns. Preserve an explicit
@@ -2882,11 +2983,19 @@ def _tool_call_from_provider(call: Mapping[str, Any]) -> dict[str, Any]:
         # arguments={"tool_id":"kali_bash_exec","arguments":{...}}. Detect only
         # a self-identifying wrapper so tools that legitimately use a nested
         # ``tool_id`` field (for example an effect probe) keep their schema.
-        nested_tool_id, nested_arguments, _nested_reason = (
-            normalize_dynamic_tool_call_arguments(arguments)
-        )
-        if nested_tool_id == tool_id:
-            arguments = dict(nested_arguments)
+        # Some providers wrap the dynamic call twice, yielding
+        # ``arguments.arguments.tool_id``. Peel only self-identifying wrappers and
+        # stop immediately on the first real tool schema.
+        for _ in range(3):
+            nested_tool_id, nested_arguments, _nested_reason = (
+                normalize_dynamic_tool_call_arguments(arguments)
+            )
+            if nested_tool_id != tool_id or not isinstance(nested_arguments, Mapping):
+                break
+            normalized_arguments = dict(nested_arguments)
+            if normalized_arguments == arguments:
+                break
+            arguments = normalized_arguments
     return {
         "call_id": call_id,
         "tool_id": tool_id,

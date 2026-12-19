@@ -261,7 +261,7 @@ def _candidate(*, count: int = 20, core_hit: bool = True) -> dict:
     }
 
 
-def test_current_ledger_reports_r184_open_release_blockers() -> None:
+def test_current_ledger_closes_r169_deterministic_blockers_and_keeps_empirical_work() -> None:
     ledger = _load("docs/release-closure-ledger.json")
     baseline = _load("docs/release-capability-baseline.json")
     candidate = _load("docs/r164-dvwa-oracle.json")
@@ -278,13 +278,12 @@ def test_current_ledger_reports_r184_open_release_blockers() -> None:
     )
 
     assert ledger_audit["passed"] is True
-    assert ledger_audit["blocking_count"] == 3
-    assert ledger_audit["status_counts"].get("open_design", 0) == 1
-    assert ledger_audit["status_counts"].get("open_implementation", 0) == 2
+    assert ledger_audit["blocking_count"] == 0
+    assert ledger_audit["status_counts"].get("open_implementation", 0) == 0
     assert ledger_audit["status_counts"]["empirical_pending"] >= 7
     assert capability["passed"] is False
-    assert report["passed"] is False
-    assert report["contracts_ready"] is False
+    assert report["passed"] is True
+    assert report["contracts_ready"] is True
     assert report["live_run_authorized"] is False
 
 
@@ -580,7 +579,7 @@ def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> No
     report = replay_deterministic_contracts()
 
     assert report["passed"] is True
-    assert report["scenario_count"] == 38
+    assert report["scenario_count"] == 76
     assert {
         "terminal_obligation_dedup_immutability",
         "terminal_claim_revision_immutability",
@@ -592,13 +591,17 @@ def test_post_r168_deterministic_contract_replay_passes_all_known_shapes() -> No
         "rotating_token_restoration_identity",
         "refuted_overclaim_preserves_narrow_opportunity",
         "critical_mandatory_proof_deadline",
-        "followed_auth_redirect_preserves_retry",
-        "baseline_perturbation_remains_incomplete",
-        "dynamic_operation_surface_reaches_host",
-        "repeated_failure_changes_strategy",
+        "r194_proof_sink_delivery_creates_no_cleanup_debt",
+        "r194_debt_id_alias_resolves_only_to_current_merged_debt",
+        "r194_merged_finding_binds_every_canonical_accepted_verdict",
         "judge_append_only_conversation",
         "upload_parent_directory_fact",
         "report_stage1_projection_is_maintenance",
         "acceptance_floor_single_source",
+        "r186_csp_observation_has_executable_post_contract",
+        "r186_directory_index_derives_parent_surface",
+        "narrow_observation_completes_adapter_objective",
+        "r201_path_content_proof_schema_accepts_dynamic_mapping",
+        "r201_reportless_controls_do_not_block_the_report_finding",
     }.issubset({row["name"] for row in report["scenarios"]})
     assert {row["status"] for row in report["scenarios"]} == {"passed"}

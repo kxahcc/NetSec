@@ -747,6 +747,7 @@ def build_agent_runtime_snapshot(
         )
         tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
     tasks = _reconcile_run_agent_usage_from_tool_loop_events(tasks, events=events)
+    tasks = _reconcile_terminal_task_leases(tasks)
     tasks = _expire_stale_task_leases(tasks, now=_current_utc_time())
     tasks = _link_child_tasks(tasks)
     # ``needs_operator`` is a *projection*, computed once here from the same task
@@ -2478,6 +2479,12 @@ def _derive_supervisor_root_status(host_runs: tuple[Any, ...]) -> str:
     if not host_runs:
         return "running"
     status = _latest_host_run_status(host_runs)
+    if status in {"prepared", "queued"}:
+        # Preparation materializes the visible mission/task board but is not an
+        # execution request. Projecting the derived supervisor as running made
+        # the task center say "executing" while the project correctly remained
+        # not started.
+        return "planned"
     terminal_statuses = {"succeeded", "completed", "budget_exhausted", "failed", "cancelled"}
     if status not in terminal_statuses:
         return "running"
@@ -3044,6 +3051,40 @@ def _expire_stale_task_leases(
             )
         )
     return tuple(expired)
+
+
+def _reconcile_terminal_task_leases(
+    tasks: tuple[AgentRuntimeTask, ...],
+) -> tuple[AgentRuntimeTask, ...]:
+    """A terminal task cannot retain an active execution lease in the read model."""
+
+    reconciled: list[AgentRuntimeTask] = []
+    for task in tasks:
+        lease = task.lease
+        if (
+            str(task.status or "") in _TERMINAL_TASK_STATUSES
+            and lease is not None
+            and str(lease.status or "") == "active"
+        ):
+            reason = "task reached a terminal state"
+            lease = lease.model_copy(
+                update={
+                    "status": "released",
+                    "release_reason": reason,
+                }
+            )
+            task = task.model_copy(
+                update={
+                    "lease": lease,
+                    "metadata": {
+                        **(task.metadata or {}),
+                        "lease_status": "released",
+                        "lease_release_reason": reason,
+                    },
+                }
+            )
+        reconciled.append(task)
+    return tuple(reconciled)
 
 
 def sweep_expired_task_leases(

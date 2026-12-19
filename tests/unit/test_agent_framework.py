@@ -34,6 +34,10 @@ from netsec_agent_framework import (  # noqa: E402
     route_operator_intake,
 )
 from netsec_agent_framework import AgentGraphRunRequest, run_netsec_v2_graph  # noqa: E402
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopState,
+    claim_ready_ids,
+)
 from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     AgentFrameworkDependencyError,
     build_netsec_dry_run_node_handlers,
@@ -46,6 +50,7 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_control_plane import agent_worker_runner as agent_worker_runner_module  # noqa: E402
+from agent.core.models import Scope  # noqa: E402
 from netsec_control_plane.app_helpers import _approved_host_gate_ids_from_action_request  # noqa: E402
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
     _auto_resolve_candidate_assets,
@@ -59,6 +64,7 @@ from netsec_v2_contracts import AssetType  # noqa: E402
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPToolSchemaImportRequest  # noqa: E402
 from netsec_control_plane.mcp_tool_call import MCPExternalToolTransportResult  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult, HostRunScheduler  # noqa: E402
+from netsec_control_plane.runner_helpers import _scope_from_envelope  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.stage2_readiness import stage2_ready_assets  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
@@ -1993,6 +1999,9 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
             "objective": "Map approved web entry points and API/admin surface.",
             "target_asset_ids": ["asset-web-1"],
             "context_fingerprint": "ctx-runtime-envelope-1",
+            "metadata": {
+                "proof_channels": ["http://proof.test/upload"],
+            },
         },
         agent_context={
             "schema_version": "netsec.agent_context/1",
@@ -2046,6 +2055,9 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
     assert envelope.response_language == "zh-CN"
     assert envelope.response_language_instruction.startswith("Use Simplified Chinese")
     assert envelope.node_id == "web_surface"
+    assert envelope.context_refs["scope"]["proof_channels"] == [
+        "http://proof.test/upload"
+    ]
     assert "web_surface_graph_building" in envelope.reasoning_patterns
     assert envelope.tool_loop_policy["llm_decides_next_tool"] is True
     assert envelope.context_refs["state_refs"]["knowledge_refs"] == ["knowledge:web-django"]
@@ -2059,6 +2071,30 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
     ]
     assert any(output.key == "web_surface" for output in envelope.expected_outputs)
     assert envelope.budget["max_tool_calls"] == 5
+
+
+def test_worker_scope_preserves_multiple_endpoints_and_proof_channels() -> None:
+    scope = _scope_from_envelope(
+        {
+            "target": {"url": "http://127.0.0.1:9100/"},
+            "context_refs": {
+                "scope": {
+                    "allowed_roots": [
+                        "http://127.0.0.1:9100/",
+                        "http://127.0.0.1:9200/",
+                    ],
+                    "proof_channels": ["http://127.0.0.1:9300/upload"],
+                }
+            },
+        },
+        fallback=Scope(allowed_hosts=("127.0.0.1",)),
+    )
+
+    assert set(scope.allowed_endpoints) == {
+        "127.0.0.1:9100",
+        "127.0.0.1:9200",
+    }
+    assert scope.proof_channels == ("http://127.0.0.1:9300/upload",)
 
 
 def test_runtime_task_execution_envelope_carries_input_evidence_as_deferred_resources() -> None:
@@ -4100,6 +4136,43 @@ def test_host_start_gate_activates_one_persistent_target_session(
             "terminal_guard_finished_partial": True,
         }
     )
+    recorded_ready_id = "obligation:test-recorded-unsubmitted-ready"
+    loop_state["obligations"][recorded_ready_id] = {
+        "id": recorded_ready_id,
+        "claim_kind": "finding",
+        "claim": "An exact evidence-backed claim remained at the hard turn boundary.",
+        "claim_class": "info_disclosure",
+        "effect_kind": "data_access",
+        "target": "http://example.test/ready",
+        "method": "GET",
+        "parameter": "",
+        "status": "ready_for_claim",
+        "evidence_refs": ["ev-ready"],
+        "report_fields": {},
+    }
+    ready_obligations, _ready_opportunities = claim_ready_ids(
+        HostTargetLoopState.model_validate(loop_state)
+    )
+    assert recorded_ready_id in ready_obligations
+    assert recorded_ready_id not in set(
+        loop_state["budget"].get(
+            "settlement_unsubmitted_claim_ready_obligation_ids",
+            (),
+        )
+    )
+    rejected_unrecorded_ready = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
+        json={
+            "status": "finished",
+            "reason": "unrecorded claim-ready work must fail closed",
+            "state": loop_state,
+        },
+    )
+    assert rejected_unrecorded_ready.status_code == 400, rejected_unrecorded_ready.text
+    assert "unrecorded claim-ready evidence" in rejected_unrecorded_ready.text
+    loop_state["budget"][
+        "settlement_unsubmitted_claim_ready_obligation_ids"
+    ] = [recorded_ready_id]
     completed = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
         json={
@@ -4474,6 +4547,12 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
             "model_contract_failure_signature": "record_state_no_progress",
             "consecutive_model_contract_failures": 3,
             "claim_repair_active": True,
+            "claim_lane_cooldown_until_turn": 96,
+            "claim_submission_cooldown_until_turn": 118,
+            "proof_tail_used": True,
+            "effective_turn_limit": 109,
+            "session_identity": {"host_run_id": source_run_id},
+            "session_identity_fingerprint": "source-run-fingerprint",
         }
     )
     source_state["transcript"] = [
@@ -4515,6 +4594,7 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
             "reason": "branch the Host target from its current state",
             "source_task_id": source_task["task_id"],
             "worker_pool_control": "unchanged",
+            "metadata": {"fork_mode": "settlement_only"},
         },
     )
 
@@ -4536,6 +4616,7 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert forked_run_id != source_run_id
     assert forked_task["status"] == "ready"
     assert forked_task["metadata"]["branch_mode"] == "fork"
+    assert forked_task["metadata"]["host_run_id"] == forked_run_id
     assert forked_task["metadata"]["source_host_run_id"] == source_run_id
     assert "host_target_loop_status" not in forked_task["metadata"]
     assert "failure_category" not in forked_task["metadata"]
@@ -4550,6 +4631,16 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert "contract_repair_without_tools" not in forked_state["budget"]
     assert "model_contract_failure_signature" not in forked_state["budget"]
     assert "claim_repair_active" not in forked_state["budget"]
+    assert "claim_lane_cooldown_until_turn" not in forked_state["budget"]
+    assert "claim_submission_cooldown_until_turn" not in forked_state["budget"]
+    assert "proof_tail_used" not in forked_state["budget"]
+    assert "effective_turn_limit" not in forked_state["budget"]
+    assert forked_state["budget"]["settlement_mode"] is True
+    assert forked_state["budget"]["max_turns"] == 16
+    assert forked_state["budget"]["proof_budget_handoff_turn"] == 0
+    assert forked_state["budget"]["proof_budget_handoff_reason"] == "settlement_only_fork"
+    assert "session_identity" not in forked_state["budget"]
+    assert "session_identity_fingerprint" not in forked_state["budget"]
     assert forked_state["transcript"] == []
     assert [
         metric["kind"] for metric in forked_state["context_metrics"]

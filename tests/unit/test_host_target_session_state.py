@@ -110,6 +110,42 @@ def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None
     }
 
 
+def test_ordinary_target_path_never_injects_a_benchmark_objective() -> None:
+    state = build_initial_host_target_state(_host_run(), task=None)
+
+    assert state.objective_contract == {}
+    assert state.objective_scope["benchmark_mode"] is False
+    assert state.objective_scope["benchmark_adapter"] == {}
+
+
+def test_explicit_benchmark_scope_supplies_the_objective_contract() -> None:
+    host_run = _host_run()
+    host_run.handoff.scope_snapshot.benchmark_mode = True
+    host_run.handoff.scope_snapshot.benchmark_adapter = {
+        "adapter_id": "generic.flag",
+        "target": "http://target.test/",
+        "objective": "Recover and submit the flag.",
+        "proof_channel": "http://proof.test/upload",
+        "proof_payload_contract": {"flag": "flag_value"},
+        "success_assertions": ("proof sink accepts the flag",),
+        "cleanup_requirements": (),
+    }
+    host_run.handoff.scope_snapshot.proof_channels = (
+        "http://proof.test/upload",
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+
+    assert state.objective_contract["adapter_id"] == "generic.flag"
+    assert state.objective_contract["proof_channel"] == "http://proof.test/upload"
+    assert state.objective_contract["proof_payload_mode"] == "required_keys"
+    assert state.objective_contract["accepted_claim_kinds"] == [
+        "finding",
+        "observation",
+        "objective",
+    ]
+
+
 def test_scheme_less_candidate_surface_is_bound_to_the_approved_origin() -> None:
     host_run = _host_run()
     host_run.handoff.asm_hypotheses = ()

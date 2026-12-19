@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from acceptance_oracle_regression import compare_oracles  # noqa: E402
+from capability_counterfactual_replay import replay as replay_capability_floor  # noqa: E402
 
 
 def _oracle(run: int) -> dict:
@@ -76,3 +77,13 @@ def test_r148_is_a_failure_baseline_below_r124_and_r145() -> None:
         "brute-force",
         "upload-directory-listing",
     } <= regressed
+
+
+def test_accepted_high_watermark_verdicts_survive_current_projection() -> None:
+    report = replay_capability_floor()
+
+    assert report["passed"] is True, report
+    assert {
+        row["run_id"]: row["projected_findings"]
+        for row in report["comparisons"]
+    } == {"r124": 20, "r145": 16}

@@ -30,7 +30,11 @@ def test_supervisor_root_running_while_host_runs_active():
             _run("running", run_id="latest", created_at="2026-01-01T00:10:00Z"),
         )
     ) == "running"
-    assert _derive_supervisor_root_status((_run("prepared"),)) == "running"
+
+
+def test_supervisor_root_not_started_while_host_run_is_only_prepared():
+    assert _derive_supervisor_root_status((_run("prepared"),)) == "planned"
+    assert _derive_supervisor_root_status((_run("queued"),)) == "planned"
 
 
 def test_supervisor_root_ignores_an_older_abandoned_running_run():

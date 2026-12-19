@@ -2198,7 +2198,6 @@ class HostRunResumeRequest(BaseModel):
 
     actor_id: str = Field(default="operator", min_length=1)
     checkpoint: str | None = None
-    max_turns: int | None = Field(default=None, ge=1, le=512)
 
 class HostRunResumeResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")

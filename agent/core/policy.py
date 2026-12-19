@@ -228,6 +228,11 @@ class PolicyEngine:
                 if host in self.scope.denied_hosts:
                     errors.append(f"Target {host} is explicitly denied.")
                     continue
+                if self._is_declared_proof_channel_target(raw_value):
+                    # Operator-declared proof sinks are reachable outside the
+                    # assessed-target endpoint allowlist, but remain subject to
+                    # denylist and tool-safety controls.
+                    continue
                 if not self._is_allowed_host(host):
                     errors.append(f"Target {host} is outside allowed scope {self.scope.allowed_hosts}.")
                     continue
@@ -293,6 +298,39 @@ class PolicyEngine:
                         return True
                 except ValueError:
                     pass
+        return False
+
+    def _is_declared_proof_channel_target(self, value: str) -> bool:
+        try:
+            candidate = urlparse(str(value or "").strip())
+            candidate_port = candidate.port
+        except ValueError:
+            return False
+        if not candidate.hostname or candidate.scheme not in {"http", "https"}:
+            return False
+        candidate_port = int(
+            candidate_port or (443 if candidate.scheme == "https" else 80)
+        )
+        candidate_path = (candidate.path or "/").rstrip("/") or "/"
+        for channel in self.scope.proof_channels:
+            try:
+                declared = urlparse(str(channel or "").strip())
+                declared_port = declared.port
+            except ValueError:
+                continue
+            if not declared.hostname or declared.scheme not in {"http", "https"}:
+                continue
+            declared_port = int(
+                declared_port or (443 if declared.scheme == "https" else 80)
+            )
+            declared_path = (declared.path or "/").rstrip("/") or "/"
+            if (
+                candidate.scheme.lower() == declared.scheme.lower()
+                and candidate.hostname.lower() == declared.hostname.lower()
+                and candidate_port == declared_port
+                and candidate_path == declared_path
+            ):
+                return True
         return False
 
     def _needs_human_gate(self, tool: ToolSpec) -> bool:

@@ -88,15 +88,15 @@ class _FormParser(HTMLParser):
             }
             self.forms.append(self._current)
             return
-        if tag in {"input", "button", "textarea", "select"} and self._current is not None:
+        if tag in {"input", "textarea", "select"} and self._current is not None:
             fields = self._current["fields"]
             assert isinstance(fields, list)
             fields.append(
                 {
                     "name": attributes.get("name", ""),
                     "type": (
-                        attributes.get("type", "submit" if tag == "button" else "text").lower()
-                        if tag in {"input", "button"}
+                        attributes.get("type", "text").lower()
+                        if tag == "input"
                         else ("textarea" if tag == "textarea" else "select")
                     ),
                     "required": "required" in attributes,
@@ -180,16 +180,6 @@ def inputs_from_html(
         form_endpoint = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
         fields = form.get("fields") or []
         submit_names: list[str] = []
-        has_data_field = any(
-            isinstance(field, dict)
-            and str(field.get("type") or "text").lower() not in _SUBMIT_TYPES
-            and is_valid_input_name(str(field.get("name") or "").strip())
-            and not (
-                str(field.get("type") or "text").lower() == "hidden"
-                and _is_token_field("hidden", str(field.get("name") or ""))
-            )
-            for field in fields
-        )
         for field in fields:
             if not isinstance(field, dict):
                 continue
@@ -222,11 +212,7 @@ def inputs_from_html(
                 )
             )
         # A submit control is itself part of the surface: it is what makes the
-        # form an *operation* candidate rather than a page fragment. A form with
-        # no data fields (or only hidden tokens) is represented as an operation
-        # rather than a generic submit button. This keeps normal form buttons out
-        # of coverage debt while preserving action-only pages that generate
-        # sessions, rotate tokens or perform other stateful operations.
+        # form an *operation* candidate rather than a page fragment.
         for name in submit_names:
             if not is_valid_input_name(name):
                 continue
@@ -236,7 +222,7 @@ def inputs_from_html(
                     method=method,
                     location=QUERY if method == "GET" else BODY_FORM,
                     name=name,
-                    declared_type="submit" if has_data_field else "operation",
+                    declared_type="submit",
                     source_ref=source_ref,
                 )
             )

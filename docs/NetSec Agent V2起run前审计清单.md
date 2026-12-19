@@ -718,3 +718,89 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
 
 当前继续保持 **NO-GO for another live run**。完整归因见
 `docs/r161-after-action.md`。
+
+### R185 后能力投影门
+
+- [x] accepted verdict 不再因非阻断 limitation 被 projection 层降级；无 evidence 仍 fail closed。
+- [x] R124/R145 accepted verdict 反事实投影保持 `20/20` 与 `16/16`。
+- [x] weak-session origin 与精确目录身份不再被报告中的其它 URL 合并。
+- [x] CSRF Host/tool 两条路径统一要求 cross-site ambient-session proof。
+- [x] weak-ID 可预测序列和 CSP policy observation 已进入 typed evidence/proof plan。
+- [x] stored-XSS cleanup preflight 与完整 proof path 已纳入 holdout gate。
+- [ ] 当前修改的 exact clean commit 全量 unit、guard、deterministic replay、holdout、
+  regression 与 pre-run release gate 尚未完成。
+- [ ] 真实 CSRF、CSP、weak-ID、stored-XSS 路径仍需最终授权 live run 认证。
+
+当前继续保持 **NO-GO for another live run**。详见
+`docs/r186-pre-run-capability-closure.md`。
+
+### R186 唯一 live acceptance 结果
+
+- [x] Host `succeeded / finished`，Report Writer 完成，active tasks/leases 为 0。
+- [x] replay state/behavior invariants PASS，report/ledger consistency=true。
+- [x] setup finding 的 control-URL 投影错误已由 fail-first test 修复。
+- [ ] R186 live 只有 16 findings、core 5/6、extended 5/8、cache 89.93%，低于能力门。
+- [ ] CSRF、CSP、users listing 和 total finding floor 仍未通过。
+- [ ] scorecard 与 post-run release gate 均为 FAIL；当前分支不得 stage-lock。
+
+当前继续保持 **NO-GO for another live full run**。详见 `docs/r186-after-action.md`。
+
+R186 后新增离线门：
+
+- [x] CSRF baseline/changed/restored state 必须使用同一个独立 oracle。
+- [x] CSP policy observation 必须携带同页 POST browser action。
+- [x] directory index parent link 必须派生父目录 probe surface。
+- [x] deterministic replay floor 提升到 42。
+- [x] 316.8K transcript watermark 未被提前 projection 改动。
+- [x] tool transcript 写入改为 typed-fact/evidence-pointer 摘要；R186 可重放工具历史约减少 57.1%。
+- [ ] context median、CSRF live transaction、CSP live execution 和 users live finding 仍需后续验证。
+
+当前仍是 **NO-GO for another live full run**。
+
+### R187 后离线修复复核
+
+- [x] 同一 obligation 第 2 次 claim contract failure 后，exact evidence-derived safe draft
+  会在 preflight 前确定性补齐，Judge 仍是唯一 acceptance authority。
+- [x] settlement finish 遇到 claim-ready evidence 时先提交最多两批 safe drafts，再允许
+  truthful partial close。
+- [x] R187 冻结状态可投影 6 个 exact safe drafts，包括 reflected XSS、users/uploads 目录与
+  `/hackable`/`/docs` 暴露。
+- [x] `brute_force_authentication` / `credential_brute_force` canonical 到 `brute_force`；
+  R187 反事实 oracle 的 extended recall 恢复为 `3/8`。
+- [x] scorecard/replay prompt median 统一使用 `statistics.median`；R187 两侧均为 `95,882`。
+- [x] CSRF workflow 支持 `cross_site_origin`，异源、session Cookie、无 anti-CSRF token 和
+  禁止自动 token 注入四项同时满足后才可产生 `cross_site_verified`。
+- [x] 3xx/401/403 endpoint 保持为 post-auth retry candidate，登录后进入 typed workboard，
+  只有认证后的真实内容响应才清除。
+- [x] 网络工具 transcript 按 batch 共享摘要预算并保留 head/tail marker；历史参数、重复
+  ready-claim checkpoint、旧 Judge/reflection 文本均保持 append-only 但降低单条体积，
+  Host transcript watermark 未降低。
+- [x] full unit `4699 passed, 4 skipped`、guard `170 passed`、deterministic replay `48/48`、
+  R124/R145 counterfactual `20/20`、`16/16`。
+- [ ] 6 个 safe drafts 尚需 Judge 与新的 live trace 认证。
+- [ ] CSP browser execution、authenticated phpinfo 和 context/cache/turn ratchet 仍未收口。
+
+当前仍是 **NO-GO for another live full run**。详见 `docs/r187-postfix-closure.md`。
+
+### Objective-first Host 收口（2026-12-08）
+
+- [x] benchmark/objective mode 在目标工具执行前要求模型登记一份 typed
+  `objective_contract`；合同字段创建后不可偷换。
+- [x] 合同可由 Judge verdict 的目标、模型声明的等价 target alias 或 evidence identity
+  满足，不要求平台替模型推断唯一 URL。
+- [x] 当 operator 声明 proof channel 时，合同必须选择其中一个精确 channel，其他 path/port
+  继续 fail closed。
+- [x] proof delivery 只有真实 observed HTTP 2xx 且模型对 exact delivery id 复核为 match
+  才进入 objective completion；payload 只保留 hash/length，不持久化正文。
+- [x] objective 完成后，普通 coverage/claim-ready 工作转为显式 residual risk；mutation
+  cleanup、finding contract、inventory overflow 和 target unreachable 仍为 blocking。
+- [x] `settlement_ready_for_finish` 只信任统一 safety reading，不再把 coverage-only
+  `complete` 当成绕过 mutation cleanup 的第二终止权威。
+- [x] 普通 Host prompt/context tail 不注入 objective 字段，保持既有缓存前缀。
+- [x] 新增 3 个 deterministic replay 场景，场景 floor 从 67 提升到 70。
+- [x] exact clean commit `c994a15d4` 的 full unit `4772 passed`、guard `171 passed`、
+  replay `70/70`、holdout `99 passed`、frontend build、pre-run release gate 和 Kali
+  同包 `762 passed` 均通过；控制面绑定 package SHA 且保持 idle。
+- [ ] live capability outcome 尚未验证；只有 operator 发出最终 run 请求后才授权。
+
+详见 `docs/objective-first-runtime-closure-2026-12-08.md`。

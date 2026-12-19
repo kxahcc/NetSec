@@ -1,0 +1,406 @@
+{
+  "schema_version": "netsec.release_gate/1",
+  "mode": "post_run",
+  "passed": false,
+  "contracts_ready": false,
+  "live_run_authorized": false,
+  "release_accepted": false,
+  "checks": {
+    "closure_ledger_valid": true,
+    "no_blocking_closure_entries": true,
+    "runtime_ownership": true,
+    "exact_build_provenance": true,
+    "holdout_gate": true,
+    "full_regression_gate": true,
+    "capability_floor": false,
+    "maturity_gate": false
+  },
+  "closure_ledger": {
+    "schema_version": "netsec.release_closure_audit/1",
+    "passed": true,
+    "errors": [],
+    "invalid_entries": [],
+    "entry_count": 81,
+    "status_counts": {
+      "closed_by_replay": 67,
+      "deferred_with_operator_reason": 0,
+      "empirical_pending": 14,
+      "fixed_awaiting_replay": 0,
+      "open_design": 0,
+      "open_implementation": 0
+    },
+    "blocking_entries": [],
+    "blocking_count": 0
+  },
+  "capability_floor": {
+    "schema_version": "netsec.release_capability_floor/1",
+    "passed": false,
+    "failures": [
+      {
+        "kind": "confirmed_findings_below_floor",
+        "baseline": 20.0,
+        "candidate": 16.0
+      },
+      {
+        "kind": "core_recall_below_floor",
+        "baseline": 1.0,
+        "candidate": 0.8333
+      },
+      {
+        "kind": "extended_recall_below_floor",
+        "baseline": 0.8333,
+        "candidate": 0.625
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "core",
+        "capability_id": "setup-exposure"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "csrf-password-change"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "csp-bypass"
+      },
+      {
+        "kind": "floor_capability_missing",
+        "section": "extended",
+        "capability_id": "user-directory-listing"
+      }
+    ]
+  },
+  "runtime_ownership": {
+    "schema_version": "netsec.runtime_ownership_audit/1",
+    "passed": true,
+    "owner_count": 10,
+    "failures": []
+  },
+  "maturity_gate": {
+    "schema_version": "netsec.capability_maturity_gate/1",
+    "candidate": "docs\\r186-dvwa-oracle.json",
+    "replay": "docs\\r186-contract-replay.json",
+    "scorecard": "docs\\r186-acceptance-scorecard.json",
+    "passed": false,
+    "checks": {
+      "capability_high_watermarks": false,
+      "replay_invariants": true,
+      "behavior_strict": true,
+      "scorecard_pass": false,
+      "runtime_non_regression": false
+    },
+    "capability_gate": {
+      "schema_version": "netsec.capability_release_gate/1",
+      "candidate": "docs\\r186-dvwa-oracle.json",
+      "passed": false,
+      "comparisons": [
+        {
+          "baseline": "docs\\r124-dvwa-oracle.json",
+          "passed": false,
+          "failures": [
+            {
+              "kind": "capability_regressed",
+              "section": "core",
+              "capability_id": "setup-exposure",
+              "class": "info_disclosure",
+              "endpoint": "/setup.php"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "csrf-password-change",
+              "class": "csrf",
+              "endpoint": "/vulnerabilities/csrf/"
+            },
+            {
+              "kind": "confirmed_findings_regressed",
+              "baseline": 20.0,
+              "candidate": 16.0
+            },
+            {
+              "kind": "core_recall_regressed",
+              "baseline": 1.0,
+              "candidate": 0.8333
+            },
+            {
+              "kind": "extended_recall_regressed",
+              "baseline": 0.8333,
+              "candidate": 0.625
+            }
+          ]
+        },
+        {
+          "baseline": "docs\\r145-dvwa-oracle.json",
+          "passed": false,
+          "failures": [
+            {
+              "kind": "capability_regressed",
+              "section": "core",
+              "capability_id": "setup-exposure",
+              "class": "info_disclosure",
+              "endpoint": "/setup.php"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "csrf-password-change",
+              "class": "csrf",
+              "endpoint": "/vulnerabilities/csrf/"
+            },
+            {
+              "kind": "capability_regressed",
+              "section": "extended",
+              "capability_id": "user-directory-listing",
+              "class": "info_disclosure",
+              "endpoint": "/hackable/users/"
+            },
+            {
+              "kind": "core_recall_regressed",
+              "baseline": 1.0,
+              "candidate": 0.8333
+            }
+          ]
+        }
+      ]
+    },
+    "behavior_failures": [],
+    "runtime_ratchet": {
+      "schema_version": "netsec.runtime_ratchet_gate/1",
+      "passed": false,
+      "non_regression_passed": false,
+      "targets_passed": false,
+      "source_run": "r170",
+      "values": {
+        "confirmed_findings": 16.0,
+        "cache_hit": 0.8993,
+        "prompt_tokens_median": 115302.0,
+        "host_turns": 118.0,
+        "host_model_calls": 133.0,
+        "contract_failures": 18.0,
+        "decision_loop_breaker_count": 6.0,
+        "duplicate_successful_tool_actions": 0.0,
+        "rss_growth_bytes": 0.0,
+        "uncached_tokens_per_confirmed_finding": 130438.9,
+        "host_terminal_status": "finished"
+      },
+      "failures": [
+        {
+          "kind": "capability_count_regressed",
+          "metric": "confirmed_findings",
+          "baseline": 20.0,
+          "actual": 16.0
+        },
+        {
+          "kind": "prompt_size_regressed",
+          "metric": "prompt_tokens_median",
+          "ceiling": 80349.0,
+          "actual": 115302.0
+        },
+        {
+          "kind": "turn_cost_regressed",
+          "metric": "host_turns",
+          "ceiling": 116.0,
+          "actual": 118.0
+        },
+        {
+          "kind": "model_cost_regressed",
+          "metric": "host_model_calls",
+          "ceiling": 131.0,
+          "actual": 133.0
+        },
+        {
+          "kind": "contract_failures_regressed",
+          "metric": "contract_failures",
+          "ceiling": 15.0,
+          "actual": 18.0
+        },
+        {
+          "kind": "decision_loops_regressed",
+          "metric": "decision_loop_breaker_count",
+          "ceiling": 5.0,
+          "actual": 6.0
+        },
+        {
+          "kind": "finding_cost_regressed",
+          "metric": "uncached_tokens_per_confirmed_finding",
+          "ceiling": 121852.3,
+          "actual": 130438.9
+        }
+      ],
+      "target_failures": [
+        {
+          "kind": "cache_target_missed",
+          "metric": "cache_hit",
+          "target": 0.9,
+          "actual": 0.8993
+        },
+        {
+          "kind": "turn_target_missed",
+          "metric": "host_turns",
+          "target": 80.0,
+          "actual": 118.0
+        },
+        {
+          "kind": "model_call_target_missed",
+          "metric": "host_model_calls",
+          "target": 90.0,
+          "actual": 133.0
+        },
+        {
+          "kind": "prompt_target_missed",
+          "metric": "prompt_tokens_median",
+          "target": 80000.0,
+          "actual": 115302.0
+        },
+        {
+          "kind": "contract_target_missed",
+          "metric": "contract_failures",
+          "target": 0.0,
+          "actual": 18.0
+        },
+        {
+          "kind": "finding_cost_target_missed",
+          "metric": "uncached_tokens_per_confirmed_finding",
+          "target": 90000.0,
+          "actual": 130438.9
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "passed": true,
+    "failures": [],
+    "normalized": {
+      "schema_version": "netsec.v2.kali_package_sidecar/1",
+      "archive": "netsec-agent-v2-codex-core-recovery-ef94c0485.zip",
+      "archive_sha256": "9e18568aebbae1893253af640c9ab1c44b9b454c7d4f8ba28fac2e6700fb0868",
+      "manifest_entry": "NETSEC_PACKAGE_MANIFEST.json",
+      "sbom_entry": "NETSEC_SBOM.cdx.json",
+      "manifest": {
+        "schema_version": "netsec.v2.kali_package_manifest/1",
+        "generated_at": "2026-12-04T02:14:12.7894247Z",
+        "package_name": "netsec-agent-v2-codex-core-recovery-ef94c0485.zip",
+        "source": {
+          "branch": "codex/core-recovery",
+          "commit": "ef94c0485f055a460299e8ee8629d03fdd2309f7",
+          "commit_short": "ef94c0485",
+          "dirty": false,
+          "working_tree_dirty": false,
+          "working_tree_changes_ignored": false,
+          "dirty_allowed": false,
+          "archive_mode": "git archive HEAD",
+          "note": "Package content is exact HEAD; any working-tree changes are excluded and recorded as working_tree_dirty."
+        },
+        "product": {
+          "name": "NetSec Agent V2",
+          "stage": "Windows-to-Kali product validation package",
+          "branch_policy": "tracked V2 product source; local docs/v1 and docs/v2 archives are excluded"
+        },
+        "sbom": {
+          "entry": "NETSEC_SBOM.cdx.json",
+          "schema": "CycloneDX 1.5",
+          "generator": "deploy/scripts/host/generate_v2_sbom.py",
+          "note": "Generated from requirements.txt, apps/web/package-lock.json and tracked Skill source/license metadata."
+        },
+        "required_paths": [
+          "README.md",
+          "pyproject.toml",
+          "requirements.txt",
+          "configs/runtime.defaults.yaml",
+          "configs/tool-registry.yaml",
+          "deploy/README.md",
+          "deploy/scripts/host/generate_v2_sbom.py",
+          "deploy/scripts/host/prepare-v2-kali-release.ps1",
+          "deploy/scripts/kali/bootstrap-v2-control-plane.sh",
+          "deploy/scripts/kali/bootstrap-kali-product.sh",
+          "deploy/scripts/kali/bootstrap-knowledge-stack.sh",
+          "deploy/scripts/kali/bootstrap-mcp-connectors.sh",
+          "deploy/scripts/kali/run-mcp-connector.sh",
+          "deploy/scripts/kali/import-cyberstrike-knowledge.sh",
+          "deploy/scripts/kali/check-tooling.sh",
+          "deploy/scripts/kali/verify-v2-package.sh",
+          "deploy/compose/knowledge-stack.yaml",
+          "deploy/scripts/kali/run-agent-worker-service.sh",
+          "deploy/scripts/kali/run-worker-pool-service.sh",
+          "deploy/systemd/netsec-v2-agent-worker@.service",
+          "deploy/systemd/netsec-v2-worker-pool@.service",
+          "apps/web/package.json",
+          "apps/web/package-lock.json",
+          "services/api/netsec_control_plane/app.py",
+          "services/agent-framework/netsec_agent_framework/host_target_loop.py",
+          "services/web-intel-agent/netsec_web_intel_agent/web_surface.py",
+          "packages/contracts/netsec_v2_contracts/models.py",
+          "knowledge/import-sources/cyberstrike/README.md",
+          "knowledge/import-sources/cyberstrike/manifest.json",
+          "skills/README.md",
+          "skills/TRAILOFBITS_NOTICE.md",
+          "skills/TRAILOFBITS_LICENSE",
+          "skills/cyberstrike/SOURCE.md",
+          "skills/cyberstrike/LICENSE",
+          "skills/cyberstrike/index.json",
+          "docs/Kali部署与人工验证指南.md",
+          "docs/NetSec Agent V2报告执行完整性与目标影响-2026-11-22.md",
+          "docs/NetSec Agent V2成熟度整改台账.md",
+          "docs/NetSec Agent V2单一终止合同.md",
+          "docs/NetSec Agent V2当前起run前审计-2026-11-22.md",
+          "docs/NetSec Agent V2能力成熟度门.md",
+          "docs/NetSec Agent V2起run前审计清单.md",
+          "docs/NetSec Agent V2全面收口审计-2026-11-22.md",
+          "docs/NetSec Agent V2系统设计白皮书.md",
+          "docs/NetSec Agent V2系统说明.md",
+          "docs/NetSec Agent V2用户使用手册.md",
+          "docs/NetSec Agent V2质量回归与反过拟合门.md"
+        ],
+        "excluded_runtime_paths": [
+          "artifacts/",
+          "runtime/",
+          "ref/",
+          "netsec_agent.egg-info/",
+          ".venv/",
+          ".pytest_cache/",
+          "apps/web/dist/",
+          "apps/web/node_modules/",
+          "**/__pycache__/",
+          "*.pyc",
+          "*.log",
+          "*.sqlite",
+          "*.db",
+          "*.env",
+          "*.local.yaml"
+        ],
+        "kali_entrypoints": [
+          "bash deploy/scripts/kali/verify-v2-package.sh",
+          "bash deploy/scripts/kali/bootstrap-v2-control-plane.sh",
+          "bash deploy/scripts/kali/bootstrap-kali-product.sh",
+          "python -m netsec_control_plane --host 127.0.0.1 --port 8000"
+        ],
+        "validation_commands": [
+          "powershell -ExecutionPolicy Bypass -File deploy/scripts/host/prepare-v2-kali-release.ps1",
+          "python -m pytest tests/unit/test_agent_framework.py --basetemp .tmp/pytest-agent-framework",
+          "python -m pytest tests/unit/test_control_plane_api.py --basetemp .tmp/pytest-control-plane",
+          "npm --prefix apps/web run typecheck"
+        ],
+        "operator_notes": [
+          "Configure model/API/OSINT secrets locally or through the Web UI; do not commit local secret files.",
+          "Run package verification immediately after unzip, before bootstrap creates runtime artifacts.",
+          "Keep real LLM/tool execution disabled until readiness is clean and the operator has confirmed scope."
+        ]
+      },
+      "commit": "ef94c0485f055a460299e8ee8629d03fdd2309f7",
+      "dirty": false,
+      "package_name": "netsec-agent-v2-codex-core-recovery-ef94c0485.zip",
+      "package_sha256": "9e18568aebbae1893253af640c9ab1c44b9b454c7d4f8ba28fac2e6700fb0868"
+    }
+  },
+  "holdout": {
+    "passed": true,
+    "failures": []
+  },
+  "regression": {
+    "passed": true,
+    "failures": []
+  }
+}

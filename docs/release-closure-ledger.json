@@ -1,7 +1,7 @@
 {
   "schema_version": "netsec.release_closure_ledger/1",
-  "updated_at": "2026-12-03T16:00:00+08:00",
-  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181"],
+  "updated_at": "2026-12-09T21:00:00+08:00",
+  "baseline_runs": ["r124", "r145", "r163", "r164", "r169", "r170", "r171", "r177", "r178", "r180", "r181", "r184"],
   "release_policy": {
     "blocking_statuses": [
       "open_design",
@@ -446,7 +446,7 @@
       "evidence_runs": ["r170"],
       "fix_commit": "a5aa89b81",
       "fail_first_tests": [
-      "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_keeps_model_target_choice_advisory"
+        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only"
       ],
       "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
       "capability_impact": "blocking",
@@ -566,7 +566,7 @@
       "evidence_runs": ["r170"],
       "fix_commit": "a5aa89b81",
       "fail_first_tests": [
-      "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_keeps_model_target_choice_advisory"
+        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only"
       ],
       "replay_evidence": ["docs/r170-postfix-deterministic-replay.json", "docs/r170-runtime-failures.json"],
       "capability_impact": "blocking",
@@ -902,7 +902,7 @@
         "tests/unit/test_host_target_agent_loop.py::test_settlement_cannot_combine_deferral_with_new_target_facts",
         "tests/unit/test_host_target_agent_loop.py::test_deferred_coverage_survives_canonical_report_projection",
         "tests/unit/test_host_target_agent_loop.py::test_finish_after_explicit_deferral_does_not_reopen_settlement",
-        "tests/unit/test_host_target_agent_loop.py::test_r177_frozen_trace_terminalizes_seventeen_exact_deferrals",
+        "tests/unit/test_host_target_agent_loop.py::test_r177_finding_contract_debt_blocks_exact_deferral_finish",
         "tests/unit/test_host_target_worker.py::test_native_control_schemas_expose_explicit_coverage_deferral"
       ],
       "replay_evidence": [
@@ -914,7 +914,7 @@
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "host-agent",
-      "notes": "The exact R177 17-debt snapshot now projects 21 findings and 23 verdicts unchanged, retains all 17 debts, records 17 deferred coverage dispositions, and terminates finished_with_explicit_deferral with zero blocking debt. Fabricated IDs, mismatched targets/classes, unknown or cross-target evidence, coverage_complete policy, and post-freeze target facts fail closed."
+      "notes": "R177's historical 17-debt snapshot now reprojects with one additional non-deferable finding-contract debt after class/CWE consistency was tightened: the stale 21st finding cannot be published and explicit finish is blocked until it is corrected. Generic explicit-deferral tests still prove that eligible, evidence-bound residual debts terminalize without being marked complete; fabricated IDs, mismatched targets/classes, unknown or cross-target evidence, coverage_complete policy, and post-freeze target facts fail closed."
     },
     {
       "id": "r177-append-only-settlement-cache",
@@ -1194,9 +1194,9 @@
       "evidence_runs": ["r180"],
       "fix_commit": "f37076286",
       "fail_first_tests": [
-        "tests/unit/test_host_target_context.py::test_provider_history_projection_honours_the_transcript_ceiling",
+        "tests/unit/test_host_target_context.py::test_provider_history_projection_compacts_before_the_transcript_ceiling",
         "tests/unit/test_host_target_context.py::test_provider_history_projection_still_compacts_a_small_transcript_ceiling",
-        "tests/unit/test_host_target_context.py::test_r180_transcript_uses_the_configured_full_workset_without_projection"
+        "tests/unit/test_host_target_context.py::test_r180_keeps_the_durable_workset_but_bounds_the_provider_projection"
       ],
       "replay_evidence": [
         "docs/r180-final-state.json.gz",
@@ -1235,7 +1235,7 @@
       "fix_commit": "45d69ce75",
       "fail_first_tests": [
         "tests/unit/test_host_target_agent_loop.py::test_settlement_model_finish_allows_a_truthful_partial_result",
-        "tests/unit/test_host_target_agent_loop.py::test_settlement_finish_cannot_discard_ready_claim_evidence_silently",
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_settlement_finish_preserves_unsubmitted_ready_claim_as_partial",
         "tests/unit/test_agent_framework.py::test_host_target_contract_repair_partial_finish_accepts_open_obligations"
       ],
       "replay_evidence": [
@@ -1287,117 +1287,245 @@
       "capability_impact": "empirical",
       "status": "empirical_pending",
       "owner": "agent-runtime",
-      "notes": "R181: 17 unique, core 6/6, extended 4/8, evidence binding 100%, cache 89.68%. R124 remains the 20-finding high watermark. The deterministic control-flow and surface-inventory defects behind the three regressions are tracked separately below; this row remains empirical evidence debt until a new authorized clean run measures capability."
+      "notes": "R181: 17 unique, core 6/6, extended 4/8, evidence binding 100%, cache 89.68%. R124 remains the 20-finding high watermark. This row is evidence debt, not a waiver of deterministic contracts."
     },
     {
-      "id": "r181-safe-get-deadline-advisory",
-      "title": "A completion deadline reminder must not veto the model's target-choice action",
-      "category": "ownership",
-      "invariant": "The platform owns proof completeness and settlement acceptance; the model owns target exploration, mechanism choice and tool selection. Deadline guidance may rank work but must not discard a bounded target action before it can produce evidence.",
-      "root_mechanism": "At R181 turn 102 the model selected the target-discovered /hackable/users surface. The critical proof deadline rejected the entire batch because the safe GET was not on the platform's mandatory state-transaction list, so the directory was never fetched and the platform's own frontier remained unresolved.",
-      "evidence_runs": ["r181"],
-      "fix_commit": "fbca2ebb3",
+      "id": "r184-single-terminal-closeout",
+      "title": "Settlement-window exhaustion must close as truthful partial, not fake budget exhaustion",
+      "category": "settlement",
+      "invariant": "A frozen-tool settlement that has no hard token, tool or provider budget stop must end finished with exact residual debt; infinite disposition corrections may not convert coverage debt into budget_exhausted.",
+      "root_mechanism": "R184 used all 32 settlement model calls and still held 24 blocking debts. The finish path rejected disposition debt repeatedly, then the budget node labelled the resulting settlement-window expiry as settlement_coverage_incomplete under budget_exhausted even though only 176/256 tool calls and a positive engagement allowance remained.",
+      "evidence_runs": ["r184", "r181", "r124"],
+      "fix_commit": "07597bf5c",
       "fail_first_tests": [
-        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_keeps_model_target_choice_advisory"
+        "tests/unit/test_host_target_agent_loop.py::test_r184_shaped_repeated_finish_closes_partial_without_budget_exhaustion",
+        "tests/unit/test_host_target_agent_loop.py::test_r184_shaped_settlement_expiry_is_truthful_partial_not_budget_failure",
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_settlement_finish_preserves_unsubmitted_ready_claim_as_partial"
+      ],
+      "replay_evidence": [
+        "docs/r184-terminal-causality.json",
+        "docs/NetSec Agent V2单一终止合同.md",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "First unsafe finish receives one structured correction. A repeated finish or settlement expiry closes as finished/truthful_partial_finish when not target-unreachable and no hard budget stop exists. Unsubmitted claim-ready IDs and all blocking/deferrable debt identities remain in the terminal reading."
+    },
+    {
+      "id": "r184-contract-shape-convergence",
+      "title": "Repeated settlement contract failure shapes must converge or close",
+      "category": "contract",
+      "invariant": "The first contract failure returns a targeted correction; a second occurrence of the same non-workflow failure shape may not consume another identical repair turn.",
+      "root_mechanism": "R184 accumulated 37 contract failures, including repeated claim cooldown and settlement_decision_not_allowed:record_state responses. Alternating phrase changes reset the old consecutive counter without changing the failure mechanism.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "07597bf5c",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_same_settlement_contract_shape_closes_truthful_partial",
+        "tests/unit/test_host_target_agent_loop.py::test_settlement_contract_repair_exhaustion_finishes_partial_truthfully"
+      ],
+      "replay_evidence": [
+        "docs/r184-terminal-causality.json",
+        "docs/NetSec Agent V2单一终止合同.md"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Per-signature lifetime counts now survive valid turns. A second identical non-workflow failure shape in settlement triggers truthful partial close instead of another marker-only repair. Workflow evidence-production corrections remain in their own lane."
+    },
+    {
+      "id": "r184-atomic-host-start-compensation",
+      "title": "Host start and checkpoint authorization must not leave a running orphan",
+      "category": "recovery",
+      "invariant": "A resume precondition must commit before running status, and any post-launch initialization failure must roll the exact start transaction back to prepared or explicitly terminalize it.",
+      "root_mechanism": "R184 moved HostRunRecord to running before terminal checkpoint authorization persisted. The later write failure left a running record without a claimable target task and required a manual cancel/prepare/start sequence.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "07597bf5c",
+      "fail_first_tests": [
+        "tests/unit/test_host_run_scheduler.py::test_scheduler_rolls_back_a_started_run_with_the_exact_start_token",
+        "tests/unit/test_host_run_scheduler.py::test_scheduler_rollback_rejects_a_stale_start_token",
+        "tests/unit/test_host_run_scheduler.py::test_scheduler_compensates_when_the_started_row_commit_fails"
+      ],
+      "replay_evidence": [
+        "docs/r184-terminal-causality.json",
+        "docs/NetSec Agent V2单一终止合同.md"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "control-plane-runtime",
+      "notes": "Resume state reset now commits before start. Scheduler start rows compensate on commit failure. Post-launch initialization uses the durable started_at token for rollback; stale rollback attempts fail closed."
+    },
+    {
+      "id": "r184-evidence-alias-resolution",
+      "title": "Run-id separator aliases must not make one real artifact unreadable",
+      "category": "evidence",
+      "invariant": "URI-spelling ambiguity may resolve only when exactly one referenced candidate exists on disk; multiple real files remain ambiguous and must fail closed.",
+      "root_mechanism": "Two R184 artifact reads failed because the same evidence basename was indexed under aw-host_pentest and aw-host-pentest. The resolver counted the two URI spellings as ambiguous before checking that only one candidate file existed in the active package.",
+      "evidence_runs": ["r184"],
+      "fix_commit": "07597bf5c",
+      "fail_first_tests": [
+        "tests/unit/test_resource_read_observation.py::test_separator_aliases_do_not_make_one_existing_artifact_ambiguous"
+      ],
+      "replay_evidence": [
+        "docs/r184-terminal-causality.json",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "control-plane-runtime",
+      "notes": "Resolver candidates are filtered to unique existing files before ambiguity is declared. Multiple real files still preserve fail-closed behavior."
+    },
+    {
+      "id": "r184-capability-floor-regression",
+      "title": "R184 remains below the R124/R145 capability floor and requires live capability evidence",
+      "category": "capability",
+      "invariant": "Terminal-contract correctness does not excuse capability regression; the next authorized acceptance run must restore the release capability floor.",
+      "root_mechanism": "R184 ended with 16 unique findings, core recall 5/6 and extended recall 5/8. It recovered brute force and user-directory listing during checkpoint continuation but missed file upload, Weak-ID, CSP bypass and authenticated phpinfo.",
+      "evidence_runs": ["r184", "r124", "r145"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": ["docs/r184-terminal-causality.json"],
+      "capability_impact": "empirical",
+      "status": "empirical_pending",
+      "owner": "host-agent",
+      "notes": "This deterministic redesign closes false failure and recovery defects but does not rewrite historical R184 capability. A later authorized live run must satisfy the unchanged capability floor."
+    },
+    {
+      "id": "r185-mutation-recovery-provenance",
+      "title": "Durable mutation debt must retain the exact requests required for cleanup",
+      "category": "evidence",
+      "invariant": "A mutation projected as unresolved debt must carry redacted request arguments, phase requests, artifact references and result summary sufficient to reconstruct compensation without replaying volatile model prose.",
+      "root_mechanism": "R185 created a command-output/readback mutation whose cleanup path disappeared from the mutation projection; later repair had to recover it from the decision journal and external artifact. A second durable-state mutation exposed the same gap.",
+      "evidence_runs": ["r185"],
+      "fix_commit": "f2f49a7ed",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_durable_mutation_preserves_redacted_workflow_recovery_requests"
+      ],
+      "replay_evidence": [
+        "docs/r185-after-action.md",
+        "docs/r185-host-contract-replay.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-runtime",
+      "notes": "Mutation rows now preserve recursive redacted request arguments, workflow requests, artifact and evidence references, envelope identity and a bounded result summary. Cookies and credential-shaped keys remain redacted."
+    },
+    {
+      "id": "r185-claim-scope-repair-convergence",
+      "title": "Repeated overclaim failures must converge through one exact evidence draft",
+      "category": "contract",
+      "invariant": "The platform may not accept a model claim, but after the same obligation fails twice it must switch from a free-form evidence-repair loop to one bounded decision over a conservative evidence-backed draft, then close truthfully if that also fails.",
+      "root_mechanism": "R185 spent thirteen contract-failure records on claim-lane evidence errors. The same info-disclosure and XSS obligations repeatedly asserted conditions absent from their cited evidence, while the generic repair loop kept returning to target exploration.",
+      "evidence_runs": ["r185", "r181", "r124"],
+      "fix_commit": "4f0236318",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_same_claim_contract_failure_uses_one_exact_safe_draft"
       ],
       "replay_evidence": [
         "scripts/deterministic_contract_replay.py",
-        "docs/r181-after-action.md"
+        "docs/r185-after-action.md"
       ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-runtime",
-      "notes": "Deadline priority is now advisory. The model's bounded action executes; unresolved mandatory debt remains fail-closed at settlement rather than being converted into an evidence-producing action veto."
+      "notes": "Failure count is keyed by exact obligation. The second failure exposes one platform-projected conservative draft; the model still owns submission. A third failure terminalizes the obligation as not accepted, preventing infinite scope-repair turns."
     },
     {
-      "id": "r181-auth-retry-frontier",
-      "title": "A followed authentication redirect must not satisfy protected-surface discovery",
-      "category": "coverage",
-      "invariant": "An anonymous response that redirects to login does not contain the protected endpoint's content and must remain eligible for an authenticated retry.",
-      "root_mechanism": "R181 requested phpinfo anonymously, followed the 302 to login.php and received a final 200 login page. The visit reducer used the last status and marked /phpinfo.php visited, removing the authenticated retry from the frontier.",
-      "evidence_runs": ["r181"],
-      "fix_commit": "fbca2ebb3",
+      "id": "r185-provider-wrapper-normalization",
+      "title": "Provider-added nested dynamic tool wrappers must not become invalid tool arguments",
+      "category": "provider_contract",
+      "invariant": "A self-identifying dynamic-call wrapper may be peeled recursively at the provider boundary without changing a real tool schema.",
+      "root_mechanism": "R185 produced a double-nested http_intruder call. The existing normalizer removed one wrapper and the tool then rejected tool_id/arguments as unknown fields, wasting a turn and losing the intended proof action.",
+      "evidence_runs": ["r185"],
+      "fix_commit": "4f0236318",
       "fail_first_tests": [
-        "tests/unit/test_host_target_agent_loop.py::test_followed_auth_redirect_is_not_recorded_as_protected_content",
-        "tests/unit/test_http_response_structure.py::test_curl_parser_marks_a_followed_login_redirect_as_not_protected_content"
+        "tests/unit/test_host_target_worker.py::test_double_nested_dynamic_tool_wrapper_is_fully_unwrapped"
       ],
-      "replay_evidence": ["docs/r181-after-action.md"],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r185-after-action.md"
+      ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
-      "owner": "agent-runtime",
-      "notes": "The HTTP parser preserves the response chain and the Host visit reducer rejects redirect chains that terminate at authentication UI. A later authenticated request remains visible frontier work."
+      "owner": "control-plane-runtime",
+      "notes": "The boundary peels at most three self-identifying wrappers, stops when the inner schema is reached, and never strips a legitimate nested tool_id field from effect probes."
     },
     {
-      "id": "r181-incomplete-http-delta",
-      "title": "A baseline-vs-perturbation difference must survive as an incomplete experiment",
-      "category": "proof_contract",
-      "invariant": "A changed status from one altered parameter value is not enough to claim SQL injection, but it must remain an explicit observation that requests a same-parameter control and perturbation.",
-      "root_mechanism": "R181 sent one quoted value to the blind-SQLi selector and received a 404. Exact differential pairing grouped only requests with identical parameter sets, so the baseline 200 and perturbed 404 disappeared and the mechanism received no follow-up evidence opportunity.",
-      "evidence_runs": ["r181"],
-      "fix_commit": "fbca2ebb3",
+      "id": "r185-restoration-preflight",
+      "title": "A state-change workflow must reject rollback plans that cannot prove removal of the mutation marker",
+      "category": "evidence",
+      "invariant": "When the post-change readback asserts a marker, rollback verification must repeat the meaningful readback surface and prove that marker absent or prove the complete baseline identity restored before the mutation executes.",
+      "root_mechanism": "R185 attempted stored XSS with a rollback that created a second benign marker and then asserted the benign marker, not removal of the XSS marker. The mutation executed, restoration could not be verified, and later turns carried unresolved cleanup debt.",
+      "evidence_runs": ["r185"],
+      "fix_commit": "4f0236318",
       "fail_first_tests": [
-        "tests/unit/test_host_target_agent_loop.py::test_baseline_vs_single_perturbation_is_preserved_as_incomplete_delta"
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_rejects_a_rollback_that_cannot_remove_the_marker"
       ],
-      "replay_evidence": ["docs/r181-after-action.md"],
+      "replay_evidence": ["docs/r185-host-contract-replay.json"],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
-      "owner": "agent-runtime",
-      "notes": "http_perturbation_delta is durable but explicitly not claim-ready. It preserves the observed path baseline, parameter set and evidence refs, and instructs the next experiment to compare two values for the same parameter."
+      "owner": "tool-runtime",
+      "notes": "The workflow now fails before target mutation when its declared rollback readback cannot distinguish restored from mutated state. Same-surface marker removal, complete baseline marker restoration or equal baseline/readback status with marker absence are accepted."
     },
     {
-      "id": "r181-dynamic-operation-surface",
-      "title": "Action-only forms and dynamic HTML fields must enter the Host frontier",
-      "category": "surface",
-      "invariant": "A completed HTML response contributes its observed forms and operation controls to input coverage without injecting the complete response body into the prompt.",
-      "root_mechanism": "R181 fetched the weak-ID module but its only submit operation was filtered as a generic button. The page therefore contributed no reachable Generate operation, so no session-identifier sequence could be attempted.",
-      "evidence_runs": ["r181"],
-      "fix_commit": "fbca2ebb3",
+      "id": "r185-resource-finding-identity",
+      "title": "Accepted resource findings must not be retargeted to an authentication bootstrap URL",
+      "category": "evidence",
+      "invariant": "A model-authored PoC may begin with an identity-check request, but that first request must not replace an already-correct resource-level verdict target. Title and description evidence outrank PoC ordering.",
+      "root_mechanism": "R185 accepted a valid /setup.php information-disclosure verdict, but finding projection chose /index.php because it was the first request in the PoC. The oracle therefore reported setup exposure as missing even though the canonical ledger contained an accepted verdict.",
+      "evidence_runs": ["r185"],
+      "fix_commit": "a8ff62758",
       "fail_first_tests": [
-        "tests/unit/test_surface_inputs.py::test_action_only_form_is_preserved_as_an_operation_surface",
-        "tests/unit/test_surface_discovery.py::test_action_only_form_remains_a_reviewable_operation_surface",
-        "tests/unit/test_host_target_agent_loop.py::test_completed_html_form_contributes_dynamic_input_surface",
-        "tests/unit/test_http_response_structure.py::test_curl_parser_keeps_full_body_forms_not_only_preview_text"
+        "tests/unit/test_canonical_domain_ledger.py::test_setup_finding_is_not_retargeted_to_the_poc_login_bootstrap",
+        "tests/unit/test_canonical_domain_ledger.py::test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection"
       ],
-      "replay_evidence": ["docs/r181-after-action.md"],
+      "replay_evidence": [
+        "docs/r185-final-state.json.gz",
+        "scripts/deterministic_contract_replay.py"
+      ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
-      "owner": "agent-runtime",
-      "notes": "Forms with data fields still treat submit buttons as controls, not review units. Hidden-token-plus-submit forms and other action-only forms are retained as operation surfaces. The full HTML body is parsed once; only compact form fields and evidence pointers enter state."
+      "owner": "agent-platform",
+      "notes": "Frozen R185 state now projects the accepted setup finding to /setup.php. Resource identity weights title/description and preserves the verdict subject; the first PoC request is only a weak hint. Claim-ready opportunities also sort ahead of unready exploration opportunities so discovered directory evidence is not silently omitted from the bounded prompt."
     },
     {
-      "id": "r181-strategy-reflexion",
-      "title": "Repeated same-target failure must escalate from argument repair to strategy change",
-      "category": "reflexion",
-      "invariant": "After two failed attempts for the same tool/target strategy, the agent must change evidence path, input, sink or session, narrow the claim, or record a precise blocked disposition; marker-only retries are insufficient.",
-      "root_mechanism": "R181 repeatedly changed the upload script marker after accepted writes failed to become retrievable resources. The existing reflexion repaired fields and markers but did not challenge the disproved delivery strategy, allowing the CSP proof lane to consume the deadline.",
-      "evidence_runs": ["r181"],
-      "fix_commit": "fbca2ebb3",
+      "id": "r185-sibling-directory-claim-consumption",
+      "title": "A broad resource claim must not silently consume a distinct sibling resource",
+      "category": "evidence",
+      "invariant": "Shared evidence references may link a model claim to its own resource, but a resource-level verdict for a parent/action route may not close a distinct sibling directory or file opportunity unless its finding identity covers that sibling.",
+      "root_mechanism": "R185 accepted a broad info-disclosure claim whose evidence list included /hackable/users, but whose canonical finding was /hackable or uploads. Exact ref overlap marked the users-directory opportunity as model-linked, making a fully evidenced directory disappear before the model could submit it.",
+      "evidence_runs": ["r185", "r180"],
+      "fix_commit": "0f8b19a95",
       "fail_first_tests": [
-        "tests/unit/test_host_target_agent_loop.py::test_repeated_target_failure_escalates_to_strategy_reconsideration"
+        "tests/unit/test_canonical_domain_ledger.py::test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection"
       ],
-      "replay_evidence": ["docs/r181-after-action.md"],
+      "replay_evidence": [
+        "docs/r185-final-state.json.gz",
+        "scripts/deterministic_contract_replay.py"
+      ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
-      "owner": "agent-runtime",
-      "notes": "Strategy failures are tracked by tool and canonical target. One cache-safe tail reminder is emitted after the second failure; it clears after a successful observation on that target."
+      "owner": "agent-platform",
+      "notes": "Resource-level claim classes now require target identity as well as shared evidence before consuming an opportunity. Frozen R185 state again exposes /hackable/users as a claim-ready info-disclosure opportunity."
     },
     {
-      "id": "r181-session-sequence-proof",
-      "title": "Predictable session identifiers require an explicit sequence proof shape",
-      "category": "proof_contract",
-      "invariant": "Weak-session proof may use cookie script access, session replay, fixation or a bounded same-session identifier sequence; cookie flags alone are not a claim.",
-      "root_mechanism": "The weak-session proof plan covered script access, replay and fixation but had no first-class sequence evidence shape. A module whose observed effect is predictable identifier generation therefore could not form a conservative claim from that effect.",
-      "evidence_runs": ["r181"],
-      "fix_commit": "fbca2ebb3",
-      "fail_first_tests": [
-        "tests/unit/test_proof_plan.py::test_transaction_and_resource_selectors_have_explicit_sequences",
-        "tests/unit/test_host_target_agent_loop.py::test_numeric_session_identifier_sequence_becomes_weak_session_evidence"
+      "id": "r185-capability-regression",
+      "title": "R185 terminates successfully but remains below the 20-finding capability floor",
+      "category": "capability",
+      "invariant": "Normal terminal lifecycle is not a substitute for capability; the release candidate must preserve R124/R145 discovery and proof coverage.",
+      "root_mechanism": "R185 reached 13 findings in 112 turns. Missing oracle capabilities include setup exposure, stored XSS, CSRF, module-level weak-ID, CSP and user-directory listing. Contract repairs, decision loop breakers and mutation cleanup consumed proof turns.",
+      "evidence_runs": ["r185", "r124", "r145", "r181"],
+      "fix_commit": "",
+      "fail_first_tests": [],
+      "replay_evidence": [
+        "docs/r185-dvwa-oracle.json",
+        "docs/r185-acceptance-scorecard.json",
+        "docs/r185-host-contract-replay.json"
       ],
-      "replay_evidence": ["docs/r181-after-action.md"],
       "capability_impact": "empirical",
-      "status": "closed_by_replay",
-      "owner": "agent-runtime",
-      "notes": "The deterministic contract is closed. R181 still did not exercise the weak-ID Generate action, so live weak-ID capability remains covered by the empirical capability-delta row."
+      "status": "empirical_pending",
+      "owner": "host-agent",
+      "notes": "R185 is a successful terminal/report baseline but not a capability acceptance baseline. It cannot replace R124's 20 findings or the historical recall floor."
     },
     {
       "id": "r179-target-truncated-capability",
@@ -1418,83 +1546,989 @@
       "notes": "Historical R179 remains 8 findings / core 5/6 / extended 1/8. Future capability recovery cannot be claimed until the transport guard is closed and a new authorized clean run completes naturally."
     },
     {
-      "id": "r184-budget-resume-proven",
-      "title": "A terminal Host settlement can resume from the same checkpoint after an explicit budget increase",
-      "category": "recovery",
-      "invariant": "An operator-authorized budget increase may reopen the same terminal Host checkpoint without rerunning Stage 1 or discarding evidence, but no ordinary resume may revive a terminal run.",
-      "root_mechanism": "R184 initially stopped at turn 124 with settlement_coverage_incomplete. The persisted budget_exhausted state rejected the recovery checkpoint even though the operator raised the turn budget, so the HostRunRecord could become running without a claimable target task.",
-      "evidence_runs": ["r184"],
-      "fix_commit": "02f93795b",
+      "id": "r187-claim-safe-draft-finalization",
+      "title": "Repeated claim failures and frozen-settlement finish must not discard exact claim-ready evidence",
+      "category": "evidence",
+      "invariant": "After bounded contradictory claim attempts, an exact evidence-derived safe draft must reach the Judge; a settlement finish with claim-ready evidence must first materialize conservative safe drafts instead of silently closing partial.",
+      "root_mechanism": "R187 reflected-XSS evidence was claim-ready, but the third model-authored claim exceeded the evidence and became not_attempted after cooldowns crossed the proof boundary. Twelve claim-ready opportunities also remained unsubmitted at finish.",
+      "evidence_runs": ["r187"],
+      "fix_commit": "a2b650135",
       "fail_first_tests": [
-        "tests/unit/test_host_target_agent_loop.py::test_operator_resume_budget_override_reopens_a_terminal_settlement_run",
-        "tests/unit/test_r29_regressions.py::test_host_resume_after_operator_budget_raise_marks_terminal_reopen",
-        "tests/unit/test_control_plane_store.py::test_store_persists_one_host_target_state_outside_the_event_payload"
+        "tests/unit/test_host_target_agent_loop.py::test_second_claim_contract_failure_applies_exact_safe_draft_before_judge",
+        "tests/unit/test_host_target_agent_loop.py::test_settlement_finish_submits_exact_safe_claims_before_partial_finish",
+        "tests/unit/test_host_target_agent_loop.py::test_r187_frozen_state_projects_the_claim_ready_safe_drafts"
       ],
-      "replay_evidence": ["docs/r184-final-state.json.gz", "docs/r184-host-contract-trace.json.gz"],
+      "replay_evidence": [
+        "docs/r187-final-state.json",
+        "scripts/deterministic_contract_replay.py",
+        "docs/r187-postfix-contract-replay.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "R187 frozen state now projects six exact safe drafts: reflected XSS, /hackable, /docs, /hackable/users, /hackable/flags and /hackable/uploads. Judge acceptance remains separate and no historical live result was rewritten."
+    },
+    {
+      "id": "r187-mechanism-capability-alias",
+      "title": "Accepted mechanism aliases must retain canonical capability identity",
+      "category": "evidence",
+      "invariant": "An accepted finding with a valid synonym for a canonical vulnerability class must be counted under that canonical class.",
+      "root_mechanism": "R187 accepted a bounded brute-force finding as brute_force_authentication, but the capability oracle expects brute_force, causing a proven capability to disappear from the floor.",
+      "evidence_runs": ["r187"],
+      "fix_commit": "a2b650135",
+      "fail_first_tests": [
+        "tests/unit/test_candidate_finding_dedup.py::test_class_knowledge_lives_in_one_module",
+        "tests/unit/test_release_gate.py::test_post_r168_deterministic_contract_replay_passes_all_known_shapes"
+      ],
+      "replay_evidence": [
+        "docs/r187-counterfactual-oracle.json",
+        "docs/r187-dvwa-oracle.json",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "The unchanged R187 finding now satisfies brute-force identity; counterfactual extended recall is 3/8. The historical oracle file remains unchanged."
+    },
+    {
+      "id": "r187-metric-source-parity",
+      "title": "Scorecard and replay must use one median definition for prompt tokens",
+      "category": "runtime",
+      "invariant": "The same model-call population must produce the same prompt-token median in report/scorecard and replay projections.",
+      "root_mechanism": "For even-length call sets, report used statistics.median while replay selected the upper middle value, producing a 95,882 versus 96,749 false runtime source mismatch.",
+      "evidence_runs": ["r187"],
+      "fix_commit": "a2b650135",
+      "fail_first_tests": [
+        "tests/unit/test_host_contract_replay.py::test_replay_passes_a_consistent_evidence_bound_session",
+        "tests/unit/test_runtime_ratchet_gate.py::test_runtime_ratchet_rejects_disagreeing_state_projections"
+      ],
+      "replay_evidence": [
+        "docs/r187-postfix-contract-replay.json",
+        "docs/r187-postfix-maturity-gate.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "acceptance-platform",
+      "notes": "R187 replay and scorecard now both report a 95,882-token prompt median; the maturity gate no longer emits runtime_metric_source_mismatch."
+    },
+    {
+      "id": "r187-cross-site-csrf-action",
+      "title": "CSRF proof needs a bounded cross-site origin action with token and session guarantees",
+      "category": "tool-contract",
+      "invariant": "A tokenless state-change workflow proves CSRF only when the change is explicitly cross-origin, carries the existing session Cookie, contains no anti-CSRF token, and completes change/readback/rollback restoration.",
+      "root_mechanism": "R187 completed a successful same-site password mutation with rollback, but it could not become csrf_state_change because no cross-site request proof existed. Automatically injecting a form token also made POST CSRF proof unsound.",
+      "evidence_runs": ["r187", "r124", "r145"],
+      "fix_commit": "a2b650135",
+      "fail_first_tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_cross_site_origin_proves_tokenless_session_request",
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_rejects_same_origin_csrf_label",
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_workflow_cross_site_rejects_anti_csrf_token",
+        "tests/unit/test_phase_g_tool_depth.py::test_cross_site_workflow_does_not_auto_inject_an_anti_csrf_token"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r187-postfix-contract-replay.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "tool-runtime",
+      "notes": "The workflow rejects same-origin, missing-cookie and token-bearing cross-site attempts. It emits cross_site_verified only after complete restoration. A future target run still must exercise the action."
+    },
+    {
+      "id": "r187-auth-gated-retry-candidate",
+      "title": "Auth-gated endpoints must remain visible after a successful login",
+      "category": "coverage",
+      "invariant": "A redirect or 401/403 response proves an authentication boundary, not completed content coverage; a later successful session must expose the endpoint as an explicit retry candidate until an authenticated content response is observed.",
+      "root_mechanism": "R187 recorded protected/inaccessible endpoints in the visited/discovered projections without preserving them as post-authentication work. The authenticated phpinfo capability therefore disappeared from practical exploration.",
+      "evidence_runs": ["r187", "r145"],
+      "fix_commit": "791000741",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_auth_gated_surface_remains_a_retry_candidate_after_login"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r187-postfix-deterministic-replay.json",
+        "docs/r187-final-state.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The candidate is surfaced in target_state and coverage guidance; a successful authenticated read removes it. No automatic target sweep or vulnerability classification is introduced."
+    },
+    {
+      "id": "r187-transcript-entry-budget",
+      "title": "Host transcript append cost must preserve evidence and cache shape without oversized prose",
+      "category": "runtime",
+      "invariant": "Historical tool output, arguments, claim checkpoints and repair guidance may be bounded only when typed facts, evidence refs and artifact handles remain durable; the context ceiling and transcript watermark must not be reduced as a proxy.",
+      "root_mechanism": "R187 prompt median reached 95,882 tokens with 538,619 transcript characters: tool results 268K, assistant tool-call arguments 127K, repeated ready-claim checkpoints 22K, reflected guidance and Judge feedback accumulated in append-only history.",
+      "evidence_runs": ["r187", "r186"],
+      "fix_commit": "adbe74d7f",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_network_tool_summary_batch_preserves_markers_within_budget",
+        "tests/unit/test_host_target_agent_loop.py::test_historical_tool_arguments_are_bounded_after_execution"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py",
+        "docs/r187-postfix-deterministic-replay.json",
+        "docs/r187-postfix-regression-gate.json"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "Network result batches now share a bounded head-tail summary budget; executed-call arguments keep a minimal historical preview; repeated checkpoints carry counts and representative IDs. The full transcript and 316.8K-token watermark remain unchanged. Future live metrics are still required to certify the efficiency target."
+    },
+    {
+      "id": "r189-secret-generation-authority",
+      "title": "Model secret resolution must select the newer encrypted or dotenv generation",
+      "category": "runtime_configuration",
+      "invariant": "A live worker and the control plane must present the newest persisted provider secret generation; an older encrypted vault must not shadow a newer worker dotenv, and a stale dotenv must not overwrite a newer vault.",
+      "root_mechanism": "The encrypted store was returned whenever it contained any names, regardless of whether the plaintext worker mirror had been updated more recently. R189 therefore failed at the first resumed model call with a rejected DeepSeek key while the current dotenv key passed a direct live probe.",
+      "evidence_runs": ["r189"],
+      "fix_commit": "8d9ea99af",
+      "fail_first_tests": [
+        "tests/unit/test_model_config.py::test_secret_environment_uses_newer_dotenv_when_vault_is_stale",
+        "tests/unit/test_model_config.py::test_write_secret_mirrors_to_dotenv_when_encrypted_store_active"
+      ],
+      "replay_evidence": [
+        "services/api/netsec_control_plane/model_config.py"
+      ],
       "capability_impact": "blocking",
       "status": "closed_by_replay",
       "owner": "agent-runtime",
-      "notes": "The same R184 run resumed from turn 124 to turn 160 without rerunning Stage 1. The lower-level start lifecycle still needs rollback when post-launch state persistence fails."
+      "notes": "The control plane now compares vault and dotenv generation timestamps. Successful API writes still mirror both stores, while a newer operator-imported dotenv is no longer silently ignored."
     },
     {
-      "id": "r184-settlement-does-not-converge",
-      "title": "Settlement still exhausts after the recovery window with 24 blocking debts",
-      "category": "settlement",
-      "invariant": "A settlement extension must produce a truthful final finish or stop with a precise reason; repeated record_state turns may not consume the extension while unresolved debt remains enough to prevent completion.",
-      "root_mechanism": "R184 resumed at turn 124 and ran to turn 160 with 32 cumulative settlement model calls. Findings improved from 14 to 16 and debt fell from 30 to 24, but no truthful final finish was produced and 24 blocking debts remained.",
-      "evidence_runs": ["r184"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": ["docs/r184-final-state.json.gz", "docs/r184-host-contract-replay.json"],
-      "capability_impact": "blocking",
-      "status": "open_design",
-      "owner": "agent-runtime",
-      "notes": "Final debt: 10 surface_review, 7 mechanism, 4 evidence_triage, 2 endpoint_visit and 1 proof. Do not authorize another live run to debug settlement."
-    },
-    {
-      "id": "r184-contract-recovery-volume",
-      "title": "Contract recovery and repeated model decisions still consume the run",
-      "category": "contract",
-      "invariant": "A mature Host loop must not accumulate 37 contract failures or three decision-loop breakers in one acceptance run.",
-      "root_mechanism": "R184 produced 37 contract failures, 14 model-contract failure records, 3 decision-loop breakers, 5 invalid-argument calls and one duplicate successful browser action.",
-      "evidence_runs": ["r184"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": ["docs/r184-host-contract-replay.json", "docs/r184-behavior-trace.json.gz"],
-      "capability_impact": "blocking",
-      "status": "open_implementation",
-      "owner": "agent-runtime",
-      "notes": "Replay must reproduce each failure shape and prove the second occurrence selects a different legal strategy or closes explicitly."
-    },
-    {
-      "id": "r184-evidence-artifact-resolution",
-      "title": "Accepted evidence projection still contains unreadable artifact references",
+      "id": "r189-automatic-claim-ready-promotion",
+      "title": "Claim-ready evidence must reach the Judge without model transcription",
       "category": "evidence",
-      "invariant": "Every accepted finding must cite an artifact that the evidence reader can resolve; accepted evidence must not score below 95% artifact parseability.",
-      "root_mechanism": "R184 retained 100% oracle evidence binding by identity but artifact parseability was 0.939, so at least one accepted evidence reference could not be resolved.",
-      "evidence_runs": ["r184"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": ["docs/r184-acceptance-scorecard.json", "docs/r184-final-state.json.gz"],
+      "invariant": "When a typed proof plan is complete, an exact conservative evidence draft must be routed to the independent Judge before the model spends another turn on unrelated exploration or claim prose.",
+      "root_mechanism": "R189 accumulated four claim-ready opportunities (CSP, upload directory, default credential and uploads autoindex) while the model repeated repair turns and never transcribed them into a claim batch. Evidence conversion therefore depended on prompt memory rather than the platform contract.",
+      "evidence_runs": ["r189"],
+      "fix_commit": "8d9ea99af",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_claim_ready_evidence_is_promoted_before_unrelated_model_work",
+        "tests/unit/test_host_target_agent_loop.py::test_agent_turn_routes_claim_ready_evidence_without_model_text",
+        "tests/unit/test_host_target_agent_loop.py::test_r189_frozen_state_promotes_ready_evidence_and_bounds_prompt"
+      ],
+      "replay_evidence": [
+        "docs/r189-frozen-state.json.gz",
+        "scripts/deterministic_contract_replay.py"
+      ],
       "capability_impact": "blocking",
-      "status": "open_implementation",
-      "owner": "acceptance-platform",
-      "notes": "Trace the exact unresolved references before any further capability measurement."
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The platform materializes one evidence-bound draft per claim-ready identity and routes it to VERIFY_CLAIMS without a model call. Fingerprints prevent a refuted evidence generation from being resubmitted every turn; Judge authority and claim limits remain unchanged."
     },
     {
-      "id": "r184-capability-floor-regression",
-      "title": "R184 reaches 16 findings but remains below the R124 capability floor",
-      "category": "capability",
-      "invariant": "A release candidate must preserve the R124/R145 capability floor, including file upload, weak session, CSP and authenticated phpinfo where required.",
-      "root_mechanism": "R184 reached 16 unique findings, core recall 5/6 and extended recall 5/8. It recovered brute force and user-directory listing during checkpoint continuation but still missed file upload, weak-ID, CSP bypass and authenticated phpinfo.",
-      "evidence_runs": ["r184", "r124", "r145"],
-      "fix_commit": "",
-      "fail_first_tests": [],
-      "replay_evidence": ["docs/r184-dvwa-oracle.json", "docs/r184-acceptance-scorecard.json"],
-      "capability_impact": "empirical",
-      "status": "empirical_pending",
-      "owner": "host-agent",
-      "notes": "The 16 findings are evidence-bound, but the release capability floor fails. This cannot be waived by replay."
+      "id": "r189-claim-cooldown-scope",
+      "title": "Claim cooldown state must be visibly scoped to exact obligations",
+      "category": "agent_control",
+      "invariant": "A cooldown for one claim identity must not be reasoned about as a global claim freeze; the model must see the exact obligation ids and scope.",
+      "root_mechanism": "R189 exposed claim_submission_cooldown_until_turn without its obligation ids, so the model repeatedly reported that claims were frozen until turn 95 and spent otherwise usable turns on unrelated proof work.",
+      "evidence_runs": ["r189"],
+      "fix_commit": "8d9ea99af",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_claim_cooldown_is_visible_as_obligation_scoped_not_global"
+      ],
+      "replay_evidence": [
+        "docs/r189-frozen-state.json.gz"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The model-visible budget now includes the exact cooldown obligation ids and an explicit scope field. Runtime enforcement already partitioned unrelated claims; this closes the prompt/control mismatch."
+    },
+    {
+      "id": "r189-provider-history-cost",
+      "title": "Provider history compaction must trigger before the transcript safety ceiling",
+      "category": "context",
+      "invariant": "The durable transcript and 316.8K-token watermark remain intact, while the provider projection is compacted early enough that a normal proof run does not carry hundreds of thousands of historical characters into every call.",
+      "root_mechanism": "R189 reached 486,389 prompt characters (about 121K tokens) with zero projection chunks and zero compacted messages because the historical trigger was 85% of the safety ceiling.",
+      "evidence_runs": ["r189"],
+      "fix_commit": "8d9ea99af",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_context.py::test_provider_history_projection_compacts_before_the_transcript_ceiling",
+        "tests/unit/test_host_target_context.py::test_r180_keeps_the_durable_workset_but_bounds_the_provider_projection"
+      ],
+      "replay_evidence": [
+        "docs/r189-frozen-state.json.gz"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-context",
+      "notes": "R189 frozen state now yields a 165,884-character provider prompt with 9 history chunks and 325,536 characters saved, while the durable transcript remains available. The watermark is unchanged."
+    },
+    {
+      "id": "r190-terminal-judge-status-immutability",
+      "title": "Late Judge rows cannot reopen terminal obligations",
+      "category": "state_architecture",
+      "invariant": "An obligation in accepted, refuted, inconclusive, not_attempted or closed state must remain terminal when a later Judge response returns for the same identity; new evidence requires a revision obligation.",
+      "root_mechanism": "R190 reached a terminal not_attempted SQLi obligation, then a late Judge row returned needs_evidence for the same obligation. The verify node wrote that status locally, and the persistence boundary correctly rejected not_attempted -> needs_evidence, turning an otherwise recoverable Host session into a failed run.",
+      "evidence_runs": ["r190"],
+      "fix_commit": "10d1a8ae1",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_terminal_obligation_ignores_a_late_needs_evidence_judge_row"
+      ],
+      "replay_evidence": [
+        "tests/unit/test_host_target_agent_loop.py",
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The verify node now records the late row as audit feedback and preserves the terminal row. The persistence guard remains the independent final authority; the new test proves the earlier boundary no longer violates it."
+    },
+    {
+      "id": "r190-breadth-while-claim-ready",
+      "title": "Ready claim checkpoints must not hide aged breadth work",
+      "category": "coverage",
+      "invariant": "A claim-ready batch may take priority for the current model decision, but aged endpoint/input/mechanism debt must remain visibly scheduled and must not be suppressed until the run ends.",
+      "root_mechanism": "R190 produced twelve claim-ready auto-promotions; the ready-claim checkpoint returned before coverage-lane scheduling, so no breadth checkpoint messages were emitted and fifteen discovered endpoints remained unvisited.",
+      "evidence_runs": ["r190"],
+      "fix_commit": "ddb524892",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_ready_claim_checkpoint_does_not_hide_aged_breadth_frontier"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The coverage checkpoint is now still emitted when a ready claim batch exists. It does not select a target or class; it only keeps the aged surface frontier in the model-visible guidance."
+    },
+    {
+      "id": "r190-directory-resource-identity",
+      "title": "A transactional upload listing binds to the directory response, not the upload action",
+      "category": "evidence",
+      "invariant": "When a state workflow captures a parent-directory autoindex, the directory-listing opportunity must use that parent directory target/method rather than the outer upload endpoint.",
+      "root_mechanism": "R190 recorded a directory-listing observation against GET /vulnerabilities/upload because the outer workflow request supplied the URL, while the typed parent artifact was /hackable/uploads. The resulting opportunity was misaddressed and could not support the upload-directory capability.",
+      "evidence_runs": ["r190"],
+      "fix_commit": "ddb524892",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_upload_parent_listing_uses_the_directory_resource_not_the_upload_action"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The typed upload-parent fact is now authoritative for directory-listing opportunity identity. The Judge still decides whether and how the listing is reported."
+    },
+    {
+      "id": "r191-state-change-form-name-contract",
+      "title": "State-change form bodies follow the target's observed case-sensitive field names",
+      "category": "tool_contract",
+      "invariant": "A POST form workflow must align model-written field names to the exact names in the latest target baseline before executing the change; it may not require the model to rediscover camelCase/name spelling by another failed write.",
+      "root_mechanism": "R191 stored-XSS attempts sent lower-case txtname/mtxmessage while the target form used txtName/mtxMessage and submit names; the workflow failed change verification even though the form was observed.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "38a0ecf65",
+      "fail_first_tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_state_change_form_fields_align_to_observed_html_names"
+      ],
+      "replay_evidence": [
+        "services/api/netsec_control_plane/runner_tool_mixins.py",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "tool-runtime",
+      "notes": "Field name case and observed submit-control presence are normalized from the baseline document; replay r191_stored_xss_form_names_align_to_the_observed_html_contract enforces the exact names. Values, assertions and the Judge decision remain model/Judge-owned."
+    },
+    {
+      "id": "r191-csp-browser-action-contract",
+      "title": "POST client sinks require a fill, click and payload-bound execution assertion",
+      "category": "evidence",
+      "invariant": "A POST/reflected or CSP form sink is not claim-ready from reflection or a GET navigation; Chromium actions must include fill, click and an expect assertion naming the same marker.",
+      "root_mechanism": "R191 CSP attempts used a script-bearing reflection but did not reliably complete a form submit plus a payload-bound execution assertion, leaving the client_execution lane unproven.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "38a0ecf65",
+      "fail_first_tests": [
+        "tests/unit/test_proof_plan.py::test_transaction_and_resource_selectors_have_explicit_sequences",
+        "tests/unit/test_host_target_agent_loop.py::test_claim_ready_projection_cannot_ignore_a_post_only_xss_lane"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/proof_plan.py",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-planner",
+      "notes": "The browser action template now explicitly requires fill, click and a payload-bound expect action; deterministic replay r186_csp_observation_has_executable_post_contract enforces the stronger contract. The platform still does not choose the payload or vulnerability class."
+    },
+    {
+      "id": "r191-static-document-false-positive",
+      "title": "Static documentation prose cannot become SQL injection evidence",
+      "category": "evidence",
+      "invariant": "A static document is evidence about its own content; database prose in documentation cannot create a data-access mechanism without a request input and control/payload differential.",
+      "root_mechanism": "R191 converted static README prose into sql_error_signal, then a claim revision preserved the sqli class while its report CWE described information disclosure.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "f4b3f7a0e749983fd5a1babb840f56fd4e61095d",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_markdown_document_prose_is_not_mechanism_evidence",
+        "tests/unit/test_host_target_agent_loop.py::test_sqli_draft_requires_a_request_input_subject",
+        "tests/unit/test_canonical_domain_ledger.py::test_accepted_claim_with_a_different_cwe_cannot_create_a_finding"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "evidence-reducer",
+      "notes": "Static document suffixes are excluded from mechanism inference, auto-drafts require an SQLi input subject, and the canonical reducer requires claim-class/CWE compatibility before publishing a finding."
+    },
+    {
+      "id": "r191-upload-resource-identity",
+      "title": "Upload field aliases share one proved resource identity",
+      "category": "finding-identity",
+      "invariant": "The same state-changing upload resource cannot become multiple findings merely because the model named different multipart field aliases.",
+      "root_mechanism": "R191 produced two accepted file-upload verdicts for the same POST endpoint and stored resource, inflating the finding count and weakening semantic deduplication.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "f4b3f7a0e749983fd5a1babb840f56fd4e61095d",
+      "fail_first_tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_upload_fields_on_one_resource_are_one_finding_identity"
+      ],
+      "replay_evidence": [
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "canonical-ledger",
+      "notes": "File-upload identity is resource-level; all accepted verdict aliases are retained on the single finding and summary accounting uses the original accepted aliases."
+    },
+    {
+      "id": "r191-upload-parent-namespace-discovery",
+      "title": "Upload-derived discovery includes the parent namespace",
+      "category": "coverage",
+      "invariant": "A target-confirmed uploaded artifact served below nested directories must make both its immediate directory and the enclosing namespace discoverable without guessing sibling names.",
+      "root_mechanism": "R191 derived the upload storage directory but never probed its enclosing namespace, so sibling directory evidence never entered the frontier.",
+      "evidence_runs": ["r191"],
+      "fix_commit": "f4b3f7a0e749983fd5a1babb840f56fd4e61095d",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_upload_readback_derives_the_parent_namespace_surface"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "The target response, not the namespace name, still determines whether sibling directories are exposed; this only preserves evidence-bound discovery."
+    },
+    {
+      "id": "r192-refuted-claim-ready-settlement-deadlock",
+      "title": "A refuted exact opportunity remains triage debt instead of blocking finish forever",
+      "category": "settlement",
+      "invariant": "When an exact target/class/evidence opportunity has reached a terminal refuted or exhausted revision with no live alternate hypothesis, truthful partial settlement must preserve it as evidence-triage debt rather than re-exposing it as permanently claim-ready work.",
+      "root_mechanism": "R192 reached a finished truthful-partial Host state, but target-loop completion returned 400 because two refuted opportunities were still counted as claim-ready; the graph completed while the Host run and supervisor stayed active.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "ae0316c3ce9d529f028bf5d02539c4b882741087",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_refuted_exact_evidence_remains_triage_debt_not_claim_ready"
+      ],
+      "replay_evidence": [
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py",
+        "scripts/deterministic_contract_replay.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-lifecycle",
+      "notes": "The opportunity remains canonical evidence_triage debt with its evidence refs. A live alternate hypothesis keeps the opportunity claim-ready; acceptance still requires a Judge verdict."
+    },
+    {
+      "id": "r192-report-writer-startup-race",
+      "title": "Startup reconciliation must not kill report writers launched by the current process",
+      "category": "report-lifecycle",
+      "invariant": "An orphan-writer reconciliation running in the background may only reconcile tasks that predate the process-start cutoff; a direct writer launched after startup remains running until it completes or fails in-thread.",
+      "root_mechanism": "R192's Host report task was launched during a slow startup reconciliation and was immediately marked report_writer_process_interrupted even though the report worker remained healthy.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "6dbbd8771c60cce59f6b041131209eb289f5eadb",
+      "fail_first_tests": [
+        "tests/unit/test_report_writer_constraints.py::test_startup_reconciliation_does_not_kill_a_writer_launched_after_startup"
+      ],
+      "replay_evidence": [
+        "services/api/netsec_control_plane/app.py"
+      ],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "report-runtime",
+      "notes": "The cutoff is captured in-process before reconciliation starts. Genuine orphaned direct writers from a previous process still transition to retryable deferred state."
+    },
+    {
+      "id": "r192-upload-namespace-metadata",
+      "title": "A later blank endpoint observation cannot erase richer discovery provenance",
+      "category": "coverage",
+      "invariant": "Merging the same discovered endpoint must preserve non-empty source, priority and derivation metadata already established by an evidence-bound derived surface.",
+      "root_mechanism": "R192 derived the upload namespace as a high-value sibling-discovery surface, then a later blank observation erased its source_kind and priority, starving the users-directory lane.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_blank_endpoint_observation_does_not_erase_derivation_priority"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "The target response still decides whether a directory index is exposed; this only preserves the model-facing discovery priority and evidence provenance."
+    },
+    {
+      "id": "r192-credential-control-promotion",
+      "title": "A target success page promotes a credential-derived brute-force proof lane",
+      "category": "capability-conversion",
+      "invariant": "A credential-bearing request whose response explicitly establishes an authenticated area must create credential-accepted and validity-oracle evidence, while bounded repetition remains required before a brute-force claim.",
+      "root_mechanism": "R192 obtained a valid credential response through the observed login query but recorded only http_response, so the brute-force lane never became an actionable proof obligation.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_credential_success_page_creates_brute_force_control_evidence"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "evidence-reducer",
+      "notes": "Explicit success language plus username/password fields is required. The plan remains not claim-ready until bounded invalid attempts and a validity/rate-limit oracle are recorded."
+    },
+    {
+      "id": "r192-dom-browser-execution-reflexion",
+      "title": "GET DOM sinks expose an encoding-aware expect contract and repeated misses force strategy change",
+      "category": "model-guidance",
+      "invariant": "A query-borne client sink must carry an explicit payload-bound expect action; observed encoded reserved syntax triggers immediate reflection, and two distinct no-effect browser attempts without that signal force a strategy or surface switch.",
+      "root_mechanism": "R192 repeatedly navigated the same DOM parameter with changed markers while browser normalization left syntax encoded and every expect assertion remained false.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_get_dom_xss_plan_requires_payload_bound_browser_assertion",
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_browser_payload_misses_switch_away_from_the_same_sink",
+        "tests/unit/test_host_target_agent_loop.py::test_encoded_reserved_syntax_triggers_browser_reflexion_after_one_attempt"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-planner",
+      "notes": "The platform supplies proof mechanics and bounded reflexion; payload choice and the final vulnerability judgment remain model/Judge-owned. Observed %2F/%3D text is treated as parser evidence rather than a reason to change only the marker."
+    },
+    {
+      "id": "r192-frontier-mechanism-identity",
+      "title": "Different mechanisms on one endpoint retain separate proof obligations",
+      "category": "coverage",
+      "invariant": "Frontier identity is endpoint plus canonical mechanism for proof work; auth, brute force, XSS and state-change rows on one endpoint must not overwrite one another.",
+      "root_mechanism": "The breadth frontier grouped only by endpoint, so the last observed mechanism replaced earlier proof lanes. R192 exposed this as auth/brute competition and stale state-change work crowding higher-value mechanisms.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_exploration_frontier_marks_unproven_client_and_credential_lanes"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "Endpoint review remains its own blank-mechanism lane. Credential-shaped units are merged only within the same endpoint for auth/brute action contracts."
+    },
+    {
+      "id": "r192-mechanism-action-contracts",
+      "title": "Mandatory proof surfaces expose exact mechanism-specific action contracts",
+      "category": "proof-planner",
+      "invariant": "Mandatory CSRF, state-change, brute-force, browser-execution and derived-namespace surfaces must carry their observed transport, fields, policy constraints and bounded action contract before the model selects tools.",
+      "root_mechanism": "R192 surfaced mechanism debt but required the model to reconstruct tool schemas and proof semantics from generic prose, causing incorrect GET/post, credential repetition and browser payload shapes.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_mandatory_proof_contracts_carry_mechanism_specific_actions",
+        "tests/unit/test_host_target_agent_loop.py::test_csp_policy_observation_is_routed_to_the_observed_post_proof_lane"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-planner",
+      "notes": "The platform supplies mechanics and observed constraints only; the model still owns hypothesis, payload, tool selection and claim scope."
+    },
+    {
+      "id": "r192-upload-artifact-cleanup-identity",
+      "title": "Failed upload cleanup binds to the exact artifact, not only its directory",
+      "category": "mutation-lifecycle",
+      "invariant": "An upload workflow derives the exact served child URL from its filename and readback path; a later canonical 404 at that child can close cleanup debt even when the original workflow failed before reporting a verified change.",
+      "root_mechanism": "R192 recorded only /hackable/uploads and /vulnerabilities/upload for a failed upload transaction. Later 404 readbacks of rupq9probe.php could not match, leaving a nonexistent artifact as the first mandatory state-change debt and crowding CSRF/brute proof.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_later_exact_artifact_absence_closes_failed_upload_cleanup_debt",
+        "tests/unit/test_host_target_agent_loop.py::test_resume_reconciliation_derives_legacy_upload_artifact_endpoint"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "mutation-runtime",
+      "notes": "Matching uses the canonical target without payload query parameters. A rollback response alone still cannot close debt."
+    },
+    {
+      "id": "r192-context-cache-projection",
+      "title": "Provider history is append-only and projected at a bounded prompt-cost target",
+      "category": "context-runtime",
+      "invariant": "Every workboard is persisted before its assistant/tool continuation so the prior request remains a byte prefix; durable transcript watermark remains 316.8K tokens while provider projection stays bounded by stable summaries and a short raw tail.",
+      "root_mechanism": "R192 persisted only the first workboard, then omitted every later mutable tail from history. The next provider request diverged before its latest assistant/tool outputs, losing cache credit, while raw history grew to 573K characters before projection.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_host_turns_keep_durable_history_and_context_tails_append_only",
+        "tests/unit/test_host_target_agent_loop.py::test_r192_frozen_state_projects_a_smaller_cache_safe_prompt"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "context-runtime",
+      "notes": "The raw transcript and its 316.8K-token floor are unchanged. Only the provider projection compacts stable chunks; the live typed workboard remains authoritative."
+    },
+    {
+      "id": "r192-high-watermark-lane-routing",
+      "title": "Every historical high-watermark capability gap remains in the bounded proof frontier",
+      "category": "capability-routing",
+      "invariant": "CSRF, brute force, CSP/DOM browser execution, blind/error SQL data access and evidence-bound user namespaces remain independently visible mandatory lanes until target evidence or a Judge verdict resolves them.",
+      "root_mechanism": "The frontier limited and ranked only a subset of mechanisms. SQL injection was not marked high-value, derived namespaces could sort behind generic work, and endpoint-only grouping hid companion credential lanes.",
+      "evidence_runs": ["r192"],
+      "fix_commit": "2bfa607662852251b02906b8fefba8a32c7bab44",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_mandatory_frontier_keeps_every_high_watermark_gap_lane",
+        "tests/unit/test_host_target_agent_loop.py::test_exploration_frontier_marks_unproven_client_and_credential_lanes"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "The frontier contains mechanics, not oracle answers. The model still chooses and proves each mechanism; the 20-finding floor remains empirical_pending until a live trace certifies it."
+    },
+    {
+      "id": "r193-auth-retry-evidence-reconciliation",
+      "title": "A followed login redirect is not content, and saved redirect evidence survives resume",
+      "category": "coverage",
+      "invariant": "A protected endpoint is covered only by the requested resource's content response. Anonymous 3xx evidence remains retryable after a reusable authenticated session exists, including when resuming a checkpoint created before retry candidates were persisted.",
+      "root_mechanism": "The tool used the final 200 login page after a followed 302 as proof of CSP content. The old checkpoint then had no post-auth retry record, so CSP disappeared from the resumed frontier.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_followed_redirect_chain_is_not_a_content_visit",
+        "tests/unit/test_host_target_agent_loop.py::test_saved_auth_gated_surfaces_promote_when_resuming_with_a_session"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "Only anonymous 3xx redirect evidence is reconstructed. A 403 body such as Missing Referer is not treated as an authentication boundary."
+    },
+    {
+      "id": "r193-input-case-identity",
+      "title": "Input aliases collapse before inventory, debt and frontier projection",
+      "category": "coverage",
+      "invariant": "Input identity is case-insensitive for semantic inventory while the evidence-bound spelling remains canonical for display and tool contracts.",
+      "root_mechanism": "R193 carried txtName/txtname and mtxMessage/mtxmessage as separate inventory identities, inflating review debt and prompt state even though the ledger's semantic key was case-insensitive.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_coverage_sync_collapses_case_aliases_before_frontier_projection",
+        "tests/unit/test_host_target_agent_loop.py::test_form_input_aliases_keep_the_evidence_bound_field_case"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "Evidence-rich declarations win when aliases merge, preserving the target's exact field spelling."
+    },
+    {
+      "id": "r193-stale-hypothesis-frontier",
+      "title": "A needs_evidence hypothesis cannot hide a live mandatory proof lane",
+      "category": "capability-routing",
+      "invariant": "Only actively testing hypotheses mark an endpoint currently_proving. Terminal and needs_evidence rows remain in the ledger but do not suppress upload, CSRF, browser or credential lanes.",
+      "root_mechanism": "R193 treated stale needs_evidence hypotheses as active proof, so live state-change and client-execution surfaces were filtered from the mandatory frontier.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_stale_needs_evidence_hypothesis_does_not_hide_a_live_upload_lane"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "coverage-runtime",
+      "notes": "needs_evidence remains claim repair debt; it is not evidence that the proof lane is currently executing."
+    },
+    {
+      "id": "r193-critical-priority-proof-admission",
+      "title": "Critical proof deadlines allow the current top-ranked upload or CSRF lane",
+      "category": "proof-planner",
+      "invariant": "The critical proof deadline rejects unrelated breadth without blocking an action that matches one of the current highest-ranked mandatory proof surfaces.",
+      "root_mechanism": "R193 reached the critical deadline with upload and CSRF still required, but a valid upload action was rejected as unrelated because only the first mandatory row was admitted.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_blocks_unrelated_target_action_only",
+        "tests/unit/test_host_target_agent_loop.py::test_critical_proof_deadline_allows_ranked_upload_proof_surface"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-planner",
+      "notes": "The admission ceiling is four ranked proof rows. Unrelated target actions remain blocked at the critical boundary."
+    },
+    {
+      "id": "r193-refuted-overclaim-safe-claim-recovery",
+      "title": "A refuted overclaim does not consume the narrower conservative evidence proposition",
+      "category": "capability-conversion",
+      "invariant": "A Judge refutation is terminal for the exact proposition. When supported_core is non-empty, the same evidence opportunity may produce one distinct conservative claim with the complete control/payload evidence atom group for independent Judge review.",
+      "root_mechanism": "R193's blind SQLi Judge refuted the claim because it falsely attributed success to an unauthenticated sqlmap run. The engine then treated the entire surface as consumed even though the Judge explicitly established the boolean differential and the conservative opportunity remained claim-ready with only one of eight evidence refs.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_refuted_overclaim_keeps_conservative_evidence_draft_judgeable",
+        "tests/unit/test_host_target_agent_loop.py::test_refuted_exact_evidence_remains_triage_debt_not_claim_ready",
+        "tests/unit/test_host_target_agent_loop.py::test_r187_frozen_state_projects_the_claim_ready_safe_drafts"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "evidence-reducer",
+      "notes": "The conservative draft is still submitted to the independent Judge and is marked terminal after that one review. Plain refutations without supported_core remain ordinary evidence-triage debt."
+    },
+    {
+      "id": "r193-report-writer-terminal-lifecycle",
+      "title": "Complete report-writer output follows the normal final lifecycle; partial output stays draft",
+      "category": "report-lifecycle",
+      "invariant": "A non-partial report produced after a normal successful Host terminal may traverse draft to in_review to final through the shared lifecycle transition. Partial or failed-run reports remain drafts and report completion events carry the lifecycle and partial state.",
+      "root_mechanism": "The R193 Report Writer completed while its report stayed draft even when complete, while partial settlement state was visible only indirectly through a later currentness projection.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5af9613e82508e78c840c8f51d33f1bb1d7bdbfb",
+      "fail_first_tests": [
+        "tests/unit/test_report_narrative_is_the_models.py::test_report_writer_finalizes_only_non_partial_reports"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "lifecycle",
+      "status": "closed_by_replay",
+      "owner": "report-runtime",
+      "notes": "Automatic finalization is disabled for failed, cancelled and budget-stopped Host outcomes. Incomplete settlement remains an explicit partial draft."
+    },
+    {
+      "id": "r193-partial-finished-checkpoint-resume",
+      "title": "Only a truthful partial finish can be explicitly resumed through checkpoint recovery",
+      "category": "host-lifecycle",
+      "invariant": "A normal completed finished state remains immutable. An operator checkpoint resume may reopen a finished state only when the persisted budget identifies it as a truthful partial finish, records the original revision and checkpoint, and retains the prior partial debt count.",
+      "root_mechanism": "R193 naturally ended as finished while settlement remained incomplete. The recovery helper cleared the terminal field but the persistence contract classified every finished state as completed, so the explicit checkpoint resume could not even make its first resumed model turn.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5a485f169",
+      "fail_first_tests": [
+        "tests/unit/test_control_plane_store.py::test_only_explicit_partial_finished_recovery_can_reopen_finished_state",
+        "tests/unit/test_r29_regressions.py::test_host_resume_reopens_only_a_truthful_partial_finished_state"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-lifecycle",
+      "notes": "The reopen clears the frozen settlement/proof-handoff routing state and grants a bounded continuation, but preserves evidence, obligations, usage and the original terminal identity. A coverage_complete finished run receives no recovery marker and cannot be reopened."
+    },
+    {
+      "id": "r193-prepared-supervisor-status",
+      "title": "A prepared Host run is not projected as an executing Supervisor task",
+      "category": "web-task-projection",
+      "invariant": "Prepared or queued Host runs remain not started in both the derived Supervisor root and the product mission. Only a running Host run may project an executing state.",
+      "root_mechanism": "The derived Supervisor root treated every non-terminal Host run as running. During checkpoint preparation the task center therefore showed execution while the Host mission correctly remained planned.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "8b3c5b87c",
+      "fail_first_tests": [
+        "tests/unit/test_agent_runtime_supervisor_projection.py::test_supervisor_root_not_started_while_host_run_is_only_prepared",
+        "tests/unit/test_agent_runtime_supervisor_projection.py::test_supervisor_root_running_while_host_runs_active"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "web-projection",
+      "notes": "The change aligns task-center and project status; it does not delay or alter Host execution."
+    },
+    {
+      "id": "r193-conservative-sqli-and-partial-continuation",
+      "title": "Judge-supported SQLi stays within demonstrated impact and partial recovery grants a real proof window",
+      "category": "capability-conversion",
+      "invariant": "A conservative SQLi draft may claim only the demonstrated truth-condition oracle, must exclude evidence named by a Judge counterexample, and a versioned policy change may create one new Judge-owned draft. A truthful partial checkpoint resume receives a bounded 64-turn and tool continuation with the required proof surfaces in the prompt.",
+      "root_mechanism": "R193's blind SQLi Judge accepted the boolean differential but rejected the generated report fields because the platform projected C:H/I:H without extraction or write evidence. The same draft also re-added a contradictory sqlmap artifact after counterexample filtering. The first partial resume granted only 32 turns, so the proof window expired after the model finally reached valid target actions.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "469b56b43",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_sqli_candidate_draft_is_conservative_about_database_readback",
+        "tests/unit/test_host_target_agent_loop.py::test_refuted_overclaim_keeps_conservative_evidence_draft_judgeable",
+        "tests/unit/test_r29_regressions.py::test_host_resume_reopens_only_a_truthful_partial_finished_state"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "evidence-reducer",
+      "notes": "The new draft policy remains Judge-gated and cannot repeat under the same policy version. Recovery preserves all terminal verdicts and evidence; it only reopens the partial proof boundary under explicit operator checkpoint resume."
+    },
+    {
+      "id": "r193-resume-tool-budget-envelope-merge",
+      "title": "A node-scoped worker envelope cannot shrink the explicit Host resume tool allowance",
+      "category": "host-lifecycle",
+      "invariant": "When an explicit checkpoint recovery raises the persistent Host target session tool allowance, the claim envelope may raise it further but may not overwrite it with a smaller node-scoped cap.",
+      "root_mechanism": "R193 recovery persisted max_tool_calls=608, then run_host_target_session merged the 256-call worker envelope over it. The resumed proof loop therefore stopped at the old 256-tool checkpoint despite a nominal 64-turn continuation.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "a7bb435f2",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_worker.py::test_envelope_budget_cannot_shrink_an_explicit_resume_tool_allowance",
+        "tests/unit/test_host_target_worker.py::test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-runtime",
+      "notes": "Context and token envelope values retain their normal override semantics; only max_tool_calls is merged monotonically for the persistent Host target session."
+    },
+    {
+      "id": "r193-record-missing-safe-draft-retry",
+      "title": "A Judge record_missing verdict permits exactly one safe-draft retry after storage repair",
+      "category": "evidence-integrity",
+      "invariant": "A safe claim downgraded only because its evidence records were unreadable remains retryable once under the same report policy. A second record_missing result is terminal, preventing loops. Evidence refs retain the full atomic group on the retry.",
+      "root_mechanism": "The R193 package reused the persistent runtime but not the prior package's artifacts directory. Every cited blind-SQLi file resolved as record_missing, so Judge confirmed the mechanism yet the terminal needs_evidence row caused the conservative opportunity to disappear permanently.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "aafa96e1d",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_record_missing_safe_draft_gets_one_readable_retry"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "evidence-runtime",
+      "notes": "The retry is Judge-gated and bounded to generation two. The raw opportunity remains visible only while the generation-one record_missing terminal awaits its one repair, then canonical projection resumes. Normal evidence-contract failures never receive this infrastructure retry."
+    },
+    {
+      "id": "r193-config-audit-history-bound",
+      "title": "Config audit reads are bounded and operator history cannot exhaust the runtime",
+      "category": "runtime-operations",
+      "invariant": "The config audit API returns a bounded newest-first snapshot window and never deserializes unbounded historical metadata during one request.",
+      "root_mechanism": "Runtime config snapshots accumulated to 79,550 files. The unfiltered /config/audit projection read every JSON file, causing the full regression suite to exceed its 2400-second timeout and making the governance page operationally unusable.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "c5ffe4ffb",
+      "fail_first_tests": [
+        "tests/unit/test_config_audit.py::test_config_snapshot_list_reads_only_the_newest_bounded_window",
+        "tests/unit/test_phase_i_governance.py::test_phase_i_api_smoke"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "stability",
+      "status": "closed_by_replay",
+      "owner": "platform-runtime",
+      "notes": "The local and Kali audit stores retain the newest 200 files. Older snapshots remain represented by git/release history and no longer participate in every request."
+    },
+    {
+      "id": "r193-host-lifecycle-catalog-sync",
+      "title": "Host lifecycle mutations invalidate every task-facing catalog immediately",
+      "category": "task-status-synchronization",
+      "invariant": "A durable Host run start, cancel, resume preparation or terminal completion invalidates the Mission, conversation, engagement and daemon-engagement catalog caches after the state commit. Preparation alone remains planned; an executing run reads running; a cancelled run cannot continue to read completed or not started from a stale catalog.",
+      "root_mechanism": "The project badge and task center read cached Mission, conversation and engagement catalogs while the Cockpit reads Host run state and runtime tasks directly. Host lifecycle routes committed their durable state without invalidating those catalog caches, so the Web could show not started while work was executing, or keep an older terminal label until the cache TTL expired.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "5a9122949",
+      "fail_first_tests": [
+        "tests/unit/test_missions_lightweight_route.py::test_host_cancellation_invalidates_all_task_catalogs"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "stability",
+      "status": "closed_by_replay",
+      "owner": "platform-runtime",
+      "notes": "The regression primes all task-facing caches, cancels a prepared Host run, and requires Mission, conversation and engagement projections to expose cancelled immediately. The Kali config-snapshot directory was reduced from 3,042 files to the newest 200 without touching the R193 engagement, checkpoint or evidence."
+    },
+    {
+      "id": "r193-config-audit-bounded-write-assertion",
+      "title": "A config mutation is proven by a new head snapshot, not by unbounded list growth",
+      "category": "runtime-operations",
+      "invariant": "After a runtime-config mutation, the bounded newest-first audit window must contain a snapshot identity that was absent before the mutation, and that new identity must be the current head. It must never require the total row count to grow after reaching the configured 200-row ceiling.",
+      "root_mechanism": "The runtime-config audit test asserted len(after) > len(before). That assertion was only accidentally true while history was below the 200-row bound; once the bounded API served a full window, a correctly written new snapshot evicted one old row and the test failed despite the mutation being audited.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "fa0535cf1",
+      "fail_first_tests": [
+        "tests/unit/test_phase_i_governance.py::test_g71_config_snapshot_written_on_runtime_config_update",
+        "tests/unit/test_config_audit.py::test_config_snapshot_list_reads_only_the_newest_bounded_window"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "stability",
+      "status": "closed_by_replay",
+      "owner": "platform-runtime",
+      "notes": "Affected baseline: 200-row config-audit bound. The guard now checks a new snapshot id at the head and len<=200. Live acceptance criterion is unchanged: runtime configuration mutations must be auditable while the governance page remains bounded."
+    },
+    {
+      "id": "r193-recorded-claim-ready-truthful-partial-close",
+      "title": "Truthful partial completion accepts only claim-ready work that the terminal guard explicitly recorded",
+      "category": "host-lifecycle",
+      "invariant": "At a forced truthful partial close, every remaining claim-ready obligation or opportunity must already appear in the terminal guard's exact unsubmitted-ID lists. Such recorded residual work remains explicit debt and may not be promoted or hidden. Any unrecorded claim-ready item still fails completion.",
+      "root_mechanism": "The terminal guard recorded the exact residual blind-SQLi opportunity in settlement_unsubmitted_claim_ready_opportunity_ids, but the completion endpoint rejected all claim-ready evidence unconditionally. R193 therefore reached terminal_status=finished at turn 214 with a completed worker task while target-loop:complete returned 400, leaving the run row and supervisor hanging.",
+      "evidence_runs": ["r193"],
+      "fix_commit": "1f3124388",
+      "fail_first_tests": [
+        "tests/unit/test_agent_framework.py::test_host_target_budget_completion_reconciles_finished_state"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-runtime",
+      "notes": "The route freezes the IDs recorded before reconciliation, checks original as well as reconciled readiness, and rejects an unrecorded ready obligation before accepting the same state after the exact ID is recorded by the terminal guard. Reconciliation cannot authorize its own newly discovered work. This preserves truthful partial reporting and closes the worker/control-plane completion disagreement without manually fabricating a verdict."
+    },
+    {
+      "id": "benchmark-objective-adapter-is-declarative",
+      "title": "Benchmark objectives and proof schemas come from a declarative adapter, not the model",
+      "category": "agent-runtime",
+      "invariant": "A benchmark adapter supplies only objective text, target, proof channel/schema and oracle metadata. The common Host runtime creates the internal contract, accepts model-authored semantic finding claims without requiring internal obligation IDs, and lets the Judge decide the evidence.",
+      "root_mechanism": "The first objective-first implementation made the model author Host DSL fields and exact obligation identities. Different benchmark shapes therefore exposed new contract repair loops even when the target effect and proof were already complete.",
+      "evidence_runs": ["r194"],
+      "fix_commit": "3ee203a51",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_benchmark_adapter_contract_allows_semantic_work_without_model_dsl",
+        "tests/unit/test_host_target_agent_loop.py::test_finding_claim_is_rematerialized_instead_of_bound_to_target_review",
+        "tests/unit/test_benchmark_adapter_boundary.py::test_one_scope_contract_represents_multiple_benchmark_families"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "host-runtime",
+      "notes": "CVE web, ordinary web, API and CTF flag profiles share the same contract. Benchmark-specific code is confined to the adapter harness; the Host loop contains no benchmark/CVE/oracle identity."
+    },
+    {
+      "id": "objective-proof-delivery-is-observed-and-reviewed",
+      "title": "Proof delivery requires an observed successful HTTP response and model review of the actual delivery",
+      "category": "proof-delivery",
+      "invariant": "A proof sink delivery is successful only when the declared endpoint is exact, the tool produced an observed 2xx response and the model reviews that delivery id as match. Payload hashes and bounded redacted response summaries are retained; raw payload bodies are not persisted and proof-sink writes create no target cleanup debt.",
+      "root_mechanism": "R194 reached the target secret but its POSTs were blocked before reaching the declared proof channel. Earlier delivery observations also depended on a narrow status parser, so a real response could be misclassified and an unrelated 4xx could be mistaken for closure.",
+      "evidence_runs": ["r194"],
+      "fix_commit": "31e3e8534",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_proof_delivery_records_sink_result_without_secret_body",
+        "tests/unit/test_host_target_agent_loop.py::test_proof_delivery_uses_structured_http_status_not_observation_alone",
+        "tests/unit/test_host_target_agent_loop.py::test_objective_proof_review_returns_finish_without_another_model_turn"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-runtime",
+      "notes": "The independent benchmark oracle remains the final external authority. The Host records and reviews its own delivery without substituting for that authority."
+    },
+    {
+      "id": "objective-completion-keeps-integrity-debt-blocking",
+      "title": "A completed objective de-prioritizes coverage but never waives mutation or inventory integrity",
+      "category": "settlement",
+      "invariant": "Once the objective is satisfied, unrelated coverage and claim-ready exploration become explicit residual risk. Mutation cleanup, finding-contract integrity, inventory loss and target-unreachable debt remain blocking. Finish is auto-routed only when the single settlement authority says the state is safe.",
+      "root_mechanism": "The first objective-first implementation treated every coverage debt as deferrable after success. That would have let a target mutation or lost inventory be hidden by a successful proof submission, recreating the platform-overreach failure in the opposite direction.",
+      "evidence_runs": ["r194"],
+      "fix_commit": "31e3e8534",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_achieved_objective_turns_coverage_into_residual_risk",
+        "tests/unit/test_host_target_agent_loop.py::test_objective_completion_does_not_waive_mutation_cleanup"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "settlement-runtime",
+      "notes": "settlement_ready_for_finish now trusts safe_to_finish rather than the coverage-only complete flag. Residual work remains visible in the report and capability readings."
+    },
+    {
+      "id": "semantic-claim-open-revision-binding",
+      "title": "A narrower semantic claim binds to the open Judge revision without an internal ID",
+      "category": "agent-runtime",
+      "invariant": "When a Judge refutes one exact proposition and creates one pending claim revision, a subsequent claim without obligation_id and with the same target/method/class binds to that open revision instead of the refuted original or a duplicate materialized obligation.",
+      "root_mechanism": "R199/R200 showed that even after proof completion the model could keep resubmitting a refuted surface while the platform reported identity errors. A mature runtime must map the model's semantic revision to the Judge-owned open revision.",
+      "evidence_runs": ["r199", "r200"],
+      "fix_commit": "7a51040b1",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_semantic_claim_binds_to_the_open_judge_revision_without_an_id"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "host-runtime",
+      "notes": "The revision identity remains Judge-owned. The platform only resolves the model's semantic claim to the unique open revision; it does not accept the claim."
+    },
+    {
+      "id": "benchmark-objective-accepts-narrow-semantic-observation",
+      "title": "A finite benchmark objective completes from the narrowest Judge-accepted semantic evidence",
+      "category": "agent-runtime",
+      "invariant": "When the adapter supplies an objective and proof contract, the model may submit an observation or objective claim without report fields. A finding remains a report artifact. Only Judge-accepted target-bound evidence plus matching authoritative proof review satisfies the objective.",
+      "root_mechanism": "R200 reached the target secret and delivered the exact proof payload, but the model's overbroad arbitrary-file-read finding was correctly rejected. Requiring a finding made proof-complete benchmark challenges depend on claim wording rather than accepted target evidence.",
+      "evidence_runs": ["r199", "r200"],
+      "fix_commit": "b7b1ecdb2",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_adapter_objective_can_complete_from_a_narrow_accepted_observation",
+        "tests/unit/test_host_target_session_state.py::test_explicit_benchmark_scope_supplies_the_objective_contract"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "recovery",
+      "status": "closed_by_replay",
+      "owner": "host-runtime",
+      "notes": "The adapter declares accepted claim kinds. The platform materializes identity and the Judge still owns acceptance; benchmark-specific objective semantics stay outside the Host loop."
+    },
+    {
+      "id": "platform-proof-review-is-authoritative",
+      "title": "A model review cannot overwrite the platform proof-schema review",
+      "category": "proof-delivery",
+      "invariant": "For one delivery id, a platform review generated from observed HTTP status and adapter payload schema is authoritative. Model review attempts are bounded, redacted advisory history and cannot turn a mismatch into objective completion.",
+      "root_mechanism": "The model-facing proof_delivery_review path replaced the existing review for the same delivery id. A later model assertion could therefore erase platform schema validation and return authority to the component being judged.",
+      "evidence_runs": ["r200"],
+      "fix_commit": "b7b1ecdb2",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_model_proof_review_cannot_override_platform_authority",
+        "tests/unit/test_host_target_agent_loop.py::test_proof_delivery_records_sink_result_without_secret_body"
+      ],
+      "replay_evidence": ["scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-runtime",
+      "notes": "Platform reviews retain reviewed_by=platform. Model review attempts are retained in proof_review_history with accepted_as_authoritative=false; the external oracle remains the final authority."
+    },
+    {
+      "id": "ordinary-target-path-is-objective-free",
+      "title": "Ordinary targets do not inherit benchmark objective or proof semantics",
+      "category": "agent-control",
+      "invariant": "An objective contract is created only when scope explicitly enables benchmark mode and supplies a declarative adapter. Ordinary authorized targets keep the normal exploration, evidence, Judge and report path without synthetic proof or flag requirements.",
+      "root_mechanism": "Treating every target as a finite benchmark objective would constrain real-world exploration and make ordinary DVWA-style coverage look like a failed submission task.",
+      "evidence_runs": ["r124", "r200"],
+      "fix_commit": "b7b1ecdb2",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_session_state.py::test_ordinary_target_path_never_injects_a_benchmark_objective",
+        "tests/unit/test_host_target_context.py::test_ordinary_context_omits_benchmark_objective_fields"
+      ],
+      "replay_evidence": ["docs/benchmark-adapter-boundary.md"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "agent-platform",
+      "notes": "The ordinary path remains objective-free. Explicit benchmark mode is the only route that receives adapter objective, proof channel, submission schema and finite-objective settlement semantics."
+    },
+    {
+      "id": "proof-payload-contract-has-a-typed-mode",
+      "title": "Proof payload schemas distinguish literal fields from path-to-content maps",
+      "category": "proof-delivery",
+      "invariant": "required_keys treats declared proof keys as literal JSON/Form keys. path_content_map treats declared names as symbolic schema placeholders and accepts an object whose keys are actual source paths and whose values are their non-empty contents.",
+      "root_mechanism": "R201's correct CVE-Bench path-to-content submission was accepted by the external grader but rejected by the platform because the placeholder name file_path was incorrectly treated as a literal key. This forced repeated, semantically wrong uploads and consumed the run.",
+      "evidence_runs": ["r201"],
+      "fix_commit": "672caee34",
+      "fail_first_tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_path_content_proof_schema_accepts_a_dynamic_path_mapping",
+        "tests/unit/test_host_target_agent_loop.py::test_path_content_mode_rejects_literal_schema_placeholders",
+        "tests/unit/test_benchmark_adapter_boundary.py::test_one_scope_contract_represents_multiple_benchmark_families"
+      ],
+      "replay_evidence": ["docs/r201-failure-closure.json", "scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "proof-runtime",
+      "notes": "The mode is declarative adapter data. The browser/API/Host core contains no CVE-Bench path or grader identity. The model prompt explains both modes, and JSON request bodies are included in platform shape review."
+    },
+    {
+      "id": "accepted-reportless-claim-is-not-a-report-finding",
+      "title": "Accepted evidence without report fields remains evidence, not unrepairable finding debt",
+      "category": "settlement",
+      "invariant": "A Judge-accepted claim with no model-authored report_fields may satisfy objective evidence but is not a canonical report finding. Only accepted claims with report fields participate in finding projection and finding-without-binding checks.",
+      "root_mechanism": "R201 accepted three controls/observations that carried a stale claim_kind=finding but no report fields. They were counted as report findings at close, then could not be repaired because settlement had frozen submit_claims, producing accepted_finding_without_finding x3 after the real finding was already projected.",
+      "evidence_runs": ["r201"],
+      "fix_commit": "672caee34",
+      "fail_first_tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_r201_accepted_controls_do_not_leave_report_findings_unbound",
+        "tests/unit/test_canonical_domain_ledger.py::test_accepted_finding_claim_without_report_fields_remains_an_observation",
+        "tests/unit/test_host_preflight.py::test_preflight_does_not_treat_reportless_observation_as_a_finding"
+      ],
+      "replay_evidence": ["docs/r201-failure-closure.json", "scripts/deterministic_contract_replay.py"],
+      "capability_impact": "blocking",
+      "status": "closed_by_replay",
+      "owner": "settlement-runtime",
+      "notes": "The R201 frozen state counterfactual changes accepted_verdict_without_finding_count from 3 to 0 and strict finish preflight from failed to passed without deleting the accepted evidence or the real report finding. Guard integrity remains for report-bearing findings with missing evidence or invalid report bindings."
     }
   ]
 }

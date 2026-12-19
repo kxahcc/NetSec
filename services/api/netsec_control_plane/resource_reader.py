@@ -1311,7 +1311,26 @@ def _resolve_resource_path(
                 if Path(urlparse(candidate).path).name == requested_name
             }
         )
-        if len(matches) == 1:
+        # The same evidence basename can be indexed under both the worker run id
+        # and a presentation alias (`aw-host_pentest` vs `aw-host-pentest`).
+        # Ambiguity in the *spelling* is not ambiguity in the artifact when only
+        # one candidate exists on disk. Prefer the unique existing file; never
+        # pick between multiple real files by path order.
+        existing_candidates: list[Path] = []
+        for candidate in matches:
+            candidate_path = _path_from_uri(
+                candidate,
+                workspace_root=workspace_root,
+            )
+            if candidate_path is not None and candidate_path.is_file():
+                existing_candidates.append(candidate_path)
+        unique_existing = sorted(
+            {candidate.resolve() for candidate in existing_candidates},
+            key=str,
+        )
+        if len(unique_existing) == 1:
+            path = unique_existing[0]
+        elif len(matches) == 1:
             canonical = _path_from_uri(matches[0], workspace_root=workspace_root)
             if canonical is not None and canonical.is_file():
                 path = canonical

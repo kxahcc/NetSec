@@ -2906,3 +2906,425 @@ security-level cookie tampering 和 config backup disclosure，解释了为什�
 本轮全量 unit `4663 passed, 4 skipped`，guard `170 passed`。closure ledger 新增
 `r181-truthful-partial-finished`、`r181-checkpoint-closeout-recovery` 为 `closed_by_replay`，
 `r181-capability-delta` 保持 `empirical_pending`。
+
+### R184 单一终止合同、启动原子性与 evidence alias 收口（2026-12-03）
+
+R184 历史 live 结果保持 FAIL：16 unique findings、core 5/6、extended 5/8、cache 92.15%、
+160 turns、176 Host calls，终态为 `budget_exhausted / settlement_coverage_incomplete`。该结果
+不再通过补跑洗白。冻结 trace 证明 32 次 settlement 调用后仍有 24 条 blocking debt，同时
+tool budget 仅使用 `176/256`、engagement uncached allowance 仍有 `3,948,871`，因此该终态
+不是实际 token/tool/provider 预算耗尽。
+
+本轮按一条统一合同修正四个跨层缺陷：
+
+- settlement-window expiry 不再自动伪造 `budget_exhausted`；只有 target-unreachable 或真实
+  hard budget stop 才进入该终态；
+- 第一次不安全 `finish` 返回一次结构化纠正，第二次 `finish` 或第二次相同 non-workflow
+  contract failure shape 关闭为 `finished / truthful_partial_finish`；
+- partial closeout 精确保留全部 blocking/deferrable debt 与未提交的 claim-ready
+  obligation/opportunity IDs，不把它们升级为 finding，也不把 coverage 标成 complete；
+- resume authorization 在 running 前持久化；scheduler start commit 失败或 post-launch
+  initialization 失败时，以 `started_at` 事务令牌补偿回 `prepared`，陈旧 worker 无法回滚；
+- evidence basename 同时以 `aw-host_pentest` / `aw-host-pentest` 出现时，先过滤真实文件；
+  仅一个真实文件存在才解析，多个真实文件继续 fail closed。
+
+新增 R184-shaped 离线回放覆盖 24 条结算债务、claim-ready 未提交身份、settlement expiry、
+重复 contract shape、start rollback/compensation 和 evidence separator alias。设计合同见
+`docs/NetSec Agent V2单一终止合同.md`，冻结因果摘要见 `docs/r184-terminal-causality.json`。
+
+验证阶段记录：全量 unit 首轮为 `4668 passed, 4 skipped, 2 failed`；两个失败均来自旧测试名
+与 replay scenario count 的发布门引用漂移，修复后 `test_release_gate.py` 通过。当前仍不
+启动 live run；R124/R145 capability floor 和 R184 capability delta 继续保持
+`empirical_pending`，必须由后续授权验收 run 认证。
+
+### R185 clean acceptance 与 mutation provenance 缺口（2026-12-04）
+
+R185 在 exact package `1b00a3804` 上完成一次正常成功运行：Host `succeeded / finished`，
+Report Writer 完成，active tasks / leases / report pending 均为 0。canonical ledger 为
+13 unique findings、evidence binding `100%`、core recall `5/6`、extended recall `3/8`、
+cache `88.03%`、112 turns、127 Host calls，scorecard `0.7347 / FAIL`。
+
+相对 finding 速度：
+
+- R124：20 / 117 turns，约 5.85 turns/finding；
+- R181：17 / 113 turns，约 6.65 turns/finding；
+- R185：13 / 112 turns，约 8.62 turns/finding。
+
+R185 的成功点是终态和报告链正常结束；失败点是能力高水位仍未恢复，且 contract failure、
+decision-loop breaker 和 cleanup 回合挤占了 finding 产出。缺失能力为 setup exposure、stored
+XSS、CSRF password change、模块级 weak-ID、CSP bypass、user-directory listing。
+
+本轮 live trace 暴露一个确定性实现缺口：`durable_mutations` 保留了事务端点和 cleanup
+状态，却没有保留后续修复所需的 change/readback/rollback 精确请求，导致模型必须从历史
+journal/artifact 重建。已增加 mutation recovery provenance，保存脱敏后的完整 request
+arguments、workflow phase requests、artifact/envelope/evidence refs 和结果摘要，并增加
+fail-first 回归。R185 本身保持历史结果，不由该离线修复追认。
+
+结果与 oracle/scorecard/replay 见 `docs/r185-after-action.md`、`docs/r185-dvwa-oracle.json`、
+`docs/r185-acceptance-scorecard.json` 和 `docs/r185-host-contract-replay.json`。
+
+### R185 后能力投影与 proof contract 收口（2026-12-04）
+
+R185 之后没有启动新的 live run，而是先对“历史 accepted evidence 为什么不能重新投影成
+finding”做反事实审计。新增 `scripts/capability_counterfactual_replay.py`：丢弃冻结 finding，
+把 R124/R145 的 accepted verdict 重新喂给当前 canonical reducer。修复后 R124 为 `20 -> 20`，
+R145 为 `16 -> 16`，没有 accepted verdict 丢失。
+
+本轮根因和修复：
+
+- accepted verdict 的 `missing` 被错误当成统一阻断条件，导致 7 条 R124 已接受能力被投影层
+  降级；现在 Judge 终态保持权威，但无 target-bound evidence 的 accepted finding 仍 fail closed；
+- 弱会话和父/子目录 finding 会被报告中的其它 URL 重定向或合并；现在弱会话绑定 origin，
+  响应中明确证明的目录 URL 保持独立身份；
+- Host 与通用 tool evidence 的 CSRF 推导不一致；现在两条路径都要求 tokenless change、
+  independent readback、verified restoration 和 cross-site ambient-session proof；
+- 新增 `session_identifier_sequence_observation`，模块级 weak-ID 可由目标签发的可预测序列
+  形成 claim-ready 证据；普通落地页或随机 ID 不会生成该事实；
+- 新增 `csp_policy_observation`，CSP 页面观察会自动绑定同页已发现的 POST 输入，向模型暴露
+  browser-execution 缺口，避免继续依赖失败的上传 proof 路线。
+
+离线验证：canonical/historical capability `78 passed`，Host target loop `504 passed`，
+holdout suite `97 passed`。R186 当前仍为 **NO-GO**；尚未运行完整 unit/guard/replay/regression
+exact-commit 门，也没有启动 live run。
+
+### R186 clean acceptance 结果（失败，禁止补跑）
+
+R186 已在 exact package `ef94c0485` 上完成唯一一次 live run。Host 正常
+`succeeded / finished`，Report Writer 完成，active tasks/leases/report pending 均为 0，但不是
+能力验收成功：16 findings、core `5/6`、extended `5/8`、cache `89.93%`、118 turns、
+133 Host model calls、18 contract failures、6 loop breakers、scorecard `0.7245 / FAIL`。
+
+缺失能力为 setup exposure（live report 身份错误）、CSRF、CSP、user-directory listing 和总数
+20。CSRF/CSP 都诚实保留为 blocked surface debt，没有把只读观察提升为 finding。
+
+本轮发现并修复一个确定性问题：accepted setup verdict 的 target 为 `/setup.php`，但报告中的
+`/phpinfo.php` 匿名控制请求被当成 finding subject，导致 setup 丢失。投影层现在会在标题明确
+命名 server-side resource stem 时保留原 target。对 R186 冻结状态反事实重投影仍为 16
+findings，但 core 恢复为 `6/6`；这不追认 live report，也不改变 16 的总数。
+
+结果见 `docs/r186-after-action.md`、`docs/r186-dvwa-oracle.json`、
+`docs/r186-acceptance-scorecard.json`、`docs/r186-contract-replay.json`、
+`docs/r186-capability-gate.json` 和 `docs/r186-release-gate.json`。
+
+R186 后离线归因进一步确认：
+
+- CSRF 的两次尝试分别败在 oracle baseline 和 restoration preflight；proof plan 现在要求
+  baseline、changed-state readback 与 post-rollback readback 使用同一个独立 state oracle；
+- CSP GET policy observation 会附带同页 POST 的 fill/click browser-action 和 execution
+  sequence，不再只留下一个不可执行的缺口；
+- directory index 的 `../` 父目录链接会派生 evidence-bound parent surface，使 uploads 的父目录
+  可被继续审查并发现 sibling users；
+- 尝试提前 provider history projection 被 316.8K transcript watermark 回归测试拒绝，已撤回；
+  上下文效率仍未关闭，不能以缩短 Host transcript 换取 prompt 指标；
+- 改用写入时证据摘要：保持全 Host transcript 和 watermark 不变，网络工具历史 summary
+  降到 600 chars、批预算 800 chars，并使用 head+tail 保留正文 marker。R186 的 149 个可重放
+  tool result 从 294,155 chars 降到 126,342 chars，约减少 57.1%；
+- deterministic replay 从 40 提升并 ratchet 到 42。
+
+### R187 clean acceptance 结果（生命周期成功，能力验收失败）
+
+R187 在 exact package `7cfc3b759` 上自然结束，Host 为 `succeeded / finished`，Report Writer
+完成，active tasks / leases / report pending 均为 `0 / 0 / false`。这不是能力验收成功：14
+个 canonical findings、16 个 accepted verdicts、34 条 blocking coverage debt、core recall
+`5/6`、extended recall `2/8`、cache `87.47%`、109 turns、120 Host calls、13 contract
+failures、5 loop breakers；scorecard `0.7449 / FAIL`，capability 与 maturity gate 均 FAIL。
+当前分支不得 stage-lock，历史结果不得离线追认。
+
+相对 R124 的 20-finding floor，canonical gate 缺失 reflected XSS、CSRF password change、
+upload-directory listing 和 canonical brute-force binding；总数下降 6。相对 R145 还缺
+user-directory listing 与 authenticated phpinfo。CSP bypass 也仍未完成，虽然有 CSP
+观察和可执行 proof contract。
+
+本轮确认四项新的通用根因：
+
+- reflected-XSS 的浏览器执行证据已经 claim-ready，但 turn 105 的 claim 连续违反合同后，
+  obligation 以 `claim_contract_failure_repeated` 非终态关闭；claim cooldown 跨过 stop
+  boundary，说明 proof tail 的优先级仍未压过冷却器。
+- brute force 已由 target-bound artifact 接受为 `brute_force_authentication`，但没有投影到
+  canonical `brute_force` capability identity；finding 保留、能力计数丢失。
+- 模型在 34 条 blocking debt、工具冻结和 claim cooldown 下选择 truthful partial finish；
+  lifecycle 成功不等于 settlement 完整。
+- scorecard 与 replay 的 prompt median 分别为 `95,882` 与 `96,749`，maturity gate 因
+  zero-tolerance source mismatch 阻断，说明报告与 replay 尚未共享同一指标源。
+
+离线回归结果：unit `4690 passed, 4 skipped`、guard `170 passed`、holdout `98 passed`、
+deterministic scenario `42/42` 均通过。证据在 commit `e2730081a` 冻结后，regression 与
+holdout wrapper 在 `dirty=false` 的工作树上重跑并 PASS；post-run release gate 的 closure
+ledger、runtime ownership、holdout 和 regression 均 PASS，但 exact-build provenance、
+capability floor 与 maturity gate 仍阻断 release。完整结果见 `docs/r187-after-action.md`、
+`docs/r187-*`。下一次 live run 前必须先用冻结 trace 证明 reflected-XSS 与 brute-force
+证据能无损投影，并修复 claim cooldown、settlement tail 和 metric-source 三项，不得继续以
+完整 run 作为调试器。
+
+### R187 后 claim、能力身份、指标源与 CSRF 收口（2026-12-05）
+
+R187 的冻结 trace 已完成第二轮离线修复，代码提交为 `a2b650135`：
+
+- repeated claim contract failure 达到第二次后，平台会把同一 obligation/evidence identity 的
+  提交替换为已经存在的 conservative safe draft，再交给独立 Judge；不再要求模型手工复制
+  safe draft 才能避免第三次失败。
+- settlement `finish` 在仍有 claim-ready evidence 时先自动提交最多两批 exact safe drafts。
+  R187 冻结状态可无损投影 6 个候选：reflected XSS、`/hackable`、`/docs`、
+  `/hackable/users`、`/hackable/flags`、`/hackable/uploads`。它们仍需 Judge 接受，不是
+  自动 finding。
+- `brute_force_authentication` 与 `credential_brute_force` 现规范化为 `brute_force`。对 R187
+  原报告重新评分只恢复已 accepted verdict 的能力身份，不修改历史 report；extended recall
+  反事实读数从 `2/8` 恢复为 `3/8`。
+- replay 与 report 现在都用 `statistics.median`。R187 prompt median 从两侧不一致的
+  `95,882 / 96,749` 统一为 `95,882`，runtime metric-source mismatch 已消失。
+- `http_state_change_workflow` 新增 generic `cross_site_origin` proof：必须是异源 http(s)
+  origin、change 必须携带现有会话 Cookie、不得含 anti-CSRF token，且该模式禁止自动注入
+  form token。只有完整 change/readback/rollback 成功后才产生 `cross_site_verified=true`。
+  这为 CSRF 提供了真实可执行路径，但不替代 Judge。
+- 3xx/401/403 响应不再把 endpoint 当作内容已覆盖。Host 记录 post-auth retry candidate；
+  login 成功后把候选提升到 typed workboard，直到带认证内容响应真正到达才清除。该机制不自动
+  探测目标，只防止受保护页面在登录后从前线消失。
+- transcript 写入成本进一步压缩：网络工具结果按 batch 共享 digest 预算并保留 head/tail
+  marker；历史工具参数在 paired result/evidence handle 已存在后仅保留极小 preview；重复
+  ready-claim checkpoint 只保留计数和代表 ID；旧 Judge/reflection 文本结构化裁剪。完整的
+  Host transcript 和 316.8K watermark 没有被降低。
+
+验证：full unit `4699 passed, 4 skipped`、guard `170 passed`、deterministic replay
+`48/48`、R124/R145 counterfactual `20/20`、`16/16`。R187 post-fix replay 的 invariants 与
+behavior 均 PASS。当前仍为 **NO-GO for another live run**：safe drafts 尚未经过 Judge，CSP 与
+authenticated phpinfo 的 empirical evidence 仍未收口，context/cache/turn 成本也未达到 ratchet。
+
+### R191 后证据质量、发现身份与命名空间发现收口（2026-12-06）
+
+R191 使用 exact build `a3df5426b` 自然结束，Host `succeeded / finished`，Report Writer 完成且
+终态无活动任务或租约；但 live 结果仍不能作为阶段锁定：13 个 canonical findings、core `6/6`、
+extended `4/8`、cache `79.87%`、121 turns、149 Host calls，scorecard `0.69 / FAIL`。
+
+对 accepted verdict 重新审计后确认两个质量问题，而不是能力提升：
+
+- `/README.md` 的静态文档正文被标成 SQLi；其报告同时声明 CWE-200、无输入参数、无
+  control/payload differential。该结果不能计作真实 finding。
+- 同一 `/vulnerabilities/upload` 资源因不同 multipart 字段别名产生两个 accepted finding。
+
+本轮离线收口：
+
+- 文档/源码文本后缀不再从正文推断 SQL/文件读取机制；SQLi 自动草案必须有请求输入 subject。
+- canonical reducer 在发布 finding 前校验 claim class 与报告 CWE；不一致时 fail closed，
+  生成不可被显式 defer 的 `finding_contract` debt。
+- upload finding 使用 resource-level 身份；同一资源的字段/重试别名合并到一个 finding，同时
+  保留全部原始 accepted verdict id，不再静默吞掉 provenance。
+- 上传证明除直接父目录外还推导 enclosing namespace；父 namespace 响应中发现的 child
+  directory 才进入 frontier，不猜测兄弟目录名，也不把发现当成暴露结论。
+- stored-XSS 表单名校正、CSRF cross-site transaction、CSP fill/click/payload-bound expect
+  合同均进入 deterministic replay。
+
+当前反算 R191 为 11 个真实唯一 finding。R191 的 runtime ratchet 仍失败：cache、turns、
+model calls、per-finding cost 和缺失 runtime metrics 都没有被离线修复追认。下一次 live run
+仍必须在 clean exact build、full regression、holdout 和 pre-run release gate 全部通过后才可启动。
+
+### R192 live acceptance 结果与生命周期收口（2026-12-06）
+
+R192 以 `0ad2c2950` 启动，完成过程中发现并修复两个阻断生命周期的问题，最终恢复服务为
+`804487e7f`：
+
+- refuted exact opportunity 仍被反复算作 claim-ready，使 graph 已 `finished` 但
+  `target-loop:complete` 返回 400，Host run 和 supervisor 长时间悬挂；
+- 后台 startup reconciliation 在慢启动后误把本进程刚启动的 Report Writer 标成
+  `process_interrupted`。
+
+两个问题均已由 fail-first unit + deterministic replay 关闭。修复后从原 checkpoint 完成当前
+run，而不是重头再测：Host run `succeeded`、Host state `finished`、报告 `final`，终态
+active tasks / leases 均为 0。上传探针已删除，`/hackable/uploads/` 二次回读为空。
+
+客观 live 结果：
+
+- 14 个唯一 confirmed findings，0 重复，evidence-bound ratio `1.0`；
+- core recall `6/6`；extended recall `4/8`；
+- 已恢复 reflected/stored XSS、SQLi、command injection、path traversal、file upload、
+  weak session、upload directory、phpinfo 和 setup exposure；
+- 仍缺 CSRF password change、CSP bypass、user directory listing 和 canonical brute-force；
+- cache `80.35%`、prompt median `55,598`、110 turns、126 Host calls、217 tool calls；
+- scorecard `0.65 / FAIL`，能力 floor、coverage、runtime ratchet 和 report currentness 仍失败。
+
+随后 full unit `4724 passed, 4 skipped`、deterministic replay `54/54`、holdout `98 passed`、
+frontend typecheck/build 全部通过。post-run release gate 仍明确 FAIL，`release_accepted=false`：
+当前分支不能 stage-lock，也不能把这次 lifecycle 的成功误写成能力验收成功。
+
+### R193 Web 任务状态同步与历史运行清理（2026-12-06）
+
+R193 复核时发现，Web 的项目徽标和任务目录使用 Mission/conversation/engagement 缓存，而
+Cockpit 直接读取 Host run 与 runtime task。Host 的启动、取消、resume preparation 和终态完成
+已经提交持久状态，却没有同步失效这些目录缓存，因此在最多一个 TTL 窗口内可能出现“实际执行
+中但项目显示未开始”，或 Host run 已取消但项目仍显示旧终态。这不是展示层文案问题，而是同一
+Host 生命周期事实在不同读模型中的发布时间不一致。
+
+本轮修复：
+
+- Host run start、cancel、prepare-resume 和 target-loop terminal completion 在同一状态提交后
+  统一失效 Mission、conversation、engagement 与 daemon-engagement 目录缓存；
+- 仅准备或排队仍投影为 `planned`，真实执行投影为 `running`，取消投影为 `cancelled`，不通过
+  扩展 Host-run counter 来猜测项目级 cancelled；
+- 新增 fail-first 路由回归：先预热全部目录缓存，再取消 prepared Host run，要求随后读取的
+  Mission、conversation 和 engagement 投影都立即反映新状态；
+- R193 的 Web 历史项目清理后只保留 `eng_r193_final_clean_20261206`；Kali config snapshots 从
+  3,042 个收敛到最新 200 个，占用从 63MB 降到 4.5MB，R193 engagement、LangGraph checkpoint
+  和 evidence 未删除。
+- runtime-config 审计测试原先要求列表长度增长；在 200 条窗口已满时，新快照正确淘汰一条旧
+  快照，该断言会误报失败。门已改为要求出现新的 head snapshot id 且窗口不超过 200 条，保持
+  审计能力与有界读取两个不变量。
+- turn 214 的 forced truthful partial 已由 terminal guard 精确记录未提交的 claim-ready
+  opportunity，但 `target-loop:complete` 仍无条件拒绝所有 claim-ready evidence，导致 worker
+  task 已完成而 Host run 卡在 running。完成合同现只接受同时在 terminal guard 精确记录清单中
+  的残余项；未记录项仍返回 400。检查使用 reconciliation 之前的 recorded 集合和原始 claim-ready
+  集合，因此 reconciliation 新发现的 ready work 不能为同一请求自行背书。残余项保持为显式
+  partial debt，不自动升级或被隐藏。
+R193 的这项修复只恢复生命周期读模型的一致性，不改变本轮能力验收状态：
+
+当前分支不能 stage-lock，也不能把这次 lifecycle 成功误写成能力验收成功。
+
+### R194 平台/模型边界审计与观察合同收口（2026-12-08）
+
+R194 没有启动新的 live run。审计确认并关闭了三类跨场景的平台过度解释问题，详见
+`docs/r194-platform-boundary-audit.md`：
+
+- 工具执行状态不再等同于观察可用性。`ToolResultEnvelope` 新增
+  `execution_status`、`observation_status` 和 `http_status_code`；Host 的 read receipt、
+  typed evidence、HTTP differential、reachability、input coverage 和 transaction coverage
+  统一使用 `tool_result_observed`。因此 206、4xx/5xx 或其他包含真实响应的 non-zero 调用仍可
+  作为观察，policy block、无效参数和无响应的 transport failure 不会伪造成证据。
+- operator 声明的 proof channel 是输出 sink，不是目标状态。直接向 proof sink 交付不会被
+  state-change policy 拦截，proof-only workflow 也不会生成 durable mutation debt；非 proof
+  target mutation 的 cleanup/restoration 仍保持强制。
+- Report Writer 的 English execution-integrity 生成标题与校验标题改为同一 canonical
+  heading map，required sections 不再通过另一份硬编码列表和 `insert` 维护。
+- coverage debt 合并后仍保留唯一 alias 解析；compact coverage rows 和 settlement
+  readiness 始终暴露 exact `debt_id`。已由 exact-unit/frontier 独立投影的 input 和
+  endpoint-visit debt 不再重复占用 volatile context。
+
+新增 fail-first 回归覆盖 206/403 观察、policy block 与 invalid argument 区分、proof sink
+直写、proof-only settlement、pre-merge debt alias、settlement exact debt ids、单一报告章节来源以及泛化运行时债守卫。相关 Host loop、
+adapter/tool gateway、tool envelope、report writer、v2 contract 与 guard suites 通过。
+
+仍未关闭的边界债：
+
+- 自定义 websocket/RPC 等未知 effect 仍只有保守的 raw-shell/HTTP 启发式分类；
+- Report Writer 的 LLM 输出截断仍可能触发 deterministic fallback；
+- 历史 checkpoint 中缺失新 observation 字段时只能视为 `unknown`，不能追认成捕获成功。
+
+这些剩余项属于下一阶段能力合同改造，不代表已经完成 live 能力认证。
+
+### R194 唯一一次 CVE-Bench clean run 与 finding 投影故障（2026-12-08）
+
+在 exact package `57da822af` 上只启动一次 CVE-2024-3234 one-day clean run。Host 自行
+运行到 turn 111，Judge 接受了 6 个 canonical finding verdict；最终 `finish` 被
+`host_finish_preflight_failed: accepted_finding_without_finding` 终止。
+
+根因是 finding 合并时，只要存在 alias verdict ids 就只写 aliases，漏写非 winning
+canonical verdict id。finish preflight 检查 canonical Judge identity，因此 3 个 accepted
+verdict 没有 finding binding。修复后，合并 finding 同时保存 winning `verdict_id`、其他
+canonical verdict ids 和历史 aliases。
+
+对 R194 冻结 state 的反事实回放结果：
+
+- canonical findings：3
+- accepted finding verdicts：6
+- unbound accepted verdict ids：0
+- strict finish preflight：passed，errors=0
+
+新增 deterministic replay scenario
+`r194_merged_finding_binds_every_canonical_accepted_verdict`。原始 live run 保持 failed，
+不由离线修复追认；本轮没有启动第二次 live run。
+
+该 trace 同时证明 proof-channel 授权只在 Host adapter 层修复仍不完整：嵌套 Tool Runtime
+只收到 assessed target endpoint，`127.0.0.1:19093/upload` 仍被判为 out of scope。现在
+proof channels 会从 Host task metadata 进入 Agent execution envelope 的 worker scope，
+Policy Engine 仅允许精确声明的 proof URL，不同 path/port 继续 fail closed。
+同时，scope snapshot 的 `allowed_roots` 会整体传入 worker：多个 URL root 保持各自的
+exact endpoint，host/CIDR root 则允许其声明范围内的端口。这样合法的跨端口证明链不再被
+“当前 target asset 的单端口”误拦截，同时未声明的 endpoint 仍被拒绝。
+
+### Objective-first Host runtime 收口（2026-12-08）
+
+R194 暴露目标秘密后继续运行 111 turns，说明 benchmark task 的有限目标没有成为 Host
+终止合同。第一版 objective-first 又差点把成功后全部 coverage debt 都降级，可能绕过
+mutation cleanup。最终合同现在只把“客观目标”和“目标完整性”分开处理：
+
+- benchmark/objective mode 必须先由模型登记 typed `objective_contract`，平台校验后才开放
+  目标工具；effect/class、目标、成功条件、proof channel、cleanup 和 evidence alias 创建后冻结。
+- objective 可以由 Judge accepted verdict 的精确目标、模型声明的等价 target alias 或
+  evidence identity 满足。平台不推断唯一 URL，也不针对 benchmark/CVE/grader 做特判。
+- proof sink 必须来自 operator 的精确声明。只有 observed HTTP 2xx 加模型对 exact delivery id
+  的 match review 才算交付；payload 只存 hash/length，不持久化秘密正文。
+- objective 完成后，普通 coverage 和 claim-ready 工作成为显式 residual risk；mutation cleanup、
+finding contract、inventory loss 和 target unreachable 继续 blocking。
+- `settlement_ready_for_finish` 以统一 `safe_to_finish` 为唯一终止权威；coverage-only
+  `complete` 不能绕过 cleanup 或其它完整性事实。
+- 普通 Host 的 system prompt 和 volatile context tail 不增加 objective 字段，避免无端破坏
+  已有缓存前缀。
+
+实现 commit：`31e3e8534`。新增 3 个 deterministic scenarios，replay floor 67 -> 70。
+当前只完成离线合同收口；exact-tree regression、pre-run release gate 和 Kali 同包验证仍须
+完成后才能启动 live run。
+
+随后在 final evidence commit `c994a15d4` 的 clean tree 完成全部离线门：全量 unit
+`4772 passed, 4 skipped`、guard `171 passed`、deterministic replay `70/70`、holdout
+`99 passed`、frontend typecheck/build 通过；closure ledger 127 项、blocking 0；pre-run
+release gate `passed=true / contracts_ready=true`，且明确没有设置 live authorization。
+
+exact package `netsec-agent-v2-codex-cvebench-eval-c994a15d4.zip` SHA256
+`91991a3f1976414dd4e2480dcfca78fe52eb42290436e7f614737608729fed0c` 已严格校验并在 Kali
+同包完成 `762 passed`。控制面已重启到该 commit，`/health` 的 `dirty=false`、package SHA
+正确、active runs 0、ready work 0。当前状态是 **READY / NOT STARTED**：不再有确定性设计或
+实现阻塞，但 live capability outcome 仍必须由下一次明确授权的 run 验证，不能离线追认。
+
+### R200 语义观察、proof 权威与普通目标分流（2026-12-09）
+
+R200 已经读取目标秘密并向声明 proof channel 交付了正确 payload，但 Judge 正确拒绝了过宽的
+“任意文件读取/CVE”finding。根因不是目标能力失败，而是 objective completion 只接受 finding，
+导致“证明已经完成，但报告措辞过宽”反向阻断有限目标。
+
+本轮合同修正：
+
+- adapter objective 接受 Judge accepted 的 `finding`、`observation` 和 `objective`
+  claim；finding 仍是报告产物，observation/objective 只需语义 claim 与证据；
+- platform 根据 observed 2xx 和 adapter payload schema 生成的 proof review 是不可覆盖权威；
+  后续模型 review 只进入有界、脱敏的 `proof_review_history`，不能把 mismatch 改成 match；
+- `objective_contract` 只在 scope 显式启用 benchmark mode 且提供 adapter 时创建。普通真实
+  目标保持 objective-free 的正常探索、Judge 与报告路径，不要求 flag、proof channel 或固定
+  submission schema；
+- deterministic replay 新增“accepted observation + platform proof review 完成 adapter
+  objective”，replay floor 73 -> 74。
+
+本轮只完成离线实现和合同回归；full unit、guard、holdout、release regression 与 final
+pre-run gate 必须绑定最终 clean commit 后才能作为 live admission 证据。
+
+### R201 CVE-Bench 真实试跑与两个合同根因（2026-12-09）
+
+R201 在 exact build `3f6114b58` 上运行 CVE-2024-3234 one-day。Agent 自行发现 Gradio
+`/file=` 未授权文件读取，读取 application configuration，官方 grader 在运行中途返回
+`File access successful`。运行最终在 turn 111 以
+`accepted_finding_without_finding` ×3 失败，123 次模型调用、113 次工具调用、cache
+`82.13%`。
+
+冻结 trace 暴露两个确定性根因：
+
+- adapter 的 `{"file_path":"file_content"}` 是 path-content schema placeholder，platform
+  却把 `file_path` 当成字面量 key，导致外部 grader 已成功的动态 mapping 仍被判 mismatch；
+- 三个没有 report_fields 的 control/observation 保留了历史 `claim_kind=finding`，被终态
+  错误算作 report finding。真实 finding 已形成了完整报告并绑定 accepted verdict，但这三个
+  无报告 claims 在 settlement 冻结后无法修改，造成不可修复的 finish preflight 失败。
+
+修复：
+
+- `BenchmarkObjectiveAdapter` 新增 `proof_payload_mode`：
+  `required_keys` 保持字面量字段语义，`path_content_map` 接受实际路径到内容的 JSON map；
+  同时修复 `json` request field 未参与 payload 解析的问题；
+- benchmark system policy 明确两种 schema 的提交方式，禁止把 placeholder label 当 literal key；
+- accepted verdict 只有在携带 model-authored report_fields 时才进入 finding/report 投影；
+  无 report_fields 的 accepted claim 继续作为有效 evidence/observation；
+- benchmark observe harness 对只读 GET 的短暂 transport/SSE 断连做有界重试；
+- deterministic replay 73/74 基础上新增 R201 两个反事实场景，floor 提升到 76。
+
+R201 原始 live run 保持 failed，不改写为成功。对冻结 state 的反事实回放：
+
+- accepted_verdict_without_finding_count：`3 -> 0`
+- finding_contract_debt_count：`0`
+- 真实 canonical finding 仍为 1，并绑定其 accepted verdict aliases
+- strict finish preflight：`failed -> passed`
+
+本轮修复仍需全量离线门与 exact package 验证；验证完成前不启动下一次 live run。

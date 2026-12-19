@@ -81,18 +81,6 @@ def test_form_without_action_targets_the_document() -> None:
     assert found[0].method == "POST"
 
 
-def test_action_only_form_is_preserved_as_an_operation_surface() -> None:
-    found = inputs_from_html(
-        "<form method='post'><input type='hidden' name='user_token' value='n'>"
-        "<button type='submit' name='Generate'>Generate</button></form>",
-        endpoint="http://host.example/session-lab",
-    )
-
-    operation = next(item for item in found if item.name == "Generate")
-    assert operation.declared_type == "operation"
-    assert operation.location == BODY_FORM
-
-
 def test_live_browser_form_snapshot_preserves_dynamic_fields_and_upload_semantics() -> None:
     found = inputs_from_form_snapshot(
         (

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -63,8 +64,22 @@ def test_interaction_server_records_real_http_callback() -> None:
         assert server.port not in {0, 19090}
         assert token in callback_url
 
-        with urllib.request.urlopen(f"http://127.0.0.1:{server.port}/{token}?sid=abc", timeout=5) as response:
-            assert response.status == 200
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{server.port}/{token}?sid=abc",
+                    timeout=2,
+                ) as response:
+                    assert response.status == 200
+                break
+            except OSError:
+                # Windows can briefly delay a just-created loopback listener
+                # under the full parallel test suite. Retry the real callback
+                # rather than weakening the request or recording it in-process.
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
 
         entry, records = store.poll(token)
         assert entry is not None

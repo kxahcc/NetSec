@@ -196,9 +196,10 @@ def build_host_preflight_report(
             if (
                 verdict.status == "accepted"
                 and bool(verdict.claim_class)
+                and bool(verdict.report_fields)
                 and (
                     verdict.claim_kind == "finding"
-                    or (not verdict.claim_kind and bool(verdict.report_fields))
+                    or not verdict.claim_kind
                 )
                 and verdict.verdict_id not in finding_verdict_ids
             ):

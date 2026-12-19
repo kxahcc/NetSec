@@ -25,6 +25,15 @@ _TERMINAL_RECONCILIATION_STATUSES = frozenset(
         "cancelled",
     }
 )
+RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES = frozenset(
+    {
+        "finished",
+        "budget_exhausted",
+        "contract_repair_exhausted",
+        "failed",
+    }
+)
+_HOST_TARGET_RECOVERY_AUTHORITY = "operator_checkpoint_resume"
 _IDENTITY_FIELDS = (
     "engagement_id",
     "host_run_id",
@@ -79,6 +88,62 @@ def _is_worker_terminal_reconciliation(
     )
 
 
+def _is_explicit_checkpoint_recovery(
+    old: Mapping[str, Any],
+    new: Mapping[str, Any],
+    *,
+    old_terminal: str,
+    new_terminal: str,
+    old_revision: int,
+    new_revision: int,
+) -> bool:
+    """Allow one operator-authorized checkpoint to reopen a recoverable Host state.
+
+    A resumed Host run is still the same execution identity and must continue at
+    the same target revision. The reopen is accepted only when the reset state
+    carries the exact old terminal identity and the checkpoint selected by the
+    resume API. Finished, cancelled, revision-advancing and unmarked writes
+    remain immutable.
+    """
+
+    if old_terminal not in RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES:
+        return False
+    if new_terminal or new_revision != old_revision:
+        return False
+    budget = new.get("budget")
+    if not isinstance(budget, Mapping):
+        return False
+    recovery = budget.get("terminal_recovery")
+    if not isinstance(recovery, Mapping):
+        return False
+    if old_terminal == "finished" and not bool(recovery.get("finished_partial")):
+        # A normal completed run remains immutable. Only a worker-audited
+        # truthful partial finish can be explicitly resumed by the operator.
+        return False
+    if old_terminal == "finished":
+        old_budget = old.get("budget")
+        old_budget = old_budget if isinstance(old_budget, Mapping) else {}
+        if not (
+            str(old_budget.get("completion_mode") or "").strip().lower()
+            == "truthful_partial_finish"
+            or bool(old_budget.get("terminal_guard_finished_partial"))
+        ):
+            return False
+    try:
+        recovered_revision = int(recovery.get("from_revision"))
+    except (TypeError, ValueError):
+        return False
+    return (
+        str(recovery.get("authority") or "").strip()
+        == _HOST_TARGET_RECOVERY_AUTHORITY
+        and str(recovery.get("from_terminal_status") or "").strip().lower()
+        == old_terminal
+        and isinstance(recovery.get("finished_partial"), bool | type(None))
+        and recovered_revision == old_revision
+        and bool(str(recovery.get("checkpoint_id") or "").strip())
+    )
+
+
 def validate_host_target_state_transition(
     existing: Mapping[str, Any] | None,
     incoming: Mapping[str, Any],
@@ -115,33 +180,15 @@ def validate_host_target_state_transition(
             new_terminal == old_terminal
             and new_revision == old_revision
         )
-        new_budget = new.get("budget") if isinstance(new.get("budget"), Mapping) else {}
-        old_budget = old.get("budget") if isinstance(old.get("budget"), Mapping) else {}
-        resume_override = (
-            new_budget.get("operator_resume_budget_override")
-            if isinstance(new_budget.get("operator_resume_budget_override"), Mapping)
-            else {}
-        )
-        override_previous_turns = int(
-            resume_override.get("previous_max_turns") or 0
-        )
-        new_max_turns = int(new_budget.get("max_turns") or 0)
-        max_turns_increased = new_max_turns > int(old_budget.get("max_turns") or 0)
-        if override_previous_turns > 0:
-            max_turns_increased = max_turns_increased or (
-                new_max_turns > override_previous_turns
-            )
-        authorized_budget_resume = (
-            old_terminal == "budget_exhausted"
-            and not new_terminal
-            and new_revision == old_revision
-            and str(new_budget.get("terminal_reopen_authorization") or "")
-            == "operator_resume_budget_increase"
-            and str(new_budget.get("terminal_reopen_from") or "")
-            == "budget_exhausted"
-            and max_turns_increased
-        )
         worker_reconciliation = _is_worker_terminal_reconciliation(
+            old,
+            new,
+            old_terminal=old_terminal,
+            new_terminal=new_terminal,
+            old_revision=old_revision,
+            new_revision=new_revision,
+        )
+        checkpoint_recovery = _is_explicit_checkpoint_recovery(
             old,
             new,
             old_terminal=old_terminal,
@@ -152,7 +199,7 @@ def validate_host_target_state_transition(
         if (
             not same_terminal_checkpoint
             and not worker_reconciliation
-            and not authorized_budget_resume
+            and not checkpoint_recovery
         ):
             raise ContractViolation(
                 "terminal host target state is immutable: "
@@ -200,6 +247,7 @@ def validate_host_target_state_transition(
 
 
 __all__ = [
+    "RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES",
     "TERMINAL_HOST_TARGET_STATUSES",
     "host_target_state_revision",
     "validate_host_target_state_transition",

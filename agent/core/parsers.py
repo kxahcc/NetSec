@@ -3,9 +3,8 @@ from __future__ import annotations
 import json
 import re
 import xml.etree.ElementTree as ET
-from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 from agent.core.common import safe_int
 from agent.core.parser_registry import get_parser
@@ -726,17 +725,6 @@ def parse_curl_headers(text: str) -> list[dict[str, Any]]:
         body = "\n".join(lines[body_start:]).strip()
         if body and _body_looks_textual(headers, body):
             result["body_preview"] = body[:800]
-            forms = _extract_http_forms(body)
-            if forms:
-                # The Host model cannot recover input coverage from a truncated
-                # body preview. Keep the form surface as a small structured
-                # observation extracted from the complete response.
-                result["forms"] = forms
-    response_chain = _http_response_chain(lines)
-    if len(response_chain) > 1:
-        result["response_chain"] = response_chain
-        if any(row.get("redirects_to_auth") for row in response_chain):
-            result["auth_redirect_observed"] = True
     auth = headers.get("www-authenticate", "")
     if auth:
         scheme_match = re.match(r"\s*([A-Za-z][A-Za-z0-9_-]*)", auth)
@@ -746,111 +734,6 @@ def parse_curl_headers(text: str) -> list[dict[str, Any]]:
         if realm_match:
             result["auth_realm"] = realm_match.group(1)
     return [result] if status else []
-
-
-class _HttpFormParser(HTMLParser):
-    """Collect the small form inventory needed by the Host input frontier."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.forms: list[dict[str, Any]] = []
-        self._current: dict[str, Any] | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attributes = {str(key).lower(): value or "" for key, value in attrs}
-        if tag == "form":
-            self._current = {
-                "action": str(attributes.get("action") or ""),
-                "method": str(attributes.get("method") or "GET").upper(),
-                "fields": [],
-            }
-            self.forms.append(self._current)
-            return
-        if self._current is None or tag not in {
-            "input",
-            "button",
-            "select",
-            "textarea",
-        }:
-            return
-        name = str(attributes.get("name") or "").strip()
-        if not name:
-            return
-        field_type = (
-            str(attributes.get("type") or ("submit" if tag == "button" else "text"))
-            .strip()
-            .lower()
-        )
-        fields = self._current["fields"]
-        if isinstance(fields, list):
-            fields.append(
-                {
-                    "name": name,
-                    "type": field_type,
-                    "required": "required" in attributes,
-                    "value": str(attributes.get("value") or "")[:200],
-                }
-            )
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "form":
-            self._current = None
-
-
-def _extract_http_forms(body: str) -> list[dict[str, Any]]:
-    if "<form" not in str(body or "").lower():
-        return []
-    parser = _HttpFormParser()
-    try:
-        parser.feed(str(body or ""))
-    except Exception:  # noqa: BLE001 - malformed HTML is still an observation
-        return []
-    forms = [form for form in parser.forms if form.get("fields")][:24]
-    submit_types = {"submit", "button", "image", "reset"}
-    for form in forms:
-        fields = form.get("fields")
-        fields = fields if isinstance(fields, list) else []
-        if fields and all(
-            str(field.get("type") or "").lower() in submit_types
-            for field in fields
-            if isinstance(field, dict)
-        ):
-            for field in fields:
-                if isinstance(field, dict):
-                    field["type"] = "operation"
-    return forms
-
-
-def _http_response_chain(lines: list[str]) -> list[dict[str, Any]]:
-    """Return status/location pairs without treating a followed login as content."""
-
-    rows: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
-    for line in lines:
-        if line.startswith("HTTP/"):
-            status_match = re.match(r"HTTP/\S+\s+(\d{3})", line)
-            current = {
-                "status": int(status_match.group(1)) if status_match else 0,
-                "location": "",
-            }
-            rows.append(current)
-            continue
-        if current is None or ":" not in line:
-            continue
-        key, value = line.split(":", 1)
-        if key.strip().lower() == "location":
-            current["location"] = value.strip()
-    for row in rows:
-        location = str(row.get("location") or "")
-        row["redirects_to_auth"] = bool(
-            300 <= int(row.get("status") or 0) < 400
-            and re.search(
-                r"(?:^|/)(?:log-?in|sign-?in|auth|session)(?:[/?.?#]|$)",
-                urlparse(urljoin("http://target.invalid/", location)).path,
-                re.IGNORECASE,
-            )
-        )
-    return rows
 
 
 def _body_looks_textual(headers: dict[str, str], body: str) -> bool:

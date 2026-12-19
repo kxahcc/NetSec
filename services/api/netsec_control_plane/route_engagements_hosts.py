@@ -30,6 +30,7 @@ from .app_helpers import (
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     _synchronize_coverage_guidance,
+    claim_ready_ids,
     open_obligation_ids,
     reconcile_host_terminal_outcome,
     settlement_reading,
@@ -156,9 +157,30 @@ def register_engagement_host_routes(
     active_settings: Any,
     active_skill_registry: Any,
     active_store: Any,
+    conversations_view_cache: Any,
+    daemon_engagements_view_cache: Any,
+    engagements_view_cache: Any,
     execution_core_registry: Any,
+    missions_view_cache: Any,
     store: Any,
 ) -> None:
+    def _invalidate_task_catalogs() -> None:
+        """Publish Host lifecycle changes without waiting for catalog TTLs.
+
+        The project badge reads the lightweight Mission catalog while the
+        Cockpit and task center also read conversation and engagement metadata.
+        If a start, cancel, resume or terminal completion leaves those views
+        cached, the surfaces disagree until their TTLs expire: an executing run
+        can still read "not started", and a cancelled Host mission can still
+        read "completed".  All three cache keys are projections of the same
+        durable Host-run fact, so they are invalidated as one unit.
+        """
+
+        missions_view_cache.invalidate()
+        conversations_view_cache.invalidate()
+        engagements_view_cache.invalidate()
+        daemon_engagements_view_cache.invalidate()
+
     @app.get(
         "/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
     )
@@ -547,6 +569,29 @@ def register_engagement_host_routes(
         loop_status = str(payload.get("status") or "").strip()
         state = HostTargetLoopState.model_validate(payload.get("state") or {})
         original_terminal_status = state.terminal_status
+        # Freeze the IDs recorded by the previous terminal-guard pass. The
+        # reconciliation below is allowed to record newly discovered residual
+        # work for future readers, but that same request must not use those new
+        # IDs to authorize its own completion.
+        recorded_unsubmitted_obligations = set(
+            str(item)
+            for item in state.budget.get(
+                "settlement_unsubmitted_claim_ready_obligation_ids",
+                (),
+            )
+            if str(item)
+        )
+        recorded_unsubmitted_opportunities = set(
+            str(item)
+            for item in state.budget.get(
+                "settlement_unsubmitted_claim_ready_opportunity_ids",
+                (),
+            )
+            if str(item)
+        )
+        original_claim_ready_obligations, original_claim_ready_opportunities = (
+            claim_ready_ids(state)
+        )
         if state.engagement_id != engagement_id or state.host_run_id != run_id:
             raise ContractViolation(
                 "Host target loop completion identity does not match its Host run"
@@ -592,6 +637,7 @@ def register_engagement_host_routes(
             )
         partial_coverage = coverage_disposition in _PARTIAL_COVERAGE_DISPOSITIONS
         settlement = settlement_reading(state)
+        claim_ready_obligations, claim_ready_opportunities = claim_ready_ids(state)
         explicit_deferral_finish = bool(
             loop_status == "finished"
             and coverage_disposition == "finished_with_explicit_deferral"
@@ -609,6 +655,32 @@ def register_engagement_host_routes(
                 )
             )
         )
+        unexpected_claim_ready_ids = [
+            *(
+                obligation_id
+                for obligation_id in dict.fromkeys(
+                    (
+                        *original_claim_ready_obligations,
+                        *claim_ready_obligations,
+                    )
+                )
+                if obligation_id not in recorded_unsubmitted_obligations
+            ),
+            *(
+                opportunity_id
+                for opportunity_id in dict.fromkeys(
+                    (
+                        *original_claim_ready_opportunities,
+                        *claim_ready_opportunities,
+                    )
+                )
+                if opportunity_id not in recorded_unsubmitted_opportunities
+            ),
+        ]
+        if loop_status == "finished" and unexpected_claim_ready_ids:
+            raise ContractViolation(
+                "Host target loop cannot finish with unrecorded claim-ready evidence"
+            )
         if loop_status == "finished" and partial_coverage and not truthful_partial_finish:
             raise ContractViolation(
                 "Host target loop cannot finish with a partial coverage disposition; "
@@ -700,6 +772,7 @@ def register_engagement_host_routes(
             },
             outcome=outcome,
         )
+        _invalidate_task_catalogs()
         reconciled_payload = host_target_event_payload(
             state,
             node_id="finish",
@@ -827,7 +900,11 @@ def register_engagement_host_routes(
         request: HostRunStartRequest,
     ) -> HostRunStartResponse:
         record = active_store.get_host_run(engagement_id, run_id)
-        if record.status.value == "prepared":
+        checkpoint_recovery = bool(record.resume_checkpoint_id)
+        if record.status.value == "prepared" or (
+            checkpoint_recovery
+            and record.status.value in {"running", "paused"}
+        ):
             _require_configured_model_role(
                 active_model_config_store,
                 "host_pentest",
@@ -839,6 +916,7 @@ def register_engagement_host_routes(
                 reason="activate_host_mission_graph",
                 start_runtime=True,
             )
+            _invalidate_task_catalogs()
         return HostRunStartResponse(engagement_id=engagement_id, host_run=record)
     @app.post("/engagements/{engagement_id}/host-runs/{run_id}:cancel", response_model=HostRunCancelResponse)
     def cancel_host_run(
@@ -853,6 +931,7 @@ def register_engagement_host_routes(
             reason=request.reason,
             terminate_process=request.terminate_process,
         )
+        _invalidate_task_catalogs()
         execution_core_registry.cancel(
             run_id,
             reason=request.reason or "operator cancelled Host run",
@@ -876,35 +955,7 @@ def register_engagement_host_routes(
             checkpoint=request.checkpoint,
             actor=request.actor_id,
         )
-        if request.max_turns is not None:
-            stored_state = active_store.get_host_target_state(engagement_id, run_id)
-            if not isinstance(stored_state, Mapping):
-                raise ContractViolation(
-                    "resume budget override requires a persisted Host target state"
-                )
-            state = HostTargetLoopState.model_validate(dict(stored_state))
-            previous_max_turns = int(state.budget.get("max_turns") or 0)
-            if request.max_turns <= previous_max_turns:
-                raise ContractViolation(
-                    "resume max_turns must increase the persisted Host budget: "
-                    f"{previous_max_turns} -> {request.max_turns}"
-                )
-            state.budget["max_turns"] = request.max_turns
-            state.budget["effective_turn_limit"] = max(
-                request.max_turns,
-                int(state.budget.get("proof_tail_end_turn") or 0),
-            )
-            state.budget["operator_resume_budget_override"] = {
-                "max_turns": request.max_turns,
-                "previous_max_turns": previous_max_turns,
-                "actor_id": request.actor_id,
-                "reason": "operator resumed a terminal checkpoint with more turns",
-            }
-            active_store.save_host_target_state(
-                engagement_id,
-                run_id,
-                state.model_dump(mode="json"),
-            )
+        _invalidate_task_catalogs()
         record = _initialize_prepared_host_graph(
             record,
             actor_id=request.actor_id,

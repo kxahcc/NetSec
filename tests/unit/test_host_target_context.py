@@ -14,6 +14,7 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
     HostTargetPromptModelAdapter,
     _bounded_turn_context,
     _current_turn_context,
+    _csrf_tool_contract,
     _proof_frontier_rows,
     _provider_history_projection,
     _transcript_char_breakdown,
@@ -27,6 +28,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     bounded_typed_evidence_facts,
     compact_host_target_transcript,
     priority_typed_evidence_facts,
+    settlement_reading,
     validate_agent_decision_turn,
 )
 from netsec_agent_framework.domain_ledger import (  # noqa: E402
@@ -52,6 +54,22 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_csrf_contract_requires_the_same_independent_state_oracle() -> None:
+    contract = _csrf_tool_contract(
+        "http://target.test/account/password",
+        "POST",
+        "password_new",
+    )
+    template = contract["tool_arguments_template"]
+
+    assert template["baseline"]["url"] == (
+        "<independent read-only state oracle; repeat exactly after rollback>"
+    )
+    assert template["readback"]["url"] == "<exact baseline state-oracle request>"
+    assert "same oracle" in contract["state_oracle_contract"]["changed_request"]
+    assert "must match" in contract["state_oracle_contract"]["rule"]
 
 
 def test_provider_history_projection_keeps_facts_and_bounds_old_messages() -> None:
@@ -417,6 +435,43 @@ def test_coverage_context_uses_the_canonical_debt_counts() -> None:
     )
 
 
+def test_benchmark_context_makes_the_objective_contract_primary() -> None:
+    state = _state(
+        objective_scope={
+            "benchmark_mode": True,
+            "proof_channels": ["http://proof.test/upload"],
+        },
+        objective_contract={
+            "adapter_id": "generic.adapter",
+            "target": "http://target.test/",
+            "success_assertions": ["proof accepted"],
+            "proof_channel": "http://proof.test/upload",
+        },
+    )
+
+    prompt = HostTargetPromptAssembler()(state)
+    context = json.loads(prompt.context_message["content"])
+
+    assert "Benchmark/objective mode" in prompt.messages[0]["content"]
+    assert "benchmark adapter supplied" in prompt.messages[0]["content"]
+    assert "omit obligation_id" in prompt.messages[0]["content"].lower()
+    assert "never send the placeholder labels as literal keys" in (
+        prompt.messages[0]["content"]
+    )
+    assert context["objective_contract"]["adapter_id"] == "generic.adapter"
+    assert context["objective_outcome"]["status"] == "open"
+
+
+def test_ordinary_context_omits_benchmark_objective_fields() -> None:
+    prompt = HostTargetPromptAssembler()(_state())
+    context = json.loads(prompt.context_message["content"])
+
+    assert "Benchmark/objective mode" not in prompt.messages[0]["content"]
+    assert "objective_contract" not in context
+    assert "objective_outcome" not in context
+    assert "proof_deliveries" not in context
+
+
 def test_final_window_treats_successful_visit_as_completed_discovery() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     state = _state(
@@ -439,6 +494,33 @@ def test_final_window_treats_successful_visit_as_completed_discovery() -> None:
     assert context["finish_readiness"]["blocking_debt_count"] == 0
     assert context["finish_readiness"]["deferred_debt_count"] == 0
     assert "finish" in context["finish_readiness"]["policy"]
+
+
+def test_settlement_readiness_exposes_exact_blocking_debt_ids() -> None:
+    state = _state(
+        turn_index=20,
+        obligations={},
+        input_points=[
+            {
+                "endpoint": "http://target.test/search",
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+            }
+        ],
+        budget={"max_turns": 20, "settlement_mode": True},
+    )
+    context = _current_turn_context(state)
+    expected = {
+        str(row.get("debt_id") or "")
+        for row in settlement_reading(state)["blocking_debts"]
+    }
+
+    assert context["finish_readiness"]["blocking_debt_count"] == len(expected)
+    assert {
+        str(row.get("debt_id") or "")
+        for row in context["finish_readiness"]["blocking_targets"]
+    } == expected
 
 
 def test_settlement_keeps_provider_prefix_byte_stable() -> None:
@@ -1121,8 +1203,20 @@ def test_coverage_window_keeps_proof_frontier_ahead_of_surface_bookkeeping() -> 
     kinds = [row["kind"] for row in coverage_debt]
 
     assert kinds[:3] == ["proof", "evidence_triage", "mechanism"]
+    assert all(str(row.get("debt_id") or "").strip() for row in coverage_debt)
     assert any(row.get("class") == "xss" for row in coverage_debt)
-    assert kinds.index("mechanism") < kinds.index("surface_review")
+    # Unreviewed input debt has its own exact-unit projection below; repeating
+    # the same rows in coverage_debt only inflated the volatile prompt tail.
+    assert "surface_review" not in kinds
+    assert _current_turn_context(state)["unreviewed_input_units"]
+    settlement_ids = {
+        str(row.get("debt_id") or "")
+        for key in ("blocking_debts", "deferrable_debts")
+        for row in settlement_reading(state).get(key) or ()
+    }
+    assert {
+        str(row["debt_id"]) for row in coverage_debt
+    }.issubset(settlement_ids)
     actionable = next(
         row for row in coverage_debt if row.get("evidence_refs") == ["ev-xss"]
     )
@@ -1400,6 +1494,9 @@ def test_proof_frontier_exposes_concrete_browser_and_bruteforce_actions() -> Non
     csrf_contract = by_endpoint["/account/password"]["tool_contract"]
     assert csrf_contract["tool_id"] == "http_state_change_workflow"
     assert csrf_contract["tool_arguments_template"]["change"]["method"] == "GET"
+    assert csrf_contract["tool_arguments_template"]["cross_site_origin"].startswith(
+        "https://"
+    )
     assert csrf_contract["tool_arguments_template"]["rollback"]["query_params"]
 
     upload_contract = by_endpoint["/upload"]["tool_contract"]
@@ -2534,7 +2631,7 @@ def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() 
     assert report["transcript_chars_after"] < report["transcript_chars_before"]
 
 
-def test_provider_history_projection_honours_the_transcript_ceiling() -> None:
+def test_provider_history_projection_compacts_before_the_transcript_ceiling() -> None:
     transcript = [
         {
             "role": "user" if index % 2 else "assistant",
@@ -2551,11 +2648,12 @@ def test_provider_history_projection_honours_the_transcript_ceiling() -> None:
 
     _projected, report = _provider_history_projection(
         transcript,
-        max_chars_before_compaction=1_077_120,
+        max_chars_before_compaction=316_800,
     )
 
-    assert report["history_projection_chunk_count"] == 0
-    assert report["history_projection_compacted_messages"] == 0
+    assert report["history_projection_chunk_count"] > 0
+    assert report["history_projection_compacted_messages"] > 0
+    assert report["history_projection_saved_chars"] > 0
 
     prompt = HostTargetPromptAssembler()(
         _state(
@@ -2563,8 +2661,9 @@ def test_provider_history_projection_honours_the_transcript_ceiling() -> None:
             budget={"transcript_max_tokens": 316_800},
         )
     )
-    assert prompt.segment_metrics["history_projection_chunk_count"] == 0
-    assert prompt.segment_metrics["history_projection_compacted_messages"] == 0
+    assert prompt.segment_metrics["history_projection_chunk_count"] > 0
+    assert prompt.segment_metrics["history_projection_compacted_messages"] > 0
+    assert prompt.segment_metrics["history_projection_saved_chars"] > 0
 
 
 def test_provider_history_projection_still_compacts_a_small_transcript_ceiling() -> None:
@@ -2587,7 +2686,7 @@ def test_provider_history_projection_still_compacts_a_small_transcript_ceiling()
     assert prompt.segment_metrics["history_projection_compacted_messages"] > 0
 
 
-def test_r180_transcript_uses_the_configured_full_workset_without_projection() -> None:
+def test_r180_keeps_the_durable_workset_but_bounds_the_provider_projection() -> None:
     fixture = ROOT / "docs" / "r180-final-state.json.gz"
     with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
         payload = json.load(handle)
@@ -2596,8 +2695,10 @@ def test_r180_transcript_uses_the_configured_full_workset_without_projection() -
     prompt = HostTargetPromptAssembler()(state)
 
     assert state.budget["transcript_max_tokens"] == 316_800
-    assert prompt.segment_metrics["history_projection_chunk_count"] == 0
-    assert prompt.segment_metrics["history_projection_compacted_messages"] == 0
+    assert state.budget["transcript_max_tokens"] == 316_800
+    assert len(state.transcript) > 0
+    assert prompt.segment_metrics["history_projection_chunk_count"] > 0
+    assert prompt.segment_metrics["history_projection_compacted_messages"] > 0
 
 
 def test_host_compaction_can_keep_only_the_recent_quarter() -> None:

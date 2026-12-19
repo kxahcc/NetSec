@@ -242,6 +242,7 @@ _SHAPE_REQUIREMENTS: dict[str, tuple[str, str]] = {
     "session_cookie_script_access": (DEPTH_L5, "artifact_recheck"),
     "session_replay_success": (DEPTH_L5, "differential"),
     "session_fixation_signal": (DEPTH_L5, "differential"),
+    "session_identifier_sequence_observation": (DEPTH_L5, "artifact_recheck"),
     "impact_readback": (DEPTH_L5, "artifact_recheck"),
     "cross_identity": (DEPTH_L4, "counter_identity"),
     "differential": (DEPTH_L4, "differential"),
@@ -422,6 +423,11 @@ def infer_evidence_shapes(item: Mapping[str, Any]) -> tuple[str, ...]:
             "session fixation",
             "preseeded session",
         )),
+        ("session_identifier_sequence_observation", (
+            "session_identifier_sequence_observation",
+            "session identifier sequence",
+            "predictable session identifier sequence",
+        )),
         ("unauthenticated_reachable", (
             "unauthenticated",
             "unauthenticated_reachable",
@@ -515,6 +521,7 @@ def infer_evidence_shapes(item: Mapping[str, Any]) -> tuple[str, ...]:
                 "session_cookie_script_access",
                 "session_replay_success",
                 "session_fixation_signal",
+                "session_identifier_sequence_observation",
                 "timing",
                 "unauthenticated_reachable",
                 "response_bound",

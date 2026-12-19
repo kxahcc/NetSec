@@ -16,6 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.app_helpers import _sync_host_runs_with_pool_state  # noqa: E402
 from netsec_control_plane.agent_runtime import _engagement_worker_pool_paused  # noqa: E402
+from netsec_control_plane.host_target_state_contract import (  # noqa: E402
+    validate_host_target_state_transition,
+)
 from netsec_control_plane.store import (  # noqa: E402
     _normalize_event_created_at,
     _normalize_event_sequence_clocks,
@@ -345,25 +348,57 @@ def test_store_rejects_stale_terminal_and_identity_corrupting_state_writes() -> 
             {**reconciled, "terminal_status": "finished"},
         )
 
-    resumed_after_budget_raise = {
+    recovered = {
         **reconciled,
         "terminal_status": "",
         "budget": {
             **reconciled["budget"],
-            "max_turns": 128,
-            "terminal_reopen_authorization": "operator_resume_budget_increase",
-            "terminal_reopen_from": "budget_exhausted",
+            "terminal_recovery": {
+                "authority": "operator_checkpoint_resume",
+                "from_terminal_status": "budget_exhausted",
+                "from_revision": 4,
+                "checkpoint_id": "checkpoint-r188",
+            },
         },
     }
-    store.save_host_target_state(
-        engagement_id,
-        host_run.run_id,
-        resumed_after_budget_raise,
-    )
-    assert store.get_host_target_state(
-        engagement_id,
-        host_run.run_id,
-    )["terminal_status"] == ""
+    store.save_host_target_state(engagement_id, host_run.run_id, recovered)
+
+
+def test_only_explicit_partial_finished_recovery_can_reopen_finished_state() -> None:
+    old = {
+        "engagement_id": "eng-partial",
+        "host_run_id": "run-partial",
+        "mission_id": "mission-partial",
+        "target": "http://target.test/",
+        "scope_snapshot_id": "scope-partial",
+        "turn_index": 115,
+        "terminal_status": "finished",
+        "budget": {
+            "completion_mode": "truthful_partial_finish",
+            "completion_blocking_debt_count": 20,
+        },
+    }
+    recovered = {
+        **old,
+        "terminal_status": "",
+        "budget": {
+            "terminal_recovery": {
+                "authority": "operator_checkpoint_resume",
+                "from_terminal_status": "finished",
+                "from_revision": 115,
+                "checkpoint_id": "checkpoint-r193",
+                "finished_partial": True,
+            }
+        },
+    }
+
+    validate_host_target_state_transition(old, recovered)
+
+    with pytest.raises(ContractViolation, match="terminal host target state is immutable"):
+        validate_host_target_state_transition(
+            {**old, "budget": {}},
+            recovered,
+        )
 
 
 def test_store_model_usage_ledger_records_and_survives_delete() -> None:

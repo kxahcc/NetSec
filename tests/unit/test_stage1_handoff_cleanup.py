@@ -77,6 +77,16 @@ def test_prepare_host_runs_cancels_superseded_stage1_ready_task() -> None:
         },
     )
     enrichment_task_id = enrichment.json()["task"]["task_id"]
+    leased = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{enrichment_task_id}:lease",
+        json={
+            "holder_id": "stage1-test-worker",
+            "ttl_seconds": 120,
+            "actor_id": "operator",
+            "note": "lease before Stage 2 handoff",
+        },
+    )
+    assert leased.status_code == 200
     stage2_judge = client.post(
         f"/engagements/{engagement_id}/agent-runtime/tasks",
         json={
@@ -107,6 +117,13 @@ def test_prepare_host_runs_cancels_superseded_stage1_ready_task() -> None:
         item for item in snapshot["tasks"] if item["task_id"] == enrichment_task_id
     )
     assert enrichment_task["status"] == "cancelled"
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    assert any(
+        event["event_type"] == "agent_runtime.task_released"
+        and event["payload"].get("task_id") == enrichment_task_id
+        for event in events
+    ), events
+    assert enrichment_task["lease"]["status"] == "released"
     stage2_judge_task = next(
         item for item in snapshot["tasks"] if item["task_id"] == stage2_judge_task_id
     )

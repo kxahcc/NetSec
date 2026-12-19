@@ -953,6 +953,43 @@ def test_schema_valid_raw_mutation_is_policy_blocked_not_invalid_arguments() -> 
     )
 
 
+def test_declared_proof_delivery_is_not_blocked_as_target_mutation() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict]] = []
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls.append((tool_id, dict(arguments)))
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "proof delivered"},
+                request_arguments=dict(arguments),
+            )
+
+    gateway = Gateway()
+    adapter = HostToolGatewayAdapter(gateway)
+    result = adapter(
+        ({
+            "call_id": "proof-delivery",
+            "tool_id": "curl_http_probe",
+            "arguments": {
+                "url": "http://proof.test/upload",
+                "method": "POST",
+                "body": '{"secret":"value"}',
+            },
+        },),
+        _state(
+            objective_scope={
+                "proof_channels": ["http://proof.test/upload"],
+            }
+        ),
+    )[0]
+
+    assert result["status"] == "success"
+    assert gateway.calls[0][0] == "curl_http_probe"
+
+
 def test_prepare_call_can_attach_runtime_session_metadata_before_execution() -> None:
     class Gateway:
         def __init__(self) -> None:

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import sys
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +40,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_target_report_readiness,
     _report_section_body,
     _report_writer_full_markdown,
+    _report_writer_required_headings,
     _valid_cvss31_vector,
 )
 from netsec_control_plane import app as app_module  # noqa: E402
@@ -634,6 +636,40 @@ def test_writer_model_usage_reaches_the_engagement_ledger() -> None:
     assert calls[0]["duration_ms"] >= 0
 
 
+def test_english_batched_report_keeps_execution_integrity_heading() -> None:
+    dossier = _dossier(confirmed=2, candidates=2, observations=2)
+    dossier["execution_integrity_rows"] = [
+        {
+            "host_terminal_status": "finished",
+            "failure_owner": "none",
+            "terminal_reason": "completed",
+            "security_classification": "not_a_security_finding",
+        }
+    ]
+
+    provider = _BatchedSchemaProvider()
+    markdown = _report_writer_full_markdown(
+        provider,
+        dossier,
+        "results",
+        "en-US",
+    )
+
+    assert "## Execution Integrity & Target Impact" in markdown
+    assert len(provider.calls) > 1
+
+
+def test_report_required_headings_are_the_rendered_canonical_headings() -> None:
+    required = _report_writer_required_headings(
+        "results",
+        "en-US",
+        include_execution_integrity=True,
+    )
+
+    assert "## Execution Integrity & Target Impact" in required
+    assert "## Execution Integrity and Target Impact" not in required
+
+
 def test_reasoning_only_stream_recovers_through_non_stream_completion() -> None:
     class _ReasoningOnlyStreamProvider:
         def __init__(self) -> None:
@@ -749,6 +785,44 @@ def test_startup_reconciliation_marks_dead_direct_writer_task_deferred(
     assert emitted[0]["payload"]["task_id"] == task.task_id
     assert emitted[0]["payload"]["update"]["status"] == "deferred"
     assert emitted[0]["payload"]["update"]["metadata"]["retryable"] is True
+
+
+def test_startup_reconciliation_does_not_kill_a_writer_launched_after_startup() -> None:
+    cutoff = datetime.now(timezone.utc)
+    task = SimpleNamespace(
+        task_id="task.report.writer.live",
+        worker_kind="report_writer",
+        status="running",
+        created_at=(cutoff + timedelta(seconds=1)).isoformat(),
+        metadata={"report_writer_direct_launch": True},
+    )
+    engagement = SimpleNamespace(engagement_id="eng-live-report")
+    emitted: list[dict] = []
+    runtime = SimpleNamespace(
+        active_store=SimpleNamespace(list_engagements=lambda: (engagement,)),
+        active_model_config_store=object(),
+        report_writer_single_flight_guard=__import__("threading").RLock(),
+    )
+    import netsec_control_plane.app as app_module
+
+    original_runtime = app_module.current_engagement_agent_runtime
+    original_emit = app_module.emit_control_plane_event
+    app_module.current_engagement_agent_runtime = (
+        lambda *_args, **_kwargs: SimpleNamespace(tasks=(task,))
+    )
+    app_module.emit_control_plane_event = (
+        lambda _store, _engagement_id, **kwargs: emitted.append(kwargs)
+    )
+    try:
+        app_module._reconcile_interrupted_report_writer_tasks(
+            runtime=runtime,
+            created_before=cutoff,
+        )
+    finally:
+        app_module.current_engagement_agent_runtime = original_runtime
+        app_module.emit_control_plane_event = original_emit
+
+    assert emitted == []
 
 
 def test_writer_streams_long_reports_and_records_usage() -> None:

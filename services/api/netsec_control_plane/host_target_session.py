@@ -449,6 +449,53 @@ def build_initial_host_target_state(
         "candidate_surfaces": candidate_surfaces,
         "excluded_surface_candidates": excluded_surface_candidates,
     }
+    benchmark_adapter = getattr(
+        handoff.scope_snapshot,
+        "benchmark_adapter",
+        None,
+    )
+    adapter_payload = (
+        benchmark_adapter.model_dump(mode="json")
+        if hasattr(benchmark_adapter, "model_dump")
+        else dict(benchmark_adapter)
+        if isinstance(benchmark_adapter, Mapping)
+        else {}
+    )
+    objective_contract: dict[str, Any] = {}
+    if bool(getattr(handoff.scope_snapshot, "benchmark_mode", False)) and adapter_payload:
+        adapter_target = str(adapter_payload.get("target") or target_value).strip()
+        declared_channels = list(handoff.scope_snapshot.proof_channels)
+        adapter_proof_channel = str(
+            adapter_payload.get("proof_channel")
+            or (declared_channels[0] if len(declared_channels) == 1 else "")
+        ).strip()
+        objective_contract = {
+            "schema_version": "netsec.host_objective_contract/1",
+            "adapter_id": str(adapter_payload.get("adapter_id") or ""),
+            "effect_kind": "",
+            "claim_classes": [],
+            "target": adapter_target,
+            "accepted_target_prefixes": [adapter_target.rstrip("/") + "/"],
+            "method": "",
+            "required_evidence_kinds": [],
+            "success_assertions": list(
+                adapter_payload.get("success_assertions")
+                or (adapter_payload.get("objective"),)
+            ),
+            "proof_channel": adapter_proof_channel,
+            "proof_payload_contract": dict(
+                adapter_payload.get("proof_payload_contract") or {}
+            ),
+            "proof_payload_mode": str(
+                adapter_payload.get("proof_payload_mode") or "required_keys"
+            ),
+            "accepted_claim_kinds": ["finding", "observation", "objective"],
+            "cleanup_requirements": list(
+                adapter_payload.get("cleanup_requirements") or ()
+            ),
+            "created_turn": 0,
+            "updated_turn": 0,
+        }
     return HostTargetLoopState(
         engagement_id=str(host_run.engagement_id),
         mission_id=str(host_run.mission_id or ""),
@@ -467,6 +514,10 @@ def build_initial_host_target_state(
         objective_scope={
             "objective": str(handoff.scope_snapshot.objectives or ""),
             "proof_channels": list(handoff.scope_snapshot.proof_channels),
+            "benchmark_mode": bool(
+                getattr(handoff.scope_snapshot, "benchmark_mode", False)
+            ),
+            "benchmark_adapter": adapter_payload,
             "approved_asset_ids": list(handoff.approved_asset_ids),
             **objective_scope.to_payload(),
             "non_claim_classes": sorted(
@@ -478,6 +529,7 @@ def build_initial_host_target_state(
                 }
             ),
         },
+        objective_contract=objective_contract,
         target_state=target_state,
         hypotheses=[],
         obligations=obligations,

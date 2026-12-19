@@ -251,6 +251,8 @@ def test_class_knowledge_lives_in_one_module() -> None:
     assert class_alias("rce") == class_family("rce") == "command_injection"
     assert class_alias("blind_sqli") == "sqli"
     assert class_alias("weak_credentials") == "default_credentials"
+    assert class_alias("brute_force_authentication") == "brute_force"
+    assert class_alias("credential_brute_force") == "brute_force"
     assert class_alias("xss_reflected") == "xss"
     assert class_alias("unrestricted_file_upload") == "file_upload"
     assert class_alias("unrestricted_file_upload_to_webroot") == "file_upload"

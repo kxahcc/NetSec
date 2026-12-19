@@ -154,7 +154,7 @@ _EVIDENCE_SHAPES = {
     "ssti": "template evaluation differential with target-side computed output",
     "access_control": "second-identity or unauthenticated access differential",
     "session_fixation": "pre-seeded identifier accepted as an established session",
-    "weak_session": "predicted session identifier accepted by a protected target view",
+    "weak_session": "an accepted script/replay/fixation effect, insecure session handling, or an accepted target-issued identifier sequence whose repeated values establish predictability",
     "default_credentials": "target accepts the configured/default credential and establishes a session",
     "auth": "authentication boundary change with a concrete before/after identity effect",
     "brute_force": "bounded repeated credential attempts with distinguishable responses and no throttle/lockout, followed by an independently verified successful credential",
@@ -195,7 +195,7 @@ _ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
         "session_cookie_script_access",
         "session_replay_success",
         "session_fixation_signal",
-        "session_sequence_delta",
+        "session_identifier_sequence_observation",
     ),
     # A directory index or exposed setup/diagnostic page is already content
     # disclosure. Requiring a second readback/differential for the same bytes
@@ -386,12 +386,6 @@ def surface_frontier_priority(
     if normalized_source_kind == "upload_parent_directory":
         score += 80
         reasons.append("target_confirmed_uploaded_child_below_directory")
-    elif normalized_source_kind == "directory_index_child":
-        # The parent response proved that this child is linkable. Exposure is
-        # still decided only after the child is fetched and judged, but a
-        # target-emitted link is stronger than a guessed directory name.
-        score += 64
-        reasons.append("target_index_exposed_child_directory")
     elif str(priority_hint or "").strip().lower() == "high":
         score += 24
         reasons.append("evidence_bound_high_priority_surface")

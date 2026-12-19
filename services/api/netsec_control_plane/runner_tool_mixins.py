@@ -322,6 +322,73 @@ def _extract_html_forms(body: Any) -> list[dict[str, Any]]:
     return forms
 
 
+def _canonicalize_form_body_field_names(
+    body: Any,
+    forms: list[dict[str, Any]],
+) -> tuple[Any, list[str]]:
+    """Align model-written form keys with the actual HTML form contract.
+
+    HTTP form field names are case-sensitive. Models frequently normalize
+    camelCase controls (``txtName``/``mtxMessage``) to lowercase when composing
+    a state workflow. The baseline response already contains the authoritative
+    names, so align only the spelling and no values are invented.
+    """
+
+    canonical: dict[str, str] = {}
+    submit_fields: list[dict[str, Any]] = []
+    for form in forms:
+        for field in form.get("fields") or ():
+            if not isinstance(field, Mapping):
+                continue
+            name = str(field.get("name") or "").strip()
+            if not name:
+                continue
+            canonical[name.casefold()] = name
+            if str(field.get("type") or "").casefold() in {
+                "submit",
+                "button",
+                "image",
+            }:
+                submit_fields.append(dict(field))
+    if not canonical:
+        return body, []
+
+    renamed: list[str] = []
+    if isinstance(body, Mapping):
+        aligned: dict[str, Any] = {}
+        for key, value in body.items():
+            actual = canonical.get(str(key).casefold())
+            if actual and actual != str(key):
+                renamed.append(actual)
+            aligned[actual or str(key)] = value
+        return aligned, sorted(set(renamed))
+    if not isinstance(body, str) or not body.strip():
+        return body, []
+
+    pairs = parse_qsl(body, keep_blank_values=True)
+    aligned_pairs: list[tuple[str, str]] = []
+    present: set[str] = set()
+    for key, value in pairs:
+        actual = canonical.get(key.casefold(), key)
+        if actual != key:
+            renamed.append(actual)
+        aligned_pairs.append((actual, value))
+        present.add(actual.casefold())
+    # A submit control is part of the observed form transport. Supplying its
+    # observed name/value is a spelling correction, not a semantic assertion;
+    # the normal change/readback contract still decides whether it worked.
+    for field in submit_fields:
+        name = str(field.get("name") or "").strip()
+        if not name or name.casefold() in present:
+            continue
+        aligned_pairs.append((name, str(field.get("value") or "")))
+        present.add(name.casefold())
+        renamed.append(name)
+    if not renamed:
+        return body, []
+    return urlencode(aligned_pairs, doseq=True), sorted(set(renamed))
+
+
 def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
     """One line about a capability: what it is for, what it costs to use, where the schema is.
 
@@ -2125,6 +2192,169 @@ class _WebTrafficToolMixin:
         post_change_readback = _normalize_phase(post_change_readback)
         rollback = _normalize_phase(rollback)
         readback = _normalize_phase(readback)
+        cross_site_origin = str(arguments.get("cross_site_origin") or "").strip()
+        if cross_site_origin:
+            parsed_origin = urlparse(cross_site_origin)
+            parsed_change_origin = urlparse(
+                str(change.get("url") or change.get("target") or "")
+            )
+            normalized_origin = (
+                f"{parsed_origin.scheme}://{parsed_origin.netloc}"
+                if parsed_origin.scheme in {"http", "https"} and parsed_origin.netloc
+                else ""
+            )
+            target_origin = (
+                f"{parsed_change_origin.scheme}://{parsed_change_origin.netloc}"
+                if parsed_change_origin.scheme in {"http", "https"}
+                and parsed_change_origin.netloc
+                else ""
+            )
+            if not normalized_origin or not target_origin:
+                return self._synthetic_result(
+                    tool_id="http_state_change_workflow",
+                    status="invalid_arguments",
+                    summary=(
+                        "cross_site_origin must be an absolute http(s) origin and "
+                        "the change request must use an absolute http(s) URL; no "
+                        "mutation was executed."
+                    ),
+                    stdout={
+                        "type": "http_state_change_workflow",
+                        "stage": "preflight",
+                        "error": "cross_site_origin_invalid",
+                        "mutation_executed": False,
+                    },
+                    stderr="cross_site_origin_invalid",
+                    command=(
+                        "web-traffic",
+                        "state-change-workflow",
+                        "cross-site-preflight",
+                    ),
+                    request_arguments=arguments,
+                )
+            if normalized_origin.casefold() == target_origin.casefold():
+                return self._synthetic_result(
+                    tool_id="http_state_change_workflow",
+                    status="invalid_arguments",
+                    summary=(
+                        "cross_site_origin must differ from the target origin; no "
+                        "mutation was executed."
+                    ),
+                    stdout={
+                        "type": "http_state_change_workflow",
+                        "stage": "preflight",
+                        "error": "cross_site_origin_is_same_origin",
+                        "mutation_executed": False,
+                    },
+                    stderr="cross_site_origin_is_same_origin",
+                    command=(
+                        "web-traffic",
+                        "state-change-workflow",
+                        "cross-site-preflight",
+                    ),
+                    request_arguments=arguments,
+                )
+            change_headers = (
+                dict(change.get("headers"))
+                if isinstance(change.get("headers"), Mapping)
+                else {}
+            )
+            cookie_present = any(
+                str(name).casefold() == "cookie" and str(value).strip()
+                for name, value in change_headers.items()
+            )
+            for header_name in ("origin", "referer"):
+                existing = next(
+                    (
+                        str(value)
+                        for name, value in change_headers.items()
+                        if str(name).casefold() == header_name
+                    ),
+                    "",
+                )
+                if existing and existing.casefold() != normalized_origin.casefold():
+                    return self._synthetic_result(
+                        tool_id="http_state_change_workflow",
+                        status="invalid_arguments",
+                        summary=(
+                            f"change.{header_name} conflicts with cross_site_origin; "
+                            "no mutation was executed."
+                        ),
+                        stdout={
+                            "type": "http_state_change_workflow",
+                            "stage": "preflight",
+                            "error": f"cross_site_{header_name}_conflict",
+                            "mutation_executed": False,
+                        },
+                        stderr=f"cross_site_{header_name}_conflict",
+                        command=(
+                            "web-traffic",
+                            "state-change-workflow",
+                            "cross-site-preflight",
+                        ),
+                        request_arguments=arguments,
+                    )
+            change_blob = unquote(
+                json.dumps(change, ensure_ascii=False, default=str)
+            ).casefold()
+            token_present = bool(
+                re.search(
+                    r"(?:csrf_token|user_token|authenticity_token|xsrf_token)"
+                    r"[\"']?\s*[:=]",
+                    change_blob,
+                )
+            )
+            if not cookie_present:
+                return self._synthetic_result(
+                    tool_id="http_state_change_workflow",
+                    status="invalid_arguments",
+                    summary=(
+                        "cross_site_origin requires the change request to carry the "
+                        "existing target session Cookie; no mutation was executed."
+                    ),
+                    stdout={
+                        "type": "http_state_change_workflow",
+                        "stage": "preflight",
+                        "error": "cross_site_session_cookie_required",
+                        "mutation_executed": False,
+                    },
+                    stderr="cross_site_session_cookie_required",
+                    command=(
+                        "web-traffic",
+                        "state-change-workflow",
+                        "cross-site-preflight",
+                    ),
+                    request_arguments=arguments,
+                )
+            if token_present:
+                return self._synthetic_result(
+                    tool_id="http_state_change_workflow",
+                    status="invalid_arguments",
+                    summary=(
+                        "cross_site_origin is incompatible with a change carrying an "
+                        "anti-CSRF token; no mutation was executed."
+                    ),
+                    stdout={
+                        "type": "http_state_change_workflow",
+                        "stage": "preflight",
+                        "error": "cross_site_anti_csrf_token_present",
+                        "mutation_executed": False,
+                    },
+                    stderr="cross_site_anti_csrf_token_present",
+                    command=(
+                        "web-traffic",
+                        "state-change-workflow",
+                        "cross-site-preflight",
+                    ),
+                    request_arguments=arguments,
+                )
+            change_headers = {
+                **change_headers,
+                "Origin": normalized_origin,
+                "Referer": normalized_origin + "/",
+            }
+            change["headers"] = change_headers
+            arguments["change"] = change
         for phase_name, phase_request in (
             ("baseline", baseline),
             ("change", change),
@@ -2210,6 +2440,98 @@ class _WebTrafficToolMixin:
                 command=("web-traffic", "state-change-workflow", ""),
                 request_arguments=arguments,
             )
+        # Before writing, verify that the declared post-rollback readback can
+        # actually distinguish restoration from the mutated state. A rollback
+        # that merely writes a second marker cannot prove cleanup of the first.
+        post_readback_url = str(
+            post_change_readback.get("url")
+            or post_change_readback.get("target")
+            or ""
+        ).strip()
+        rollback_readback_url = str(
+            readback.get("url") or readback.get("target") or ""
+        ).strip()
+        if post_readback_url and rollback_readback_url:
+            post_markers = {
+                str(item).strip()
+                for item in post_change_readback.get("assert_contains") or ()
+                if str(item).strip()
+            }
+            baseline_markers = {
+                str(item).strip()
+                for item in baseline.get("assert_contains") or ()
+                if str(item).strip()
+            }
+            absent_markers = {
+                str(item).strip()
+                for item in readback.get("assert_not_contains") or ()
+                if str(item).strip()
+            }
+            restored_markers = {
+                str(item).strip()
+                for item in readback.get("assert_contains") or ()
+                if str(item).strip()
+            }
+            same_readback_surface = post_readback_url.rstrip("/") == (
+                rollback_readback_url.rstrip("/")
+            )
+            proves_marker_removal = bool(post_markers.intersection(absent_markers))
+            baseline_status = {
+                int(item)
+                for item in baseline.get("assert_status") or ()
+                if str(item).strip().lstrip("-").isdigit()
+            }
+            rollback_status = {
+                int(item)
+                for item in readback.get("assert_status") or ()
+                if str(item).strip().lstrip("-").isdigit()
+            }
+            proves_same_absent_state = bool(
+                baseline_status
+                and baseline_status == rollback_status
+                and proves_marker_removal
+            )
+            proves_baseline_restored = bool(
+                baseline_markers
+                and baseline_markers.issubset(restored_markers)
+            )
+            if post_markers and not (
+                (
+                    same_readback_surface
+                    and (proves_marker_removal or proves_baseline_restored)
+                )
+                or proves_same_absent_state
+            ):
+                summary = (
+                    "Rollback readback cannot prove restoration: repeat the exact "
+                    "post-change readback surface and assert the change marker is "
+                    "absent, or assert the complete baseline identity. No mutation "
+                    "was executed."
+                )
+                return self._synthetic_result(
+                    tool_id="http_state_change_workflow",
+                    status="invalid_arguments",
+                    summary=summary,
+                    stdout={
+                        "type": "http_state_change_workflow",
+                        "stage": "preflight",
+                        "error": "rollback_readback_does_not_prove_restoration",
+                        "mutation_executed": False,
+                        "change_markers": sorted(post_markers),
+                        "baseline_markers": sorted(baseline_markers),
+                        "readback_assert_contains": sorted(restored_markers),
+                        "readback_assert_not_contains": sorted(absent_markers),
+                        "post_change_readback_url": post_readback_url,
+                        "rollback_readback_url": rollback_readback_url,
+                    },
+                    stderr="rollback_readback_does_not_prove_restoration",
+                    command=(
+                        "web-traffic",
+                        "state-change-workflow",
+                        "restoration-preflight",
+                    ),
+                    request_arguments=arguments,
+                )
         if effect_probe and (
             effect_probe_tool_id
             not in {"browser_verify", "interaction_poll"}
@@ -2328,6 +2650,7 @@ class _WebTrafficToolMixin:
             }
             auto_baseline_generated = bool(baseline.get("url"))
         auto_form_token_injected = ""
+        auto_form_fields_aligned: list[str] = []
 
         def _uses_direct_transport(request: Mapping[str, Any]) -> bool:
             return bool(
@@ -2705,6 +3028,17 @@ class _WebTrafficToolMixin:
             )
 
         if change and baseline_snapshot:
+            aligned_body, auto_form_fields_aligned = (
+                _canonicalize_form_body_field_names(
+                    change.get("body"),
+                    _extract_html_forms(
+                        (baseline_snapshot or {}).get("body")
+                    ),
+                )
+            )
+            if auto_form_fields_aligned:
+                change["body"] = aligned_body
+                arguments["change"] = change
             change_body_type = str(
                 change.get("body_type") or "none"
             ).strip().lower()
@@ -2714,6 +3048,7 @@ class _WebTrafficToolMixin:
                 and change_body_type in {"form", "none"}
                 and not change.get("multipart_file")
                 and not change.get("multipart_fields")
+                and not cross_site_origin
             ):
                 token_name, token_value = _extract_html_form_token(
                     baseline_snapshot.get("body")
@@ -3077,9 +3412,19 @@ class _WebTrafficToolMixin:
             "stage": stage,
             "failure_class": "" if ok else stage,
             "next_repair": repair_hint,
+            "cross_site_origin": cross_site_origin,
+            "cross_site_verified": bool(
+                cross_site_origin
+                and ok
+                and change_ok
+                and post_change_ok
+                and readback_ok
+                and restored_to_baseline is True
+            ),
             "credential_mutation": credential_mutation,
             "auto_baseline_generated": auto_baseline_generated,
             "auto_form_token_injected": auto_form_token_injected,
+            "auto_form_fields_aligned": auto_form_fields_aligned,
             "baseline": baseline_snapshot,
             "change": change_snapshot,
             "post_change_readback": post_change_snapshot,

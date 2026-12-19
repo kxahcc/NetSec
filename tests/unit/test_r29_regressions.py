@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -418,6 +419,104 @@ def test_host_resume_clears_only_terminal_target_state_latches() -> None:
     assert saved["budget"]["max_tool_calls"] == 257
     assert saved["budget"]["resume_count"] == 1
     assert "failure_reason" not in saved["budget"]
+    assert saved["budget"]["terminal_recovery"] == {
+        "authority": "operator_checkpoint_resume",
+        "from_terminal_status": "failed",
+        "from_revision": 31,
+        "checkpoint_id": "checkpoint-1",
+        "recovered_at": saved["budget"]["last_resumed_at"],
+    }
+
+
+def test_host_resume_reopens_only_a_truthful_partial_finished_state() -> None:
+    terminal = HostTargetLoopState(
+        engagement_id="eng-r193-partial",
+        host_run_id="host-run-r193-partial",
+        target="http://target.test/",
+        turn_index=115,
+        terminal_status="finished",
+        evidence_refs=["ev-keep"],
+        budget={
+            "tool_calls_used": 193,
+            "max_turns": 96,
+            "max_tool_calls": 256,
+            "effective_turn_limit": 128,
+            "completion_mode": "truthful_partial_finish",
+            "completion_blocking_debt_count": 20,
+            "terminal_guard_finished_partial": True,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 112,
+            "proof_budget_handoff_reason": "proof_turn_budget_exhausted",
+            "max_settlement_turns": 16,
+        },
+    )
+    saved: dict = {}
+    store = SimpleNamespace(
+        get_host_target_state=lambda _engagement, _run: terminal.model_dump(
+            mode="json"
+        ),
+        save_host_target_state=lambda _engagement, _run, state: saved.update(state),
+    )
+
+    resumed = _reset_host_target_state_for_recovery(
+        engagement_id="eng-r193-partial",
+        record=SimpleNamespace(
+            run_id="host-run-r193-partial",
+            resume_checkpoint_id="checkpoint-r193",
+        ),
+        active_store=store,
+    )
+
+    assert resumed is not None
+    assert saved["terminal_status"] == ""
+    assert saved["evidence_refs"] == ["ev-keep"]
+    assert saved["budget"]["tool_calls_used"] == 193
+    assert saved["budget"]["terminal_recovery"]["from_terminal_status"] == "finished"
+    assert saved["budget"]["terminal_recovery"]["finished_partial"] is True
+    assert saved["budget"]["finished_partial_recovery"]["blocking_debt_count"] == 20
+    assert "settlement_mode" not in saved["budget"]
+    assert "proof_budget_handoff_done" not in saved["budget"]
+    assert "completion_mode" not in saved["budget"]
+    assert saved["budget"]["max_turns"] >= 179
+    assert saved["budget"]["max_tool_calls"] >= 577
+    assert "transient_failure_recovery" not in saved["budget"]
+    assert json.loads(saved["transcript"][-1]["content"])["kind"] == (
+        "truthful_partial_recovery_resume"
+    )
+
+    completed = terminal.model_copy(
+        update={
+            "budget": {
+                "tool_calls_used": 193,
+                "max_turns": 96,
+                "max_tool_calls": 256,
+                "completion_mode": "coverage_complete",
+            }
+        }
+    )
+    completed_saved: dict = {}
+    completed_store = SimpleNamespace(
+        get_host_target_state=lambda _engagement, _run: completed.model_dump(
+            mode="json"
+        ),
+        save_host_target_state=lambda _engagement, _run, state: completed_saved.update(
+            state
+        ),
+    )
+
+    completed_resumed = _reset_host_target_state_for_recovery(
+        engagement_id="eng-r193-partial",
+        record=SimpleNamespace(
+            run_id="host-run-r193-partial",
+            resume_checkpoint_id="checkpoint-r193",
+        ),
+        active_store=completed_store,
+    )
+
+    assert completed_resumed is not None
+    assert "terminal_recovery" not in completed_saved["budget"]
+    assert "finished_partial_recovery" not in completed_saved["budget"]
 
 
 def test_host_resume_after_proof_handoff_does_not_reopen_proof_budget() -> None:
@@ -458,25 +557,27 @@ def test_host_resume_after_proof_handoff_does_not_reopen_proof_budget() -> None:
     assert saved["budget"]["settlement_mode"] is True
 
 
-def test_host_resume_after_operator_budget_raise_marks_terminal_reopen() -> None:
+def test_host_resume_reopens_transient_target_unreachable_budget() -> None:
     terminal = HostTargetLoopState(
-        engagement_id="eng-r184-resume",
-        host_run_id="host-run-r184-resume",
+        engagement_id="eng-r29-transient",
+        host_run_id="host-run-r29-transient",
         target="http://target.test/",
-        turn_index=124,
+        turn_index=3,
         terminal_status="budget_exhausted",
         budget={
-            "max_turns": 144,
-            "effective_turn_limit": 144,
-            "settlement_mode": True,
+            "tool_calls_used": 4,
+            "max_turns": 96,
+            "max_tool_calls": 256,
+            "exhausted_reason": "target_unreachable",
+            "terminal_reason": "target_unreachable",
             "proof_budget_handoff_done": True,
-            "proof_budget_handoff_reason": "proof_turn_budget_exhausted",
-            "settlement_basis_max_turns": 96,
-            "settlement_phase_before": "close",
-            "operator_resume_budget_override": {
-                "max_turns": 144,
-                "previous_max_turns": 96,
-            },
+            "proof_budget_handoff_turn": 96,
+            "proof_budget_handoff_reason": "target_unreachable",
+            "settlement_mode": True,
+            "settlement_model_calls_used": 1,
+            "settlement_model_call_limit": 1,
+            "target_unreachable": True,
+            "target_unreachable_streak": 3,
         },
     )
     saved: dict = {}
@@ -486,22 +587,36 @@ def test_host_resume_after_operator_budget_raise_marks_terminal_reopen() -> None
     )
 
     resumed = _reset_host_target_state_for_recovery(
-        engagement_id="eng-r184-resume",
+        engagement_id="eng-r29-transient",
         record=SimpleNamespace(
-            run_id="host-run-r184-resume",
-            resume_checkpoint_id="checkpoint-r184",
+            run_id="host-run-r29-transient",
+            resume_checkpoint_id="checkpoint-transient",
         ),
         active_store=store,
     )
 
     assert resumed is not None
     assert saved["terminal_status"] == ""
-    assert saved["budget"]["max_turns"] == 144
-    assert saved["budget"]["terminal_reopen_authorization"] == (
-        "operator_resume_budget_increase"
+    for key in (
+        "exhausted_reason",
+        "terminal_reason",
+        "proof_budget_handoff_done",
+        "proof_budget_handoff_turn",
+        "proof_budget_handoff_reason",
+        "settlement_mode",
+        "settlement_model_calls_used",
+        "settlement_model_call_limit",
+        "target_unreachable",
+        "target_unreachable_streak",
+    ):
+        assert key not in saved["budget"]
+    assert saved["budget"]["max_turns"] >= 35
+    assert saved["budget"]["max_tool_calls"] >= 260
+    assert saved["budget"]["transient_failure_recovery"]["reason"] == "target_unreachable"
+    assert (
+        saved["budget"]["transient_failure_recovery"]["checkpoint_id"]
+        == "checkpoint-transient"
     )
-    assert saved["budget"]["terminal_reopen_from"] == "budget_exhausted"
-    assert saved["budget"]["settlement_phase_before"] == "validate"
 
 
 def test_host_resume_resets_stale_contract_repair_generation() -> None:

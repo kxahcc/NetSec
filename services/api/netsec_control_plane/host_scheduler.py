@@ -158,13 +158,13 @@ class HostRunScheduler:
         )
 
     def start_host_run(self, engagement_id: str, run_id: str, *, actor: str = "operator") -> HostRunRecord:
-        record = self.store.get_host_run(engagement_id, run_id)
-        if record.status is not HostRunStatus.PREPARED:
-            raise ContractViolation(f"host run {run_id} cannot be started from status {record.status.value}")
-        chain_blocker = self._chain_step_blocker(engagement_id, record)
+        original = self.store.get_host_run(engagement_id, run_id)
+        if original.status is not HostRunStatus.PREPARED:
+            raise ContractViolation(f"host run {run_id} cannot be started from status {original.status.value}")
+        chain_blocker = self._chain_step_blocker(engagement_id, original)
         if chain_blocker:
             raise ContractViolation(chain_blocker)
-        record = self._refresh_chain_evidence(engagement_id, record, actor=actor)
+        record = self._refresh_chain_evidence(engagement_id, original, actor=actor)
         launch = self.executor.start(record)
         now = utc_now()
         updated = record.model_copy(
@@ -180,14 +180,87 @@ class HostRunScheduler:
                 "updated_at": now,
             }
         )
+        try:
+            return self.store.update_host_run(
+                updated,
+                actor=actor,
+                event_type="host_run.started" if launch.result.status is HostRunStatus.RUNNING else "host_run.completed",
+                payload={
+                    "log_artifact_uri": launch.result.log_artifact_uri,
+                    "execution_backend": record.execution_backend,
+                    "graph_entrypoint": record.graph_entrypoint,
+                    "resume_checkpoint_id": record.resume_checkpoint_id,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - startup compensation must run
+            # The executor may already have activated its runtime while the
+            # authoritative run row failed to commit. Best-effort restore the
+            # exact prepared identity so a later resume is possible; if the
+            # store remains unavailable, surface both failures to the caller.
+            try:
+                self.store.update_host_run(
+                    record,
+                    actor=actor,
+                    event_type="host_run.start_compensated",
+                    payload={
+                        "reason": "post_launch_store_commit_failed",
+                        "failed_launch_status": launch.result.status.value,
+                        "error_type": type(exc).__name__,
+                    },
+                )
+            except Exception as compensation_exc:  # noqa: BLE001
+                raise ContractViolation(
+                    "host_run_start_commit_and_compensation_failed:"
+                    f"{type(exc).__name__}:{exc};"
+                    f"compensation={type(compensation_exc).__name__}:{compensation_exc}"
+                ) from exc
+            raise
+
+    def rollback_host_run_start(
+        self,
+        engagement_id: str,
+        run_id: str,
+        *,
+        expected_started_at: datetime,
+        actor: str = "control_plane",
+        reason: str = "post_launch_initialization_failed",
+    ) -> HostRunRecord:
+        """Compensate a start whose subsequent runtime initialization failed.
+
+        ``expected_started_at`` is the start transaction token. Requiring the
+        exact durable timestamp prevents an unrelated old ``running`` record
+        from being rewound by a stale worker.
+        """
+
+        record = self.store.get_host_run(engagement_id, run_id)
+        if record.status not in {HostRunStatus.RUNNING, HostRunStatus.QUEUED}:
+            raise ContractViolation(
+                f"host run {run_id} cannot roll back start from status {record.status.value}"
+            )
+        if record.started_at != expected_started_at:
+            raise ContractViolation(
+                f"host run {run_id} start token does not match durable started_at"
+            )
+        now = utc_now()
+        updated = record.model_copy(
+            update={
+                "status": HostRunStatus.PREPARED,
+                "execution_requested": False,
+                "process_id": None,
+                "exit_code": None,
+                "started_at": None,
+                "completed_at": None,
+                "updated_at": now,
+                "last_message": f"Host Mission start rolled back: {reason}",
+            }
+        )
         return self.store.update_host_run(
             updated,
             actor=actor,
-            event_type="host_run.started" if launch.result.status is HostRunStatus.RUNNING else "host_run.completed",
+            event_type="host_run.start_rolled_back",
             payload={
-                "log_artifact_uri": launch.result.log_artifact_uri,
-                "execution_backend": record.execution_backend,
-                "graph_entrypoint": record.graph_entrypoint,
+                "reason": reason,
+                "previous_status": record.status.value,
                 "resume_checkpoint_id": record.resume_checkpoint_id,
             },
         )

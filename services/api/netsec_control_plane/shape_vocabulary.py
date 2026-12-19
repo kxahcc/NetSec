@@ -32,6 +32,7 @@ EVIDENCE_SHAPE_NAMES: tuple[str, ...] = (
     "session_cookie_script_access",
     "session_replay_success",
     "session_fixation_signal",
+    "session_identifier_sequence_observation",
     "unauthenticated_reachable",
     "response_bound",
     "version_association",

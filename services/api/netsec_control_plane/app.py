@@ -237,6 +237,10 @@ from .host_target_session import (
     host_target_event_payload,
     latest_host_target_state,
 )
+from .host_target_state_contract import (
+    RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES,
+    host_target_state_revision,
+)
 from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
 from .localization import (
     ResponseLanguage,
@@ -5779,6 +5783,55 @@ def _transition_persisted_report(
     _write_report_markdown(transitioned, active_settings=active_settings)
     return transitioned
 
+
+def _finalize_report_writer_draft_if_complete(
+    report: EngagementReportResponse | None,
+    *,
+    actor_id: str,
+    allow_finalize: bool,
+    active_settings,
+    active_store,
+) -> EngagementReportResponse | None:
+    """Finalize a complete writer output through the normal lifecycle.
+
+    Partial reports remain drafts so an incomplete Host settlement can never be
+    presented as a final deliverable. A complete, model/deterministically
+    authored report still traverses draft -> in_review -> final through the same
+    transition function used by the operator path.
+    """
+
+    if (
+        report is None
+        or not allow_finalize
+        or bool(getattr(report, "is_partial", False))
+        or not str(getattr(report, "markdown", "") or "").strip()
+    ):
+        return report
+    current = _report_snapshot_by_id(
+        report.report_id,
+        active_store=active_store,
+    )
+    if current.lifecycle_status == "draft":
+        current = _transition_persisted_report(
+            current.report_id,
+            status="in_review",
+            actor_id=actor_id,
+            note="Report Writer completed with a non-partial settlement snapshot.",
+            active_settings=active_settings,
+            active_store=active_store,
+        )
+    if current.lifecycle_status == "in_review":
+        current = _transition_persisted_report(
+            current.report_id,
+            status="final",
+            actor_id=actor_id,
+            note="Automatically finalized from the complete report-writer snapshot.",
+            active_settings=active_settings,
+            active_store=active_store,
+        )
+    return current
+
+
 def _create_persisted_report_draft(
     live_report: EngagementReportResponse,
     *,
@@ -6567,6 +6620,8 @@ def _fork_host_target_session(
                 "agent_loop": "host_target_session_v1",
                 "target_phase": "observe",
                 "requires_explicit_host_runtime_start": False,
+                "host_run_id": new_run_id,
+                "handoff_id": handoff.handoff_id,
                 "source_host_run_id": source_run.run_id,
                 "source_task_id": source.task_id,
                 "branch_id": branch_id,
@@ -6585,18 +6640,46 @@ def _fork_host_target_session(
             "claim_uncached_remaining",
             "claim_repair_active",
             "claim_repair_obligation_ids",
+            "claim_repair_deferred_obligation_ids",
+            "claim_repair_safe_drafts",
             "claim_repair_tool_turns_remaining",
             "claim_repair_tool_calls_remaining",
+            "claim_contract_failure_counts",
+            "claim_contract_hard_repair_ids",
+            "claim_lane_cooldown_signatures",
+            "claim_lane_cooldown_until_turn",
+            "claim_submission_cooldown_obligation_ids",
+            "claim_submission_cooldown_until_turn",
+            "cross_turn_duplicate_action_suppressed_count",
             "consecutive_model_contract_failures",
             "contract_repair_without_tools",
             "coverage_disposition",
+            "effective_turn_limit",
             "exhausted_reason",
+            "failure_traceback",
+            "failure_type",
             "failure_reason",
+            "last_target_success_turn",
+            "mandatory_proof_checkpoint_signature",
+            "mandatory_proof_deadline_phase",
+            "mandatory_proof_deadline_turn",
+            "mandatory_proof_turns_remaining",
             "model_contract_failures",
             "model_contract_failure_signature",
+            "model_contract_failure_signature_counts",
             "proof_budget_handoff_done",
             "proof_budget_handoff_reason",
             "proof_budget_handoff_turn",
+            "proof_tail_baseline_accepted_count",
+            "proof_tail_baseline_blocking_debt_count",
+            "proof_tail_baseline_debt_count",
+            "proof_tail_baseline_evidence_turn",
+            "proof_tail_end_turn",
+            "proof_tail_granted_turn",
+            "proof_tail_reason",
+            "proof_tail_segments",
+            "proof_tail_turns",
+            "proof_tail_used",
             "resume_count",
             "settlement_basis_engagement_uncached_remaining",
             "settlement_basis_max_turns",
@@ -6609,12 +6692,37 @@ def _fork_host_target_session(
             "settlement_unresolved_obligation_ids",
             "settlement_unreviewed_units",
             "settlement_unvisited_endpoints",
+            "settlement_partial_closeout_turn_reason",
+            "tool_repair_facts",
+            "transient_failure_recovery",
+            # Session identity is bound to the source run id. A fork is a new
+            # Host run identity and must recompute this fingerprint at runner
+            # entry; copying it makes the first worker turn fail closed with
+            # target_session_identity_changed.
+            "session_identity",
+            "session_identity_fingerprint",
+            "preflight_at_start",
+            "runtime_build",
+            "runtime_model",
         }
     }
     budget["max_turns"] = max(
         int(budget.get("max_turns") or 0),
         32,
     )
+    if str(request.metadata.get("fork_mode") or "").strip() == "settlement_only":
+        # A settlement-only fork reuses frozen evidence and must not spend its
+        # fresh turn window rediscovering the target. Freeze proof tools and
+        # expose the same bounded closeout phase used by the normal settle tail.
+        budget["settlement_mode"] = True
+        budget["max_turns"] = 16
+        budget["proof_budget_handoff_done"] = True
+        budget["proof_budget_handoff_turn"] = 0
+        budget["proof_budget_handoff_reason"] = "settlement_only_fork"
+        budget["max_settlement_turns"] = max(
+            int(budget.get("max_settlement_turns") or 0),
+            16,
+        )
     branch_state = source_state.model_copy(
         deep=True,
         update={
@@ -7360,6 +7468,82 @@ class _ReportWriterOutputExhausted(RuntimeError):
 
 
 REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 12288
+_REPORT_WRITER_RESULTS_HEADINGS = {
+    "zh-CN": {
+        "执行摘要": "执行摘要",
+        "范围与授权": "范围与授权",
+        "测试方法与限制": "测试方法与限制",
+        "判定反馈": "判定反馈",
+        "执行完整性与目标影响": "执行完整性与目标影响",
+        "攻击面观测": "攻击面观测",
+        "漏洞发现": "漏洞发现",
+        "修复建议汇总": "修复建议汇总",
+    },
+    "en-US": {
+        "执行摘要": "Executive Summary",
+        "范围与授权": "Scope & Authorization",
+        "测试方法与限制": "Testing Approach & Limitations",
+        "判定反馈": "Judgement Feedback",
+        "执行完整性与目标影响": "Execution Integrity & Target Impact",
+        "Execution Integrity & Target Impact": "Execution Integrity & Target Impact",
+        "攻击面观测": "Attack-Surface Observations",
+        "漏洞发现": "Vulnerability Findings",
+        "修复建议汇总": "Remediation Summary",
+    },
+}
+_REPORT_WRITER_AUDIT_HEADINGS = {
+    "zh-CN": {
+        "过程概述": "过程概述",
+        "执行时间线": "执行时间线",
+        "模型与成本": "模型与成本",
+        "工具调用统计": "工具调用统计",
+        "证据与产物": "证据与产物",
+        "Host 运行记录": "Host 运行记录",
+        "Agent 动作与审计事件": "Agent 动作与审计事件",
+    },
+    "en-US": {
+        "过程概述": "Process Overview",
+        "执行时间线": "Execution Timeline",
+        "模型与成本": "Model & Cost",
+        "工具调用统计": "Tool Usage Statistics",
+        "证据与产物": "Evidence & Artifacts",
+        "Host 运行记录": "Host Run Records",
+        "Agent 动作与审计事件": "Agent Actions & Audit Events",
+    },
+}
+
+
+def _report_writer_required_headings(
+    kind: str,
+    response_language: str,
+    *,
+    include_execution_integrity: bool,
+) -> list[str]:
+    language = "zh-CN" if response_language == "zh-CN" else "en-US"
+    headings = (
+        _REPORT_WRITER_RESULTS_HEADINGS[language]
+        if kind == "results"
+        else _REPORT_WRITER_AUDIT_HEADINGS[language]
+    )
+    keys = (
+        (
+            "执行摘要",
+            "范围与授权",
+            "测试方法与限制",
+            "判定反馈",
+            *(
+                ("执行完整性与目标影响",)
+                if include_execution_integrity
+                else ()
+            ),
+            "攻击面观测",
+            "漏洞发现",
+            "修复建议汇总",
+        )
+        if kind == "results"
+        else tuple(headings)
+    )
+    return [f"## {headings[key]}" for key in keys]
 REPORT_WRITER_CONFIRMED_FINDING_BATCH = 2
 REPORT_WRITER_CANDIDATE_FINDING_BATCH = 4
 
@@ -7543,12 +7727,11 @@ def _report_writer_full_markdown(
             )
         )
         user = "完整事实上下文（请据此生成完整测试结果报告，不要遗漏任何发现）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
-        required = [
-            "## 执行摘要", "## 范围与授权", "## 测试方法与限制",
-            "## 判定反馈", "## 攻击面观测", "## 漏洞发现", "## 修复建议汇总",
-        ]
-        if has_execution_integrity:
-            required.insert(4, "## 执行完整性与目标影响")
+        required = _report_writer_required_headings(
+            kind,
+            response_language,
+            include_execution_integrity=has_execution_integrity,
+        )
         if not zh:
             findings_heading = "## Vulnerability Findings"
             observations_heading = "## Attack-Surface Observations"
@@ -7611,13 +7794,6 @@ def _report_writer_full_markdown(
                 )
             )
             user = "Complete factual context (generate the full test report from it, do not omit any finding):\n" + _json_dumps_readable(_readable_results_dossier(dossier))
-            required = [
-                "## Executive Summary", "## Scope & Authorization", "## Testing Approach & Limitations",
-                "## Judgement Feedback", "## Attack-Surface Observations",
-                "## Vulnerability Findings", "## Remediation Summary",
-            ]
-            if has_execution_integrity:
-                required.insert(4, "## Execution Integrity and Target Impact")
     else:
         findings_heading = ""
         observations_heading = ""
@@ -7639,10 +7815,11 @@ def _report_writer_full_markdown(
             "- 禁止出现内部标识符：task_id、eng_、host_stage、reportdoc_、mission_、conversation_id、rpt_、artifact 绝对路径等。"
         )
         user = "完整过程事实（请据此生成完整过程审计报告）：\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
-        required = [
-            "## 过程概述", "## 执行时间线", "## 模型与成本", "## 工具调用统计",
-            "## 证据与产物", "## Host 运行记录", "## Agent 动作与审计事件",
-        ]
+        required = _report_writer_required_headings(
+            kind,
+            response_language,
+            include_execution_integrity=False,
+        )
         if not zh:
             system = (
                 "You are a security assessment platform audit report writer. Based on the process facts, "
@@ -7656,10 +7833,6 @@ def _report_writer_full_markdown(
                 "Never expose internal identifiers: task_id, eng_, host_stage, reportdoc_, mission_, conversation_id, rpt_, artifact absolute paths, etc."
             )
             user = "Complete process facts (generate the full process audit report from it):\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
-            required = [
-                "## Process Overview", "## Execution Timeline", "## Model & Cost", "## Tool Usage Statistics",
-                "## Evidence & Artifacts", "## Host Run Records", "## Agent Actions & Audit Events",
-            ]
 
     forbidden = (
         "finding_id", "task_id", "host_stage", "eng_", "reportdoc_", "mission_",
@@ -8485,25 +8658,9 @@ def _report_writer_full_markdown(
                 for name, instructions, facts in sections
             ]
             bodies = _narrative_bodies(list(sections))
-            results_heading_map = (
-                {
-                    "执行摘要": "Executive Summary",
-                    "范围与授权": "Scope & Authorization",
-                    "测试方法与限制": "Testing Approach & Limitations",
-                    "判定反馈": "Judgement Feedback",
-                    "Execution Integrity & Target Impact": "Execution Integrity & Target Impact",
-                    "修复建议汇总": "Remediation Summary",
-                }
-                if not zh
-                else {
-                    "执行摘要": "执行摘要",
-                    "范围与授权": "范围与授权",
-                    "测试方法与限制": "测试方法与限制",
-                    "判定反馈": "判定反馈",
-                    "执行完整性与目标影响": "执行完整性与目标影响",
-                    "修复建议汇总": "修复建议汇总",
-                }
-            )
+            results_heading_map = _REPORT_WRITER_RESULTS_HEADINGS[
+                "zh-CN" if zh else "en-US"
+            ]
             observation_lines = [
                 "| "
                 + " | ".join(
@@ -8589,27 +8746,9 @@ def _report_writer_full_markdown(
         ]
         project = str(dossier.get("project_name") or audit_facts.get("项目名") or "安全评估项目").strip()
         title_suffix = "过程审计报告" if zh else "Process Audit Report"
-        audit_heading_map = (
-            {
-                "过程概述": "Process Overview",
-                "执行时间线": "Execution Timeline",
-                "模型与成本": "Model & Cost",
-                "工具调用统计": "Tool Usage Statistics",
-                "证据与产物": "Evidence & Artifacts",
-                "Host 运行记录": "Host Run Records",
-                "Agent 动作与审计事件": "Agent Actions & Audit Events",
-            }
-            if not zh
-            else {
-                "过程概述": "过程概述",
-                "执行时间线": "执行时间线",
-                "模型与成本": "模型与成本",
-                "工具调用统计": "工具调用统计",
-                "证据与产物": "证据与产物",
-                "Host 运行记录": "Host 运行记录",
-                "Agent 动作与审计事件": "Agent 动作与审计事件",
-            }
-        )
+        audit_heading_map = _REPORT_WRITER_AUDIT_HEADINGS[
+            "zh-CN" if zh else "en-US"
+        ]
         pieces = [f"# {project} {title_suffix}", ""]
         audit_bodies = _narrative_bodies(list(audit_sections))
         for heading, _instructions, _facts in audit_sections:
@@ -8623,7 +8762,7 @@ def _report_writer_full_markdown(
     # Large reports are always composed from bounded calls.  The former
     # one-shot path reliably ended exactly at the 16K completion cap and then
     # retried the same impossible request three times.
-    if complexity > 4 or len(user) > 20000:
+    if confirmed_total > 1 or complexity > 4 or len(user) > 20000:
         try:
             markdown = _sanitize_report_internal_identifiers(_batched_markdown())
             _validate(markdown)
@@ -9282,6 +9421,46 @@ def _cancel_superseded_stage1_tasks(
                 },
             },
         )
+        lease = task.lease
+        lease_status = (
+            str(lease.get("status") or "")
+            if isinstance(lease, Mapping)
+            else str(getattr(lease, "status", "") or "")
+        )
+        if lease is not None and lease_status == "active":
+            released_task = task_with_release(
+                task,
+                AgentRuntimeTaskReleaseRequest(
+                    status="cancelled",
+                    actor_id="system:stage2_handoff",
+                    reason="superseded by Stage 2 Host handoff",
+                    metadata={
+                        "superseded_by_stage2": True,
+                        "superseded_without_execution": bool(never_executed),
+                    },
+                ),
+            )
+            emit_control_plane_event(
+                active_store,
+                engagement_id,
+                event_type="agent_runtime.task_released",
+                actor="system:stage2_handoff",
+                run_id=task.host_run_id,
+                mission_id=task.mission_id,
+                conversation_id=task.conversation_id,
+                graph_run_id=task.graph_run_id,
+                payload={
+                    "task_id": task.task_id,
+                    "status": "cancelled",
+                    "lease": (
+                        released_task.lease.model_dump(mode="json")
+                        if released_task.lease is not None
+                        else None
+                    ),
+                    "reason": "superseded by Stage 2 Host handoff",
+                    "metadata": released_task.metadata,
+                },
+            )
         cancelled.append(task.task_id)
     return tuple(cancelled)
 
@@ -9473,11 +9652,97 @@ def _reset_host_target_state_for_recovery(
     except ValueError:
         return None
     budget = dict(state.budget) if isinstance(state.budget, dict) else {}
-    previous_terminal_status = state.terminal_status
+    previous_terminal_status = str(state.terminal_status or "").strip().lower()
     terminal_reason = " ".join(
         str(budget.get(key) or "")
         for key in ("failure_reason", "exhausted_reason", "coverage_disposition")
     ).lower()
+    transient_target_recovery = (
+        previous_terminal_status == "budget_exhausted"
+        and "target_unreachable" in terminal_reason
+    )
+    finished_partial_recovery = (
+        previous_terminal_status == "finished"
+        and (
+            str(budget.get("completion_mode") or "").strip().lower()
+            == "truthful_partial_finish"
+            or bool(budget.get("terminal_guard_finished_partial"))
+        )
+    )
+    finished_partial_blocking_debt_count = int(
+        budget.get("completion_blocking_debt_count") or 0
+    )
+    if transient_target_recovery or finished_partial_recovery:
+        # A target can be unreachable because of a tunnel/environment outage
+        # before the proof loop has done meaningful work. Settlement then marks
+        # the proof budget as handed off. Keep that one-way boundary for normal
+        # resumes, but an explicit operator checkpoint recovery of this narrow
+        # environmental terminal reason must clear the stale settlement latch or
+        # the runner returns budget_exhausted before making a model turn.
+        for key in (
+            "proof_budget_handoff_done",
+            "proof_budget_handoff_turn",
+            "proof_budget_handoff_reason",
+            "settlement_mode",
+            "settlement_phase_before",
+            "settlement_model_call_limit",
+            "settlement_model_calls_used",
+            "settlement_token_reserve",
+            "settlement_basis_per_run_token_budget",
+            "settlement_basis_max_turns",
+            "settlement_basis_engagement_uncached_remaining",
+            "max_settlement_turns",
+            "settlement_model_partial_finish",
+            "settlement_auto_finish_reason",
+            "terminal_guard_finished_partial",
+            "terminal_guard_completion_safe",
+            "terminal_guard_partial_budget_exhausted",
+            "completion_mode",
+            "completion_blocking_debt_count",
+            "completion_deferred_debt_count",
+            "completion_explicit_deferral_debt_count",
+            "completion_explicit_deferrals",
+            "coverage_disposition",
+            "effective_turn_limit",
+            "settlement_unresolved_obligation_ids",
+            "settlement_unresolved_coverage_gap_count",
+            "settlement_unresolved_coverage_requirements",
+            "settlement_unreviewed_units",
+            "settlement_unvisited_endpoints",
+            "target_unreachable",
+            "target_unreachable_streak",
+            "target_unreachable_last_call_ids",
+            "target_unreachable_last_evidence_refs",
+            "auto_claim_promotion_fingerprints",
+            "auto_claim_promotion_count",
+            "semantic_duplicate_submit_signature",
+            "semantic_duplicate_submit_semantic_signature",
+            "semantic_duplicate_submit_count",
+            "semantic_duplicate_breaker_tripped",
+            "semantic_duplicate_breaker_turn",
+            "terminal_claim_resubmission_count",
+            "claim_submission_cooldown_until_turn",
+            "claim_submission_cooldown_obligation_ids",
+            "claim_lane_cooldown_until_turn",
+            "claim_lane_deferred_reason",
+        ):
+            budget.pop(key, None)
+        if transient_target_recovery:
+            budget["transient_failure_recovery"] = {
+                "authority": "operator_checkpoint_resume",
+                "terminal_status": previous_terminal_status,
+                "reason": "target_unreachable",
+                "checkpoint_id": str(record.resume_checkpoint_id).strip(),
+                "recovered_at": datetime.now(timezone.utc).isoformat(),
+            }
+    if finished_partial_recovery:
+        budget["finished_partial_recovery"] = {
+            "authority": "operator_checkpoint_resume",
+            "terminal_status": previous_terminal_status,
+            "blocking_debt_count": finished_partial_blocking_debt_count,
+            "checkpoint_id": str(record.resume_checkpoint_id).strip(),
+            "recovered_at": datetime.now(timezone.utc).isoformat(),
+        }
     reset_contract_repair = any(
         marker in terminal_reason
         for marker in ("contract_repair", "no_progress", "without_calls")
@@ -9497,6 +9762,7 @@ def _reset_host_target_state_for_recovery(
         "claim_repair_tool_turns_remaining",
         "settlement_forced_finish_reason",
         "coverage_disposition",
+        "terminal_reason",
     )
     for key in repair_runtime_keys:
         budget.pop(key, None)
@@ -9525,18 +9791,9 @@ def _reset_host_target_state_for_recovery(
     # graph/task after an interruption, but it must never reopen target tools or
     # grant another proof window.  Before that boundary, a bounded continuation
     # window is useful for interrupted target work.
-    resume_override = budget.get("operator_resume_budget_override")
-    resume_override = (
-        dict(resume_override) if isinstance(resume_override, Mapping) else {}
-    )
-    operator_budget_resume = bool(
-        int(resume_override.get("max_turns") or 0)
-        > int(resume_override.get("previous_max_turns") or 0)
-        > 0
-    )
     if not bool(budget.get("proof_budget_handoff_done")):
-        turn_window = 32
-        tool_window = 256
+        turn_window = 64 if finished_partial_recovery else 32
+        tool_window = 384 if finished_partial_recovery else 256
         budget["max_turns"] = max(
             int(budget.get("max_turns") or turn_window),
             int(state.turn_index) + turn_window,
@@ -9545,14 +9802,65 @@ def _reset_host_target_state_for_recovery(
             int(budget.get("max_tool_calls") or tool_window),
             int(budget.get("tool_calls_used") or 0) + tool_window,
         )
-    elif operator_budget_resume:
-        budget["terminal_reopen_authorization"] = (
-            "operator_resume_budget_increase"
+    if finished_partial_recovery:
+        priority_surfaces = [
+            {
+                "endpoint": str(row.get("endpoint") or ""),
+                "mechanism_class": str(row.get("mechanism_class") or ""),
+                "method": str(row.get("method") or ""),
+                "parameter": str(row.get("parameter") or ""),
+                "priority_rank": int(row.get("priority_rank") or 0),
+                "action_contract": dict(row.get("action_contract") or {}),
+            }
+            for row in (
+                *(
+                    budget.get("mandatory_proof_required_details") or ()
+                ),
+                *(
+                    budget.get("closure_priority_required_details") or ()
+                ),
+            )
+            if isinstance(row, Mapping) and row.get("endpoint")
+        ][:8]
+        transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "truthful_partial_recovery_resume",
+                        "instruction": (
+                            "Target tools are reopened for a bounded acceptance continuation. "
+                            "Execute the highest-ranked required proof surfaces before creating "
+                            "more hypotheses or disposition-only records. Use the supplied exact "
+                            "action contracts and preserve rollback/readback requirements."
+                        ),
+                        "prior_blocking_debt_count": finished_partial_blocking_debt_count,
+                        "priority_surfaces": priority_surfaces,
+                        "continuation_turns": turn_window,
+                        "continuation_tool_calls": tool_window,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
         )
-        budget["terminal_reopen_from"] = "budget_exhausted"
-        budget["settlement_phase_before"] = "validate"
     budget["resume_count"] = int(budget.get("resume_count") or 0) + 1
     budget["last_resumed_at"] = datetime.now(timezone.utc).isoformat()
+    if previous_terminal_status in RECOVERABLE_TERMINAL_HOST_TARGET_STATUSES and (
+        previous_terminal_status != "finished" or finished_partial_recovery
+    ):
+        budget["terminal_recovery"] = {
+            "authority": "operator_checkpoint_resume",
+            "from_terminal_status": previous_terminal_status,
+            "from_revision": host_target_state_revision(stored),
+            "checkpoint_id": str(record.resume_checkpoint_id).strip(),
+            "recovered_at": budget["last_resumed_at"],
+            **(
+                {"finished_partial": True}
+                if previous_terminal_status == "finished"
+                else {}
+            ),
+        }
     resumed = state.model_copy(
         update={
             "terminal_status": "",
@@ -13248,6 +13556,20 @@ def _run_report_writer(
             f"[report-writer] no model-authored audit report for {engagement_id}; nothing persisted",
             flush=True,
         )
+    results_draft = _finalize_report_writer_draft_if_complete(
+        results_draft,
+        actor_id=actor_id,
+        allow_finalize=normal_terminal,
+        active_settings=runtime.active_settings,
+        active_store=runtime.active_store,
+    )
+    audit_draft = _finalize_report_writer_draft_if_complete(
+        audit_draft,
+        actor_id=actor_id,
+        allow_finalize=normal_terminal,
+        active_settings=runtime.active_settings,
+        active_store=runtime.active_store,
+    )
     # Archive the daemon's deterministic en-US template families now that
     # mature LLM drafts exist in the UI-language families.  The template
     # families would otherwise keep an open draft visible next to the
@@ -13351,6 +13673,20 @@ def _run_report_writer(
                     f"[report-writer] no model-authored mission audit report for {mission_id}; nothing persisted",
                     flush=True,
                 )
+            mission_results_draft = _finalize_report_writer_draft_if_complete(
+                mission_results_draft,
+                actor_id=actor_id,
+                allow_finalize=normal_terminal,
+                active_settings=runtime.active_settings,
+                active_store=runtime.active_store,
+            )
+            mission_audit_draft = _finalize_report_writer_draft_if_complete(
+                mission_audit_draft,
+                actor_id=actor_id,
+                allow_finalize=normal_terminal,
+                active_settings=runtime.active_settings,
+                active_store=runtime.active_store,
+            )
             if mission_results_draft is not None:
                 _supersede_legacy_template_revisions(
                     engagement_id=engagement_id,
@@ -13414,6 +13750,21 @@ def _run_report_writer(
         "language": response_language,
         "content_watermark": content_watermark
         or _report_draft_watermark(engagement_id, runtime=runtime),
+        "results_lifecycle_status": (
+            str(getattr(results_draft, "lifecycle_status", "") or "")
+            if results_draft is not None
+            else ""
+        ),
+        "results_is_partial": (
+            bool(getattr(results_draft, "is_partial", False))
+            if results_draft is not None
+            else True
+        ),
+        "results_partial_reason": (
+            str(getattr(results_draft, "partial_reason", "") or "")
+            if results_draft is not None
+            else "report_writer_results_body_missing"
+        ),
     }
     if not has_results_report:
         emit_control_plane_event(runtime.active_store,
@@ -13905,7 +14256,11 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
-def _reconcile_interrupted_report_writer_tasks(*, runtime: Any) -> None:
+def _reconcile_interrupted_report_writer_tasks(
+    *,
+    runtime: Any,
+    created_before: datetime | None = None,
+) -> None:
     """Close direct writer tasks whose in-process thread died on restart."""
 
     for engagement in runtime.active_store.list_engagements():
@@ -13928,6 +14283,18 @@ def _reconcile_interrupted_report_writer_tasks(*, runtime: Any) -> None:
             continue
         for task in snapshot.tasks:
             metadata = task.metadata if isinstance(task.metadata, dict) else {}
+            if created_before is not None:
+                try:
+                    task_created_at = datetime.fromisoformat(
+                        str(getattr(task, "created_at", "") or "").replace("Z", "+00:00")
+                    )
+                except (TypeError, ValueError):
+                    task_created_at = None
+                if task_created_at is not None and task_created_at >= created_before:
+                    # The startup reconcile thread can take minutes on large
+                    # runtimes. A writer launched after startup belongs to this
+                    # process and must not be mistaken for a restart orphan.
+                    continue
             if (
                 str(task.worker_kind or "") != "report_writer"
                 or str(task.status or "") != "running"
@@ -15069,6 +15436,10 @@ def _materialize_host_target_runtime_task(
                 "host_graph_id": build_host_target_agent_loop_graph_spec().graph_id,
                 "handoff_id": host_run.handoff.handoff_id,
                 "risk_mode": state.risk_mode,
+                "proof_channels": list(
+                    state.objective_scope.get("proof_channels") or ()
+                ),
+                "allowed_roots": list(host_run.handoff.scope_snapshot.allowed_roots),
                 "requested_depth": state.completion_policy.requested_depth,
                 "completion_policy": state.completion_policy.model_dump(mode="json"),
                 "skill_refs": list(skill_refs),
@@ -15109,6 +15480,10 @@ def _materialize_host_target_runtime_task(
             "host_graph_id": build_host_target_agent_loop_graph_spec().graph_id,
             "handoff_id": host_run.handoff.handoff_id,
             "risk_mode": state.risk_mode,
+            "proof_channels": list(
+                state.objective_scope.get("proof_channels") or ()
+            ),
+            "allowed_roots": list(host_run.handoff.scope_snapshot.allowed_roots),
             "requested_depth": state.completion_policy.requested_depth,
             "completion_policy": state.completion_policy.model_dump(mode="json"),
             "skill_refs": list(skill_refs),
@@ -17607,6 +17982,31 @@ def _initialize_prepared_host_graph(
     transition that activates runtime execution.
     """
 
+    started_here = False
+    # A Host run normally auto-pauses its worker pool when the previous attempt
+    # reaches a terminal Host state.  An explicit checkpoint resume is therefore
+    # also an execution request: without re-enabling the pool, start/rearm can
+    # leave a running HostRun with a ready task that no worker will ever claim.
+    # Keep ordinary prepared starts unchanged; only the checkpoint-bound
+    # recovery path owns this pool transition.
+    if bool(record.resume_checkpoint_id):
+        _apply_session_worker_pool_control(
+            record.engagement_id,
+            control="resume",
+            actor_id=actor_id,
+            reason=f"{reason}; resume worker pool for checkpoint recovery",
+            events=[],
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
+        )
+        # ``_sync_host_runs_with_pool_state`` projects a paused checkpoint run
+        # back to running when the pool is re-enabled. Refresh the local record
+        # before routing; otherwise this function returns the stale paused row
+        # even though the durable state was successfully recovered.
+        record = runtime.active_store.get_host_run(
+            record.engagement_id,
+            record.run_id,
+        )
     if record.status.value == "prepared" and not record.execution_requested:
         if not start_runtime:
             _materialize_host_target_runtime_task(
@@ -17617,7 +18017,17 @@ def _initialize_prepared_host_graph(
                 runtime=runtime,
             )
             return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
+        # Resume authorization is a durable precondition of start. Commit it
+        # before the HostRunRecord transitions to running so a failed checkpoint
+        # write cannot leave a running record without a claimable task (R184).
+        if bool(record.resume_checkpoint_id):
+            _reset_host_target_state_for_recovery(
+                engagement_id=record.engagement_id,
+                record=record,
+                active_store=runtime.active_store,
+            )
         record = runtime.active_host_scheduler.start_host_run(record.engagement_id, record.run_id, actor=actor_id)
+        started_here = record.status.value == "running"
     if record.status.value != "running":
         return record
     root_task = _host_target_root_runtime_task(
@@ -17637,43 +18047,97 @@ def _initialize_prepared_host_graph(
         )
         or (start_runtime and bool(record.resume_checkpoint_id))
     ):
-        _reset_host_target_state_for_recovery(
-            engagement_id=record.engagement_id,
-            record=record,
-            active_store=runtime.active_store,
-        )
-        _materialize_host_target_runtime_task(
-            engagement_id=record.engagement_id,
-            run_id=record.run_id,
-            actor_id=actor_id,
-            reason=reason,
-            runtime=runtime,
-        )
-        _complete_host_runtime_start_gate_after_direct_start(
-            record,
-            actor_id=actor_id,
-            reason=reason,
-            runtime=runtime,
-        )
-        _materialize_host_target_runtime_task(
-            engagement_id=record.engagement_id,
-            run_id=record.run_id,
-            actor_id=actor_id,
-            reason=f"{reason}; release persistent Host target task after start gate",
-            runtime=runtime,
-        )
-        # Materialization can project a terminal/blocked task gate from the old
-        # checkpoint.  Re-arm last so the final durable task state is ready,
-        # rather than immediately overwriting the explicit recovery re-arm.
-        _rearm_host_target_run_agent(
-            engagement_id=record.engagement_id,
-            record=record,
-            actor_id=actor_id,
-            reason=reason,
-            active_model_config_store=runtime.active_model_config_store,
-            active_store=runtime.active_store,
-        )
-        return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
+        try:
+            _materialize_host_target_runtime_task(
+                engagement_id=record.engagement_id,
+                run_id=record.run_id,
+                actor_id=actor_id,
+                reason=reason,
+                runtime=runtime,
+            )
+            _complete_host_runtime_start_gate_after_direct_start(
+                record,
+                actor_id=actor_id,
+                reason=reason,
+                runtime=runtime,
+            )
+            _materialize_host_target_runtime_task(
+                engagement_id=record.engagement_id,
+                run_id=record.run_id,
+                actor_id=actor_id,
+                reason=f"{reason}; release persistent Host target task after start gate",
+                runtime=runtime,
+            )
+            # Materialization can project a terminal/blocked task gate from the old
+            # checkpoint.  Re-arm last so the final durable task state is ready,
+            # rather than immediately overwriting the explicit recovery re-arm.
+            _rearm_host_target_run_agent(
+                engagement_id=record.engagement_id,
+                record=record,
+                actor_id=actor_id,
+                reason=reason,
+                active_model_config_store=runtime.active_model_config_store,
+                active_store=runtime.active_store,
+            )
+            return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
+        except Exception as exc:  # noqa: BLE001 - startup compensation is mandatory
+            if not started_here or record.started_at is None:
+                raise
+            try:
+                snapshot = current_engagement_agent_runtime(
+                    record.engagement_id,
+                    active_model_config_store=runtime.active_model_config_store,
+                    active_store=runtime.active_store,
+                    lightweight=True,
+                )
+                active_tasks = [
+                    task
+                    for task in snapshot.tasks
+                    if task.host_run_id == record.run_id
+                    and (
+                        task.status in {"running", "leased"}
+                        or (
+                            task.lease is not None
+                            and task.lease.status == "active"
+                        )
+                    )
+                ]
+                if active_tasks:
+                    _cancel_host_runtime_tasks(
+                        record,
+                        actor_id=actor_id,
+                        reason="Host runtime initialization failed; rolling back start",
+                        blocker="host_runtime_initialization_failed",
+                        active_model_config_store=runtime.active_model_config_store,
+                        active_store=runtime.active_store,
+                    )
+                runtime.active_host_scheduler.rollback_host_run_start(
+                    record.engagement_id,
+                    record.run_id,
+                    expected_started_at=record.started_at,
+                    actor=actor_id,
+                    reason=f"{type(exc).__name__}: {exc}",
+                )
+            except Exception as compensation_exc:  # noqa: BLE001
+                try:
+                    runtime.active_host_scheduler.cancel_host_run(
+                        record.engagement_id,
+                        record.run_id,
+                        actor=actor_id,
+                        reason=(
+                            "Host runtime initialization and start rollback failed: "
+                            f"{type(compensation_exc).__name__}: {compensation_exc}"
+                        ),
+                        terminate_process=True,
+                    )
+                except Exception:  # noqa: BLE001 - preserve the original startup error
+                    pass
+                raise ContractViolation(
+                    "host_runtime_initialization_failed_and_start_rollback_failed:"
+                    f"{type(exc).__name__}:{exc};"
+                    f"rollback={type(compensation_exc).__name__}:{compensation_exc}"
+                ) from exc
+            raise
     raise ContractViolation(
         "legacy_host_stage_graph_retired: a Host run without the persistent "
         "host_target_loop entrypoint cannot be initialized"
@@ -19344,10 +19808,12 @@ def create_app(
             # accepting requests.  Without this scheduling window the first live
             # request can win the single-flight build and still pay the cold cost.
             time.sleep(0.1)
+        report_writer_reconcile_cutoff = datetime.now(timezone.utc)
         threading.Thread(
             target=partial(
                 _reconcile_interrupted_report_writer_tasks,
                 runtime=runtime,
+                created_before=report_writer_reconcile_cutoff,
             ),
             name="report-writer-startup-reconcile",
             daemon=True,
@@ -22088,7 +22554,11 @@ def create_app(
         active_settings=active_settings,
         active_skill_registry=active_skill_registry,
         active_store=active_store,
+        conversations_view_cache=conversations_view_cache,
+        daemon_engagements_view_cache=daemon_engagements_view_cache,
+        engagements_view_cache=engagements_view_cache,
         execution_core_registry=execution_core_registry,
+        missions_view_cache=missions_view_cache,
         store=store,
     )
 

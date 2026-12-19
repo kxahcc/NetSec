@@ -25,6 +25,7 @@ from .host_target_loop import (
     context_only_input_units,
     exploration_frontier,
     model_visible_budget_snapshot,
+    objective_contract_outcome,
     open_evidence_opportunities,
     priority_typed_evidence_facts,
     provider_tool_calls,
@@ -58,6 +59,24 @@ _SYSTEM_POLICY = (
     "When no tool is needed, return exactly one JSON object with no prose: "
     "{\"decision\":\"execute_tools|request_gate|submit_claims|record_state|finish\",\"reason\":\"...\",\"phase_label\":\"observe|hypothesize|validate|exploit|verify|close\",\"tool_calls\":[],\"hypothesis_updates\":[],\"obligation_updates\":[],\"claim_submissions\":[],\"memory_updates\":[],\"input_unit_updates\":[],\"surface_endpoint_updates\":[],\"surface_review_records\":[],\"applicability_records\":[],\"source_usage\":[],\"pending_gate\":{}}. "
     "Use memory_updates only for durable facts, constraints or failed attempts. Finding report_fields require title, risk_level, description, cvss, impact, poc and remediation; cwe and repro are optional. Open the exact cited evidence when Judge feedback is artifact_not_read. Never invent an effect, tool result or coverage disposition."
+)
+
+_BENCHMARK_OBJECTIVE_POLICY = (
+    " Benchmark/objective mode: the benchmark adapter supplied a finite objective, "
+    "target and proof submission schema in objective_contract. Do not create or "
+    "rewrite that contract and do not maintain internal obligation IDs. Complete the "
+    "target effect, deliver the exact proof payload to the declared proof channel, "
+    "and let the platform validate the adapter-declared payload schema and 2xx "
+    "delivery. Submit the narrowest semantic claim supported by evidence; "
+    "claim_kind, claim_class, target, method, evidence_refs and claim are sufficient "
+    "for an observation/objective, while a finding also needs model-authored "
+    "report_fields. Omit obligation_id and the platform will materialize the "
+    "canonical identity for Judge review. For required_keys proof payloads, use "
+    "the declared keys literally. For path_content_map proof payloads, send one "
+    "JSON object whose keys are the actual source paths and whose values are the "
+    "corresponding contents; never send the placeholder labels as literal keys. "
+    "Do not "
+    "open unrelated coverage before the primary objective or a real blocker."
 )
 
 
@@ -125,8 +144,9 @@ _SETTLEMENT_NO_TOOL_CONTRACT_REPAIR_POLICY = (
     "submit_claims or finish call. If native calls are unavailable, return exactly one "
     "JSON object with decision submit_claims or finish and no prose. Use only evidence "
     "and opportunity IDs already present in current_target_state; never invent target "
-    "effects, evidence, or coverage dispositions. A finish may truthfully end partial, "
-    "but it must not be used to bypass an evidence-ready claim or opportunity."
+    "effects, evidence, or coverage dispositions. A finish may truthfully end partial "
+    "with partial_closeout; unsubmitted evidence-ready work remains explicit residual "
+    "work and must never be reported as completed coverage."
 )
 
 _CLAIM_SUBMIT_REPAIR_POLICY = (
@@ -134,25 +154,35 @@ _CLAIM_SUBMIT_REPAIR_POLICY = (
     "though current_target_state contains evidence-ready work. Target execution and "
     "coverage mutation are disabled for this one repair turn. Return exactly one native "
     "submit_claims call with one or two exact ready obligation or opportunity IDs and "
-    "their already-recorded evidence_refs. Do not return an empty array, infer new "
-    "evidence, or broaden reconnaissance."
+    "their already-recorded evidence_refs. When claim_repair_safe_drafts are present, "
+    "copy the matching draft's target, method, parameter, claim_class, conservative "
+    "claim, evidence_refs and report fields exactly. Do not return an empty array, "
+    "infer new evidence, or broaden reconnaissance."
 )
 
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = OBLIGATION_TERMINAL_STATUSES
 _OPEN_OBLIGATION_WINDOW = 4
 _RECENT_TERMINAL_OBLIGATIONS = 2
 _MAX_OPEN_OBLIGATION_IDS = 32
-# One early workboard is enough to anchor historical intent. The current typed
-# workboard is appended on every turn, so replaying a second superseded snapshot
-# only duplicates mutable state and increases the uncached prompt tail.
-_MAX_REPLAY_CONTEXT_MESSAGES = 1
-_HISTORY_FULL_TAIL_MESSAGES = 24
+# Persist every workboard at its original conversation position. The following
+# assistant/tool turn then extends the exact provider prefix instead of
+# invalidating cache after the previous mutable tail. Historical projection
+# later replaces stable chunks with compact summaries; the current workboard
+# remains the authoritative live tail.
+_MAX_REPLAY_CONTEXT_MESSAGES = 256
+_HISTORY_FULL_TAIL_MESSAGES = 8
 _HISTORY_CHUNK_MESSAGES = 32
 _HISTORY_TOOL_SUMMARY_CHARS = 180
 _HISTORY_DECISION_REASON_CHARS = 200
 _HISTORY_GUIDANCE_CHARS = 320
-_MIN_HISTORY_COMPACTION_TRIGGER_CHARS = 400_000
-_HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO = 0.85
+# The provider transcript ceiling is a hard safety limit, not the prompt-cost
+# target. R189 reached 486K prompt characters (~121K tokens) with no
+# projection compaction because the old trigger was 85% of a 316.8K-token
+# ceiling. Compact the provider projection at a bounded prompt-cost target;
+# the persisted transcript and its durable watermark remain unchanged, so
+# artifact recovery and the full workset stay available.
+_HOST_PROVIDER_PROJECTION_TARGET_CHARS = 112_000
+_HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO = 0.25
 
 
 class HostTargetPrompt(BaseModel):
@@ -197,7 +227,13 @@ class HostTargetPromptAssembler:
         # invalidate the provider prefix.
         system_message = {
             "role": "system",
-            "content": _SYSTEM_POLICY,
+            "content": _SYSTEM_POLICY
+            + (
+                _BENCHMARK_OBJECTIVE_POLICY
+                if bool(state.objective_scope.get("benchmark_mode"))
+                and bool(state.objective_contract)
+                else ""
+            ),
         }
         scope_message = {
             "role": "user",
@@ -251,16 +287,19 @@ class HostTargetPromptAssembler:
             or 0
         )
         history_compaction_trigger_chars = (
-            max(
-                1,
-                int(
-                    transcript_ceiling_tokens
-                    * 4
-                    * _HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO
+            min(
+                _HOST_PROVIDER_PROJECTION_TARGET_CHARS,
+                max(
+                    1,
+                    int(
+                        transcript_ceiling_tokens
+                        * 4
+                        * _HISTORY_COMPACTION_TRIGGER_CONTEXT_RATIO
+                    ),
                 ),
             )
             if transcript_ceiling_tokens > 0
-            else _MIN_HISTORY_COMPACTION_TRIGGER_CHARS
+            else _HOST_PROVIDER_PROJECTION_TARGET_CHARS
         )
         projected_transcript, history_projection_metrics = (
             _provider_history_projection(
@@ -645,12 +684,12 @@ def _provider_history_projection(
             "kind": "historical_transcript_chunk",
             "start_message_index": chunk_start,
             "message_count": len(chunk),
-            "decisions": decisions[-4:],
-            "tools": tools[-6:],
-            "guidance": guidance[-3:],
-            "omitted_decisions": max(0, len(decisions) - 4),
-            "omitted_tools": max(0, len(tools) - 6),
-            "omitted_guidance": max(0, len(guidance) - 3),
+            "decisions": decisions[-3:],
+            "tools": tools[-3:],
+            "guidance": guidance[-2:],
+            "omitted_decisions": max(0, len(decisions) - 3),
+            "omitted_tools": max(0, len(tools) - 3),
+            "omitted_guidance": max(0, len(guidance) - 2),
         }
         projected.append(
             {
@@ -980,9 +1019,19 @@ def _csrf_tool_contract(endpoint: str, method: str, parameter: str) -> dict[str,
             "state_change_readback",
             "verified restoration",
         ],
+        "state_oracle_contract": {
+            "baseline_request": "read-only oracle for the exact pre-change state",
+            "changed_request": "the same oracle using the changed credential/value",
+            "restoration_request": "repeat the exact baseline request; only the expected assertion may differ",
+            "rule": (
+                "The final readback surface and identity must match the baseline "
+                "state oracle. The mutation response alone is not sufficient."
+            ),
+        },
         "tool_arguments_template": {
+            "cross_site_origin": "https://<foreign-authorized-proof-origin>",
             "baseline": {
-                "url": endpoint,
+                "url": "<independent read-only state oracle; repeat exactly after rollback>",
                 "method": "GET",
                 "assert_contains": ["<current authenticated state marker>"],
             },
@@ -999,7 +1048,7 @@ def _csrf_tool_contract(endpoint: str, method: str, parameter: str) -> dict[str,
                 "assert_contains": ["<observed success marker>"],
             },
             "post_change_readback": {
-                "url": endpoint,
+                "url": "<same state oracle with the changed credential/value>",
                 "method": "GET",
                 "assert_contains": ["<changed-state marker>"],
             },
@@ -1016,7 +1065,7 @@ def _csrf_tool_contract(endpoint: str, method: str, parameter: str) -> dict[str,
                 "assert_contains": ["<observed restoration marker>"],
             },
             "readback": {
-                "url": endpoint,
+                "url": "<exact baseline state-oracle request>",
                 "method": "GET",
                 "assert_contains": ["<original state marker>"],
             },
@@ -1417,6 +1466,7 @@ def _coverage_debt_context_row(row: Any) -> dict[str, Any]:
     metadata = field("metadata", {})
     metadata = metadata if isinstance(metadata, Mapping) else {}
     compact: dict[str, Any] = {
+        "debt_id": field("debt_id"),
         "kind": field("kind"),
         "target": field("target"),
     }
@@ -1436,8 +1486,23 @@ def _coverage_debt_context_row(row: Any) -> dict[str, Any]:
     evidence_refs = _string_values(metadata.get("evidence_refs"))[:6]
     if evidence_refs:
         compact["evidence_refs"] = evidence_refs
-    compact["reason"] = field("reason")
+    # Keep the exact debt identity intact while bounding prose that can be
+    # reloaded from the ledger when the model chooses to act on the debt.
+    compact["reason"] = _bounded_text_value(field("reason"), 180)
     return compact
+
+
+def _coverage_debt_has_dedicated_projection(row: Any) -> bool:
+    """Whether another compact workboard list already carries this debt's action."""
+
+    kind = str(getattr(row, "kind", "") or "").strip().lower()
+    metadata = getattr(row, "metadata", {})
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    return kind == "endpoint_visit" or (
+        kind == "surface_review"
+        and str(metadata.get("basis") or "").strip().lower()
+        == "unreviewed_input"
+    )
 
 
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
@@ -1445,6 +1510,10 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     settlement = settlement_reading(state)
     _synchronize_target_graph(state)
     domain_ledger = build_canonical_domain_ledger(state)
+    objective_outcome = objective_contract_outcome(
+        state,
+        ledger=domain_ledger,
+    )
     obligations = _obligation_context(
         state,
         open_window=limits["obligations"],
@@ -1655,6 +1724,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             "unresolved_effect": "what remains unknown and is not claimed",
             "risk_rationale": "why finishing with this unresolved risk is acceptable",
         }
+        coverage_context["partial_closeout_template"] = {
+            "unresolved_effect": "what remains unproven and must not be reported as a finding",
+            "risk_rationale": "why the frozen tool boundary prevents further lawful proof",
+            "evidence_refs": ["ev_..."],
+        }
+        coverage_context["finish_policy"] = (
+            "Resolve the highest-priority triage/deferral opportunity once when it is "
+            "actionable. After one structured correction, repeat finish only as a "
+            "truthful partial close with partial_closeout; exact residual debt remains "
+            "in the terminal ledger and is never promoted to completion."
+        )
     # Stage-1 guidance can predate the structural input classifier. Replace its
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as
@@ -1717,11 +1797,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "blocking_debt_kinds": dict(sorted(blocking_debt_counts.items())),
         "blocking_targets": [
             {
+                "debt_id": str(row.get("debt_id") or ""),
                 "kind": str(row.get("kind") or ""),
                 "target": str(row.get("target") or "")[:220],
             }
-            for row in (settlement.get("blocking_debts") or ())[:4]
+            for row in (settlement.get("blocking_debts") or ())[:32]
             if isinstance(row, Mapping)
+        ],
+        "blocking_debt_ids": [
+            str(row.get("debt_id") or "")
+            for row in (settlement.get("blocking_debts") or ())[:64]
+            if isinstance(row, Mapping) and str(row.get("debt_id") or "")
         ],
         "policy": (
             "When safe_to_finish is true in the final proof window, finish "
@@ -1992,6 +2078,20 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "domain_ledger": domain_ledger.summary(),
         **(
             {
+                "objective_contract": state.objective_contract,
+                "objective_outcome": objective_outcome,
+                "proof_deliveries": list(state.proof_deliveries[-4:]),
+                "proof_reviews": list(state.proof_reviews[-4:]),
+                "proof_delivery_review_required": bool(
+                    objective_outcome.get("proof_delivered")
+                    and not objective_outcome.get("proof_reviewed")
+                ),
+            }
+            if bool(state.objective_scope.get("benchmark_mode"))
+            else {}
+        ),
+        **(
+            {
                 "required_coverage_actions": [
                     _compact_required_coverage_action(row)
                     for row in list(
@@ -2006,7 +2106,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "coverage_debt": [
             _coverage_debt_context_row(debt)
             for debt in _rank_coverage_debt(
-                domain_ledger.coverage_debt,
+                (
+                    debt
+                    for debt in domain_ledger.coverage_debt
+                    if not _coverage_debt_has_dedicated_projection(debt)
+                ),
                 limit=limits["coverage"],
             )
         ],
@@ -2074,7 +2178,8 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                 "needs_evidence",
             ],
             "claim_action": (
-                "submit_claims with obligation_id + target-bound evidence; "
+                "submit_claims with semantic target/class/evidence fields and optional "
+                "obligation_id; the platform materializes canonical identity; "
                 "never submit a Judge-owned status in obligation_updates"
             ),
         },
@@ -2184,6 +2289,22 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "pending_gate": state.pending_gate,
     }
+    safe_claim_drafts = [
+        dict(row)
+        for row in dict(state.budget.get("claim_repair_safe_drafts") or {}).values()
+        if isinstance(row, Mapping)
+    ][:4]
+    if safe_claim_drafts:
+        payload["claim_repair_safe_drafts"] = _bounded_json_value(
+            safe_claim_drafts,
+            max_string=500,
+            max_items=4,
+        )
+    claim_failure_counts = dict(
+        state.budget.get("claim_contract_failure_counts") or {}
+    )
+    if claim_failure_counts:
+        payload["claim_contract_failure_counts"] = claim_failure_counts
     settlement_mode = bool(state.budget.get("settlement_mode"))
     if settlement_mode:
         return _bounded_turn_context(
@@ -2290,6 +2411,7 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "uncovered_candidate_inputs": 4,
     "discovered_endpoints": 4,
     "unreviewed_visited_endpoints": 3,
+    "authenticated_retry_candidates": 4,
     # A discovery cohort is intentionally one canonical debt but expands into
     # exact endpoint actions. Keep one turn-sized batch visible so the model can
     # resolve the cohort without repeatedly receiving only the first two rows.
@@ -2473,6 +2595,7 @@ def _bounded_turn_context(
                 {
                     key: value
                     for key, value in {
+                        "debt_id": _bounded_text_value(row.get("debt_id"), 160),
                         "kind": _bounded_text_value(row.get("kind"), 48),
                         "target": _bounded_text_value(row.get("target"), 120),
                         "class": _bounded_text_value(row.get("class"), 80),

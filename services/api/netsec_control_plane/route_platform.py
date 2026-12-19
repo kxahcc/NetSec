@@ -696,8 +696,10 @@ def register_platform_routes(
             skip_store_event=True,
         )
     @app.get("/config/audit")
-    def list_config_audit() -> dict[str, Any]:
-        return {"snapshots": list(active_config_snapshot_store.list())}
+    def list_config_audit(
+        limit: int = Query(default=200, ge=1, le=1000),
+    ) -> dict[str, Any]:
+        return {"snapshots": list(active_config_snapshot_store.list(limit=limit))}
     @app.post("/config/audit/{snapshot_id}:rollback")
     def rollback_config_snapshot(snapshot_id: str) -> dict[str, Any]:
         _require_admin()

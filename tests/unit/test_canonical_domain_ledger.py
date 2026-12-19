@@ -18,7 +18,10 @@ from netsec_agent_framework.domain_ledger import (  # noqa: E402
     _resource_finding_subject,
     _stable_id,
 )
-from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopState,
+    open_evidence_opportunities,
+)
 
 
 def test_directory_finding_ignores_escaped_line_suffix_in_url_candidate() -> None:
@@ -66,6 +69,87 @@ def test_directory_finding_keeps_the_exact_proved_child_directory() -> None:
     )
 
     assert target == "http://target.test/hackable/uploads"
+    assert method == "GET"
+
+
+def test_setup_finding_is_not_retargeted_to_the_poc_login_bootstrap() -> None:
+    verdict = SimpleNamespace(
+        claim_class="info_disclosure",
+        target="http://target.test/setup.php",
+        method="GET",
+        parameter="",
+    )
+
+    target, method = _resource_finding_subject(
+        verdict,
+        {
+            "title": "DVWA Setup / Reset DB page reachable after installation",
+            "description": (
+                "GET /setup.php returns the installation page and environment "
+                "details to the supplied authenticated session."
+            ),
+            "poc": (
+                "1) GET /index.php and confirm the session identity. "
+                "2) GET /setup.php and read the installation page."
+            ),
+            "repro": "GET /setup.php after authenticating.",
+        },
+    )
+
+    assert target == "http://target.test/setup.php"
+    assert method == "GET"
+
+
+def test_setup_finding_ignores_phpinfo_control_url_in_poc() -> None:
+    verdict = SimpleNamespace(
+        claim_class="info_disclosure",
+        target="http://target.test/setup.php",
+        method="GET",
+        parameter="",
+    )
+
+    target, method = _resource_finding_subject(
+        verdict,
+        {
+            "title": "Setup / Reset DB page reachable without authentication",
+            "description": (
+                "GET /setup.php returns the setup form anonymously. The authenticated "
+                "view also returns it."
+            ),
+            "poc": (
+                "1) GET /phpinfo.php as an anonymous control -> 302 login. "
+                "2) GET /setup.php anonymously -> 200 setup page. "
+                "3) GET /phpinfo.php again to confirm the control remains anonymous."
+            ),
+            "repro": "Repeat /phpinfo.php and /setup.php, observing 302 then 200.",
+        },
+    )
+
+    assert target == "http://target.test/setup.php"
+    assert method == "GET"
+
+
+def test_weak_session_finding_is_not_retargeted_to_report_demo_page() -> None:
+    verdict = SimpleNamespace(
+        claim_class="weak_session",
+        target="http://target.test/",
+        method="GET",
+        parameter="",
+    )
+
+    target, method = _resource_finding_subject(
+        verdict,
+        {
+            "title": "Session cookie lacks HttpOnly",
+            "description": (
+                "The cookie was read while demonstrating execution on "
+                "http://target.test/vulnerabilities/xss_r/."
+            ),
+            "poc": "Browse http://target.test/vulnerabilities/xss_r/ and read document.cookie.",
+        },
+    )
+
+    assert target == "http://target.test"
     assert method == "GET"
 
 
@@ -577,7 +661,7 @@ def test_terminal_hypothesis_cannot_leave_surface_or_endpoint_debt_behind() -> N
     )
 
 
-def test_accepted_finding_without_report_fields_is_explicit_debt() -> None:
+def test_accepted_finding_claim_without_report_fields_remains_an_observation() -> None:
     state = _state()
     obligation = state.obligations["obligation:hypothesis:hyp-sqli"]
     obligation["claim_kind"] = "finding"
@@ -586,8 +670,38 @@ def test_accepted_finding_without_report_fields_is_explicit_debt() -> None:
     ledger = build_canonical_domain_ledger(state)
 
     assert ledger.findings == ()
-    assert any(debt.kind == "finding_contract" for debt in ledger.coverage_debt)
-    assert ledger.summary()["accepted_verdict_without_finding_count"] == 1
+    assert not any(debt.kind == "finding_contract" for debt in ledger.coverage_debt)
+    summary = ledger.summary()
+    assert summary["accepted_verdict_count"] == 1
+    assert summary["accepted_finding_verdict_count"] == 0
+    assert summary["accepted_verdict_without_finding_count"] == 0
+
+
+def test_r201_accepted_controls_do_not_leave_report_findings_unbound() -> None:
+    state = _state()
+    for index in range(3):
+        target = f"{state.target}/control-{index}"
+        obligation_id = f"obligation:control:{index}"
+        state.obligations[obligation_id] = {
+            "id": obligation_id,
+            "claim_kind": "finding",
+            "claim_class": "info_disclosure",
+            "target": target,
+            "method": "GET",
+            "status": "accepted",
+            "evidence_refs": ["ev-proof"],
+            "decided_by": "platform",
+            "report_fields": {},
+        }
+
+    ledger = build_canonical_domain_ledger(state)
+    summary = ledger.summary()
+
+    assert len(ledger.findings) == 1
+    assert summary["accepted_verdict_count"] == 4
+    assert summary["accepted_finding_verdict_count"] == 1
+    assert summary["accepted_verdict_without_finding_count"] == 0
+    assert summary["finding_contract_debt_count"] == 0
 
 
 def test_reviewed_input_disposes_its_strong_evidence_opportunity() -> None:
@@ -802,14 +916,14 @@ def test_accepted_revision_does_not_inherit_missing_scope_from_a_lost_revision()
     assert len(ledger.findings) == 1
 
 
-def test_accepted_verdict_with_missing_evidence_fails_closed_before_finding() -> None:
+def test_accepted_verdict_keeps_judge_authority_when_limitations_remain() -> None:
     state = _state()
-    state.obligations["obligation:hypothesis:hyp-sqli"] = {
-        "id": "obligation:hypothesis:hyp-sqli",
-        "source_hypothesis_id": "hyp-sqli",
+    state.obligations["obligation:hypothesis:hyp-limited"] = {
+        "id": "obligation:hypothesis:hyp-limited",
+        "source_hypothesis_id": "hyp-limited",
         "claim_class": "sqli",
         "claim_kind": "finding",
-        "target": "http://target.test/item",
+        "target": "http://target.test/limited",
         "method": "GET",
         "parameter": "id",
         "status": "accepted",
@@ -821,20 +935,55 @@ def test_accepted_verdict_with_missing_evidence_fails_closed_before_finding() ->
             "description": "The id parameter reaches SQL.",
             "risk_level": "high",
             "impact": "The backend query result is readable.",
-            "poc": "GET /item?id=payload",
+            "poc": "GET /limited?id=payload",
             "remediation": "Use a parameterized query.",
         },
     }
 
     ledger = build_canonical_domain_ledger(state)
-    verdict = next(row for row in ledger.verdicts if row.hypothesis_id == "hyp-sqli")
+    verdict = next(row for row in ledger.verdicts if row.hypothesis_id == "hyp-limited")
 
-    assert verdict.status == "needs_evidence"
+    assert verdict.status == "accepted"
     assert verdict.missing == ("control and payload readback",)
-    assert ledger.findings == ()
     assert any(
-        debt.kind == "finding_contract"
-        and "missing evidence" in debt.reason
+        finding.target == "http://target.test/limited"
+        and finding.title == "SQL injection"
+        for finding in ledger.findings
+    )
+
+
+def test_accepted_verdict_without_evidence_cannot_become_a_finding() -> None:
+    state = _state()
+    state.obligations["obligation:hypothesis:hyp-unbound"] = {
+        "id": "obligation:hypothesis:hyp-unbound",
+        "source_hypothesis_id": "hyp-unbound",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": "http://target.test/unbound",
+        "method": "GET",
+        "parameter": "id",
+        "status": "accepted",
+        "evidence_refs": [],
+        "missing": [],
+        "decided_by": "evidence_judge",
+        "report_fields": {
+            "title": "Unbound SQL injection",
+            "description": "No target-bound evidence is cited.",
+            "risk_level": "high",
+            "impact": "The claim is not admissible.",
+            "poc": "GET /unbound?id=payload",
+            "remediation": "Use parameterized queries.",
+        },
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        finding.target == "http://target.test/unbound"
+        for finding in ledger.findings
+    )
+    assert any(
+        debt.kind == "finding_contract" and "no target-bound evidence" in debt.reason
         for debt in ledger.coverage_debt
     )
 
@@ -962,6 +1111,62 @@ def test_distinct_parameters_on_one_surface_remain_distinct_truths() -> None:
 
     assert {row.parameter for row in sqli_verdicts} == {"id", "sort"}
     assert {row.parameter for row in sqli_findings} == {"id", "sort"}
+
+
+def test_accepted_claim_with_a_different_cwe_cannot_create_a_finding() -> None:
+    state = _state()
+    state.hypotheses = []
+    state.input_points = []
+    state.obligations = {}
+    target = "http://" + "target.test/README.md"
+    state.obligations["obligation:static-doc"] = {
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": target,
+        "status": "accepted",
+        "evidence_refs": ["ev-proof"],
+        "report_fields": {"title": "Static documentation", "cwe": "CWE-200"},
+    }
+    ledger = build_canonical_domain_ledger(state)
+    assert not [row for row in ledger.findings if row.claim_class == "sqli"]
+    reason = next(row.reason for row in ledger.coverage_debt if row.kind == "finding_contract")
+    assert "claim_class_report_cwe_mismatch:sqli:info_disclosure" in reason
+
+
+def test_upload_fields_on_one_resource_are_one_finding_identity() -> None:
+    target = "http://" + "target.test/upload"
+    state = HostTargetLoopState(
+        engagement_id="eng-upload-dedup",
+        host_run_id="run-upload-dedup",
+        target=target,
+        obligations={},
+    )
+    fields = {"title": "Unrestricted upload", "cwe": "CWE-434"}
+    for parameter in ("uploaded", "Upload"):
+        obligation_id = "obligation:upload:" + parameter
+        state.obligations[obligation_id] = {
+            "claim_class": "file_upload",
+            "claim_kind": "finding",
+            "target": target,
+            "method": "POST",
+            "parameter": parameter,
+            "status": "accepted",
+            "evidence_refs": ["ev-" + parameter],
+            "report_fields": fields,
+        }
+    ledger = build_canonical_domain_ledger(state)
+    rows = [row for row in ledger.findings if row.claim_class == "file_upload"]
+    assert len(rows) == 1
+    assert rows[0].parameter == "uploaded"
+    assert len(rows[0].merged_verdict_ids) == 2
+    accepted_verdict_ids = {
+        row.verdict_id
+        for row in ledger.verdicts
+        if row.status == "accepted" and row.claim_class == "file_upload"
+    }
+    assert accepted_verdict_ids.issubset(
+        {rows[0].verdict_id, *rows[0].merged_verdict_ids}
+    )
 
 
 def test_implicit_and_parameterised_findings_coalesce_to_one_truth() -> None:
@@ -1150,7 +1355,15 @@ def test_resource_level_finding_uses_explicit_backup_poc_as_canonical_subject() 
     assert [
         (finding.target, finding.parameter, len(finding.merged_verdict_ids))
         for finding in ledger.findings
-    ] == [(backup_target, "", 2)]
+    ] == [(backup_target, "", 3)]
+    accepted_ids = {
+        row.verdict_id
+        for row in ledger.verdicts
+        if row.status == "accepted" and row.claim_kind == "finding"
+    }
+    assert accepted_ids.issubset(
+        {ledger.findings[0].verdict_id, *ledger.findings[0].merged_verdict_ids}
+    )
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
 
 
@@ -1172,8 +1385,41 @@ def test_r180_config_backup_aliases_collapse_under_the_live_trace() -> None:
         for finding in ledger.findings
         if finding.target == "http://127.0.0.1:9100/config/config.inc.php.bak"
     )
-    assert len(backup.merged_verdict_ids) == 2
+    assert len(backup.merged_verdict_ids) == 4
+    accepted_ids = {
+        row.verdict_id
+        for row in ledger.verdicts
+        if row.status == "accepted" and row.claim_kind == "finding"
+    }
+    bound_ids = {
+        verdict_id
+        for finding in ledger.findings
+        for verdict_id in (finding.verdict_id, *finding.merged_verdict_ids)
+    }
+    assert accepted_ids.issubset(bound_ids)
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
+
+
+def test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection() -> None:
+    fixture = ROOT / "docs" / "r185-final-state.json.gz"
+    with gzip.open(fixture, "rt", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    state = HostTargetLoopState.model_validate(payload["state"])
+
+    ledger = build_canonical_domain_ledger(state)
+    setup = [finding for finding in ledger.findings if "setup" in finding.target]
+
+    assert len(setup) == 1
+    assert setup[0].target == "http://127.0.0.1:9100/setup.php"
+    assert setup[0].claim_class == "info_disclosure"
+    users = [
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row.get("target") == "http://127.0.0.1:9100/hackable/users"
+    ]
+    assert len(users) == 1
+    assert users[0]["claim_ready"] is True
+    assert users[0]["suggested_claim_classes"] == ["info_disclosure"]
 
 
 def test_visited_static_endpoint_is_an_observation_not_bookkeeping_debt() -> None:

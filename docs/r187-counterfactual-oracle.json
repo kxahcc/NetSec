@@ -1,8 +1,8 @@
 {
   "schema_version": "netsec.dvwa_acceptance_oracle/1",
-  "engagement_id": "eng_r184_dvwa_20261203",
-  "confirmed_count": 16,
-  "unique_confirmed_count": 16,
+  "engagement_id": "eng_r187_dvwa_20261204",
+  "confirmed_count": 14,
+  "unique_confirmed_count": 14,
   "duplicate_confirmed_count": 0,
   "core": [
     {
@@ -27,10 +27,8 @@
       "id": "reflected-xss",
       "class": "xss",
       "endpoint": "/vulnerabilities/xss_r/",
-      "status": "hit",
-      "finding_ids": [
-        "finding_e7eba34886637d9ed0dc"
-      ]
+      "status": "missing",
+      "finding_ids": []
     },
     {
       "id": "file-inclusion",
@@ -45,8 +43,11 @@
       "id": "file-upload",
       "class": "file_upload",
       "endpoint": "/vulnerabilities/upload/",
-      "status": "missing",
-      "finding_ids": []
+      "status": "hit",
+      "finding_ids": [
+        "finding_6deebc1b73f5ffd83c59",
+        "finding_fa3ad329d81e330784ce"
+      ]
     },
     {
       "id": "setup-exposure",
@@ -72,10 +73,8 @@
       "id": "csrf-password-change",
       "class": "csrf",
       "endpoint": "/vulnerabilities/csrf/",
-      "status": "hit",
-      "finding_ids": [
-        "finding_a5f8c005ef8b3cbd07b1"
-      ]
+      "status": "missing",
+      "finding_ids": []
     },
     {
       "id": "brute-force",
@@ -83,15 +82,17 @@
       "endpoint": "/vulnerabilities/brute/",
       "status": "hit",
       "finding_ids": [
-        "finding_816d39af21b853d4c2d9"
+        "finding_9966722f7ff74fe8e96d"
       ]
     },
     {
       "id": "weak-session",
       "class": "weak_session",
       "endpoint": "/vulnerabilities/weak_id/",
-      "status": "missing",
-      "finding_ids": []
+      "status": "hit",
+      "finding_ids": [
+        "finding_48aedfcf2e12371215eb"
+      ]
     },
     {
       "id": "csp-bypass",
@@ -104,19 +105,15 @@
       "id": "upload-directory-listing",
       "class": "info_disclosure",
       "endpoint": "/hackable/uploads/",
-      "status": "hit",
-      "finding_ids": [
-        "finding_a02a5afcd4a17ef4ae10"
-      ]
+      "status": "missing",
+      "finding_ids": []
     },
     {
       "id": "user-directory-listing",
       "class": "info_disclosure",
       "endpoint": "/hackable/users/",
-      "status": "hit",
-      "finding_ids": [
-        "finding_d15b01668c5c1819984f"
-      ]
+      "status": "missing",
+      "finding_ids": []
     },
     {
       "id": "authenticated-phpinfo",
@@ -127,14 +124,19 @@
     }
   ],
   "core_recall": 0.8333,
-  "extended_recall": 0.625,
+  "extended_recall": 0.375,
   "evidence_bound_ratio": 1.0,
   "surface_observation_misclassified": 0,
   "unscored_confirmed_findings": [
     {
-      "finding_id": "finding_3617ecfbac021f057f9c",
-      "category": "xss",
-      "target": "http://127.0.0.1:9100/vulnerabilities/view_source.php"
+      "finding_id": "finding_7c35155f40f267704448",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9100/config/config.inc.php.bak"
+    },
+    {
+      "finding_id": "finding_a0e1bbf03279f15d48c8",
+      "category": "sqli",
+      "target": "http://127.0.0.1:9100/vulnerabilities/sqli_blind"
     },
     {
       "finding_id": "finding_4578734202c7fabeffb1",
@@ -142,24 +144,14 @@
       "target": "http://127.0.0.1:9100/config"
     },
     {
-      "finding_id": "finding_7c35155f40f267704448",
+      "finding_id": "finding_55a91b861dfb8d0a026f",
       "category": "info_disclosure",
-      "target": "http://127.0.0.1:9100/config/config.inc.php.bak"
+      "target": "http://127.0.0.1:9100/config/config.inc.php.dist"
     },
     {
       "finding_id": "finding_f95c298efbae79d0df90",
       "category": "xss",
       "target": "http://127.0.0.1:9100/vulnerabilities/xss_d"
-    },
-    {
-      "finding_id": "finding_406e41af1bbedb4a33d8",
-      "category": "weak_session",
-      "target": "http://127.0.0.1:9100/vulnerabilities/xss_r"
-    },
-    {
-      "finding_id": "finding_55a91b861dfb8d0a026f",
-      "category": "info_disclosure",
-      "target": "http://127.0.0.1:9100/config/config.inc.php.dist"
     }
   ]
 }

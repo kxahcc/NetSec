@@ -58,6 +58,9 @@ CLASS_ALIASES: dict[str, str] = {
     "insecure_file_storage_directory_listing": "info_disclosure",
     "misconfiguration": "security_misconfiguration",
     "weak_authentication": "auth",
+    "brute_force_authentication": "brute_force",
+    "bruteforce": "brute_force",
+    "credential_brute_force": "brute_force",
     "insufficient_session_entropy": "weak_session",
     "insecure_session_cookie": "weak_session",
     # Models legitimately describe the observed effect before naming the
@@ -82,7 +85,17 @@ CLASS_ALIASES: dict[str, str] = {
     "data_destruction": "integrity_impact",
     "data_integrity_impact": "integrity_impact",
     "integrity_violation": "integrity_impact",
+    "cwe_79": "xss",
+    "cwe_89": "sqli",
+    "cwe_78": "command_injection",
+    "cwe_22": "path_traversal",
+    "cwe_98": "path_traversal",
+    "cwe_352": "csrf",
+    "cwe_434": "file_upload",
+    "cwe_200": "info_disclosure",
     "cwe_1004": "weak_session",
+    "cwe_1392": "default_credentials",
+    "cwe_307": "brute_force",
 }
 
 

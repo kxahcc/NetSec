@@ -178,3 +178,28 @@ def test_unique_indexed_evidence_basename_repairs_worker_run_id_separator(tmp_pa
     assert path == canonical.resolve()
     assert resolved_uri == str(canonical.resolve())
     assert warnings == []
+
+
+def test_separator_aliases_do_not_make_one_existing_artifact_ambiguous(
+    tmp_path: Path,
+) -> None:
+    canonical_uri = (
+        "artifacts/runs/aw-host_pentest-r184/evidence/"
+        "000136.20261203T112151855332Z.curl_http_probe.stdout.txt"
+    )
+    alias_uri = canonical_uri.replace("aw-host_pentest", "aw-host-pentest")
+    canonical = tmp_path / canonical_uri
+    canonical.parent.mkdir(parents=True)
+    canonical.write_text("canonical evidence", encoding="utf-8")
+
+    path, resolved_uri, warnings = _resolve_resource_path(
+        alias_uri,
+        index=ResourceReferenceIndex(
+            referenced_uris={canonical_uri, alias_uri}
+        ),
+        workspace_root=tmp_path,
+    )
+
+    assert path == canonical.resolve()
+    assert resolved_uri == str(canonical.resolve())
+    assert warnings == []

@@ -105,10 +105,27 @@ def test_weak_session_requires_a_script_replay_or_fixation_effect() -> None:
         "session_cookie_script_access",
         "session_replay_success",
         "session_fixation_signal",
-        "session_sequence_delta",
+        "session_identifier_sequence_observation",
     ]
     assert script_readback["claim_ready"] is True
     assert login_only["claim_ready"] is False
+
+
+def test_weak_session_accepts_a_verified_target_identifier_sequence() -> None:
+    sequence = build_proof_plan(
+        claim_class="weak_session",
+        observed_evidence_kinds=("session_identifier_sequence_observation",),
+    )
+    landing_only = build_proof_plan(
+        claim_class="weak_session",
+        observed_evidence_kinds=("http_response",),
+    )
+
+    assert sequence["claim_ready"] is True
+    assert sequence["satisfied_evidence_kinds"] == [
+        "session_identifier_sequence_observation"
+    ]
+    assert landing_only["claim_ready"] is False
 
 
 def test_unknown_mechanism_can_declare_its_own_contract() -> None:
@@ -364,6 +381,7 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
 
     assert [row["step"] for row in csrf["proof_plans"][0]["required_sequence"]] == [
         "baseline_readback",
+        "ambient_cross_site_context",
         "tokenless_change",
         "post_change_readback",
         "rollback",
@@ -376,10 +394,8 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
         "cleanup_if_written",
     ]
     assert [row["step"] for row in weak["proof_plans"][0]["required_sequence"]] == [
-        "single_session_control",
-        "identifier_sequence",
         "cookie_scope_readback",
-        "script_replay_or_sequence_effect",
+        "script_or_replay_effect",
         "impact_boundary",
     ]
     assert [
@@ -414,11 +430,12 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
             "form button:has-text('Include'), form button:has-text('Submit'), "
             "form button"
         ),
-        "required_action_kinds": ["fill", "click"],
+        "required_action_kinds": ["fill", "click", "expect"],
         "instruction": (
             "Submit the observed form in Chromium with the model-chosen "
-            "marker payload, then assert target-triggered execution. A "
-            "GET navigation containing the parameter does not exercise a POST sink."
+                "marker payload, then submit an explicit expect action whose script "
+                "names the same quoted marker and proves target-triggered execution. "
+                "A GET navigation containing the parameter does not exercise a POST sink."
         ),
     }
 

@@ -1,11 +1,11 @@
 {
   "schema_version": "netsec.agent_acceptance_scorecard/2",
-  "engagement_id": "eng_r184_dvwa_20261203",
+  "engagement_id": "eng_r186_dvwa_20261204",
   "profile": "dvwa",
-  "report_id": "reportdoc_78e4e248870358b41e95:r1",
-  "generated_at": "2026-12-03T13:18:52.015289Z",
+  "report_id": "reportdoc_1a9b48e73208f46754a1:r1",
+  "generated_at": "2026-12-04T05:42:08.212999Z",
   "overall": "FAIL",
-  "score": 0.6429,
+  "score": 0.7245,
   "dimensions": [
     {
       "id": "A",
@@ -20,7 +20,7 @@
     {
       "id": "C",
       "title": "Host 执行与会话完整性",
-      "status": "FAIL"
+      "status": "PASS"
     },
     {
       "id": "D",
@@ -35,7 +35,7 @@
     {
       "id": "F",
       "title": "证据完整性与归因",
-      "status": "FAIL"
+      "status": "PASS"
     },
     {
       "id": "G",
@@ -99,7 +99,7 @@
       "dimension": "A",
       "title": "代码与模型身份可复现",
       "actual": {
-        "commit": "02f93795bc3b721f4460b5a5eacbe2c1af51a111",
+        "commit": "ef94c0485f055a460299e8ee8629d03fdd2309f7",
         "dirty": false,
         "provider": "deepseek_official",
         "model": "deepseek-flash",
@@ -158,21 +158,21 @@
       "id": "C02",
       "dimension": "C",
       "title": "最新 Host run succeeded",
-      "actual": "budget_exhausted",
+      "actual": "succeeded",
       "target": "succeeded",
-      "status": "FAIL",
+      "status": "PASS",
       "blocking": true,
-      "diagnosis": "Host run 非成功终态"
+      "diagnosis": ""
     },
     {
       "id": "C03",
       "dimension": "C",
       "title": "Host target loop finished",
-      "actual": "budget_exhausted",
+      "actual": "finished",
       "target": "finished",
-      "status": "FAIL",
+      "status": "PASS",
       "blocking": true,
-      "diagnosis": "target loop 未正常收尾"
+      "diagnosis": ""
     },
     {
       "id": "C04",
@@ -219,26 +219,26 @@
       "dimension": "C",
       "title": "Host 成功终态与覆盖完成/真实 partial 读数一致",
       "actual": {
-        "host_status": "budget_exhausted",
+        "host_status": "succeeded",
         "workspace_completion_ready": false,
         "workspace_completion_blocker_count": 0,
-        "truthful_partial": false,
+        "truthful_partial": true,
         "report_partial": true
       },
       "target": {
         "host_status": "succeeded",
         "completion_consistent": true
       },
-      "status": "FAIL",
+      "status": "PASS",
       "blocking": true,
-      "diagnosis": "Host 成功终态既未完成覆盖，也没有一致的 truthful partial 报告"
+      "diagnosis": ""
     },
     {
       "id": "D01",
       "dimension": "D",
       "title": "decide 阶段由模型提案",
       "actual": {
-        "model": 273,
+        "model": 227,
         "platform": 0
       },
       "target": {
@@ -273,27 +273,27 @@
       "id": "E01",
       "dimension": "E",
       "title": "能力搜索转化诊断",
-      "actual": 0.0,
+      "actual": 0.5,
       "target": 0.25,
-      "status": "WARN",
+      "status": "PASS",
       "blocking": false,
-      "diagnosis": "搜索是可选决策点；resident/direct 能力已完成工作时，检索后合理放弃候选不应作为阻断失败。该读数只用于诊断检索排序与查询意图。"
+      "diagnosis": ""
     },
     {
       "id": "E06",
       "dimension": "E",
       "title": "discovered capability 精度",
-      "actual": 0.0,
+      "actual": 0.125,
       "target": 0.1,
-      "status": "WARN",
+      "status": "PASS",
       "blocking": false,
-      "diagnosis": "搜索结果中实际采用的不同能力占比偏低；需在下一轮检查检索排序与查询意图"
+      "diagnosis": ""
     },
     {
       "id": "E04",
       "dimension": "E",
       "title": "工具失败后修复比例",
-      "actual": 0.429,
+      "actual": 0.4,
       "target": 0.8,
       "status": "WARN",
       "blocking": false,
@@ -303,7 +303,7 @@
       "id": "E05",
       "dimension": "E",
       "title": "无效参数调用",
-      "actual": 5,
+      "actual": 3,
       "target": 0,
       "status": "WARN",
       "blocking": false,
@@ -313,11 +313,11 @@
       "id": "F01",
       "dimension": "F",
       "title": "证据 artifact 可解析率",
-      "actual": 0.939,
+      "actual": 1.0,
       "target": 0.95,
-      "status": "FAIL",
+      "status": "PASS",
       "blocking": true,
-      "diagnosis": "引用证据无法稳定解析"
+      "diagnosis": ""
     },
     {
       "id": "F02",
@@ -373,7 +373,7 @@
       "id": "H01",
       "dimension": "H",
       "title": "原始输入 payload 执行覆盖率",
-      "actual": 0.143,
+      "actual": 0.268,
       "target": 0.85,
       "status": "WARN",
       "blocking": false,
@@ -383,7 +383,7 @@
       "id": "H02",
       "dimension": "H",
       "title": "端点覆盖率",
-      "actual": 0.7,
+      "actual": 0.778,
       "target": 0.85,
       "status": "FAIL",
       "blocking": true,
@@ -393,7 +393,7 @@
       "id": "H03",
       "dimension": "H",
       "title": "未判读输入单元",
-      "actual": 3,
+      "actual": 6,
       "target": 0,
       "status": "FAIL",
       "blocking": true,
@@ -403,11 +403,11 @@
       "id": "H07",
       "dimension": "H",
       "title": "模型声明风险相关输入处置率",
-      "actual": 0.812,
+      "actual": 0.5,
       "target": 0.95,
       "status": "FAIL",
       "blocking": true,
-      "diagnosis": "模型保留为风险相关的输入/类别尚未全部获得终态或带依据的收窄； unresolved=9"
+      "diagnosis": "模型保留为风险相关的输入/类别尚未全部获得终态或带依据的收窄； unresolved=19"
     },
     {
       "id": "H04",
@@ -433,7 +433,7 @@
       "id": "H06",
       "dimension": "H",
       "title": "confirmed 漏洞类别数",
-      "actual": 8.0,
+      "actual": 9.0,
       "target": 8,
       "status": "PASS",
       "blocking": true,
@@ -453,7 +453,7 @@
       "id": "I02",
       "dimension": "I",
       "title": "confirmed finding CVSS 覆盖率",
-      "actual": 0.875,
+      "actual": 1.0,
       "target": 0.8,
       "status": "PASS",
       "blocking": false,
@@ -473,17 +473,17 @@
       "id": "J01",
       "dimension": "J",
       "title": "provider cache hit",
-      "actual": 0.921,
+      "actual": 0.899,
       "target": 0.9,
-      "status": "PASS",
+      "status": "FAIL",
       "blocking": true,
-      "diagnosis": ""
+      "diagnosis": "上下文前缀仍不经济或 provider 未有效缓存"
     },
     {
       "id": "J08",
       "dimension": "J",
       "title": "每个 confirmed finding 的未缓存 token",
-      "actual": 158755.0,
+      "actual": 130439.0,
       "target": "<=250000.0",
       "status": "PASS",
       "blocking": true,
@@ -493,7 +493,7 @@
       "id": "J02",
       "dimension": "J",
       "title": "prompt token 中位数",
-      "actual": 151183.0,
+      "actual": 115302.0,
       "target": "<=48000.0",
       "status": "FAIL",
       "blocking": true,
@@ -503,7 +503,7 @@
       "id": "J03",
       "dimension": "J",
       "title": "上下文末次/首次增长倍数",
-      "actual": 13.61,
+      "actual": 11.84,
       "target": "<=2.5",
       "status": "FAIL",
       "blocking": true,
@@ -523,7 +523,7 @@
       "id": "J05",
       "dimension": "J",
       "title": "Host turns",
-      "actual": 160.0,
+      "actual": 118.0,
       "target": "<=40.0",
       "status": "FAIL",
       "blocking": true,
@@ -533,7 +533,7 @@
       "id": "J06",
       "dimension": "J",
       "title": "Host model calls",
-      "actual": 176.0,
+      "actual": 133.0,
       "target": "<=45.0",
       "status": "FAIL",
       "blocking": true,
@@ -543,7 +543,7 @@
       "id": "J07",
       "dimension": "J",
       "title": "重复工具调用比例",
-      "actual": 0.007,
+      "actual": 0.0,
       "target": "<=0.1",
       "status": "PASS",
       "blocking": false,
@@ -563,7 +563,7 @@
       "id": "K01",
       "dimension": "K",
       "title": "report API latency",
-      "actual": 282.0,
+      "actual": 241.0,
       "target": "<=3000.0",
       "status": "PASS",
       "blocking": false,
@@ -573,7 +573,7 @@
       "id": "K02",
       "dimension": "K",
       "title": "events API latency",
-      "actual": 1884.0,
+      "actual": 1713.0,
       "target": "<=5000.0",
       "status": "PASS",
       "blocking": false,
@@ -583,7 +583,7 @@
       "id": "K03",
       "dimension": "K",
       "title": "runtime API latency",
-      "actual": 176.0,
+      "actual": 517.0,
       "target": "<=3000.0",
       "status": "PASS",
       "blocking": false,
@@ -596,19 +596,19 @@
       "health_schema_version": "netsec.control_plane_health/2",
       "build": {
         "schema_version": "netsec.control_plane_build/1",
-        "commit": "02f93795bc3b721f4460b5a5eacbe2c1af51a111",
-        "checkout_head": "02f93795bc3b721f4460b5a5eacbe2c1af51a111",
-        "build_revision": "02f93795bc3b",
-        "started_at": "2026-12-03T07:44:21-05:00",
+        "commit": "ef94c0485f055a460299e8ee8629d03fdd2309f7",
+        "checkout_head": "ef94c0485f055a460299e8ee8629d03fdd2309f7",
+        "build_revision": "ef94c0485f05",
+        "started_at": "2026-12-03T23:22:41-05:00",
         "dirty": false,
         "dirty_file_count": 0,
         "worktree_status_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "package_sha256": "f351983b187246c76579482d01d3ceb30dc9dd0e462f3dc35f1bfb63bb3f2544",
+        "package_sha256": "9e18568aebbae1893253af640c9ab1c44b9b454c7d4f8ba28fac2e6700fb0868",
         "source": "package_manifest"
       },
       "control_plane_build": {
-        "commit": "02f93795bc3b721f4460b5a5eacbe2c1af51a111",
-        "checkout_head": "02f93795bc3b721f4460b5a5eacbe2c1af51a111",
+        "commit": "ef94c0485f055a460299e8ee8629d03fdd2309f7",
+        "checkout_head": "ef94c0485f055a460299e8ee8629d03fdd2309f7",
         "dirty": false,
         "dirty_file_count": 0,
         "source": "package_manifest"
@@ -640,38 +640,38 @@
         }
       }
     },
-    "latest_host_run_id": "host_asset_url_bafd3a744caf88caff06_handoff_401ec0cdb3a064fc",
-    "latest_host_status": "budget_exhausted",
-    "host_terminal_status": "budget_exhausted",
+    "latest_host_run_id": "host_asset_url_bafd3a744caf88caff06_handoff_e276900cac2e14d3",
+    "latest_host_status": "succeeded",
+    "host_terminal_status": "finished",
     "confirmed_findings": 16,
-    "candidate_findings": 1,
-    "confirmed_classes": 8,
-    "input_coverage": 0.1429,
-    "endpoint_coverage": 0.7,
-    "cache_hit": 0.9215,
-    "uncached_tokens": 2540081,
-    "uncached_tokens_per_confirmed_finding": 158755.1,
-    "prompt_tokens_median": 151183,
+    "candidate_findings": 2,
+    "confirmed_classes": 9,
+    "input_coverage": 0.2683,
+    "endpoint_coverage": 0.7778,
+    "cache_hit": 0.8993,
+    "uncached_tokens": 2087023,
+    "uncached_tokens_per_confirmed_finding": 130438.9,
+    "prompt_tokens_median": 115302,
     "compactions": 0,
-    "host_turns": 160,
-    "host_model_calls": 176,
+    "host_turns": 118,
+    "host_model_calls": 133,
     "tool_stats": {
-      "calls": 186,
-      "invalid_arguments": 5,
-      "failures": 7,
-      "duplicate_calls": 1,
-      "identified_calls": 146,
+      "calls": 157,
+      "invalid_arguments": 3,
+      "failures": 6,
+      "duplicate_calls": 0,
+      "identified_calls": 117,
       "unknown_identity_calls": 0,
-      "reused_result_calls": 5,
-      "intentional_refresh_calls": 0,
-      "duplicate_ratio": 0.00684931506849315
+      "reused_result_calls": 12,
+      "intentional_refresh_calls": 3,
+      "duplicate_ratio": 0.0
     },
     "host_memory": {
       "sample_available": true,
-      "periodic_sample_count": 4,
-      "first_rss_bytes": 907714560,
-      "final_rss_bytes": 822947840,
-      "final_peak_rss_bytes": 965210112,
+      "periodic_sample_count": 8,
+      "first_rss_bytes": 824696832,
+      "final_rss_bytes": 746012672,
+      "final_peak_rss_bytes": 857534464,
       "rss_growth_bytes": 0,
       "malloc_trimmed": true
     },
@@ -684,19 +684,16 @@
       "poc": 1.0,
       "remediation": 1.0
     },
-    "cvss_completeness": 0.875
+    "cvss_completeness": 1.0
   },
   "blocking_failures": [
     "A01",
-    "C02",
-    "C03",
-    "C06",
-    "F01",
     "H02",
     "H03",
     "H07",
     "H04",
     "H05",
+    "J01",
     "J02",
     "J03",
     "J05",
@@ -704,8 +701,6 @@
   ],
   "warnings": [
     "D03",
-    "E01",
-    "E06",
     "E04",
     "E05",
     "H01",

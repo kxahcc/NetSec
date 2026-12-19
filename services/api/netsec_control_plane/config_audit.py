@@ -45,16 +45,19 @@ class ConfigSnapshotStore:
             "sha256": digest,
         }
 
-    def list(self) -> tuple[dict[str, Any], ...]:
+    def list(self, *, limit: int = 200) -> tuple[dict[str, Any], ...]:
         if not self.directory.exists():
             return ()
         rows: list[dict[str, Any]] = []
-        for meta in sorted(self.directory.glob("*.json")):
+        bounded = max(1, min(int(limit), 1000))
+        # Snapshot names begin with a UTC timestamp, so reverse lexical order
+        # selects the newest records without reading unbounded history first.
+        for meta in sorted(self.directory.glob("*.json"), reverse=True)[:bounded]:
             try:
                 rows.append(json.loads(meta.read_text(encoding="utf-8")))
             except (OSError, json.JSONDecodeError):
                 continue
-        return tuple(reversed(rows))
+        return tuple(rows)
 
     def rollback(self, snapshot_id: str) -> dict[str, Any]:
         meta_path = self.directory / f"{snapshot_id}.json"

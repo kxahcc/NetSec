@@ -20,6 +20,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from functools import lru_cache
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse, urlunsplit
 
@@ -251,6 +252,7 @@ class DomainEvidence(DomainLedgerModel):
 
 class EvidenceVerdict(DomainLedgerModel):
     verdict_id: str
+    alias_verdict_ids: tuple[str, ...] = Field(default_factory=tuple)
     hypothesis_id: str = ""
     claim_id: str = ""
     claim_kind: str = ""
@@ -434,13 +436,18 @@ class CanonicalDomainLedger(DomainLedgerModel):
             verdict
             for verdict in self.verdicts
             if verdict.status == "accepted"
+            and bool(verdict.report_fields)
             and (
                 verdict.claim_kind == "finding"
-                or (not verdict.claim_kind and bool(verdict.report_fields))
+                or not verdict.claim_kind
             )
         ]
         accepted_finding_verdict_ids = {
-            verdict.verdict_id for verdict in accepted_finding_verdicts
+            verdict_id
+            for verdict in accepted_finding_verdicts
+            for verdict_id in (
+                verdict.alias_verdict_ids or (verdict.verdict_id,)
+            )
         }
         finding_verdict_ids = {
             verdict_id
@@ -1164,6 +1171,7 @@ _RESOURCE_LEVEL_FINDING_CLASSES = frozenset(
         "security_misconfiguration",
         "default_credentials",
         "weak_session",
+        "file_upload",
     }
 )
 _PROOF_RELATION_CLASSES = frozenset(
@@ -1258,12 +1266,47 @@ def _resource_finding_subject(
         str(report_fields.get(key) or "")
         for key in ("title", "poc", "repro")
     )
+    title_text = str(report_fields.get("title") or "").casefold()
+    description_text = str(report_fields.get("description") or "").casefold()
     lowered = text.casefold()
     strong_lowered = strong_text.casefold()
-    resource_level = (
-        canonical_class_name(verdict.claim_class)
-        in _RESOURCE_LEVEL_FINDING_CLASSES
-    )
+    original_path = unquote(urlparse(original_target).path).rstrip("/").casefold()
+    if original_path and re.search(
+        rf"(?<![A-Za-z0-9_.-]){re.escape(original_path)}(?:/)?(?![A-Za-z0-9_.-])",
+        title_text,
+    ):
+        # The report title names the proved resource itself. Control requests
+        # and comparative examples in the PoC/description must not replace it.
+        return original_target, original_method
+    original_filename = original_path.rsplit("/", 1)[-1]
+    original_stem = original_filename.split(".", 1)[0]
+    if (
+        "." in original_filename
+        and len(original_stem) >= 3
+        and re.search(
+            rf"(?<![A-Za-z0-9_./-]){re.escape(original_stem)}"
+            r"(?![A-Za-z0-9_.-])",
+            title_text,
+        )
+    ):
+        # A title such as "Setup / Reset DB page..." identifies the proved
+        # server-side resource even when it omits the ``.php`` suffix and the
+        # PoC repeatedly names a different control endpoint.
+        return original_target, original_method
+    claim_class = canonical_class_name(verdict.claim_class)
+    # A weak-session verdict is owned by the origin/session authority, not by
+    # whichever page happened to demonstrate object access. Report prose often
+    # names that demonstration page (for example, a reflected-XSS endpoint),
+    # and using it as the finding subject silently retargets the cookie finding.
+    # Keep the already-proved subject for authentication/session classes and
+    # only use report-mentioned resources for concrete disclosed content.
+    resource_level = claim_class in {
+        "info_disclosure",
+        "security_misconfiguration",
+        "default_credentials",
+    }
+    if claim_class == "weak_session":
+        return original_target, original_method
     if not resource_level and not any(
         marker in lowered
         for marker in (
@@ -1325,6 +1368,13 @@ def _resource_finding_subject(
         )
     }
     if index_paths:
+        original_path = unquote(original.path).rstrip("/").casefold()
+        if original_path in index_paths:
+            # A response can name sibling and child directories while proving
+            # the exact directory the verdict already targets. Preserve that
+            # proved subject; otherwise parent and child findings collapse into
+            # the longest URL mentioned in the narrative.
+            return original_target, original_method
         selected_path = sorted(index_paths, key=lambda path: (-len(path), path))[0]
         return (
             urlunsplit(
@@ -1383,8 +1433,15 @@ def _resource_finding_subject(
             score += 3
         if path_occurs_in(path, strong_lowered):
             score += 12
+        if path_occurs_in(path, description_text):
+            score += 10
+        if path_occurs_in(path, title_text):
+            score += 20
         if path and path == primary_poc_path:
-            score += 24
+            # POCs often begin with an authentication/bootstrap request before
+            # the vulnerable resource. A first-request bonus must not outrank
+            # the verdict target or the resource named in title/description.
+            score += 8
         if candidate.casefold() == original_target.casefold():
             score += 2
         scored.append((score, candidate))
@@ -1412,6 +1469,28 @@ def is_resource_level_claim_class(value: Any) -> bool:
     """Whether a claim class is about the target resource, not one input."""
 
     return canonical_class_name(value) in _RESOURCE_LEVEL_FINDING_CLASSES
+
+
+def _claim_class_report_cwe_mismatch(
+    claim_class: Any,
+    report_fields: Mapping[str, Any],
+) -> str:
+    """Return a fail-closed class mismatch when the report names another CWE."""
+
+    normalized = canonical_class_name(claim_class)
+    match = re.search(
+        r"\bCWE[-_ ]?(\d+)\b",
+        str(report_fields.get("cwe") or ""),
+        flags=re.IGNORECASE,
+    )
+    if not normalized or not match:
+        return ""
+    cwe_class = canonical_class_name(f"cwe_{match.group(1)}")
+    if not cwe_class or cwe_class == f"cwe_{match.group(1)}":
+        return ""
+    if claim_classes_are_related(normalized, cwe_class):
+        return ""
+    return f"claim_class_report_cwe_mismatch:{normalized}:{cwe_class}"
 
 
 def _verdict_semantic_identity(
@@ -1513,6 +1592,23 @@ def evidence_opportunity_is_model_linked(
             refs
             and terminal_refs.intersection(_evidence_aliases(refs))
             and (not suggested or claim_class in suggested)
+            and (
+                not is_resource_level_claim_class(claim_class)
+                or _coverage_target(
+                    _resource_finding_subject(
+                        SimpleNamespace(
+                            claim_class=claim_class,
+                            target=raw.get("target"),
+                            method=raw.get("method"),
+                            parameter=raw.get("parameter") or raw.get("param"),
+                        ),
+                        raw.get("report_fields")
+                        if isinstance(raw.get("report_fields"), Mapping)
+                        else {},
+                    )[0]
+                ).casefold()
+                == target
+            )
         ):
             # One Judge-reviewed artifact may be observed under a broader route
             # than the exact request URL (for example, a state-workflow action
@@ -2312,6 +2408,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         tuple[str, str, str, str, str, str],
         EvidenceVerdict,
     ] = {}
+    semantic_verdict_aliases: dict[tuple[str, str, str, str, str, str], list[str]] = {}
     for verdict in bound_verdicts.values():
         semantic_identity = _verdict_semantic_identity(verdict)
         if not semantic_identity[0] and semantic_identity[5] == "custom":
@@ -2326,6 +2423,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 f"workflow:{verdict.verdict_id}",
                 "",
             )
+        semantic_verdict_aliases.setdefault(semantic_identity, []).append(
+            verdict.verdict_id
+        )
         prior = semantic_verdicts.get(semantic_identity)
         if prior is None:
             semantic_verdicts[semantic_identity] = verdict
@@ -2371,34 +2471,32 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 },
             }
         )
+    verdict_alias_ids = {
+        _stable_id("verdict", "semantic", *identity): tuple(
+            dict.fromkeys(semantic_verdict_aliases.get(identity, ()))
+        )
+        for identity in semantic_verdicts
+    }
     canonical_verdicts = {
         _stable_id("verdict", "semantic", *identity): verdict.model_copy(
             update={
                 "verdict_id": _stable_id("verdict", "semantic", *identity),
+                "alias_verdict_ids": verdict_alias_ids.get(
+                    _stable_id("verdict", "semantic", *identity), ()
+                ),
             }
         )
         for identity, verdict in semantic_verdicts.items()
     }
-
-    # Accepted is a proof-complete state. A Judge response that still lists
-    # missing evidence is contradictory and cannot become authoritative merely
-    # because its status string says accepted. Demote it to the actual workflow
-    # state (needs_evidence) before findings/report metrics are projected. The
-    # original Judge decision remains visible in the reason and proof history.
-    for identity, verdict in tuple(canonical_verdicts.items()):
-        if verdict.status != "accepted" or not verdict.missing:
-            continue
-        canonical_verdicts[identity] = verdict.model_copy(
-            update={
-                "status": "needs_evidence",
-                "decided_by": "accepted_verdict_missing_evidence_guard",
-                "reason": (
-                    "The Judge status was accepted but the verdict still listed "
-                    "missing evidence; finding promotion is blocked. "
-                    + verdict.reason
-                ).strip(),
-            }
-        )
+    # Judge status is the terminal security decision. Historical and current
+    # Judge responses use ``missing`` for two different things: blocking gaps
+    # and limitations/not-proven extensions that must be removed from report
+    # scope. Once the winning revision is accepted, the projection layer may
+    # not silently convert it back to needs_evidence: doing so discarded seven
+    # valid R124 capabilities because their accepted reports explicitly
+    # narrowed impact while retaining an itemized limitation list. Blocking
+    # gaps are enforced before acceptance by the Judge-update path; the ledger
+    # preserves the accepted decision and its evidence provenance here.
 
     report_fields_by_hypothesis: dict[str, dict[str, Any]] = {}
     for raw in obligations.values():
@@ -2419,8 +2517,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     finding_contract_debts: list[CoverageDebt] = []
     for verdict in canonical_verdicts.values():
         if (
-            verdict.decided_by == "accepted_verdict_missing_evidence_guard"
+            verdict.status == "accepted"
             and verdict.claim_class
+            and not verdict.evidence_refs
+            and (
+                verdict.claim_kind == "finding"
+                or (not verdict.claim_kind and bool(verdict.report_fields))
+            )
         ):
             finding_contract_debts.append(
                 CoverageDebt(
@@ -2429,10 +2532,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     target=verdict.target,
                     hypothesis_id=verdict.hypothesis_id,
                     mechanism_class=verdict.claim_class,
-                    reason=(
-                        "accepted verdict has missing evidence; finding promotion "
-                        "is blocked until the recorded gaps are closed"
-                    ),
+                    reason="accepted verdict has no target-bound evidence reference",
                 )
             )
     finding_candidates: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -2440,6 +2540,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         if (
             verdict.status != "accepted"
             or not verdict.claim_class
+            or not verdict.evidence_refs
             or not (
                 verdict.claim_kind == "finding"
                 or (not verdict.claim_kind and bool(verdict.report_fields))
@@ -2450,6 +2551,23 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             **report_fields_by_hypothesis.get(verdict.hypothesis_id, {}),
             **verdict.report_fields,
         }
+        class_mismatch = _claim_class_report_cwe_mismatch(
+            verdict.claim_class,
+            report_fields,
+        )
+        if class_mismatch:
+            finding_contract_debts.append(
+                CoverageDebt(
+                    debt_id=_stable_id("debt", class_mismatch, verdict.verdict_id),
+                    kind="finding_contract",
+                    target=verdict.target,
+                    hypothesis_id=verdict.hypothesis_id,
+                    mechanism_class=verdict.claim_class,
+                    reason=class_mismatch,
+                    metadata={"evidence_refs": list(verdict.evidence_refs)},
+                )
+            )
+            continue
         finding_target, finding_method = _resource_finding_subject(
             verdict,
             report_fields,
@@ -2465,16 +2583,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             finding_parameter.casefold(),
         )
         if not report_fields:
-            finding_contract_debts.append(
-                CoverageDebt(
-                    debt_id=_stable_id("debt", "finding_contract", *finding_identity),
-                    kind="finding_contract",
-                    target=finding_target,
-                    hypothesis_id=verdict.hypothesis_id,
-                    mechanism_class=verdict.claim_class,
-                    reason="accepted verdict has no model-authored report_fields",
-                )
-            )
+            # A claim without model-authored report fields is accepted evidence
+            # or an observation, not a report finding. R201 showed that treating
+            # negative controls as report debt made a successful objective fail
+            # at finish preflight after the model could no longer edit claims.
             continue
         finding_candidates.setdefault(
             (verdict.claim_class, target_key),
@@ -2483,9 +2595,14 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             {
                 "finding_identity": finding_identity,
                 "verdict": verdict,
+                "merged_verdict_ids": verdict_alias_ids.get(verdict.verdict_id, ()),
                 "target": finding_target,
                 "method": finding_method,
-                "parameter": finding_parameter,
+                "parameter": (
+                    str(verdict.parameter or "")
+                    if verdict.claim_class == "file_upload"
+                    else finding_parameter
+                ),
                 "report_fields": report_fields,
             }
         )
@@ -2519,13 +2636,20 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             candidate = group[0]
             verdict = candidate["verdict"]
             report_fields = candidate["report_fields"]
-            merged_verdict_ids = tuple(
-                dict.fromkeys(
-                    str(item["verdict"].verdict_id)
-                    for item in group
-                    if str(item["verdict"].verdict_id)
+            merged_verdict_ids: list[str] = []
+            for item in group:
+                aliases = item.get("merged_verdict_ids") or ()
+                # The canonical verdict is the Judge authority and must remain
+                # bound even when historical aliases exist. Emitting only the
+                # aliases made finish preflight report an accepted verdict as
+                # having no finding, while the aliases themselves were linked.
+                item_verdict_id = str(item["verdict"].verdict_id)
+                if item_verdict_id != str(verdict.verdict_id):
+                    merged_verdict_ids.append(item_verdict_id)
+                merged_verdict_ids.extend(
+                    str(value) for value in aliases if str(value)
                 )
-            )
+            merged_verdict_ids = list(dict.fromkeys(merged_verdict_ids))
             findings.append(
                 Finding(
                     finding_id=_stable_id("finding", *candidate["finding_identity"]),

@@ -102,6 +102,88 @@ def test_scheduler_starts_prepared_run_and_records_running_state() -> None:
     assert store.list_events(engagement_id)[-1].event_type == "host_run.started"
 
 
+def test_scheduler_rolls_back_a_started_run_with_the_exact_start_token() -> None:
+    store, engagement_id, run_id = prepared_store()
+    scheduler = HostRunScheduler(
+        store,
+        executor=FakeExecutor(
+            HostRunLaunchResult(
+                status=HostRunStatus.RUNNING,
+                process_id=4322,
+                log_artifact_uri="runtime/host-runs/host-scheduler-1",
+                message="started",
+            )
+        ),
+    )
+    started = scheduler.start_host_run(engagement_id, run_id, actor="operator")
+    assert started.started_at is not None
+
+    rolled_back = scheduler.rollback_host_run_start(
+        engagement_id,
+        run_id,
+        expected_started_at=started.started_at,
+        actor="agent_runtime",
+        reason="terminal checkpoint authorization failed",
+    )
+
+    assert rolled_back.status is HostRunStatus.PREPARED
+    assert rolled_back.execution_requested is False
+    assert rolled_back.process_id is None
+    assert rolled_back.started_at is None
+    assert store.list_events(engagement_id)[-1].event_type == (
+        "host_run.start_rolled_back"
+    )
+
+
+def test_scheduler_rollback_rejects_a_stale_start_token() -> None:
+    store, engagement_id, run_id = prepared_store()
+    scheduler = HostRunScheduler(
+        store,
+        executor=FakeExecutor(HostRunLaunchResult(status=HostRunStatus.RUNNING)),
+    )
+    started = scheduler.start_host_run(engagement_id, run_id, actor="operator")
+    assert started.started_at is not None
+
+    with pytest.raises(ContractViolation, match="start token"):
+        scheduler.rollback_host_run_start(
+            engagement_id,
+            run_id,
+            expected_started_at=started.started_at.replace(year=2000),
+            actor="stale_worker",
+        )
+
+    assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.RUNNING
+
+
+def test_scheduler_compensates_when_the_started_row_commit_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, engagement_id, run_id = prepared_store()
+    original_update = store.update_host_run
+    failed_once = False
+
+    def flaky_update(record, **kwargs):
+        nonlocal failed_once
+        if kwargs.get("event_type") == "host_run.started" and not failed_once:
+            failed_once = True
+            raise RuntimeError("synthetic run-row commit failure")
+        return original_update(record, **kwargs)
+
+    monkeypatch.setattr(store, "update_host_run", flaky_update)
+    scheduler = HostRunScheduler(
+        store,
+        executor=FakeExecutor(HostRunLaunchResult(status=HostRunStatus.RUNNING)),
+    )
+
+    with pytest.raises(RuntimeError, match="run-row commit failure"):
+        scheduler.start_host_run(engagement_id, run_id, actor="operator")
+
+    assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.PREPARED
+    assert store.list_events(engagement_id)[-1].event_type == (
+        "host_run.start_compensated"
+    )
+
+
 def test_scheduler_records_immediate_executor_failure_as_terminal_event() -> None:
     store, engagement_id, run_id = prepared_store()
     executor = FakeExecutor(

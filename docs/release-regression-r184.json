@@ -1,0 +1,352 @@
+{
+  "schema_version": "netsec.release_regression_gate/1",
+  "generated_at": "2026-12-03T15:34:01.681970+00:00",
+  "commit": "a3d353032fa9a7a72e1439fc5c77e03ace93af67",
+  "dirty": false,
+  "baseline": "docs\\release-regression-baseline.json",
+  "suites": {
+    "unit": {
+      "target": "tests/unit",
+      "command": [
+        "C:\\Users\\kxahc\\anaconda3\\python.exe",
+        "-m",
+        "pytest",
+        "tests/unit",
+        "-vv",
+        "--tb=short"
+      ],
+      "returncode": 0,
+      "passed": true,
+      "passed_count": 4670,
+      "last_started_tests": [
+        "tests/unit/test_worker_daemon_scheduling.py::test_engagement_has_active_work_ready_or_running PASSED [ 99%]",
+        "tests/unit/test_worker_daemon_scheduling.py::test_engagement_has_active_work_detects_live_futures PASSED [ 99%]",
+        "tests/unit/test_worker_daemon_scheduling.py::test_removed_engagement_futures_do_not_pin_scheduler_capacity PASSED [ 99%]",
+        "tests/unit/test_worker_daemon_scheduling.py::test_claimable_run_agent_matches_host_run_scope PASSED [ 99%]",
+        "tests/unit/test_worker_daemon_scheduling.py::test_finished_engagement_sweep_cancels_only_unclaimed_lane_tasks PASSED [ 99%]",
+        "tests/unit/test_worker_daemon_scheduling.py::test_finished_engagement_keeps_its_pause_and_still_gets_its_report PASSED [ 99%]",
+        "tests/unit/test_worker_daemon_scheduling.py::test_report_writer_queued_is_not_treated_as_completion PASSED [ 99%]",
+        "tests/unit/test_worker_daemon_scheduling.py::test_active_engagement_keeps_its_worker_pool_pause PASSED [ 99%]",
+        "tests/unit/test_worker_pool_event_churn.py::test_an_identical_reassertion_reuses_the_previous_event PASSED [ 99%]",
+        "tests/unit/test_worker_pool_event_churn.py::test_a_real_change_still_records_an_event PASSED [ 99%]",
+        "tests/unit/test_worker_report_golden.py::test_worker_report_golden_shape PASSED [ 99%]",
+        "tests/unit/test_worker_report_host_cancel_race.py::test_worker_report_cannot_revive_cancelled_host_run PASSED [ 99%]",
+        "tests/unit/test_worker_report_host_cancel_race.py::test_cancelling_host_run_interrupts_and_releases_active_lease PASSED [ 99%]",
+        "tests/unit/test_worker_report_host_cancel_race.py::test_late_worker_failure_report_rejection_preserves_cancelled_state PASSED [ 99%]",
+        "tests/unit/test_worker_report_host_cancel_race.py::test_terminal_task_update_cannot_revive_the_task PASSED [ 99%]",
+        "tests/unit/test_worker_report_host_cancel_race.py::test_worker_writes_cannot_revive_a_cancelled_task PASSED [ 99%]",
+        "tests/unit/test_zap_bridge.py::test_zap_client_maps_endpoints_and_api_key PASSED [ 99%]",
+        "tests/unit/test_zap_bridge.py::test_zap_config_parsing_and_env PASSED    [ 99%]",
+        "tests/unit/test_zap_bridge.py::test_zap_tools_registered_in_registry PASSED [ 99%]",
+        "tests/unit/test_zap_scan_exchange.py::test_record_zap_scan_exchange_records_and_journals PASSED [100%]"
+      ],
+      "stdout_tail": "tests/unit/test_web_probe_session_binding.py::test_session_without_cookies_does_not_count_as_authenticated PASSED [ 98%]\ntests/unit/test_web_probe_session_binding.py::test_non_url_assets_report_that_no_session_applies PASSED [ 98%]\ntests/unit/test_web_probe_session_binding.py::test_one_origin_resolves_through_the_same_helper_the_batch_uses PASSED [ 98%]\ntests/unit/test_web_probe_session_binding.py::test_a_missing_store_is_reported_by_name_for_one_origin PASSED [ 98%]\ntests/unit/test_web_surface_url_join.py::test_relative_file_reference_resolves_against_the_page PASSED [ 98%]\ntests/unit/test_web_surface_url_join.py::test_absolute_and_root_relative_forms_stay_correct PASSED [ 98%]\ntests/unit/test_web_surface_url_join.py::test_bare_host_redirect_is_still_a_host PASSED [ 98%]\ntests/unit/test_web_task_projection.py::test_web_task_projection_drops_opaque_execution_diagnostics PASSED [ 98%]\ntests/unit/test_web_traffic.py::test_intelligence_extracts_params_markers_and_insertion_points PASSED [ 98%]\ntests/unit/test_web_traffic.py::test_template_store_roundtrip PASSED     [ 98%]\ntests/unit/test_web_traffic.py::test_template_store_sets_content_type_for_body_encodings PASSED [ 98%]\ntests/unit/test_web_traffic.py::test_build_request_substitutes_all_insertion_point_kinds PASSED [ 98%]\ntests/unit/test_web_traffic.py::test_response_preview_keeps_terminal_command_output PASSED [ 98%]\ntests/unit/test_web_traffic.py::test_intruder_regex_match_survives_long_response_capture PASSED [ 98%]\ntests/unit/test_web_traffic.py::test_build_request_accepts_body_parameter_alias_and_section_marker PASSED [ 98%]\ntests/unit/test_web_traffic.py::test_build_request_materializes_cookie_field_into_the_cookie_header PASSED [ 98%]\ntests/unit/test_web_traffic.py::test_run_intruder_evaluates_differential_match_conditions PASSED [ 98%]\ntests/unit/test_web_traffic.py::test_run_intruder_uses_headers_override_for_all_requests PASSED [ 99%]\ntests/unit/test_web_traffic.py::test_intruder_run_store_persistence PASSED [ 99%]\ntests/unit/test_web_traffic.py::test_url_allowed_by_scope_guards_targets PASSED [ 99%]\ntests/unit/test_web_traffic.py::test_url_allowed_by_scope_accepts_direct_host_cidr_roots PASSED [ 99%]\ntests/unit/test_web_traffic.py::test_url_allowed_by_scope_accepts_paths_under_a_full_url_root PASSED [ 99%]\ntests/unit/test_web_traffic.py::test_web_traffic_tools_registered_in_registry PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_idle_daemon_reports_free_slots_from_capacity PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_idle_projection_daemon_does_not_report_zero_capacity PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_disabled_or_paused_pool_without_running_host_is_not_poll_demand PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_budget_exhaustion_pauses_pool_once PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_budget_pause_latch_clears_on_resume PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_pool_kickoff_waits_for_operator_review_phases PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_idle_global_advance_does_not_kick_off_review_projects PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_running_host_subgraph_suppresses_global_graph_kickoff PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_is_real_ready_task_filters_projections PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_two_runs_submit_in_parallel PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_same_run_stays_serial PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_lane_fills_remaining_slot PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_run_priority_over_lane_when_slot_is_single PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_projections_create_no_demand PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_max_parallel_bounds_runs PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_host_run_wins_over_full_lane_pool PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_host_handoff_wins_over_full_lane_pool PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_ready_run_agent_creates_host_run_demand PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_claim_next_scoped_to_host_run PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_claim_next_never_claims_projections PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_claim_next_never_reopens_a_retired_host_stage_task PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_engagement_has_active_work_ready_or_running PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_engagement_has_active_work_detects_live_futures PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_removed_engagement_futures_do_not_pin_scheduler_capacity PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_claimable_run_agent_matches_host_run_scope PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_finished_engagement_sweep_cancels_only_unclaimed_lane_tasks PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_finished_engagement_keeps_its_pause_and_still_gets_its_report PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_report_writer_queued_is_not_treated_as_completion PASSED [ 99%]\ntests/unit/test_worker_daemon_scheduling.py::test_active_engagement_keeps_its_worker_pool_pause PASSED [ 99%]\ntests/unit/test_worker_pool_event_churn.py::test_an_identical_reassertion_reuses_the_previous_event PASSED [ 99%]\ntests/unit/test_worker_pool_event_churn.py::test_a_real_change_still_records_an_event PASSED [ 99%]\ntests/unit/test_worker_report_golden.py::test_worker_report_golden_shape PASSED [ 99%]\ntests/unit/test_worker_report_host_cancel_race.py::test_worker_report_cannot_revive_cancelled_host_run PASSED [ 99%]\ntests/unit/test_worker_report_host_cancel_race.py::test_cancelling_host_run_interrupts_and_releases_active_lease PASSED [ 99%]\ntests/unit/test_worker_report_host_cancel_race.py::test_late_worker_failure_report_rejection_preserves_cancelled_state PASSED [ 99%]\ntests/unit/test_worker_report_host_cancel_race.py::test_terminal_task_update_cannot_revive_the_task PASSED [ 99%]\ntests/unit/test_worker_report_host_cancel_race.py::test_worker_writes_cannot_revive_a_cancelled_task PASSED [ 99%]\ntests/unit/test_zap_bridge.py::test_zap_client_maps_endpoints_and_api_key PASSED [ 99%]\ntests/unit/test_zap_bridge.py::test_zap_config_parsing_and_env PASSED    [ 99%]\ntests/unit/test_zap_bridge.py::test_zap_tools_registered_in_registry PASSED [ 99%]\ntests/unit/test_zap_scan_exchange.py::test_record_zap_scan_exchange_records_and_journals PASSED [100%]\n\n============================== warnings summary ===============================\nservices\\api\\netsec_control_plane\\test_identities.py:51\n  C:\\Users\\kxahc\\Desktop\\netsec\\services\\api\\netsec_control_plane\\test_identities.py:51: PytestCollectionWarning: cannot collect test class 'TestIdentityCreateRequest' because it has a __init__ constructor (from: tests/unit/test_test_identities.py)\n    class TestIdentityCreateRequest(BaseModel):\n\nservices\\api\\netsec_control_plane\\test_identities.py:108\n  C:\\Users\\kxahc\\Desktop\\netsec\\services\\api\\netsec_control_plane\\test_identities.py:108: PytestCollectionWarning: cannot collect test class 'TestIdentityStore' because it has a __init__ constructor (from: tests/unit/test_test_identities.py)\n    class TestIdentityStore:\n\nservices\\api\\netsec_control_plane\\test_identities.py:64\n  C:\\Users\\kxahc\\Desktop\\netsec\\services\\api\\netsec_control_plane\\test_identities.py:64: PytestCollectionWarning: cannot collect test class 'TestIdentityUpdateRequest' because it has a __init__ constructor (from: tests/unit/test_test_identities.py)\n    class TestIdentityUpdateRequest(BaseModel):\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========== 4670 passed, 4 skipped, 3 warnings in 677.56s (0:11:17) ===========",
+      "stderr_tail": ""
+    },
+    "guard": {
+      "target": "tests/guard",
+      "command": [
+        "C:\\Users\\kxahc\\anaconda3\\python.exe",
+        "-m",
+        "pytest",
+        "tests/guard",
+        "-vv",
+        "--tb=short"
+      ],
+      "returncode": 0,
+      "passed": true,
+      "passed_count": 170,
+      "last_started_tests": [
+        "tests/guard/test_the_stage_names_have_one_source.py::test_the_registry_and_the_console_name_the_same_stages PASSED [ 88%]",
+        "tests/guard/test_the_stage_names_have_one_source.py::test_the_guard_is_not_vacuous PASSED [ 89%]",
+        "tests/guard/test_the_state_contract_is_carried.py::test_every_declared_state_key_is_carried_by_the_runtime_state PASSED [ 90%]",
+        "tests/guard/test_the_state_contract_is_carried.py::test_the_check_is_not_vacuous PASSED [ 90%]",
+        "tests/guard/test_the_task_next_action_codes_are_named.py::test_the_task_producers_publish_codes_not_sentences PASSED [ 91%]",
+        "tests/guard/test_the_task_next_action_codes_are_named.py::test_no_next_action_helper_composes_a_sentence PASSED [ 91%]",
+        "tests/guard/test_the_task_next_action_codes_are_named.py::test_every_published_code_is_named PASSED [ 92%]",
+        "tests/guard/test_the_task_next_action_codes_are_named.py::test_the_task_table_has_no_orphan_codes PASSED [ 92%]",
+        "tests/guard/test_the_task_next_action_codes_are_named.py::test_the_guard_is_not_vacuous PASSED [ 93%]",
+        "tests/guard/test_the_task_next_action_codes_are_named.py::test_every_run_language_sentence_has_a_console_phrase PASSED [ 94%]",
+        "tests/guard/test_the_task_next_action_codes_are_named.py::test_no_new_run_language_sentence_reaches_the_field PASSED [ 94%]",
+        "tests/guard/test_the_two_constraint_lists_are_checked.py::test_the_check_covers_both_lists PASSED [ 95%]",
+        "tests/guard/test_the_two_constraint_lists_are_checked.py::test_the_review_still_states_both_lists PASSED [ 95%]",
+        "tests/guard/test_the_two_constraint_lists_are_checked.py::test_the_check_runs_clean_on_the_current_tree PASSED [ 96%]",
+        "tests/guard/test_there_is_only_one_graph.py::test_the_methodology_graph_is_gone_from_product_code PASSED [ 97%]",
+        "tests/guard/test_there_is_only_one_graph.py::test_no_environment_variable_chooses_the_orchestration PASSED [ 97%]",
+        "tests/guard/test_there_is_only_one_graph.py::test_the_guard_is_not_vacuous PASSED [ 98%]",
+        "tests/guard/test_there_is_only_one_graph.py::test_the_guard_covers_what_graph_consumers_are_made_of PASSED [ 98%]",
+        "tests/guard/test_there_is_only_one_graph.py::test_the_global_compiler_has_no_legacy_route_table PASSED [ 99%]",
+        "tests/guard/test_there_is_only_one_graph.py::test_the_route_guard_is_not_vacuous PASSED [100%]"
+      ],
+      "stdout_tail": "tests/guard/test_ledger_receipts.py::test_the_guard_flags_a_claim_without_a_receipt PASSED [ 54%]\ntests/guard/test_ledger_receipts.py::test_the_guard_flags_a_row_appended_after_the_table PASSED [ 55%]\ntests/guard/test_ledger_receipts.py::test_the_guard_flags_a_row_with_the_wrong_cell_count PASSED [ 55%]\ntests/guard/test_ledger_receipts.py::test_the_guard_flags_a_round_written_out_of_order PASSED [ 56%]\ntests/guard/test_ledger_receipts.py::test_an_escaped_pipe_is_not_a_cell_boundary PASSED [ 57%]\ntests/guard/test_legacy_execution_kernel_is_not_product.py::test_legacy_execution_kernel_source_is_physically_absent PASSED [ 57%]\ntests/guard/test_legacy_execution_kernel_is_not_product.py::test_legacy_execution_kernel_symbols_are_not_exported PASSED [ 58%]\ntests/guard/test_legacy_execution_kernel_is_not_product.py::test_product_python_does_not_import_the_legacy_execution_kernel PASSED [ 58%]\ntests/guard/test_risk_mode_envelopes_are_ordered.py::test_open_mode_names_no_group_restriction_of_its_own PASSED [ 59%]\ntests/guard/test_risk_mode_envelopes_are_ordered.py::test_manual_review_gates_approval_and_not_capability PASSED [ 60%]\ntests/guard/test_risk_mode_envelopes_are_ordered.py::test_every_catalogue_group_is_inside_the_open_envelope PASSED [ 60%]\ntests/guard/test_risk_mode_envelopes_are_ordered.py::test_mode_envelopes_are_ordered PASSED [ 61%]\ntests/guard/test_risk_mode_envelopes_are_ordered.py::test_the_ordering_rule_notices_an_inverted_envelope PASSED [ 61%]\ntests/guard/test_sse_reconnect_uses_latest_cursor.py::test_sse_boundary_reconnect_rebuilds_url_from_latest_cursor PASSED [ 62%]\ntests/guard/test_stage_gates_are_a_reading.py::test_the_decision_modules_do_not_depend_on_the_stage_checklist PASSED [ 62%]\ntests/guard/test_stage_gates_are_a_reading.py::test_the_guard_is_not_vacuous PASSED [ 63%]\ntests/guard/test_stored_report_payloads_are_read_through_the_cast.py::test_every_report_reader_drops_retired_fields PASSED [ 64%]\ntests/guard/test_the_audit_report_sections_are_localized.py::test_every_audit_section_can_be_localized PASSED [ 64%]\ntests/guard/test_the_audit_report_sections_are_localized.py::test_the_guard_is_not_vacuous PASSED [ 65%]\ntests/guard/test_the_board_reads_openness_from_the_ledger.py::test_openness_comes_from_the_ledgers_terminal_flag PASSED [ 65%]\ntests/guard/test_the_board_reads_openness_from_the_ledger.py::test_the_guard_is_not_vacuous PASSED [ 66%]\ntests/guard/test_the_console_projection_matches_the_server.py::test_the_projection_interface_matches_the_projection PASSED [ 67%]\ntests/guard/test_the_console_projection_matches_the_server.py::test_the_console_calls_the_endpoint_the_server_exposes PASSED [ 67%]\ntests/guard/test_the_depth_gate_is_gone.py::test_the_deleted_depth_gate_names_are_absent_from_the_product PASSED [ 68%]\ntests/guard/test_the_depth_gate_is_gone.py::test_the_guard_is_not_vacuous PASSED [ 68%]\ntests/guard/test_the_flow_next_action_codes_are_named.py::test_every_published_code_is_named PASSED [ 69%]\ntests/guard/test_the_flow_next_action_codes_are_named.py::test_the_guard_is_not_vacuous PASSED [ 70%]\ntests/guard/test_the_flow_next_action_codes_are_named.py::test_neither_producer_writes_a_sentence_again PASSED [ 70%]\ntests/guard/test_the_instruction_names_tools_the_payload_holds.py::test_the_claim_invariant_instruction_only_names_tools_every_role_holds PASSED [ 71%]\ntests/guard/test_the_instruction_names_tools_the_payload_holds.py::test_the_role_brief_only_names_tools_the_role_can_reach PASSED [ 71%]\ntests/guard/test_the_instruction_names_tools_the_payload_holds.py::test_host_target_policy_only_names_tools_its_payload_holds PASSED [ 72%]\ntests/guard/test_the_instruction_names_tools_the_payload_holds.py::test_the_check_notices_a_tool_the_payload_drops PASSED [ 72%]\ntests/guard/test_the_intake_notes_are_named.py::test_every_intake_note_has_words PASSED [ 73%]\ntests/guard/test_the_intake_notes_are_named.py::test_every_phrase_is_in_both_catalogues PASSED [ 74%]\ntests/guard/test_the_ledger_is_recovered_or_named.py::test_the_ledger_is_recovered_or_the_loss_is_named PASSED [ 74%]\ntests/guard/test_the_ledger_is_recovered_or_named.py::test_the_check_notices_a_silent_empty_ledger PASSED [ 75%]\ntests/guard/test_the_mcp_checks_are_named.py::test_every_check_id_the_platform_publishes_has_words PASSED [ 75%]\ntests/guard/test_the_mcp_checks_are_named.py::test_every_phrase_exists_in_both_catalogues PASSED [ 76%]\ntests/guard/test_the_obligation_graph_speaks_in_roles.py::test_no_module_maps_a_role_onto_a_legacy_node PASSED [ 77%]\ntests/guard/test_the_obligation_graph_speaks_in_roles.py::test_every_graph_node_declares_the_service_it_reaches PASSED [ 77%]\ntests/guard/test_the_obligation_graph_speaks_in_roles.py::test_the_bridge_dispatches_each_role_by_its_role_name PASSED [ 78%]\ntests/guard/test_the_obligation_graph_speaks_in_roles.py::test_a_plan_names_its_lane_by_a_node_the_graph_has PASSED [ 78%]\ntests/guard/test_the_pipeline_panels_are_gone.py::test_the_old_disposal_panels_stay_deleted PASSED [ 79%]\ntests/guard/test_the_pipeline_panels_are_gone.py::test_the_guard_is_not_vacuous PASSED [ 80%]\ntests/guard/test_the_platform_does_not_write_report_content.py::test_no_product_file_looks_a_report_field_up_in_a_table PASSED [ 80%]\ntests/guard/test_the_platform_does_not_write_report_content.py::test_the_guard_is_not_vacuous PASSED [ 81%]\ntests/guard/test_the_readiness_strings_are_codes.py::test_every_published_value_is_a_code PASSED [ 81%]\ntests/guard/test_the_readiness_strings_are_codes.py::test_every_published_code_is_declared PASSED [ 82%]\ntests/guard/test_the_readiness_strings_are_codes.py::test_the_declarations_have_no_duplicates PASSED [ 82%]\ntests/guard/test_the_readiness_strings_are_codes.py::test_both_halves_are_really_covered PASSED [ 83%]\ntests/guard/test_the_report_title_is_a_platform_fact.py::test_the_title_and_summary_are_not_read_out_of_the_writers_prose PASSED [ 84%]\ntests/guard/test_the_report_title_is_a_platform_fact.py::test_neither_field_follows_a_heading_inside_a_fenced_block PASSED [ 84%]\ntests/guard/test_the_report_title_is_a_platform_fact.py::test_the_function_does_not_scan_the_body_for_a_title PASSED [ 85%]\ntests/guard/test_the_session_control_reasons_are_named.py::test_the_producers_publish_codes_not_sentences PASSED [ 85%]\ntests/guard/test_the_session_control_reasons_are_named.py::test_every_published_reason_is_named PASSED [ 86%]\ntests/guard/test_the_session_control_reasons_are_named.py::test_the_vocabulary_has_no_orphan_codes PASSED [ 87%]\ntests/guard/test_the_session_control_reasons_are_named.py::test_the_console_sends_no_sentence_of_its_own PASSED [ 87%]\ntests/guard/test_the_stage_names_have_one_source.py::test_the_server_builds_stage_titles_from_its_registry PASSED [ 88%]\ntests/guard/test_the_stage_names_have_one_source.py::test_the_registry_and_the_console_name_the_same_stages PASSED [ 88%]\ntests/guard/test_the_stage_names_have_one_source.py::test_the_guard_is_not_vacuous PASSED [ 89%]\ntests/guard/test_the_state_contract_is_carried.py::test_every_declared_state_key_is_carried_by_the_runtime_state PASSED [ 90%]\ntests/guard/test_the_state_contract_is_carried.py::test_the_check_is_not_vacuous PASSED [ 90%]\ntests/guard/test_the_task_next_action_codes_are_named.py::test_the_task_producers_publish_codes_not_sentences PASSED [ 91%]\ntests/guard/test_the_task_next_action_codes_are_named.py::test_no_next_action_helper_composes_a_sentence PASSED [ 91%]\ntests/guard/test_the_task_next_action_codes_are_named.py::test_every_published_code_is_named PASSED [ 92%]\ntests/guard/test_the_task_next_action_codes_are_named.py::test_the_task_table_has_no_orphan_codes PASSED [ 92%]\ntests/guard/test_the_task_next_action_codes_are_named.py::test_the_guard_is_not_vacuous PASSED [ 93%]\ntests/guard/test_the_task_next_action_codes_are_named.py::test_every_run_language_sentence_has_a_console_phrase PASSED [ 94%]\ntests/guard/test_the_task_next_action_codes_are_named.py::test_no_new_run_language_sentence_reaches_the_field PASSED [ 94%]\ntests/guard/test_the_two_constraint_lists_are_checked.py::test_the_check_covers_both_lists PASSED [ 95%]\ntests/guard/test_the_two_constraint_lists_are_checked.py::test_the_review_still_states_both_lists PASSED [ 95%]\ntests/guard/test_the_two_constraint_lists_are_checked.py::test_the_check_runs_clean_on_the_current_tree PASSED [ 96%]\ntests/guard/test_there_is_only_one_graph.py::test_the_methodology_graph_is_gone_from_product_code PASSED [ 97%]\ntests/guard/test_there_is_only_one_graph.py::test_no_environment_variable_chooses_the_orchestration PASSED [ 97%]\ntests/guard/test_there_is_only_one_graph.py::test_the_guard_is_not_vacuous PASSED [ 98%]\ntests/guard/test_there_is_only_one_graph.py::test_the_guard_covers_what_graph_consumers_are_made_of PASSED [ 98%]\ntests/guard/test_there_is_only_one_graph.py::test_the_global_compiler_has_no_legacy_route_table PASSED [ 99%]\ntests/guard/test_there_is_only_one_graph.py::test_the_route_guard_is_not_vacuous PASSED [100%]\n\n======================= 170 passed in 132.62s (0:02:12) =======================",
+      "stderr_tail": ""
+    }
+  },
+  "deterministic": {
+    "command": [
+      "C:\\Users\\kxahc\\anaconda3\\python.exe",
+      "scripts/deterministic_contract_replay.py"
+    ],
+    "returncode": 0,
+    "report": {
+      "schema_version": "netsec.deterministic_contract_replay/1",
+      "source_run": "r164",
+      "passed": true,
+      "scenario_count": 36,
+      "scenarios": [
+        {
+          "name": "scalar_query_parameters",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "proof_tail_scaling",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "transient_post_contract",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "observation_freshness_compaction",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "truncated_decision_recovery",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "leading_decision_object_recovery",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "terminal_state_persistence_guard",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "terminal_obligation_dedup_immutability",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "terminal_claim_revision_immutability",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "recovered_failed_host_run_terminalization",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "persisted_naive_lease_heartbeat",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "single_terminal_decision_checkpoint",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r184_settlement_expiry_truthful_partial",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "coverage_disposition_history",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "context_chunk_projection",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "append_only_context_until_ceiling",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "artifact_uri_separator_normalization",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "artifact_alias_ambiguity_requires_one_existing_file",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "rotating_token_restoration_identity",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "refuted_overclaim_preserves_narrow_opportunity",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "critical_mandatory_proof_deadline",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "judge_append_only_conversation",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "upload_parent_directory_fact",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "report_stage1_projection_is_maintenance",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "cross_turn_duplicate_filter",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "claim_finalization_deadline",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "claim_finalization_tail_is_boundary_scoped",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "claim_projection_transport_reconciliation",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "provider_response_boundary_is_one_shot",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "observation_controls_are_not_tool_arguments",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "upload_artifact_readback_materializes_the_proof_lane",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "tested_404_opportunity_is_terminal",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "r178_context_projection_stays_bounded",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "mutating_duplicate_is_suppressed",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "explicit_deferral_terminal_contract",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        },
+        {
+          "name": "acceptance_floor_single_source",
+          "status": "passed",
+          "error_type": "",
+          "error": ""
+        }
+      ],
+      "commit": "a3d353032fa9a7a72e1439fc5c77e03ace93af67",
+      "dirty": false
+    },
+    "stdout_tail": "      \"status\": \"passed\",\n      \"error_type\": \"\",\n      \"error\": \"\"\n    },\n    {\n      \"name\": \"explicit_deferral_terminal_contract\",\n      \"status\": \"passed\",\n      \"error_type\": \"\",\n      \"error\": \"\"\n    },\n    {\n      \"name\": \"acceptance_floor_single_source\",\n      \"status\": \"passed\",\n      \"error_type\": \"\",\n      \"error\": \"\"\n    }\n  ],\n  \"commit\": \"a3d353032fa9a7a72e1439fc5c77e03ace93af67\",\n  \"dirty\": false\n}",
+    "stderr_tail": ""
+  },
+  "frontend": {
+    "typecheck": {
+      "name": "typecheck",
+      "command": [
+        "C:\\Users\\kxahc\\AppData\\Roaming\\npm\\npm.CMD",
+        "--prefix",
+        "apps/web",
+        "run",
+        "typecheck"
+      ],
+      "returncode": 0,
+      "passed": true,
+      "stdout_tail": "\n> typecheck\n> tsc -p tsconfig.json --noEmit\n",
+      "stderr_tail": ""
+    },
+    "build": {
+      "name": "build",
+      "command": [
+        "C:\\Users\\kxahc\\AppData\\Roaming\\npm\\npm.CMD",
+        "--prefix",
+        "apps/web",
+        "run",
+        "build"
+      ],
+      "returncode": 0,
+      "passed": true,
+      "stdout_tail": "dist/assets/AgentCockpitPage-DcepFDv3.js          59.49 kB │ gzip:  16.39 kB\ndist/assets/agent-execution-details-DQQXGh-s.js   67.29 kB │ gzip:  18.42 kB\ndist/assets/antd-icons-Ce8wCULz.js                76.03 kB │ gzip:  17.68 kB\ndist/assets/AssetsPage-B2DhvW1F.js                96.78 kB │ gzip:  25.53 kB\ndist/assets/markdown-CneKXlTS.js                 135.22 kB │ gzip:  39.70 kB\ndist/assets/SettingsPage-3BkiEf3p.js             183.34 kB │ gzip:  40.32 kB\ndist/assets/react-DaCTDC27.js                    189.64 kB │ gzip:  59.65 kB\ndist/assets/index-CIIBqpcZ.js                    271.16 kB │ gzip:  74.66 kB\ndist/assets/vendor-gQuEcSAH.js                   482.88 kB │ gzip: 154.10 kB\ndist/assets/antd-w3Q4jzJX.js                     611.83 kB │ gzip: 193.82 kB\ndist/assets/antd-x-conversation-B0RgPwr_.js      643.60 kB │ gzip: 203.13 kB\ndist/assets/antd-x-code-BsTBw709.js              647.66 kB │ gzip: 232.53 kB\ndist/assets/ui-Mr_fkKpj.js                       767.65 kB │ gzip: 227.44 kB\n\n✓ built in 828ms\n\n> check:bundle-budget\n> node scripts/check-bundle-budget.mjs\n\nbundle budget check passed: 32 JS chunks; largest ui-Mr_fkKpj.js 767.7 kB",
+      "stderr_tail": ""
+    }
+  },
+  "failures": [],
+  "passed": true
+}
