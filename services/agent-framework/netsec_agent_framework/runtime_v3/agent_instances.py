@@ -183,6 +183,9 @@ class RuntimeV3AgentInstanceResolver:
             )
             if key in parent_task.metadata
         }
+        inherited_scope_metadata["session_scope_id"] = str(
+            parent_task.metadata.get("session_scope_id") or parent_task.task_id
+        )[:240]
         child_task = TaskSpec(
             task_id=f"{parent_task.task_id}-delegate-{depth}",
             objective=child_objective,

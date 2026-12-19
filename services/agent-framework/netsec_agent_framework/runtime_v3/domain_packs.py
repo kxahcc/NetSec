@@ -19,6 +19,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from .base_tools import browser_base_capabilities, python_base_capability
+from .session_scope import session_scope_id
 from .capability_packs import CapabilityPack, CapabilityPackRegistry
 from .advanced_security_packs import build_advanced_security_packs
 from .ad_ldif_pack import build_ad_ldif_pack
@@ -183,7 +184,7 @@ def _browser_handler(driver=None):
             str(arguments.get("operation") or "navigate"),
             {
                 **dict(arguments),
-                "_task_id": str(getattr(task, "task_id", "default")),
+                "_task_id": session_scope_id(task),
             },
         )
         return {
@@ -409,7 +410,7 @@ def build_domain_pack_registry(
         return f"{scheme}://{(parsed.hostname or '').casefold()}:{parsed.port or default_port}"
 
     def http_session_key(task: TaskSpec) -> str:
-        return f"{task.task_id}:default"
+        return f"{session_scope_id(task)}:default"
 
     def http_session_handler(
         arguments: Mapping[str, Any],
@@ -677,7 +678,7 @@ def build_domain_pack_registry(
         provider: CapabilityProviderKind,
     ) -> Mapping[str, Any]:
         del provider
-        key = f"{task.task_id}:default"
+        key = f"{session_scope_id(task)}:default"
         with process_sessions_lock:
             session = process_sessions.get(key)
             if session is None:
@@ -704,7 +705,10 @@ def build_domain_pack_registry(
             scope_type="network",
             risk="medium",
             supports_cleanup=True,
-            metadata={"effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]}},
+            metadata={
+                "implicit_session": True,
+                "effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]},
+            },
             input_schema={
                 "url": {"type": "string", "required": True},
                 "method": {"type": "string", "required": False},
@@ -720,7 +724,10 @@ def build_domain_pack_registry(
             scope_type="network",
             risk="medium",
             supports_cleanup=True,
-            metadata={"effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]}},
+            metadata={
+                "implicit_session": True,
+                "effect_policy": {"argument": "method", "default_argument": "GET", "default_effect": "external_side_effect", "rules": [{"values": ["GET", "HEAD", "OPTIONS"], "effect_class": "read_only"}]},
+            },
             input_schema={
                 "url": {"type": "string", "required": True},
                 "method": {"type": "string", "required": False},

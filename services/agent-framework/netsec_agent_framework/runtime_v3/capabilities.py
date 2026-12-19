@@ -110,6 +110,27 @@ def resolve_effect_class(
     return default
 
 
+def execution_is_concurrency_safe(
+    capability: CapabilityDescriptor,
+    effect_class: EffectClass,
+) -> bool:
+    """Classify safe local read-only work without parsing commands or payloads."""
+
+    explicit = capability.metadata.get("concurrency_safe")
+    if isinstance(explicit, bool):
+        return explicit
+    if effect_class is not EffectClass.READ_ONLY:
+        return False
+    if capability.metadata.get("raw_execution") is True:
+        return False
+    if capability.metadata.get("implicit_session") is True:
+        return False
+    return bool(capability.provider_chain) and all(
+        provider is CapabilityProviderKind.PYTHON_RUNTIME
+        for provider in capability.provider_chain
+    )
+
+
 def _advertised_providers(environment: ExecutionEnvironmentSpec) -> set[str]:
     configured = environment.limits.get("available_providers")
     if isinstance(configured, (list, tuple, set)):

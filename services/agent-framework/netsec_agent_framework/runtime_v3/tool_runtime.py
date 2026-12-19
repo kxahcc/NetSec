@@ -34,7 +34,11 @@ from .arguments import (
 from .approvals import ApprovalDecision, InMemoryApprovalGate
 from .action_contract import model_visible_capabilities
 from .artifacts import ArtifactStore
-from .capabilities import CapabilityRegistry, resolve_effect_class
+from .capabilities import (
+    CapabilityRegistry,
+    execution_is_concurrency_safe,
+    resolve_effect_class,
+)
 from .context import _redact, _redact_payload
 from .live_context import evaluate_live_context
 from .scope import PolicyEngine
@@ -161,7 +165,7 @@ class ToolRuntime:
             )
             concurrency_safe = bool(
                 capability is not None
-                and capability.metadata.get("concurrency_safe") is True
+                and execution_is_concurrency_safe(capability, effect_class)
             )
             target_key = (
                 self._mutation_target_key(

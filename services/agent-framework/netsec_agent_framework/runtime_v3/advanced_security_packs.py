@@ -20,6 +20,7 @@ from netsec_runtime_v3_contracts import (
 
 from .capability_packs import CapabilityPack
 from .providers import InteractiveProcessSession
+from .session_scope import session_scope_id
 
 
 PROCESS_CHAIN = (
@@ -205,7 +206,7 @@ def build_advanced_security_packs(
         operation = str(arguments.get("operation") or "").strip().lower()
         if operation not in {"start", "send", "receive", "exchange", "close"}:
             raise ValueError("unsupported process session operation")
-        key = task.task_id
+        key = session_scope_id(task)
         timeout = max(0.01, min(float(arguments.get("timeout") or 5), 300))
         if operation == "start":
             if process_runner is None:
@@ -489,11 +490,14 @@ def build_advanced_security_packs(
         effect=EffectClass.EXTERNAL_SIDE_EFFECT,
         risk="medium",
         provider_chain=PROCESS_CHAIN,
-        metadata={"effect_policy": {
-            "argument": "operation",
-            "default_effect": "external_side_effect",
-            "rules": [{"values": ["receive"], "effect_class": "read_only"}],
-        }},
+        metadata={
+            "implicit_session": True,
+            "effect_policy": {
+                "argument": "operation",
+                "default_effect": "external_side_effect",
+                "rules": [{"values": ["receive"], "effect_class": "read_only"}],
+            },
+        },
         input_schema={
             "operation": {"type": "string", "required": True},
             "argv": {"type": "array", "required": False},

@@ -241,7 +241,7 @@ def test_in_process_delegation_returns_frozen_provenance_and_truthful_gaps() -> 
         observations=(),
     )
 
-    assert result.status == "partial"
+    assert result.status == "completed"
     assert result.role == "cryptography_analyst"
     assert result.parent_agent_instance_id == "run-1-root"
     assert result.agent_instance_id.startswith("run-1-agent-")
@@ -249,9 +249,44 @@ def test_in_process_delegation_returns_frozen_provenance_and_truthful_gaps() -> 
     assert result.target_context is TargetContext.LIVE
     assert result.continuity_mode is ContinuityMode.SUSTAINED
     assert len(result.effective_profile_hash) == 64
-    assert result.unresolved_gaps
-    assert result.blocking_reason
+    assert result.unresolved_gaps == ()
+    assert result.blocking_reason == ""
     assert result.parent_budget_remaining_steps <= 4
+
+
+def test_in_process_delegation_reports_partial_when_child_budget_is_exhausted() -> None:
+    class ExhaustedChildModel:
+        def decide(self, context, capabilities):
+            del context, capabilities
+            return AgentAction(
+                kind=ActionKind.REFLECT,
+                reflection="more bounded analysis is still required",
+            )
+
+    harness = default_runtime_v3_harness_registry()
+    port = InProcessDelegationPort(
+        model=ExhaustedChildModel(),
+        tools=None,
+        capabilities=(),
+        domain_agents=default_runtime_v3_domain_agents(),
+        harness_registry=harness,
+    )
+    result = port.delegate(
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Continue analysis beyond the delegated budget.",
+        ),
+        task=_parent_task(harness),
+        run_id="run-budget",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=2, remaining_parent_steps=2),
+        observations=(),
+    )
+
+    assert result.status == "partial"
+    assert result.unresolved_gaps
+    assert result.blocking_reason == "budget_exhausted"
 
 
 def test_in_process_delegation_passes_frozen_instance_to_model_selector() -> None:

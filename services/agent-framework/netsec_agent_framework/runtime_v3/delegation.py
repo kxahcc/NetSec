@@ -16,6 +16,7 @@ from netsec_runtime_v3_contracts import (
     RunStatus,
     TaskSpec,
     TargetContext,
+    TerminationReason,
 )
 
 from .agent_instances import RuntimeV3AgentInstanceResolver
@@ -186,6 +187,15 @@ class InProcessDelegationPort:
             RunStatus.PAUSED: "partial",
             RunStatus.CANCELLED: "cancelled",
         }.get(result.status, "failed")
+        # A child without its own verifier intentionally ends its Run as
+        # partial/model_finished.  At the delegation boundary that is a clean
+        # task-handoff completion: evidence remains candidate and the parent
+        # still owns Judge/verifier authority for its own terminal outcome.
+        if (
+            result.status is RunStatus.PARTIAL
+            and result.reason is TerminationReason.MODEL_FINISHED
+        ):
+            status = "completed"
         evidence_refs = tuple(
             dict.fromkeys(
                 evidence.evidence_id

@@ -162,6 +162,69 @@ def test_pwn_interactive_session_is_task_scoped_and_uses_environment_runner(
     registry.cleanup_runtime()
 
 
+def test_pwn_interactive_session_is_shared_by_parent_and_child_in_one_run(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    registry = build_domain_pack_registry(
+        workspace=workspace,
+        process_runner=LocalProcessRunner(timeout_seconds=5),
+        process_provider=CapabilityProviderKind.NATIVE_PROCESS,
+    )
+    environment = ExecutionEnvironmentSpec(
+        environment_id="advanced-local",
+        kind=ExecutionEnvironmentKind.LOCAL_VM,
+        network_policy="operator_trusted",
+    )
+    parent = TaskSpec(
+        task_id="task-parent",
+        objective="Start the exploit process.",
+        task_type="pwn",
+        capability_packs=("pwn-interactive",),
+        metadata={"session_scope_id": "shared-run"},
+    )
+    child = TaskSpec(
+        task_id="task-child",
+        objective="Interact with the parent exploit process.",
+        task_type="pwn",
+        capability_packs=("pwn-interactive",),
+        metadata={"session_scope_id": "shared-run"},
+    )
+    started = registry.execute(
+        run_id="shared-run",
+        step=0,
+        task=parent,
+        environment=environment,
+        capability_id="pwn.process.session",
+        arguments={
+            "operation": "start",
+            "argv": [sys.executable, "-u", "-c", "import sys; print('ready', flush=True); sys.stdin.readline()"],
+        },
+    )
+    received = registry.execute(
+        run_id="shared-run-child",
+        step=1,
+        task=child,
+        environment=environment,
+        capability_id="pwn.process.session",
+        arguments={"operation": "receive", "timeout": 2},
+    )
+    closed = registry.execute(
+        run_id="shared-run-child",
+        step=2,
+        task=child,
+        environment=environment,
+        capability_id="pwn.process.session",
+        arguments={"operation": "close"},
+    )
+    assert started.status == "ok"
+    assert received.status == "ok"
+    assert "ready" in received.payload["output"]["text"]
+    assert closed.payload["state"] == "closed"
+    registry.cleanup_runtime()
+
+
 def test_adversarial_telemetry_and_directory_identity_analysis() -> None:
     registry = build_domain_pack_registry(workspace=ROOT / "runtime" / "tmp")
     telemetry = _execute(

@@ -239,6 +239,7 @@ def test_runtime_v3_harness_modules_stay_under_mechanical_boundaries() -> None:
         "harness_metric_utils.py": 60,
         "harness_metrics.py": 300,
         "harness_usage_metrics.py": 240,
+        "session_scope.py": 80,
     }
     for filename, limit in limits.items():
         lines = (RUNTIME / filename).read_text(encoding="utf-8").splitlines()

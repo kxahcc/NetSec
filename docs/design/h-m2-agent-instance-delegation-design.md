@@ -60,7 +60,10 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 
 成功、部分、阻塞和失败都必须真实返回：
 
-- `status`：`completed | partial | failed | blocked | cancelled | unavailable`；
+- `status`：`completed | partial | failed | blocked | cancelled | unavailable`。`completed` 表示子任务
+  正常收束并交付了回执（无 verifier 的子 Kernel 以 `partial/model_finished` 结束时，委派边界映射为
+  `completed`）；它不代表证据已被确认，父/根 Run 的 Judge、verifier、evaluator 仍是最终权威。
+  预算耗尽、暂停、清理未完成等才返回 `partial`；失败、取消、策略阻塞分别如实映射；
 - `summary`、`key_findings` 或 `deliverables`；
 - `evidence_refs`、`artifact_refs`、claim/verdict/evaluator 引用；
 - `agent_instance_id`、`parent_agent_instance_id`、`preset_id`、`role`、
@@ -105,16 +108,22 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 - 子实例继承父 Run 的 lease；代理写入仍然携带父 lease，租约被接管后旧 owner 的写入被 `LeaseConflict` 拒绝；
 - 子实例共享父 `EvidenceLedger`，证据按 observation/artifact/target 身份绑定；父回执携带可用证据引用，父后续可继续引用；
 - 子实例的审批与 mutation 状态使用同一个 ToolRuntime，不创建第二套审批/清理记录；
+- 子实例继承父 Run 的 `session_scope_id`；同一 Run 内的父子 Agent 共享 HTTP cookie jar、Browser
+  session 与 Shell/process session 身份，登录取证的认证态可被后续专业角色复用；不同 Run 使用不同
+  `session_scope_id`，会话不跨 Run 串扰；
 - 父 Run 恢复时，子事件不得直接进入父模型 transcript/observation；父只恢复自己的观察和 `DelegationResult`，证据账本可恢复全部 canonical evidence。
 
 ### 5.3 并行只读与目标写锁
 
 - `InProcessDelegationPort.delegate_many` 使用有界线程池并发执行独立子实例，结果按请求顺序合并；
-- 能力可通过 `CapabilityDescriptor.metadata["concurrency_safe"] = true` 声明并发安全；未声明的 provider 默认走 ToolRuntime 执行串行锁，避免共享进程/会话竞态；
+- 纯本地只读的 `PYTHON_RUNTIME` 能力（无 `implicit_session`、无 `raw_execution`）由平台按执行语义
+  判定为并发安全，无需模型记忆额外标签；显式 `concurrency_safe` 可覆盖；
+- 共享会话、原始进程、远程 MCP 或未知执行状态默认走 ToolRuntime 串行锁，避免共享进程/会话竞态；
 - 同目标 mutation 使用 `ToolRuntime` per-target lock；同一 ToolRuntime 内的 mutation scope 共享，父子/兄弟实例不能并发写同一目标；
 - mutation 状态不再按实例 run_id 隔离，而是按共享 Run 的 ToolRuntime 作用域和目标规范化身份绑定；
 - baseline/mutation/rollback/readback 使用共享 observation 顺序 rank 校验，不能用不同实例各自的 step 数字伪造先后关系；
-- 默认 provider（未声明并发安全）保持串行执行；声明并发安全的只读/目标独立能力可以并行执行。
+- 并行分析不会绕过 scope、policy、approval、cleanup/readback；读并发只扩大独立分析吞吐，不改变
+  写操作的 per-target 串行和 mutation 证据顺序。
 
 ### 5.4 取消与审批传播
 
@@ -129,6 +138,8 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 - stale lease 拒绝子写入；
 - 父取消在子 loop 边界传播；
 - 子证据进入共享 EvidenceLedger 和父回执；
+- 父子 Agent 在同一 Run 内共享 HTTP/Browser/Shell 会话，同时不同 Run 会话隔离；
+- 纯本地只读能力在真实 ToolRuntime 上并发，共享会话/原始执行能力保持串行；
 - 同目标跨实例 mutation 串行、补偿与 readback 后重新放行；
 - `delegate_many` 并发执行且事件仍写入同一 Run。
 

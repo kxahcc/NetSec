@@ -86,6 +86,10 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_progressive_disclosure.py",
             "tests/unit/test_runtime_v3_r1_gate.py",
             "tests/unit/test_runtime_v3_sustained_operation.py",
+            "tests/unit/test_runtime_v3_phase2_lifecycle.py",
+            "tests/unit/test_runtime_v3_skill_registry_adapter.py",
+            "tests/unit/test_runtime_v3_model_roles.py",
+            "tests/unit/test_runtime_v3_agent_collaboration.py",
         ),
     ),
     (

@@ -4,6 +4,8 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from .session_scope import session_scope_id
+
 
 _LOGIN_FIELD_DISCOVERY_JS = r"""
 (() => {
@@ -88,7 +90,7 @@ def build_browser_session_login_handler(
 
     def session_login(arguments, task, provider):
         del provider
-        session_key = str(task.task_id)
+        session_key = session_scope_id(task)
         login_url = str(arguments["url"])
         username = str(arguments["username"])
         password = str(arguments["password"])

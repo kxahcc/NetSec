@@ -129,7 +129,7 @@ def test_child_agent_events_are_written_to_parent_run_without_ending_it(
         event for event in events if event.correlation_id == result.agent_instance_id
     ]
     child_types = [event.event_type for event in child_events]
-    assert result.status == "partial"
+    assert result.status == "completed"
     assert RunEventType.AGENT_INSTANCE_STARTED in child_types
     assert RunEventType.AGENT_INSTANCE_COMPLETED in child_types
     assert RunEventType.RUN_FINISHED not in child_types
@@ -586,7 +586,7 @@ def test_delegate_many_runs_independent_children_concurrently_in_one_run(
     )
 
     assert len(results) == 2
-    assert all(item.status == "partial" for item in results)
+    assert all(item.status == "completed" for item in results)
     assert len({item.agent_instance_id for item in results}) == 2
     events = store.events("run-1")
     assert sum(

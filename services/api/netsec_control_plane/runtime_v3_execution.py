@@ -1194,6 +1194,14 @@ class RuntimeV3RunManager:
         )
         if live_policy is not None:
             task = task.model_copy(update={"live_context_policy": live_policy})
+        task = task.model_copy(
+            update={
+                "metadata": {
+                    **task.metadata,
+                    "session_scope_id": str(run_id)[:240],
+                }
+            }
+        )
         if not task.agent_instance_id:
             task = task.model_copy(update={"agent_instance_id": f"{run_id}-root"})
         if task.metadata.get("hydrate_skills_from_registry") is True:

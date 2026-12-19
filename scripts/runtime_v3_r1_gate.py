@@ -156,6 +156,14 @@ def evaluate_r1_gate(
                 "failed_count": int(junit_counts.get("failed") or 0),
             }
         )
+    skipped_count = int(junit_counts.get("skipped") or 0)
+    if skipped_count > 0:
+        failures.append(
+            {
+                "kind": "r1_required_tests_skipped",
+                "skipped_count": skipped_count,
+            }
+        )
     if int(junit_counts.get("passed") or 0) <= 0:
         failures.append({"kind": "r1_no_passing_tests"})
     expected_golden = golden_node_ids(manifest)

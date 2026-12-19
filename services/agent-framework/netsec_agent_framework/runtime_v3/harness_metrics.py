@@ -71,6 +71,39 @@ def _gate(
     )
 
 
+def _context_coverage_gate(context: HarnessContextMetrics) -> HarnessMetricGate:
+    gate_id = "context_sample_coverage"
+    comparison = HarnessMetricComparison.EQ
+    threshold = 1.0
+    summary = "every model decision must carry one valid bounded context sample"
+    if context.model_decisions <= 0:
+        return HarnessMetricGate(
+            gate_id=gate_id,
+            status=HarnessMetricGateStatus.NOT_APPLICABLE,
+            comparison=comparison,
+            threshold=threshold,
+            summary=summary,
+        )
+    complete = (
+        context.missing_samples == 0
+        and context.malformed_samples == 0
+        and context.samples == context.model_decisions
+    )
+    return HarnessMetricGate(
+        gate_id=gate_id,
+        status=(
+            HarnessMetricGateStatus.PASSED
+            if complete
+            else HarnessMetricGateStatus.NOT_MEASURED
+        ),
+        comparison=comparison,
+        observed=round(context.samples / context.model_decisions, 6),
+        threshold=threshold,
+        sample_count=context.model_decisions,
+        summary=summary,
+    )
+
+
 def _gates(
     cache: HarnessCacheMetrics,
     context: HarnessContextMetrics,
@@ -87,6 +120,7 @@ def _gates(
             sample_count=cache.steady_state_samples,
             summary="steady-state agent prompt cache reuse must meet the 90% floor",
         ),
+        _context_coverage_gate(context),
         _gate(
             "stable_prefix_changes",
             observed=float(context.stable_prefix_changes),

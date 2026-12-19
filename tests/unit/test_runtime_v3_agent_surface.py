@@ -908,7 +908,7 @@ def test_in_process_delegation_uses_shared_domain_profile_and_kernel() -> None:
         observations=(),
     )
 
-    assert result.status == "partial"
+    assert result.status == "completed"
     assert "delegated fixture" in result.summary
     assert model.contexts[0].agent_profile is not None
     assert model.contexts[0].agent_profile.role == "web_security_analyst"

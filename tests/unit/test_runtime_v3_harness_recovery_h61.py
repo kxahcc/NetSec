@@ -329,3 +329,52 @@ def test_malformed_context_sample_is_explicitly_counted_without_breaking_project
     assert metrics.context.malformed_samples == 1
     assert metrics.status is HarnessMetricsStatus.INCOMPLETE
     assert _gate(metrics, "stable_prefix_changes") is HarnessMetricGateStatus.NOT_MEASURED
+
+
+def test_partial_context_sample_coverage_cannot_report_a_clean_pass(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "partial-context.sqlite3")
+    task = _task()
+    store.create_run("run-partial-context", task)
+    sample = {
+        "schema_version": "netsec.runtime_v3_harness_context/1",
+        "agent_instance_id": "run-partial-context-root",
+        "stable_prefix_sha256": "a" * 64,
+        "active_tool_surface_sha256": "b" * 64,
+        "active_tool_count": 1,
+        "allowed_action_count": 2,
+    }
+    for index, cached, context_sample in ((0, 0, sample), (1, 990, None)):
+        store.append_event(
+            "run-partial-context",
+            RunEventType.MODEL_DECISION,
+            {
+                "step": index,
+                "action_id": f"action-{index}",
+                "action": AgentAction(
+                    kind=ActionKind.TOOL,
+                    tool_id="inspect",
+                ).model_dump(mode="json"),
+                "usage": {
+                    "provider": "fixture",
+                    "model": "fixture-model",
+                    "prompt_tokens": 1_000,
+                    "cached_prompt_tokens": cached,
+                    "uncached_prompt_tokens": 1_000 - cached,
+                    "cache_telemetry_reported": True,
+                },
+                "context_sample": context_sample or {},
+                "model_invocation": True,
+            },
+            idempotency_key=f"model-{index}",
+        )
+
+    metrics = RuntimeV3ViewModelProjector().project(
+        "run-partial-context", store
+    ).harness_metrics
+    assert metrics is not None
+    assert metrics.context.samples == 1
+    assert metrics.context.missing_samples == 1
+    assert metrics.status is HarnessMetricsStatus.INCOMPLETE
+    assert _gate(metrics, "context_sample_coverage") is HarnessMetricGateStatus.NOT_MEASURED

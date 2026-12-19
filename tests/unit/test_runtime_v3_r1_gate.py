@@ -142,3 +142,19 @@ def test_r1_gate_parser_and_fail_closed_evaluator(tmp_path: Path) -> None:
         "source_worktree_dirty",
         "golden_fault_not_passed",
     }
+    skipped = module.evaluate_r1_gate(
+        manifest,
+        tests_run=("tests/unit/test_good.py",),
+        junit_counts={"passed": 0, "failed": 0, "skipped": 1},
+        golden_fault_results=[
+            {"node_id": "tests/unit/test_good.py::test_good", "status": "skipped"}
+        ],
+        returncode=0,
+        commit="a" * 40,
+        dirty=False,
+    )
+    assert skipped["passed"] is False
+    assert {item["kind"] for item in skipped["failures"]} >= {
+        "r1_required_tests_skipped",
+        "golden_fault_not_passed",
+    }
