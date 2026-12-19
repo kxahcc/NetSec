@@ -1,6 +1,6 @@
 # R3 统一工作台与核心操作页设计
 
-状态：IMPLEMENTING（模块级设计冻结，2026-12-19）
+状态：VERIFIED（2026-12-19；实现提交 `fdab6d765`，clean gate 提交 `356f04948`）
 Authority：[`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`frontend-experience-blueprint.md`](frontend-experience-blueprint.md)、
@@ -234,3 +234,27 @@ Read-only/Offline。错误状态必须提供可读原因与下一步，不显示
 - 不把 R3 页面逻辑塞回 `App.tsx`、`app_helpers.py` 或 `consoleWorkspaceElements.tsx` 巨型闭包；
 - 旧 `ScopePage` 不再作为新入口后必须删除/清理无用旧模式文案，不能留下“新页面 + 旧 Scope 页面”双轨；
 - 新增前端逻辑必须有类型检查、构建/文案/词汇门禁与浏览器验收；不能只凭 JSON 接口返回判定页面成功。
+
+## 10. 实装与验证收口（2026-12-19）
+
+R3 已按上述边界落地，未引入领域 workflow、模型命令解析或前端第二套 Run 状态：
+
+- 后端：Project PATCH 合并授权、配额、RoE 与扩域并只生成一个 config snapshot；WorkSession 版本是专业任务
+  Run 的唯一配置来源，历史 Run 保持冻结；catalog 提供 Preset、TargetContext、ContinuityMode、DeliveryMode；
+  Evaluator feedback 投影原始 artifact，AgentTree 投影 objective/type/context/continuity/budget/result/evidence。
+- 产品壳：导航按“执行入口 / 项目 / 平台资源 / 系统”分组，`/scope`、`/tasks`、`/runtime`、`/task-center`、
+  `/host` 统一重定向；旧 Cockpit、Scope、Task Center、Composer 组件物理删除，没有双轨入口。
+- 页面：Agent Chat、Professional Mode、Project Management、Project Tasks 均消费真实 R2/R3 API；
+  项目作用域页面共用 `ProductProjectContextBar`，Run 展示复用 canonical `RuntimeV3RunPanel`。
+- 真实缺陷修复：`ProfessionalTaskForm` 折叠区字段丢失；项目 `auto_approve_candidates` 未保留；
+  R3 工作区意外请求旧 `/engagements`；无 token 遥测伪显 0% cache/cost；表格与 provenance 窄屏挤压；
+  旧 Composer/Cockpit 样式残留；SQLite 与内存 store 的项目授权更新一致性缺少独立回归。
+- 浏览器验收：isolated local API，Playwright Edge 1440x900 与 390x844、zh-CN/en-US；四条核心路由
+  `scrollWidth === innerWidth`、无裸 locale key、console 0 error；旧路由重定向、项目编辑配置保持、
+  Agent Chat 确认前无 Run、Professional 版本化与任务包上传、Project Tasks 筛选/详情/AgentTree 均通过。
+  证据位于 `output/playwright/r3/`，矩阵见 `acceptance-matrix.md`。
+- clean commit `356f04948`：Runtime V3 R1 gate `328 passed / 0 failed / 0 skipped`、19/19 golden/fault；
+  release regression gate unit `4105 passed`、failures=0，guard、deterministic replay、frontend typecheck/build
+  全部通过。未启动 live run；真实目标与官方 evaluator 验收仍属于 R5。
+
+R3 U3.1–U3.6 关闭。

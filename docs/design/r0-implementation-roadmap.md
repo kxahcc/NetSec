@@ -3,7 +3,7 @@
 状态：R0 已冻结；R1 已完成（H1.1–H6.2 均已实现并验证；R290 收口提交 `c079bd10e534924e105d88803afba8f01b242950`
 通过 R1 gate 与 T3 全量门）；R2 已完成并经重审收口（D2.1–D2.6 均已实现并验证，实现提交
 `f108d69ab022d5e83e03132ee91ab74b5caf5bbf` 通过 R1 gate 与 T3 全量门；纠正记录见 R292）；
-R3 尚未开始。
+R3 已完成并经 R293 收口（实现提交 `fdab6d765`，clean gate 提交 `356f04948`）。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -222,18 +222,18 @@ resolver/operations/capability projection/normalizer/read-model/API 拆分并通
 `/runtime-v3/projects`、`/work-sessions`、`/config-snapshots`、`/scope-roots`、`/resource-policy`、
 `/tasks`、`/read-model`、`/assets`、`/coverage`、`/findings`、`/reports`、`/dossier`、
 `/capability-results` 与 `/runs/{run_id}/agent-tree` 已接入权限与版本化契约。
-验证结果与 R291 提前关闭纠正见 R292；R3 尚未开始。
+验证结果与 R291 提前关闭纠正见 R292；后续 R3 工作台已按本节边界完成。
 
 ### R3 — 统一工作台与核心操作页
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| U3.1 | 全局导航分组、固定当前项目 ContextBar、上下文列表列/路由迁移与旧路径重定向 | R2 | 路由/导航/项目切换/桌面与窄屏浏览器测试 | TODO |
-| U3.2 | Agent 对话：自然语言、项目复用/创建授权确认、Run 卡、AgentTree、ContextInspector、DecisionPanel、专业模式交接 | R1/R2/U3.1 | 真实 API + 浏览器状态矩阵；授权确认前不起 Run；0 console error | TODO |
-| U3.3 | Professional Mode：已有项目 guard、Preset/TargetContext/ContinuityMode/Role/DeliveryContract、专业任务会话、EvaluatorTrace | R1/R2/U3.1 | 真实 API + 浏览器；项目/会话隔离；evaluator 状态真实 | TODO |
-| U3.4 | Project Management：项目列表/创建/编辑抽屉、基础可用资源画像、RoE/配额渐进披露、资源矩阵 | R2/U3.1 | 项目 CRUD/回读/权限/默认资源/窄屏测试 | TODO |
-| U3.5 | Project Tasks：项目内 Run 列表/详情/筛选、AgentTree、审批/暂停/恢复/取消、证据/报告入口 | R1/R2/U3.1 | 真实 API + 浏览器；各状态/错误/恢复验证 | TODO |
-| U3.6 | R3 视觉与可访问性验收：信息层级、渐进披露、zh/en、无障碍、390×844 无溢出 | U3.1–U3.5 | 浏览器截图/记录/状态矩阵；不靠接口返回替代 UI 验收 | TODO |
+| U3.1 | 全局导航分组、固定当前项目 ContextBar、上下文列表列/路由迁移与旧路径重定向 | R2 | 路由/导航/项目切换/桌面与窄屏浏览器测试 | VERIFIED |
+| U3.2 | Agent 对话：自然语言、项目复用/创建授权确认、Run 卡、AgentTree、ContextInspector、DecisionPanel、专业模式交接 | R1/R2/U3.1 | 真实 API + 浏览器状态矩阵；授权确认前不起 Run；0 console error | VERIFIED |
+| U3.3 | Professional Mode：已有项目 guard、Preset/TargetContext/ContinuityMode/Role/DeliveryContract、专业任务会话、EvaluatorTrace | R1/R2/U3.1 | 真实 API + 浏览器；项目/会话隔离；evaluator 状态真实 | VERIFIED |
+| U3.4 | Project Management：项目列表/创建/编辑抽屉、基础可用资源画像、RoE/配额渐进披露、资源矩阵 | R2/U3.1 | 项目 CRUD/回读/权限/默认资源/窄屏测试 | VERIFIED |
+| U3.5 | Project Tasks：项目内 Run 列表/详情/筛选、AgentTree、审批/暂停/恢复/取消、证据/报告入口 | R1/R2/U3.1 | 真实 API + 浏览器；各状态/错误/恢复验证 | VERIFIED |
+| U3.6 | R3 视觉与可访问性验收：信息层级、渐进披露、zh/en、无障碍、390×844 无溢出 | U3.1–U3.5 | 浏览器截图/记录/状态矩阵；不靠接口返回替代 UI 验收 | VERIFIED |
 
 R3 退出条件：页面只通过真实 API 读数据；所有空/加载/失败/权限/只读/部分状态可操作；所有主操作有
 明确结果；Agent 对话与专业任务历史分离；项目创建不隐式启动 Run。

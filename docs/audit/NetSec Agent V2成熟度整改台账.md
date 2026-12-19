@@ -5592,6 +5592,70 @@ AgentProfile 标签：Runtime/ToolRuntime 没有 typed RoE 合同；环境级 `a
 - `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
   contracts：`58 passed`；Ruff、compileall、`git diff --check` 通过；未以 live run 作为集成调试器。
 
+### R293 R3 统一产品工作台、WorkSession 配置权威与核心操作页收口（2026-12-19）
+
+R3 的目标不是把旧页面换皮，而是结束 V2 Mission/Scope/Cockpit/Task Center 与 Runtime V3 双轨：
+项目、WorkSession、Run 和产品读模型成为唯一业务事实，四个核心入口分别承载自由 Agent、已有项目下的
+专业任务、项目治理与项目任务追踪。实现没有新增领域 workflow、命令 DSL 或模型命令解析。
+
+实现内容：
+
+- **项目生命周期与不可变配置**：`ProjectUpdateRequest` 支持标题、风险模式、配额、RoE、目标与新增目标
+  一次 PATCH；`InMemoryControlPlaneStore` 与 `SqlControlPlaneStore` 同步实现
+  `update_engagement_authorization(add_roots)`，生成一个 `ScopePolicySnapshot` 事件并由产品 store
+  追加一个新的 `ProjectConfigSnapshot`；重复提交保持幂等。新增 SQL/内存 parity 回归，覆盖完整字段、
+  单快照、event payload 与 no-op；
+- **WorkSession 配置权威**：专业模式创建/编辑 WorkSession 生成不可变版本，编辑只影响后续 Run，历史 Run
+  保留自身冻结 contract/config；启动 Run 时重新读取当前项目 resource policy，项目策略收紧后旧会话不能
+  越权启动。删除前端另行拼装专业任务 run 配置的路径；
+- **目录、交付契约与结果投影**：Runtime V3 catalog 增加 Presets、TargetContext、ContinuityMode、
+  DeliveryMode 与默认值；校验 adapter 真实注册、evaluator 必需与 evaluator-backed adapter 一致性；
+  Evaluator feedback 投影原始 artifact id/download；AgentTree 增加 objective/task type/context/
+  continuity/max steps/reasoning/result/evidence count；
+- **产品 API 与数据边界**：Project 视图和 WorkSession 列表/详情投影真实最近 Run 状态/时间；project
+  task 列表支持来源、状态、任务类型、持续模式、交付模式和 offset/limit 后端筛选分页；资源策略读写
+  与资源 options 均由已安装 catalog 派生；不修改 Kernel、Judge、Settlement 权威；
+- **统一前端工作台**：导航分组为“执行入口 / 项目 / 平台资源 / 系统”，路由迁至 `/agent`、
+  `/professional`、`/projects`、`/project-tasks`，旧 `/scope`、`/tasks`、`/runtime`、`/task-center`、
+  `/host` 重定向；旧 Cockpit/Scope/Task Center/Composer 页面与组件物理删除，保留单轨；
+- **四个核心入口**：Agent Chat 用 unbound WorkSession 收集首轮目标并显示授权确认卡，确认前不创建 Run，
+  确认后绑定项目并启动 main Run；Professional Mode 只能在已有项目启动，表单由 catalog 驱动；
+  Project Management 负责项目授权、扩域、资源策略和配置快照；Project Tasks 复用 canonical
+  `RuntimeV3RunPanel`、AgentTree、ContextInspector、DecisionPanel 与 EvaluatorTrace。
+
+独立审计与浏览器验收中发现并修复的真实缺陷：
+
+1. `ProfessionalTaskForm` 折叠区未渲染字段不进 AntD `onFinish`，编辑会丢失 environment/packs/
+   max_steps；已改为 `forceRender` + `getFieldsValue(true)`；
+2. 项目编辑曾把 `auto_approve_candidates` 丢回后端默认值；前端类型、项目表单、Switch/说明与
+   `ProjectFormDrawer` 的完整字段读取已补齐，实测编辑改名后 `safe_mode`、自定义 RoE/目标/配额和
+   `auto_approve_candidates=false` 全部保持；
+3. R3 工作区仍被共享壳触发旧 `/engagements?lightweight=true`，浏览器出现旧接口超时；新增
+   `isRuntimeV3ProductWorkspace`，R3 页面只刷新自身需要的 health/modelProvider，不再启用或刷新旧
+   engagement/mission/conversation 目录，结论以浏览器 console 0 error 为准；
+4. 无 token 数据时曾显示 `0%` cache/`$0` cost；Run panel/Context inspector 读取
+   `harness_metrics.cache.measured_samples`，无遥测显示“未提供/未采集”；
+5. Project Tasks provenance、Context inspector 与移动端 Header 曾挤压/截断；改为窄屏双列/可换行、
+   bounded pack overview 与移动端状态点 + `aria-label`；
+6. 旧 Composer/Cockpit/Professional CSS 与遗留 selector 已清理；新增机械行数上限覆盖 R3 页面和
+   Project drawers；
+7. release closure ledger 中旧测试名引用已由 R3 等价新测试更新，未放宽任何验收业务规则。
+
+验证：
+
+- 定向 R3/产品/架构/SQLite 回归：`113 passed`（product API、project read model、agent instances、
+  viewmodel、frontend contract、architecture contract、SQL store）；
+- 旧路径/构建/守卫回归：`28 passed`；Ruff、compileall、`git diff --check` 通过；
+- 浏览器（isolated local API、Edge/Playwright）：四条 R3 路由在 1440x900 与 390x844、zh-CN/en-US
+  下 `scrollWidth === innerWidth`、无裸 locale key、console 0 error；旧路由重定向、项目编辑配置保持、
+  Agent Chat 授权前无 Run、Professional 任务版本化/任务包上传、Project Tasks 筛选/详情/AgentTree
+  均通过；证据保存在 `output/playwright/r3/`；
+- 实现提交 `fdab6d765f53301608589a51b1a729b9ac339a5d`；
+- clean gate 提交 `356f04948a48bf62cc14011d35fee8c8ce9fc207`：`runtime_v3_r1_gate.py`
+  `328 passed / 0 failed / 0 skipped`、19/19 golden/fault；`release_regression_gate.py` unit
+  `4105 passed`、failures=0，guard、deterministic replay、frontend typecheck/build 全通过；
+- 未启动 live run、未访问真实外部目标或官方 evaluator；R3 关闭，下一阶段进入 R4 结果页面与能力域扩展。
+
 ### R292 R2 重审返工与真正收口（2026-12-19）
 
 R291 将 R2 标记为关闭后，按“实现是否真的形成成熟 Runtime 边界”重新审计，确认 R291 的关闭判断
