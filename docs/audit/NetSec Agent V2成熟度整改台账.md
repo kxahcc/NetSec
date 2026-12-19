@@ -5592,6 +5592,65 @@ AgentProfile 标签：Runtime/ToolRuntime 没有 typed RoE 合同；环境级 `a
 - `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
   contracts：`58 passed`；Ruff、compileall、`git diff --check` 通过；未以 live run 作为集成调试器。
 
+### R291 R2 产品数据基础、资源策略、能力结果归一化与项目读模型（2026-12-19）
+
+R2 的根因不是缺少几组页面字段，而是 V3 已有 Run/Evidence 真相，却没有稳定的 Project、WorkSession、
+资源策略和可重建项目读模型。若直接让页面从事件或 Mission 拼数据，会再次形成第二套真相；若把项目配置
+写回 mutable ScopeSnapshot，又会破坏历史 Run 的冻结授权。本轮先把产品数据底座建立起来，再进行 R3
+前端改造。
+
+实现内容：
+
+- **D2.1 项目身份与不可变配置**：`project_id == engagement_id`，不新建重复 Project 表；新增
+  `runtime_v3_project_snapshots` 保存 `ProjectConfigSnapshot`（ScopeSnapshot、ProjectResourcePolicy、
+  policy/config hash、version、previous id、actor/reason）。首次访问惰性生成 v1，旧 Engagement 历史
+  事件不迁移删除；scope 扩增、项目重命名均生成新的 `ScopePolicySnapshot.snapshot_id` 与配置版本，
+  旧配置快照仍可读取。资产授权改为按当前 ScopeEnvelope 重验实际资产值，不再以旧 snapshot id 标签
+  放行越界资产。
+- **D2.2 WorkSession 与 AgentInstance 树**：新增 `runtime_v3_work_sessions`、
+  `runtime_v3_work_session_versions` 与可重建 `runtime_v3_work_session_runs` 索引；区分
+  `agent_chat` 与 `professional_task`，professional 必须绑定已有项目、objective 和 delivery
+  contract，编辑追加版本，不覆盖历史。Run 的 project/work-session/version/config provenance 冻结在
+  TaskSpec.metadata；旧 `/engagements/{id}/runs` 路径自动复用或创建 Agent Chat WorkSession，
+  AgentInstance 树从 `agent_instance.*` 事件与 root binding 投影，不存第二棵树表。
+- **D2.3 ProjectResourcePolicy**：五类资源统一为 `ResourceSelection`（allowlist/all_installed/none）；
+  默认策略冻结项目创建时的核心 capability packs 与已安装环境 profile，Skills/MCP/Knowledge 默认关闭，
+  由显式 operator 请求启用；global installed 是硬上限，project 只可收窄，Run 显式请求越权 fail-closed。
+  Run 最终 pack/environment、config snapshot id 与 policy hash 冻结保存，后续项目修改只影响未来 Run。
+- **D2.4 项目读模型**：按需从 Runtime V3 TaskSpec/events 重建 `ProjectReadModel`，不设执行/判定缓存表；
+  资产来自结构化 capability result，按 `(asset_type, canonical_value)` 跨 Run 去重并保留
+  run/observation/evidence/capability provenance；Coverage 区分 observed/observed_negative/unknown/
+  blocked/unavailable，缺失观测不显示为“无风险”；Finding 只聚合 Judge 已接受且证据绑定的 Finding，
+  不重新评级；Run Report 与项目 Dossier 保留 source revision/hash 和来源 Run；Dossier 显式列出
+  missing report 与 pending delivery。
+- **D2.5 能力结果 Normalizer**：新增分域模块，覆盖 Recon（DNS/reverse/CIDR/TLS/TCP/nmap）、
+  OSINT（entities/source/correlation）、Web/API（HTTP/Browser/session/OpenAPI/GraphQL/AsyncAPI/gRPC/
+  contract diff）、Host/AD/Cloud（AD identity/LDIF/Linux baseline/IAM/K8s/Terraform）、Crypto/Binary/
+  Pwn/Forensics/Repair 以及 CTF/Benchmark（flag candidates、evaluator feedback）；HTTP body/header、
+  binary strings、原始敏感值不进入项目投影，未验证 flag 保持 `unverified` 且不暴露为 accepted answer；
+  未知 result kind 标记 unclassified，不从自由文本/任意 target 猜资产。
+- **D2.6 API、权限与无第二真相**：新增 Runtime V3 产品路由：项目列表/详情/config 历史、scope 扩展、
+  resource-policy 读写、项目/全局 WorkSession、WorkSession run 启动、项目任务列表/read-model/
+  assets/coverage/findings/reports/dossier/capability-results 与 run agent-tree；写接口 actor 由认证
+  上下文强制覆盖，跨租户项目/会话返回 404；所有响应带显式 schema_version。产品 store 的 run 索引
+  不保存 status/terminal/evidence/report/verdict，机械审计确认事件流仍是唯一执行真相。
+- **工程拆分**：产品数据类型、project-config store、work-session store、资源策略、capability result
+  normalizer 五域模块、project runtime/delivery/read-model 与 product service/route 分离；新增模块
+  行数上限门（最大 600 行），无单文件聚合膨胀。
+
+验证（clean commit `7b685ab597f98e9226ac2aec18da8490e955a9c9`）：
+
+- `scripts/runtime_v3_r1_gate.py`：`passed=true`、`dirty=false`、`324 passed / 0 failed / 0 skipped`，
+  19/19 golden/fault 节点 passed；
+- `scripts/release_regression_gate.py`：`passed=true`、`dirty=false`，unit `4073 passed`、
+  guard `187 passed`、deterministic replay `87/87`、frontend typecheck/build 通过，failures=0；
+- R2 专项测试覆盖配置版本只追加、WorkSession 版本/重开恢复/权限、资源策略默认与越权拒绝、能力结果
+  归一化与脱敏、项目读模型确定性重建/空与 legacy 状态、Evaluator 交付和 AgentInstance 树、API
+  分页/版本/负例与无第二真相 schema 审计；
+- 旧 `test_create_app_smoke` 路由漂移报警因 R2 新增一个 included product router 由 348 明确推进到
+  349，并在注释与 R2 API 测试中绑定；未放宽任何业务合同；未启动 live run；
+- R2 D2.1–D2.6 全部 `VERIFIED`，R2 关闭；下一阶段 R3 尚未开始。
+
 ### R290 R1 Agent 协作连续性、只读并发、委派回执与覆盖率收口（2026-12-19）
 
 R1 关闭前按“成熟 Agent 是否真的能协同工作”而不是“单测是否全绿”复核，发现四项会直接破坏

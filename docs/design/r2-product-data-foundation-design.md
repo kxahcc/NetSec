@@ -1,6 +1,7 @@
 # R2 产品数据基础与能力结果投影设计
 
-状态：实施合同（D2.1–D2.6）  
+状态：VERIFIED（D2.1–D2.6 已实现；实现提交 `7b685ab597f98e9226ac2aec18da8490e955a9c9`；
+验证结果见 R291）。
 权威输入：[`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`r0-design-decisions.md`](r0-design-decisions.md)、

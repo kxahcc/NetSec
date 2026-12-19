@@ -1,7 +1,8 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
 状态：R0 已冻结；R1 已完成（H1.1–H6.2 均已实现并验证；R290 收口提交 `c079bd10e534924e105d88803afba8f01b242950`
-通过 R1 gate `323 passed / 0 skipped / 19 golden-fault passed` 与 T3 全量门）；R2 尚未开始。
+通过 R1 gate 与 T3 全量门）；R2 已完成（D2.1–D2.6 均已实现并验证，实现提交
+`7b685ab597f98e9226ac2aec18da8490e955a9c9` 通过 R1 回归与 T3 全量门）；R3 尚未开始。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -196,15 +197,26 @@ R1 退出条件已满足并关闭：H1.1–H6.2 全部 `VERIFIED`；离线 golde
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| D2.1 | Project/Engagement/ScopeSnapshot 身份映射与兼容迁移设计/实现 | R1,H1.1 | API schema、迁移/回滚/历史 provenance 测试 | TODO |
-| D2.2 | WorkSession（Agent 对话/专业任务）与 Run root/AgentInstance 树持久化 | R1,H2.1 | 数据库/API/恢复/权限/项目归属测试 | TODO |
-| D2.3 | ProjectResourcePolicy（global -> project -> run 交集）与读写/审批接口 | H1.2,H3.1 | 越权拒绝、默认基础资源、readback/审计测试 | TODO |
-| D2.4 | 项目读模型：累计 Assets/Coverage、Findings、Reports/Dossier，重建与查询 | R1,H4.2 | rebuild、provenance、分页、空/未知状态测试 | TODO |
-| D2.5 | 代表性能力结果 schema/Normalizer：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark | capability matrix | T0–T2 schema/归一化/去重/脱敏测试 | TODO |
-| D2.6 | 控制面 API/versioning/contract tests 与无第二真相审计 | D2.1–D2.5 | API 契约、negative/permission、重建一致性测试 | TODO |
+| D2.1 | Project/Engagement/ScopeSnapshot 身份映射与兼容迁移设计/实现 | R1,H1.1 | API schema、迁移/回滚/历史 provenance 测试 | VERIFIED |
+| D2.2 | WorkSession（Agent 对话/专业任务）与 Run root/AgentInstance 树持久化 | R1,H2.1 | 数据库/API/恢复/权限/项目归属测试 | VERIFIED |
+| D2.3 | ProjectResourcePolicy（global -> project -> run 交集）与读写/审批接口 | H1.2,H3.1 | 越权拒绝、默认基础资源、readback/审计测试 | VERIFIED |
+| D2.4 | 项目读模型：累计 Assets/Coverage、Findings、Reports/Dossier，重建与查询 | R1,H4.2 | rebuild、provenance、分页、空/未知状态测试 | VERIFIED |
+| D2.5 | 代表性能力结果 schema/Normalizer：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark | capability matrix | T0–T2 schema/归一化/去重/脱敏测试 | VERIFIED |
+| D2.6 | 控制面 API/versioning/contract tests 与无第二真相审计 | D2.1–D2.5 | API 契约、negative/permission、重建一致性测试 | VERIFIED |
 
 R2 退出条件：数据模型与 API 可重复构建项目视图、资源策略严格收窄、能力结果有真实 producer；
 无 UI 大改，不改 Kernel/Judge/Evaluator 终态语义。
+
+R2 已完成并关闭：Project 继续使用不可变 `ProjectConfigSnapshot` 版本管理 scope 与
+`ProjectResourcePolicy`；WorkSession 以 `agent_chat` / `professional_task` 两类一等持久化，编辑追加版本，
+Run 归属与 AgentInstance 树可从 TaskSpec/事件流重建；资源策略按 global installed → project enabled →
+run selected 严格收窄，默认提供基础 pack/environment，外部 Skill/MCP/知识源需显式启用；项目读模型按需
+重建累计 Assets/Coverage/已确认 Findings/Reports/Dossier，交付结果消费官方 Evaluator feedback；
+能力结果 Normalizer 覆盖 Recon/OSINT、Web/API、Crypto、Host/AD/Cloud 与 CTF/Benchmark
+代表结果，未分类结果不猜测资产。实现按 store/config/work-session/policy/normalizer/read-model/API
+拆分并以机械行数上限约束；`/runtime-v3/projects`、`/work-sessions`、`/tasks`、`/read-model`、
+`/assets`、`/coverage`、`/findings`、`/reports`、`/dossier`、`/capability-results` 与
+`/runs/{run_id}/agent-tree` 已接入权限与版本化契约。验证结果见 R291；R3 尚未开始。
 
 ### R3 — 统一工作台与核心操作页
 
