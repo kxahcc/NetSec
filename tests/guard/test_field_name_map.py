@@ -21,14 +21,14 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(REPO_ROOT / "packages" / "contracts"))
 
 from netsec_legacy_v2_runtime.runner_helpers import LANDED_METADATA_KEYS  # noqa: E402
 
 CONTROL_PLANES = (
-    REPO_ROOT / "services" / "api" / "netsec_control_plane",
+    REPO_ROOT / "services" / "control_plane" / "netsec_control_plane",
     REPO_ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime",
 )
 

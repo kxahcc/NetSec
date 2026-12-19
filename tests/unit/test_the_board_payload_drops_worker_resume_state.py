@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeContextWindow,

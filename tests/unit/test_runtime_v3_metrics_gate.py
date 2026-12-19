@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "runtime_v3_metrics_gate.py"
+SCRIPT = ROOT / "tests" / "gates" / "runtime_v3_metrics_gate.py"
 
 
 def _module():

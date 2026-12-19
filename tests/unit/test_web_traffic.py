@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from agent.core.tool_registry import ToolRegistry  # noqa: E402

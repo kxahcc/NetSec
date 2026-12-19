@@ -12,11 +12,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
-sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
-sys.path.insert(0, str(ROOT / "services" / "skill-service"))
-sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "web_intel"))
+sys.path.insert(0, str(ROOT / "services" / "skills"))
+sys.path.insert(0, str(ROOT / "services" / "knowledge"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_agent_framework.agent_execution import _rank_native_tools_for_worker  # noqa: E402
 from agent.core.tool_registry import ToolRegistry  # noqa: E402

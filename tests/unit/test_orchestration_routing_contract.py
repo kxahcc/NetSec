@@ -6,12 +6,12 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BRIDGE = ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py"
-GLOBAL_GRAPH = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "langgraph_backend.py"
+BRIDGE = ROOT / "services" / "control_plane" / "netsec_control_plane" / "agent_framework_bridge.py"
+GLOBAL_GRAPH = ROOT / "services" / "control_plane" / "netsec_agent_framework" / "langgraph_backend.py"
 LEGACY_HOST_GRAPH = (
     ROOT
     / "services"
-    / "agent-framework"
+    / "control_plane"
     / "netsec_agent_framework"
     / "legacy_host_stage_graph.py"
 )

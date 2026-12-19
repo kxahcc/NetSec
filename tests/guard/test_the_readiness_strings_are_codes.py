@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-READINESS = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "readiness.py"
+READINESS = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane" / "readiness.py"
 CODE = re.compile(r"^[a-z][a-z0-9_]*$")
 TUPLE_NAMES = (
     "READINESS_REMEDIATION_CODES",

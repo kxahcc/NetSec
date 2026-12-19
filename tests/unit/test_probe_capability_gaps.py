@@ -84,7 +84,7 @@ def test_setup_unauth_not_misclassified_as_auth():
 
 def test_no_mangled_guidance_question_marks():
     for path in (
-        "services/api/netsec_control_plane/app.py",
+        "services/control_plane/netsec_control_plane/app.py",
         "tests/fixtures/netsec_legacy_v2_runtime/agent_worker_runner.py",
     ):
         text = open(path, encoding="utf-8-sig").read()
@@ -92,8 +92,8 @@ def test_no_mangled_guidance_question_marks():
     app_text = "".join(
         open(path, encoding="utf-8-sig").read()
         for path in (
-            "services/api/netsec_control_plane/app.py",
-            "services/api/netsec_control_plane/coverage_evidence_service.py",
+            "services/control_plane/netsec_control_plane/app.py",
+            "services/control_plane/netsec_control_plane/coverage_evidence_service.py",
         )
     )
     # The guidance must point at structured verdicts + evidence, not at a

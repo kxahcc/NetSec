@@ -10,8 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge"))
 
 from netsec_control_plane.model_config import (  # noqa: E402
     LocalModelConfigStore,

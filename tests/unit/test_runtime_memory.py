@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.runtime_status import (  # noqa: E402
     process_memory_snapshot,

@@ -10,8 +10,8 @@ from netsec_runtime_v3_contracts import (
     TerminationReason,
 )
 
-from .event_store import EventStoreError, RuntimeV3SQLiteStore
-from .operation_contracts import (
+from agent.runtime.event_store import EventStoreError, RuntimeV3SQLiteStore
+from agent.runtime.operation_contracts import (
     OperationRunRecord,
     OperationStatus,
     SustainedOperationSnapshot,

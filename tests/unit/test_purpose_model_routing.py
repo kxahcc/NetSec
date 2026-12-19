@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-for relative in ("packages/contracts", "services/api", "services/agent-framework"):
+for relative in ("packages/contracts", "services/control_plane", "services/control_plane"):
     path = str(ROOT / relative)
     if path not in sys.path:
         sys.path.insert(0, path)

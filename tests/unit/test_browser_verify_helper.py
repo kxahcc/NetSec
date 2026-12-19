@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web_intel"))
 
 from netsec_web_intel_agent.browser_verify import (  # noqa: E402
     _assertion_has_payload_marker,
@@ -157,7 +157,7 @@ def test_json_string_browser_actions_execute_fill_and_click_end_to_end() -> None
     helper = (
         Path(__file__).resolve().parents[2]
         / "services"
-        / "web-intel-agent"
+        / "web_intel"
         / "netsec_web_intel_agent"
         / "browser_verify.py"
     )

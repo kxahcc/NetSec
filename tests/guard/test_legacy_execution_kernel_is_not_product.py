@@ -6,14 +6,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 import netsec_agent_framework as package  # noqa: E402
 
 
 def test_legacy_execution_kernel_source_is_physically_absent() -> None:
     assert not (
-        ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "execution_kernel.py"
+        ROOT / "services" / "control_plane" / "netsec_agent_framework" / "execution_kernel.py"
     ).exists()
 
 
@@ -33,10 +33,10 @@ def test_product_python_does_not_import_the_legacy_execution_kernel() -> None:
     offenders: list[str] = []
     for root in (
         ROOT / "agent",
-        ROOT / "services" / "api",
-        ROOT / "services" / "web-intel-agent",
-        ROOT / "services" / "knowledge-service",
-        ROOT / "services" / "skill-service",
+        ROOT / "services" / "control_plane",
+        ROOT / "services" / "web_intel",
+        ROOT / "services" / "knowledge",
+        ROOT / "services" / "skills",
     ):
         for path in root.rglob("*.py"):
             text = path.read_text(encoding="utf-8", errors="ignore")

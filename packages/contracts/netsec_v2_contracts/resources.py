@@ -13,7 +13,7 @@ Everything that names the address space reads it from here:
 
 * the Agent-side tool schema (``agent/integrations/mcp.py``) builds its ``uri``
   description from :func:`resource_uri_documentation`;
-* the control-plane reader (``services/api/.../resource_reader.py``) answers an
+* the control-plane reader (``services/control_plane/.../resource_reader.py``) answers an
   unknown route with :func:`supported_uri_hint`, so a wrong guess teaches;
 * the audit reading counts how often a read resolved, and names why not.
 

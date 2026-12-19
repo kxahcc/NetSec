@@ -14,7 +14,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _accepted_evidence_ids_from_judgements,

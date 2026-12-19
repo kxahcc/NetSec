@@ -23,8 +23,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
 
 
 def _conditional_on_a_ready_reading(source: str) -> bool:

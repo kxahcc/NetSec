@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 from netsec_control_plane.app_helpers import _runtime_dispatch_next_action  # noqa: E402
 from netsec_legacy_v2_runtime.runner_helpers import _default_next_action  # noqa: E402

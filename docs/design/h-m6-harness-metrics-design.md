@@ -112,7 +112,7 @@ AgentKernel 在完成某一轮 `ModelVisibleContext` 构造后，由
 | `recovered_pending_action_replays` | 发生 resume/recovery 时 pending action 重放数 = 0 | 未发生恢复 → `not_applicable` |
 
 `model_usage` 继续为 `RunSummary` 的既有 token/cache/cost 字段提供数据，避免 ViewModel 存在两套聚合口径；
-跨 Run 发布预算仍由既有 `scripts/runtime_v3_metrics_gate.py` 读取 RunSummary 执行，不在 H6.1 复制一套
+跨 Run 发布预算仍由既有 `tests/gates/runtime_v3_metrics_gate.py` 读取 RunSummary 执行，不在 H6.1 复制一套
 workflow 门禁。
 
 ## 5. 回归与验收要求

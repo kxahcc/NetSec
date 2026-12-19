@@ -7,8 +7,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .event_store import EventStoreError, LeaseConflict
-from .operation_contracts import (
+from agent.runtime.event_store import EventStoreError, LeaseConflict
+from agent.runtime.operation_contracts import (
     TERMINAL_OPERATION_STATUSES,
     OperationLease,
     SustainedOperationSnapshot,

@@ -1,6 +1,6 @@
 """Runtime V3 kernel package."""
 
-from .event_store import (
+from agent.runtime.event_store import (
     CheckpointConflict,
     EventStoreError,
     IdempotencyConflict,
@@ -9,32 +9,32 @@ from .event_store import (
     RuntimeV3SQLiteStore,
     TerminalStateConflict,
 )
-from .errors import DeadlineExceededError
-from .action_contract import (
+from agent.kernel.errors import DeadlineExceededError
+from agent.kernel.action_contract import (
     model_visible_capabilities,
     validate_action_registry,
 )
-from .model_runtime import ProviderNativeModelCall
-from .model_tools import NativeToolCatalog, native_action_tools
-from .capabilities import CapabilityRegistry, CapabilityToolAdapter
-from .capability_packs import CapabilityPack, CapabilityPackRegistry
-from .approvals import InMemoryApprovalGate
-from .adapters import AdapterEvaluator, AdapterRegistry, DeclarativeTaskAdapter
-from .artifacts import ArtifactStore
-from .context import RuntimeV3ContextBuilder
-from .kernel import AgentKernel
-from .outcomes import outcome_contract_for_task
-from .provider import ModelProviderAdapter
-from .memory import InMemoryMemoryPort, NullMemoryPort, SQLiteMemoryPort
-from .domain_packs import McpToolAdapter, build_domain_pack_registry
-from .domain_agents import (
+from agent.providers.model_runtime import ProviderNativeModelCall
+from agent.tools.model_tools import NativeToolCatalog, native_action_tools
+from agent.tools.capabilities import CapabilityRegistry, CapabilityToolAdapter
+from agent.tools.capability_packs import CapabilityPack, CapabilityPackRegistry
+from agent.runtime.approvals import InMemoryApprovalGate
+from agent.runtime.adapters import AdapterEvaluator, AdapterRegistry, DeclarativeTaskAdapter
+from agent.runtime.artifacts import ArtifactStore
+from agent.harness.context import RuntimeV3ContextBuilder
+from agent.kernel.kernel import AgentKernel
+from agent.kernel.outcomes import outcome_contract_for_task
+from agent.providers.provider import ModelProviderAdapter
+from agent.harness.memory import InMemoryMemoryPort, NullMemoryPort, SQLiteMemoryPort
+from agent.tools.domain_packs import McpToolAdapter, build_domain_pack_registry
+from agent.harness.domain_agents import (
     DomainAgentSurface,
     RoleAliasSpec,
     RuntimeV3DomainAgentRegistry,
     default_runtime_v3_domain_agents,
     load_runtime_v3_domain_agents,
 )
-from .harness_registry import (
+from agent.harness.harness_registry import (
     CORE_MAIN_AGENT_PROFILE_ID,
     CORE_MAIN_AGENT_ROLE,
     EffectiveAgentProfileResolution,
@@ -43,7 +43,7 @@ from .harness_registry import (
     default_runtime_v3_harness_registry,
     load_runtime_v3_harness_registry,
 )
-from .prompt_composer import (
+from agent.harness.prompt_composer import (
     PLATFORM_INVARIANTS,
     PromptBundle,
     PromptComposer,
@@ -51,13 +51,13 @@ from .prompt_composer import (
     PromptSection,
     build_prompt_description_registry,
 )
-from .delegation import InProcessDelegationPort
-from .agent_instances import (
+from agent.harness.delegation import InProcessDelegationPort
+from agent.harness.agent_instances import (
     ResolvedChildAgentInstance,
     RuntimeV3AgentInstanceResolver,
 )
-from .agent_instance_events import AgentInstanceEventStore
-from .sustained_operation import (
+from agent.harness.agent_instance_events import AgentInstanceEventStore
+from agent.runtime.sustained_operation import (
     OperationLease,
     OperationRunRecord,
     OperationStatus,
@@ -70,9 +70,9 @@ from .sustained_operation import (
     SustainedOperationSpec,
     SustainedOperationState,
 )
-from .evidence import EvidenceLedger
-from .harness_metrics import project_harness_metrics
-from .providers import (
+from agent.verification.evidence import EvidenceLedger
+from agent.harness.harness_metrics import project_harness_metrics
+from agent.providers.providers import (
     BrowserAdapter,
     ContainerProcessRunner,
     HttpAdapter,
@@ -84,12 +84,12 @@ from .providers import (
     PlaywrightBrowserDriver,
     SshProcessRunner,
 )
-from .reporting import RuntimeReportBuilder
-from .viewmodel import RuntimeV3ViewModelProjector
-from .termination import RuntimeTerminationEvaluator
-from .scope import PolicyEngine, ResourceScopeEnvelope, ScopeEnvelope
-from .tool_runtime import ToolRuntime, ToolRuntimeAdapter
-from .ports import (
+from agent.verification.reporting import RuntimeReportBuilder
+from agent.verification.viewmodel import RuntimeV3ViewModelProjector
+from agent.kernel.termination import RuntimeTerminationEvaluator
+from agent.runtime.scope import PolicyEngine, ResourceScopeEnvelope, ScopeEnvelope
+from agent.tools.tool_runtime import ToolRuntime, ToolRuntimeAdapter
+from agent.providers.ports import (
     CheckpointPort,
     DelegationPort,
     EvaluatorPort,

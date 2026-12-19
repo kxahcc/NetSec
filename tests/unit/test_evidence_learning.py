@@ -166,7 +166,7 @@ def test_a_zero_distillation_says_why(tmp_store, monkeypatch):
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
     from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore
     from netsec_control_plane.app_helpers import _distill_evidence_learned_pass
@@ -210,7 +210,7 @@ def test_the_zero_distillation_names_the_scope_it_read(tmp_store, monkeypatch):
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
     from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore
     from netsec_control_plane.app_helpers import _distill_evidence_learned_pass

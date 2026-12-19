@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.host_runtime_health import (  # noqa: E402
     summarize_host_runtime_health,

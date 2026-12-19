@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-for sub in ("packages/contracts", "services/agent-framework", "services/web-intel-agent", "services/skill-service", "services/knowledge-service", "services/api"):
+for sub in ("packages/contracts", "services/control_plane", "services/web_intel", "services/skills", "services/knowledge", "services/control_plane"):
     sys.path.insert(0, str(ROOT / sub))
 
 from netsec_control_plane.app_helpers import (  # noqa: E402

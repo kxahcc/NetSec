@@ -49,7 +49,7 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert '"Kali*.md"' in script
     assert '"NetSec Agent V2*.md"' not in script
     assert '$requiredPaths += @($requiredDocPaths)' in script
-    assert "agent/runtime/kernel.py" in script
+    assert "agent/kernel/kernel.py" in script
     assert "host_target_loop.py" not in script
     assert "configs/runtime-v3/defaults.yaml" in script
     assert "configs/runtime-v3/environment-profiles.yaml" in script
@@ -145,7 +145,7 @@ def test_kali_launch_path_refuses_stale_or_dirty_code() -> None:
 
     assert "git status --porcelain --untracked-files=normal" in launcher
     assert 'ROOT="${NETSEC_ROOT:-/home/kali/netsec}"' in launcher
-    assert 'export PYTHONPATH="$ROOT/services/api:$ROOT/services/agent-framework' in launcher
+    assert 'export PYTHONPATH="$ROOT/services/control_plane:$ROOT/services/cli:$ROOT/services/web_intel' in launcher
     assert '$ROOT/packages/contracts:$ROOT${PYTHONPATH:+:$PYTHONPATH}' in launcher
     assert 'frontend dependencies are missing in this package' in launcher
     assert 'export NETSEC_BUILD_COMMIT="$(git rev-parse HEAD)"' in launcher

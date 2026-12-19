@@ -8,8 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "r1-gate.json"
-SCRIPT = ROOT / "scripts" / "runtime_v3_r1_gate.py"
-FAST_GATE = ROOT / "scripts" / "runtime_v3_fast_gate.py"
+SCRIPT = ROOT / "tests" / "gates" / "runtime_v3_r1_gate.py"
+FAST_GATE = ROOT / "tests" / "gates" / "runtime_v3_fast_gate.py"
 
 
 def _load_module(name: str, path: Path):
@@ -76,7 +76,7 @@ def test_runtime_v3_fast_gate_selects_every_r1_required_test() -> None:
     manifest = _manifest()
     selected = set(
         fast_gate.select_tests([
-            "agent/runtime/kernel.py"
+            "agent/kernel/kernel.py"
         ])
     )
     required = set(manifest_module.required_tests(manifest))

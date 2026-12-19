@@ -36,7 +36,7 @@ from netsec_control_plane.benchmark_oracle import (
 BRIDGE = (
     Path(__file__).resolve().parents[2]
     / "services"
-    / "api"
+    / "control_plane"
     / "netsec_control_plane"
     / "agent_framework_task_projection.py"
 )

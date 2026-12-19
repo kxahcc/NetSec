@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_agent_framework.sdk_message_window import (  # noqa: E402
     message_token_count,

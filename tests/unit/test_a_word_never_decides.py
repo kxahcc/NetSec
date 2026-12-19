@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.app import _skill_distiller_success_level  # noqa: E402
 from netsec_control_plane.route_engagements_web_traffic import (  # noqa: E402
@@ -71,7 +71,7 @@ def test_a_page_that_mentions_a_challenge_is_not_a_waf_block() -> None:
 def test_the_waf_inference_is_gone_from_the_source() -> None:
     """The word match lived in the route; if it comes back, this fails."""
 
-    source = (ROOT / "services" / "api" / "netsec_control_plane" / "route_engagements_web_traffic.py").read_text(
+    source = (ROOT / "services" / "control_plane" / "netsec_control_plane" / "route_engagements_web_traffic.py").read_text(
         encoding="utf-8"
     )
 

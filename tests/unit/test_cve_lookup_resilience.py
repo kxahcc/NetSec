@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.route_cve_intel import register_cve_intel_routes  # noqa: E402
 from netsec_legacy_v2_runtime.runner_tool_mixins import _CveToolMixin  # noqa: E402

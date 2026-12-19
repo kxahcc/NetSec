@@ -7,7 +7,7 @@ PORT="${NETSEC_PORT:-8000}"
 
 cd "$REPO_DIR"
 
-if [[ ! -f "pyproject.toml" || ! -d "services/api/netsec_control_plane" ]]; then
+if [[ ! -f "pyproject.toml" || ! -d "services/control_plane/netsec_control_plane" ]]; then
   echo "Run this script from the NetSec Agent Runtime V3 repository root, or pass the repo path as the first argument." >&2
   exit 2
 fi

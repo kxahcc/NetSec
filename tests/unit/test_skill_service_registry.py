@@ -13,7 +13,7 @@ import contextvars
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skills"))
 
 from netsec_skill_service import (  # noqa: E402
     NetSecSkill,

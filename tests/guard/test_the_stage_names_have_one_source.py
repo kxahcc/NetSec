@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SERVER_ROOT = REPO_ROOT / "services" / "api" / "netsec_control_plane"
+SERVER_ROOT = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane"
 SERVER_OWNER = SERVER_ROOT / "stage_labels.py"
 JS_OWNER = REPO_ROOT / "apps" / "web" / "src" / "product" / "stage-labels.ts"
 

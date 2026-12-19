@@ -20,7 +20,7 @@ fi
 # when it is started outside a Git checkout; otherwise /health can truthfully
 # report the manifest embedded in the new zip while the process is executing
 # old Python code from site-packages.
-export PYTHONPATH="$ROOT/services/api:$ROOT/services/agent-framework:$ROOT/services/web-intel-agent:$ROOT/services/skill-service:$ROOT/services/knowledge-service:$ROOT/packages/contracts:$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$ROOT/services/control_plane:$ROOT/services/cli:$ROOT/services/web_intel:$ROOT/services/skills:$ROOT/services/knowledge:$ROOT/packages/contracts:$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 export NETSEC_LLM_REQUEST_TIMEOUT_SECONDS="${NETSEC_LLM_REQUEST_TIMEOUT_SECONDS:-120}"
 export NETSEC_LLM_REQUEST_RETRIES="${NETSEC_LLM_REQUEST_RETRIES:-1}"
 # glibc creates one malloc arena per CPU by default. Long Agent runs allocate large

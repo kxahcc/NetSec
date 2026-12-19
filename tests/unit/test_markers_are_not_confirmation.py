@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.judgement_ledger import ledger_from_events, summarize  # noqa: E402
 
@@ -105,16 +105,16 @@ def test_no_acceptance_path_reads_the_marker_table() -> None:
     import subprocess
 
     out = subprocess.run(
-        ["git", "grep", "-l", "verdict_markers", "--", "services/api/netsec_control_plane"],
+        ["git", "grep", "-l", "verdict_markers", "--", "services/control_plane/netsec_control_plane"],
         cwd=ROOT,
         capture_output=True,
         text=True,
     ).stdout
     readers = {line.strip() for line in out.splitlines() if line.strip()}
     allowed = {
-        "services/api/netsec_control_plane/probe_specs.py",
-        "services/api/netsec_control_plane/probe_spec_registry.py",
-        "services/api/netsec_control_plane/capability_probe_executor.py",
-        "services/api/netsec_legacy_v2_runtime/runner_helpers.py",
+        "services/control_plane/netsec_control_plane/probe_specs.py",
+        "services/control_plane/netsec_control_plane/probe_spec_registry.py",
+        "services/control_plane/netsec_control_plane/capability_probe_executor.py",
+        "services/control_plane/netsec_legacy_v2_runtime/runner_helpers.py",
     }
     assert readers <= allowed, f"unexpected reader of verdict_markers: {readers - allowed}"

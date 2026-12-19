@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
+sys.path.insert(0, str(ROOT / "services" / "web_intel"))
 
 from netsec_web_intel_agent.web_surface import _absolute_url  # noqa: E402
 

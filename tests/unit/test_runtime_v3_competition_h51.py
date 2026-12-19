@@ -11,8 +11,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
-sys.path.insert(0, str(ROOT / "services" / "runtime-v3-cli"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "cli"))
 
 from agent.runtime import (  # noqa: E402
     EvidenceLedger,
@@ -613,7 +613,7 @@ def test_manifest_execution_validation_and_limit_override(tmp_path: Path) -> Non
 
 
 def test_competition_cli_modules_stay_under_mechanical_boundaries() -> None:
-    package = ROOT / "services" / "runtime-v3-cli" / "netsec_runtime_v3_cli"
+    package = ROOT / "services" / "cli" / "netsec_runtime_v3_cli"
     limits = {
         "headless.py": 600,
         "headless_providers.py": 400,

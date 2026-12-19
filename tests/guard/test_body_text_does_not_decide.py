@@ -62,95 +62,95 @@ _BODYISH = re.compile(r"body|html|haystack|text|content|page|response|payload", 
 #: page as an account lockout, and a manual replay read "challenge" as a WAF block.
 TRIAGED: dict[str, str] = {
     # the platform's own blocker tokens -> a coarse category for the reading
-    "services/agent-framework/netsec_agent_framework/agent_execution.py:evidence": "parse",
-    "services/agent-framework/netsec_agent_framework/agent_execution.py:gate": "parse",
-    "services/agent-framework/netsec_agent_framework/agent_execution.py:operator": "parse",
-    "services/agent-framework/netsec_agent_framework/agent_execution.py:runtime": "parse",
+    "services/control_plane/netsec_agent_framework/agent_execution.py:evidence": "parse",
+    "services/control_plane/netsec_agent_framework/agent_execution.py:gate": "parse",
+    "services/control_plane/netsec_agent_framework/agent_execution.py:operator": "parse",
+    "services/control_plane/netsec_agent_framework/agent_execution.py:runtime": "parse",
     # CVSS is the report's own structured notation, not a conclusion inferred
     # from target-controlled page text.
-    "services/api/netsec_control_plane/report_writer_projection.py:CVSS:": "parse",
+    "services/control_plane/netsec_control_plane/report_writer_projection.py:CVSS:": "parse",
     # Which host a unit or an asset value stands for: the same "is this a URI" reading the
     # other `://` sites are triaged as, not a conclusion about the target.
-    "services/api/netsec_control_plane/agent_framework_asset_resolution.py:://": "parse",
-    "services/api/netsec_control_plane/asset_graph_projection.py:://": "parse",
-    "services/api/netsec_control_plane/asm_depth.py:://": "parse",
-    "services/api/netsec_legacy_v2_runtime/runner_helpers.py:://": "parse",
+    "services/control_plane/netsec_control_plane/agent_framework_asset_resolution.py:://": "parse",
+    "services/control_plane/netsec_control_plane/asset_graph_projection.py:://": "parse",
+    "services/control_plane/netsec_control_plane/asm_depth.py:://": "parse",
+    "services/control_plane/netsec_legacy_v2_runtime/runner_helpers.py:://": "parse",
     # proof-shape vocabulary and the platform's own contract blocker token
-    "services/api/netsec_legacy_v2_runtime/runner_helpers.py:callback": "parse",
-    "services/api/netsec_legacy_v2_runtime/runner_helpers.py:oob": "parse",
-    "services/api/netsec_legacy_v2_runtime/runner_helpers.py:stage1_prioritisation_missing": "parse",
+    "services/control_plane/netsec_legacy_v2_runtime/runner_helpers.py:callback": "parse",
+    "services/control_plane/netsec_legacy_v2_runtime/runner_helpers.py:oob": "parse",
+    "services/control_plane/netsec_legacy_v2_runtime/runner_helpers.py:stage1_prioritisation_missing": "parse",
     # the operator's own lab profile: which bounded probe to seed for a named module
-    "services/api/netsec_control_plane/benchmark_oracle.py:key": "oracle",
-    "services/api/netsec_control_plane/benchmark_oracle.py:method not allowed": "parse",
-    "services/api/netsec_control_plane/endpoint_coverage.py:://": "parse",
+    "services/control_plane/netsec_control_plane/benchmark_oracle.py:key": "oracle",
+    "services/control_plane/netsec_control_plane/benchmark_oracle.py:method not allowed": "parse",
+    "services/control_plane/netsec_control_plane/endpoint_coverage.py:://": "parse",
     # the same reading: deciding whether a string is a URI at all
-    "services/api/netsec_control_plane/evidence_replay.py:://": "parse",
-    "services/api/netsec_control_plane/intel_obligations.py:://": "parse",
+    "services/control_plane/netsec_control_plane/evidence_replay.py:://": "parse",
+    "services/control_plane/netsec_control_plane/intel_obligations.py:://": "parse",
     # the judge's own wording mapped onto the ledger's statuses
-    "services/api/netsec_control_plane/judgement_ledger.py:insufficient": "parse",
-    "services/api/netsec_control_plane/mcp_probe.py:error": "parse",
-    "services/api/netsec_control_plane/obligation_prove.py:://": "parse",
-    "services/api/netsec_control_plane/operator_intake.py:://": "parse",
-    "services/api/netsec_control_plane/recon_obligations.py:://": "parse",
-    "services/api/netsec_control_plane/report_findings.py: observation": "parse",
-    "services/api/netsec_control_plane/roe.py:://": "parse",
-    "services/api/netsec_control_plane/route_knowledge.py:html": "parse",
-    "services/api/netsec_legacy_v2_runtime/runner_tool_mixins.py:unknown agent": "parse",
+    "services/control_plane/netsec_control_plane/judgement_ledger.py:insufficient": "parse",
+    "services/control_plane/netsec_control_plane/mcp_probe.py:error": "parse",
+    "services/control_plane/netsec_control_plane/obligation_prove.py:://": "parse",
+    "services/control_plane/netsec_control_plane/operator_intake.py:://": "parse",
+    "services/control_plane/netsec_control_plane/recon_obligations.py:://": "parse",
+    "services/control_plane/netsec_control_plane/report_findings.py: observation": "parse",
+    "services/control_plane/netsec_control_plane/roe.py:://": "parse",
+    "services/control_plane/netsec_control_plane/route_knowledge.py:html": "parse",
+    "services/control_plane/netsec_legacy_v2_runtime/runner_tool_mixins.py:unknown agent": "parse",
     # HTML detection selects which parser receives a copy of the response.  The
     # parser extracts endpoints and controls; the literal is not a verdict.
-    "services/api/netsec_control_plane/surface_discovery.py:<form": "parse",
+    "services/control_plane/netsec_control_plane/surface_discovery.py:<form": "parse",
     # Cookie names are extracted from the HTTP response header vocabulary; the
     # parser identifies a field and does not decide that the target is safe or
     # vulnerable.
-    "services/api/netsec_control_plane/surface_discovery.py:set-cookie:": "parse",
+    "services/control_plane/netsec_control_plane/surface_discovery.py:set-cookie:": "parse",
     # ``.git/HEAD`` is a defined repository file format; matching its ref line
     # identifies the artifact format, not a verdict inferred from prose.
-    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:ref: refs/heads/": "parse",
+    "services/control_plane/netsec_legacy_v2_runtime/host_target_loop.py:ref: refs/heads/": "parse",
     # A passwd marker promotes a candidate for Judge review; it does not accept
     # the path-traversal claim on its own.
-    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:root:x:0:0:": "input",
+    "services/control_plane/netsec_legacy_v2_runtime/host_target_loop.py:root:x:0:0:": "input",
     # A setup/installer title plus a non-login form is structural parsing used
     # only to create a claim-ready evidence opportunity. It neither selects a
     # vulnerability class verdict nor accepts the disclosure; the independent
     # Judge still decides the claim scope.
-    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:<form": "input",
+    "services/control_plane/netsec_legacy_v2_runtime/host_target_loop.py:<form": "input",
     # ``baseline_transport_status`` is a field emitted by the platform's own
     # transaction record. Reading whether that field is present is contract
     # parsing, not a conclusion drawn from target-controlled prose.
-    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:baseline_transport_status": "parse",
+    "services/control_plane/netsec_legacy_v2_runtime/host_target_loop.py:baseline_transport_status": "parse",
     # These are the platform's own claim-contract blocker tokens. The match
     # chooses a repair instruction; it does not infer a target verdict.
-    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:submit_claims requires at least one clai": "parse",
-    "services/api/netsec_legacy_v2_runtime/host_target_loop.py:submit_claims_requires_non_empty_claim_s": "parse",
+    "services/control_plane/netsec_legacy_v2_runtime/host_target_loop.py:submit_claims requires at least one clai": "parse",
+    "services/control_plane/netsec_legacy_v2_runtime/host_target_loop.py:submit_claims_requires_non_empty_claim_s": "parse",
     # ``source -> landed artifact`` is a platform-owned endpoint identity
     # format. Splitting it parses the binding; it concludes nothing about the
     # target from body prose.
-    "services/agent-framework/netsec_agent_framework/domain_ledger.py: -> ": "parse",
-    "services/api/netsec_control_plane/web_traffic.py:://": "parse",
-    "services/api/netsec_control_plane/web_traffic.py:{payload}": "parse",
-    "services/knowledge-service/netsec_knowledge_service/refresh.py:html": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/browser_verify.py:playwright": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:://": "parse",
+    "services/control_plane/netsec_agent_framework/domain_ledger.py: -> ": "parse",
+    "services/control_plane/netsec_control_plane/web_traffic.py:://": "parse",
+    "services/control_plane/netsec_control_plane/web_traffic.py:{payload}": "parse",
+    "services/knowledge/netsec_knowledge_service/refresh.py:html": "parse",
+    "services/web_intel/netsec_web_intel_agent/browser_verify.py:playwright": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:://": "parse",
     # a scanner's own template id/title/tags -> the family the scanner declared
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:cors": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:dangling": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:header": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:json": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:misconfig": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:missing": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:open-redirect": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:redirect": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:security": "parse",
-    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:takeover": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:cors": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:dangling": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:header": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:json": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:misconfig": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:missing": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:open-redirect": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:redirect": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:security": "parse",
+    "services/web_intel/netsec_web_intel_agent/web_surface.py:takeover": "parse",
     # Dependency-lock format markers select a structural parser (TOML, JSON or
     # Yarn metadata). They never decide a vulnerability or target outcome.
-    "agent/runtime/dependency_lock_pack.py:[[package]]": "parse",
-    "agent/runtime/dependency_lock_pack.py:[metadata]": "parse",
-    "agent/runtime/dependency_lock_pack.py:__metadata:": "parse",
-    "agent/runtime/dependency_lock_pack.py:lock-version": "parse",
-    "agent/runtime/dependency_lock_pack.py:lockfileVersion": "parse",
-    "agent/runtime/dependency_lock_pack.py:requires-python": "parse",
-    "agent/runtime/dependency_lock_pack.py:resolution-markers": "parse",
+    "agent/tools/dependency_lock_pack.py:[[package]]": "parse",
+    "agent/tools/dependency_lock_pack.py:[metadata]": "parse",
+    "agent/tools/dependency_lock_pack.py:__metadata:": "parse",
+    "agent/tools/dependency_lock_pack.py:lock-version": "parse",
+    "agent/tools/dependency_lock_pack.py:lockfileVersion": "parse",
+    "agent/tools/dependency_lock_pack.py:requires-python": "parse",
+    "agent/tools/dependency_lock_pack.py:resolution-markers": "parse",
 }
 _BUCKETS = frozenset({"parse", "input", "oracle"})
 _FROM_TESTS = "tests/guard/test_body_text_does_not_decide.py"
@@ -160,7 +160,7 @@ def _sites(root: Path = REPO_ROOT) -> set[str]:
     found: set[str] = set()
     scan_paths = [
         *(root / "services").rglob("*.py"),
-        *(root / "agent" / "runtime").rglob("*.py"),
+        *(p for pkg in ("kernel", "harness", "runtime", "providers", "tools", "verification") for p in (root / "agent" / pkg).rglob("*.py")),
         *(root / "tests" / "fixtures" / "netsec_legacy_v2_runtime").rglob("*.py"),
     ]
     for path in scan_paths:
@@ -168,7 +168,7 @@ def _sites(root: Path = REPO_ROOT) -> set[str]:
             continue
         relative = path.relative_to(root).as_posix()
         if relative.startswith("tests/fixtures/netsec_legacy_v2_runtime/"):
-            relative = "services/api/netsec_legacy_v2_runtime/" + relative.removeprefix(
+            relative = "services/control_plane/netsec_legacy_v2_runtime/" + relative.removeprefix(
                 "tests/fixtures/netsec_legacy_v2_runtime/"
             )
         if relative == _FROM_TESTS:
@@ -215,8 +215,8 @@ def test_every_entry_says_which_kind_of_match_it_is() -> None:
 
 
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
-    planted = tmp_path / "services" / "api" / "planted.py"
+    planted = tmp_path / "services" / "control_plane" / "planted.py"
     planted.parent.mkdir(parents=True)
     planted.write_text('def f(page_text):\n    return "captcha" in page_text.lower()\n', encoding="utf-8")
 
-    assert _sites(tmp_path) == {"services/api/planted.py:captcha"}
+    assert _sites(tmp_path) == {"services/control_plane/planted.py:captcha"}

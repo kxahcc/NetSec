@@ -45,10 +45,10 @@ _IDENTIFIER = re.compile(
 #: ``<path>:<field> <literal>`` -> why the identifier is there.  ``model`` means the sentence
 #: is an observation handed to the model (or to a machine reader), not prose for a person.
 TRIAGED: dict[str, str] = {
-    "services/api/netsec_control_plane/route_engagements_web_traffic.py:summary intruder {completed.run_id} insertion_point={request.insertion_point}": "model",
-    "services/api/netsec_legacy_v2_runtime/runner_tool_mixins.py:summary Browser session created: {response.get('session_id')}": "model",
-    "services/api/netsec_legacy_v2_runtime/runner_tool_mixins.py:summary Browser session {session_id} marked challenge-solved.": "model",
-    "services/api/netsec_legacy_v2_runtime/host_scheduler.py:next_action inspect_host_run_recovery:{run_id}": "machine_code",
+    "services/control_plane/netsec_control_plane/route_engagements_web_traffic.py:summary intruder {completed.run_id} insertion_point={request.insertion_point}": "model",
+    "services/control_plane/netsec_legacy_v2_runtime/runner_tool_mixins.py:summary Browser session created: {response.get('session_id')}": "model",
+    "services/control_plane/netsec_legacy_v2_runtime/runner_tool_mixins.py:summary Browser session {session_id} marked challenge-solved.": "model",
+    "services/control_plane/netsec_legacy_v2_runtime/host_scheduler.py:next_action inspect_host_run_recovery:{run_id}": "machine_code",
 }
 _BUCKETS = frozenset({"model", "machine_code"})
 
@@ -88,7 +88,7 @@ def _sites(root: Path = REPO_ROOT) -> set[str]:
             continue
         relative = path.relative_to(root).as_posix()
         if relative.startswith("tests/fixtures/netsec_legacy_v2_runtime/"):
-            relative = "services/api/netsec_legacy_v2_runtime/" + relative.removeprefix(
+            relative = "services/control_plane/netsec_legacy_v2_runtime/" + relative.removeprefix(
                 "tests/fixtures/netsec_legacy_v2_runtime/"
             )
         if relative == _FROM_TESTS:
@@ -129,7 +129,7 @@ def test_every_entry_says_why_the_identifier_is_there() -> None:
 
 
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
-    planted = tmp_path / "services" / "api" / "planted.py"
+    planted = tmp_path / "services" / "control_plane" / "planted.py"
     planted.parent.mkdir(parents=True, exist_ok=True)
     planted.write_text(
         'def f(report):\n    return report_event(summary=f"summarized report={report.report_id}.")\n',
@@ -137,5 +137,5 @@ def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
     )
 
     assert _sites(tmp_path) == {
-        "services/api/planted.py:summary summarized report={report.report_id}."
+        "services/control_plane/planted.py:summary summarized report={report.report_id}."
     }

@@ -47,11 +47,11 @@ def _clean_name(token: str) -> str:
 
 def _target_exports() -> set[str]:
     sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-    sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
-    sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
-    sys.path.insert(0, str(ROOT / "services" / "skill-service"))
-    sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
-    sys.path.insert(0, str(ROOT / "services" / "api"))
+    sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+    sys.path.insert(0, str(ROOT / "services" / "web_intel"))
+    sys.path.insert(0, str(ROOT / "services" / "skills"))
+    sys.path.insert(0, str(ROOT / "services" / "knowledge"))
+    sys.path.insert(0, str(ROOT / "services" / "control_plane"))
     from netsec_control_plane import app_helpers  # noqa: PLC0415 - script-local import
 
     # Only names the *source* module exposes may move: a helper that app.py

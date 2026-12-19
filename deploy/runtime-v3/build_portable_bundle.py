@@ -24,10 +24,15 @@ _DIRECTORIES = {
     / "packages"
     / "contracts"
     / "netsec_runtime_v3_contracts",
+    "python/agent/kernel": ROOT / "agent" / "kernel",
+    "python/agent/harness": ROOT / "agent" / "harness",
     "python/agent/runtime": ROOT / "agent" / "runtime",
+    "python/agent/providers": ROOT / "agent" / "providers",
+    "python/agent/tools": ROOT / "agent" / "tools",
+    "python/agent/verification": ROOT / "agent" / "verification",
     "python/netsec_runtime_v3_cli": ROOT
     / "services"
-    / "runtime-v3-cli"
+    / "cli"
     / "netsec_runtime_v3_cli",
 }
 

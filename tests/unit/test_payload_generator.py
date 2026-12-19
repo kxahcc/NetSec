@@ -1,7 +1,7 @@
 from __future__ import annotations
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 
 def test_payload_library_loads_from_data_file_and_learns(tmp_path, monkeypatch) -> None:

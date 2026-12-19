@@ -70,10 +70,10 @@ def test_no_product_file_looks_a_report_field_up_in_a_table() -> None:
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
     """Planting one of the deleted names in the product tree must be caught."""
 
-    planted = tmp_path / "services" / "api" / "planted.py"
+    planted = tmp_path / "services" / "control_plane" / "planted.py"
     planted.parent.mkdir(parents=True)
     planted.write_text(
         "def f():\n    return _cwe_for_category('sqli')\n",
         encoding="utf-8",
     )
-    assert _offenders(tmp_path) == ["services/api/planted.py: _cwe_for_category"]
+    assert _offenders(tmp_path) == ["services/control_plane/planted.py: _cwe_for_category"]

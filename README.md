@@ -40,8 +40,8 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 
 ## 验收入口
 
-- 离线完整回归：`python scripts/release_regression_gate.py --output artifacts/release-regression-gate.json`
-- Holdout 与反过拟合门：`python scripts/holdout_gate.py --output artifacts/release-holdout-gate.json`
+- 离线完整回归：`python tests/gates/release_regression_gate.py --output artifacts/release-regression-gate.json`
+- Holdout 与反过拟合门：`python tests/gates/holdout_gate.py --output artifacts/release-holdout-gate.json`
 - V3 运行后证据采集：`python scripts/runtime_v3_acceptance_report.py --database <sqlite> --run-id <run_id> --output-dir <dir> --required-model deepseek-flash`
 
 真实运行只能用于验收，不能替代离线 fail-first 合同测试、golden replay 或 holdout。验收要求包括成功终态、canonical final report、完整 evidence/verdict/finding 绑定、mutation 已清理、无活跃租约与待审批、明确模型身份，以及缓存/成本/合同失败 ratchet。

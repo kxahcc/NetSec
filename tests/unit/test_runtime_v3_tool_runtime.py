@@ -7,7 +7,7 @@ from typing import Any, Mapping
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     AgentKernel,
@@ -21,7 +21,7 @@ from agent.runtime import (  # noqa: E402
     ToolRuntimeAdapter,
     build_domain_pack_registry,
 )
-from agent.runtime.capabilities import (  # noqa: E402
+from agent.tools.capabilities import (  # noqa: E402
     resolve_effect_class,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

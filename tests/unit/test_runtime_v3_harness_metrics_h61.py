@@ -5,20 +5,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     AgentKernel,
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
 )
-from agent.runtime.harness_context import (  # noqa: E402
+from agent.harness.harness_context import (  # noqa: E402
     build_context_metric_sample,
 )
-from agent.runtime.memory_policy import (  # noqa: E402
+from agent.harness.memory_policy import (  # noqa: E402
     memory_scope_context,
 )
-from agent.runtime.model_runtime import metered_usage  # noqa: E402
+from agent.providers.model_runtime import metered_usage  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,

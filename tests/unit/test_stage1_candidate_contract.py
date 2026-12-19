@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-for sub in ("packages/contracts", "services/web-intel-agent", "services/api"):
+for sub in ("packages/contracts", "services/web_intel", "services/control_plane"):
     sys.path.insert(0, str(ROOT / sub))
 
 from netsec_legacy_v2_runtime.runner_helpers import _normalize_final_agent_response  # noqa: E402

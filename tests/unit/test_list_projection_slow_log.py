@@ -9,10 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
-sys.path.insert(0, str(ROOT / "services" / "skill-service"))
-sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "web_intel"))
+sys.path.insert(0, str(ROOT / "services" / "skills"))
+sys.path.insert(0, str(ROOT / "services" / "knowledge"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
     LIST_PROJECTION_SLOW_SECONDS,
@@ -47,7 +47,7 @@ def test_all_three_list_routes_are_instrumented() -> None:
     report their projection stage, so a future route cannot reintroduce an
     unattributed multi-second poll."""
 
-    source_root = ROOT / "services" / "api" / "netsec_control_plane"
+    source_root = ROOT / "services" / "control_plane" / "netsec_control_plane"
     expected = {
         "route_engagements_misc.py": "engagements",
         "route_missions.py": "missions",

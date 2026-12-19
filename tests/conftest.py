@@ -15,9 +15,17 @@ import pytest
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
-_SERVICES_API = str(Path(_REPO_ROOT) / "services" / "api")
-if _SERVICES_API not in sys.path:
-    sys.path.insert(0, _SERVICES_API)
+for _relative in (
+    "packages/contracts",
+    "services/control_plane",
+    "services/knowledge",
+    "services/skills",
+    "services/web_intel",
+    "services/cli",
+):
+    _path = str(Path(_REPO_ROOT) / _relative)
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 _LEGACY_REPLAY_FIXTURES = str(Path(__file__).resolve().parent / "fixtures")
 if _LEGACY_REPLAY_FIXTURES not in sys.path:
     sys.path.insert(0, _LEGACY_REPLAY_FIXTURES)

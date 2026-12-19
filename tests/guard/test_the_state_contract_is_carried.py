@@ -20,8 +20,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_agent_framework.graph_spec import canonical_graph_spec  # noqa: E402
 from netsec_agent_framework.langgraph_backend import NetSecV2GraphState  # noqa: E402

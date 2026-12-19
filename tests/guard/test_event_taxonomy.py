@@ -8,7 +8,7 @@ import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CONTROL_PLANE_ROOT = REPO_ROOT / "services" / "api" / "netsec_control_plane"
+CONTROL_PLANE_ROOT = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane"
 _APPEND_EVENT_NAMES = {"append_event", "_append_event"}
 _KNOWN_DYNAMIC_HELPER_NAMES = {
     "_external_mcp_tool_call_event_type",

@@ -6,13 +6,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     AgentKernel,
     ModelProviderAdapter,
 )
-from agent.runtime.errors import ProviderUnavailableError  # noqa: E402
+from agent.kernel.errors import ProviderUnavailableError  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
     ActionKind,

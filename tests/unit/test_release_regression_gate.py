@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests" / "gates"))
 
 from release_regression_gate import (  # noqa: E402
     BASELINE_SCHEMA,
@@ -46,7 +46,7 @@ def _suite(target: str, count: int) -> dict:
 
 def _runtime_v3_gate() -> dict:
     return {
-        "command": ["python", "scripts/runtime_v3_r1_gate.py"],
+        "command": ["python", "tests/gates/runtime_v3_r1_gate.py"],
         "returncode": 0,
         "report": {
             "schema_version": "netsec.runtime_v3_r1_gate/1",

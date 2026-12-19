@@ -11,8 +11,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     AgentKernel,
@@ -20,7 +20,7 @@ from agent.runtime import (  # noqa: E402
     RuntimeV3ContextBuilder,
     RuntimeV3SQLiteStore,
 )
-from agent.runtime.context_compaction import (  # noqa: E402
+from agent.harness.context_compaction import (  # noqa: E402
     COMPACTION_TARGET_RATIO,
     compaction_watermark_tokens,
     context_compacted_event_payload,
@@ -28,8 +28,8 @@ from agent.runtime.context_compaction import (  # noqa: E402
     plan_context_compaction,
     restore_context_compaction_state,
 )
-from agent.runtime.errors import RecoveryConflict  # noqa: E402
-from agent.runtime.model_tools import (  # noqa: E402
+from agent.kernel.errors import RecoveryConflict  # noqa: E402
+from agent.tools.model_tools import (  # noqa: E402
     capability_tool_name,
 )
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402

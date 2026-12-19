@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CONTROL_PLANE_ROOT = REPO_ROOT / "services" / "api" / "netsec_control_plane"
+CONTROL_PLANE_ROOT = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane"
 
 
 def test_control_plane_cannot_bypass_the_execution_core_graph_boundary() -> None:

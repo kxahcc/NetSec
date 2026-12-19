@@ -34,7 +34,7 @@ def test_no_target_knowledge_in_product_code_or_config() -> None:
 
 
 def test_the_guard_flags_a_planted_violation(tmp_path: Path) -> None:
-    planted = tmp_path / "services" / "api"
+    planted = tmp_path / "services" / "control_plane"
     planted.mkdir(parents=True)
     (planted / "module_list.py").write_text(
         'MODULES = ["sqli_blind", "xss_r"]\n', encoding="utf-8"
@@ -44,7 +44,7 @@ def test_the_guard_flags_a_planted_violation(tmp_path: Path) -> None:
 
 
 def test_comments_and_test_fixtures_are_warnings(tmp_path: Path) -> None:
-    planted = tmp_path / "services" / "api"
+    planted = tmp_path / "services" / "control_plane"
     planted.mkdir(parents=True)
     (planted / "notes.py").write_text("# the lab calls this module sqli_blind\n", encoding="utf-8")
     (planted / "allowed_note.py").write_text(

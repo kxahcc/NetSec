@@ -83,7 +83,7 @@ def test_the_draft_trigger_is_zero_confirmations_not_zero_evidence() -> None:
     import sys
     from pathlib import Path
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 
     from netsec_control_plane.app import _should_write_negative_experience_draft

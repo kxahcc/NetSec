@@ -15,7 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     ArtifactStore,
@@ -25,7 +25,7 @@ from agent.runtime import (  # noqa: E402
     build_domain_pack_registry,
     capability_pack_support,
 )
-from agent.runtime.arguments import (  # noqa: E402
+from agent.kernel.arguments import (  # noqa: E402
     CapabilityArgumentError,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

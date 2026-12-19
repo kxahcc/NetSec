@@ -66,7 +66,7 @@ def test_no_product_tree_reads_the_expected_findings() -> None:
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
     """A file placed in a product tree would be caught (self-test of the scan)."""
 
-    planted = tmp_path / "services" / "api"
+    planted = tmp_path / "services" / "control_plane"
     planted.mkdir(parents=True)
     (planted / "sneaky.py").write_text(
         "PATH = 'ref/docs-archive/v2/评估/expected-findings-dvwa.yaml'\n", encoding="utf-8"

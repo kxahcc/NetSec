@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 from agent.core.tool_call import provider_tool_function_name  # noqa: E402
 from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, NATIVE_KNOWLEDGE_TOOL_IDS  # noqa: E402

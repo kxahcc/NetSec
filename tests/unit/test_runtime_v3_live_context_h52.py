@@ -9,17 +9,17 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     RuntimeV3ContextBuilder,
     RuntimeV3SQLiteStore,
     default_runtime_v3_harness_registry,
 )
-from agent.runtime.agent_instances import (  # noqa: E402
+from agent.harness.agent_instances import (  # noqa: E402
     RuntimeV3AgentInstanceResolver,
 )
-from agent.runtime.live_context import (  # noqa: E402
+from agent.kernel.live_context import (  # noqa: E402
     model_visible_live_context,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

@@ -7,7 +7,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "runtime_v3_fast_gate.py"
+SCRIPT = ROOT / "tests" / "gates" / "runtime_v3_fast_gate.py"
 
 
 def _module():
@@ -31,7 +31,7 @@ def test_v3_contract_change_selects_fast_contract_suite() -> None:
 
 def test_runtime_package_boundary_selects_v3_portability_suite() -> None:
     tests = _module().select_tests(
-        ["agent/runtime/__init__.py"]
+        ["agent/kernel/__init__.py"]
     )
 
     assert "tests/unit/test_runtime_v3_portability.py" in tests
@@ -40,7 +40,7 @@ def test_runtime_package_boundary_selects_v3_portability_suite() -> None:
 
 def test_runtime_v3_execution_selects_api_and_default_entry_checks() -> None:
     tests = _module().select_tests(
-        ["services/api/netsec_control_plane/runtime_v3_execution.py"]
+        ["services/control_plane/netsec_control_plane/runtime_v3_execution.py"]
     )
 
     assert "tests/unit/test_runtime_v3_execution.py" in tests
@@ -50,7 +50,7 @@ def test_runtime_v3_execution_selects_api_and_default_entry_checks() -> None:
 def test_core_change_selects_complete_r1_golden_and_fault_suite() -> None:
     tests = set(
         _module().select_tests(
-            ["agent/runtime/kernel.py"]
+            ["agent/kernel/kernel.py"]
         )
     )
     assert {
@@ -69,7 +69,7 @@ def test_core_change_selects_complete_r1_golden_and_fault_suite() -> None:
 def test_r1_gate_change_selects_its_manifest_and_fast_gate_contracts() -> None:
     tests = set(
         _module().select_tests(
-            ["scripts/runtime_v3_r1_gate.py", "tests/fixtures/runtime-v3/r1-gate.json"]
+            ["tests/gates/runtime_v3_r1_gate.py", "tests/fixtures/runtime-v3/r1-gate.json"]
         )
     )
     assert "tests/unit/test_runtime_v3_r1_gate.py" in tests
@@ -110,4 +110,4 @@ def test_acceptance_entrypoint_change_selects_gate_and_entrypoint_tests() -> Non
 
 def test_unknown_core_change_fails_closed() -> None:
     with pytest.raises(ValueError, match="unmapped Python changes"):
-        _module().select_tests(["services/api/netsec_control_plane/new_runtime.py"])
+        _module().select_tests(["services/control_plane/netsec_control_plane/new_runtime.py"])

@@ -1,0 +1,32 @@
+{"event": "auth.login", "timestamp": "2026-08-15T12:48:39.376330+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T12:48:39.486175+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:39.602210+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:39.709867+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:39.809431+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:39.907209+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:39.999992+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:40.107640+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:40.209624+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:40.305324+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:40.410327+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T12:48:40.506427+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}
+{"event": "auth.login_blocked", "timestamp": "2026-08-15T12:48:40.513065+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "rate limit exceeded"}
+{"event": "auth.login_blocked", "timestamp": "2026-08-15T12:48:40.518967+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "rate limit exceeded"}
+{"event": "auth.login", "timestamp": "2026-08-15T12:53:25.570341+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T12:53:25.672506+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:04:56.996819+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:05:33.432085+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.register", "timestamp": "2026-08-15T13:05:33.530941+00:00", "actor": "stagec_alice", "target": "user_8eb8fdaa910e202c9987be67", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.register", "timestamp": "2026-08-15T13:05:33.633064+00:00", "actor": "stagec_bob", "target": "user_11d38d17a272f09727351dd6", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:05:52.963918+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:05:53.054852+00:00", "actor": "stagec_bob", "target": "user_11d38d17a272f09727351dd6", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:08:56.683742+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:08:56.760401+00:00", "actor": "stagec_alice", "target": "user_8eb8fdaa910e202c9987be67", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:08:56.842784+00:00", "actor": "stagec_bob", "target": "user_11d38d17a272f09727351dd6", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:09:08.855428+00:00", "actor": "stagec_bob", "target": "user_11d38d17a272f09727351dd6", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:09:28.426504+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.user_deleted", "timestamp": "2026-08-15T13:09:28.454711+00:00", "actor": "admin", "target": "stagec_alice", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.user_deleted", "timestamp": "2026-08-15T13:09:28.471379+00:00", "actor": "admin", "target": "stagec_bob", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:09:46.340515+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login", "timestamp": "2026-08-15T13:10:03.083800+00:00", "actor": "admin", "target": "user_fe49c5332904a4bfe846e7ec", "ip": "127.0.0.1", "detail": ""}
+{"event": "auth.login_failed", "timestamp": "2026-08-15T13:17:23.279784+00:00", "actor": "admin", "target": "", "ip": "127.0.0.1", "detail": "invalid credentials"}

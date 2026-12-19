@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 import netsec_control_plane.runtime_status as runtime_status  # noqa: E402
 from netsec_control_plane.runtime_status import (  # noqa: E402

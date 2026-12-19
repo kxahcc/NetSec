@@ -4,13 +4,26 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME = ROOT / "agent" / "runtime"
+AGENT_CORE_ROOTS = tuple(
+    ROOT / "agent" / name
+    for name in ("kernel", "harness", "runtime", "providers", "tools", "verification")
+)
+
+
+def _runtime_file(name: str) -> Path:
+    for base in AGENT_CORE_ROOTS:
+        candidate = base / name
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(name)
+
+
 V3_ROOTS = (
-    RUNTIME,
-    ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_execution.py",
-    ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_model_runtime.py",
-    ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_api_models.py",
-    ROOT / "services" / "runtime-v3-cli" / "netsec_runtime_v3_cli" / "portable_model.py",
+    *AGENT_CORE_ROOTS,
+    ROOT / "services" / "control_plane" / "netsec_control_plane" / "runtime_v3_execution.py",
+    ROOT / "services" / "control_plane" / "netsec_control_plane" / "runtime_v3_model_runtime.py",
+    ROOT / "services" / "control_plane" / "netsec_control_plane" / "runtime_v3_api_models.py",
+    ROOT / "services" / "cli" / "netsec_runtime_v3_cli" / "portable_model.py",
     ROOT / "apps" / "web" / "src" / "components" / "runtime-v3-run-panel.tsx",
     ROOT / "apps" / "web" / "src" / "types" / "runtime-v3.ts",
 )
@@ -50,7 +63,7 @@ def test_runtime_v3_has_no_v2_tool_catalog_bridge() -> None:
     assert not (
         ROOT
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "runtime_v3_tool_bridge.py"
     ).exists()
@@ -59,12 +72,12 @@ def test_runtime_v3_has_no_v2_tool_catalog_bridge() -> None:
     production_paths = (
         ROOT
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "runtime_v3_execution.py",
         ROOT
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "runtime_v3_bundle.py",
         ROOT
@@ -95,16 +108,16 @@ def test_runtime_v3_has_no_v2_tool_catalog_bridge() -> None:
 
 def test_runtime_v3_models_use_native_function_calling_only() -> None:
     paths = (
-        RUNTIME / "model_runtime.py",
-        RUNTIME / "model_tools.py",
+        _runtime_file("model_runtime.py"),
+        _runtime_file("model_tools.py"),
         ROOT
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "runtime_v3_model_runtime.py",
         ROOT
         / "services"
-        / "runtime-v3-cli"
+        / "cli"
         / "netsec_runtime_v3_cli"
         / "portable_model.py",
     )
@@ -117,11 +130,11 @@ def test_runtime_v3_models_use_native_function_calling_only() -> None:
     }
     assert violations == set()
     kernel = (
-        RUNTIME / "kernel.py"
+        _runtime_file("kernel.py")
     ).read_text(encoding="utf-8")
     assert "return exactly one complete JSON" not in kernel
     model_runtime = (
-        RUNTIME / "model_runtime.py"
+        _runtime_file("model_runtime.py")
     ).read_text(encoding="utf-8")
     assert "Call exactly one function tool per turn" not in model_runtime
     assert "parallel native tool batches may contain only capability" not in model_runtime
@@ -130,7 +143,7 @@ def test_runtime_v3_models_use_native_function_calling_only() -> None:
 
 def test_runtime_v3_has_no_explicit_session_workflow_api() -> None:
     domain_packs = (
-        RUNTIME / "domain_packs.py"
+        _runtime_file("domain_packs.py")
     ).read_text(encoding="utf-8")
 
     for token in (

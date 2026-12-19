@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-for relative in ("packages/contracts", "services/api", "services/web-intel-agent"):
+for relative in ("packages/contracts", "services/control_plane", "services/web_intel"):
     sys.path.insert(0, str(REPO_ROOT / relative))
 
 from netsec_control_plane.operator_intake import (  # noqa: E402

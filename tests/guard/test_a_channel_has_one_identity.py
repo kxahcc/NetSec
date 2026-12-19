@@ -67,7 +67,7 @@ def test_the_channel_identity_is_an_obligation() -> None:
 
     import sys
 
-    sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
+    sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
     sys.path.insert(0, str(REPO_ROOT / "packages" / "contracts"))
 
     from netsec_control_plane.app_helpers import _channel_identity
@@ -91,10 +91,10 @@ def test_the_channel_identity_is_an_obligation() -> None:
 
 
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
-    planted = tmp_path / "services" / "api" / "planted.py"
+    planted = tmp_path / "services" / "control_plane" / "planted.py"
     planted.parent.mkdir(parents=True)
     planted.write_text(
         'def f(n):\n    return f"work_order:{n}"\n',
         encoding="utf-8",
     )
-    assert _offenders(tmp_path) == ["services/api/planted.py:2"]
+    assert _offenders(tmp_path) == ["services/control_plane/planted.py:2"]

@@ -6,7 +6,7 @@
 #   vulnerability, never names a target, a path, a payload or a response string.
 #
 # WHO READS IT
-#   The evidence judge only (``services/api/netsec_control_plane/evidence_standards.py``
+#   The evidence judge only (``services/control_plane/netsec_control_plane/evidence_standards.py``
 #   is imported by ``judgement_ledger`` and by nothing else -- enforced by
 #   ``tests/guard/test_evidence_standards_are_judge_only.py``).  Workers are told
 #   the generic skeleton (four questions + shape vocabulary) and nothing more,

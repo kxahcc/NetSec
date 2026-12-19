@@ -31,7 +31,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.benchmark_oracle import (  # noqa: E402
     OracleContract,

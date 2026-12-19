@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "services" / "skill-service"))
+sys.path.insert(0, str(ROOT / "services" / "skills"))
 
 from agent.core.skills import _loaded_body_payload, load_skill_by_name  # noqa: E402
 

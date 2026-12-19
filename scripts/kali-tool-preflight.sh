@@ -66,7 +66,7 @@ fi
 if "$PY_BIN" -c 'import playwright' >/dev/null 2>&1; then
   printf 'PASS  %-24s %s playwright module found\n' playwright "$PY_BIN"
   PASS=$((PASS+1))
-  if "$PY_BIN" /home/kali/netsec/services/web-intel-agent/netsec_web_intel_agent/browser_verify.py --url 'data:text/html,<title>ok</title><body>ok</body>' >/dev/null 2>&1; then
+  if "$PY_BIN" /home/kali/netsec/services/web_intel/netsec_web_intel_agent/browser_verify.py --url 'data:text/html,<title>ok</title><body>ok</body>' >/dev/null 2>&1; then
     printf 'PASS  %-24s playwright driver/chromium usable\n' browser-driver
     PASS=$((PASS+1))
   else

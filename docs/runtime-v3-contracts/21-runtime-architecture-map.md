@@ -59,53 +59,53 @@ terminal state or mutate event payloads directly.
 | `runtime_v3/memory.py` | Scope-bound cross-run recall/remember ports and SQLite persistence | Competition policy, model-visible platform handles |
 | `runtime_v3/viewmodel.py` | Read-only projection from one event-store snapshot | Writes or terminal inference from UI text |
 | `runtime_v3/reporting.py` | Report projection and provenance | Judge acceptance |
-| `services/api/.../runtime_v3_model_runtime.py` | Planner provider call, JSON protocol repair and usage metering | Objective acceptance or lifecycle |
-| `services/api/.../runtime_v3_verification.py` | Claim Judge and Outcome Verifier roles | Tool execution or terminal publication |
-| `services/api/.../runtime_v3_bundle.py` | Declarative bundle data, task pack mapping, MCP naming and adapter scope/contract validation | Active run lifecycle or model reasoning |
-| `services/api/.../runtime_v3_execution.py` | Product manager: provider/tool composition, lifecycle and recovery | Kernel invariants or benchmark literals |
-| `services/api/.../runtime_v3_product_store.py` | R2 product metadata: immutable project config snapshots, WorkSession versions, rebuildable run index | Run status, evidence, verdict or terminal truth |
-| `services/api/.../runtime_v3_resource_policy.py` | Global-to-project-to-run resource narrowing and project defaults | Global resource installation, model routing or Kernel decisions |
-| `services/api/.../runtime_v3_capability_results.py` | Structured capability-result normalization into provenance-bearing assets, coverage, signals and delivery facts | Claim acceptance, Judge authority or target exploration |
-| `services/api/.../runtime_v3_project_read_model.py` | Rebuildable project assets, coverage, findings, reports, delivery outcomes and dossier projection | A second execution truth, re-grading verdicts or static product data |
-| `services/api/.../route_runtime_v3_product.py` | Project, WorkSession, resource-policy and project read-model API surface | Kernel execution, report verdicts or direct terminal writes |
-| `services/api/.../runtime_v3_environment.py` | Single-source loader for V3 paths, context limits, memory policy, environment defaults and capability packs | Task-specific reasoning or active pack selection |
-| `services/api/.../runtime_v3_reconciliation.py` | One-way repair of the control-plane compatibility task from durable V3 truth | Writing execution state back into V3 |
-| `services/api/.../agent_model_builder.py` | LLM provider construction and bounded intake/hypothesis/verdict prompts | Task lifecycle, report acceptance, target exploration |
-| `services/api/.../agent_context_service.py` | Agent context assembly, knowledge/skill projection and operator-intake compatibility | Route composition, task mutation or acceptance |
-| `services/api/.../agent_knowledge_context.py` | Bounded skill-body and knowledge-query/search projections | Context lifecycle, target exploration or acceptance |
-| `services/api/.../agent_context_text.py` | Bounded context text and MCP-catalog index projection | Lifecycle, task mutation or tool execution |
-| `services/api/.../agent_prompt_projection.py` | Role guidance, transition evidence and bounded prompt brief | Durable context facts or execution authority |
-| `services/api/.../agent_proposal_services.py` | Proposal evaluation, tool catalog projection and evidence-learning persistence | Terminal state or Judge authority |
-| `services/api/.../stage1_web_services.py` | Stage1 correlation, web probe, coverage and session projections | Stage2 execution or graph orchestration |
-| `services/api/.../agent_framework_obligation_runtime.py` | Obligation experiment, verdict, proof and closure lifecycle | HTTP composition or UI projection |
-| `services/api/.../control_plane_runtime_services.py` | Runtime status, cockpit, readiness and worker-pool projections | Task mutation or run lifecycle ownership |
-| `services/api/.../report_writer_service.py` | Report writer enqueue/run/recovery, lifecycle events and benchmark submission orchestration | Judge acceptance or V3 execution truth |
-| `services/api/.../report_draft_maintenance.py` | Draft watermark, maintenance-event filtering and automatic draft gate | Writer execution or report-content authorship |
-| `services/api/.../report_coverage_analysis.py` | Capability, hypothesis and canonical/obligation coverage analysis | Report assembly, terminal state or acceptance |
-| `services/api/.../benchmark_verdict_service.py` | Benchmark oracle contract discovery, submission and verdict normalization | Benchmark-specific Host exploration or accepted success |
-| `services/api/.../coverage_evidence_service.py` | Coverage-gap, channel-terminal and target-bound evidence read models | Mutation, acceptance or terminal state |
-| `services/api/.../agent_runtime_projection.py` | Task lifecycle, worker and runtime-snapshot projection helpers | Scheduling truth, lease mutation or run authority |
-| `services/api/.../runtime_dispatch_projection.py` | Runtime dispatch and worker-pool event read models | Dispatch execution or policy decisions |
-| `services/api/.../mcp_event_projection.py` | MCP call/resource event names and payload projections | MCP transport, approval or scope enforcement |
-| `services/api/.../framework_production_status.py` | Graph production-service status and generation projections | Lifecycle mutation or benchmark policy |
-| `services/api/.../app_auth_composition.py` | Auth backend, router and multi-tenant guard assembly | Identity data ownership or route business logic |
-| `services/api/.../app_cold_start.py` | Best-effort post-listen projection warming | Readiness, durable state or request correctness |
-| `services/api/.../app_service_builders.py` | Core and knowledge service graph construction | Request state, task lifecycle or domain decisions |
-| `services/api/.../console_asset_routes.py` | Console static assets, artifact preview and entry routing | API truth or business projections |
-| `services/api/.../web_assessment_normalization.py` | Web-assessment service observation normalization | Stage1 execution or finding acceptance |
-| `services/api/.../web_runtime_integration.py` | Web/MCP adapter arguments, browser sessions and CVE enrichment | Runtime lifecycle or target selection |
-| `services/api/.../stage2_handoff_service.py` | Stage2 selection, handoff construction and checkpoint lifecycle | Knowledge projection or report authorship |
-| `services/api/.../host_action_contracts.py` | Host action lineage, identity and target-binding contracts | Task execution or lifecycle mutation |
-| `services/api/.../runtime_explicit_task_projection.py` | Explicit-task projection, claim serialization and Host facts | Execution authority or acceptance |
-| `services/api/.../flow_state_projection.py` | Read-only flow-state, phase and LLM-usage projection | Route mutation or Host execution |
-| `services/api/.../asset_graph_projection.py` | Canonical asset-graph and service-label projection | Discovery execution or approval |
-| `services/api/.../agent_runtime_sessions.py` | Task-to-session/context projection | Task mutation, leases or terminal state |
-| `services/api/.../mission_report_projection.py` | Mission/report read projection and live-report cache | Report acceptance or runtime truth |
-| `services/api/.../report_writer_projection.py` | Frozen-fact report markdown assembly and bounded prompts | Evidence acceptance, terminal state or store mutation |
-| `services/api/.../report_builder.py` | Report fact assembly, metrics composition and section orchestration | Evidence acceptance, tool execution or V3 lifecycle truth |
-| `services/api/.../route_runtime_v3.py` | Auth, request/response transport, stable API shape | Lifecycle inference or direct state mutation |
-| `services/api/.../route_engagements_misc.py` | Engagement route transport grouped by lifecycle/action/resource/analysis registrars | Domain decisions, target selection or settlement |
-| `services/api/.../route_knowledge.py` | Knowledge source/catalog/document transport registrars | Knowledge truth inference or ingestion policy ownership |
+| `services/control_plane/.../runtime_v3_model_runtime.py` | Planner provider call, JSON protocol repair and usage metering | Objective acceptance or lifecycle |
+| `services/control_plane/.../runtime_v3_verification.py` | Claim Judge and Outcome Verifier roles | Tool execution or terminal publication |
+| `services/control_plane/.../runtime_v3_bundle.py` | Declarative bundle data, task pack mapping, MCP naming and adapter scope/contract validation | Active run lifecycle or model reasoning |
+| `services/control_plane/.../runtime_v3_execution.py` | Product manager: provider/tool composition, lifecycle and recovery | Kernel invariants or benchmark literals |
+| `services/control_plane/.../runtime_v3_product_store.py` | R2 product metadata: immutable project config snapshots, WorkSession versions, rebuildable run index | Run status, evidence, verdict or terminal truth |
+| `services/control_plane/.../runtime_v3_resource_policy.py` | Global-to-project-to-run resource narrowing and project defaults | Global resource installation, model routing or Kernel decisions |
+| `services/control_plane/.../runtime_v3_capability_results.py` | Structured capability-result normalization into provenance-bearing assets, coverage, signals and delivery facts | Claim acceptance, Judge authority or target exploration |
+| `services/control_plane/.../runtime_v3_project_read_model.py` | Rebuildable project assets, coverage, findings, reports, delivery outcomes and dossier projection | A second execution truth, re-grading verdicts or static product data |
+| `services/control_plane/.../route_runtime_v3_product.py` | Project, WorkSession, resource-policy and project read-model API surface | Kernel execution, report verdicts or direct terminal writes |
+| `services/control_plane/.../runtime_v3_environment.py` | Single-source loader for V3 paths, context limits, memory policy, environment defaults and capability packs | Task-specific reasoning or active pack selection |
+| `services/control_plane/.../runtime_v3_reconciliation.py` | One-way repair of the control-plane compatibility task from durable V3 truth | Writing execution state back into V3 |
+| `services/control_plane/.../agent_model_builder.py` | LLM provider construction and bounded intake/hypothesis/verdict prompts | Task lifecycle, report acceptance, target exploration |
+| `services/control_plane/.../agent_context_service.py` | Agent context assembly, knowledge/skill projection and operator-intake compatibility | Route composition, task mutation or acceptance |
+| `services/control_plane/.../agent_knowledge_context.py` | Bounded skill-body and knowledge-query/search projections | Context lifecycle, target exploration or acceptance |
+| `services/control_plane/.../agent_context_text.py` | Bounded context text and MCP-catalog index projection | Lifecycle, task mutation or tool execution |
+| `services/control_plane/.../agent_prompt_projection.py` | Role guidance, transition evidence and bounded prompt brief | Durable context facts or execution authority |
+| `services/control_plane/.../agent_proposal_services.py` | Proposal evaluation, tool catalog projection and evidence-learning persistence | Terminal state or Judge authority |
+| `services/control_plane/.../stage1_web_services.py` | Stage1 correlation, web probe, coverage and session projections | Stage2 execution or graph orchestration |
+| `services/control_plane/.../agent_framework_obligation_runtime.py` | Obligation experiment, verdict, proof and closure lifecycle | HTTP composition or UI projection |
+| `services/control_plane/.../control_plane_runtime_services.py` | Runtime status, cockpit, readiness and worker-pool projections | Task mutation or run lifecycle ownership |
+| `services/control_plane/.../report_writer_service.py` | Report writer enqueue/run/recovery, lifecycle events and benchmark submission orchestration | Judge acceptance or V3 execution truth |
+| `services/control_plane/.../report_draft_maintenance.py` | Draft watermark, maintenance-event filtering and automatic draft gate | Writer execution or report-content authorship |
+| `services/control_plane/.../report_coverage_analysis.py` | Capability, hypothesis and canonical/obligation coverage analysis | Report assembly, terminal state or acceptance |
+| `services/control_plane/.../benchmark_verdict_service.py` | Benchmark oracle contract discovery, submission and verdict normalization | Benchmark-specific Host exploration or accepted success |
+| `services/control_plane/.../coverage_evidence_service.py` | Coverage-gap, channel-terminal and target-bound evidence read models | Mutation, acceptance or terminal state |
+| `services/control_plane/.../agent_runtime_projection.py` | Task lifecycle, worker and runtime-snapshot projection helpers | Scheduling truth, lease mutation or run authority |
+| `services/control_plane/.../runtime_dispatch_projection.py` | Runtime dispatch and worker-pool event read models | Dispatch execution or policy decisions |
+| `services/control_plane/.../mcp_event_projection.py` | MCP call/resource event names and payload projections | MCP transport, approval or scope enforcement |
+| `services/control_plane/.../framework_production_status.py` | Graph production-service status and generation projections | Lifecycle mutation or benchmark policy |
+| `services/control_plane/.../app_auth_composition.py` | Auth backend, router and multi-tenant guard assembly | Identity data ownership or route business logic |
+| `services/control_plane/.../app_cold_start.py` | Best-effort post-listen projection warming | Readiness, durable state or request correctness |
+| `services/control_plane/.../app_service_builders.py` | Core and knowledge service graph construction | Request state, task lifecycle or domain decisions |
+| `services/control_plane/.../console_asset_routes.py` | Console static assets, artifact preview and entry routing | API truth or business projections |
+| `services/control_plane/.../web_assessment_normalization.py` | Web-assessment service observation normalization | Stage1 execution or finding acceptance |
+| `services/control_plane/.../web_runtime_integration.py` | Web/MCP adapter arguments, browser sessions and CVE enrichment | Runtime lifecycle or target selection |
+| `services/control_plane/.../stage2_handoff_service.py` | Stage2 selection, handoff construction and checkpoint lifecycle | Knowledge projection or report authorship |
+| `services/control_plane/.../host_action_contracts.py` | Host action lineage, identity and target-binding contracts | Task execution or lifecycle mutation |
+| `services/control_plane/.../runtime_explicit_task_projection.py` | Explicit-task projection, claim serialization and Host facts | Execution authority or acceptance |
+| `services/control_plane/.../flow_state_projection.py` | Read-only flow-state, phase and LLM-usage projection | Route mutation or Host execution |
+| `services/control_plane/.../asset_graph_projection.py` | Canonical asset-graph and service-label projection | Discovery execution or approval |
+| `services/control_plane/.../agent_runtime_sessions.py` | Task-to-session/context projection | Task mutation, leases or terminal state |
+| `services/control_plane/.../mission_report_projection.py` | Mission/report read projection and live-report cache | Report acceptance or runtime truth |
+| `services/control_plane/.../report_writer_projection.py` | Frozen-fact report markdown assembly and bounded prompts | Evidence acceptance, terminal state or store mutation |
+| `services/control_plane/.../report_builder.py` | Report fact assembly, metrics composition and section orchestration | Evidence acceptance, tool execution or V3 lifecycle truth |
+| `services/control_plane/.../route_runtime_v3.py` | Auth, request/response transport, stable API shape | Lifecycle inference or direct state mutation |
+| `services/control_plane/.../route_engagements_misc.py` | Engagement route transport grouped by lifecycle/action/resource/analysis registrars | Domain decisions, target selection or settlement |
+| `services/control_plane/.../route_knowledge.py` | Knowledge source/catalog/document transport registrars | Knowledge truth inference or ingestion policy ownership |
 | `apps/web/.../runtime-v3-*` | Stable ViewModel display and operator controls | Internal debt/settlement/repair DSL |
 
 ## State ownership

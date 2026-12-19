@@ -146,7 +146,7 @@ def test_v2_compatibility_facade_is_deleted() -> None:
     route = (
         ROOT
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "route_runtime_v3.py"
     ).read_text(encoding="utf-8")
@@ -170,7 +170,7 @@ def test_runtime_catalog_drives_generic_ui_without_domain_workflows() -> None:
     route = (
         ROOT
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "route_runtime_v3.py"
     ).read_text(encoding="utf-8")

@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = ROOT / "最终改进方案.md"
-V3_CORE = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3"
+V3_CORE = ROOT / "services" / "control_plane" / "netsec_agent_framework" / "runtime_v3"
 V3_CONTRACTS = ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts"
 PHASE1_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "12-phase-1-agent-kernel.md"
 PHASE2_CONTRACT = ROOT / "docs" / "runtime-v3-contracts" / "13-phase-2-tool-runtime.md"

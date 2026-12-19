@@ -23,8 +23,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SERVICES = REPO_ROOT / "services"
-BRIDGE = SERVICES / "api" / "netsec_control_plane" / "agent_framework_bridge.py"
-FRAMEWORK = SERVICES / "agent-framework" / "netsec_agent_framework"
+BRIDGE = SERVICES / "control_plane" / "netsec_control_plane" / "agent_framework_bridge.py"
+FRAMEWORK = SERVICES / "control_plane" / "netsec_agent_framework"
 
 #: role -> the legacy node whose behaviour used to implement it.
 LEGACY_NODE_FOR_ROLE = {
@@ -92,7 +92,7 @@ def test_a_plan_names_its_lane_by_a_node_the_graph_has() -> None:
 
     import sys
 
-    sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
+    sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
     from netsec_control_plane.role_registry import ROLES  # noqa: PLC0415
 
     keys = set(_ROLE_BRANCH.findall(BRIDGE.read_text(encoding="utf-8")))

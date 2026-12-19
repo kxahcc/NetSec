@@ -7,7 +7,7 @@ from typing import Any
 
 from agent.core.run_state import RunState
 
-_SKILL_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "services" / "skill-service"
+_SKILL_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "services" / "skills"
 if str(_SKILL_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(_SKILL_SERVICE_ROOT))
 

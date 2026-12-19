@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages/contracts"))
-sys.path.insert(0, str(ROOT / "services/api"))
+sys.path.insert(0, str(ROOT / "services/control_plane"))
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
 from netsec_v2_contracts import AgentEvent  # noqa: E402
@@ -56,7 +56,7 @@ def test_control_plane_source_does_not_create_naive_timestamps() -> None:
     """
 
     violations: list[str] = []
-    root = ROOT / "services/api/netsec_control_plane"
+    root = ROOT / "services/control_plane/netsec_control_plane"
     for path in root.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):

@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CONTROL_PLANE = REPO_ROOT / "services" / "api" / "netsec_control_plane"
+CONTROL_PLANE = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane"
 TESTS_ROOT = REPO_ROOT / "tests"
 WILDCARD_RE = re.compile(
     r"^from \.(\w+) import \*[^\n]*\n",

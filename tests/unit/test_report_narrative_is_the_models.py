@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane import app as app_module  # noqa: E402
@@ -126,7 +126,7 @@ def _draft(client: TestClient, engagement_id: str) -> dict:
 def test_direct_report_writer_task_closes_through_the_visibility_helper() -> None:
     """Deferred work remains visible and success closes the same task row."""
 
-    source = (ROOT / "services" / "api" / "netsec_control_plane" / "report_writer_service.py").read_text(
+    source = (ROOT / "services" / "control_plane" / "netsec_control_plane" / "report_writer_service.py").read_text(
         encoding="utf-8"
     )
     assert '"deferred"' in source

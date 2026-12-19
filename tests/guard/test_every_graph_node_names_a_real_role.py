@@ -22,10 +22,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
 
-RUNTIME_PY = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_runtime_models.py"
+RUNTIME_PY = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane" / "agent_runtime_models.py"
 CONSOLE_ROLES_TS = REPO_ROOT / "apps" / "web" / "src" / "product" / "model-agent-roles.ts"
 RUNTIME_TS = REPO_ROOT / "apps" / "web" / "src" / "types" / "runtime.ts"
 #: Roles that are not model routes: a subagent runs on its parent's profile.

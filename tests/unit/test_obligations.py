@@ -1,7 +1,7 @@
 """S1：义务身份与义务台账（C1 / C47 / C48）。
 
 四件套（本片）
-  落点：`services/api/netsec_control_plane/obligations.py`（新）+ 本文件
+  落点：`services/control_plane/netsec_control_plane/obligations.py`（新）+ 本文件
   接口：`ObligationKey` / `obligation_id` / `ObligationRecord` / `ObligationLedger` /
         `SelectionRecord` / `obligation_ids_from_hypothesis`
   删除清单：本片不删代码；它取代的是"三套待办 id 空间"（`work_order:` / `agent_work_orders` /
@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.obligations import (  # noqa: E402
     STATUS_ACCEPTED,

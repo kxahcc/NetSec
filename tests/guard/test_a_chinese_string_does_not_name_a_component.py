@@ -65,11 +65,11 @@ def test_no_chinese_string_names_a_platform_component() -> None:
 
 
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
-    planted = tmp_path / "services" / "api" / "planted.py"
+    planted = tmp_path / "services" / "control_plane" / "planted.py"
     planted.parent.mkdir(parents=True, exist_ok=True)
     planted.write_text(
         'MESSAGE = "系统已记录新的 Human Gate。"\nENGLISH = "A renewed Human Gate was recorded."\n',
         encoding="utf-8",
     )
 
-    assert _offenders(tmp_path) == ["services/api/planted.py:1: Human Gate"]
+    assert _offenders(tmp_path) == ["services/control_plane/planted.py:1: Human Gate"]

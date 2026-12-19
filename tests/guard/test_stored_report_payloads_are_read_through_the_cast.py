@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PACKAGE = REPO_ROOT / "services" / "api" / "netsec_control_plane"
+PACKAGE = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane"
 CALL = re.compile(r"EngagementReportResponse\.model_validate\(([^)]*)\)")
 WRAPPED = "readable_report_payload("
 

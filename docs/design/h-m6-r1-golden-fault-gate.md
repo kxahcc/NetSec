@@ -30,7 +30,7 @@ R1 门只允许离线执行。live/官方平台 validation 继续属于 T5，必
 清单只引用 `tests/unit/test_runtime_v3_*` 离线测试，不携带 live endpoint、模型密钥、benchmark 特判或
 任务专用配置。
 
-## 3. `scripts/runtime_v3_r1_gate.py`
+## 3. `tests/gates/runtime_v3_r1_gate.py`
 
 门脚本执行一个明确的离线步骤：
 
@@ -43,7 +43,7 @@ R1 门只允许离线执行。live/官方平台 validation 继续属于 T5，必
 6. 输出 `netsec.runtime_v3_r1_gate/1` 报告，包含 commit、phase→tests、总计、逐 golden/fault 节点
    状态与 failures。
 
-`scripts/runtime_v3_fast_gate.py` 的 Runtime V3 核心规则必须选中清单里的全部 required tests；
+`tests/gates/runtime_v3_fast_gate.py` 的 Runtime V3 核心规则必须选中清单里的全部 required tests；
 `tests/unit/test_runtime_v3_r1_gate.py` 机械核对文件存在、golden/fault 函数存在、phase 完整性和
 fast-gate 选择覆盖。新增 R1 测试时必须更新清单，不能只把测试留在目录中。
 
@@ -64,11 +64,11 @@ fast-gate 选择覆盖。新增 R1 测试时必须更新清单，不能只把测
 R1 边界除上述聚焦 R1 门外还必须运行 T3：
 
 ```text
-python scripts/runtime_v3_fast_gate.py --full
-→ scripts/release_regression_gate.py
+python tests/gates/runtime_v3_fast_gate.py --full
+→ tests/gates/release_regression_gate.py
   → tests/unit
   → tests/guard
-  → scripts/runtime_v3_r1_gate.py
+  → tests/gates/runtime_v3_r1_gate.py
   → apps/web typecheck + build
 ```
 
@@ -80,8 +80,8 @@ golden/fault 用例数、frontend typecheck/build 和冻结 baseline；任何未
 
 H6.2 只有在下列条件全部满足后才可标记 `VERIFIED`，进而将 R1 标记为完成：
 
-1. `scripts/runtime_v3_r1_gate.py` 在 clean commit 上 `passed=true`，所有 golden/fault 节点为 passed；
-2. `scripts/runtime_v3_fast_gate.py --full`（`release_regression_gate.py`）在 clean commit 上通过；
+1. `tests/gates/runtime_v3_r1_gate.py` 在 clean commit 上 `passed=true`，所有 golden/fault 节点为 passed；
+2. `tests/gates/runtime_v3_fast_gate.py --full`（`release_regression_gate.py`）在 clean commit 上通过；
 3. 无未登记失败；若存在失败，必须写明 root cause、影响和阻断关系，且 R1 不能关闭；
 4. 未启动 live run，未修改 guard 期望来迎合实现；
 5. 路线图、能力矩阵与成熟度台账记录精确 commit、测试计数和未决项（如有）。

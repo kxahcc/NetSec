@@ -14,8 +14,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
 
 from netsec_agent_framework.runtime import _resolve_gate_decision  # noqa: E402
 from netsec_agent_framework.state import default_human_interrupts  # noqa: E402

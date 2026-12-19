@@ -9,8 +9,8 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 for sub in (
     "packages/contracts",
-    "services/agent-framework",
-    "services/api",
+    "services/control_plane",
+    "services/control_plane",
 ):
     sys.path.insert(0, str(ROOT / sub))
 

@@ -1,0 +1,1430 @@
+from __future__ import annotations
+
+import os
+import posixpath
+import queue
+import re
+import shlex
+import subprocess
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from netsec_runtime_v3_contracts import ArtifactRef
+
+from agent.kernel.arguments import CapabilityArgumentError
+from agent.kernel.errors import ToolTimeoutError
+from agent.kernel.execution_limits import remaining_timeout_seconds
+
+
+_SENSITIVE_ENVIRONMENT_NAMES = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "cookies",
+        "credential",
+        "credentials",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+    }
+)
+_SENSITIVE_ENVIRONMENT_SUFFIXES = (
+    "_access_key",
+    "_api_key",
+    "_credential",
+    "_credentials",
+    "_password",
+    "_passwd",
+    "_private_key",
+    "_secret",
+    "_secret_key",
+    "_token",
+)
+
+
+def _is_sensitive_environment_name(name: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]+", "_", str(name).casefold()).strip("_")
+    return normalized in _SENSITIVE_ENVIRONMENT_NAMES or normalized.endswith(
+        _SENSITIVE_ENVIRONMENT_SUFFIXES
+    )
+
+
+def _inherited_environment() -> dict[str, str]:
+    """Inherit tool environment without exposing platform credentials to tools."""
+
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not _is_sensitive_environment_name(key)
+    }
+
+
+def _drain_bounded_text(stream, chunks: list[str], output_limit: int) -> None:
+    captured = 0
+    try:
+        while True:
+            chunk = stream.read(8192)
+            if not chunk:
+                break
+            if captured >= output_limit:
+                continue
+            bounded = chunk[: output_limit - captured]
+            chunks.append(bounded)
+            captured += len(bounded)
+    except (OSError, ValueError):
+        return
+
+
+def _write_input(stream, text: str) -> None:
+    try:
+        if text:
+            stream.write(text)
+            stream.flush()
+    except (BrokenPipeError, OSError, ValueError):
+        return
+    finally:
+        try:
+            stream.close()
+        except (OSError, ValueError):
+            pass
+
+
+@dataclass(frozen=True)
+class ProcessResult:
+    exit_code: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+
+
+class LocalProcessRunner:
+    def __init__(self, *, timeout_seconds: float = 120, output_limit: int = 1_000_000) -> None:
+        self.timeout_seconds = timeout_seconds
+        self.output_limit = output_limit
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        input_text: str | None = None,
+    ) -> ProcessResult:
+        if not argv:
+            raise ValueError("local process argv must not be empty")
+        timeout = remaining_timeout_seconds(self.timeout_seconds)
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        process = subprocess.Popen(
+            list(argv),
+            cwd=cwd,
+            env={**_inherited_environment(), **(env or {})},
+            stdin=subprocess.PIPE if input_text is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=os.name != "nt",
+            creationflags=creationflags,
+        )
+        stdout_chunks: list[str] = []
+        stderr_chunks: list[str] = []
+        readers = [
+            threading.Thread(
+                target=_drain_bounded_text,
+                args=(process.stdout, stdout_chunks, self.output_limit),
+                daemon=True,
+            ),
+            threading.Thread(
+                target=_drain_bounded_text,
+                args=(process.stderr, stderr_chunks, self.output_limit),
+                daemon=True,
+            ),
+        ]
+        writer: threading.Thread | None = None
+        if input_text is not None:
+            assert process.stdin is not None
+            writer = threading.Thread(
+                target=_write_input,
+                args=(process.stdin, input_text),
+                daemon=True,
+            )
+            writer.start()
+        for reader in readers:
+            reader.start()
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            self._kill_tree(process)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            raise ToolTimeoutError("local process timed out") from exc
+        finally:
+            for reader in readers:
+                reader.join(timeout=2)
+            if writer is not None:
+                writer.join(timeout=1)
+        stdout = "".join(stdout_chunks)
+        stderr = "".join(stderr_chunks)
+        return ProcessResult(
+            exit_code=int(process.returncode or 0),
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    def open_shell(
+        self,
+        *,
+        cwd: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> "PersistentShellSession":
+        return PersistentShellSession(
+            cwd=cwd,
+            timeout_seconds=float(
+                self.timeout_seconds if timeout_seconds is None else timeout_seconds
+            ),
+            output_limit=self.output_limit,
+        ).start()
+
+    def open_process(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 5,
+        output_limit: int | None = None,
+    ) -> "InteractiveProcessSession":
+        return InteractiveProcessSession(
+            argv,
+            cwd=cwd,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            output_limit=int(output_limit or self.output_limit),
+        ).start()
+
+    @staticmethod
+    def _kill_tree(process: subprocess.Popen[str]) -> None:
+        if process.poll() is not None:
+            return
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True,
+                check=False,
+            )
+        else:
+            try:
+                os.killpg(process.pid, 9)
+            except ProcessLookupError:
+                # ``poll`` and process-group termination are not atomic. A
+                # short-lived or naturally completed child may disappear
+                # between the two calls; cleanup remains successful because
+                # the desired terminal condition already holds.
+                pass
+
+
+class SshProcessRunner:
+    """Execute an argv command through strict, non-interactive SSH."""
+
+    def __init__(
+        self,
+        *,
+        host: str,
+        user: str = "",
+        port: int = 22,
+        known_hosts_file: str,
+        identity_file: str = "",
+        workspace: str | Path | None = None,
+        remote_workspace: str = "/workspace",
+        timeout_seconds: float = 120,
+        runner: LocalProcessRunner | None = None,
+    ) -> None:
+        if not host.strip():
+            raise ValueError("SSH host is required")
+        if not known_hosts_file.strip():
+            raise ValueError("SSH known_hosts_file is required")
+        self.host = host.strip()
+        self.user = user.strip()
+        self.port = int(port)
+        self.known_hosts_file = known_hosts_file.strip()
+        self.identity_file = identity_file.strip()
+        self.workspace = Path(workspace).resolve() if workspace else None
+        self.remote_workspace = "/" + str(remote_workspace).strip().strip("/")
+        if self.remote_workspace == "/":
+            raise ValueError("remote workspace must not be root")
+        self.runner = runner or LocalProcessRunner(
+            timeout_seconds=timeout_seconds
+        )
+
+    def _remote_cwd(self, cwd: str | None) -> str | None:
+        if cwd is None or not str(cwd).strip():
+            return None
+        raw = str(cwd).strip()
+        if raw == self.remote_workspace or raw.startswith(self.remote_workspace + "/"):
+            return raw
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            return posixpath.join(self.remote_workspace, raw.replace("\\", "/"))
+        if self.workspace is None:
+            return raw
+        try:
+            relative = candidate.resolve().relative_to(self.workspace)
+        except (OSError, ValueError) as exc:
+            raise ValueError("SSH cwd is outside the task workspace") from exc
+        return posixpath.join(
+            self.remote_workspace,
+            relative.as_posix(),
+        )
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        input_text: str | None = None,
+    ) -> ProcessResult:
+        remote = shlex.join([str(item) for item in argv])
+        remote_cwd = self._remote_cwd(cwd)
+        if remote_cwd:
+            remote = f"cd -- {shlex.quote(remote_cwd)} && {remote}"
+        command = [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts_file}",
+            "-p",
+            str(self.port),
+        ]
+        if self.identity_file:
+            command.extend(("-i", self.identity_file))
+        command.extend(("--", f"{self.user}@{self.host}" if self.user else self.host, remote))
+        return self.runner.run(
+            command,
+            env=env,
+            input_text=input_text,
+        )
+
+    def open_shell(
+        self,
+        *,
+        cwd: str | None = None,
+        timeout_seconds: float = 300,
+    ) -> "PersistentProcessSession":
+        """Open one persistent POSIX shell over the same SSH trust boundary."""
+
+        command = [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts_file}",
+            "-p",
+            str(self.port),
+        ]
+        if self.identity_file:
+            command.extend(("-i", self.identity_file))
+        remote_cwd = self._remote_cwd(cwd)
+        remote = (
+            f"cd -- {shlex.quote(remote_cwd)} && exec /bin/sh"
+            if remote_cwd
+            else "exec /bin/sh"
+        )
+        command.extend(
+            (
+                "--",
+                f"{self.user}@{self.host}" if self.user else self.host,
+                remote,
+            )
+        )
+        return PersistentProcessSession(
+            command,
+            timeout_seconds=timeout_seconds,
+            output_limit=getattr(self.runner, "output_limit", 1_000_000),
+            marker_command=lambda marker: f"echo {marker}:$?",
+        ).start()
+
+    def open_process(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 5,
+        output_limit: int = 1_000_000,
+    ) -> "InteractiveProcessSession":
+        remote_cwd = self._remote_cwd(cwd)
+        remote = shlex.join([str(item) for item in argv])
+        if remote_cwd:
+            remote = f"cd -- {shlex.quote(remote_cwd)} && {remote}"
+        command = [
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts_file}",
+            "-p",
+            str(self.port),
+        ]
+        if self.identity_file:
+            command.extend(("-i", self.identity_file))
+        command.extend(
+            (
+                "--",
+                f"{self.user}@{self.host}" if self.user else self.host,
+                remote,
+            )
+        )
+        return InteractiveProcessSession(
+            command,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            output_limit=output_limit,
+        ).start()
+
+
+class ContainerProcessRunner:
+    """Run argv inside a least-privilege, task-scoped container.
+
+    The Host launches the container engine, but commands execute only inside the
+    container. The run workspace is the only writable bind mount; the image root
+    filesystem is read-only and host environment variables are not inherited.
+    """
+
+    def __init__(
+        self,
+        *,
+        engine: str,
+        image: str,
+        workspace: str | Path,
+        workspace_mount: str = "/workspace",
+        network_mode: str = "none",
+        user: str = "65532:65532",
+        memory: str = "1g",
+        cpus: str = "2",
+        pids_limit: int = 512,
+        tmpfs_size: str = "128m",
+        timeout_seconds: float = 120,
+        output_limit: int = 1_000_000,
+        env_allowlist: Sequence[str] = (),
+        runner: LocalProcessRunner | None = None,
+    ) -> None:
+        engine_value = str(engine).strip()
+        image_value = str(image).strip()
+        if not engine_value:
+            raise ValueError("container engine is required")
+        if not image_value:
+            raise ValueError("container image is required")
+        mount = "/" + str(workspace_mount).strip().strip("/")
+        if mount == "/":
+            raise ValueError("container workspace mount must not be root")
+        network = str(network_mode).strip() or "none"
+        if network == "host":
+            raise ValueError("host networking is not an allowed container boundary")
+        self.engine = engine_value
+        self.image = image_value
+        self.workspace = Path(workspace).resolve()
+        self.workspace_mount = mount
+        self.network_mode = network
+        self.user = str(user).strip()
+        self.memory = str(memory).strip()
+        self.cpus = str(cpus).strip()
+        self.pids_limit = int(pids_limit)
+        self.tmpfs_size = str(tmpfs_size).strip()
+        self.timeout_seconds = float(timeout_seconds)
+        self.output_limit = int(output_limit)
+        self.env_allowlist = frozenset(str(item) for item in env_allowlist)
+        self.runner = runner or LocalProcessRunner(
+            timeout_seconds=self.timeout_seconds,
+            output_limit=self.output_limit,
+        )
+
+    def _container_cwd(self, cwd: str | None) -> str:
+        if cwd is None or not str(cwd).strip():
+            return self.workspace_mount
+        raw = str(cwd).strip()
+        if raw == self.workspace_mount or raw.startswith(self.workspace_mount + "/"):
+            relative = raw[len(self.workspace_mount) :].lstrip("/")
+        else:
+            candidate = Path(raw)
+            if not candidate.is_absolute():
+                relative = raw
+            else:
+                try:
+                    relative = str(candidate.resolve().relative_to(self.workspace))
+                except (OSError, ValueError) as exc:
+                    raise ValueError(
+                        "container cwd is outside the task workspace"
+                    ) from exc
+        normalized = posixpath.normpath(relative.replace("\\", "/"))
+        if normalized in {"", "."}:
+            return self.workspace_mount
+        if normalized == ".." or normalized.startswith("../"):
+            raise ValueError("container cwd is outside the task workspace")
+        return posixpath.join(self.workspace_mount, normalized)
+
+    def _environment(self, env: Mapping[str, str] | None) -> list[str]:
+        requested = dict(env or {})
+        unexpected = sorted(set(requested) - self.env_allowlist)
+        if unexpected:
+            raise ValueError(
+                "container environment keys are not allowed: "
+                + ",".join(unexpected)
+            )
+        result: list[str] = []
+        for key in sorted(requested):
+            value = str(requested[key])
+            if not key or "=" in key or "\x00" in value:
+                raise ValueError("invalid container environment entry")
+            result.extend(("-e", f"{key}={value}"))
+        return result
+
+    def _container_command(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None,
+        env: Mapping[str, str] | None,
+        name: str = "",
+        interactive: bool = False,
+    ) -> list[str]:
+        command = [
+            self.engine,
+            "run",
+            "--rm",
+            "--init",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--pids-limit",
+            str(max(1, self.pids_limit)),
+            "--memory",
+            self.memory,
+            "--cpus",
+            self.cpus,
+            "--network",
+            self.network_mode,
+            "--tmpfs",
+            f"/tmp:rw,noexec,nosuid,nodev,size={self.tmpfs_size}",
+            "--mount",
+            f"type=bind,src={self.workspace},dst={self.workspace_mount}",
+            "--workdir",
+            self._container_cwd(cwd),
+        ]
+        if interactive:
+            command.append("-i")
+        if self.user:
+            command.extend(("--user", self.user))
+        if name:
+            command.extend(("--name", name))
+        command.extend(self._environment(env))
+        command.append(self.image)
+        command.extend(str(item) for item in argv)
+        return command
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        input_text: str | None = None,
+    ) -> ProcessResult:
+        if not argv:
+            raise ValueError("container argv must not be empty")
+        return self.runner.run(
+            self._container_command(argv, cwd=cwd, env=env),
+            input_text=input_text,
+        )
+
+    def open_shell(
+        self,
+        *,
+        cwd: str | None = None,
+        timeout_seconds: float = 300,
+    ) -> "PersistentProcessSession":
+        name = f"netsec-v3-{uuid.uuid4().hex[:20]}"
+        command = self._container_command(
+            ["/bin/sh"],
+            cwd=cwd,
+            env=None,
+            name=name,
+            interactive=True,
+        )
+        return PersistentProcessSession(
+            command,
+            timeout_seconds=timeout_seconds,
+            output_limit=self.output_limit,
+            marker_command=lambda marker: f"echo {marker}:$?",
+            cleanup_command=[self.engine, "rm", "-f", name],
+        ).start()
+
+    def open_process(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 5,
+        output_limit: int = 1_000_000,
+    ) -> "InteractiveProcessSession":
+        if not argv:
+            raise ValueError("container argv must not be empty")
+        name = f"netsec-v3-{uuid.uuid4().hex[:20]}"
+        command = self._container_command(
+            argv,
+            cwd=cwd,
+            env=env,
+            name=name,
+            interactive=True,
+        )
+        return InteractiveProcessSession(
+            command,
+            timeout_seconds=timeout_seconds,
+            output_limit=output_limit,
+            cleanup_command=[self.engine, "rm", "-f", name],
+        ).start()
+
+
+class PersistentProcessSession:
+    """Long-lived process with serialized commands and marker-delimited reads."""
+
+    def __init__(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 120,
+        output_limit: int = 1_000_000,
+        marker_command: Callable[[str], str] | None = None,
+        cleanup_command: Sequence[str] | None = None,
+    ) -> None:
+        self.argv = list(argv)
+        self.cwd = cwd
+        self.env = dict(env or {})
+        self.timeout_seconds = timeout_seconds
+        self.output_limit = max(1, int(output_limit))
+        self.marker_command = marker_command or (lambda marker: marker)
+        self.cleanup_command = list(cleanup_command or ())
+        self._process: subprocess.Popen[bytes] | None = None
+        self._chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=512)
+        self._lock = threading.RLock()
+        self.last_exit_code = 0
+
+    def start(self) -> PersistentProcessSession:
+        if self._process is not None:
+            return self
+        self._process = subprocess.Popen(
+            self.argv,
+            cwd=self.cwd,
+            env={**_inherited_environment(), **self.env},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        assert self._process.stdout is not None
+        threading.Thread(target=self._reader, daemon=True).start()
+        return self
+
+    def _reader(self) -> None:
+        process = self._process
+        if process is None or process.stdout is None:
+            self._put_chunk(None)
+            return
+        stream = process.stdout
+        try:
+            while True:
+                chunk = stream.read(4096)
+                if not chunk:
+                    break
+                self._put_chunk(bytes(chunk))
+        finally:
+            self._put_chunk(None)
+
+    def _put_chunk(self, chunk: bytes | None) -> None:
+        while True:
+            try:
+                self._chunks.put_nowait(chunk)
+                return
+            except queue.Full:
+                try:
+                    self._chunks.get_nowait()
+                except queue.Empty:
+                    continue
+
+    def run_line(self, line: str) -> str:
+        if self._process is None or self._process.stdin is None:
+            self.start()
+        assert self._process is not None and self._process.stdin is not None
+        marker = f"__NVS_DONE_{uuid.uuid4().hex}__"
+        command = f"{line}\n{self.marker_command(marker)}\n".encode("utf-8")
+        with self._lock:
+            self._process.stdin.write(command)
+            self._process.stdin.flush()
+            timeout = remaining_timeout_seconds(self.timeout_seconds)
+            started = time.monotonic()
+            marker_bytes = marker.encode("utf-8")
+            pending = bytearray()
+            output = bytearray()
+            while True:
+                try:
+                    remaining = timeout - (time.monotonic() - started)
+                    if remaining <= 0:
+                        raise queue.Empty
+                    item = self._chunks.get(timeout=remaining)
+                except queue.Empty as exc:
+                    self.close()
+                    raise ToolTimeoutError("persistent process timed out") from exc
+                if item is None:
+                    raise RuntimeError("persistent process exited")
+                pending.extend(item)
+                marker_index = pending.find(marker_bytes)
+                if marker_index >= 0:
+                    newline_index = pending.find(b"\n", marker_index)
+                    if newline_index >= 0:
+                        self._append_bounded(output, pending[:marker_index])
+                        marker_tail = pending[
+                            marker_index + len(marker_bytes) : newline_index
+                        ].strip()
+                        if not marker_tail.startswith(b":"):
+                            self.last_exit_code = 0
+                            break
+                        try:
+                            self.last_exit_code = int(
+                                marker_tail[1:].decode("ascii")
+                            )
+                        except (UnicodeDecodeError, ValueError):
+                            self.last_exit_code = 1
+                        break
+                keep = min(len(marker_bytes), len(pending))
+                if len(pending) > self.output_limit + len(marker_bytes) + 4096:
+                    flush_end = max(0, len(pending) - keep)
+                    self._append_bounded(output, pending[:flush_end])
+                    pending = bytearray(pending[flush_end:])
+            return (
+                output.decode("utf-8", errors="replace")
+                .replace("\r\n", "\n")
+                .strip("\n")
+            )
+
+    def _append_bounded(self, output: bytearray, chunk: bytes | bytearray) -> None:
+        if len(output) >= self.output_limit:
+            return
+        remaining = self.output_limit - len(output)
+        output.extend(chunk[:remaining])
+
+    def close(self) -> None:
+        process = self._process
+        self._process = None
+        if process is not None:
+            LocalProcessRunner._kill_tree(process)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        if self.cleanup_command:
+            subprocess.run(
+                self.cleanup_command,
+                capture_output=True,
+                check=False,
+            )
+            self.cleanup_command = []
+
+
+class InteractiveProcessSession:
+    """Byte-oriented long-lived process for interactive exploit/debug sessions."""
+
+    def __init__(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 5,
+        output_limit: int = 1_000_000,
+        cleanup_command: Sequence[str] | None = None,
+    ) -> None:
+        self.argv = [str(item) for item in argv]
+        self.cwd = cwd
+        self.env = dict(env or {})
+        self.timeout_seconds = float(timeout_seconds)
+        self.output_limit = int(output_limit)
+        self.cleanup_command = list(cleanup_command or ())
+        self._process: subprocess.Popen[bytes] | None = None
+        self._chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=256)
+        self._eof = False
+        self._lock = threading.RLock()
+
+    def start(self) -> "InteractiveProcessSession":
+        if self._process is not None:
+            return self
+        self._eof = False
+        self._process = subprocess.Popen(
+            self.argv,
+            cwd=self.cwd,
+            env={**_inherited_environment(), **self.env},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        assert self._process.stdout is not None
+        threading.Thread(target=self._reader, daemon=True).start()
+        return self
+
+    def _reader(self) -> None:
+        process = self._process
+        if process is None or process.stdout is None:
+            self._chunks.put(None)
+            return
+        reader = getattr(process.stdout, "read1", process.stdout.read)
+        try:
+            while True:
+                chunk = reader(4096)
+                if not chunk:
+                    break
+                self._put_chunk(bytes(chunk))
+        finally:
+            self._eof = True
+            self._put_chunk(None)
+
+    def _put_chunk(self, chunk: bytes | None) -> None:
+        while True:
+            try:
+                self._chunks.put_nowait(chunk)
+                return
+            except queue.Full:
+                try:
+                    self._chunks.get_nowait()
+                except queue.Empty:
+                    continue
+
+    @property
+    def alive(self) -> bool:
+        return self._process is not None and self._process.poll() is None
+
+    def send(self, data: bytes | str, *, newline: bool = False) -> int:
+        process = self._process
+        if process is None or process.stdin is None:
+            raise RuntimeError("interactive process is not running")
+        payload = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+        if newline:
+            payload += b"\n"
+        with self._lock:
+            process.stdin.write(payload)
+            process.stdin.flush()
+        return len(payload)
+
+    def receive(self, timeout_seconds: float | None = None) -> bytes:
+        timeout = remaining_timeout_seconds(
+            self.timeout_seconds
+            if timeout_seconds is None
+            else float(timeout_seconds)
+        )
+        output = bytearray()
+        try:
+            first = self._chunks.get(timeout=max(0.001, timeout))
+        except queue.Empty:
+            return b""
+        if first is None:
+            return b""
+        output.extend(first)
+        while len(output) < self.output_limit:
+            try:
+                chunk = self._chunks.get_nowait()
+            except queue.Empty:
+                break
+            if chunk is None:
+                break
+            remaining = self.output_limit - len(output)
+            output.extend(chunk[:remaining])
+        return bytes(output)
+
+    def close(self) -> None:
+        process = self._process
+        self._process = None
+        if process is not None:
+            LocalProcessRunner._kill_tree(process)
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        if self.cleanup_command:
+            subprocess.run(
+                self.cleanup_command,
+                capture_output=True,
+                check=False,
+            )
+            self.cleanup_command = []
+
+
+class PersistentShellSession(PersistentProcessSession):
+    """Persistent interactive shell with an echo-based command marker."""
+
+    def __init__(
+        self,
+        argv: Sequence[str] | None = None,
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_seconds: float = 120,
+        output_limit: int = 1_000_000,
+    ) -> None:
+        shell_argv = list(argv or ())
+        if not shell_argv:
+            shell_argv = (
+                [os.environ.get("COMSPEC", "cmd.exe"), "/Q", "/K"]
+                if os.name == "nt"
+                else ["/bin/sh"]
+            )
+        super().__init__(
+            shell_argv,
+            cwd=cwd,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            output_limit=output_limit,
+            marker_command=lambda marker: (
+                f"echo {marker}:%ERRORLEVEL%"
+                if os.name == "nt"
+                else f"echo {marker}:$?"
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class HttpResponse:
+    status: int
+    headers: dict[str, str]
+    body: bytes
+    url: str
+    body_truncated: bool = False
+
+    @property
+    def ok(self) -> bool:
+        return 200 <= self.status < 300
+
+
+HttpTransport = Callable[..., Mapping[str, Any]]
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+def _response_headers(headers: Any) -> dict[str, str]:
+    normalized: dict[str, str] = {}
+    for name, value in headers.items():
+        key = str(name)
+        text = str(value)
+        if key.casefold() == "set-cookie" and key in normalized:
+            normalized[key] = f"{normalized[key]}\n{text}"
+        else:
+            normalized[key] = text
+    return normalized
+
+
+def _request_authority(url: str) -> tuple[str, int | None, int | None]:
+    candidate = str(url).strip()
+    parsed = urlsplit(candidate if "://" in candidate else "//" + candidate)
+    host = (parsed.hostname or "").casefold()
+    if not host or parsed.username or parsed.password:
+        raise CapabilityArgumentError("request URL must contain a single authority")
+    try:
+        explicit_port = parsed.port
+    except ValueError as exc:
+        raise CapabilityArgumentError("request URL contains an invalid port") from exc
+    scheme = parsed.scheme.casefold()
+    default_port = 443 if scheme == "https" else 80 if scheme == "http" else None
+    return host, explicit_port if explicit_port is not None else default_port, default_port
+
+
+def _host_header_authority(
+    value: str,
+    default_port: int | None,
+) -> tuple[str, int | None] | None:
+    raw = str(value).strip()
+    if (
+        not raw
+        or any(character.isspace() for character in raw)
+        or any(character in raw for character in "/\\@,?#")
+    ):
+        return None
+    parsed = urlsplit("//" + raw)
+    if (
+        not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    return parsed.hostname.casefold(), default_port if port is None else port
+
+
+def _validate_authority_header(
+    url: str,
+    headers: Mapping[str, str] | None,
+) -> None:
+    host_headers = [
+        value
+        for name, value in dict(headers or {}).items()
+        if str(name).casefold() == "host"
+    ]
+    if not host_headers:
+        return
+    if len(host_headers) > 1:
+        raise CapabilityArgumentError(
+            "request must not contain multiple Host headers"
+        )
+    expected_host, expected_port, default_port = _request_authority(url)
+    for value in host_headers:
+        supplied = _host_header_authority(str(value), default_port)
+        if supplied != (expected_host, expected_port):
+            raise CapabilityArgumentError(
+                "Host header must match the authorized request URL authority"
+            )
+
+
+def _urllib_transport(
+    method: str,
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    body: bytes | None = None,
+    timeout: float = 30,
+) -> Mapping[str, Any]:
+    timeout = remaining_timeout_seconds(timeout)
+    request = Request(url, data=body, headers=dict(headers or {}), method=method)
+    try:
+        response = build_opener(_NoRedirect()).open(request, timeout=timeout)
+    except HTTPError as exc:
+        try:
+            body_bytes, truncated = _read_bounded_response(exc)
+        finally:
+            exc.close()
+        return {
+            "status": exc.code,
+            "headers": _response_headers(exc.headers),
+            "body": body_bytes,
+            "body_truncated": truncated,
+            "url": url,
+        }
+    with response:
+        body_bytes, truncated = _read_bounded_response(response)
+        return {
+            "status": response.status,
+            "headers": _response_headers(response.headers),
+            "body": body_bytes,
+            "body_truncated": truncated,
+            "url": response.geturl(),
+        }
+
+
+def _read_bounded_response(
+    response: Any,
+    *,
+    limit: int = 8 * 1024 * 1024,
+) -> tuple[bytes, bool]:
+    try:
+        content = bytes(response.read(limit + 1))
+    except TypeError as exc:
+        raise ValueError(
+            "HTTP response stream must support bounded reads"
+        ) from exc
+    return content[:limit], len(content) > limit
+
+
+class HttpAdapter:
+    def __init__(self, *, transport: HttpTransport | None = None) -> None:
+        self.transport = transport or _urllib_transport
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        body: bytes | None = None,
+        timeout: float = 30,
+    ) -> HttpResponse:
+        _validate_authority_header(url, headers)
+        raw = self.transport(
+            method,
+            url,
+            headers=headers,
+            body=body,
+            timeout=timeout,
+        )
+        return HttpResponse(
+            status=int(raw.get("status") or 0),
+            headers={str(k): str(v) for k, v in dict(raw.get("headers") or {}).items()},
+            body=bytes(raw.get("body") or b""),
+            url=str(raw.get("url") or url),
+            body_truncated=bool(raw.get("body_truncated", False)),
+        )
+
+
+class BrowserDriverPort(Protocol):
+    def execute(self, operation: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class BrowserResult:
+    status: str
+    summary: str
+    artifact: ArtifactRef | None = None
+    artifact_bytes: bytes = b""
+    target: str = ""
+    payload: dict[str, Any] = field(default_factory=dict)
+
+
+class BrowserAdapter:
+    def __init__(self, driver: BrowserDriverPort) -> None:
+        self.driver = driver
+
+    def execute(self, operation: str, arguments: Mapping[str, Any]) -> BrowserResult:
+        raw = self.driver.execute(operation, arguments)
+        artifact = (
+            ArtifactRef.model_validate(raw["artifact"])
+            if isinstance(raw.get("artifact"), Mapping)
+            else None
+        )
+        return BrowserResult(
+            status=str(raw.get("status") or "unknown"),
+            summary=str(raw.get("summary") or ""),
+            artifact=artifact,
+            artifact_bytes=bytes(raw.get("artifact_bytes") or b""),
+            target=str(raw.get("target") or arguments.get("url") or ""),
+            payload=dict(raw.get("payload") or {}),
+        )
+
+
+class PlaywrightBrowserDriver:
+    """Serialized Playwright sessions with cross-step cookie/page state."""
+
+    def __init__(
+        self,
+        *,
+        headless: bool = True,
+        timeout_ms: int = 30_000,
+        request_guard: Callable[[str], bool] | None = None,
+    ) -> None:
+        self.headless = bool(headless)
+        self.timeout_ms = int(timeout_ms)
+        self.request_guard = request_guard
+        self._executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="runtime-v3-browser",
+        )
+        self._playwright: Any = None
+        self._sessions: dict[str, dict[str, Any]] = {}
+        self._closed = False
+
+    def execute(
+        self,
+        operation: str,
+        arguments: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        if self._closed:
+            raise RuntimeError("browser driver is closed")
+        return self._executor.submit(
+            self._execute_sync,
+            operation,
+            arguments,
+        ).result()
+
+    def cookies_for_url(self, session_id: str, url: str) -> dict[str, str]:
+        """Return browser cookie values for internal HTTP-session bridging only."""
+
+        def collect() -> dict[str, str]:
+            session = self._sessions.get(str(session_id))
+            if session is None or not url:
+                return {}
+            try:
+                cookies = session["context"].cookies([str(url)])
+            except Exception:  # noqa: BLE001 - internal bridge degrades to no cookies
+                return {}
+            return {
+                str(item.get("name") or ""): str(item.get("value") or "")
+                for item in cookies
+                if str(item.get("name") or "")
+            }
+
+        return self._executor.submit(collect).result()
+
+    def _execute_sync(
+        self,
+        operation: str,
+        arguments: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        if os.name == "nt":
+            import asyncio
+
+            asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+        session_id = str(
+            arguments.get("session_id")
+            or arguments.get("_task_id")
+            or "default"
+        )
+        if operation == "close":
+            existed = self.close_session(session_id)
+            return {
+                "status": "ok" if existed else "unknown",
+                "summary": (
+                    "browser session closed"
+                    if existed
+                    else "no browser session was open"
+                ),
+                "target": "",
+                "session_id": session_id,
+                "artifact_bytes": b"",
+                "payload": {"closed": existed},
+            }
+        if operation == "list":
+            return {
+                "status": "ok",
+                "summary": f"{len(self._sessions)} browser session(s)",
+                "target": "",
+                "session_id": session_id,
+                "artifact_bytes": b"",
+                "payload": {"session_count": len(self._sessions)},
+            }
+        url = str(arguments.get("url") or "")
+        session = self._sessions.get(session_id)
+        if session is None and not (
+            operation == "create"
+            or (
+                url
+                and operation in {"navigate", "goto", "inspect", "dom", "content"}
+            )
+        ):
+            return {
+                "status": "error",
+                "summary": (
+                    "browser session is unavailable; recreate it "
+                    "before interacting after pause, resume or restart"
+                ),
+                "target": "",
+                "session_id": session_id,
+                "artifact_bytes": b"",
+                "payload": {"session_missing": True},
+            }
+        if self._playwright is None:
+            from playwright.sync_api import sync_playwright
+
+            self._playwright = sync_playwright().start()
+        if session is None:
+            browser = self._playwright.chromium.launch(headless=self.headless)
+            context = browser.new_context()
+            if self.request_guard is not None:
+                context.route("**/*", self._route_request)
+                route_websocket = getattr(context, "route_web_socket", None)
+                if not callable(route_websocket):
+                    context.close()
+                    browser.close()
+                    self._playwright.stop()
+                    self._playwright = None
+                    raise RuntimeError(
+                        "scoped browser execution requires WebSocket interception"
+                    )
+                route_websocket("**/*", self._route_web_socket)
+            page = context.new_page()
+            page.set_default_timeout(self.timeout_ms)
+            session = {
+                "browser": browser,
+                "context": context,
+                "page": page,
+            }
+            self._sessions[session_id] = session
+        page = session["page"]
+        remaining_ms = max(
+            1,
+            int(remaining_timeout_seconds(self.timeout_ms / 1000) * 1000),
+        )
+        page.set_default_timeout(remaining_ms)
+        page.set_default_navigation_timeout(remaining_ms)
+        navigation_url = url or "about:blank"
+        if operation in {
+            "create",
+            "navigate",
+            "goto",
+            "inspect",
+            "dom",
+            "content",
+        } and url:
+            page.goto(navigation_url, wait_until="domcontentloaded")
+        artifact_bytes = b""
+        payload: dict[str, Any] = {}
+        if operation in {"create", "navigate", "goto", "inspect", "dom", "content"}:
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation == "screenshot":
+            artifact_bytes = page.screenshot(full_page=True)
+        elif operation == "evaluate":
+            artifact_bytes = str(
+                page.evaluate(
+                    str(arguments.get("expression") or "document.body.innerText")
+                )
+            ).encode("utf-8")
+        elif operation == "click":
+            page.locator(str(arguments.get("selector") or "body")).click()
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation == "fill":
+            page.locator(str(arguments.get("selector") or "body")).fill(
+                str(arguments.get("value") or "")
+            )
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation == "press":
+            page.locator(str(arguments.get("selector") or "body")).press(
+                str(arguments.get("key") or "Enter")
+            )
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation == "wait":
+            selector = str(arguments.get("selector") or "")
+            if selector:
+                page.wait_for_selector(selector)
+            else:
+                page.wait_for_load_state("networkidle")
+            artifact_bytes = page.content().encode("utf-8")
+        elif operation not in {"create", "navigate", "goto"}:
+            raise ValueError(f"unsupported browser operation: {operation}")
+        payload["cookie_names"] = sorted(
+            {
+                str(item.get("name") or "")
+                for item in session["context"].cookies()
+                if str(item.get("name") or "")
+            }
+        )
+        return {
+            "status": "ok",
+            "summary": f"browser {operation}: {page.url}",
+            "target": page.url,
+            "session_id": session_id,
+            "artifact_bytes": artifact_bytes,
+            "payload": payload,
+        }
+
+    def _route_request(self, route: Any) -> None:
+        try:
+            url = str(route.request.url)
+            allowed = (
+                self.request_guard(url)
+                if self.request_guard is not None
+                else True
+            )
+        except Exception:
+            allowed = False
+        if allowed:
+            route.continue_()
+        else:
+            route.abort("blockedbyclient")
+
+    def _route_web_socket(self, route: Any) -> None:
+        try:
+            url = str(route.url)
+            allowed = (
+                self.request_guard(url)
+                if self.request_guard is not None
+                else True
+            )
+        except Exception:
+            allowed = False
+        if allowed:
+            route.connect_to_server()
+        else:
+            route.close(code=1008, reason="blocked by scope")
+
+    def close_session(self, session_id: str) -> bool:
+        session = self._sessions.pop(session_id, None)
+        if session is None:
+            return False
+        try:
+            session["context"].close()
+        finally:
+            session["browser"].close()
+        return True
+
+    def close_all(self) -> None:
+        if self._closed:
+            return
+        try:
+            self._executor.submit(self._close_all_sync).result(timeout=10)
+        finally:
+            self._closed = True
+            self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def _close_all_sync(self) -> None:
+        for session_id in tuple(self._sessions):
+            self.close_session(session_id)
+        if self._playwright is not None:
+            self._playwright.stop()
+            self._playwright = None
+
+
+class McpClientPort(Protocol):
+    def call(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, Any],
+        timeout: int,
+    ) -> Mapping[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class McpResult:
+    status: str
+    summary: str
+    payload: dict[str, Any]
+    untrusted: bool = True
+
+
+class McpBridge:
+    def __init__(self, client: McpClientPort) -> None:
+        self.client = client
+
+    def call(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, Any],
+        *,
+        timeout: int,
+    ) -> McpResult:
+        raw = self.client.call(tool_name, arguments, timeout)
+        content = raw.get("content")
+        return McpResult(
+            status=str(raw.get("status") or "unknown"),
+            summary=str(content or raw.get("summary") or ""),
+            payload=dict(raw),
+            untrusted=True,
+        )

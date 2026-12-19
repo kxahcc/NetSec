@@ -11,8 +11,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     EvidenceLedger,
@@ -394,15 +394,15 @@ def test_live_context_modules_stay_under_mechanical_boundaries() -> None:
         / "contracts"
         / "netsec_runtime_v3_contracts"
         / "base.py": 40,
-        ROOT / "agent" / "runtime" / "live_context.py": 500,
+        ROOT / "agent" / "kernel" / "live_context.py": 500,
         ROOT
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "runtime_v3_live_policy.py": 180,
         ROOT
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "runtime_v3_engagement_scope.py": 100,
     }

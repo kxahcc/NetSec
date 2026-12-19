@@ -18,8 +18,8 @@ netsec-v2-control-plane = "netsec_control_plane.cli:main"
 netsec = "netsec_runtime_v3_cli.cli:main"
 
 [tool.setuptools]
-packages = ["agent", "agent.core", "agent.integrations", "agent.llm", "agent.reports", "agent.storage", "netsec_v2_contracts", "netsec_runtime_v3_contracts", "netsec_runtime_v3_cli", "netsec_web_intel_agent", "netsec_control_plane", "netsec_skill_service", "netsec_knowledge_service", "netsec_agent_framework", "agent.runtime"]
-package-dir = { "netsec_v2_contracts" = "packages/contracts/netsec_v2_contracts", "netsec_runtime_v3_contracts" = "packages/contracts/netsec_runtime_v3_contracts", "netsec_runtime_v3_cli" = "services/runtime-v3-cli/netsec_runtime_v3_cli", "netsec_web_intel_agent" = "services/web-intel-agent/netsec_web_intel_agent", "netsec_control_plane" = "services/api/netsec_control_plane", "netsec_skill_service" = "services/skill-service/netsec_skill_service", "netsec_knowledge_service" = "services/knowledge-service/netsec_knowledge_service", "netsec_agent_framework" = "services/agent-framework/netsec_agent_framework", "agent.runtime" = "agent/runtime" }
+packages = ["agent", "agent.core", "agent.integrations", "agent.llm", "agent.reports", "agent.storage", "agent.kernel", "agent.harness", "agent.runtime", "agent.providers", "agent.tools", "agent.verification", "netsec_v2_contracts", "netsec_runtime_v3_contracts", "netsec_runtime_v3_cli", "netsec_web_intel_agent", "netsec_control_plane", "netsec_skill_service", "netsec_knowledge_service", "netsec_agent_framework"]
+package-dir = { "netsec_v2_contracts" = "packages/contracts/netsec_v2_contracts", "netsec_runtime_v3_contracts" = "packages/contracts/netsec_runtime_v3_contracts", "netsec_runtime_v3_cli" = "services/cli/netsec_runtime_v3_cli", "netsec_web_intel_agent" = "services/web_intel/netsec_web_intel_agent", "netsec_control_plane" = "services/control_plane/netsec_control_plane", "netsec_skill_service" = "services/skills/netsec_skill_service", "netsec_knowledge_service" = "services/knowledge/netsec_knowledge_service", "netsec_agent_framework" = "services/control_plane/netsec_agent_framework", "agent.kernel" = "agent/kernel", "agent.harness" = "agent/harness", "agent.runtime" = "agent/runtime", "agent.providers" = "agent/providers", "agent.tools" = "agent/tools", "agent.verification" = "agent/verification" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -37,14 +37,14 @@ markers = [
 # knowledge-service/agent-framework local packages (they are not installed as
 # distribution dependencies yet). This is structural debt tracked in
 # PhaseR-详细设计.md 1A-4/1A-7 and is resolved when packaging is normalized.
-"services/api/netsec_control_plane/app.py" = ["E402", "F405"]
+"services/control_plane/netsec_control_plane/app.py" = ["E402", "F405"]
 # app_helpers.py carries the same intentional sys.path bootstrap as app.py
 # (it imports the local knowledge-service / agent-framework packages by module
 # name).  Without this exemption the file's lint output is 31 E402 lines of
 # bootstrap noise and a real finding could hide in it.
-"services/api/netsec_control_plane/app_helpers.py" = ["E402"]
-"services/api/netsec_control_plane/route_*.py" = ["F405"]
+"services/control_plane/netsec_control_plane/app_helpers.py" = ["E402"]
+"services/control_plane/netsec_control_plane/route_*.py" = ["F405"]
 "tests/fixtures/netsec_legacy_v2_runtime/agent_worker_runner.py" = ["F405"]
 "tests/fixtures/netsec_legacy_v2_runtime/runner_tool_mixins.py" = ["F405"]
-"services/api/netsec_control_plane/cli.py" = ["E402"]
-"services/api/netsec_control_plane/server.py" = ["E402"]
+"services/control_plane/netsec_control_plane/cli.py" = ["E402"]
+"services/control_plane/netsec_control_plane/server.py" = ["E402"]

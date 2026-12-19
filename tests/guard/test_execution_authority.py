@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-APP = ROOT / "services" / "api" / "netsec_control_plane" / "app.py"
+APP = ROOT / "services" / "control_plane" / "netsec_control_plane" / "app.py"
 DELETED_ROUTES = (
     "route_agent_framework.py",
     "route_workers.py",
@@ -39,9 +39,9 @@ RETIRED_AGENT_FILES = (
 
 
 def test_legacy_execution_route_modules_are_physically_deleted() -> None:
-    control = ROOT / "services" / "api" / "netsec_control_plane"
+    control = ROOT / "services" / "control_plane" / "netsec_control_plane"
     assert [name for name in DELETED_ROUTES if (control / name).exists()] == []
-    assert not (ROOT / "services" / "api" / "netsec_legacy_v2_runtime").exists()
+    assert not (ROOT / "services" / "control_plane" / "netsec_legacy_v2_runtime").exists()
     assert (ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime").is_dir()
 
 
@@ -57,7 +57,7 @@ def test_legacy_worker_deployment_assets_are_physically_deleted() -> None:
 
 
 def test_worker_pool_preflight_control_module_stays_deleted() -> None:
-    control = ROOT / "services" / "api" / "netsec_control_plane"
+    control = ROOT / "services" / "control_plane" / "netsec_control_plane"
     assert all(not (control / name).exists() for name in RETIRED_CONTROL_FILES)
 
 
@@ -82,7 +82,7 @@ def test_frontend_cannot_call_retired_agent_runtime_execution_paths() -> None:
 
 def test_legacy_worker_cli_entrypoints_cannot_return() -> None:
     source = (
-        ROOT / "services" / "api" / "netsec_control_plane" / "cli.py"
+        ROOT / "services" / "control_plane" / "netsec_control_plane" / "cli.py"
     ).read_text(encoding="utf-8")
     for option in (
         "--agent-worker-run",
@@ -119,14 +119,14 @@ def test_product_app_has_one_execution_authority() -> None:
     ):
         assert forbidden not in source
     integration = (
-        ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_app_integration.py"
+        ROOT / "services" / "control_plane" / "netsec_control_plane" / "runtime_v3_app_integration.py"
     ).read_text(encoding="utf-8")
     assert "install_runtime_v3_product_surface" in source
     assert "register_runtime_v3_routes" in integration
 
 
 def test_legacy_attack_chain_and_action_governance_writes_cannot_return() -> None:
-    control = ROOT / "services" / "api" / "netsec_control_plane"
+    control = ROOT / "services" / "control_plane" / "netsec_control_plane"
     chains = (control / "attack_chains.py").read_text(encoding="utf-8")
     for forbidden in (
         "AgentRuntimeTaskCreateRequest",

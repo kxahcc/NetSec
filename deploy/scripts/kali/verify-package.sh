@@ -109,7 +109,7 @@ for rel in generated_dirs:
             warnings.append(message)
 
 for rel in (
-    "services/api/netsec_legacy_v2_runtime",
+    "services/control_plane/netsec_legacy_v2_runtime",
     "tests/fixtures/netsec_legacy_v2_runtime",
 ):
     if (root / rel).exists():

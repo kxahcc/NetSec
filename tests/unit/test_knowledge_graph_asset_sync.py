@@ -7,7 +7,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
+sys.path.insert(0, str(ROOT / "services" / "knowledge"))
 
 neo4j = pytest.importorskip("neo4j")
 

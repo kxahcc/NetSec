@@ -94,7 +94,7 @@ def test_the_three_list_routes_go_through_the_stale_path() -> None:
     root = (
         Path(__file__).resolve().parents[2]
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
     )
     for filename, key in (
@@ -114,7 +114,7 @@ def test_projection_recompute_marks_list_views_stale_instead_of_clearing_them() 
     source = (
         Path(__file__).resolve().parents[2]
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "mission_report_projection.py"
     ).read_text(encoding="utf-8")
@@ -132,7 +132,7 @@ def test_cold_start_warms_the_two_global_list_caches() -> None:
     source = (
         Path(__file__).resolve().parents[2]
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "app_cold_start.py"
     ).read_text(encoding="utf-8")
@@ -148,7 +148,7 @@ def test_knowledge_catalog_uses_the_stale_path() -> None:
     source = (
         Path(__file__).resolve().parents[2]
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "route_knowledge.py"
     ).read_text(encoding="utf-8")

@@ -1,7 +1,7 @@
 import ast
 import pathlib
 
-APP = pathlib.Path("services/api/netsec_control_plane/app.py")
+APP = pathlib.Path("services/control_plane/netsec_control_plane/app.py")
 
 
 def _report_evidence_ref_accesses():

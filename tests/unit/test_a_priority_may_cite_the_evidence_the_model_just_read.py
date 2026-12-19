@@ -15,8 +15,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.route_engagements_stage1 import _evidence_ids_anywhere  # noqa: E402
 from netsec_control_plane.stage1_prioritisation import evaluate_prioritisation  # noqa: E402

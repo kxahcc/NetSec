@@ -655,7 +655,7 @@ compiled from an adapter.
 | environment | `runtime_v3_environment.py` | profile parsing and capability report |
 | adapters/evaluator | `runtime_v3/adapters.py` | declarative submission/oracle response schemas |
 | product manager | `runtime_v3_execution.py` | orchestration only, no domain branches |
-| headless | `services/runtime-v3-cli` | ChallengeSession, deadline/cancel/artifacts/multi-run support |
+| headless | `services/cli` | ChallengeSession, deadline/cancel/artifacts/multi-run support |
 | evidence/report | `runtime_v3/evidence.py`, `reporting.py` | canonical evidence and report provenance |
 
 New implementation must remain behind the ownership limits in

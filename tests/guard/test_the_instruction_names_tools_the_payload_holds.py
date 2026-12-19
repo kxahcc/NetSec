@@ -29,8 +29,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "tests" / "fixtures"))
 
 from netsec_control_plane import tool_capabilities as capabilities  # noqa: E402
@@ -47,11 +47,11 @@ RUNNER_ROLES = ("host_pentest", "web_asset_intelligence", "supervisor")
 #: every role, because every role receives it.
 INVARIANT_INSTRUCTION_SOURCES = (
     (
-        "services/agent-framework/netsec_agent_framework/context_chain.py",
+        "services/control_plane/netsec_agent_framework/context_chain.py",
         "_render_prompts",
     ),
     (
-        "services/agent-framework/netsec_agent_framework/agent_execution.py",
+        "services/control_plane/netsec_agent_framework/agent_execution.py",
         "_runtime_context_refs",
     ),
 )
@@ -59,7 +59,7 @@ INVARIANT_INSTRUCTION_SOURCES = (
 #: The role-scoped brief: the tools it names depend on the role and phase it is built for, so
 #: the rule is reachability for that role rather than residence.
 ROLE_BRIEF_SOURCE = (
-    "services/api/netsec_control_plane/agent_prompt_projection.py",
+    "services/control_plane/netsec_control_plane/agent_prompt_projection.py",
     "_build_agent_prompt_brief",
 )
 HOST_TARGET_POLICY_SOURCE = (

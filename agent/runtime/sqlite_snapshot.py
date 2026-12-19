@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from .arguments import CapabilityArgumentError
-from .execution_limits import raise_if_deadline_expired
+from agent.kernel.arguments import CapabilityArgumentError
+from agent.kernel.execution_limits import raise_if_deadline_expired
 
 
 SQLITE_SNAPSHOT_FILE_LIMIT = 256 * 1024 * 1024

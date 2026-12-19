@@ -13,8 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
-sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "web_intel"))
 
 from netsec_control_plane.app_helpers import _build_asset_graph  # noqa: E402
 from netsec_v2_contracts.models import WebServiceObservation, WebSurface  # noqa: E402

@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "skill-service"))
-sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "skills"))
+sys.path.insert(0, str(ROOT / "services" / "knowledge"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.app_helpers import _agent_context_skills  # noqa: E402
 from netsec_control_plane import app as app_module

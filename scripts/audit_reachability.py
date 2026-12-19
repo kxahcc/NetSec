@@ -42,9 +42,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # ``agent/ui``), which the V2 control plane does not use; their internal helpers
 # being unreferenced is expected and would only add noise here.
 V2_RUNTIME_DIRS = (
-    ROOT / "services" / "api" / "netsec_control_plane",
-    ROOT / "services" / "agent-framework" / "netsec_agent_framework",
-    ROOT / "services" / "web-intel-agent",
+    ROOT / "services" / "control_plane" / "netsec_control_plane",
+    ROOT / "services" / "control_plane" / "netsec_agent_framework",
+    ROOT / "services" / "web_intel",
 )
 # Config reads are counted across every reader, legacy included: a key the old
 # CLI still reads is not an unread key.

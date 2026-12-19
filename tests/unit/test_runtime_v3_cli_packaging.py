@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CLI_PACKAGE = ROOT / "services" / "runtime-v3-cli"
+CLI_PACKAGE = ROOT / "services" / "cli"
 
 
 def _cli_module():
@@ -35,7 +35,7 @@ def test_project_exposes_headless_netsec_entrypoint_and_container_asset() -> Non
     assert '"pydantic>=2"' in pyproject
     assert '"PyYAML>=6"' in pyproject
     assert '"agent.runtime"' in pyproject
-    assert 'agent/runtime' in pyproject
+    assert 'agent.kernel' in pyproject and 'agent.harness' in pyproject and 'agent.tools' in pyproject
     assert dockerfile.is_file()
     assert "netsec run --task" in dockerfile.read_text(encoding="utf-8")
     assert (ROOT / "tests" / "fixtures" / "runtime_v3_headless_container.yaml").is_file()

@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     ArtifactStore,
@@ -21,11 +21,11 @@ from agent.runtime import (  # noqa: E402
     ToolRuntime,
     build_domain_pack_registry,
 )
-from agent.runtime.crypto_rsa_pack import (  # noqa: E402
+from agent.tools.crypto_rsa_pack import (  # noqa: E402
     inspect_rsa,
 )
-from agent.runtime.errors import ToolTimeoutError  # noqa: E402
-from agent.runtime.execution_limits import (  # noqa: E402
+from agent.kernel.errors import ToolTimeoutError  # noqa: E402
+from agent.kernel.execution_limits import (  # noqa: E402
     operation_deadline,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

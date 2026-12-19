@@ -12,7 +12,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge"))
 
 from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry, KnowledgeStatus  # noqa: E402
 from netsec_knowledge_service import registry as knowledge_registry  # noqa: E402

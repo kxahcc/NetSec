@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web_intel"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skills"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.app_helpers import _sync_host_runs_with_pool_state  # noqa: E402

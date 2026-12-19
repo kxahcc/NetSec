@@ -28,8 +28,8 @@ SKIP_DIRS = frozenset(
 
 #: The only modules that may reach the threshold table.
 ALLOWED = {
-    "services/api/netsec_control_plane/evidence_standards.py",
-    "services/api/netsec_control_plane/judgement_ledger.py",
+    "services/control_plane/netsec_control_plane/evidence_standards.py",
+    "services/control_plane/netsec_control_plane/judgement_ledger.py",
 }
 
 _IMPORT = re.compile(r"(?:from|import)\s+[\w.]*evidence_standards\b")
@@ -75,7 +75,7 @@ def test_only_the_judge_reads_the_evidence_standards() -> None:
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
     """A worker that imported the table would be caught (self-test)."""
 
-    planted = tmp_path / "services" / "api" / "netsec_control_plane"
+    planted = tmp_path / "services" / "control_plane" / "netsec_control_plane"
     planted.mkdir(parents=True)
     (planted / "reporting.py").write_text(
         "from .evidence_standards import standard_for\n", encoding="utf-8"

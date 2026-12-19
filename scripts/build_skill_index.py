@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SKILL_SERVICE_ROOT = REPO_ROOT / "services" / "skill-service"
+SKILL_SERVICE_ROOT = REPO_ROOT / "services" / "skills"
 CONTRACTS_ROOT = REPO_ROOT / "packages" / "contracts"
 for import_root in (SKILL_SERVICE_ROOT, CONTRACTS_ROOT):
     if str(import_root) not in sys.path:

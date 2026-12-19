@@ -6,12 +6,12 @@ from enum import StrEnum
 
 from netsec_runtime_v3_contracts import RunStatus, TerminationReason
 
-from .operation_contracts import (
+from agent.runtime.operation_contracts import (
     OperationRunRecord,
     OperationStatus,
     SustainedOperationSnapshot,
 )
-from .operation_run_view import (
+from agent.runtime.operation_run_view import (
     RunView,
     durable_signal,
     expected_signal,

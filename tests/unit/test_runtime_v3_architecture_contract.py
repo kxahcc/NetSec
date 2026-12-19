@@ -6,8 +6,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.runtime_v3_bundle import default_capability_packs  # noqa: E402
 from agent.runtime import (  # noqa: E402
@@ -17,8 +17,19 @@ from agent.runtime import (  # noqa: E402
 from netsec_runtime_v3_contracts import CapabilityDescriptor, TaskSpec  # noqa: E402
 
 
-RUNTIME = ROOT / "agent" / "runtime"
-CONTROL = ROOT / "services" / "api" / "netsec_control_plane"
+AGENT_CORE_ROOTS = tuple(
+    ROOT / "agent" / name
+    for name in ("kernel", "harness", "runtime", "providers", "tools", "verification")
+)
+
+
+def _runtime_file(name: str) -> Path:
+    for base in AGENT_CORE_ROOTS:
+        candidate = base / name
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(name)
+CONTROL = ROOT / "services" / "control_plane" / "netsec_control_plane"
 LEGACY_CONTROL = ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime"
 RETIRED_CONTROL_EXECUTION_FILES = (
     "agent_worker_daemon.py",
@@ -143,7 +154,7 @@ def test_task_type_never_selects_a_different_capability_catalog() -> None:
 
 
 def test_kernel_does_not_import_legacy_host_worker_or_benchmark_modules() -> None:
-    imports = _imports(RUNTIME / "kernel.py")
+    imports = _imports(_runtime_file("kernel.py"))
     forbidden = {
         "netsec_legacy_v2_runtime.host_target_loop",
         "netsec_legacy_v2_runtime.host_target_context",
@@ -203,7 +214,7 @@ def test_core_loop_has_no_security_domain_branches_or_tool_sequences() -> None:
         "action_contract.py",
         "base_tools.py",
     ):
-        tree = ast.parse((RUNTIME / name).read_text(encoding="utf-8"))
+        tree = ast.parse(_runtime_file(name).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 value = node.value.casefold().strip()
@@ -240,7 +251,7 @@ def test_runtime_v3_harness_modules_stay_under_mechanical_boundaries() -> None:
         "session_scope.py": 80,
     }
     for filename, limit in limits.items():
-        lines = (RUNTIME / filename).read_text(encoding="utf-8").splitlines()
+        lines = _runtime_file(filename).read_text(encoding="utf-8").splitlines()
         assert len(lines) <= limit, (
             f"{filename} regrew to {len(lines)} lines; move owned logic into a "
             "focused module instead of expanding the core aggregate"
@@ -275,7 +286,7 @@ def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:
         "evidence_artifact_support.py",
         "evidence_redaction.py",
     ):
-        path = RUNTIME / name
+        path = _runtime_file(name)
         source = path.read_text(encoding="utf-8")
         assert "task_type" not in source
         assert "AgentKernel" not in source
@@ -284,7 +295,7 @@ def test_capability_providers_do_not_depend_on_task_type_or_kernel() -> None:
 def test_core_runtime_contains_no_benchmark_or_target_specific_branches() -> None:
     forbidden = ("dvwa", "cve-bench", "cve-202", "127.0.0.1:9100")
     violations: list[tuple[str, str]] = []
-    for path in RUNTIME.glob("*.py"):
+    for path in [path for base in AGENT_CORE_ROOTS for path in base.glob("*.py")]:
         source = path.read_text(encoding="utf-8").casefold()
         for token in forbidden:
             if token in source:
@@ -300,11 +311,11 @@ def test_v3_product_has_no_legacy_worker_or_compat_execution_surface() -> None:
 
 
 def test_legacy_control_execution_is_outside_the_product_package() -> None:
-    assert not (ROOT / "services" / "api" / "netsec_legacy_v2_runtime").exists()
+    assert not (ROOT / "services" / "control_plane" / "netsec_legacy_v2_runtime").exists()
     assert [
         name for name in RETIRED_CONTROL_EXECUTION_FILES if (CONTROL / name).exists()
     ] == []
-    framework = ROOT / "services" / "agent-framework" / "netsec_agent_framework"
+    framework = ROOT / "services" / "control_plane" / "netsec_agent_framework"
     assert [
         name
         for name in RETIRED_FRAMEWORK_EXECUTION_FILES
@@ -461,7 +472,7 @@ def test_model_context_does_not_expose_platform_handles() -> None:
     contracts = (
         ROOT / "packages" / "contracts" / "netsec_runtime_v3_contracts" / "models.py"
     ).read_text(encoding="utf-8")
-    context = (RUNTIME / "context.py").read_text(encoding="utf-8")
+    context = (_runtime_file("context.py")).read_text(encoding="utf-8")
     for field in ("observation_id", "evidence_id", "artifact_id", "memory_id"):
         assert f'"{field}"' in contracts
     assert '"artifact_available"' in context
@@ -479,7 +490,7 @@ def test_sustained_operation_stays_bounded_coordination_not_second_runtime() -> 
         "sustained_operation.py": 80,
     }
     for filename, line_limit in limits.items():
-        source = (RUNTIME / filename).read_text(encoding="utf-8")
+        source = _runtime_file(filename).read_text(encoding="utf-8")
         lines = source.splitlines()
         assert len(lines) <= line_limit, (
             f"{filename} exceeded its coordination boundary at {len(lines)} lines"
@@ -695,7 +706,7 @@ def test_create_app_has_no_inline_app_decorators() -> None:
 
 
 def test_kernel_run_delegates_action_state_machines() -> None:
-    source = (RUNTIME / "kernel.py").read_text(encoding="utf-8")
+    source = (_runtime_file("kernel.py")).read_text(encoding="utf-8")
     tree = ast.parse(source)
     run = next(
         node

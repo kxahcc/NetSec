@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     AgentKernel,
@@ -93,7 +93,7 @@ def test_runtime_v3_import_does_not_require_v2_langchain_stack() -> None:
     script = f"""
 import sys
 sys.path.insert(0, {str(ROOT / 'packages' / 'contracts')!r})
-sys.path.insert(0, {str(ROOT / 'services' / 'agent-framework')!r})
+sys.path.insert(0, {str(ROOT / 'services' / 'control_plane')!r})
 
 class BlockOptionalV2:
     def find_spec(self, fullname, path=None, target=None):

@@ -70,7 +70,7 @@ def test_no_environment_variable_chooses_the_orchestration() -> None:
 
 
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
-    planted = tmp_path / "services" / "api"
+    planted = tmp_path / "services" / "control_plane"
     planted.mkdir(parents=True)
     (planted / "sneaky.py").write_text(
         "import os\n"
@@ -101,7 +101,7 @@ _LEGACY_ROUTES = re.compile(
     r"\bconditional_routes\b|\b_route_after_scope\b|\b_route_after_evidence_judge\b"
 )
 _GLOBAL_COMPILER = (
-    REPO_ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "langgraph_backend.py"
+    REPO_ROOT / "services" / "control_plane" / "netsec_agent_framework" / "langgraph_backend.py"
 )
 
 

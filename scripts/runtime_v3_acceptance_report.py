@@ -31,8 +31,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 for relative in (
     "packages/contracts",
-    "services/api",
+    "services/control_plane",
     "scripts",
+    "tests/gates",
 ):
     value = str(ROOT / relative)
     if value not in sys.path:
@@ -48,7 +49,7 @@ from agent.runtime import (  # noqa: E402
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
 )
-from agent.runtime.outcomes import (  # noqa: E402
+from agent.kernel.outcomes import (  # noqa: E402
     outcome_contract_for_task,
 )
 from netsec_control_plane.class_vocabulary import (  # noqa: E402

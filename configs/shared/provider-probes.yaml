@@ -6,7 +6,7 @@
 # -- never as a green `usable`, and never as a red `failed`.
 #
 # Built-in declarations live in
-# services/api/netsec_control_plane/provider_checks.py:BUILTIN_PROBES.  This
+# services/control_plane/netsec_control_plane/provider_checks.py:BUILTIN_PROBES.  This
 # file (and its runtime twin, runtime/config/provider-probes.yaml, which wins)
 # overrides them without a code change.  Every field is optional and inherits
 # from the built-in entry when present.

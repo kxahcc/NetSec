@@ -63,7 +63,7 @@ def test_no_get_route_directly_appends_a_durable_event() -> None:
     """
 
     violations: list[str] = []
-    for path in (ROOT / "services" / "api" / "netsec_control_plane").glob("*.py"):
+    for path in (ROOT / "services" / "control_plane" / "netsec_control_plane").glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         functions_by_name = {
             function.name: function

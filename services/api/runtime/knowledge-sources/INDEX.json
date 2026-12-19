@@ -1,0 +1,564 @@
+{
+  "schema_version": "v2.knowledge_index/1",
+  "generated_at": "2026-08-15T13:10:05.157200+00:00",
+  "source_count": 2,
+  "chunk_count": 17,
+  "roots": [
+    "runtime\\knowledge-sources",
+    "C:\\Users\\kxahc\\Desktop\\netsec\\knowledge"
+  ],
+  "sources": [
+    {
+      "source": {
+        "schema_version": "v2.knowledge/1",
+        "source_id": "cwe.top25.2023",
+        "title": "CWE Top 25 Most Dangerous Software Weaknesses (2023)",
+        "owner": "global",
+        "source_type": "builtin",
+        "status": "active",
+        "trust_level": "builtin_reviewed",
+        "uri": null,
+        "version": "1.0",
+        "retrieved_at": null,
+        "ttl_seconds": null,
+        "content_sha256": "914fee6ea00e5620c5a61251707bdbd3847f8a96a5824745d03c8aa6080e91ac",
+        "summary": "The 25 most dangerous software weaknesses with detection and verification pointers for black-box Web testing.",
+        "tags": [
+          "cwe",
+          "testing",
+          "top25",
+          "weakness"
+        ],
+        "applies_to": {
+          "technologies": [],
+          "services": [],
+          "vulnerability_families": [
+            "access-control",
+            "auth",
+            "crypto",
+            "deserialization",
+            "injection",
+            "log-injection",
+            "memory-safety",
+            "path-traversal",
+            "ssrf",
+            "xss"
+          ],
+          "asset_types": [],
+          "stages": [
+            "safe_validation",
+            "validation",
+            "vulnerability_hypothesis"
+          ]
+        },
+        "knowledge_graph": {
+          "entities": [],
+          "relations": []
+        },
+        "metadata": {},
+        "path": "C:\\Users\\kxahc\\Desktop\\netsec\\knowledge\\cwe-top25.md",
+        "created_at": "2026-08-15T13:08:42.764854Z",
+        "updated_at": "2026-08-15T13:08:42.764864Z"
+      },
+      "chunk_count": 5,
+      "chunks": [
+        {
+          "chunk_id": "cwe.top25.2023:0:db836d3b35e2c810",
+          "source_id": "cwe.top25.2023",
+          "ordinal": 0,
+          "title": "CWE Top 25 (2023) Black-Box Testing Reference",
+          "text": "# CWE Top 25 (2023) Black-Box Testing Reference\n\nThis reference maps the most dangerous weakness classes to observation-level\nWeb testing actions. All actions remain non-destructive and in scope.",
+          "text_sha256": "db836d3b35e2c8105610ccbd6ea96b75565c7c58f697cb09698f079467e0263e",
+          "tags": [
+            "cwe",
+            "testing",
+            "top25",
+            "weakness"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "CWE Top 25 (2023) Black-Box Testing Reference",
+            "parent_section_id": "section:50637be5106a597c2cd2f8a92409d8fd",
+            "section_ordinal": 0,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 0,
+            "char_end": 195,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "cwe.top25.2023:1:865823c3be356534",
+          "source_id": "cwe.top25.2023",
+          "ordinal": 1,
+          "title": "CWE Top 25 (2023) Black-Box Testing Reference / Memory-safety cluster (mostly source-level, low black-box yield)",
+          "text": "## Memory-safety cluster (mostly source-level, low black-box yield)\n\n- CWE-787 Out-of-bounds Write, CWE-416 Use After Free, CWE-79 XSS, CWE-89 SQL Injection, CWE-352 CSRF, CWE-434 Unrestricted Upload, CWE-502 Deserialization of Untrusted Data, CWE-190 Integer Overflow, CWE-22 Path Traversal, CWE-77 Command Injection.\n- Black-box note: memory-safety issues are usually confirmed via crash/error behavior or known vulnerable component versions, not by payloads. Prefer fingerprint-to-CVE mapping.",
+          "text_sha256": "865823c3be356534119a413e9a96b30978ba2e2bacd1489920f9a4f0ee823f86",
+          "tags": [
+            "cwe",
+            "testing",
+            "top25",
+            "weakness"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "CWE Top 25 (2023) Black-Box Testing Reference / Memory-safety cluster (mostly source-level, low black-box yield)",
+            "parent_section_id": "section:b1673991be3ab512c10a956c907965b5",
+            "section_ordinal": 1,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 197,
+            "char_end": 693,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "cwe.top25.2023:2:b19c0de29fafc9b7",
+          "source_id": "cwe.top25.2023",
+          "ordinal": 2,
+          "title": "CWE Top 25 (2023) Black-Box Testing Reference / Directly testable in black-box Web testing",
+          "text": "## Directly testable in black-box Web testing\n\n- **CWE-79 XSS**: reflected/stored/DOM contexts; verify with `browser_verify` (client-side marker execution) when available.\n- **CWE-89 SQLi**: parameter behavior with boolean/error/time markers; `sqlmap_safe_probe` only in safe profile and with operator approval.\n- **CWE-352 CSRF**: state-changing requests without anti-CSRF token; check SameSite and Origin validation.\n- **CWE-434 Unrestricted Upload**: extension/content-type filters, upload path, webshell behavior (only in lab/approved validation).\n- **CWE-502 Deserialization**: Java/PHP/Python deserialization markers in base64 payloads; validate only with known-safe signatures.\n- **CWE-22 Path Traversal**: encoded traversal in file parameters; observe error/content differences.\n- **CWE-77 Command Injection**: OS-command parameters; verify with marker commands only under approved validation.\n- **CWE-918 SSRF**: URL/fetch parameters (see `attack-ssrf`).\n- **CWE-306/287/862/863 auth & authorization**: unauthenticated endpoint probing, privilege escalation, BOLA/BFLA.\n- **CWE-611 XXE**: XML upload/import endpoints (see `attack-xxe`).\n- **CWE-532 Log Injection**: CRLF in log-relevant inputs.\n- **CWE-79/116/117 Web/Log injection cluster**: header and log injection observation.",
+          "text_sha256": "b19c0de29fafc9b70aa8f4241c0f99d62c8154b5511b0f84a8d57a4981a2bae1",
+          "tags": [
+            "cwe",
+            "testing",
+            "top25",
+            "weakness"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "CWE Top 25 (2023) Black-Box Testing Reference / Directly testable in black-box Web testing",
+            "parent_section_id": "section:056f6d449aa8e31822e681ea7aadc9d2",
+            "section_ordinal": 2,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 695,
+            "char_end": 1984,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "cwe.top25.2023:3:0095a02f3c19d33c",
+          "source_id": "cwe.top25.2023",
+          "ordinal": 3,
+          "title": "CWE Top 25 (2023) Black-Box Testing Reference / Crypto / secrets cluster",
+          "text": "## Crypto / secrets cluster\n\n- CWE-327 Broken Crypto, CWE-798 Hardcoded Credentials: inspect TLS parameters, JWT algorithms, source/config exposure, default credentials in management interfaces.",
+          "text_sha256": "0095a02f3c19d33c409c4c3f7aa10455bd1f40b48907324cf48693dbe88f78ad",
+          "tags": [
+            "cwe",
+            "testing",
+            "top25",
+            "weakness"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "CWE Top 25 (2023) Black-Box Testing Reference / Crypto / secrets cluster",
+            "parent_section_id": "section:67afe30e684f1c7d83ea049e56cb0066",
+            "section_ordinal": 3,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 1986,
+            "char_end": 2180,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "cwe.top25.2023:4:32540c6e91902b90",
+          "source_id": "cwe.top25.2023",
+          "ordinal": 4,
+          "title": "CWE Top 25 (2023) Black-Box Testing Reference / Verification rules",
+          "text": "## Verification rules\n\n- A weakness becomes a finding only with a concrete request/response pair and impact; do not report generic \"headers missing\" as CWE findings.\n- When a version fingerprint matches a CWE-linked known vulnerability, use the CVE connector to enrich the finding instead of re-testing by brute force.",
+          "text_sha256": "32540c6e91902b90b1a1a061348b1af0ba35711a6eed89c1701690c237e3e76b",
+          "tags": [
+            "cwe",
+            "testing",
+            "top25",
+            "weakness"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "CWE Top 25 (2023) Black-Box Testing Reference / Verification rules",
+            "parent_section_id": "section:13867259565ff6c6a7c4c95c2e696f8a",
+            "section_ordinal": 4,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 2182,
+            "char_end": 2500,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        }
+      ]
+    },
+    {
+      "source": {
+        "schema_version": "v2.knowledge/1",
+        "source_id": "owasp.api-security-top10",
+        "title": "OWASP API Security Top 10 (2023) Testing Reference",
+        "owner": "global",
+        "source_type": "builtin",
+        "status": "active",
+        "trust_level": "builtin_reviewed",
+        "uri": null,
+        "version": "1.0",
+        "retrieved_at": null,
+        "ttl_seconds": null,
+        "content_sha256": "ee99c70fc9e5ad11ceeac8a8b1701e138635680ae6a4881f89187094f57b91d5",
+        "summary": "API-specific risk categories, common root causes, and observation-level testing pointers for OWASP API Security Top 10 2023.",
+        "tags": [
+          "api",
+          "owasp",
+          "security",
+          "testing",
+          "top10"
+        ],
+        "applies_to": {
+          "technologies": [],
+          "services": [
+            "api",
+            "graphql",
+            "rest",
+            "websocket"
+          ],
+          "vulnerability_families": [
+            "api-security",
+            "bolaa",
+            "broken-function-level-authz",
+            "broken-object-level-authz",
+            "resource-exhaustion",
+            "ssrf",
+            "unauthenticated-resource"
+          ],
+          "asset_types": [],
+          "stages": [
+            "safe_validation",
+            "validation",
+            "web_surface_assessment"
+          ]
+        },
+        "knowledge_graph": {
+          "entities": [],
+          "relations": []
+        },
+        "metadata": {},
+        "path": "C:\\Users\\kxahc\\Desktop\\netsec\\knowledge\\owasp-api-security-top10.md",
+        "created_at": "2026-08-15T13:08:42.777670Z",
+        "updated_at": "2026-08-15T13:08:42.777674Z"
+      },
+      "chunk_count": 12,
+      "chunks": [
+        {
+          "chunk_id": "owasp.api-security-top10:0:e647b8dc54e14fbc",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 0,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference",
+          "text": "# OWASP API Security Top 10 (2023) Testing Reference\n\nThis is an observation-level reference for API attack surface testing. It is not\na checklist that replaces target-specific authorization; every test stays\ninside the approved scope and the active risk mode.",
+          "text_sha256": "e647b8dc54e14fbcf46cb012fd4ec85b9206f399f9f730393cee4f5370b47d42",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference",
+            "parent_section_id": "section:49609c247f208164f394ec724e2f97e8",
+            "section_ordinal": 0,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 0,
+            "char_end": 260,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:1:6eca0e146f55091f",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 1,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API01:2023 Broken Object Level Authorization (BOLA)",
+          "text": "## API01:2023 Broken Object Level Authorization (BOLA)\n\n- Risk: object IDs (numeric, UUID, base64) are used directly without ownership checks.\n- Observe: map ID-style parameters in GET/PATCH/DELETE requests; test with a second low-privilege context when the operator provides one.\n- Related CWE: CWE-639, CWE-284.",
+          "text_sha256": "6eca0e146f55091f9564c941778d162ede8533018a89977d807439842d6fa804",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API01:2023 Broken Object Level Authorization (BOLA)",
+            "parent_section_id": "section:b8b64754776924992aa7bd6b932f1722",
+            "section_ordinal": 1,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 262,
+            "char_end": 575,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:2:07f0ddaf578fc261",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 2,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API02:2023 Broken Authentication",
+          "text": "## API02:2023 Broken Authentication\n\n- Risk: weak login flows, predictable tokens, missing lockout, JWT confusion.\n- Observe: token lifetime, password reset flow, session fixation, JWT header/claim tampering (`attack-jwt` skill).\n- Related CWE: CWE-287, CWE-798.",
+          "text_sha256": "07f0ddaf578fc261d1f03e9a32f5af5a7bad99508034adb6ff6584ba078157c4",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API02:2023 Broken Authentication",
+            "parent_section_id": "section:523dd336b7eff999dc5515d900f99bca",
+            "section_ordinal": 2,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 577,
+            "char_end": 839,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:3:323d3875e96e51a3",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 3,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API03:2023 Broken Object Property Level Authorization",
+          "text": "## API03:2023 Broken Object Property Level Authorization\n\n- Risk: mass assignment / over-posting; API accepts extra object properties that change role, price, or owner.\n- Observe: JSON body mass assignment attempts on PUT/PATCH endpoints (WSTG-INPV-20).\n- Related CWE: CWE-915, CWE-639.",
+          "text_sha256": "323d3875e96e51a303221e33bca27df0cc821be1d4db15b47c0d863a146f52a1",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API03:2023 Broken Object Property Level Authorization",
+            "parent_section_id": "section:fe26ed364e7590314fe83260eb793504",
+            "section_ordinal": 3,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 841,
+            "char_end": 1127,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:4:38444cd36771d783",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 4,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API04:2023 Unrestricted Resource Consumption",
+          "text": "## API04:2023 Unrestricted Resource Consumption\n\n- Risk: unbounded pagination, expensive GraphQL queries, missing rate limits.\n- Observe: large page/per_page values, GraphQL introspection depth/aliases, slow endpoints.\n- Related CWE: CWE-770, CWE-400.",
+          "text_sha256": "38444cd36771d78383ea533a67ad90364de49c0162517d4229125fe4d33aa422",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API04:2023 Unrestricted Resource Consumption",
+            "parent_section_id": "section:05cb7e82c6998aa28e0255bec23ae3f1",
+            "section_ordinal": 4,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 1129,
+            "char_end": 1380,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:5:ea0a619a292a771b",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 5,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API05:2023 Broken Function Level Authorization",
+          "text": "## API05:2023 Broken Function Level Authorization\n\n- Risk: admin endpoints reachable without role checks; HTTP method confusion (GET vs POST) bypasses authorization.\n- Observe: enumerate admin/management endpoints and test them with the authenticated normal user context if provided.\n- Related CWE: CWE-285, CWE-862.",
+          "text_sha256": "ea0a619a292a771be20da6822f8f2640ef2ce3b662208e379422afc618f4a4a9",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API05:2023 Broken Function Level Authorization",
+            "parent_section_id": "section:d2b8fffbba5c7c4ab59e70edf13b177c",
+            "section_ordinal": 5,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 1382,
+            "char_end": 1698,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:6:a56304801f0134da",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 6,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API06:2023 Unrestricted Access to Sensitive Business Flows",
+          "text": "## API06:2023 Unrestricted Access to Sensitive Business Flows\n\n- Risk: business-critical flows (purchases, transfers, quota changes) lack rate/abuse controls.\n- Observe: identify state-changing flows and check for automation guards (anti-bot, CAPTCHA, rate limit).\n- Related CWE: CWE-799, CWE-770.",
+          "text_sha256": "a56304801f0134da1a1068d2bd8130452a73c1e3871df006336feea007b03a0a",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API06:2023 Unrestricted Access to Sensitive Business Flows",
+            "parent_section_id": "section:aac4cd75dd13ef0bd59cdbd784b976b7",
+            "section_ordinal": 6,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 1700,
+            "char_end": 1997,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:7:a34fd98dfc6f1482",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 7,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API07:2023 Server-Side Request Forgery",
+          "text": "## API07:2023 Server-Side Request Forgery\n\n- Risk: URL/file/fetch parameters are passed to server-side requests.\n- Observe: probe URL-like parameters and file imports with safe markers (see `attack-ssrf` skill); use DNS/callback channels only when configured.\n- Related CWE: CWE-918.",
+          "text_sha256": "a34fd98dfc6f148261ecdea4e1d3b2e924a339ed776d9d93cf96c70413ea353e",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API07:2023 Server-Side Request Forgery",
+            "parent_section_id": "section:dfaeda72ff73ae0dea0a573907f4f25a",
+            "section_ordinal": 7,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 1999,
+            "char_end": 2282,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:8:fac35627b556ddde",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 8,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API08:2023 Security Misconfiguration",
+          "text": "## API08:2023 Security Misconfiguration\n\n- Risk: verbose errors, unhandled HTTP methods, missing security headers, CORS misconfiguration, default credentials.\n- Observe: OPTIONS responses, error bodies, CORS preflight behavior, security headers.\n- Related CWE: CWE-16, CWE-942.",
+          "text_sha256": "fac35627b556ddde02797a4cc701856b601624caa9a192ae291bf045b329278b",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API08:2023 Security Misconfiguration",
+            "parent_section_id": "section:fc425d976607c943b84e793d1bd08315",
+            "section_ordinal": 8,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 2284,
+            "char_end": 2561,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:9:ba5db6ffa192b500",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 9,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API09:2023 Improper Inventory Management",
+          "text": "## API09:2023 Improper Inventory Management\n\n- Risk: old/undocumented API versions still exposed (v1, /api/old, staging hosts).\n- Observe: version discovery, Swagger/OpenAPI endpoints, retired hosts in DNS/asset data.\n- Related CWE: CWE-1059.",
+          "text_sha256": "ba5db6ffa192b5005c2e1dc85f9659d3f096eacd737f25c7fb40b1a1dab2336d",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API09:2023 Improper Inventory Management",
+            "parent_section_id": "section:0a422cae932184f864c42fe9fb3a23af",
+            "section_ordinal": 9,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 2563,
+            "char_end": 2805,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:10:0aa6e1bc113a4c3c",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 10,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / API10:2023 Unsafe Consumption of APIs",
+          "text": "## API10:2023 Unsafe Consumption of APIs\n\n- Risk: the API trusts third-party service responses (webhooks, integrations) without validation.\n- Observe: webhook URLs, callback parameters, and server-to-server trust assumptions.\n- Related CWE: CWE-20.",
+          "text_sha256": "0aa6e1bc113a4c3c52557d610ace9ac358f864493bcc5a351944ad6ab09d3752",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / API10:2023 Unsafe Consumption of APIs",
+            "parent_section_id": "section:12ca26f777166a5659612fa6ffe391a9",
+            "section_ordinal": 10,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 2807,
+            "char_end": 3055,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        },
+        {
+          "chunk_id": "owasp.api-security-top10:11:4cf3900699b10629",
+          "source_id": "owasp.api-security-top10",
+          "ordinal": 11,
+          "title": "OWASP API Security Top 10 (2023) Testing Reference / Testing Notes",
+          "text": "## Testing Notes\n\n- Start with `browser_challenge_solve` when the API is behind an anti-bot challenge, then replay cookies into `curl_http_probe`/`httpx_probe`.\n- GraphQL endpoints: test introspection, field suggestions, aliases, batching, and auth bypass (`attack-graphql` skill).\n- WebSocket APIs: test origin validation and message injection (`attack-websocket` skill).\n- A finding is reported only with evidence: request/response pairs, status codes, and object-level impact.",
+          "text_sha256": "4cf3900699b106291268b7e7ad4ec2b7086ca413ccd588c6418a1336a5418792",
+          "tags": [
+            "api",
+            "owasp",
+            "security",
+            "testing",
+            "top10"
+          ],
+          "metadata": {
+            "source_version": "1.0",
+            "heading_path": "OWASP API Security Top 10 (2023) Testing Reference / Testing Notes",
+            "parent_section_id": "section:5fdb4e7d407aa20c230aef0d331e6427",
+            "section_ordinal": 11,
+            "chunk_level": "child",
+            "document_kind": "structured",
+            "char_start": 3057,
+            "char_end": 3536,
+            "chunker": "langchain_markdown_parent_child"
+          }
+        }
+      ]
+    }
+  ]
+}

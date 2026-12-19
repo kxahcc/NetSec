@@ -8,7 +8,7 @@ def test_app_py_has_no_unqualified_uuid_module_usage() -> None:
     source = (
         Path(__file__).resolve().parents[2]
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
         / "app.py"
     ).read_text(encoding="utf-8")

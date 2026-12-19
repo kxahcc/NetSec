@@ -135,9 +135,9 @@ bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe
 浏览器验收结果应记录在 `output/playwright/`，机器可读验收由以下命令生成：
 
 ```bash
-python scripts/runtime_v3_fast_gate.py
-python scripts/runtime_v3_r1_gate.py
-python scripts/release_regression_gate.py --output artifacts/release-regression-gate.json
+python tests/gates/runtime_v3_fast_gate.py
+python tests/gates/runtime_v3_r1_gate.py
+python tests/gates/release_regression_gate.py --output artifacts/release-regression-gate.json
 ```
 
 真实模型或目标运行只能作为验收，不得替代离线契约测试、golden replay、fault matrix 和 holdout。

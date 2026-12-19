@@ -18,8 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 for _path in (
     ROOT / "packages" / "contracts",
-    ROOT / "services" / "api",
-    ROOT / "services" / "skill-service",
+    ROOT / "services" / "control_plane",
+    ROOT / "services" / "skills",
     ROOT,
 ):
     sys.path.insert(0, str(_path))

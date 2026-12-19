@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-for _path in (ROOT / "packages" / "contracts", ROOT / "services" / "api", ROOT):
+for _path in (ROOT / "packages" / "contracts", ROOT / "services" / "control_plane", ROOT):
     sys.path.insert(0, str(_path))
 
 from netsec_control_plane.subagent_binding import (  # noqa: E402

@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from .session_scope import session_scope_id
+from agent.runtime.session_scope import session_scope_id
 
 
 _LOGIN_FIELD_DISCOVERY_JS = r"""

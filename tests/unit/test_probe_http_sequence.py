@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 from netsec_control_plane import capability_probe_executor as executor  # noqa: E402
 from netsec_control_plane.probe_spec_registry import probe_spec_execution_mode  # noqa: E402

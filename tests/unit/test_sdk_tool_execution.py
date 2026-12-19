@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_agent_framework.sdk_tool_execution import execute_call_batch_with_tool_node  # noqa: E402
 

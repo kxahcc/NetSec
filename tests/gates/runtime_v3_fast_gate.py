@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Run impact-scoped Runtime V3 checks without making full regression the edit loop."""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+PYTHON_ROOTS = ("agent/", "services/", "packages/", "scripts/")
+
+RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        (
+            "agent/core/models.py",
+            "agent/llm/",
+            "packages/contracts/netsec_runtime_v3_contracts/",
+            "agent/kernel/",
+            "agent/harness/",
+            "agent/runtime/",
+            "agent/providers/",
+            "agent/tools/",
+            "agent/verification/",
+            "services/control_plane/netsec_control_plane/runtime_v3_execution.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_app_integration.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_skill_registry.py",
+            "services/control_plane/netsec_control_plane/engagements.py",
+            "services/control_plane/netsec_control_plane/store.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_product",
+            "services/control_plane/netsec_control_plane/runtime_v3_project",
+            "services/control_plane/netsec_control_plane/runtime_v3_work_session",
+            "services/control_plane/netsec_control_plane/runtime_v3_capability_result",
+            "services/control_plane/netsec_control_plane/runtime_v3_resource",
+            "services/control_plane/netsec_control_plane/runtime_v3_run_resource_resolution.py",
+            "services/control_plane/netsec_control_plane/route_runtime_v3_product",
+            "services/control_plane/netsec_control_plane/runtime_v3_bundle.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_model_runtime.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_verification.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_adapters.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_environment.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_domain_agents.py",
+            "services/control_plane/netsec_control_plane/server.py",
+            "configs/runtime-v3/defaults.yaml",
+            "configs/runtime-v3/environment-profiles.yaml",
+            "configs/runtime-v3/adapters.yaml",
+            "configs/runtime-v3/presets.yaml",
+            "configs/runtime-v3/domain-agents.yaml",
+            "tests/fixtures/runtime-v3/metrics-baseline.json",
+            "tests/fixtures/runtime-v3/capability-baseline.json",
+            "tests/fixtures/runtime-v3/regression-baseline.json",
+        ),
+        (
+            "tests/unit/test_runtime_v3_capabilities.py",
+            "tests/unit/test_runtime_v3_capability_packs.py",
+            "tests/unit/test_runtime_v3_artifact_store.py",
+            "tests/unit/test_runtime_v3_approval_lifecycle.py",
+            "tests/unit/test_runtime_v3_context.py",
+            "tests/unit/test_runtime_v3_domain_packs.py",
+            "tests/unit/test_runtime_v3_architecture_contract.py",
+            "tests/unit/test_runtime_v3_contracts.py",
+            "tests/unit/test_runtime_v3_event_store.py",
+            "tests/unit/test_runtime_v3_evidence_ledger.py",
+            "tests/unit/test_runtime_v3_fault_recovery.py",
+            "tests/unit/test_runtime_v3_kernel.py",
+            "tests/unit/test_runtime_v3_judge_integration.py",
+            "tests/unit/test_runtime_v3_migration.py",
+            "tests/unit/test_runtime_v3_lifecycle.py",
+            "tests/unit/test_runtime_v3_plan_contract.py",
+            "tests/unit/test_runtime_v3_phase1_contracts.py",
+            "tests/unit/test_runtime_v3_phase1_termination.py",
+            "tests/unit/test_runtime_v3_portability.py",
+            "tests/unit/test_runtime_v3_providers.py",
+            "tests/unit/test_runtime_v3_react.py",
+            "tests/unit/test_runtime_v3_real_domain_holdout.py",
+            "tests/unit/test_runtime_v3_recovery.py",
+            "tests/unit/test_runtime_v3_requirement_ledger.py",
+            "tests/unit/test_runtime_v3_vertical_slice.py",
+            "tests/unit/test_runtime_v3_viewmodel.py",
+            "tests/unit/test_runtime_v3_scope_policy.py",
+            "tests/unit/test_runtime_v3_task_adapters.py",
+            "tests/unit/test_runtime_v3_tool_runtime.py",
+            "tests/unit/test_runtime_v3_execution.py",
+            "tests/unit/test_runtime_v3_adapter_config.py",
+            "tests/unit/test_runtime_v3_environment_config.py",
+            "tests/unit/test_runtime_v3_metrics_gate.py",
+            "tests/unit/test_runtime_v3_domain_packs.py",
+            "tests/unit/test_runtime_v3_agent_concurrency.py",
+            "tests/unit/test_runtime_v3_agent_instances.py",
+            "tests/unit/test_runtime_v3_agent_surface.py",
+            "tests/unit/test_runtime_v3_base_tools.py",
+            "tests/unit/test_runtime_v3_challenge_session.py",
+            "tests/unit/test_runtime_v3_competition_h51.py",
+            "tests/unit/test_runtime_v3_competition_harness.py",
+            "tests/unit/test_runtime_v3_context_compaction.py",
+            "tests/unit/test_runtime_v3_domain_agents.py",
+            "tests/unit/test_runtime_v3_harness_metrics_h61.py",
+            "tests/unit/test_runtime_v3_harness_recovery_h61.py",
+            "tests/unit/test_runtime_v3_harness_registry.py",
+            "tests/unit/test_runtime_v3_live_context_h52.py",
+            "tests/unit/test_runtime_v3_live_sustained_h52.py",
+            "tests/unit/test_runtime_v3_memory.py",
+            "tests/unit/test_runtime_v3_memory_isolation.py",
+            "tests/unit/test_runtime_v3_progressive_disclosure.py",
+            "tests/unit/test_runtime_v3_r1_gate.py",
+            "tests/unit/test_runtime_v3_sustained_operation.py",
+            "tests/unit/test_runtime_v3_phase2_lifecycle.py",
+            "tests/unit/test_runtime_v3_skill_registry_adapter.py",
+            "tests/unit/test_runtime_v3_model_roles.py",
+            "tests/unit/test_runtime_v3_agent_collaboration.py",
+            "tests/unit/test_runtime_v3_product_store.py",
+            "tests/unit/test_runtime_v3_resource_policy.py",
+            "tests/unit/test_runtime_v3_policy_enforcement.py",
+            "tests/unit/test_runtime_v3_capability_results.py",
+            "tests/unit/test_runtime_v3_project_read_model.py",
+            "tests/unit/test_runtime_v3_product_api.py",
+            "tests/unit/test_create_app_smoke.py",
+        ),
+    ),
+    (
+        (
+            "services/control_plane/netsec_control_plane/cli.py",
+            "tests/conftest.py",
+        ),
+        (
+            "tests/unit/test_runtime_v3_legacy_removal.py",
+            "tests/unit/test_runtime_v3_api.py",
+            "tests/unit/test_runtime_v3_frontend_contract.py",
+        ),
+    ),
+    (
+        (
+            "services/control_plane/netsec_control_plane/route_platform.py",
+            "services/control_plane/netsec_control_plane/app_models.py",
+        ),
+        (
+            "tests/unit/test_create_app_smoke.py",
+            "tests/unit/test_runtime_v3_api.py",
+            "tests/unit/test_runtime_v3_frontend_contract.py",
+        ),
+    ),
+    (
+        ("docs/runtime-v3-contracts/", "最终改进方案.md"),
+        (
+            "tests/unit/test_runtime_v3_plan_contract.py",
+            "tests/unit/test_runtime_v3_requirement_ledger.py",
+            "tests/unit/test_docs_layout.py",
+        ),
+    ),
+    (
+        ("docs/", "README.md", "AGENTS.md"),
+        ("tests/unit/test_docs_layout.py",),
+    ),
+    (
+        (
+            "tests/gates/release_regression_gate.py",
+            "scripts/runtime_v3_acceptance_report.py",
+            "scripts/runtime_v3_acceptance_checks.py",
+        ),
+        (
+            "tests/unit/test_release_regression_gate.py",
+            "tests/unit/test_runtime_v3_acceptance_report.py",
+            "tests/guard/test_runtime_v3_acceptance_entrypoints.py",
+        ),
+    ),
+    (
+        (
+            "tests/gates/holdout_gate.py",
+        ),
+        ("tests/unit/test_holdout_gate.py",),
+    ),
+    (
+        (
+            "scripts/cvebench_eval.py",
+            "scripts/check_dvwa_preflight.ps1",
+            "scripts/watch_dvwa_run.ps1",
+        ),
+        (
+            "tests/guard/test_runtime_v3_acceptance_entrypoints.py",
+        ),
+    ),
+    (
+        ("tests/gates/runtime_v3_fast_gate.py",),
+        (
+            "tests/unit/test_runtime_v3_fast_gate.py",
+            "tests/unit/test_runtime_v3_r1_gate.py",
+        ),
+    ),
+    (
+        ("tests/gates/runtime_v3_r1_gate.py", "tests/fixtures/runtime-v3/r1-gate.json"),
+        (
+            "tests/unit/test_runtime_v3_r1_gate.py",
+            "tests/unit/test_runtime_v3_fast_gate.py",
+        ),
+    ),
+    (
+        ("tests/gates/runtime_v3_metrics_gate.py",),
+        ("tests/unit/test_runtime_v3_metrics_gate.py",),
+    ),
+    (
+        ("scripts/runtime_v3_retention.py",),
+        ("tests/unit/test_runtime_v3_retention.py",),
+    ),
+    (
+        (
+            "tests/fixtures/netsec_legacy_v2_runtime/host_target_loop.py",
+            "tests/fixtures/netsec_legacy_v2_runtime/host_target_context.py",
+            "services/control_plane/netsec_agent_framework/domain_ledger.py",
+            "services/control_plane/netsec_agent_framework/host_preflight.py",
+            "tests/fixtures/netsec_legacy_v2_runtime/host_target_session.py",
+        ),
+        (
+            "tests/guard/test_execution_authority.py",
+            "tests/unit/test_runtime_v3_architecture_contract.py",
+            "tests/unit/test_canonical_domain_ledger.py",
+            "tests/unit/test_host_preflight.py",
+        ),
+    ),
+    (
+        (
+            "services/control_plane/netsec_control_plane/route_runtime_v3.py",
+            "services/control_plane/netsec_control_plane/runtime_v3_api_models.py",
+            "services/control_plane/netsec_control_plane/server.py",
+            "services/control_plane/netsec_control_plane/app.py",
+            "apps/web/src/api.ts",
+            "apps/web/src/app/useAssetHostActions.ts",
+            "apps/web/src/app/useConsoleActionBundles.ts",
+            "apps/web/src/components/runtime-v3-run-panel.tsx",
+            "apps/web/src/features/analytics/RuntimeV3AnalyticsPage.tsx",
+            "apps/web/src/features/assets/AssetsPage.tsx",
+            "apps/web/src/types/runtime-v3.ts",
+        ),
+        (
+            "tests/unit/test_runtime_v3_api.py",
+            "tests/unit/test_runtime_v3_frontend_contract.py",
+            "tests/unit/test_docs_layout.py",
+        ),
+    ),
+    (
+        (
+            "services/cli/",
+            "deploy/runtime-v3/",
+        ),
+        (
+            "tests/unit/test_runtime_v3_headless.py",
+            "tests/unit/test_runtime_v3_cli_packaging.py",
+        ),
+    ),
+    (
+        ("tests/gates/runtime_v3_container_smoke.py",),
+        ("tests/unit/test_runtime_v3_portable_bundle.py",),
+    ),
+    (
+        ("services/control_plane/netsec_agent_framework/",),
+        (
+            "tests/guard/test_execution_authority.py",
+            "tests/unit/test_runtime_v3_architecture_contract.py",
+        ),
+    ),
+    (("deploy/", "deploy/scripts/"), ("tests/unit/test_deploy_assets.py",)),
+)
+
+
+def select_tests(changed: list[str]) -> list[str]:
+    selected: set[str] = set()
+    unknown_code: list[str] = []
+    for raw in changed:
+        path = raw.replace("\\", "/")
+        matched = False
+        for prefixes, tests in RULES:
+            if path.startswith(prefixes):
+                selected.update(tests)
+                matched = True
+        if (
+            path.startswith(("tests/unit/", "tests/guard/"))
+            and Path(path).name.startswith("test_")
+            and path.endswith(".py")
+        ):
+            selected.add(path)
+            matched = True
+        if path.startswith(PYTHON_ROOTS) and path.endswith(".py") and not matched:
+            unknown_code.append(path)
+    if unknown_code:
+        raise ValueError(
+            "unmapped Python changes require --tests or --full: "
+            + ", ".join(sorted(unknown_code))
+        )
+    return sorted(selected)
+
+
+def _changed_files() -> list[str]:
+    diff = subprocess.check_output(
+        ["git", "diff", "--name-only", "HEAD"], cwd=ROOT, text=True
+    )
+    untracked = subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard"], cwd=ROOT, text=True
+    )
+    return sorted(
+        p
+        for p in {
+            line.strip()
+            for line in (*diff.splitlines(), *untracked.splitlines())
+            if line.strip()
+        }
+        if (ROOT / p).is_file()
+    )
+
+
+def _run(command: list[str]) -> int:
+    print("+ " + " ".join(command), flush=True)
+    return subprocess.run(command, cwd=ROOT, check=False).returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tests", nargs="*", default=[])
+    parser.add_argument("--full", action="store_true")
+    args = parser.parse_args(argv)
+
+    if args.full:
+        return _run(
+            [sys.executable, "tests/gates/release_regression_gate.py"]
+        )
+
+    changed = _changed_files()
+    try:
+        tests = select_tests(changed)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if args.tests:
+        tests = sorted(set(tests + list(args.tests)))
+    if not tests:
+        tests = [
+            "tests/unit/test_runtime_v3_plan_contract.py",
+            "tests/unit/test_docs_layout.py",
+        ]
+
+    python_files = sorted(
+        path
+        for path in changed
+        if path.endswith(".py") and (ROOT / path).is_file()
+    )
+    if python_files:
+        returncode = _run([sys.executable, "-m", "ruff", "check", *python_files])
+        if returncode:
+            return returncode
+    return _run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            *tests,
+            "-q",
+            "--basetemp=.pytest-tmp/runtime-v3-fast-gate",
+        ]
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

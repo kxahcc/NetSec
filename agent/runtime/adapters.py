@@ -16,8 +16,8 @@ from netsec_runtime_v3_contracts import (
     TaskSpec,
 )
 
-from .providers import HttpAdapter
-from .scope import ScopeEnvelope
+from agent.providers.providers import HttpAdapter
+from agent.runtime.scope import ScopeEnvelope
 
 
 EvaluatorTransport = Callable[..., Mapping[str, Any]]

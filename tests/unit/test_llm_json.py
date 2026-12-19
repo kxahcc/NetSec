@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge"))
 
 from langchain_core.messages import AIMessage
 from langchain_core.prompts import ChatPromptTemplate

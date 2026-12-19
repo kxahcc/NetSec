@@ -8,7 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     ArtifactStore,
@@ -17,7 +17,7 @@ from agent.runtime import (  # noqa: E402
     ToolRuntime,
     build_domain_pack_registry,
 )
-from agent.runtime.arguments import (  # noqa: E402
+from agent.kernel.arguments import (  # noqa: E402
     CapabilityArgumentError,
     resolve_declared_target_argument,
     validate_capability_arguments,

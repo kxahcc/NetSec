@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-for _path in (ROOT / "packages" / "contracts", ROOT / "services" / "api", ROOT):
+for _path in (ROOT / "packages" / "contracts", ROOT / "services" / "control_plane", ROOT):
     sys.path.insert(0, str(_path))
 
 from netsec_control_plane.obligation_hypotheses import normalize_hypotheses  # noqa: E402

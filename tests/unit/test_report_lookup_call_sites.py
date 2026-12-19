@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-CONTROL_PLANE = Path(__file__).resolve().parents[2] / "services" / "api" / "netsec_control_plane"
+CONTROL_PLANE = Path(__file__).resolve().parents[2] / "services" / "control_plane" / "netsec_control_plane"
 
 # helper name -> the keyword argument its call sites must pass
 REQUIRED_KEYWORD_CALLS = {"_report_snapshot_by_id": "active_store"}

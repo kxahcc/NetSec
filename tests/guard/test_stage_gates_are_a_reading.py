@@ -66,8 +66,8 @@ def test_the_decision_modules_do_not_depend_on_the_stage_checklist() -> None:
 
 def test_the_v2_stage_gate_machine_is_retired() -> None:
     retired = (
-        "services/api/netsec_control_plane/stage_gates.py",
-        "services/api/netsec_control_plane/route_engagements_stage_gates.py",
+        "services/control_plane/netsec_control_plane/stage_gates.py",
+        "services/control_plane/netsec_control_plane/route_engagements_stage_gates.py",
         "configs/stage-gates.yaml",
     )
     present = [path for path in retired if (REPO_ROOT / path).exists()]
@@ -75,7 +75,7 @@ def test_the_v2_stage_gate_machine_is_retired() -> None:
 
 
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
-    planted = tmp_path / "services" / "api" / "netsec_control_plane"
+    planted = tmp_path / "services" / "control_plane" / "netsec_control_plane"
     planted.mkdir(parents=True)
     (planted / "finalize_gate.py").write_text(
         "from .stage_gates import evaluate_stage_gate\n", encoding="utf-8"

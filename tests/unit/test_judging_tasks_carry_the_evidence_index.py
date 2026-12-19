@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-for candidate in (ROOT / "services" / "api", ROOT / "services" / "agent-framework", ROOT / "packages" / "contracts"):
+for candidate in (ROOT / "services" / "control_plane", ROOT / "services" / "control_plane", ROOT / "packages" / "contracts"):
     if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
 

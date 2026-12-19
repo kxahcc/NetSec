@@ -27,11 +27,11 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web_intel"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skills"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "control_plane"))
 
 from netsec_control_plane.app import (  # noqa: E402
     _count_finding_entries,

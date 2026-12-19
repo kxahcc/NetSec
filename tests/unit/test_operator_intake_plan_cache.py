@@ -7,9 +7,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 for sub in (
     "packages/contracts",
-    "services/agent-framework",
-    "services/web-intel-agent",
-    "services/api",
+    "services/control_plane",
+    "services/web_intel",
+    "services/control_plane",
 ):
     sys.path.insert(0, str(ROOT / sub))
 

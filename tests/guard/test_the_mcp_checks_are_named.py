@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CONTROL_PLANE = REPO_ROOT / "services" / "api" / "netsec_control_plane"
+CONTROL_PLANE = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane"
 PRODUCERS = ("mcp_probe.py", "mcp_config.py", "route_mcp_connectors.py", "mcp_tool_call.py")
 TABLE = REPO_ROOT / "apps" / "web" / "src" / "product" / "mcp-check-messages.ts"
 LOCALES = (

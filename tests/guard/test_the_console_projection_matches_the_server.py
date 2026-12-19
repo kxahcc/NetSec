@@ -30,7 +30,7 @@ def _interface_fields(name: str) -> set[str]:
 def _projection() -> dict:
     import sys
 
-    for path in (REPO_ROOT / "packages" / "contracts", REPO_ROOT / "services" / "api", REPO_ROOT):
+    for path in (REPO_ROOT / "packages" / "contracts", REPO_ROOT / "services" / "control_plane", REPO_ROOT):
         sys.path.insert(0, str(path))
     from netsec_control_plane.obligation_projection import obligation_projection
     from netsec_control_plane.obligation_runtime import obligation_ledger_from_events
@@ -73,6 +73,6 @@ def test_the_console_calls_the_endpoint_the_server_exposes() -> None:
     api_source = (REPO_ROOT / "apps" / "web" / "src" / "api.ts").read_text(encoding="utf-8")
     assert "/obligations`" in api_source
     server_source = (
-        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "route_engagements_misc.py"
+        REPO_ROOT / "services" / "control_plane" / "netsec_control_plane" / "route_engagements_misc.py"
     ).read_text(encoding="utf-8")
     assert '@app.get("/engagements/{engagement_id}/obligations")' in server_source

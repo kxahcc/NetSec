@@ -12,7 +12,7 @@ import ast
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REPORTING = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "reporting.py"
+REPORTING = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane" / "reporting.py"
 REPORTING_MODULES = (
     REPORTING,
     REPORTING.with_name("report_findings.py"),

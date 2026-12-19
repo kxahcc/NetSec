@@ -5,8 +5,8 @@ from typing import Callable
 
 from netsec_runtime_v3_contracts import RunStatus
 
-from .event_store import RuntimeV3SQLiteStore
-from .operation_contracts import (
+from agent.runtime.event_store import RuntimeV3SQLiteStore
+from agent.runtime.operation_contracts import (
     TERMINAL_OPERATION_STATUSES,
     OperationRunRecord,
     OperationStatus,
@@ -14,8 +14,8 @@ from .operation_contracts import (
     OperationWaitKind,
     SustainedOperationSnapshot,
 )
-from .operation_run_view import apply_run_view, read_run
-from .operation_store import RuntimeV3OperationStore
+from agent.runtime.operation_run_view import apply_run_view, read_run
+from agent.runtime.operation_store import RuntimeV3OperationStore
 
 
 class OperationControlPlane:

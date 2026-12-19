@@ -14,7 +14,7 @@ __pycache__/
 /build/
 
 /artifacts/
-/services/api/artifacts/
+/services/control_plane/artifacts/
 /output/
 
 # Local research and intermediate development material
@@ -23,10 +23,10 @@ __pycache__/
 # Local development archives live outside the maintained docs tree.
 /ref/docs-archive/
 
-# NetSec Agent V2 runtime/generated state
+# Runtime/generated state
 /data/
 /runtime/
-/services/api/runtime/
+/services/control_plane/runtime/
 /evidence/
 /logs/
 /model-cache/
@@ -53,4 +53,3 @@ requirements-dev.txt
 # runtime watchdog logs (not committed)
 /watchdog_*.log
 /watchdog_*.err
-

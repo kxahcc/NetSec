@@ -12,8 +12,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     AdapterRegistry,
@@ -35,7 +35,7 @@ from agent.runtime import (  # noqa: E402
     OperationStatus,
     SustainedOperationPolicy,
 )
-from agent.runtime.errors import ModelProtocolError  # noqa: E402
+from agent.kernel.errors import ModelProtocolError  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3ExecutionBundle,
     RuntimeV3ExecutionOutcome,
@@ -47,7 +47,7 @@ from netsec_control_plane.runtime_v3_model_runtime import (  # noqa: E402
     OpenAICompatibleModelCall,
     parse_json_object as _parse_json_object,
 )
-from agent.runtime.model_tools import (  # noqa: E402
+from agent.tools.model_tools import (  # noqa: E402
     capability_tool_name,
     provider_tool_parameters,
 )

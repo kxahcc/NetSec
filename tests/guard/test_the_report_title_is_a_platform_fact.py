@@ -24,7 +24,7 @@ from netsec_control_plane.app import _report_with_full_markdown
 from netsec_control_plane.reporting import EngagementReportResponse
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-OWNER = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py"
+OWNER = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane" / "app.py"
 
 #: The measured body shape: a fenced block whose comments look like headings.
 _WRITER_BODY = """# Acceptance r22 (no profile) 测试报告

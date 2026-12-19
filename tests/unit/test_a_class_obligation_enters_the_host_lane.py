@@ -37,7 +37,7 @@ def test_the_branch_splits_before_it_experiments() -> None:
     root = (
         Path(__file__).resolve().parents[2]
         / "services"
-        / "api"
+        / "control_plane"
         / "netsec_control_plane"
     )
     source = (root / "agent_framework_bridge.py").read_text(encoding="utf-8") + (

@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "packages" / "contracts"), str(ROOT / "services" / "api")]
+sys.path[:0] = [str(ROOT / "packages" / "contracts"), str(ROOT / "services" / "control_plane")]
 
 from netsec_control_plane.reporting import _category_label  # noqa: E402
 

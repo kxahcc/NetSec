@@ -75,7 +75,7 @@ def test_the_deleted_depth_gate_names_are_absent_from_the_product() -> None:
 
 
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
-    planted = tmp_path / "services" / "api"
+    planted = tmp_path / "services" / "control_plane"
     planted.mkdir(parents=True)
     (planted / "regression.py").write_text(
         "def required_depth_for(*a):\n    return 'l4_control'\n", encoding="utf-8"

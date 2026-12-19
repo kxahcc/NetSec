@@ -213,7 +213,7 @@ def test_metasploit_rpc_request_is_cancelled_in_flight(tmp_path: Path, monkeypat
 
 
 def test_control_plane_http_client_is_cancelled_in_flight() -> None:
-    sys.path.insert(0, str(ROOT / "services" / "api"))
+    sys.path.insert(0, str(ROOT / "services" / "control_plane"))
     from agent.integrations.cancellable_http import CancellableHTTPCancelled
     from netsec_legacy_v2_runtime.worker_pool_runner import UrlLibJsonHttpClient
 

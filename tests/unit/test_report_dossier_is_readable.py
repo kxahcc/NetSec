@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.app import (  # noqa: E402
     _readable_results_dossier,
@@ -111,7 +111,7 @@ def test_the_scope_labeller_keeps_unknown_keys_visible() -> None:
 
 
 def test_the_results_prompt_forbids_platform_field_names() -> None:
-    source = (ROOT / "services" / "api" / "netsec_control_plane" / "report_writer_projection.py").read_text(encoding="utf-8")
+    source = (ROOT / "services" / "control_plane" / "netsec_control_plane" / "report_writer_projection.py").read_text(encoding="utf-8")
     marker = source.index("禁止出现平台字段名与代号")
     block = source[marker : marker + 400]
     for name in ("denied_patterns", "credential_ref_count", "passive_candidates"):
@@ -170,7 +170,7 @@ def test_the_writer_receives_host_judge_rows_not_only_benchmark_verdicts() -> No
 def test_the_prompt_forbids_calling_a_partial_run_complete() -> None:
     """A writing rule the model needs: 155 undecided obligations is not 'all complete'."""
 
-    source = (ROOT / "services" / "api" / "netsec_control_plane" / "report_writer_projection.py").read_text(encoding="utf-8")
+    source = (ROOT / "services" / "control_plane" / "netsec_control_plane" / "report_writer_projection.py").read_text(encoding="utf-8")
     marker = source.index("覆盖读数（工作台状态里的")
     block = source[marker : marker + 400]
     assert "不得" in block and "全部完成" in block

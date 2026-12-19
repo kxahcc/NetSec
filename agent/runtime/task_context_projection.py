@@ -5,7 +5,7 @@ from typing import Any
 
 from netsec_runtime_v3_contracts import TaskSpec
 
-from .evidence_redaction import redact_evidence_text
+from agent.verification.evidence_redaction import redact_evidence_text
 
 
 def task_outcome_projection(task: TaskSpec) -> dict[str, Any]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-CONTROL_PLANE = Path(__file__).resolve().parents[2] / "services" / "api" / "netsec_control_plane"
+CONTROL_PLANE = Path(__file__).resolve().parents[2] / "services" / "control_plane" / "netsec_control_plane"
 
 
 def test_no_wildcard_imports_in_control_plane() -> None:

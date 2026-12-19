@@ -79,15 +79,15 @@ end state.
 ### Runtime and persistence foundations
 
 - `packages/contracts/netsec_runtime_v3_contracts/models.py`
-- `agent/runtime/viewmodel.py`
-- `services/api/netsec_control_plane/runtime_v3_api_models.py`
-- `services/api/netsec_control_plane/runtime_v3_app_integration.py`
-- `services/api/netsec_control_plane/runtime_v3_execution.py`
-- `services/api/netsec_control_plane/mission_identity.py`
-- `services/api/netsec_control_plane/engagements.py`
-- `services/api/netsec_control_plane/route_skills.py`
-- `services/api/netsec_control_plane/route_mcp_connectors.py`
-- `services/api/netsec_control_plane/route_missions.py`
+- `agent/verification/viewmodel.py`
+- `services/control_plane/netsec_control_plane/runtime_v3_api_models.py`
+- `services/control_plane/netsec_control_plane/runtime_v3_app_integration.py`
+- `services/control_plane/netsec_control_plane/runtime_v3_execution.py`
+- `services/control_plane/netsec_control_plane/mission_identity.py`
+- `services/control_plane/netsec_control_plane/engagements.py`
+- `services/control_plane/netsec_control_plane/route_skills.py`
+- `services/control_plane/netsec_control_plane/route_mcp_connectors.py`
+- `services/control_plane/netsec_control_plane/route_missions.py`
 - `docs/design/runtime-v3-architecture.md`
 - `docs/design/benchmark-adapter-boundary.md`
 - `docs/runtime-v3-contracts/07-frontend-run-viewmodel.md`

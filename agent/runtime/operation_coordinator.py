@@ -5,9 +5,9 @@ from typing import Callable, Protocol
 
 from netsec_runtime_v3_contracts import RunStatus
 
-from .event_store import LeaseConflict, RuntimeV3SQLiteStore
-from .operation_controls import OperationControlPlane
-from .operation_contracts import (
+from agent.runtime.event_store import LeaseConflict, RuntimeV3SQLiteStore
+from agent.runtime.operation_controls import OperationControlPlane
+from agent.runtime.operation_contracts import (
     TERMINAL_OPERATION_STATUSES,
     OperationRunRecord,
     OperationStatus,
@@ -16,14 +16,14 @@ from .operation_contracts import (
     SustainedOperationSnapshot,
     SustainedOperationState,
 )
-from .operation_decisions import (
+from agent.runtime.operation_decisions import (
     DecisionKind,
     OperationDecision,
     plan_paused,
     plan_terminal,
 )
-from .operation_store import RuntimeV3OperationStore
-from .operation_run_view import (
+from agent.runtime.operation_store import RuntimeV3OperationStore
+from agent.runtime.operation_run_view import (
     RunView,
     apply_run_view,
     read_run,

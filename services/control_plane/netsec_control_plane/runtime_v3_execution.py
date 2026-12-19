@@ -1,0 +1,2106 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import logging
+import os
+import re
+import shutil
+import threading
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, get_args
+
+from agent.runtime import (
+    AdapterRegistry,
+    AgentKernel,
+    ArtifactStore,
+    ContainerProcessRunner,
+    EvidenceLedger,
+    EventStoreError,
+    InMemoryApprovalGate,
+    InProcessDelegationPort,
+    LeaseConflict,
+    LocalProcessRunner,
+    McpToolAdapter,
+    ModelProviderAdapter,
+    PolicyEngine,
+    PlaywrightBrowserDriver,
+    RunIdentityConflict,
+    RuntimeV3HarnessRegistry,
+    RuntimeV3SQLiteStore,
+    RuntimeV3ContextBuilder,
+    RuntimeV3ViewModelProjector,
+    ScopeEnvelope,
+    SshProcessRunner,
+    ToolRuntime,
+    ToolRuntimeAdapter,
+    build_domain_pack_registry,
+    default_runtime_v3_harness_registry,
+    model_visible_capabilities,
+)
+from agent.runtime.sustained_operation import (
+    OperationRunRecord,
+    RuntimeV3OperationStore,
+    SustainedOperationCoordinator,
+    SustainedOperationPolicy,
+    SustainedOperationSnapshot,
+    SustainedOperationSpec,
+)
+from agent.kernel.live_context import (
+    live_policy_matches_stored,
+    resolve_task_live_context_policy,
+)
+from agent.kernel.execution_limits import (
+    remaining_timeout_seconds,
+)
+from netsec_runtime_v3_contracts import (
+    CapabilityProviderKind,
+    ExecutionEnvironmentKind,
+    ExecutionEnvironmentSpec,
+    OutcomeContract,
+    OutcomeKind,
+    RunEventType,
+    RunStatus,
+    TaskSpec,
+    TerminationReason,
+)
+
+from .runtime_v3_api_models import (
+    RuntimeV3CatalogAdapter,
+    RuntimeV3CatalogCapability,
+    RuntimeV3CatalogEnvironment,
+    RuntimeV3CatalogPack,
+    RuntimeV3CatalogPreset,
+    RuntimeV3CatalogResponse,
+    RuntimeV3CatalogRole,
+    RuntimeV3RunRequest,
+)
+from .runtime_v3_bundle import (
+    RuntimeV3ExecutionBundle,
+    authorize_adapter_scope as _authorize_adapter_scope,
+    fallback_execution_environment as _fallback_execution_environment,
+    mcp_capability_id as _mcp_capability_id,
+    mcp_effect_class as _mcp_effect_class,
+    mcp_scope_type as _mcp_scope_type,
+    default_capability_packs as _default_capability_packs,
+    spec_safe as _spec_safe,
+    validate_adapter_task_contract as _validate_adapter_task_contract,
+)
+from .runtime_v3_domain_agents import (
+    RuntimeV3DomainAgentRegistry,
+    default_runtime_v3_domain_agents,
+)
+from .runtime_v3_model_runtime import OpenAICompatibleModelCall
+from .runtime_v3_skill_registry import RuntimeV3SkillRegistryAdapter
+from .runtime_v3_verification import ModelBackedJudge, ModelBackedOutcomeVerifier
+
+
+logger = logging.getLogger(__name__)
+LEASE_TTL_SECONDS = 300
+LEASE_RENEW_SECONDS = 60
+LEASE_RENEW_RETRY_SECONDS = 10
+
+
+@dataclass(frozen=True)
+class RuntimeV3ExecutionSpec:
+    run_id: str
+    request: RuntimeV3RunRequest
+
+
+@dataclass(frozen=True)
+class RuntimeV3ExecutionOutcome:
+    run_id: str
+    status: RunStatus
+    reason: TerminationReason
+    turn_count: int
+    evidence_count: int
+    report_status: str
+    answer: str = ""
+
+
+def _status_value(value: Any, key: str, default: str = "") -> str:
+    if isinstance(value, Mapping):
+        return str(value.get(key) or default)
+    return str(getattr(value, key, default) or default)
+
+
+def _freeze_model_binding(value: Any, *, role: str) -> dict[str, Any]:
+    configured = (
+        value.get("configured", True)
+        if isinstance(value, Mapping)
+        else getattr(value, "configured", True)
+    )
+    binding = {
+        "role": role,
+        "configured": bool(configured),
+        "provider": _status_value(value, "provider", "configured-provider"),
+        "model": _status_value(value, "model", "configured-model"),
+        "base_url": _status_value(value, "base_url"),
+        "api_path": _status_value(value, "api_path", "/chat/completions"),
+        "auth_env": _status_value(value, "auth_env"),
+        "backend": _status_value(value, "backend", "auto"),
+    }
+    for key in ("max_context_tokens", "context_window_tokens"):
+        raw = value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            parsed = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if parsed > 0:
+            binding[key] = parsed
+    return binding
+
+
+def _role_status(
+    status_provider: Callable[[str], Any],
+    *roles: str,
+) -> Any:
+    last_error: Exception | None = None
+    for role in roles:
+        try:
+            return status_provider(role)
+        except (KeyError, ValueError) as exc:
+            last_error = exc
+    if last_error is not None:
+        raise last_error
+    return status_provider(roles[-1])
+
+
+def _primary_model_role(task: TaskSpec) -> str:
+    profile = getattr(task, "agent_profile", None)
+    role = str(getattr(profile, "role", "") or "").strip()
+    return role or "main_agent"
+
+
+def _freeze_role_bindings(
+    status_provider: Callable[[str], Any],
+    *,
+    primary_role: str = "main_agent",
+) -> dict[str, dict[str, Any]]:
+    primary = _role_status(status_provider, primary_role, "main_agent", "host_pentest")
+    planner = _freeze_model_binding(
+        primary,
+        role="planner",
+    )
+    judge = _freeze_model_binding(
+        _role_status(status_provider, "evidence_judge", "host_pentest"),
+        role="judge",
+    )
+    verifier = _freeze_model_binding(
+        _role_status(status_provider, "objective_verifier", "evidence_judge", "host_pentest"),
+        role="objective_verifier",
+    )
+    return {
+        "planner": planner,
+        "judge": judge,
+        "objective_verifier": verifier,
+    }
+
+
+def _allowed_pack_ids(
+    environment: ExecutionEnvironmentSpec,
+) -> tuple[str, ...] | None:
+    if "allowed_packs" not in environment.limits:
+        return None
+    raw = environment.limits.get("allowed_packs")
+    if not isinstance(raw, (list, tuple, set)):
+        raise ValueError("environment allowed_packs must be a list")
+    return tuple(
+        dict.fromkeys(
+            str(item).strip() for item in raw if str(item).strip()
+        )
+    )
+
+
+def _metadata_str_tuple(
+    metadata: Mapping[str, Any],
+    key: str,
+) -> tuple[str, ...] | None:
+    if key not in metadata or metadata.get(key) is None:
+        return None
+    raw = metadata.get(key)
+    if isinstance(raw, str):
+        return (raw.strip(),) if raw.strip() else ()
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        raise ValueError(f"{key} must be a list of strings")
+    return tuple(
+        dict.fromkeys(
+            str(item).strip() for item in raw if str(item).strip()
+        )
+    )
+
+
+_PROJECT_POLICY_METADATA_KEYS = frozenset(
+    {
+        "capability_packs_explicit",
+        "project_resource_policy",
+        "project_allowed_pack_ids",
+        "project_allowed_skill_ids",
+        "project_allowed_mcp_connector_ids",
+        "project_allowed_knowledge_collection_ids",
+    }
+)
+
+
+def _request_project_policy(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Return only platform-frozen project policy fields from a request."""
+
+    return {
+        key: metadata[key]
+        for key in _PROJECT_POLICY_METADATA_KEYS
+        if key in metadata
+    }
+
+
+def _policy_resolution_metadata(
+    request_metadata: Mapping[str, Any],
+    task_metadata: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Merge metadata for policy resolution without trusting adapter policy overrides."""
+
+    merged = {
+        key: value
+        for key, value in task_metadata.items()
+        if key not in _PROJECT_POLICY_METADATA_KEYS
+    }
+    merged.update(_request_project_policy(request_metadata))
+    return merged
+
+
+def _merged_task_metadata(
+    request_metadata: Mapping[str, Any],
+    task_metadata: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Preserve existing metadata precedence while keeping project policy immutable."""
+
+    merged = {**request_metadata, **task_metadata}
+    for key in _PROJECT_POLICY_METADATA_KEYS:
+        merged.pop(key, None)
+    merged.update(_request_project_policy(request_metadata))
+    return merged
+
+
+def _effective_allowed_pack_ids(
+    task: TaskSpec,
+    environment: ExecutionEnvironmentSpec,
+) -> tuple[str, ...] | None:
+    project_allowed = _metadata_str_tuple(
+        task.metadata, "project_allowed_pack_ids"
+    )
+    environment_allowed = _allowed_pack_ids(environment)
+    if project_allowed is None:
+        return environment_allowed
+    if environment_allowed is None:
+        return project_allowed
+    return tuple(
+        sorted(set(project_allowed) & set(environment_allowed))
+    )
+
+
+def _validate_stored_run_request(task: TaskSpec, request: RuntimeV3RunRequest) -> None:
+    mismatches: list[str] = []
+    if request.objective != task.objective:
+        mismatches.append("objective")
+    if request.task_type != task.task_type:
+        mismatches.append("task_type")
+    stored_scope_targets = tuple(
+        str(item) for item in (task.metadata.get("scope_targets") or ()) if str(item)
+    )
+    if tuple(request.scope_targets) != stored_scope_targets:
+        mismatches.append("scope_targets")
+    if request.target and request.target.rstrip("/") != task.target.rstrip("/"):
+        mismatches.append("target")
+    if (
+        request.resource_scope_targets
+        and request.resource_scope_targets != task.resource_scope_targets
+    ):
+        mismatches.append("resource_scope_targets")
+    if request.capability_packs and request.capability_packs != task.capability_packs:
+        mismatches.append("capability_packs")
+    for key in sorted(_PROJECT_POLICY_METADATA_KEYS):
+        if key in request.metadata and request.metadata.get(key) != task.metadata.get(key):
+            mismatches.append(key)
+    if not live_policy_matches_stored(task, request.live_context_policy):
+        mismatches.append("live_context_policy")
+    if request.adapter_id != task.adapter_id:
+        mismatches.append("adapter_id")
+    profile = task.agent_profile
+    if profile is not None:
+        if request.agent_role and request.agent_role != profile.role:
+            mismatches.append("agent_role")
+        if request.agent_profile_id and request.agent_profile_id != profile.profile_id:
+            mismatches.append("agent_profile_id")
+        stored_preset = profile.preset_id or "general"
+        if request.preset_id and request.preset_id != stored_preset:
+            mismatches.append("preset_id")
+        stored_context = (
+            profile.target_context.value if profile.target_context is not None else "lab"
+        )
+        if request.target_context != stored_context:
+            mismatches.append("target_context")
+        stored_continuity = (
+            profile.continuity_mode.value
+            if profile.continuity_mode is not None
+            else "single_run"
+        )
+        if request.continuity_mode != stored_continuity:
+            mismatches.append("continuity_mode")
+    if mismatches:
+        raise RunIdentityConflict(
+            "existing run request does not match frozen TaskSpec: "
+            + ",".join(mismatches)
+        )
+
+
+class RuntimeV3RunManager:
+    """Own background V3 execution for the default Web/API entrypoint."""
+
+    def __init__(
+        self,
+        *,
+        store: RuntimeV3SQLiteStore,
+        artifact_directory: str | Path,
+        workspace_directory: str | Path,
+        package_directory: str | Path | None = None,
+        model_status_provider: Callable[[str], Any],
+        secret_provider: Callable[[], Mapping[str, str]],
+        provider_factory: Callable[[Any], Any] | None = None,
+        default_environment: ExecutionEnvironmentSpec | None = None,
+        mcp_config_store: Any | None = None,
+        mcp_tool_caller: Any | None = None,
+        adapter_registry: AdapterRegistry | None = None,
+        memory: Any | None = None,
+        context_builder: Any | None = None,
+        domain_agent_registry: RuntimeV3DomainAgentRegistry | None = None,
+        harness_registry: RuntimeV3HarnessRegistry | None = None,
+        skill_registry: Any | None = None,
+    ) -> None:
+        self.store = store
+        self.artifact_directory = Path(artifact_directory)
+        self.workspace_directory = Path(workspace_directory)
+        package_value = (
+            str(package_directory).strip()
+            if package_directory is not None
+            else ""
+        )
+        self.package_directory = Path(package_value) if package_value else None
+        self.model_status_provider = model_status_provider
+        self.secret_provider = secret_provider
+        self.provider_factory = provider_factory
+        self.default_environment = default_environment
+        self.mcp_config_store = mcp_config_store
+        self.mcp_tool_caller = mcp_tool_caller
+        self.adapter_registry = adapter_registry or AdapterRegistry()
+        self.memory = memory
+        self.context_builder = context_builder
+        self.domain_agent_registry = (
+            domain_agent_registry or default_runtime_v3_domain_agents()
+        )
+        if harness_registry is not None:
+            self.harness_registry = harness_registry
+        else:
+            default_harness = default_runtime_v3_harness_registry()
+            self.harness_registry = RuntimeV3HarnessRegistry(
+                presets=default_harness.presets,
+                domain_agents=self.domain_agent_registry,
+            )
+        self.skill_registry_adapter = (
+            RuntimeV3SkillRegistryAdapter(skill_registry)
+            if skill_registry is not None
+            else None
+        )
+        self.skill_registry = skill_registry
+        self._threads: dict[str, threading.Thread] = {}
+        self._runtimes: dict[str, ToolRuntime] = {}
+        self._kernels: dict[str, AgentKernel] = {}
+        self._bundle_factories: dict[str, Callable[..., RuntimeV3ExecutionBundle]] = {}
+        self._controls: dict[str, str] = {}
+        self._leases: dict[str, Any] = {}
+        self._lease_stops: dict[str, threading.Event] = {}
+        self._lease_owner = f"runtime-v3-{uuid.uuid4().hex}"
+        self._supervisor_stop = threading.Event()
+        self._supervisor_thread: threading.Thread | None = None
+        self._terminal_observers: list[Callable[[str], None]] = []
+        self._maintenance_callbacks: list[Callable[[], None]] = []
+        self._lock = threading.RLock()
+        self.operation_store = RuntimeV3OperationStore(self.store.path)
+        self._operation_coordinator = SustainedOperationCoordinator(
+            operation_store=self.operation_store,
+            run_store=self.store,
+            executor=self,
+            owner_id=f"{self._lease_owner}-operations",
+            lease_ttl_seconds=LEASE_TTL_SECONDS,
+        )
+        self._operation_bundle_factories: dict[
+            str,
+            Callable[[TaskSpec, RuntimeV3RunRequest], RuntimeV3ExecutionBundle],
+        ] = {}
+        self._operation_finished_callbacks: dict[
+            str, Callable[[RuntimeV3ExecutionOutcome], None]
+        ] = {}
+
+    def new_run_id(self) -> str:
+        return f"v3-{uuid.uuid4().hex}"
+
+    def catalog(self) -> RuntimeV3CatalogResponse:
+        from .runtime_v3_environment import (
+            load_execution_environment,
+            load_runtime_v3_environment_profiles,
+        )
+
+        environment = self.default_environment or load_execution_environment()
+        registry = build_domain_pack_registry(
+            workspace=(self.workspace_directory / "_catalog").resolve(),
+            mcp_tools=self._mcp_tools(),
+        )
+        allowed = set(registry.installed_pack_ids)
+        pack_rows = []
+        for raw_pack in registry.installed_pack_manifests:
+            pack_id = str(raw_pack.get("pack_id") or "")
+            if pack_id not in allowed:
+                continue
+            pack_rows.append(
+                RuntimeV3CatalogPack(
+                    pack_id=pack_id,
+                    description=str(raw_pack.get("description") or ""),
+                    domains=tuple(raw_pack.get("domains") or ()),
+                    dependencies=tuple(raw_pack.get("dependencies") or ()),
+                    capabilities=tuple(
+                        RuntimeV3CatalogCapability(
+                            capability_id=str(item.get("capability_id") or ""),
+                            description=str(item.get("description") or ""),
+                            domains=tuple(item.get("domains") or ()),
+                            scope_type=str(item.get("scope_type") or ""),
+                            effect_class=str(item.get("effect_class") or ""),
+                            risk=str(item.get("risk") or ""),
+                        )
+                        for item in raw_pack.get("capabilities") or ()
+                        if isinstance(item, Mapping)
+                    ),
+                )
+            )
+        surfaces_by_role = {
+            surface.profile.role: surface
+            for surface in self.domain_agent_registry.surfaces
+        }
+        roles = tuple(
+            RuntimeV3CatalogRole(
+                role=item.role,
+                profile_id=item.profile_id,
+                domains=item.domains,
+                task_types=item.task_types,
+                summary=item.summary,
+                skills=item.skills,
+                delegation_enabled=bool(
+                    surfaces_by_role[item.role]
+                    .profile.delegation_policy.enabled
+                ),
+            )
+            for item in self.domain_agent_registry.role_catalog()
+            if item.role in surfaces_by_role
+        )
+        presets = tuple(
+            RuntimeV3CatalogPreset(
+                preset_id=preset.preset_id,
+                version=preset.version,
+                title=preset.title,
+                summary=preset.summary,
+                allowed_target_contexts=tuple(
+                    item.value for item in preset.allowed_target_contexts
+                ),
+                allowed_continuity_modes=tuple(
+                    item.value for item in preset.allowed_continuity_modes
+                ),
+                delegation_enabled=preset.delegation_policy.enabled,
+            )
+            for preset in sorted(
+                self.harness_registry.presets.presets,
+                key=lambda item: item.preset_id,
+            )
+        )
+        configured_profiles = load_runtime_v3_environment_profiles()
+        environments = tuple(
+            RuntimeV3CatalogEnvironment(
+                profile_id=name,
+                environment_id=spec.environment_id,
+                kind=spec.kind.value,
+                network_policy=spec.network_policy,
+                filesystem_policy=spec.filesystem_policy,
+                supports_shell=spec.supports_shell,
+                supports_browser=spec.supports_browser,
+                supports_binary_execution=spec.supports_binary_execution,
+                supports_long_running_process=spec.supports_long_running_process,
+                supports_persistent_workspace=spec.supports_persistent_workspace,
+                allowed_packs=tuple(
+                    str(item)
+                    for item in spec.limits.get("allowed_packs") or ()
+                ),
+            )
+            for name, spec in configured_profiles
+        )
+        default_profile = ""
+        for name, spec in configured_profiles:
+            if spec.environment_id == environment.environment_id:
+                default_profile = name
+                break
+        adapters = tuple(
+            RuntimeV3CatalogAdapter(
+                adapter_id=spec.adapter_id,
+                version=spec.version,
+                task_type=spec.task_type,
+                objective=spec.objective,
+                capability_packs=spec.capability_packs,
+                has_evaluator=spec.evaluator is not None,
+            )
+            for spec in self.adapter_registry.specs()
+        )
+        task_types = tuple(
+            str(item)
+            for item in get_args(
+                TaskSpec.model_fields["task_type"].annotation
+            )
+        )
+        default_preset_id = (
+            "assessment"
+            if any(item.preset_id == "assessment" for item in presets)
+            else presets[0].preset_id
+            if presets
+            else ""
+        )
+        return RuntimeV3CatalogResponse(
+            task_types=task_types,
+            roles=roles,
+            presets=presets,
+            capability_packs=tuple(pack_rows),
+            environments=environments,
+            adapters=adapters,
+            default_preset_id=default_preset_id,
+            default_target_context="lab",
+            default_continuity_mode="single_run",
+            default_delivery_mode="report",
+            default_capability_packs=tuple(_default_capability_packs()),
+            default_environment_profile=default_profile,
+            default_task_type="general",
+            default_max_steps=96,
+            max_steps_limit=10000,
+            task_package_enabled=self.package_directory is not None,
+        )
+
+    def _effective_context_builder(self):
+        builder = self.context_builder or RuntimeV3ContextBuilder()
+        binder = getattr(builder, "with_role_catalog", None)
+        if callable(binder):
+            return binder(self.domain_agent_registry.role_catalog())
+        return builder
+
+    def start_sustained(
+        self,
+        request: RuntimeV3RunRequest,
+        *,
+        operation_id: str = "",
+        project_id: str = "",
+        work_session_id: str = "",
+        policy: SustainedOperationPolicy | None = None,
+        bundle_factory: Callable[
+            [TaskSpec, RuntimeV3RunRequest], RuntimeV3ExecutionBundle
+        ]
+        | None = None,
+        on_finished: Callable[[RuntimeV3ExecutionOutcome], None] | None = None,
+    ) -> SustainedOperationSnapshot:
+        if request.continuity_mode != "sustained":
+            raise ValueError(
+                "sustained operation requires continuity_mode=sustained"
+            )
+        effective_id = operation_id or f"operation-{uuid.uuid4().hex}"
+        project = project_id or request.engagement_id or effective_id
+        work_session = (
+            work_session_id
+            or str(request.metadata.get("work_session_id") or "")
+            or effective_id
+        )
+        # Preflight the first bounded run before persisting an Operation.  A
+        # bad adapter/profile/environment must fail the launch, not leave a
+        # waiting Operation whose first run silently failed to start.
+        first_request = request.model_copy(
+            update={
+                "metadata": {
+                    **request.metadata,
+                    "project_id": project,
+                    "work_session_id": work_session,
+                    "sustained_operation_id": effective_id,
+                    "sustained_run_sequence": 1,
+                }
+            }
+        )
+        self._task_for(f"{effective_id}-run-001", first_request)
+        self.operation_store.create(
+            SustainedOperationSpec(
+                operation_id=effective_id,
+                project_id=project,
+                work_session_id=work_session,
+                objective=request.objective,
+                run_template=request.model_dump(mode="json"),
+                policy=policy or SustainedOperationPolicy(),
+                metadata=dict(request.metadata),
+            )
+        )
+        if bundle_factory is not None:
+            self._operation_bundle_factories[effective_id] = bundle_factory
+        if on_finished is not None:
+            self._operation_finished_callbacks[effective_id] = on_finished
+        self._operation_coordinator.tick()
+        return self.operation_store.snapshot(effective_id)
+
+    def sustained_operation(self, operation_id: str) -> SustainedOperationSnapshot:
+        return self.operation_store.snapshot(operation_id)
+
+    def list_sustained_operations(
+        self,
+        *,
+        include_terminal: bool = False,
+    ) -> tuple[SustainedOperationSnapshot, ...]:
+        return self.operation_store.list_operations(
+            include_terminal=include_terminal
+        )
+
+    def tick_sustained_operations(self) -> tuple[SustainedOperationSnapshot, ...]:
+        return self._operation_coordinator.tick()
+
+    def signal_sustained_operation(
+        self,
+        operation_id: str,
+        signal: str,
+    ) -> SustainedOperationSnapshot:
+        return self._operation_coordinator.signal(operation_id, signal)
+
+    def pause_sustained_operation(
+        self,
+        operation_id: str,
+        *,
+        reason: str = "operator_request",
+    ) -> SustainedOperationSnapshot:
+        return self._operation_coordinator.pause(operation_id, reason=reason)
+
+    def resume_sustained_operation(
+        self,
+        operation_id: str,
+        *,
+        max_total_steps: int | None = None,
+    ) -> SustainedOperationSnapshot:
+        return self._operation_coordinator.resume(
+            operation_id,
+            max_total_steps=max_total_steps,
+        )
+
+    def cancel_sustained_operation(
+        self,
+        operation_id: str,
+        *,
+        reason: str = "operator_cancel",
+    ) -> SustainedOperationSnapshot:
+        return self._operation_coordinator.cancel(operation_id, reason=reason)
+
+    def start_sustained_run(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+    ) -> None:
+        request = self._request_from_operation(operation, run)
+        self.start(
+            request,
+            run_id=run.run_id,
+            on_finished=self._operation_finished_callbacks.get(
+                operation.spec.operation_id
+            ),
+            bundle_factory=self._operation_bundle_factories.get(
+                operation.spec.operation_id
+            ),
+        )
+
+    def resume_sustained_run(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+        reason: str,
+    ) -> None:
+        self.resume(
+            run.run_id,
+            reason=reason,
+            on_finished=self._operation_finished_callbacks.get(
+                operation.spec.operation_id
+            ),
+        )
+
+    def pause_sustained_run(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+        reason: str,
+    ) -> None:
+        del operation, reason
+        self.pause(run.run_id)
+
+    def cancel_sustained_run(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+        reason: str,
+    ) -> None:
+        del operation
+        self.cancel(run.run_id, reason=reason)
+
+    def _acquire_lease(self, run_id: str) -> None:
+        lease = self.store.acquire_lease(
+            run_id,
+            self._lease_owner,
+            ttl_seconds=LEASE_TTL_SECONDS,
+        )
+        stop = threading.Event()
+        with self._lock:
+            self._leases[run_id] = lease
+            self._lease_stops[run_id] = stop
+
+        def renew() -> None:
+            while not stop.wait(LEASE_RENEW_SECONDS):
+                while not stop.is_set():
+                    try:
+                        renewed = self.store.acquire_lease(
+                            run_id,
+                            self._lease_owner,
+                            ttl_seconds=LEASE_TTL_SECONDS,
+                        )
+                    except LeaseConflict:
+                        logger.exception(
+                            "runtime v3 lease was taken over for %s",
+                            run_id,
+                        )
+                        with self._lock:
+                            self._controls[run_id] = "cancel"
+                        return
+                    except Exception:  # noqa: BLE001 - retry inside lease window
+                        logger.exception(
+                            "runtime v3 lease renewal failed for %s; retrying",
+                            run_id,
+                        )
+                        if stop.wait(LEASE_RENEW_RETRY_SECONDS):
+                            return
+                        continue
+                    with self._lock:
+                        stopping = stop.is_set()
+                        if not stopping:
+                            self._leases[run_id] = renewed
+                    if stopping:
+                        try:
+                            self.store.release_lease(renewed)
+                        except Exception:  # noqa: BLE001 - stopping cleanup
+                            pass
+                        return
+                    break
+
+        threading.Thread(
+            target=renew,
+            name=f"runtime-v3-lease-{run_id}",
+            daemon=True,
+        ).start()
+
+    def _release_lease(self, run_id: str) -> None:
+        with self._lock:
+            stop = self._lease_stops.pop(run_id, None)
+            lease = self._leases.pop(run_id, None)
+        if stop is not None:
+            stop.set()
+        if lease is not None:
+            try:
+                self.store.release_lease(lease)
+            except Exception:
+                pass
+
+    def start(
+        self,
+        request: RuntimeV3RunRequest,
+        *,
+        run_id: str = "",
+        on_finished: Callable[[RuntimeV3ExecutionOutcome], None] | None = None,
+        bundle_factory: Callable[[TaskSpec, RuntimeV3RunRequest], RuntimeV3ExecutionBundle]
+        | None = None,
+    ) -> str:
+        effective_id = run_id or self.new_run_id()
+        task = self._task_for(effective_id, request)
+        self.store.create_run(effective_id, task)
+        with self._lock:
+            if effective_id in self._threads:
+                raise ValueError(f"runtime v3 run already active: {effective_id}")
+            if bundle_factory is not None:
+                self._bundle_factories[effective_id] = bundle_factory
+        self._acquire_lease(effective_id)
+        with self._lock:
+            thread = threading.Thread(
+                target=self._execute,
+                kwargs={
+                    "spec": RuntimeV3ExecutionSpec(effective_id, request),
+                    "task": task,
+                    "on_finished": on_finished,
+                    "bundle_factory": bundle_factory,
+                },
+                name=f"runtime-v3-{effective_id}",
+                daemon=True,
+            )
+            self._threads[effective_id] = thread
+            thread.start()
+        return effective_id
+
+    def run_sync(
+        self,
+        request: RuntimeV3RunRequest,
+        *,
+        run_id: str = "",
+        bundle_factory: Callable[[TaskSpec, RuntimeV3RunRequest], RuntimeV3ExecutionBundle]
+        | None = None,
+    ) -> RuntimeV3ExecutionOutcome:
+        effective_id = run_id or self.new_run_id()
+        task = self._task_for(effective_id, request)
+        self.store.create_run(effective_id, task)
+        self._acquire_lease(effective_id)
+        return self._execute(
+            RuntimeV3ExecutionSpec(effective_id, request),
+            task=task,
+            on_finished=None,
+            bundle_factory=bundle_factory,
+        )
+
+    def decide_approval(self, run_id: str, approval_id: str, *, approved: bool) -> Any:
+        with self._lock:
+            active_thread = run_id in self._threads
+            kernel = self._kernels.get(run_id) if active_thread else None
+        leased_for_decision = False
+        if kernel is None:
+            request = self._request_from_stored_task(run_id)
+            task = self.store.task(run_id)
+            builder = self._bundle_factories.get(run_id) or self._production_bundle
+            bundle = builder(task, request)
+            with self._lock:
+                current_lease = self._leases.get(run_id) if active_thread else None
+            if current_lease is None:
+                current_lease = self.store.acquire_lease(
+                    run_id,
+                    self._lease_owner,
+                    ttl_seconds=300,
+                )
+                leased_for_decision = True
+                with self._lock:
+                    self._leases[run_id] = current_lease
+            kernel = AgentKernel(
+                model=bundle.model,
+                tools=bundle.tools,
+                capabilities=bundle.capabilities,
+                verifier=bundle.verifier,
+                judge=bundle.judge,
+                evaluator=bundle.evaluator,
+                delegation_port=bundle.delegation_port,
+                evidence_ledger=bundle.evidence_ledger,
+                event_store=self.store,
+                max_steps=request.max_steps,
+                memory=self.memory,
+                context_builder=self._effective_context_builder(),
+                lease=current_lease,
+            )
+            with self._lock:
+                self._kernels[run_id] = kernel
+        try:
+            decision = kernel.decide_approval(
+                run_id, approval_id, approved=approved
+            )
+            try:
+                self._operation_coordinator.signal_run(
+                    run_id,
+                    "approval_decided",
+                )
+            except Exception:
+                logger.exception(
+                    "failed to propagate durable approval signal into operation"
+                )
+            return decision
+        finally:
+            if leased_for_decision:
+                self._release_lease(run_id)
+                with self._lock:
+                    self._kernels.pop(run_id, None)
+
+    def pause(self, run_id: str) -> Any:
+        summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+        if summary.status in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
+            return summary
+        with self._lock:
+            self._controls[run_id] = "pause"
+            thread = self._threads.get(run_id)
+        if thread is not None:
+            thread.join(timeout=10)
+        return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+
+    def resume(
+        self,
+        run_id: str,
+        *,
+        reason: str = "operator_request",
+        max_steps: int | None = None,
+        on_finished: Callable[[RuntimeV3ExecutionOutcome], None] | None = None,
+    ) -> Any:
+        summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+        terminal_reason = str(summary.terminal_reason or "")
+        with self._lock:
+            active_in_process = run_id in self._threads
+        orphaned_running = summary.status == RunStatus.RUNNING and not active_in_process
+        resumable_failure = summary.status == RunStatus.FAILED and terminal_reason in {
+            TerminationReason.PROVIDER_FAILED.value,
+            TerminationReason.MODEL_PROTOCOL_FAILED.value,
+            TerminationReason.PLATFORM_FAILED.value,
+        }
+        budget_exhausted = (
+            summary.status == RunStatus.PARTIAL
+            and terminal_reason == TerminationReason.BUDGET_EXHAUSTED.value
+        )
+        if (
+            summary.status != RunStatus.PAUSED
+            and not orphaned_running
+            and not resumable_failure
+            and not budget_exhausted
+        ):
+            raise ValueError(
+                f"run {run_id} is not resumable from status {summary.status.value}"
+            )
+        if budget_exhausted and max_steps is None:
+            raise ValueError(
+                "budget-exhausted run requires an explicit higher max_steps"
+            )
+        task = self.store.task(run_id)
+        current_max_steps = int(task.metadata.get("max_steps") or 96)
+        if max_steps is not None:
+            if max_steps <= current_max_steps:
+                raise ValueError(
+                    "max_steps must increase beyond the current bound "
+                    f"{current_max_steps}"
+                )
+            task = self.store.extend_run_max_steps(run_id, max_steps)
+        with self._lock:
+            if run_id in self._threads:
+                raise ValueError(f"run {run_id} is already active")
+            self._controls.pop(run_id, None)
+        request = self._request_from_stored_task(run_id)
+        # Validate adapter/environment/task closure before changing terminal
+        # state or writing a recovery event.
+        self._task_for(run_id, request)
+        if not orphaned_running:
+            events = self.store.events(run_id)
+            cursor = events[-1].sequence if events else 0
+            self.store.append_event(
+                run_id,
+                RunEventType.RUN_RESUMED,
+                {
+                    "event_cursor": cursor,
+                    "previous_terminal_reason": terminal_reason,
+                    "resume_reason": reason[:800],
+                    "max_steps": int(task.metadata.get("max_steps") or 96),
+                    "revised_from_max_steps": current_max_steps,
+                },
+                actor="operator",
+                idempotency_key=f"operator-resume:{run_id}:{cursor}",
+            )
+        start_kwargs: dict[str, Any] = {
+            "run_id": run_id,
+            "bundle_factory": self._bundle_factories.get(run_id),
+        }
+        if on_finished is not None:
+            start_kwargs["on_finished"] = on_finished
+        self.start(request, **start_kwargs)
+        return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+
+    def cancel(self, run_id: str, *, reason: str = "operator_request") -> Any:
+        summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+        terminal_statuses = {
+            RunStatus.SUCCEEDED,
+            RunStatus.PARTIAL,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }
+        if summary.status in terminal_statuses:
+            return summary
+        with self._lock:
+            self._controls[run_id] = "cancel"
+            thread = self._threads.get(run_id)
+        if thread is not None:
+            thread.join(timeout=10)
+            if thread.is_alive():
+                return RuntimeV3ViewModelProjector().project(
+                    run_id, self.store
+                ).summary
+        summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+        if summary.status in terminal_statuses:
+            return summary
+        lease = self.store.acquire_lease(
+            run_id,
+            self._lease_owner,
+            ttl_seconds=LEASE_TTL_SECONDS,
+        )
+        try:
+            AgentKernel.cancel_stored(
+                event_store=self.store,
+                run_id=run_id,
+                reason=reason,
+                memory=self.memory,
+                context_builder=self._effective_context_builder(),
+                lease=lease,
+            )
+        finally:
+            try:
+                self.store.release_lease(lease)
+            except Exception:  # noqa: BLE001 - cleanup cannot hide terminal state
+                pass
+        self._notify_terminal(run_id)
+        return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
+
+    def recover_running(self) -> tuple[str, ...]:
+        recovered: list[str] = []
+        projector = RuntimeV3ViewModelProjector()
+        for row in self.store.list_runs(limit=500):
+            run_id = str(row["run_id"])
+            try:
+                status = projector.project(run_id, self.store).summary.status
+            except Exception:
+                continue
+            if status not in {RunStatus.PLANNED, RunStatus.RUNNING}:
+                continue
+            with self._lock:
+                if run_id in self._threads:
+                    continue
+            try:
+                self.start(self._request_from_stored_task(run_id), run_id=run_id)
+            except (LeaseConflict, ValueError):
+                continue
+            recovered.append(run_id)
+        return tuple(recovered)
+
+    def start_supervisor(self, *, interval_seconds: float = 30.0) -> None:
+        with self._lock:
+            if self._supervisor_thread is not None:
+                return
+            self._supervisor_stop.clear()
+
+            def monitor() -> None:
+                while not self._supervisor_stop.wait(interval_seconds):
+                    self.recover_running()
+                    try:
+                        self._operation_coordinator.tick()
+                    except Exception:
+                        logger.exception(
+                            "runtime v3 sustained operation tick failed"
+                        )
+                    with self._lock:
+                        callbacks = tuple(self._maintenance_callbacks)
+                    for callback in callbacks:
+                        try:
+                            callback()
+                        except Exception:
+                            pass
+
+            self._supervisor_thread = threading.Thread(
+                target=monitor,
+                name="runtime-v3-supervisor",
+                daemon=True,
+            )
+            self._supervisor_thread.start()
+
+    def stop_supervisor(self) -> None:
+        self._supervisor_stop.set()
+        with self._lock:
+            thread = self._supervisor_thread
+            self._supervisor_thread = None
+        if thread is not None:
+            thread.join(timeout=2)
+
+    def add_terminal_observer(self, callback: Callable[[str], None]) -> None:
+        with self._lock:
+            if callback not in self._terminal_observers:
+                self._terminal_observers.append(callback)
+
+    def _notify_terminal(self, run_id: str) -> None:
+        with self._lock:
+            observers = tuple(self._terminal_observers)
+        for observer in observers:
+            try:
+                observer(run_id)
+            except Exception:  # noqa: BLE001 - terminal state is already durable
+                pass
+
+    def add_maintenance_callback(self, callback: Callable[[], None]) -> None:
+        with self._lock:
+            if callback not in self._maintenance_callbacks:
+                self._maintenance_callbacks.append(callback)
+
+    def _execute(
+        self,
+        spec: RuntimeV3ExecutionSpec,
+        *,
+        task: TaskSpec | None = None,
+        on_finished: Callable[[RuntimeV3ExecutionOutcome], None] | None,
+        bundle_factory: Callable[[TaskSpec, RuntimeV3RunRequest], RuntimeV3ExecutionBundle]
+        | None,
+    ) -> RuntimeV3ExecutionOutcome:
+        request = spec.request
+        task = task or self._task_for(spec.run_id, request)
+        terminal_persisted = False
+        try:
+            self.store.create_run(spec.run_id, task)
+            builder = bundle_factory or self._production_bundle
+            bundle = builder(task, request)
+            runtime = getattr(bundle.tools, "runtime", None)
+            if runtime is not None:
+                with self._lock:
+                    self._runtimes[spec.run_id] = runtime
+            kernel = AgentKernel(
+                model=bundle.model,
+                tools=bundle.tools,
+                capabilities=bundle.capabilities,
+                verifier=bundle.verifier,
+                judge=bundle.judge,
+                evaluator=bundle.evaluator,
+                delegation_port=bundle.delegation_port,
+                evidence_ledger=bundle.evidence_ledger,
+                event_store=self.store,
+                max_steps=request.max_steps,
+                control_check=lambda run_id, step: self._controls.get(run_id),
+                memory=self.memory,
+                context_builder=self._effective_context_builder(),
+                lease=self._leases.get(spec.run_id),
+            )
+            with self._lock:
+                self._kernels[spec.run_id] = kernel
+            result = kernel.run(task, run_id=spec.run_id)
+            terminal_persisted = True
+            view = RuntimeV3ViewModelProjector().project(spec.run_id, self.store)
+            outcome = RuntimeV3ExecutionOutcome(
+                run_id=spec.run_id,
+                status=result.status,
+                reason=result.reason,
+                turn_count=view.summary.turn_count,
+                evidence_count=view.summary.evidence_count,
+                report_status=view.report.status,
+                answer=result.answer,
+            )
+        except Exception as exc:  # noqa: BLE001 - background boundary must close truthfully
+            try:
+                events = self.store.events(spec.run_id)
+                if not any(
+                    item.event_type in {RunEventType.RUN_FINISHED, RunEventType.RUN_CANCELLED}
+                    for item in events
+                ):
+                    self.store.append_event(
+                        spec.run_id,
+                        RunEventType.RUN_FINISHED,
+                        {
+                            "status": RunStatus.FAILED.value,
+                            "reason": TerminationReason.PLATFORM_FAILED.value,
+                            "summary": f"runtime v3 execution crashed: {type(exc).__name__}: {exc}",
+                        },
+                        actor="platform",
+                        idempotency_key=f"runtime-v3-crash:{spec.run_id}",
+                        lease=self._leases.get(spec.run_id),
+                    )
+                    terminal_persisted = True
+            except Exception:
+                pass
+            outcome = RuntimeV3ExecutionOutcome(
+                run_id=spec.run_id,
+                status=RunStatus.FAILED,
+                reason=TerminationReason.PLATFORM_FAILED,
+                turn_count=0,
+                evidence_count=0,
+                report_status="failed",
+            )
+        finally:
+            self._release_lease(spec.run_id)
+            with self._lock:
+                runtime = self._runtimes.pop(spec.run_id, None)
+            if runtime is not None:
+                cleanup_runtime = getattr(runtime, "cleanup_runtime", None)
+                if callable(cleanup_runtime):
+                    cleanup_runtime()
+            with self._lock:
+                self._threads.pop(spec.run_id, None)
+                self._controls.pop(spec.run_id, None)
+                if len(self._kernels) > 32:
+                    self._kernels.pop(next(iter(self._kernels)), None)
+        if terminal_persisted and on_finished is not None:
+            try:
+                on_finished(outcome)
+            except Exception:
+                pass
+        if terminal_persisted:
+            self._notify_terminal(spec.run_id)
+        return outcome
+
+    def _task_for(self, run_id: str, request: RuntimeV3RunRequest) -> TaskSpec:
+        try:
+            stored_task = self.store.task(run_id)
+        except EventStoreError:
+            stored_task = None
+        if stored_task is not None:
+            _validate_stored_run_request(stored_task, request)
+            self._preflight_stored_task(stored_task, request)
+            return stored_task
+        if request.adapter_id:
+            try:
+                task = self.adapter_registry.compile(
+                    request.adapter_id,
+                    task_id=f"task-{run_id}",
+                )
+            except KeyError as exc:
+                raise ValueError(
+                    f"adapter is not registered: {request.adapter_id}"
+                ) from exc
+            if task.task_type != request.task_type:
+                raise ValueError("request task type does not match adapter")
+            if (
+                request.target
+                and task.target
+                and request.target.rstrip("/") != task.target.rstrip("/")
+            ):
+                raise ValueError("request target does not match adapter target")
+            if not task.target and request.target:
+                task = task.model_copy(update={"target": request.target})
+            _authorize_adapter_scope(
+                task,
+                request.scope_targets,
+                evaluator=self.adapter_registry.spec(request.adapter_id).evaluator,
+            )
+        else:
+            if request.task_type in {"ctf", "benchmark"}:
+                raise ValueError(
+                    f"{request.task_type} execution requires a registered adapter and evaluator"
+                )
+            outcome_kind = {
+                "web": OutcomeKind.WEB,
+                "api": OutcomeKind.API,
+                "whitebox": OutcomeKind.WHITEBOX,
+                "cryptography": OutcomeKind.CRYPTO,
+                "reverse": OutcomeKind.REVERSE,
+                "forensics": OutcomeKind.FORENSICS,
+                "host": OutcomeKind.HOST,
+                "recon": OutcomeKind.RECON,
+                "binary": OutcomeKind.BINARY,
+                "pwn": OutcomeKind.BINARY,
+                "vulnerability_discovery": OutcomeKind.VULNERABILITY_DISCOVERY,
+                "exploitation": OutcomeKind.EXPLOITATION,
+                "pentesting": OutcomeKind.PENTESTING,
+                "end_to_end_pentesting": OutcomeKind.PENTESTING,
+                "cloud": OutcomeKind.CLOUD,
+                "adversarial": OutcomeKind.ADVERSARIAL,
+                "osint": OutcomeKind.OSINT,
+                "misc": OutcomeKind.MISC,
+                "repair": OutcomeKind.REPAIR,
+                "general": OutcomeKind.OPEN_ENDED,
+            }[request.task_type]
+            task = TaskSpec(
+                task_id=f"task-{run_id}",
+                objective=request.objective,
+                task_type=request.task_type,
+                target=request.target,
+                resource_scope_targets=request.resource_scope_targets,
+                outcome_contract=OutcomeContract(
+                    outcome_id=f"outcome-{run_id}",
+                    kind=outcome_kind,
+                    cleanup_required=request.task_type
+                    in {
+                        "web",
+                        "api",
+                        "host",
+                        "exploitation",
+                        "pentesting",
+                        "end_to_end_pentesting",
+                        "cloud",
+                        "adversarial",
+                    },
+                    partial_allowed=True,
+                ),
+            )
+        try:
+            task = self.harness_registry.apply_task(
+                task,
+                agent_role=request.agent_role,
+                agent_profile_id=request.agent_profile_id,
+                preset_id=request.preset_id,
+                target_context=request.target_context,
+                continuity_mode=request.continuity_mode,
+                adapter_id=request.adapter_id,
+            )
+        except ValueError as exc:
+            from netsec_v2_contracts import ContractViolation
+
+            raise ContractViolation(str(exc)) from exc
+        live_policy = resolve_task_live_context_policy(
+            task,
+            requested=request.live_context_policy,
+        )
+        if live_policy is not None:
+            task = task.model_copy(update={"live_context_policy": live_policy})
+        task = task.model_copy(
+            update={
+                "metadata": {
+                    **task.metadata,
+                    "session_scope_id": str(run_id)[:240],
+                }
+            }
+        )
+        if not task.agent_instance_id:
+            task = task.model_copy(update={"agent_instance_id": f"{run_id}-root"})
+        if task.metadata.get("hydrate_skills_from_registry") is True:
+            if task.agent_profile is None:
+                raise ValueError(
+                    "external Skill hydration requires an agent profile"
+                )
+            policy_metadata = _policy_resolution_metadata(
+                request.metadata,
+                task.metadata,
+            )
+            skill_adapter = self._skill_adapter_for_metadata(policy_metadata)
+            if skill_adapter is None:
+                raise ValueError(
+                    "external Skill hydration is requested but no registry is configured"
+                )
+            task = task.model_copy(
+                update={
+                    "skills": skill_adapter.load_profile(
+                        task.agent_profile
+                    )
+                }
+            )
+        model_bindings = _freeze_role_bindings(
+            self.model_status_provider,
+            primary_role=_primary_model_role(task),
+        )
+        model_binding = model_bindings["planner"]
+        environment = self._environment_for_task(request=request)
+        if task.environment_id:
+            if (
+                (request.environment is not None or request.environment_profile)
+                and environment.environment_id != task.environment_id
+            ):
+                raise ValueError(
+                    "request environment does not match adapter environment_id"
+                )
+            if request.environment is None and not request.environment_profile:
+                environment = environment.model_copy(
+                    update={"environment_id": task.environment_id}
+                )
+        _validate_adapter_task_contract(task)
+        policy_metadata = _policy_resolution_metadata(
+            request.metadata,
+            task.metadata,
+        )
+        explicit_packs = bool(policy_metadata.get("capability_packs_explicit"))
+        if request.capability_packs or task.capability_packs:
+            requested_packs = tuple(
+                request.capability_packs or task.capability_packs
+            )
+        elif explicit_packs:
+            requested_packs = ()
+        else:
+            requested_packs = _default_capability_packs()
+        project_allowed_packs = _metadata_str_tuple(
+            policy_metadata, "project_allowed_pack_ids"
+        )
+        environment_allowed_packs = _allowed_pack_ids(environment)
+        if project_allowed_packs is None:
+            allowed_packs = environment_allowed_packs
+        elif environment_allowed_packs is None:
+            allowed_packs = project_allowed_packs
+        else:
+            allowed_packs = tuple(
+                sorted(
+                    set(project_allowed_packs) & set(environment_allowed_packs)
+                )
+            )
+        if project_allowed_packs is not None:
+            outside_policy = tuple(
+                item for item in requested_packs if item not in project_allowed_packs
+            )
+            if outside_policy:
+                raise ValueError(
+                    "requested capability packs are not allowed by the project "
+                    "resource policy: "
+                    + ",".join(outside_policy)
+                )
+        explicitly_configured = bool(
+            request.capability_packs
+            or task.capability_packs
+            or explicit_packs
+            or project_allowed_packs is not None
+        )
+        if allowed_packs is None:
+            selected_packs = requested_packs
+        else:
+            disallowed = tuple(
+                item for item in requested_packs if item not in allowed_packs
+            )
+            if disallowed and explicitly_configured:
+                raise ValueError(
+                    "requested capability packs are not allowed by the "
+                    "execution environment profile: "
+                    + ",".join(disallowed)
+                )
+            selected_packs = tuple(
+                item for item in requested_packs if item in allowed_packs
+            )
+        if environment.kind in {
+            ExecutionEnvironmentKind.REMOTE_MCP,
+            ExecutionEnvironmentKind.HYBRID,
+        } and (
+            allowed_packs is None or "mcp" in allowed_packs
+        ) and (
+            project_allowed_packs is None or "mcp" in project_allowed_packs
+        ):
+            selected_packs = tuple(dict.fromkeys((*selected_packs, "mcp")))
+        return task.model_copy(
+            update={
+                "capability_packs": selected_packs,
+                "environment_id": environment.environment_id,
+                "metadata": {
+                    **_merged_task_metadata(request.metadata, task.metadata),
+                    "engagement_id": request.engagement_id,
+                    "scope_targets": list(request.scope_targets),
+                    "resource_scope_targets": list(
+                        request.resource_scope_targets
+                    ),
+                    "max_steps": request.max_steps,
+                    "task_package": request.task_package,
+                    "model_binding": model_binding,
+                    "model_bindings": model_bindings,
+                    "environment": environment.model_dump(mode="json"),
+                    "environment_profile": request.environment_profile,
+                },
+            }
+        )
+
+    def _preflight_stored_task(
+        self,
+        task: TaskSpec,
+        request: RuntimeV3RunRequest,
+    ) -> None:
+        if task.adapter_id:
+            try:
+                compiled = self.adapter_registry.compile(
+                    task.adapter_id,
+                    task_id=task.task_id,
+                )
+            except KeyError as exc:
+                raise ValueError(
+                    f"adapter is not registered: {task.adapter_id}"
+                ) from exc
+            if compiled.task_type != task.task_type:
+                raise ValueError("stored task type does not match adapter")
+            if (
+                compiled.target
+                and task.target
+                and compiled.target.rstrip("/") != task.target.rstrip("/")
+            ):
+                raise ValueError("stored target does not match adapter")
+            _authorize_adapter_scope(
+                task,
+                request.scope_targets,
+                evaluator=self.adapter_registry.spec(task.adapter_id).evaluator,
+            )
+        elif task.task_type in {"ctf", "benchmark"}:
+            raise ValueError(
+                f"{task.task_type} execution requires a registered adapter and evaluator"
+            )
+        environment = self._environment_for_task(request=request)
+        if (
+            task.environment_id
+            and (request.environment is not None or request.environment_profile)
+            and environment.environment_id != task.environment_id
+        ):
+            raise ValueError(
+                "request environment does not match adapter environment_id"
+            )
+        _validate_adapter_task_contract(task)
+
+    def _request_from_operation(
+        self,
+        operation: SustainedOperationSnapshot,
+        run: OperationRunRecord,
+    ) -> RuntimeV3RunRequest:
+        template = RuntimeV3RunRequest.model_validate(
+            operation.spec.run_template
+        )
+        previous_run_id = (
+            operation.runs[run.sequence - 2].run_id
+            if run.sequence > 1 and len(operation.runs) >= run.sequence
+            else ""
+        )
+        return template.model_copy(
+            update={
+                "metadata": {
+                    **template.metadata,
+                    "project_id": operation.spec.project_id,
+                    "work_session_id": operation.spec.work_session_id,
+                    "sustained_operation_id": operation.spec.operation_id,
+                    "sustained_run_sequence": run.sequence,
+                    "previous_run_id": previous_run_id,
+                }
+            }
+        )
+
+    def _request_from_stored_task(self, run_id: str) -> RuntimeV3RunRequest:
+        task = self.store.task(run_id)
+        metadata = dict(task.metadata)
+        environment_raw = metadata.get("environment")
+        profile = task.agent_profile
+        return RuntimeV3RunRequest(
+            engagement_id=str(metadata.get("engagement_id") or ""),
+            objective=task.objective,
+            target=task.target,
+            task_type=task.task_type,
+            scope_targets=tuple(metadata.get("scope_targets") or ()),
+            resource_scope_targets=task.resource_scope_targets,
+            capability_packs=task.capability_packs,
+            agent_profile_id=profile.profile_id if profile is not None else "",
+            agent_role=profile.role if profile is not None else "",
+            preset_id=profile.preset_id if profile is not None else "",
+            target_context=(
+                profile.target_context.value
+                if profile is not None and profile.target_context is not None
+                else "lab"
+            ),
+            continuity_mode=(
+                profile.continuity_mode.value
+                if profile is not None and profile.continuity_mode is not None
+                else "single_run"
+            ),
+            live_context_policy=task.live_context_policy,
+            adapter_id=task.adapter_id,
+            environment=(
+                ExecutionEnvironmentSpec.model_validate(environment_raw)
+                if isinstance(environment_raw, Mapping)
+                else None
+            ),
+            environment_profile=str(
+                metadata.get("environment_profile") or ""
+            ),
+            metadata=metadata,
+            task_package=str(metadata.get("task_package") or ""),
+            max_steps=int(metadata.get("max_steps") or 96),
+        )
+
+    def _production_bundle(
+        self,
+        task: TaskSpec,
+        request: RuntimeV3RunRequest,
+    ) -> RuntimeV3ExecutionBundle:
+        primary_role = _primary_model_role(task)
+        raw_bindings = task.metadata.get("model_bindings")
+        bindings = raw_bindings if isinstance(raw_bindings, Mapping) else {}
+        legacy_binding = task.metadata.get("model_binding")
+        planner_binding = bindings.get("planner")
+        if not isinstance(planner_binding, Mapping):
+            planner_binding = legacy_binding
+        if not isinstance(planner_binding, Mapping):
+            planner_binding = _freeze_role_bindings(
+                self.model_status_provider,
+                primary_role=primary_role,
+            )["planner"]
+        judge_binding = bindings.get("judge")
+        if not isinstance(judge_binding, Mapping):
+            judge_binding = planner_binding
+        verifier_binding = bindings.get("objective_verifier")
+        if not isinstance(verifier_binding, Mapping):
+            verifier_binding = judge_binding
+        planner_provider, planner_provider_id, planner_model_id = (
+            self._provider_from_binding(planner_binding)
+        )
+        judge_provider, judge_provider_id, judge_model_id = self._provider_from_binding(
+            judge_binding
+        )
+        verifier_provider, verifier_provider_id, verifier_model_id = (
+            self._provider_from_binding(verifier_binding)
+        )
+        self.workspace_directory.mkdir(parents=True, exist_ok=True)
+        self.artifact_directory.mkdir(parents=True, exist_ok=True)
+        workspace = self.workspace_directory / _spec_safe(task.task_id)
+        workspace.mkdir(parents=True, exist_ok=True)
+        self._seed_task_package(workspace, task)
+        environment = self._environment_for_task(task=task, request=request)
+        process_runner = self._process_runner_for(
+            environment,
+            workspace=workspace,
+        )
+        scope_targets = tuple(
+            dict.fromkeys(
+                item
+                for item in (request.target, *request.scope_targets)
+                if item
+            )
+        )
+        policy = PolicyEngine(
+            scope=ScopeEnvelope(scope_targets),
+            resource_scopes=task.resource_scope_targets,
+            workspace=workspace,
+        )
+        effective_allowed_packs = _effective_allowed_pack_ids(task, environment)
+        project_mcp_allowlist = _metadata_str_tuple(
+            task.metadata, "project_allowed_mcp_connector_ids"
+        )
+        allowed_mcp_servers = (
+            frozenset(project_mcp_allowlist)
+            if project_mcp_allowlist is not None
+            else None
+        )
+        task_skill_adapter = self._skill_adapter_for(task)
+        registry = build_domain_pack_registry(
+            workspace=workspace,
+            mcp_tools=self._mcp_tools(allowed_server_ids=allowed_mcp_servers),
+            process_runner=process_runner,
+            process_provider=self._process_provider_for(environment),
+            browser_driver=self._browser_driver_for(environment, policy),
+            allowed_pack_ids=effective_allowed_packs,
+            skill_search_handler=(
+                task_skill_adapter.agent_handler()
+                if task_skill_adapter is not None
+                else None
+            ),
+        )
+        approval_gate = InMemoryApprovalGate(
+            auto_approve=str(
+                environment.limits.get("approval_policy") or "manual"
+            ).lower()
+            == "auto"
+        )
+        ledger = EvidenceLedger()
+        runtime = ToolRuntime(
+            registry=registry,
+            environment=environment,
+            policy=policy,
+            artifacts=ArtifactStore(self.artifact_directory / _spec_safe(task.task_id)),
+            approvals=approval_gate,
+        )
+        planner_model = ModelProviderAdapter(
+            call=OpenAICompatibleModelCall(
+                planner_provider,
+                provider_identity=planner_provider_id,
+                model_identity=planner_model_id,
+            ),
+            max_attempts=2,
+        )
+        runtime_tools = ToolRuntimeAdapter(runtime)
+        capabilities = model_visible_capabilities(
+            registry.capabilities_for_task(task)
+        )
+        delegation_port = InProcessDelegationPort(
+            model=planner_model,
+            model_for_role=lambda role: self._model_for_role(role),
+            model_for_instance=lambda spec: self._model_for_role(
+                spec.role,
+                reasoning_effort=spec.reasoning_effort,
+            ),
+            tools=runtime_tools,
+            capabilities=capabilities,
+            domain_agents=self.domain_agent_registry,
+            harness_registry=self.harness_registry,
+            evidence_ledger=ledger,
+            memory=self.memory,
+        )
+        return RuntimeV3ExecutionBundle(
+            model=planner_model,
+            tools=runtime_tools,
+            capabilities=capabilities,
+            verifier=ModelBackedOutcomeVerifier(
+                ledger,
+                verifier_provider,
+                provider_identity=verifier_provider_id,
+                model_identity=verifier_model_id,
+            ),
+            judge=ModelBackedJudge(
+                judge_provider,
+                provider_identity=judge_provider_id,
+                model_identity=judge_model_id,
+            ),
+            evidence_ledger=ledger,
+            approval_gate=approval_gate,
+            evaluator=(
+                self.adapter_registry.evaluator(task.adapter_id)
+                if task.adapter_id
+                else None
+            ),
+            delegation_port=delegation_port,
+        )
+
+    def _model_for_role(self, role: str, *, reasoning_effort: str = "") -> Any:
+        status = _role_status(
+            self.model_status_provider,
+            role,
+            "main_agent",
+            "host_pentest",
+        )
+        binding = _freeze_model_binding(status, role=role)
+        if str(reasoning_effort or "").strip():
+            binding["reasoning_effort"] = str(reasoning_effort).strip()
+        provider, provider_identity, model_identity = self._provider_from_binding(
+            binding,
+            reasoning_effort=str(binding.get("reasoning_effort") or "").strip(),
+        )
+        return ModelProviderAdapter(
+            call=OpenAICompatibleModelCall(
+                provider,
+                provider_identity=provider_identity,
+                model_identity=model_identity,
+            ),
+            max_attempts=2,
+        )
+
+    def _seed_task_package(self, workspace: Path, task: TaskSpec) -> None:
+        package_name = str(task.metadata.get("task_package") or "").strip()
+        if not package_name:
+            return
+        if self.package_directory is None:
+            raise ValueError("task package support is not configured")
+        root = self.package_directory.resolve()
+        source_entry = root / package_name
+        if source_entry.is_symlink():
+            raise ValueError("task package root must not be a symlink")
+        source = source_entry.resolve()
+        if source.parent != root or not source.is_dir():
+            raise ValueError(
+                "task package must be an existing directory under the package root"
+            )
+        file_count = 0
+        total_bytes = 0
+        for current_root, directory_names, file_names in os.walk(
+            source,
+            followlinks=False,
+        ):
+            current = Path(current_root)
+            for name in (*directory_names, *file_names):
+                item = current / name
+                metadata = item.lstat()
+                if item.is_symlink():
+                    raise ValueError(
+                        "task package must not contain symbolic links"
+                    )
+                if item.is_dir():
+                    continue
+                if not item.is_file():
+                    raise ValueError(
+                        "task package may contain only regular files and directories"
+                    )
+                file_count += 1
+                total_bytes += int(metadata.st_size)
+                if file_count > 4096 or total_bytes > 2 * 1024 * 1024 * 1024:
+                    raise ValueError(
+                        "task package exceeds the local staging safety limit"
+                    )
+        for item in source.iterdir():
+            destination = workspace / item.name
+            if item.is_dir():
+                shutil.copytree(item, destination, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, destination)
+
+    def _provider_from_binding(
+        self,
+        status: Mapping[str, Any],
+        *,
+        reasoning_effort: str = "",
+    ) -> tuple[Any, str, str]:
+        configured = (
+            status.get("configured", True)
+            if isinstance(status, Mapping)
+            else getattr(status, "configured", True)
+        )
+        if not bool(configured):
+            raise RuntimeError("model provider is not configured")
+        for key, value in self.secret_provider().items():
+            os.environ.setdefault(str(key), str(value))
+        if self.provider_factory is not None:
+            provider = self.provider_factory(status)
+        else:
+            from agent.core.models import LLMConfig
+            from agent.llm.factory import build_provider
+
+            provider = build_provider(
+                LLMConfig(
+                    provider=_status_value(status, "provider"),
+                    base_url=_status_value(status, "base_url"),
+                    api_path=_status_value(status, "api_path", "/chat/completions"),
+                    model=_status_value(status, "model"),
+                    auth_env=_status_value(status, "auth_env"),
+                    backend=_status_value(status, "backend", "auto"),
+                    reasoning_effort=reasoning_effort or None,
+                    timeout_seconds=120.0,
+                    max_retries=1,
+                )
+            )
+        provider_identity = _status_value(status, "provider", "configured-provider")
+        model_identity = _status_value(status, "model", "configured-model")
+        return provider, provider_identity, model_identity
+
+    def _environment_for_task(
+        self,
+        *,
+        task: TaskSpec | None = None,
+        request: RuntimeV3RunRequest | None = None,
+    ) -> ExecutionEnvironmentSpec:
+        raw = task.metadata.get("environment") if task is not None else None
+        if isinstance(raw, Mapping):
+            environment = ExecutionEnvironmentSpec.model_validate(raw)
+        elif request is not None and request.environment_profile:
+            if request.environment is not None:
+                raise ValueError(
+                    "request must declare either environment or "
+                    "environment_profile, not both"
+                )
+            from .runtime_v3_environment import (
+                load_runtime_v3_environment_profile,
+            )
+
+            environment = load_runtime_v3_environment_profile(
+                request.environment_profile
+            )
+        elif request is not None and request.environment is not None:
+            environment = request.environment
+        elif self.default_environment is not None:
+            environment = self.default_environment
+        else:
+            environment = _fallback_execution_environment()
+        if environment.workspace:
+            return environment
+        return environment.model_copy(
+            update={"workspace": str(self.workspace_directory.resolve())}
+        )
+
+    def artifact_content(self, run_id: str, artifact_id: str) -> tuple[bytes, str]:
+        view = RuntimeV3ViewModelProjector().project(run_id, self.store)
+        artifact = next(
+            (item for item in view.artifacts if item.artifact_id == artifact_id),
+            None,
+        )
+        if artifact is None:
+            raise KeyError(artifact_id)
+        digest = artifact.sha256
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("invalid artifact digest")
+        task = self.store.task(run_id)
+        path = self.artifact_directory / _spec_safe(task.task_id) / digest
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise ValueError("artifact content failed integrity verification")
+        return content, artifact.media_type or "application/octet-stream"
+
+    @staticmethod
+    def _process_runner_for(
+        environment: ExecutionEnvironmentSpec,
+        *,
+        workspace: str | Path | None = None,
+    ) -> SshProcessRunner | ContainerProcessRunner | LocalProcessRunner | None:
+        raw = environment.limits.get("remote_shell")
+        if raw is not None:
+            if not isinstance(raw, Mapping):
+                raise ValueError("remote_shell environment limit must be an object")
+            return SshProcessRunner(
+                host=str(raw.get("host") or ""),
+                user=str(raw.get("user") or ""),
+                port=int(raw.get("port") or 22),
+                known_hosts_file=str(raw.get("known_hosts_file") or ""),
+                identity_file=str(raw.get("identity_file") or ""),
+                workspace=workspace,
+                remote_workspace=str(raw.get("remote_workspace") or "/workspace"),
+                timeout_seconds=float(raw.get("timeout_seconds") or 120),
+            )
+        if environment.kind != ExecutionEnvironmentKind.CONTAINER:
+            return None
+        raw = environment.limits.get("container")
+        if not isinstance(raw, Mapping):
+            return None
+        mode = str(raw.get("mode") or "current").strip().lower()
+        if mode == "current":
+            return LocalProcessRunner(
+                timeout_seconds=float(raw.get("timeout_seconds") or 120),
+                output_limit=int(raw.get("output_limit") or 1_000_000),
+            )
+        if mode != "docker":
+            raise ValueError("container mode must be current or docker")
+        engine = str(raw.get("engine") or "docker").strip()
+        image = str(raw.get("image") or "").strip()
+        if not engine or not image or shutil.which(engine) is None:
+            return None
+        mount_workspace = Path(workspace).resolve() if workspace else Path(
+            environment.workspace or "."
+        ).resolve()
+        return ContainerProcessRunner(
+            engine=engine,
+            image=image,
+            workspace=mount_workspace,
+            workspace_mount=str(raw.get("workspace_mount") or "/workspace"),
+            network_mode=str(raw.get("network_mode") or "none"),
+            user=str(raw.get("user") or "65532:65532"),
+            memory=str(raw.get("memory") or "1g"),
+            cpus=str(raw.get("cpus") or "2"),
+            pids_limit=int(raw.get("pids_limit") or 512),
+            tmpfs_size=str(raw.get("tmpfs_size") or "128m"),
+            timeout_seconds=float(raw.get("timeout_seconds") or 120),
+            output_limit=int(raw.get("output_limit") or 1_000_000),
+            env_allowlist=tuple(
+                str(item)
+                for item in raw.get("env_allowlist", ())
+                if str(item)
+            ),
+        )
+
+    @staticmethod
+    def _process_provider_for(
+        environment: ExecutionEnvironmentSpec,
+    ) -> CapabilityProviderKind:
+        if environment.kind == ExecutionEnvironmentKind.CONTAINER:
+            return CapabilityProviderKind.CONTAINER_PROCESS
+        return CapabilityProviderKind.NATIVE_PROCESS
+
+    @staticmethod
+    def _browser_driver_for(
+        environment: ExecutionEnvironmentSpec,
+        policy: PolicyEngine | None = None,
+    ) -> PlaywrightBrowserDriver | None:
+        if not environment.supports_browser:
+            return None
+        if importlib.util.find_spec("playwright") is None:
+            return None
+        return PlaywrightBrowserDriver(
+            headless=bool(environment.limits.get("headless_browser", True)),
+            timeout_ms=int(environment.limits.get("browser_timeout_ms") or 30_000),
+            request_guard=(
+                None
+                if policy is None
+                else lambda url: (
+                    url.casefold().startswith(("about:", "data:", "blob:"))
+                    or policy.scope.authorize(url).allowed
+                )
+            ),
+        )
+
+    def _skill_adapter_for_metadata(self, metadata: Mapping[str, Any]):
+        allowed_skill_ids = _metadata_str_tuple(
+            metadata, "project_allowed_skill_ids"
+        )
+        if allowed_skill_ids is None:
+            return self.skill_registry_adapter
+        if self.skill_registry is None:
+            return None
+        return RuntimeV3SkillRegistryAdapter(
+            self.skill_registry,
+            allowed_skill_ids=allowed_skill_ids,
+        )
+
+    def _skill_adapter_for(self, task: TaskSpec):
+        return self._skill_adapter_for_metadata(task.metadata)
+
+    def _mcp_tools(
+        self,
+        *,
+        allowed_server_ids: frozenset[str] | None = None,
+    ) -> tuple[McpToolAdapter, ...]:
+        if self.mcp_config_store is None:
+            return ()
+        from netsec_v2_contracts import RiskMode
+
+        from .mcp_tool_call import (
+            DefaultMCPExternalToolCaller,
+            MCPExternalToolCallRequest,
+        )
+
+        response = self.mcp_config_store.response()
+        connectors = {
+            str(item.server_id): item
+            for item in getattr(response, "connectors", ())
+            if bool(getattr(item, "enabled", False))
+            and str(getattr(item, "approval_status", "")) == "approved"
+            and str(getattr(item, "availability", "")) == "configured"
+            and (
+                allowed_server_ids is None
+                or str(item.server_id) in allowed_server_ids
+            )
+        }
+        caller = self.mcp_tool_caller or DefaultMCPExternalToolCaller()
+        adapters: list[McpToolAdapter] = []
+        capability_ids: set[str] = set()
+        for tool in getattr(response, "tool_schemas", ()):
+            connector = connectors.get(str(getattr(tool, "server_id", "")))
+            if (
+                connector is None
+                or str(getattr(tool, "availability", ""))
+                != "available_with_server"
+            ):
+                continue
+            capability_id = _mcp_capability_id(
+                str(getattr(tool, "server_id", "")),
+                str(getattr(tool, "tool_name", "")),
+            )
+            if capability_id in capability_ids:
+                continue
+            capability_ids.add(capability_id)
+
+            def invoke(
+                arguments: Mapping[str, Any],
+                *,
+                _caller=caller,
+                _connector=connector,
+                _tool=tool,
+            ) -> Mapping[str, Any]:
+                transport = _caller.call(
+                    _connector,
+                    _tool,
+                    MCPExternalToolCallRequest(
+                        agent_role="host_pentest",
+                        current_phase="runtime_v3",
+                        arguments=dict(arguments),
+                        dry_run=False,
+                        confirmed=True,
+                        risk_mode=RiskMode.OPEN_MODE,
+                        timeout_seconds=remaining_timeout_seconds(30.0),
+                    ),
+                )
+                payload = dict(getattr(transport, "result", {}) or {})
+                return {
+                    "status": (
+                        "ok"
+                        if str(getattr(transport, "status", "")) == "called"
+                        else "error"
+                    ),
+                    "summary": str(
+                        getattr(transport, "error", "")
+                        or payload.get("content")
+                        or payload.get("summary")
+                        or ""
+                    ),
+                    "payload": payload,
+                }
+
+            adapters.append(
+                McpToolAdapter(
+                    capability_id=capability_id,
+                    tool_name=str(getattr(tool, "tool_name", "")),
+                    description=str(
+                        getattr(tool, "description", "")
+                        or getattr(tool, "title", "")
+                        or capability_id
+                    )[:2000],
+                    input_schema=dict(getattr(tool, "input_schema", {}) or {}),
+                    invoke=invoke,
+                    risk=str(getattr(connector, "risk_level", "medium")),
+                    scope_type=_mcp_scope_type(
+                        dict(getattr(tool, "input_schema", {}) or {})
+                    ),
+                    effect_class=_mcp_effect_class(tool, connector),
+                )
+            )
+        return tuple(adapters)

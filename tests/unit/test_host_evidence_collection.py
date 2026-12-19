@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-for sub in ("packages/contracts", "services/api"):
+for sub in ("packages/contracts", "services/control_plane"):
     sys.path.insert(0, str(ROOT / sub))
 
 from netsec_control_plane.host_evidence import collect_evidence_refs  # noqa: E402

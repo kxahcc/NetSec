@@ -2291,7 +2291,7 @@ def _build_proxy_request(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
 def _build_browser_verify(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     url = _required(args, "url")
     script = args.get("script")
-    helper = Path(__file__).resolve().parents[2] / "services" / "web-intel-agent" / "netsec_web_intel_agent" / "browser_verify.py"
+    helper = Path(__file__).resolve().parents[2] / "services" / "web_intel" / "netsec_web_intel_agent" / "browser_verify.py"
     command = [sys.executable, str(helper), "--url", url]
     if script:
         command.extend(["--script", json.dumps(script, ensure_ascii=False)])
@@ -2308,7 +2308,7 @@ def _build_browser_verify(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
 
 def _build_browser_challenge_solve(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     url = _required(args, "url")
-    helper = Path(__file__).resolve().parents[2] / "services" / "web-intel-agent" / "netsec_web_intel_agent" / "browser_verify.py"
+    helper = Path(__file__).resolve().parents[2] / "services" / "web_intel" / "netsec_web_intel_agent" / "browser_verify.py"
     max_wait = _bounded_int(
         args.get("max_wait_seconds"),
         default=15,

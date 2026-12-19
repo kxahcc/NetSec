@@ -9,36 +9,36 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 
 from agent.runtime import (  # noqa: E402
     build_domain_pack_registry,
 )
-from agent.runtime.browser_forensics_pack import (  # noqa: E402
+from agent.tools.browser_forensics_pack import (  # noqa: E402
     inspect_browser_history,
 )
-from agent.runtime.api_contract_pack import (  # noqa: E402
+from agent.tools.api_contract_pack import (  # noqa: E402
     inspect_asyncapi,
     inspect_openapi_diff,
 )
-from agent.runtime.container_config_pack import (  # noqa: E402
+from agent.tools.container_config_pack import (  # noqa: E402
     inspect_compose,
     inspect_dockerfile,
 )
-from agent.runtime.dependency_lock_pack import (  # noqa: E402
+from agent.tools.dependency_lock_pack import (  # noqa: E402
     inspect_sbom,
 )
-from agent.runtime.evidence_artifact_support import (  # noqa: E402
+from agent.verification.evidence_artifact_support import (  # noqa: E402
     redact_evidence_text,
 )
-from agent.runtime.host_baseline_pack import (  # noqa: E402
+from agent.tools.host_baseline_pack import (  # noqa: E402
     inspect_host_linux,
 )
-from agent.runtime.junit_evidence_pack import (  # noqa: E402
+from agent.tools.junit_evidence_pack import (  # noqa: E402
     inspect_junit,
 )
-from agent.runtime.pwn_core_pack import inspect_core  # noqa: E402
-from agent.runtime.sarif_osv_pack import inspect_sarif  # noqa: E402
+from agent.tools.pwn_core_pack import inspect_core  # noqa: E402
+from agent.tools.sarif_osv_pack import inspect_sarif  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionErrorCode,
     ExecutionEnvironmentKind,

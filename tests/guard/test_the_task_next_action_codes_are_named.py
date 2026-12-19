@@ -22,7 +22,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 #: The whole package is migrated, so the package is the unit: any file that writes this field
 #: must write a code.  A prose literal anywhere under here is the defect this guard exists for.
-PRODUCER_PACKAGE = REPO_ROOT / "services" / "api" / "netsec_control_plane"
+PRODUCER_PACKAGE = REPO_ROOT / "services" / "control_plane" / "netsec_control_plane"
 
 
 def _producer_files() -> tuple[Path, ...]:
@@ -36,15 +36,15 @@ def _producer_files() -> tuple[Path, ...]:
 #: Functions that write the field into a task update dict: ``{"next_action": <value>}``.
 UPDATE_PRODUCERS = (
     (
-        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
+        REPO_ROOT / "services" / "control_plane" / "netsec_control_plane" / "app.py",
         "_cancel_host_runtime_tasks",
     ),
     (
-        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
+        REPO_ROOT / "services" / "control_plane" / "netsec_control_plane" / "app.py",
         "_cancel_superseded_stage1_tasks",
     ),
     (
-        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_task_projection.py",
+        REPO_ROOT / "services" / "control_plane" / "netsec_control_plane" / "agent_framework_task_projection.py",
         "_task_specs_for_graph_node",
     ),
 )

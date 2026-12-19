@@ -7,7 +7,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "control_plane"))
 
 from netsec_control_plane.claim_registry import (  # noqa: E402
     channel_registrations,
