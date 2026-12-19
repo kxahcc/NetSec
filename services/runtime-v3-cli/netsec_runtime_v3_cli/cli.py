@@ -45,6 +45,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Root for isolated durable sessions",
     )
     competition.add_argument("--session-id", default="")
+    competition.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume or inspect an existing durable competition session",
+    )
     return parser
 
 
@@ -119,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = CompetitionHarness(manager).run(
                     args.task,
                     session_id=args.session_id,
+                    resume=args.resume,
                 )
             finally:
                 manager.close()

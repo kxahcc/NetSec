@@ -40,6 +40,9 @@ This directory contains maintained design documents that support the root
 - `h-m4-memory-isolation-design.md`: H4.2 design for four memory layers,
   candidate/confirmed trust, evidence-bound promotion, competition and project
   isolation, expiry/delete/audit and safe context projection.
+- `h-m5-competition-headless-design.md`: H5.1 design for competition execution
+  selection, multi-Role delegation, official evaluator feedback, resumable
+  paused sessions, persistent deadlines and the bounded result bundle.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent

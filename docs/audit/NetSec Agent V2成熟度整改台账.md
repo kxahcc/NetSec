@@ -5472,6 +5472,64 @@ D-05 把“四层 scope + 策略 + 证据提升 + 删除过期审计”落到统
   contracts：`58 passed`。
 - Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
 
+### R286 H5.1 Competition Headless、官方反馈闭环与可恢复结果 Bundle 收口（2026-12-19）
+
+H5.1 的根因不是再写一套竞赛 solver，而是旧 headless 路径还没有真正成为 Runtime V3
+Preset/Role/AgentInstance 组合：竞赛 manifest 不能声明起始 Preset/Role，hydrated task 仍会隐式落到
+`general/lab`；evaluator-pending 被 ChallengeSession 压成终态 `partial`，重启后无法续跑；wall deadline
+只保存在内存/单次调用中、重启会重置；恢复 Running 会话时子进程没有传 `--resume`；headless 未接入
+H4.2 的 session-local MemoryPort；竞赛退出仅携带若干路径，没有可审计的官方 verdict、attempt trace、
+AgentInstance provenance 与指标 bundle。本轮只补这些合同缺口，不向 Kernel 增加竞赛分支。
+
+实现内容：
+
+- 声明式执行绑定：`CompetitionTaskSpec` 增加可选 `execution`（默认 `main/main_agent`）与
+  `limits` 覆盖，并由 versioned Harness Registry 在创建 session/stage 之前校验
+  Preset×Role×task_type×`target_context=competition`×`continuity_mode=single_run`；竞赛 hydrate
+  写入 competition/challenge/work_session metadata，不再回落到 lab/general。正则提取在配置边界
+  校验 pattern 语法并拒绝非 regex 模式携带 pattern；resume 从持久化 hydrated challenge 读取冻结的
+  execution/extraction/target 与 workspace seed，终态已有 bundle 时直接幂等读取，后续修改原 manifest
+  不会改写已有 Run 的 provenance 或答案提取口径；
+- 统一 Harness 执行：`HeadlessRunner` 通过 `ExecutionSelection` 应用 Registry 解析结果，竞赛根
+  Agent 可为 `main_agent` 并沿正常 `InProcessDelegationPort` 调度专业 Role；session-local SQLite
+  `MemoryPort` 同时注入根 Kernel 与委派端口，竞赛跨 Run 记忆仍默认关闭；官方
+  `submit_solution`/Evaluator 继续由原 OutcomeContract、TerminationEvaluator 与 Kernel 执行，
+  rejected/pending/unknown 反馈进入下一轮 ModelVisibleContext，模型 FINISH 不能覆盖 rejected；
+- 可恢复会话：`SessionStatus.paused` 成为非终态；暂停/evaluator-pending 保留数据库、
+  artifacts、workspace 与 hydrated challenge staging；resume 走同一 AgentKernel 事件/checkpoint
+  恢复并传 `resume=true`，已有工作区文件不被再次 seed 覆盖；`session.json` 持久化绝对 UTC
+  `wall_deadline_at`，恢复只获得剩余时间，过期会话在启动新模型调用前以 failed/exit 20 收口，
+  不再保留旧 paused/partial exit code；恢复 Running 子进程显式传 `--resume`，无 DB 的 queued/
+  running manifest 才允许从干净首次执行开始；
+- 竞赛结果 bundle：新增 typed `netsec.runtime_v3_competition_bundle/1`，原子写入会话根
+  `competition_bundle.json`，投影 challenge/session/run、官方 verdict 与有序 evaluator attempts、
+  冻结 Preset/Role/TargetContext/ContinuityMode/profile hash、根/子 AgentInstance、Run 指标、
+  结果/报告/DB/workspace/artifact 路径；不复制 secret、provider headers、原始 TaskSpec metadata、
+  full transcript、raw tool output 或 raw submission body。staging 仅在该终态 bundle 成功写出后清理，
+  paused/interrupted 保留；
+- 工程边界：`headless.py` 537 行、`headless_providers.py` 349 行、
+  `challenge_process_runner.py` 135 行、`challenge_session.py` 610 行、`competition.py` 443 行、
+  `competition_results.py` 159 行、`competition_bundle.py` 410 行；新增机械规模门禁，避免再向
+  单文件堆回 provider、进程、session、结果提取与 bundle 逻辑。
+
+定向验证：
+
+- 新增 `test_runtime_v3_competition_h51.py`（6 个用例）：多 Role 竞赛 golden trace（main 调度
+  cryptography/reverse，rejected 反馈驱动第二次 accepted 提交）；pending 会话跨 manager 重建后
+  恢复且不覆盖 workspace；持久 wall deadline 跨恢复不重置；rejected 后模型 FINISH 不能伪造成功；
+  CTF Preset/Role、limit override、非法 Role/Preset/regex 边界；CLI 模块机械规模门禁；
+- 扩展 `test_runtime_v3_competition_harness.py` 的 CLI 端到端用例，覆盖 `competition --resume
+  --session-id` 对终态 session 的幂等 bundle 回收；既有 headless/challenge-session 硬超时 kill、
+  取消、隔离、保留和恢复用例全部保持通过；
+- H5.1 + headless + ChallengeSession + Competition 最终增量定向回归 `28 passed`（此前包含
+  plan/architecture 的组合定向回归 `80 passed`）；拆分/冻结 provenance 的最终改动均包含在
+  `28 passed` 中；
+- Runtime V3 全量（最终 CLI 子模块拆分前的 H5.1 主干）：`788 passed, 2 skipped`（排除会受整套
+  测试 CPU 争用影响的 RSA 16K 位单次模幂时序断言；该断言独立执行 `1 passed in 5.47s`，且本轮
+  未修改该能力代码）；最终子模块拆分影响面由上述 `28 passed` 与 docs/architecture `58 passed` 覆盖；
+- `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
+  contracts：`58 passed`；Ruff、compileall、`git diff --check` 通过；未使用 live run 做集成调试。
+
 ### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
 
 `reporting.py` 仍同时承载报告 DTO、旧 snapshot 兼容、事实投影、正文生成和 Markdown

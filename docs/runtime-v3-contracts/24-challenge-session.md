@@ -31,6 +31,7 @@ Each session writes `session.json` with:
 - isolation root;
 - retention policy;
 - created/updated timestamps;
+- persisted absolute wall deadline (`wall_deadline_at`);
 - normalized run result paths and status;
 - truthful error text.
 
@@ -40,12 +41,22 @@ through its original challenge source.
 ## Lifecycle
 
 ```text
-queued -> running -> succeeded | partial | failed | cancelled
+queued -> running -> paused -> queued -> running -> succeeded | partial | failed | cancelled
+                    +-> succeeded | partial | failed | cancelled
                     |
                     +-> cancelling -> cancelled
 ```
 
 - `queued` and `running` manifests are resubmitted after restart.
+- `paused` is a non-terminal resumable state (for example official evaluator
+  pending). It is not collapsed into terminal `partial`; restart leaves it
+  paused until an explicit resume or cancellation.
+- resume starts a bounded queued attempt against the same session/Run state and
+  passes `resume=true` through the headless boundary. The Run reattaches to its
+  own events/checkpoint instead of creating a fresh run.
+- resume never overwrites files already present in the isolated workspace.
+- paused sessions retain their database, artifacts, workspace and hydrated
+  challenge source until resume or cancellation.
 - `cancelling` is finalized as cancelled after restart rather than silently
   rerun.
 - a missing challenge source becomes a failed recovered session.
@@ -70,8 +81,12 @@ or shell workspaces, artifacts or reports.
 ## Limits and cancellation
 
 Each challenge retains its own `max_steps` and wall-time limit. The manager
-records a terminal failed lifecycle with `deadline exceeded` when a non-cancelled
-run returns at or after its wall-time deadline.
+writes an absolute UTC `wall_deadline_at` when a session is created and preserves
+it through pauses and process restarts. Resume receives only the remaining
+time; an already-expired session becomes failed with `deadline_exceeded` before
+another model call is started. A non-cancelled run that returns after the
+persisted deadline is normalized to failed with exit code 20 and the same
+truthful reason rather than preserving a stale paused or partial exit code.
 
 Cancellation first cancels a queued future. Production session execution uses a
 killable child process: a blocked model/provider/tool cannot outlive the session
@@ -95,8 +110,10 @@ partial, failed and cancelled terminal paths.
 ## Concurrency and recovery
 
 Scheduling uses a bounded thread pool. Each execution has independent Kernel,
-Store, ToolRuntime state and workspace. Restart recovery scans durable manifests,
-does not recover terminal sessions, and preserves cancellation intent.
+event Store, memory Store, ToolRuntime state and workspace. Restart recovery
+scans durable manifests, does not rerun terminal sessions or auto-resume paused
+sessions, preserves cancellation intent, and reattaches queued/running sessions
+to an existing durable Run when one is present.
 
 Recovery source files are challenge configuration, not prior chat prose. A
 session is never reconstructed from model memory or an unbound external target.

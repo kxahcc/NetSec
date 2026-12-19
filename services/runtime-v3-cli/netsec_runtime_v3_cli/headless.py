@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import sqlite3
@@ -9,7 +8,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Literal, Mapping, Protocol
+from typing import Any, Callable, Literal, Mapping
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,43 +32,65 @@ _ensure_runtime_paths()
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     AdapterEvaluator,
     AgentKernel,
-    ArtifactStore,
     EvidenceLedger,
-    InMemoryApprovalGate,
-    InProcessDelegationPort,
-    ModelProviderAdapter,
-    PolicyEngine,
     RuntimeV3SQLiteStore,
     RuntimeV3ContextBuilder,
     RuntimeV3HarnessRegistry,
     RuntimeV3ViewModelProjector,
-    ScopeEnvelope,
-    ToolRuntime,
-    ToolRuntimeAdapter,
-    build_domain_pack_registry,
+    SQLiteMemoryPort,
     default_runtime_v3_harness_registry,
     default_runtime_v3_domain_agents,
 )
-from netsec_agent_framework.runtime_v3.errors import (  # noqa: E402
-    DeadlineExceededError,
-    ProviderUnavailableError,
-)
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
-    AgentAction,
-    CapabilityDescriptor,
-    EvaluatorFeedback,
-    ExecutionEnvironmentKind,
-    ExecutionEnvironmentSpec,
-    ModelVisibleContext,
-    Observation,
+    ContinuityMode,
     RunStatus,
     RunEventType,
     TaskAdapterSpec,
     TaskSpec,
+    TargetContext,
     TerminationReason,
-    VerificationResult,
 )
+
+from .headless_providers import (  # noqa: E402
+    ConstantEvaluator,
+    ConstantVerifier,
+    DeadlineModel,
+    NullEvaluator,
+    NullTools,
+    ProviderBundle,
+    ProviderFactory,
+    ScriptedModel,
+    build_provider_bundle,
+    spec_safe as _spec_safe,
+)
+
+__all__ = [
+    "ConstantEvaluator",
+    "ConstantVerifier",
+    "DeadlineModel",
+    "ExecutionSelection",
+    "HeadlessChallenge",
+    "HeadlessInfrastructureError",
+    "HeadlessPersistenceError",
+    "HeadlessResult",
+    "HeadlessRunner",
+    "LimitConfig",
+    "LoadedHeadlessChallenge",
+    "NullEvaluator",
+    "NullTools",
+    "PathConfig",
+    "ProviderBundle",
+    "ProviderFactory",
+    "ScriptedModel",
+    "apply_execution_selection",
+    "build_provider_bundle",
+    "clear_control",
+    "control_file",
+    "exit_code_for",
+    "load_challenge",
+    "request_control",
+]
 
 
 class _Frozen(BaseModel):
@@ -87,12 +108,31 @@ class LimitConfig(_Frozen):
     wall_time_seconds: int = Field(default=3600, ge=1, le=86400)
 
 
+class ExecutionSelection(_Frozen):
+    """Optional declarative Preset/Role binding for a headless Run."""
+
+    preset_id: str = Field(default="", max_length=160)
+    role: str = Field(default="", max_length=160)
+    target_context: TargetContext | None = None
+    continuity_mode: ContinuityMode | None = None
+
+    @property
+    def configured(self) -> bool:
+        return bool(
+            self.preset_id
+            or self.role
+            or self.target_context is not None
+            or self.continuity_mode is not None
+        )
+
+
 class HeadlessChallenge(_Frozen):
     schema_version: Literal["netsec.runtime_v3_headless/1"] = (
         "netsec.runtime_v3_headless/1"
     )
     run_id: str = Field(min_length=1, max_length=200)
     task: TaskAdapterSpec
+    execution: ExecutionSelection = Field(default_factory=ExecutionSelection)
     provider: dict[str, Any] = Field(default_factory=dict)
     paths: PathConfig = Field(default_factory=PathConfig)
     limits: LimitConfig = Field(default_factory=LimitConfig)
@@ -109,18 +149,6 @@ class LoadedHeadlessChallenge:
 
 
 @dataclass(frozen=True)
-class ProviderBundle:
-    model: Any
-    tools: Any
-    capabilities: tuple[CapabilityDescriptor, ...] = ()
-    verifier: Any | None = None
-    evaluator: Any | None = None
-    judge: Any | None = None
-    evidence_ledger: EvidenceLedger | None = None
-    delegation_port: Any | None = None
-
-
-@dataclass(frozen=True)
 class HeadlessResult:
     run_id: str
     status: RunStatus
@@ -133,102 +161,12 @@ class HeadlessResult:
     answer: str = ""
 
 
-class ProviderFactory(Protocol):
-    def __call__(
-        self,
-        config: Mapping[str, Any],
-        *,
-        task: TaskSpec,
-        secrets: Mapping[str, str],
-        mcp_tools: tuple[dict[str, Any], ...],
-    ) -> ProviderBundle: ...
-
-
 class HeadlessInfrastructureError(RuntimeError):
     """Execution infrastructure failed before a Runtime V3 run was created."""
 
 
 class HeadlessPersistenceError(RuntimeError):
     """Artifact persistence failed after Runtime V3 had already created the run."""
-
-
-class NullTools:
-    def execute(
-        self,
-        run_id: str,
-        step: int,
-        action: AgentAction,
-        task: TaskSpec,
-    ) -> Observation:
-        raise AssertionError("tool execution is not configured")
-
-
-class ScriptedModel:
-    def __init__(self, actions: list[AgentAction]) -> None:
-        self.actions = list(actions)
-
-    def decide(
-        self,
-        context: ModelVisibleContext,
-        capabilities: tuple[CapabilityDescriptor, ...],
-    ) -> AgentAction:
-        if not self.actions:
-            raise ProviderUnavailableError("scripted action queue exhausted")
-        return self.actions.pop(0)
-
-
-class DeadlineModel:
-    def __init__(self, model: Any, *, deadline: float) -> None:
-        self.model = model
-        self.deadline = deadline
-        self.last_usage: dict[str, int] = {}
-
-    def decide(
-        self,
-        context: ModelVisibleContext,
-        capabilities: tuple[CapabilityDescriptor, ...],
-    ) -> AgentAction:
-        if time.monotonic() >= self.deadline:
-            raise DeadlineExceededError("headless wall-time limit exceeded")
-        action = self.model.decide(context, capabilities)
-        self.last_usage = dict(getattr(self.model, "last_usage", {}) or {})
-        return action
-
-
-class ConstantVerifier:
-    def __init__(self, status: str) -> None:
-        self.status = status
-
-    def verify(
-        self,
-        task: TaskSpec,
-        action: AgentAction,
-        observations: tuple[Observation, ...],
-    ) -> VerificationResult:
-        return VerificationResult(status=self.status)
-
-
-class NullEvaluator:
-    def submit(
-        self,
-        task: TaskSpec,
-        action: AgentAction,
-        observations: tuple[Observation, ...],
-    ) -> EvaluatorFeedback:
-        return EvaluatorFeedback(status="unreachable", message="no evaluator configured")
-
-
-class ConstantEvaluator:
-    def __init__(self, status: str) -> None:
-        self.status = status
-
-    def submit(
-        self,
-        task: TaskSpec,
-        action: AgentAction,
-        observations: tuple[Observation, ...],
-    ) -> EvaluatorFeedback:
-        return EvaluatorFeedback(status=self.status, message=f"evaluator {self.status}")
 
 
 def _parse_env(path: Path) -> dict[str, str]:
@@ -302,187 +240,6 @@ def clear_control(
     return True
 
 
-def _scripted_bundle(
-    config: Mapping[str, Any],
-    *,
-    task: TaskSpec,
-    secrets: Mapping[str, str],
-    mcp_tools: tuple[dict[str, Any], ...],
-) -> ProviderBundle:
-    del task, secrets, mcp_tools
-    actions = [AgentAction.model_validate(item) for item in config.get("actions", [])]
-    status = str(config.get("verification_status") or "accepted")
-    return ProviderBundle(
-        model=ScriptedModel(actions),
-        tools=NullTools(),
-        verifier=ConstantVerifier(status),
-        evaluator=(
-            ConstantEvaluator(str(config["evaluator_status"]))
-            if config.get("evaluator_status")
-            else None
-        ),
-        evidence_ledger=EvidenceLedger(),
-    )
-
-
-def _plugin_bundle(
-    config: Mapping[str, Any],
-    *,
-    task: TaskSpec,
-    secrets: Mapping[str, str],
-    mcp_tools: tuple[dict[str, Any], ...],
-) -> ProviderBundle:
-    module_name = str(config.get("module") or "")
-    attribute = str(config.get("attribute") or "build_provider")
-    if not module_name:
-        raise ValueError("provider.module is required")
-    factory: ProviderFactory = getattr(importlib.import_module(module_name), attribute)
-    return factory(
-        config,
-        task=task,
-        secrets=secrets,
-        mcp_tools=mcp_tools,
-    )
-
-
-def _openai_compatible_bundle(
-    config: Mapping[str, Any],
-    *,
-    task: TaskSpec,
-    secrets: Mapping[str, str],
-    mcp_tools: tuple[dict[str, Any], ...],
-) -> ProviderBundle:
-    del mcp_tools
-    for key, value in secrets.items():
-        os.environ.setdefault(str(key), str(value))
-    from .portable_model import PortableActionModel, PortableObjectiveVerifier, PortableOpenAIProvider
-
-    base_url = str(config.get("base_url") or "").strip()
-    model_name = str(config.get("model") or "").strip()
-    if not base_url or not model_name:
-        raise ValueError("openai_compatible provider requires base_url and model")
-    provider = PortableOpenAIProvider(
-        base_url=base_url,
-        model=model_name,
-        api_path=str(config.get("api_path") or "/chat/completions"),
-        api_key_env=str(config.get("api_key_env") or ""),
-        headers=(
-            dict(config.get("headers") or {})
-            if isinstance(config.get("headers"), Mapping)
-            else None
-        ),
-        timeout_seconds=float(config.get("timeout_seconds") or 120),
-    )
-    base_dir = Path(str(config.get("_base_dir") or Path.cwd())).resolve()
-    workspace = Path(
-        str(config.get("_workspace_directory") or (base_dir / "workspace"))
-    ).resolve()
-    artifact_directory = Path(
-        str(config.get("_artifact_directory") or (base_dir / "artifacts"))
-    ).resolve()
-    workspace.mkdir(parents=True, exist_ok=True)
-    artifact_directory.mkdir(parents=True, exist_ok=True)
-    raw_environment = config.get("environment")
-    environment = (
-        ExecutionEnvironmentSpec.model_validate(raw_environment)
-        if isinstance(raw_environment, Mapping)
-        else ExecutionEnvironmentSpec(
-            environment_id="portable-openai",
-            kind=ExecutionEnvironmentKind.LOCAL_VM,
-            workspace=str(workspace),
-        )
-    )
-    if not environment.workspace:
-        environment = environment.model_copy(update={"workspace": str(workspace)})
-    registry = build_domain_pack_registry(
-        workspace=workspace,
-        allowed_pack_ids=(
-            tuple(str(item) for item in environment.limits.get("allowed_packs", ()))
-            if isinstance(environment.limits.get("allowed_packs"), (list, tuple))
-            else None
-        ),
-    )
-    runtime = ToolRuntime(
-        registry=registry,
-        environment=environment,
-        policy=PolicyEngine(
-            scope=ScopeEnvelope((task.target,) if task.target else ()),
-            workspace=workspace,
-        ),
-        artifacts=ArtifactStore(artifact_directory / _spec_safe(task.task_id)),
-        approvals=InMemoryApprovalGate(
-            auto_approve=bool(config.get("auto_approve", True))
-        ),
-    )
-    ledger = EvidenceLedger()
-    model = ModelProviderAdapter(
-        call=PortableActionModel(provider),
-        max_attempts=2,
-    )
-    tool_runtime = ToolRuntimeAdapter(runtime)
-    capabilities = registry.capabilities_for_task(task)
-    domain_agents = default_runtime_v3_domain_agents()
-    default_harness = default_runtime_v3_harness_registry()
-    harness_registry = RuntimeV3HarnessRegistry(
-        presets=default_harness.presets,
-        domain_agents=domain_agents,
-    )
-    delegation = InProcessDelegationPort(
-        model=model,
-        tools=tool_runtime,
-        capabilities=capabilities,
-        domain_agents=domain_agents,
-        harness_registry=harness_registry,
-        evidence_ledger=ledger,
-    )
-    return ProviderBundle(
-        model=model,
-        tools=tool_runtime,
-        capabilities=capabilities,
-        verifier=PortableObjectiveVerifier(provider),
-        evidence_ledger=ledger,
-        delegation_port=delegation,
-    )
-
-
-def _spec_safe(value: str) -> str:
-    import re
-
-    return re.sub(r"[^A-Za-z0-9_.-]+", "-", value)[:120].strip("-") or "run"
-
-
-def build_provider_bundle(
-    config: Mapping[str, Any],
-    *,
-    task: TaskSpec,
-    secrets: Mapping[str, str],
-    mcp_tools: tuple[dict[str, Any], ...],
-) -> ProviderBundle:
-    provider_type = str(config.get("type") or "scripted")
-    if provider_type == "scripted":
-        return _scripted_bundle(
-            config,
-            task=task,
-            secrets=secrets,
-            mcp_tools=mcp_tools,
-        )
-    if provider_type in {"openai", "openai_compatible"}:
-        return _openai_compatible_bundle(
-            config,
-            task=task,
-            secrets=secrets,
-            mcp_tools=mcp_tools,
-        )
-    if provider_type in {"python_module", "plugin"}:
-        return _plugin_bundle(
-            config,
-            task=task,
-            secrets=secrets,
-            mcp_tools=mcp_tools,
-        )
-    raise ValueError(f"unsupported provider type: {provider_type}")
-
-
 def _atomic_write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -499,6 +256,47 @@ def exit_code_for(status: RunStatus) -> int:
     if status in {RunStatus.PARTIAL, RunStatus.PAUSED}:
         return 10
     return 20
+
+
+def apply_execution_selection(
+    task: TaskSpec,
+    registry: RuntimeV3HarnessRegistry,
+    selection: ExecutionSelection,
+) -> TaskSpec:
+    if not selection.configured:
+        return registry.apply_task(task)
+    resolved = registry.apply_task(
+        task,
+        agent_role=selection.role,
+        preset_id=selection.preset_id,
+        target_context=selection.target_context,
+        continuity_mode=selection.continuity_mode,
+        adapter_id=task.adapter_id,
+    )
+    profile = resolved.agent_profile
+    if profile is None:
+        raise ValueError("headless execution selection did not resolve an AgentProfile")
+    checks = (
+        (selection.preset_id, profile.preset_id, "preset_id"),
+        (selection.role, profile.role, "role"),
+        (
+            selection.target_context.value if selection.target_context else "",
+            profile.target_context.value if profile.target_context else "",
+            "target_context",
+        ),
+        (
+            selection.continuity_mode.value if selection.continuity_mode else "",
+            profile.continuity_mode.value if profile.continuity_mode else "",
+            "continuity_mode",
+        ),
+    )
+    for requested, actual, label in checks:
+        if requested and requested != actual:
+            raise ValueError(
+                f"headless execution {label} {requested!r} does not match "
+                f"the adapter AgentProfile value {actual!r}"
+            )
+    return resolved
 
 
 class HeadlessRunner:
@@ -544,6 +342,12 @@ class HeadlessRunner:
             raise HeadlessInfrastructureError(
                 f"filesystem initialization failed: {exc}"
             ) from exc
+        agent_registry = domain_agent_registry or default_runtime_v3_domain_agents()
+        default_harness = default_runtime_v3_harness_registry()
+        harness_registry = RuntimeV3HarnessRegistry(
+            presets=default_harness.presets,
+            domain_agents=agent_registry,
+        )
         task = config.task.compile_task(task_id=f"task-{config.run_id}")
         if not bool(config.provider.get("operator_channel", False)):
             task = task.model_copy(
@@ -555,13 +359,7 @@ class HeadlessRunner:
                     )
                 }
             )
-        agent_registry = domain_agent_registry or default_runtime_v3_domain_agents()
-        default_harness = default_runtime_v3_harness_registry()
-        harness_registry = RuntimeV3HarnessRegistry(
-            presets=default_harness.presets,
-            domain_agents=agent_registry,
-        )
-        task = harness_registry.apply_task(task)
+        task = apply_execution_selection(task, harness_registry, config.execution)
         if not task.agent_instance_id:
             task = task.model_copy(
                 update={"agent_instance_id": f"{config.run_id}-root"}
@@ -569,17 +367,25 @@ class HeadlessRunner:
         context_builder = RuntimeV3ContextBuilder().with_role_catalog(
             agent_registry.role_catalog()
         )
+        try:
+            memory_port = SQLiteMemoryPort(database_path.with_name("memory.sqlite3"))
+        except (OSError, sqlite3.Error) as exc:
+            raise HeadlessInfrastructureError(
+                f"memory store initialization failed: {exc}"
+            ) from exc
         bundle = provider_builder(
             {
                 **config.provider,
                 "_base_dir": str(base),
                 "_workspace_directory": str(workspace),
                 "_artifact_directory": str(artifact_dir),
+                "_memory_port": memory_port,
             },
             task=task,
             secrets=challenge.secret_values,
             mcp_tools=config.mcp_tools,
         )
+        runtime_memory = bundle.memory or memory_port
         evaluator = (
             bundle.evaluator
             if bundle.evaluator is not None
@@ -618,20 +424,41 @@ class HeadlessRunner:
                     ),
                     None,
                 )
-                if latest_state is None or latest_state.event_type == RunEventType.RUN_RESUMED:
+                if (
+                    latest_state is not None
+                    and latest_state.event_type == RunEventType.RUN_RESUMED
+                ):
                     raise ValueError("headless run is already active")
-                if latest_state.event_type == RunEventType.RUN_CANCELLED:
-                    raise ValueError("cancelled headless run cannot be resumed")
-                store.append_event(
-                    config.run_id,
-                    RunEventType.RUN_RESUMED,
-                    {
-                        "event_cursor": latest_state.sequence,
-                        "resume_reason": "headless_operator_resume",
-                    },
-                    actor="operator",
-                    idempotency_key=f"headless-resume:{latest_state.sequence}",
-                )
+                mark_resumed = False
+                if latest_state is not None:
+                    if latest_state.event_type == RunEventType.RUN_CANCELLED:
+                        raise ValueError("cancelled headless run cannot be resumed")
+                    if latest_state.event_type == RunEventType.RUN_PAUSED:
+                        mark_resumed = True
+                    elif latest_state.event_type == RunEventType.RUN_FINISHED:
+                        finished_status = str(
+                            latest_state.payload.get("status") or ""
+                        )
+                        if finished_status == RunStatus.SUCCEEDED.value:
+                            mark_resumed = False
+                        elif finished_status == RunStatus.PARTIAL.value:
+                            mark_resumed = True
+                        else:
+                            raise ValueError(
+                                "headless run is terminal and cannot be resumed"
+                            )
+                if mark_resumed:
+                    assert latest_state is not None
+                    store.append_event(
+                        config.run_id,
+                        RunEventType.RUN_RESUMED,
+                        {
+                            "event_cursor": latest_state.sequence,
+                            "resume_reason": "headless_operator_resume",
+                        },
+                        actor="operator",
+                        idempotency_key=f"headless-resume:{latest_state.sequence}",
+                    )
                 clear_control(challenge, "pause")
 
             def requested_control(_run_id: str, _step: int) -> str | None:
@@ -657,6 +484,7 @@ class HeadlessRunner:
                 delegation_port=bundle.delegation_port,
                 judge=bundle.judge,
                 evidence_ledger=bundle.evidence_ledger or EvidenceLedger(),
+                memory=runtime_memory,
                 event_store=store,
                 max_steps=configured_max_steps,
                 context_builder=context_builder,

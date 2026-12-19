@@ -3,27 +3,23 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
-import subprocess
-import sys
 import threading
-import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Mapping
 
-import yaml
-import netsec_agent_framework
-import netsec_runtime_v3_contracts
 from pydantic import BaseModel, ConfigDict, Field
 
-from netsec_runtime_v3_contracts import RunStatus, TerminationReason
-
+from .challenge_process_runner import (
+    SubprocessHeadlessRunner as SubprocessHeadlessRunner,
+)
 from .headless import (
     HeadlessInfrastructureError,
     HeadlessPersistenceError,
@@ -35,6 +31,14 @@ from .headless import (
     load_challenge,
 )
 
+__all__ = [
+    "ChallengeSessionManager",
+    "ChallengeSessionRecord",
+    "SessionRetention",
+    "SessionStatus",
+    "SubprocessHeadlessRunner",
+]
+
 
 SESSION_SCHEMA_VERSION = "netsec.runtime_v3_challenge_session/1"
 _SAFE_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
@@ -44,9 +48,27 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _deadline_after(seconds: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=int(seconds))).isoformat()
+
+
+def _parse_timestamp(value: str) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 class SessionStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
+    PAUSED = "paused"
     CANCELLING = "cancelling"
     SUCCEEDED = "succeeded"
     PARTIAL = "partial"
@@ -84,117 +106,10 @@ class ChallengeSessionRecord(BaseModel):
     retention: SessionRetention = Field(default_factory=SessionRetention)
     created_at: str
     updated_at: str
+    wall_deadline_at: str = ""
     result: dict[str, Any] = Field(default_factory=dict)
     error: str = ""
     workspace_seed: dict[str, str] = Field(default_factory=dict)
-
-
-class SubprocessHeadlessRunner:
-    """Run one challenge in a killable child process with a hard wall deadline."""
-
-    def run(
-        self,
-        challenge: LoadedHeadlessChallenge,
-        *,
-        provider_builder: Any,
-        cancel_event: threading.Event,
-    ) -> HeadlessResult:
-        del provider_builder
-        runtime_config = challenge.base_dir / ".runtime-challenge.yaml"
-        runtime_config.write_text(
-            yaml.safe_dump(
-                challenge.config.model_dump(mode="json"),
-                sort_keys=True,
-                allow_unicode=True,
-            ),
-            encoding="utf-8",
-        )
-        command = [
-            sys.executable,
-            "-m",
-            "netsec_runtime_v3_cli.cli",
-            "run",
-            "--task",
-            str(runtime_config),
-        ]
-        python_paths = (
-            Path(__file__).resolve().parents[1],
-            Path(netsec_agent_framework.__file__).resolve().parents[1],
-            Path(netsec_runtime_v3_contracts.__file__).resolve().parents[1],
-        )
-        environment = dict(os.environ)
-        existing_paths = environment.get("PYTHONPATH", "")
-        environment["PYTHONPATH"] = os.pathsep.join(
-            dict.fromkeys(
-                (
-                    *(str(path) for path in python_paths),
-                    *((existing_paths,) if existing_paths else ()),
-                )
-            )
-        )
-        process = subprocess.Popen(
-            command,
-            cwd=challenge.base_dir,
-            env=environment,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        deadline = time.monotonic() + challenge.config.limits.wall_time_seconds
-        forced_status: RunStatus | None = None
-        forced_reason: TerminationReason | None = None
-        while process.poll() is None:
-            if cancel_event.is_set():
-                forced_status = RunStatus.CANCELLED
-                forced_reason = TerminationReason.CANCELLED
-                break
-            if time.monotonic() >= deadline:
-                forced_status = RunStatus.FAILED
-                forced_reason = TerminationReason.DEADLINE_EXCEEDED
-                break
-            time.sleep(0.05)
-        if forced_status is not None:
-            process.kill()
-        stdout, stderr = process.communicate()
-        database_path = (
-            challenge.base_dir / challenge.config.paths.database
-        ).resolve()
-        artifact_dir = (
-            challenge.base_dir / challenge.config.paths.artifacts
-        ).resolve()
-        result_path = artifact_dir / "result.json"
-        report_path = artifact_dir / "report.md"
-        if forced_status is not None:
-            return HeadlessResult(
-                run_id=challenge.config.run_id,
-                status=forced_status,
-                reason=forced_reason or TerminationReason.PLATFORM_FAILED,
-                exit_code=20,
-                database_path=str(database_path),
-                result_path=str(result_path),
-                report_path=str(report_path),
-                report_status="failed"
-                if forced_status == RunStatus.FAILED
-                else "pending",
-            )
-        try:
-            payload = json.loads(stdout)
-        except json.JSONDecodeError as exc:
-            raise HeadlessInfrastructureError(
-                "headless subprocess returned invalid JSON: "
-                f"{stdout[-500:]}; stderr={stderr[-500:]}"
-            ) from exc
-        return HeadlessResult(
-            run_id=str(payload["run_id"]),
-            status=RunStatus(str(payload["status"])),
-            reason=TerminationReason(str(payload["reason"])),
-            exit_code=int(payload["exit_code"]),
-            database_path=str(payload["database_path"]),
-            result_path=str(payload["result_path"]),
-            report_path=str(payload["report_path"]),
-            report_status=str(payload["report_status"]),
-            answer=str(payload.get("answer") or ""),
-        )
 
 
 class ChallengeSessionManager:
@@ -227,7 +142,6 @@ class ChallengeSessionManager:
         self._futures: dict[str, Future[ChallengeSessionRecord]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._loaded: dict[str, LoadedHeadlessChallenge] = {}
-        self._started_monotonic: dict[str, float] = {}
         if recover_on_start:
             self.recover_sessions()
 
@@ -320,6 +234,11 @@ class ChallengeSessionManager:
             if workspace_seed is not None
             else (existing.workspace_seed if existing is not None else {})
         )
+        wall_deadline_at = (
+            existing.wall_deadline_at
+            if existing is not None and existing.wall_deadline_at
+            else _deadline_after(loaded.config.limits.wall_time_seconds)
+        )
         record = ChallengeSessionRecord(
             session_id=chosen_id,
             challenge_id=challenge_id,
@@ -332,6 +251,8 @@ class ChallengeSessionManager:
             ),
             created_at=existing.created_at if existing is not None else timestamp,
             updated_at=timestamp,
+            wall_deadline_at=wall_deadline_at,
+            result=existing.result if existing is not None else {},
             workspace_seed=seed_values,
         )
         cancel_event = threading.Event()
@@ -345,6 +266,7 @@ class ChallengeSessionManager:
                 self._run_session,
                 chosen_id,
                 cancel_event,
+                resume,
             )
         return record
 
@@ -352,6 +274,7 @@ class ChallengeSessionManager:
         self,
         session_id: str,
         cancel_event: threading.Event,
+        resume: bool = False,
     ) -> ChallengeSessionRecord:
         self._update(session_id, status=SessionStatus.RUNNING, error="")
         with self._lock:
@@ -359,50 +282,127 @@ class ChallengeSessionManager:
             current = self._records[session_id]
             retention = current.retention
             workspace_seed = dict(current.workspace_seed)
-            started = time.monotonic()
-            self._started_monotonic[session_id] = started
-        try:
-            self._seed_workspace(session_id, workspace_seed)
-            result = self.runner.run(
-                loaded,
-                provider_builder=self.provider_builder,
-                cancel_event=cancel_event,
-            )
-        except (HeadlessInfrastructureError, HeadlessPersistenceError) as exc:
+            deadline = _parse_timestamp(current.wall_deadline_at)
+            if deadline is None:
+                deadline = datetime.now(timezone.utc) + timedelta(
+                    seconds=loaded.config.limits.wall_time_seconds
+                )
+                current = current.model_copy(
+                    update={"wall_deadline_at": deadline.isoformat()}
+                )
+                self._records[session_id] = current
+                self._write_record(current, self._manifest_path(session_id))
+        remaining = (
+            deadline - datetime.now(timezone.utc)
+        ).total_seconds()
+        if remaining <= 0:
             self._cleanup_terminal(session_id, retention=retention)
+            failed_result = dict(current.result)
+            failed_result.update(
+                {
+                    "run_status": "failed",
+                    "run_reason": "deadline_exceeded",
+                    "exit_code": 20,
+                }
+            )
             return self._update(
                 session_id,
                 status=SessionStatus.FAILED,
+                result=failed_result,
+                error=(
+                    "ChallengeSession deadline exceeded before resume: "
+                    f"{current.wall_deadline_at}"
+                ),
+            )
+        effective_loaded = LoadedHeadlessChallenge(
+            config=loaded.config.model_copy(
+                update={
+                    "limits": loaded.config.limits.model_copy(
+                        update={
+                            "wall_time_seconds": max(1, math.ceil(remaining)),
+                        }
+                    )
+                }
+            ),
+            base_dir=loaded.base_dir,
+            secret_values=loaded.secret_values,
+            source_path=loaded.source_path,
+        )
+        try:
+            self._seed_workspace(
+                session_id,
+                workspace_seed,
+                overwrite=not resume,
+            )
+            database_path = (
+                self._session_dir(session_id) / loaded.config.paths.database
+            ).resolve()
+            run_resume = bool(resume and database_path.is_file())
+            result = self.runner.run(
+                effective_loaded,
+                provider_builder=self.provider_builder,
+                cancel_event=cancel_event,
+                resume=run_resume,
+            )
+        except (HeadlessInfrastructureError, HeadlessPersistenceError) as exc:
+            self._cleanup_terminal(session_id, retention=retention)
+            failed_result = dict(current.result)
+            failed_result.update(
+                {
+                    "run_status": "failed",
+                    "run_reason": "platform_failed",
+                    "exit_code": 20,
+                }
+            )
+            return self._update(
+                session_id,
+                status=SessionStatus.FAILED,
+                result=failed_result,
                 error=f"{type(exc).__name__}: {exc}",
             )
         except Exception as exc:  # noqa: BLE001 - session boundary records truthfully
             self._cleanup_terminal(session_id, retention=retention)
+            failed_result = dict(current.result)
+            failed_result.update(
+                {
+                    "run_status": "failed",
+                    "run_reason": "platform_failed",
+                    "exit_code": 20,
+                }
+            )
             return self._update(
                 session_id,
                 status=SessionStatus.FAILED,
+                result=failed_result,
                 error=f"{type(exc).__name__}: {exc}",
             )
         status = self._status_for_result(result)
-        elapsed = time.monotonic() - started
         error = ""
+        result_run_status = result.status.value
+        result_run_reason = result.reason.value
+        result_exit_code = result.exit_code
         if (
-            elapsed >= loaded.config.limits.wall_time_seconds
+            datetime.now(timezone.utc) >= deadline
             and status is not SessionStatus.CANCELLED
         ):
             status = SessionStatus.FAILED
+            result_run_status = "failed"
+            result_run_reason = "deadline_exceeded"
+            result_exit_code = 20
             error = (
                 "ChallengeSession deadline exceeded: "
-                f"{elapsed:.3f}s >= {loaded.config.limits.wall_time_seconds}s"
+                f"deadline {current.wall_deadline_at} elapsed"
             )
-        self._cleanup_terminal(session_id, retention=retention)
+        if status is not SessionStatus.PAUSED:
+            self._cleanup_terminal(session_id, retention=retention)
         return self._update(
             session_id,
             status=status,
             result={
                 "run_id": result.run_id,
-                "run_status": result.status.value,
-                "run_reason": result.reason.value,
-                "exit_code": result.exit_code,
+                "run_status": result_run_status,
+                "run_reason": result_run_reason,
+                "exit_code": result_exit_code,
                 "database_path": result.database_path,
                 "result_path": result.result_path,
                 "report_path": result.report_path,
@@ -414,6 +414,8 @@ class ChallengeSessionManager:
 
     @staticmethod
     def _status_for_result(result: HeadlessResult) -> SessionStatus:
+        if result.status.value == "paused":
+            return SessionStatus.PAUSED
         if result.exit_code == 0:
             return SessionStatus.SUCCEEDED
         if result.status.value == "cancelled":
@@ -440,6 +442,8 @@ class ChallengeSessionManager:
         self,
         session_id: str,
         workspace_seed: Mapping[str, str],
+        *,
+        overwrite: bool = True,
     ) -> None:
         if not workspace_seed:
             return
@@ -463,6 +467,8 @@ class ChallengeSessionManager:
                     f"workspace seed escapes session root: {relative}"
                 )
             destination.parent.mkdir(parents=True, exist_ok=True)
+            if not overwrite and destination.exists():
+                continue
             shutil.copy2(source, destination)
 
     def cancel(self, session_id: str) -> ChallengeSessionRecord:
@@ -473,12 +479,51 @@ class ChallengeSessionManager:
             current = self._records[session_id]
             if current.status in TERMINAL_SESSION_STATUSES:
                 return current
+            if current.status == SessionStatus.PAUSED:
+                self._cleanup_terminal(
+                    session_id,
+                    retention=current.retention,
+                )
+                return self._update(
+                    session_id,
+                    status=SessionStatus.CANCELLED,
+                )
             event = self._cancel_events.setdefault(session_id, threading.Event())
             event.set()
             future = self._futures.get(session_id)
             if future is not None and future.cancel():
                 return self._update(session_id, status=SessionStatus.CANCELLED)
         return self._update(session_id, status=SessionStatus.CANCELLING)
+
+    def resume(self, session_id: str) -> ChallengeSessionRecord:
+        with self._lock:
+            current = self._records.get(session_id)
+            if current is None:
+                current = self._read_record(self._manifest_path(session_id))
+                self._records[session_id] = current
+            if current.status in TERMINAL_SESSION_STATUSES:
+                raise ValueError(
+                    f"terminal ChallengeSession cannot be resumed: {session_id}"
+                )
+            if current.status != SessionStatus.PAUSED:
+                return current
+        source = Path(current.source_path)
+        if not source.is_file():
+            self._cleanup_terminal(
+                session_id,
+                retention=current.retention,
+            )
+            return self._update(
+                session_id,
+                status=SessionStatus.FAILED,
+                error=f"resume source is unavailable: {source}",
+            )
+        return self.submit(
+            source,
+            session_id=session_id,
+            retention=current.retention,
+            resume=True,
+        )
 
     def wait(
         self,
@@ -514,7 +559,7 @@ class ChallengeSessionManager:
     def recover_sessions(self) -> tuple[str, ...]:
         recovered: list[str] = []
         for record in self.records():
-            if record.status in TERMINAL_SESSION_STATUSES:
+            if record.status in TERMINAL_SESSION_STATUSES or record.status == SessionStatus.PAUSED:
                 continue
             if record.status == SessionStatus.CANCELLING:
                 self._records[record.session_id] = record

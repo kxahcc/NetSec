@@ -97,8 +97,8 @@ def test_sessions_are_isolated_bounded_and_retain_results(tmp_path: Path) -> Non
 
 
 class BlockingRunner:
-    def run(self, challenge, *, provider_builder, cancel_event):
-        del provider_builder
+    def run(self, challenge, *, provider_builder, cancel_event, resume=False):
+        del provider_builder, resume
         cancel_event.wait(timeout=10)
         return HeadlessResult(
             run_id=challenge.config.run_id,

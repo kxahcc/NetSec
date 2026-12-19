@@ -149,10 +149,9 @@ def test_competition_harness_reads_task_attachments_and_official_result(
     assert result.artifact_paths
     assert model.contexts[0].target == "https://competition-target.test/challenge"
     assert model.contexts[0].agent_profile is not None
-    assert model.contexts[0].agent_profile.profile_id == "runtime-v3-benchmark-agent"
-    assert [item.skill_id for item in model.contexts[0].skills] == [
-        "ctf-solution-reasoning"
-    ]
+    assert model.contexts[0].agent_profile.profile_id == "runtime-v3-main-agent"
+    assert model.contexts[0].agent_profile.target_context.value == "competition"
+    assert list(model.contexts[0].skills) == []
     assert "Read the attached artifact" in model.contexts[0].objective
     assert "files/challenge.bin" in model.contexts[0].objective
     assert Path(session.workspace_seed["files/challenge.bin"]).as_posix().endswith(
@@ -249,6 +248,25 @@ def test_cli_runs_competition_task_end_to_end(tmp_path: Path, capsys) -> None:
     assert payload["accepted"] is True
     assert payload["answer"] == "FLAG{cli-competition}"
     assert Path(payload["database_path"]).is_file()
+    assert Path(payload["bundle_path"]).is_file()
+
+    resumed_exit_code = cli_main(
+        [
+            "competition",
+            "--task",
+            str(task_path),
+            "--sessions-dir",
+            str(tmp_path / "sessions"),
+            "--session-id",
+            "cli-session",
+            "--resume",
+        ]
+    )
+    resumed_payload = json.loads(capsys.readouterr().out)
+    assert resumed_exit_code == 0
+    assert resumed_payload["accepted"] is True
+    assert resumed_payload["session_id"] == "cli-session"
+    assert Path(resumed_payload["bundle_path"]).is_file()
 
 
 def test_regex_extraction_can_derive_flag_from_official_solution(tmp_path: Path) -> None:

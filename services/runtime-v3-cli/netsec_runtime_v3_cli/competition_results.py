@@ -1,0 +1,159 @@
+"""Competition result schema, extraction and bundle projection helpers."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .challenge_session import ChallengeSessionRecord
+from .competition_bundle import CompetitionResultBundle
+
+
+class SolutionExtraction(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mode: Literal["official_evaluator", "model_answer", "regex"] = (
+        "official_evaluator"
+    )
+    pattern: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def validate_pattern(self) -> SolutionExtraction:
+        if self.mode == "regex":
+            if not self.pattern.strip():
+                raise ValueError("regex solution extraction requires a pattern")
+            try:
+                re.compile(self.pattern)
+            except re.error as exc:
+                raise ValueError(f"invalid solution extraction regex: {exc}") from exc
+        elif self.pattern:
+            raise ValueError("regex pattern is only valid with extraction.mode=regex")
+        return self
+
+
+@dataclass(frozen=True)
+class CompetitionRunResult:
+    challenge_id: str
+    session_id: str
+    status: str
+    accepted: bool
+    answer: str
+    exit_code: int
+    target: str
+    database_path: str
+    result_path: str
+    report_path: str
+    artifact_paths: tuple[str, ...]
+    attachment_paths: tuple[str, ...]
+    error: str = ""
+    run_id: str = ""
+    terminal_reason: str = ""
+    official_status: str = ""
+    evaluator_attempts: int = 0
+    agent_instance_count: int = 0
+    bundle_path: str = ""
+
+
+def persisted_solution_extraction(
+    loaded_challenge: Any,
+    fallback: SolutionExtraction,
+) -> SolutionExtraction:
+    metadata = dict(loaded_challenge.config.task.metadata)
+    mode = str(metadata.get("competition_extraction_mode") or fallback.mode)
+    pattern = str(
+        metadata.get("competition_extraction_pattern")
+        if "competition_extraction_pattern" in metadata
+        else fallback.pattern
+    )
+    return SolutionExtraction(mode=mode, pattern=pattern)
+
+
+def extract_competition_answer(
+    extraction: SolutionExtraction,
+    record: ChallengeSessionRecord,
+) -> tuple[str, bool]:
+    answer = str(record.result.get("answer") or "")
+    if extraction.mode == "official_evaluator":
+        accepted = (
+            record.status.value == "succeeded"
+            and record.result.get("run_reason") == "evaluator_accepted"
+        )
+        return answer, accepted
+    if extraction.mode == "model_answer":
+        return answer, record.status.value == "succeeded"
+    candidates = [answer[:1_000_000]]
+    report_path = Path(str(record.result.get("report_path") or ""))
+    if report_path.is_file():
+        with report_path.open("r", encoding="utf-8", errors="replace") as stream:
+            candidates.append(stream.read(1_000_000))
+    pattern = re.compile(extraction.pattern)
+    for candidate in candidates:
+        match = pattern.search(candidate)
+        if match:
+            return match.group(0)[:16000], record.status.value == "succeeded"
+    return "", False
+
+
+def competition_result_from_bundle(
+    bundle: CompetitionResultBundle,
+    bundle_path: Path,
+) -> CompetitionRunResult:
+    exit_code = (
+        0
+        if bundle.status == "succeeded"
+        else 10
+        if bundle.status in {"partial", "paused"}
+        else 20
+    )
+    return CompetitionRunResult(
+        challenge_id=bundle.challenge_id,
+        session_id=bundle.session_id,
+        status=bundle.status,
+        accepted=bundle.accepted,
+        answer=bundle.answer,
+        exit_code=exit_code,
+        target=bundle.target,
+        database_path=bundle.database_path,
+        result_path=bundle.result_path,
+        report_path=bundle.report_path,
+        artifact_paths=bundle.artifact_paths,
+        attachment_paths=bundle.attachment_paths,
+        error=bundle.error,
+        run_id=bundle.run_id,
+        terminal_reason=bundle.terminal_reason,
+        official_status=(
+            bundle.official_verdict.status if bundle.official_verdict else ""
+        ),
+        evaluator_attempts=len(bundle.evaluator_attempts),
+        agent_instance_count=len(bundle.agent_instances),
+        bundle_path=str(bundle_path),
+    )
+
+
+def competition_result_payload(result: CompetitionRunResult) -> dict[str, object]:
+    return {
+        "schema_version": "netsec.runtime_v3_competition_result/1",
+        "challenge_id": result.challenge_id,
+        "session_id": result.session_id,
+        "run_id": result.run_id,
+        "status": result.status,
+        "terminal_reason": result.terminal_reason,
+        "accepted": result.accepted,
+        "official_status": result.official_status,
+        "evaluator_attempts": result.evaluator_attempts,
+        "agent_instance_count": result.agent_instance_count,
+        "answer": result.answer,
+        "exit_code": result.exit_code,
+        "target": result.target,
+        "database_path": result.database_path,
+        "result_path": result.result_path,
+        "report_path": result.report_path,
+        "bundle_path": result.bundle_path,
+        "artifact_paths": list(result.artifact_paths),
+        "attachment_paths": list(result.attachment_paths),
+        "error": result.error,
+    }

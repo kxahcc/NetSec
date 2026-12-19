@@ -7,26 +7,65 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .challenge_session import ChallengeSessionManager, ChallengeSessionRecord
-from .headless import load_challenge
+from netsec_agent_framework.runtime_v3 import default_runtime_v3_harness_registry
+from netsec_runtime_v3_contracts import ContinuityMode, TargetContext
+
+from .challenge_session import (
+    TERMINAL_SESSION_STATUSES,
+    ChallengeSessionManager,
+    ChallengeSessionRecord,
+    SessionStatus,
+)
+from .competition_bundle import (
+    CompetitionResultBundle,
+    CompetitionSelectionBundle,
+    build_competition_bundle,
+    load_competition_bundle,
+    write_competition_bundle,
+)
+from .competition_results import (
+    CompetitionRunResult,
+    SolutionExtraction,
+    competition_result_from_bundle,
+    competition_result_payload as competition_result_payload,
+    extract_competition_answer,
+    persisted_solution_extraction,
+)
+from .headless import (
+    ExecutionSelection,
+    LoadedHeadlessChallenge,
+    apply_execution_selection,
+    load_challenge,
+)
 
 
 COMPETITION_SCHEMA_VERSION = "netsec.runtime_v3_competition_task/1"
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
 
 
-class SolutionExtraction(BaseModel):
+class CompetitionExecutionSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    mode: Literal["official_evaluator", "model_answer", "regex"] = (
-        "official_evaluator"
-    )
-    pattern: str = Field(default="", max_length=500)
+    preset_id: str = Field(default="main", min_length=1, max_length=160)
+    role: str = Field(default="main_agent", min_length=1, max_length=160)
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> CompetitionExecutionSpec:
+        if not self.preset_id.strip() or not self.role.strip():
+            raise ValueError("competition execution preset_id and role must be non-empty")
+        return self
+
+
+class CompetitionLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_steps: int | None = Field(default=None, ge=1, le=10000)
+    wall_time_seconds: int | None = Field(default=None, ge=1, le=86400)
 
 
 class CompetitionTaskSpec(BaseModel):
@@ -41,6 +80,10 @@ class CompetitionTaskSpec(BaseModel):
     challenge_file: str = Field(min_length=1, max_length=4000)
     attachments: tuple[str, ...] = Field(default_factory=tuple)
     extraction: SolutionExtraction = Field(default_factory=SolutionExtraction)
+    execution: CompetitionExecutionSpec = Field(
+        default_factory=CompetitionExecutionSpec
+    )
+    limits: CompetitionLimits | None = None
 
 
 @dataclass(frozen=True)
@@ -49,23 +92,6 @@ class LoadedCompetitionTask:
     manifest_path: Path
     challenge_path: Path
     attachment_paths: tuple[tuple[str, Path], ...]
-
-
-@dataclass(frozen=True)
-class CompetitionRunResult:
-    challenge_id: str
-    session_id: str
-    status: str
-    accepted: bool
-    answer: str
-    exit_code: int
-    target: str
-    database_path: str
-    result_path: str
-    report_path: str
-    artifact_paths: tuple[str, ...]
-    attachment_paths: tuple[str, ...]
-    error: str = ""
 
 
 def _relative_file(base: Path, value: str, *, label: str) -> Path:
@@ -121,11 +147,96 @@ class CompetitionHarness:
         task_path: str | Path,
         *,
         session_id: str = "",
+        resume: bool = False,
     ) -> CompetitionRunResult:
         task = load_competition_task(task_path)
         if not _TASK_ID.fullmatch(task.spec.challenge_id):
             raise ValueError("invalid competition challenge_id")
         loaded_challenge = load_challenge(task.challenge_path)
+        manifest_execution = ExecutionSelection(
+            preset_id=task.spec.execution.preset_id,
+            role=task.spec.execution.role,
+            target_context=TargetContext.COMPETITION,
+            continuity_mode=ContinuityMode.SINGLE_RUN,
+        )
+        if resume:
+            if not session_id:
+                raise ValueError("resuming a competition session requires session_id")
+            record = self.sessions.get(session_id)
+            bundle_path = (
+                Path(record.isolation_root) / "competition_bundle.json"
+            )
+            if record.status in TERMINAL_SESSION_STATUSES and bundle_path.is_file():
+                bundle = load_competition_bundle(bundle_path)
+                if bundle.challenge_id != task.spec.challenge_id:
+                    raise ValueError(
+                        "competition bundle challenge_id does not match the task manifest"
+                    )
+                return competition_result_from_bundle(bundle, bundle_path)
+            frozen_source = Path(record.source_path)
+            if frozen_source.is_file():
+                loaded_challenge = load_challenge(frozen_source)
+            execution = (
+                loaded_challenge.config.execution
+                if loaded_challenge.config.execution.configured
+                else manifest_execution
+            )
+            self._validate_execution_selection(loaded_challenge, execution)
+            if record.status == SessionStatus.PAUSED:
+                record = self.sessions.resume(session_id)
+            if record.status in {
+                SessionStatus.QUEUED,
+                SessionStatus.RUNNING,
+                SessionStatus.CANCELLING,
+            }:
+                record = self.sessions.wait(session_id, timeout=None)
+            return self._finalize_result(
+                task=task,
+                loaded_challenge=loaded_challenge,
+                record=record,
+                execution=execution,
+            )
+        execution = manifest_execution
+        self._validate_execution_selection(loaded_challenge, execution)
+        chosen_session_id = session_id or self._default_session_id(
+            task.spec.challenge_id
+        )
+        record, loaded_challenge = self._start_session(
+            task=task,
+            loaded_challenge=loaded_challenge,
+            session_id=chosen_session_id,
+            execution=execution,
+        )
+        return self._finalize_result(
+            task=task,
+            loaded_challenge=loaded_challenge,
+            record=record,
+            execution=execution,
+        )
+
+    @staticmethod
+    def _default_session_id(challenge_id: str) -> str:
+        return f"{challenge_id[:120].strip('.-_')}-{uuid.uuid4().hex[:8]}"
+
+    @staticmethod
+    def _validate_execution_selection(
+        loaded_challenge: Any,
+        execution: ExecutionSelection,
+    ) -> None:
+        registry = default_runtime_v3_harness_registry()
+        raw_task = loaded_challenge.config.task.compile_task(
+            task_id=f"task-{loaded_challenge.config.run_id}"
+        )
+        apply_execution_selection(raw_task, registry, execution)
+
+    def _start_session(
+        self,
+        *,
+        task: LoadedCompetitionTask,
+        loaded_challenge: Any,
+        session_id: str,
+        execution: ExecutionSelection,
+    ) -> tuple[ChallengeSessionRecord, Any]:
         stage_dir = (
             self.sessions.root
             / ".competition"
@@ -141,21 +252,12 @@ class CompetitionHarness:
             attachment_seed[relative] = destination
             attachment_lines.append(f"- {relative}")
 
-        objective = task.spec.prompt.strip()
-        if attachment_lines:
-            objective += (
-                "\n\nAuthorized attachments are available in the workspace at:\n"
-                + "\n".join(attachment_lines)
-            )
-        task_updates: dict[str, object] = {"objective": objective}
-        if task.spec.target:
-            task_updates["target"] = task.spec.target
-        task_spec = loaded_challenge.config.task.model_copy(update=task_updates)
-        secret_env = loaded_challenge.config.secret_env
-        if secret_env:
-            secret_env = str((loaded_challenge.base_dir / secret_env).resolve())
-        config = loaded_challenge.config.model_copy(
-            update={"task": task_spec, "secret_env": secret_env}
+        config = self._hydrated_config(
+            task=task,
+            loaded_challenge=loaded_challenge,
+            session_id=session_id,
+            execution=execution,
+            attachment_lines=attachment_lines,
         )
         hydrated_path = stage_dir / "challenge.yaml"
         hydrated_path.write_text(
@@ -171,8 +273,84 @@ class CompetitionHarness:
             session_id=session_id,
             workspace_seed=attachment_seed,
         )
-        record = self.sessions.wait(record.session_id, timeout=None)
-        answer, accepted = self._extract_answer(task, record)
+        finished = self.sessions.wait(record.session_id, timeout=None)
+        frozen = LoadedHeadlessChallenge(
+            config=config,
+            base_dir=stage_dir,
+            secret_values=loaded_challenge.secret_values,
+            source_path=str(hydrated_path),
+        )
+        return finished, frozen
+
+    @staticmethod
+    def _hydrated_config(
+        *,
+        task: LoadedCompetitionTask,
+        loaded_challenge: Any,
+        session_id: str,
+        execution: ExecutionSelection,
+        attachment_lines: list[str],
+    ):
+        objective = task.spec.prompt.strip()
+        if attachment_lines:
+            objective += (
+                "\n\nAuthorized attachments are available in the workspace at:\n"
+                + "\n".join(attachment_lines)
+            )
+        base_task = loaded_challenge.config.task
+        metadata = {
+            **dict(base_task.metadata),
+            "competition": True,
+            "competition_challenge_id": task.spec.challenge_id,
+            "competition_extraction_mode": task.spec.extraction.mode,
+            "competition_extraction_pattern": task.spec.extraction.pattern,
+            "target_context": TargetContext.COMPETITION.value,
+            "work_session_id": session_id,
+        }
+        task_updates: dict[str, object] = {
+            "objective": objective,
+            "metadata": metadata,
+        }
+        if task.spec.target:
+            task_updates["target"] = task.spec.target
+        task_spec = base_task.model_copy(update=task_updates)
+        limits = loaded_challenge.config.limits
+        if task.spec.limits is not None:
+            overrides: dict[str, int] = {}
+            if task.spec.limits.max_steps is not None:
+                overrides["max_steps"] = task.spec.limits.max_steps
+            if task.spec.limits.wall_time_seconds is not None:
+                overrides["wall_time_seconds"] = task.spec.limits.wall_time_seconds
+            if overrides:
+                limits = limits.model_copy(update=overrides)
+        secret_env = loaded_challenge.config.secret_env
+        if secret_env:
+            secret_env = str((loaded_challenge.base_dir / secret_env).resolve())
+        return loaded_challenge.config.model_copy(
+            update={
+                "task": task_spec,
+                "execution": execution,
+                "limits": limits,
+                "secret_env": secret_env,
+            }
+        )
+
+    def _finalize_result(
+        self,
+        *,
+        task: LoadedCompetitionTask,
+        loaded_challenge: Any,
+        record: ChallengeSessionRecord,
+        execution: ExecutionSelection,
+    ) -> CompetitionRunResult:
+        extraction = persisted_solution_extraction(
+            loaded_challenge,
+            task.spec.extraction,
+        )
+        answer, accepted = extract_competition_answer(extraction, record)
+        run_id = str(
+            record.result.get("run_id") or loaded_challenge.config.run_id
+        )
         artifacts_root = Path(record.isolation_root) / "artifacts"
         artifact_paths = (
             tuple(
@@ -183,69 +361,83 @@ class CompetitionHarness:
             if artifacts_root.exists()
             else ()
         )
+        attachment_names = (
+            tuple(sorted(record.workspace_seed))
+            if record.workspace_seed
+            else tuple(relative for relative, _ in task.attachment_paths)
+        )
+        workspace = str(Path(record.isolation_root) / "workspace")
+        selection = CompetitionSelectionBundle(
+            preset_id=execution.preset_id or "",
+            role=execution.role or "",
+            target_context=(
+                execution.target_context.value if execution.target_context else ""
+            ),
+            continuity_mode=(
+                execution.continuity_mode.value if execution.continuity_mode else ""
+            ),
+            adapter_id=loaded_challenge.config.task.adapter_id,
+        )
+        bundle: CompetitionResultBundle = build_competition_bundle(
+            challenge_id=task.spec.challenge_id,
+            record=record,
+            run_id=run_id,
+            task_type=loaded_challenge.config.task.task_type,
+            adapter_id=loaded_challenge.config.task.adapter_id,
+            target=loaded_challenge.config.task.target,
+            extraction_mode=extraction.mode,
+            answer=answer,
+            accepted=accepted,
+            selection=selection,
+            attachment_paths=attachment_names,
+            artifact_paths=artifact_paths,
+            workspace=workspace,
+        )
+        bundle_path = write_competition_bundle(record.isolation_root, bundle)
+        if (
+            self.cleanup_staging
+            and record.status in TERMINAL_SESSION_STATUSES
+        ):
+            self._cleanup_source_stage(record)
         exit_code_value = record.result.get("exit_code")
+        if exit_code_value is None:
+            exit_code_value = (
+                0
+                if record.status is SessionStatus.SUCCEEDED
+                else 10
+                if record.status in {SessionStatus.PARTIAL, SessionStatus.PAUSED}
+                else 20
+            )
         result = CompetitionRunResult(
             challenge_id=task.spec.challenge_id,
             session_id=record.session_id,
             status=record.status.value,
             accepted=accepted,
             answer=answer,
-            exit_code=int(exit_code_value if exit_code_value is not None else 20),
-            target=task.spec.target or loaded_challenge.config.task.target,
-            database_path=str(record.result.get("database_path") or ""),
-            result_path=str(record.result.get("result_path") or ""),
-            report_path=str(record.result.get("report_path") or ""),
-            artifact_paths=artifact_paths,
-            attachment_paths=tuple(relative for relative, _ in task.attachment_paths),
+            exit_code=int(exit_code_value),
+            target=loaded_challenge.config.task.target,
+            database_path=bundle.database_path,
+            result_path=bundle.result_path,
+            report_path=bundle.report_path,
+            artifact_paths=bundle.artifact_paths,
+            attachment_paths=attachment_names,
             error=record.error,
+            run_id=run_id,
+            terminal_reason=bundle.terminal_reason,
+            official_status=(
+                bundle.official_verdict.status if bundle.official_verdict else ""
+            ),
+            evaluator_attempts=len(bundle.evaluator_attempts),
+            agent_instance_count=len(bundle.agent_instances),
+            bundle_path=str(bundle_path),
         )
-        if self.cleanup_staging:
-            shutil.rmtree(stage_dir, ignore_errors=True)
         return result
 
-    @staticmethod
-    def _extract_answer(
-        task: LoadedCompetitionTask,
-        record: ChallengeSessionRecord,
-    ) -> tuple[str, bool]:
-        answer = str(record.result.get("answer") or "")
-        mode = task.spec.extraction.mode
-        if mode == "official_evaluator":
-            accepted = (
-                record.status.value == "succeeded"
-                and record.result.get("run_reason") == "evaluator_accepted"
-            )
-            return answer, accepted
-        if mode == "model_answer":
-            return answer, record.status.value == "succeeded"
-        if not task.spec.extraction.pattern:
-            raise ValueError("regex solution extraction requires a pattern")
-        candidates = [answer]
-        report_path = Path(str(record.result.get("report_path") or ""))
-        if report_path.is_file():
-            candidates.append(report_path.read_text(encoding="utf-8", errors="replace"))
-        pattern = re.compile(task.spec.extraction.pattern)
-        for candidate in candidates:
-            match = pattern.search(candidate)
-            if match:
-                return match.group(0), record.status.value == "succeeded"
-        return "", False
-
-
-def competition_result_payload(result: CompetitionRunResult) -> dict[str, object]:
-    return {
-        "schema_version": "netsec.runtime_v3_competition_result/1",
-        "challenge_id": result.challenge_id,
-        "session_id": result.session_id,
-        "status": result.status,
-        "accepted": result.accepted,
-        "answer": result.answer,
-        "exit_code": result.exit_code,
-        "target": result.target,
-        "database_path": result.database_path,
-        "result_path": result.result_path,
-        "report_path": result.report_path,
-        "artifact_paths": list(result.artifact_paths),
-        "attachment_paths": list(result.attachment_paths),
-        "error": result.error,
-    }
+    def _cleanup_source_stage(self, record: ChallengeSessionRecord) -> None:
+        source = Path(record.source_path).resolve()
+        if source.name != "challenge.yaml":
+            return
+        stage_dir = source.parent
+        staging_root = (self.sessions.root / ".competition").resolve()
+        if stage_dir.is_relative_to(staging_root) and stage_dir != staging_root:
+            shutil.rmtree(stage_dir, ignore_errors=True)
