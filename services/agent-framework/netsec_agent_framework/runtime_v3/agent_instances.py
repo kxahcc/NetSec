@@ -169,6 +169,20 @@ class RuntimeV3AgentInstanceResolver:
         child_objective = request.objective.strip()
         if request.context.strip():
             child_objective += "\n\nDelegation context:\n" + request.context.strip()
+        inherited_scope_metadata = {
+            key: parent_task.metadata[key]
+            for key in (
+                "project_id",
+                "engagement_id",
+                "work_session_id",
+                "control_plane_conversation_id",
+                "conversation_id",
+                "sustained_operation_id",
+                "operation_id",
+                "cross_run_memory",
+            )
+            if key in parent_task.metadata
+        }
         child_task = TaskSpec(
             task_id=f"{parent_task.task_id}-delegate-{depth}",
             objective=child_objective,
@@ -188,6 +202,7 @@ class RuntimeV3AgentInstanceResolver:
             ),
             delegation_depth=depth,
             metadata={
+                **inherited_scope_metadata,
                 "parent_task_id": parent_task.task_id,
                 "delegation_step": int(step),
             },

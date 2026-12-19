@@ -38,6 +38,7 @@ class InProcessDelegationPort:
         model_for_role: Callable[[str], Any] | None = None,
         model_for_instance: Callable[[AgentInstanceSpec], Any] | None = None,
         evidence_ledger: Any | None = None,
+        memory: Any | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -55,6 +56,7 @@ class InProcessDelegationPort:
         self.model_for_role = model_for_role
         self.model_for_instance = model_for_instance
         self.evidence_ledger = evidence_ledger
+        self.memory = memory
 
     def _surface_for_role(self, role: str):
         for surface in self.domain_agents.surfaces:
@@ -157,6 +159,7 @@ class InProcessDelegationPort:
             tools=self.tools,
             capabilities=self.capabilities,
             evidence_ledger=self.evidence_ledger,
+            memory=self.memory,
             event_store=child_event_store,
             context_builder=RuntimeV3ContextBuilder().with_role_catalog(
                 self.domain_agents.role_catalog()

@@ -83,6 +83,12 @@ from .models import (
     VerdictView,
 )
 from .model_surface import PLATFORM_ONLY_MODEL_FIELDS, platform_only_fields
+from .memory_contracts import (
+    MemoryAuditAction,
+    MemoryLayer,
+    MemoryRecord,
+    MemoryTrustStatus,
+)
 from .base_tools import (
     RESIDENT_BASE_CAPABILITY_IDS,
     environment_support_reason,
@@ -138,6 +144,10 @@ __all__ = [
     "ModelVisibleContext",
     "ModelVisibleEvaluatorFeedback",
     "MemoryProfilePolicy",
+    "MemoryAuditAction",
+    "MemoryLayer",
+    "MemoryRecord",
+    "MemoryTrustStatus",
     "MutationRecord",
     "Observation",
     "ObservationView",

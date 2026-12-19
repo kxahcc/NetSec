@@ -61,7 +61,7 @@ agents:
         evidence_pointer_limit: 32
         reflection_limit: 6
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: web-evidence-reasoning
@@ -97,7 +97,7 @@ agents:
         evidence_pointer_limit: 32
         reflection_limit: 6
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: api-contract-reasoning
@@ -133,7 +133,7 @@ agents:
         evidence_pointer_limit: 32
         reflection_limit: 6
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: whitebox-trace-reasoning
@@ -168,7 +168,7 @@ agents:
         evidence_pointer_limit: 32
         reflection_limit: 6
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: crypto-hypothesis-reasoning
@@ -203,7 +203,7 @@ agents:
         evidence_pointer_limit: 32
         reflection_limit: 6
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: reverse-engineering-reasoning
@@ -238,7 +238,7 @@ agents:
         evidence_pointer_limit: 32
         reflection_limit: 6
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: forensic-evidence-reasoning
@@ -272,7 +272,7 @@ agents:
         evidence_pointer_limit: 32
         reflection_limit: 8
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: ctf-solution-reasoning
@@ -308,7 +308,7 @@ agents:
         evidence_pointer_limit: 40
         reflection_limit: 6
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: recon-source-reasoning
@@ -344,7 +344,7 @@ agents:
         evidence_pointer_limit: 40
         reflection_limit: 6
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: recon-source-reasoning
@@ -379,7 +379,7 @@ agents:
         evidence_pointer_limit: 40
         reflection_limit: 8
         max_skill_guidance_chars: 7000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: binary-exploit-reasoning
@@ -416,7 +416,7 @@ agents:
         evidence_pointer_limit: 40
         reflection_limit: 8
         max_skill_guidance_chars: 7000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: discovery-repair-reasoning
@@ -452,7 +452,7 @@ agents:
         evidence_pointer_limit: 40
         reflection_limit: 8
         max_skill_guidance_chars: 7000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: discovery-repair-reasoning
@@ -486,7 +486,7 @@ agents:
         evidence_pointer_limit: 40
         reflection_limit: 8
         max_skill_guidance_chars: 7000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: reproducible-exploitation-reasoning
@@ -522,7 +522,7 @@ agents:
         evidence_pointer_limit: 48
         reflection_limit: 10
         max_skill_guidance_chars: 8000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: attack-chain-reasoning
@@ -559,7 +559,7 @@ agents:
         evidence_pointer_limit: 40
         reflection_limit: 8
         max_skill_guidance_chars: 7000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: cloud-adversarial-reasoning
@@ -595,7 +595,7 @@ agents:
         evidence_pointer_limit: 40
         reflection_limit: 8
         max_skill_guidance_chars: 7000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: cloud-adversarial-reasoning
@@ -630,7 +630,7 @@ agents:
         evidence_pointer_limit: 40
         reflection_limit: 8
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: misc-solution-reasoning
@@ -665,7 +665,7 @@ agents:
         evidence_pointer_limit: 32
         reflection_limit: 6
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: host-directory-reasoning
@@ -699,7 +699,7 @@ agents:
         evidence_pointer_limit: 32
         reflection_limit: 8
         max_skill_guidance_chars: 6000
-      memory_policy: {mode: disabled, max_records: 0}
+      memory_policy: {mode: read_write, max_records: 8}
       delegation_policy: {enabled: true, allowed_roles: *delegation_roles, max_depth: 1, max_delegations: 4, max_steps_per_delegation: 12}
     skills:
       - skill_id: ctf-solution-reasoning

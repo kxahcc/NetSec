@@ -92,3 +92,33 @@ claim_repair, report_fields schema, oracle_response_contract
 
 Untrusted target/tool content is source-labelled and never promoted to platform
 instruction. Benchmark/competition mode disables cross-run memory by default.
+
+H4.2 memory contract:
+
+- four layers are explicit: `agent_instance` (private current instance),
+  `work_session` (same project + session), `project` (confirmed read-only
+  project facts), and `global_knowledge` (opt-in read-only catalog; not
+  auto-injected);
+- `MemoryProfilePolicy.mode` is enforced as disabled/read/read_write;
+  `max_records` and per-layer TTLs (`working`, `work_session`, `project`) bound
+  recall and retention. Shipped SQLite memory is enabled by default with
+  Preset/Role `read_write`/8 records, while Knowledge remains off by default;
+- candidate target/tool observations remain in the private instance layer and
+  carry source run/observation/evidence/artifact pointers, confidence, scope,
+  TTL and `candidate` trust. They never automatically become confirmed project
+  facts;
+- Project confirmed facts require an accepted Judge/Verifier verdict with
+  evidence or explicit `promote` by `judge`, `verifier` or `platform` with at
+  least one evidence id. Cross-project promotion is rejected; `promote` cannot be
+  driven by model action parameters;
+- competition/evaluated tasks disable WorkSession/Project/Global cross-run
+  recall and writes unless task metadata explicitly sets `cross_run_memory=true`
+  and policy is writable; same-run AgentInstance working memory remains private;
+- evaluator/submission content, credentials and secret/flag shapes are never
+  written; delete/expiry scrubs summary/target/evidence/artifact content and
+  writes audit rows without copying the body. SQLite legacy rows are migrated
+  to scrubbed tombstones with secure delete enabled;
+- model-visible memory projection contains only scope, kind, target, summary,
+  source/source_ref, trust, confidence, created/expires time and opaque
+  `artifact_refs`; internal memory/source/evidence handles are excluded. Memory
+  lives in the dynamic tail and never changes the stable prefix/hash.

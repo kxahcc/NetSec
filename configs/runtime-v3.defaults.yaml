@@ -16,7 +16,7 @@ runtime:
   packages:
     directory: runtime/runtime-v3-packages
   memory:
-    enabled: false
+    enabled: true
     backend: sqlite
     path: runtime/state/netsec-runtime-v3-memory.sqlite3
   artifacts:
@@ -69,4 +69,3 @@ runtime:
       - vuln-reports
       - forensics-artifacts
       - repair-evidence
-

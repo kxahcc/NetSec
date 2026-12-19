@@ -11,6 +11,7 @@ from netsec_runtime_v3_contracts import (
     DelegationResult,
     EvaluatorFeedback,
     JudgeDecision,
+    MemoryLayer,
     ModelVisibleContext,
     Observation,
     RunCheckpoint,
@@ -98,6 +99,7 @@ class MemoryPort(Protocol):
         run_id: str,
         step: int,
         limit: int = 8,
+        include_global: bool = False,
     ) -> tuple[Mapping[str, Any], ...]: ...
 
     def remember(
@@ -107,6 +109,60 @@ class MemoryPort(Protocol):
         run_id: str,
         observation: Observation,
     ) -> None: ...
+
+    def finalize_run(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        status: RunStatus | str,
+        reason: Any = "",
+        observations: tuple[Observation, ...] = (),
+    ) -> int: ...
+
+    def promote(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        memory_id: str,
+        target_layer: MemoryLayer | str,
+        confirmed_by: str,
+        reason: str,
+        evidence_ids: tuple[str, ...] = (),
+        confidence: float | None = None,
+    ) -> Mapping[str, Any] | None: ...
+
+    def remember_global(
+        self,
+        *,
+        kind: str,
+        summary: str,
+        source_ref: str,
+        confidence: float = 1.0,
+        expires_at: Any = None,
+    ) -> Mapping[str, Any] | None: ...
+
+    def list_records(
+        self,
+        *,
+        task: TaskSpec,
+        run_id: str,
+        layers: tuple[MemoryLayer | str, ...] = (),
+        include_deleted: bool = False,
+        limit: int = 200,
+    ) -> tuple[Mapping[str, Any], ...]: ...
+
+    def delete(self, *, memory_id: str, actor: str = "operator", reason: str = "") -> bool: ...
+
+    def purge_expired(self) -> int: ...
+
+    def audit_log(
+        self,
+        *,
+        memory_id: str = "",
+        limit: int = 200,
+    ) -> tuple[Mapping[str, Any], ...]: ...
 
 
 class EventStorePort(Protocol):
@@ -163,4 +219,3 @@ class EventStorePort(Protocol):
     ) -> RunLease: ...
 
     def release_lease(self, lease: RunLease) -> None: ...
-

@@ -189,6 +189,9 @@ def test_core_loop_has_no_security_domain_branches_or_tool_sequences() -> None:
         "context.py",
         "context_compaction.py",
         "task_context_projection.py",
+        "memory.py",
+        "memory_policy.py",
+        "memory_store.py",
         "tool_runtime.py",
         "termination.py",
         "evidence.py",
@@ -219,6 +222,9 @@ def test_runtime_v3_harness_modules_stay_under_mechanical_boundaries() -> None:
         "context.py": 1_000,
         "context_compaction.py": 900,
         "task_context_projection.py": 160,
+        "memory.py": 700,
+        "memory_policy.py": 700,
+        "memory_store.py": 700,
     }
     for filename, limit in limits.items():
         lines = (RUNTIME / filename).read_text(encoding="utf-8").splitlines()

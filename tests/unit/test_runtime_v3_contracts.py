@@ -36,7 +36,8 @@ def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
     assert config["runtime"]["database"]["backend"] == "sqlite"
     assert config["runtime"]["environment"]["kind"] == "local_vm"
     assert config["runtime"]["environment"]["allow_provider_fallback"] is True
-    assert config["runtime"]["memory"]["enabled"] is False
+    assert config["runtime"]["memory"]["enabled"] is True
+    assert config["runtime"]["memory"]["backend"] == "sqlite"
     assert config["runtime"]["packages"]["directory"] == "runtime/runtime-v3-packages"
     assert config["runtime"]["context"] == {
         "recent_observation_limit": 12,
@@ -197,4 +198,3 @@ def test_task_action_closure_is_derived_from_task_type() -> None:
     assert benchmark.allowed_actions == default_allowed_actions("benchmark")
     assert ActionKind.SUBMIT_SOLUTION in benchmark.allowed_actions
     validate_action_registry()
-

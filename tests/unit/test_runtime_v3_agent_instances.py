@@ -515,3 +515,36 @@ def test_native_delegate_tool_exposes_optional_policy_bounded_configuration() ->
     assert action["preset_id"] == "assessment"
     assert action["reasoning_effort"] == "high"
     assert action["max_steps"] == 4
+
+
+def test_child_agent_instance_inherits_project_and_work_session_scope() -> None:
+    registry = default_runtime_v3_harness_registry()
+    parent = _parent_task(registry).model_copy(
+        update={
+            "metadata": {
+                "project_id": "project-memory",
+                "engagement_id": "project-memory",
+                "work_session_id": "session-memory",
+                "cross_run_memory": True,
+            }
+        }
+    )
+    resolver = RuntimeV3AgentInstanceResolver(registry)
+    resolved = resolver.resolve_child(
+        parent_task=parent,
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Inspect the supplied ciphertext.",
+            preset_id="ctf",
+        ),
+        run_id="run-1",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=4, remaining_parent_steps=4),
+    )
+
+    assert resolved.task.agent_instance_id != parent.agent_instance_id
+    assert resolved.task.metadata["project_id"] == "project-memory"
+    assert resolved.task.metadata["engagement_id"] == "project-memory"
+    assert resolved.task.metadata["work_session_id"] == "session-memory"
+    assert resolved.task.metadata["cross_run_memory"] is True

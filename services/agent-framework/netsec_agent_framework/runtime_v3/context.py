@@ -286,6 +286,47 @@ def _observation_history_item(
     return result
 
 
+def _memory_record_projection(item: Mapping[str, Any]) -> dict[str, Any]:
+    raw_artifacts = item.get("artifact_refs") or ()
+    if isinstance(raw_artifacts, (list, tuple)):
+        artifact_refs = tuple(
+            _redact(str(ref)[:160])
+            for ref in raw_artifacts[:4]
+            if str(ref).strip()
+        )
+    else:
+        artifact_refs = ()
+    try:
+        confidence = float(item.get("confidence", 0.5))
+    except (TypeError, ValueError, OverflowError):
+        confidence = 0.5
+    confidence = max(0.0, min(1.0, confidence))
+    projection = {
+        "scope": _redact(
+            str(item.get("layer") or item.get("scope") or "unspecified")[:40]
+        ),
+        "kind": _redact(str(item.get("kind") or "")[:80]),
+        "target": _redact(str(item.get("target") or "")[:240]),
+        "summary": _redact(str(item.get("summary") or "")[:240]),
+        "source": _redact(
+            str(item.get("source_kind") or item.get("source") or "unspecified")[:80]
+        ),
+        "source_ref": _redact(str(item.get("source_ref") or "")[:160]),
+        "trust": _redact(
+            str(item.get("trust_status") or item.get("trust") or "candidate")[:40]
+        ),
+        "confidence": round(confidence, 3),
+        "created_at": str(item.get("created_at") or ""),
+    }
+    if item.get("expires_at"):
+        projection["expires_at"] = str(item.get("expires_at"))
+    if item.get("promoted_by"):
+        projection["verified_by"] = _redact(str(item.get("promoted_by"))[:80])
+    if artifact_refs:
+        projection["artifact_refs"] = artifact_refs
+    return projection
+
+
 @dataclass(frozen=True)
 class RuntimeV3ContextBuilder:
     recent_observation_limit: int = 12
@@ -647,14 +688,7 @@ class RuntimeV3ContextBuilder:
             ),
             evidence_pointers=tuple(evidence_pointers),
             memory_records=tuple(
-                {
-                    "kind": _redact(str(item.get("kind") or "")),
-                    "target": _redact(str(item.get("target") or "")),
-                    "summary": _redact(
-                        str(item.get("summary") or "")[:160]
-                    ),
-                    "created_at": str(item.get("created_at") or ""),
-                }
+                _memory_record_projection(item)
                 for item in memory_records[:memory_limit]
             ),
             available_capability_groups=tuple(

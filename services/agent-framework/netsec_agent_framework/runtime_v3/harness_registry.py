@@ -178,7 +178,22 @@ def _compose_memory_policy(
     max_records = min(preset.max_records, role.max_records)
     if mode == "disabled":
         max_records = 0
-    return MemoryProfilePolicy(mode=mode, max_records=max_records)
+    return MemoryProfilePolicy(
+        mode=mode,
+        max_records=max_records,
+        working_ttl_seconds=min(
+            preset.working_ttl_seconds,
+            role.working_ttl_seconds,
+        ),
+        work_session_ttl_seconds=min(
+            preset.work_session_ttl_seconds,
+            role.work_session_ttl_seconds,
+        ),
+        project_ttl_seconds=min(
+            preset.project_ttl_seconds,
+            role.project_ttl_seconds,
+        ),
+    )
 
 
 def _compose_delegation_policy(
@@ -245,7 +260,7 @@ class RuntimeV3HarnessRegistry:
                 reflection_limit=10,
                 max_skill_guidance_chars=8000,
             ),
-            memory_policy=MemoryProfilePolicy(mode="disabled", max_records=0),
+            memory_policy=MemoryProfilePolicy(mode="read_write", max_records=8),
             delegation_policy=DelegationPolicy(
                 enabled=True,
                 allowed_roles=tuple(self.domain_agents.role_names),

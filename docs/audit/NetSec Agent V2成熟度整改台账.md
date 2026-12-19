@@ -5411,6 +5411,67 @@ observation 投影，没有完整的 AgentInstance 上下文生命周期：模�
   contracts：`58 passed`。
 - Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
 
+### R285 H4.2 四层 Memory、可信提升、竞赛与项目隔离收口（2026-12-19）
+
+H4.2 的根因缺口不是再增加一个 `remember/recall` 包装，而是旧实现把所有记忆压成
+`engagement/target` 单层：`mode=read` 仍会写入，竞赛只看 `task_type`，没有 AgentInstance/
+WorkSession/Project/Global 四层边界，没有 candidate/confirmed 提升，没有 TTL/删除/audit，
+而且 Preset/Role/全局 config 都保留旧的 `disabled/false` 占位，能力即使实现也不可用。本轮按
+D-05 把“四层 scope + 策略 + 证据提升 + 删除过期审计”落到统一 MemoryPort，并不把 Memory
+变成第二个 Event/Evidence/Judge 权威。
+
+实现内容：
+
+- 合同：新增 `MemoryLayer`、`MemoryTrustStatus`、`MemoryAuditAction`、`MemoryRecord`；
+  `MemoryProfilePolicy` 增加 working/work_session/project TTL，记录来源、scope、confidence、
+  evidence/artifact pointers、promotion provenance、deletion tombstone 和审计元数据；
+- 四层语义：`agent_instance` 按 run+instance 私有，只回结构化 receipt；`work_session` 按
+  project+session 跨 Run 共享目标/决定/澄清；`project` 只存确认事实且同项目只读；`global_knowledge`
+  为显式 `include_global` 检索的全局目录，默认不自动注入，Kernel 自动 recall 永不请求 global；
+- 策略：`disabled` 不读写，`read` 只召回不死写，`read_write` 才可写/promote；
+  `max_records` 和分层 TTL 生效；竞赛/evaluated 任务（`requires_official_submission`、target_context
+  competition 或 benchmark/ctf）默认关闭跨 Run 层，仅允许同 Run AgentInstance working memory；
+  任务显式 `cross_run_memory=true` 才可在可写策略下启用跨 Run；
+- 可信：`remember` 只写当前实例的 candidate，不自动写 WorkSession/Project；Project confirmed
+  fact 只由 accepted Judge/Verifier evidence verdict 或平台 `promote` 产生，`promote` 强制
+  judge/verifier/platform 权限、evidence id 与同项目约束，拒绝 operator/model/跨项目提升；
+  `finalize_run` 仅在 Run `succeeded` 时写 WorkSession task goal/operator-platform decisions 与
+  Project accepted facts，failed/cancelled/partial/paused 均不回写成功记忆；SQLite/内存端口重复
+  收口使用确定性 `memory_id + INSERT OR IGNORE` 幂等；
+- 脱敏与删除：统一规则清除 api key、token、Bearer、cookie、private key、flag/solution 形态；
+  evaluator/submission 观察完全不进入 memory；`delete` 幂等软删除并清空 summary/target/source/
+  evidence/artifact 引用，`purge_expired`/读取路径自动过期并清除内容；写入/提升/过期/删除均写
+  `runtime_v3_memory_audit`，audit 不复制摘要正文；SQLite 开启 `secure_delete`，旧无 layer 表
+  启动时重建迁移为无内容 legacy tombstone，防止旧原始文本泄露；
+- 隔离与恢复：父子 AgentInstance 使用不同 instance scope key，父 private memory 不进入子上下文；
+  child resolver 继承 project/engagement/work_session/conversation/sustained scope metadata，
+  WorkSession 只读共享可选；SQLite 重开保留记录与 audit，终止恢复路径对 succeeded Run 再次执行
+  幂等 finalize 以闭合 crash-after-terminal 窗口；旧 SQLite 测试验证迁移后原始 secret 不在表/
+  record/文件字节中；
+- Context/cache：Memory 投影只含 scope/kind/target/summary/source/source_ref/trust/confidence/
+  created/expires/verified_by/artifact_refs，不暴露 memory_id/source handle/evidence handle；
+  memory 位于动态尾部，不改变 stable prefix SHA、prompt bundle hash 或 system message；
+- 默认配置：SQLite memory backend 默认启用；核心 main profile、5 个 Preset、19 个领域 Role
+  改为 `read_write/max_records=8`，竞赛/evaluated 跨 Run 隔离仍由 Runtime 强制关闭，Global
+  Knowledge 仍默认关闭。旧的 disabled/false 占位配置不再使能力不可达；Kernel 仍保持 3,490 行
+  <=3,500 行，memory 模块按 policy/runtime/store 拆分并设 700 行机械上限。
+
+定向验证：
+
+- 新增 `test_runtime_v3_memory_isolation.py`（11 个用例）：四层可见性、global opt-in、模式与
+  max_records、promotion 权限/evidence/同项目、成功 finalize 权威筛选、五种终态负例、竞赛默认
+  隔离与显式 opt-in、过期/删除/audit/`secure_delete`、secret/flag/submission 脱敏、SQLite
+  幂等/重启/旧表迁移、上下文投影/cache prefix 不变、父子实例与真实 InProcessDelegation memory
+  传播。
+- 扩充 `test_runtime_v3_memory.py`（5 个用例）：实例私有到 session promotion、SQLite 重启、
+  Kernel recall/finalize、竞赛默认无跨 Run、succeeded terminal replay 幂等 finalize。
+- 回归 `test_runtime_v3_agent_instances.py`、配置/Registry/Surface 验证 child scope 继承与
+  `read_write/max_records=8` 默认配置，旧 disabled/false 期望按 H4.2/D-05 合同更新并记录理由。
+- Runtime V3 全量：`782 passed, 2 skipped`。
+- `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
+  contracts：`58 passed`。
+- Ruff、compileall、`git diff --check` 通过；本轮未以 live run 作为集成调试器。
+
 ### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
 
 `reporting.py` 仍同时承载报告 DTO、旧 snapshot 兼容、事实投影、正文生成和 Markdown

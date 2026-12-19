@@ -1,6 +1,6 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
-状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1–H3.2、H4.1 已实现并验证；其余 R1 任务为 TODO）。
+状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1–H3.2、H4.1–H4.2 已实现并验证；其余 R1 任务为 TODO）。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -71,7 +71,7 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 | H3.1 | 常驻基础工具注册/preflight、环境不可用/策略拒绝原因、open/full 授权语义、稳定 schema | H1.1 | `h-m3-base-tools-and-authorization-design.md`；base tool 合同、环境/策略/approval 测试、resident-first schema 稳定性测试 | VERIFIED |
 | H3.2 | Capability/Skill 搜索-激活-粘性、Provider 预检、能力不可用原因、无固定 workflow | H3.1 | `h-m3-progressive-disclosure-design.md`；pack 显式/兼容激活、动态 Skill、未知 gap、preflight、缓存前缀稳定与无固定工具序列测试 | VERIFIED |
 | H4.1 | AgentInstance ContextBuilder：稳定前缀、追加历史、动态尾部、artifact/evidence 指针、checkpoint 压缩 | H2.1/H3.1 | `h-m4-context-compaction-design.md`；前缀 hash、append-only、压缩/恢复、cache >=90% 回放测试 | VERIFIED |
-| H4.2 | 四层 Memory、写入/召回/可信提升/过期删除、竞赛关闭跨 Run、跨项目隔离 | H2.1 | 隔离/污染/提升/删除/恢复/secret 测试 | TODO |
+| H4.2 | 四层 Memory、写入/召回/可信提升/过期删除、竞赛关闭跨 Run、跨项目隔离 | H2.1 | `h-m4-memory-isolation-design.md`；隔离/污染/提升/删除/恢复/secret 测试 | VERIFIED |
 | H5.1 | Competition headless 自动读题-调度-提交-官方反馈闭环、结果 bundle、隔离/时限/重启 | H2,H3,H4, competition contracts | 多 Role 竞赛 golden trace、fake evaluator accepted/pending/rejected、隔离/恢复测试 | TODO |
 | H5.2 | `target_context=live` 评估/作业路径：RoE/审批/change/cleanup、single_run 与 sustained 组合 | H2,H3,H4 | live context policy、持续作业/审批/清理/恢复 golden trace | TODO |
 | H6.1 | Harness 指标：cache、context、active tools、delegation quality、memory isolation、recovery | H2–H5 | 指标采样、阈值/回归测试、报告 | TODO |
@@ -81,7 +81,8 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 [`h-m2-agent-instance-delegation-design.md`](h-m2-agent-instance-delegation-design.md)、
 [`h-m3-base-tools-and-authorization-design.md`](h-m3-base-tools-and-authorization-design.md)、
 [`h-m3-progressive-disclosure-design.md`](h-m3-progressive-disclosure-design.md)、
-[`h-m4-context-compaction-design.md`](h-m4-context-compaction-design.md)。
+[`h-m4-context-compaction-design.md`](h-m4-context-compaction-design.md)、
+[`h-m4-memory-isolation-design.md`](h-m4-memory-isolation-design.md)。
 截至 2026-12-18，H1.1–H1.3 与 H2.1–H2.2 已按这些设计实现并通过定向与 Runtime V3 回归测试；
 H2.3 已由最小协调器实现：Operation Store 只保存协调状态和租约，RunManager 负责
 start/resume/pause/cancel，RunEvent/checkpoint 继续是执行与终态真相。`revision` 作为 fencing
@@ -113,6 +114,17 @@ scope/outcome、artifact 指针、未决观察、mutation/cleanup、evaluator �
 SQLite 恢复对跨 run、generation、cutoff、尾部与 checkpoint 不匹配 fail-closed。provider-native
 消息回放证明 stable prefix 不变、压缩后重新 append-only，稳态 cache 命中 >=90%；未以 live run
 替代回归门。
+
+H4.2 已完成四层 Memory 收口：AgentInstance working memory 默认实例私有；WorkSession 记录同项目
+同会话的目标/决定/澄清；Project 只接受 Judge/Verifier/Platform 确认且有 evidence 的 confirmed
+fact；Global Knowledge 保持默认不自动注入，只在显式 `include_global` 检索时跨项目只读参与。
+候选写入带来源、scope、confidence、TTL 与脱敏摘要；evaluator/原始提交和 secret/flag 形态不进入
+长期存储。SQLite 默认启用（Knowledge 仍关闭），Preset/Role 默认 `read_write`/8 条；竞赛/评测
+默认禁用跨 Run 层且允许任务显式 `cross_run_memory` 开关，Project/WorkSession 严格按项目/会话
+隔离。cancel/failed/partial/paused 不写跨 Run 成功记忆；成功收口只提升任务目标、操作员/平台
+决定及 Judge-accepted verdict。删除/过期保留无敏感内容的 tombstone 并写 audit；旧 memory 表
+重建迁移时清除 legacy 原始文本。Context 只投影 scope/source/trust/time/artifact refs，不暴露内部
+ID，且不改变 stable prefix 与 cache hash。定向与全量离线门禁结果见 R285。
 
 R1 退出条件：上述任务全部 `VERIFIED`，离线 golden trace、故障注入、恢复、缓存/上下文/记忆/隔离门禁通过；
 不改产品页面代码、不启动 live run 直到 R1 门禁通过。

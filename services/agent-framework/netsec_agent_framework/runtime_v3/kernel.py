@@ -46,7 +46,12 @@ from .ports import (
     ToolPort,
     VerifierPort,
 )
-from .memory import NullMemoryPort
+from .memory import (
+    NullMemoryPort,
+    finalize_run_memory,
+    recall_context_memory,
+    remember_observation_memory,
+)
 from .context import RuntimeV3ContextBuilder
 from .context_compaction import (
     checkpoint_context_fields,
@@ -248,18 +253,6 @@ class AgentKernel:
         # inspect a binary, even when both were explicitly authorized.
         return resolved
 
-    def _cross_run_memory_allowed(self, task: TaskSpec) -> bool:
-        """Keep competition tasks isolated unless the operator opts in per task."""
-
-        if isinstance(self.memory, NullMemoryPort):
-            return False
-        profile = task.agent_profile
-        if profile is not None and profile.memory_policy.mode == "disabled":
-            return False
-        if task.task_type not in {"benchmark", "ctf"}:
-            return True
-        return task.metadata.get("cross_run_memory") is True
-
     def _context(
         self,
         task: TaskSpec,
@@ -271,17 +264,13 @@ class AgentKernel:
         capability_preflight: Sequence[CapabilityPreflightItem] = (),
         pending_mutation_ids: Sequence[str] = (),
     ) -> ModelVisibleContext:
-        memory_records: tuple[Mapping[str, Any], ...] = ()
-        if self._cross_run_memory_allowed(task):
-            try:
-                memory_records = self.memory.recall(
-                    task=task,
-                    run_id=run_id,
-                    step=step,
-                    limit=self.context_builder.memory_record_limit,
-                )
-            except Exception:
-                memory_records = ()
+        memory_records = recall_context_memory(
+            self.memory,
+            task=task,
+            run_id=run_id,
+            step=step,
+            limit=self.context_builder.memory_record_limit,
+        )
         return self.context_builder.build(
             run_id=run_id,
             step=step,
@@ -1121,16 +1110,12 @@ class AgentKernel:
                     "last_prompt_tokens": self._last_prompt_tokens.get(run_id, 0),
                 },
             )
-        task = self._tasks.get(run_id)
-        if task is not None and self._cross_run_memory_allowed(task):
-            try:
-                self.memory.remember(
-                    task=task,
-                    run_id=run_id,
-                    observation=stored_observation,
-                )
-            except Exception:
-                pass
+        remember_observation_memory(
+            self.memory,
+            task=self._tasks.get(run_id),
+            run_id=run_id,
+            observation=stored_observation,
+        )
         return stored_observation
 
     def _terminal(
@@ -1256,6 +1241,14 @@ class AgentKernel:
                     "mutation_state": checkpoint.mutation_state,
                 },
             )
+        finalize_run_memory(
+            self.memory,
+            task=task,
+            run_id=run_id,
+            status=status,
+            reason=reason,
+            observations=observations,
+        )
         cleanup_runtime = getattr(self.tools, "cleanup_runtime", None)
         if callable(cleanup_runtime):
             cleanup_runtime()
@@ -3033,6 +3026,14 @@ class AgentKernel:
                         else TerminationReason.MODEL_FINISHED.value
                     )
                 )
+            )
+            finalize_run_memory(
+                self.memory,
+                task=task,
+                run_id=run_id,
+                status=status,
+                reason=reason,
+                observations=observations,
             )
             return _RunRestore(
                 observations=tuple(observations),

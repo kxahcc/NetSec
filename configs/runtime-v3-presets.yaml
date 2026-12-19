@@ -19,7 +19,7 @@ presets:
       evidence_pointer_limit: 48
       reflection_limit: 10
       max_skill_guidance_chars: 8000
-    memory_policy: {mode: disabled, max_records: 0}
+    memory_policy: {mode: read_write, max_records: 8}
     delegation_policy:
       enabled: true
       allowed_presets: [general, assessment, ctf, benchmark]
@@ -45,7 +45,7 @@ presets:
       evidence_pointer_limit: 48
       reflection_limit: 8
       max_skill_guidance_chars: 8000
-    memory_policy: {mode: disabled, max_records: 0}
+    memory_policy: {mode: read_write, max_records: 8}
     delegation_policy:
       enabled: true
       allowed_presets: [general, assessment, ctf, benchmark]
@@ -72,7 +72,7 @@ presets:
       evidence_pointer_limit: 56
       reflection_limit: 10
       max_skill_guidance_chars: 8000
-    memory_policy: {mode: disabled, max_records: 0}
+    memory_policy: {mode: read_write, max_records: 8}
     delegation_policy:
       enabled: true
       allowed_presets: [general, assessment, ctf, benchmark]
@@ -99,7 +99,7 @@ presets:
       evidence_pointer_limit: 48
       reflection_limit: 10
       max_skill_guidance_chars: 8000
-    memory_policy: {mode: disabled, max_records: 0}
+    memory_policy: {mode: read_write, max_records: 8}
     delegation_policy:
       enabled: true
       allowed_presets: [general, assessment, ctf, benchmark]
@@ -126,7 +126,7 @@ presets:
       evidence_pointer_limit: 56
       reflection_limit: 10
       max_skill_guidance_chars: 8000
-    memory_policy: {mode: disabled, max_records: 0}
+    memory_policy: {mode: read_write, max_records: 8}
     delegation_policy:
       enabled: true
       allowed_presets: [general, assessment, ctf, benchmark]

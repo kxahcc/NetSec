@@ -522,6 +522,13 @@ class ContextProfilePolicy(V3Model):
 class MemoryProfilePolicy(V3Model):
     mode: Literal["disabled", "read", "read_write"] = "disabled"
     max_records: int = Field(default=8, ge=0, le=100)
+    working_ttl_seconds: int = Field(default=86_400, ge=60, le=31_536_000)
+    work_session_ttl_seconds: int = Field(
+        default=2_592_000,
+        ge=60,
+        le=31_536_000,
+    )
+    project_ttl_seconds: int = Field(default=15_552_000, ge=60, le=31_536_000)
 
 
 class DelegationPolicy(V3Model):
