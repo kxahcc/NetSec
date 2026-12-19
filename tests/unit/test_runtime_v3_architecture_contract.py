@@ -193,6 +193,12 @@ def test_core_loop_has_no_security_domain_branches_or_tool_sequences() -> None:
         "memory_policy.py",
         "memory_store.py",
         "live_context.py",
+        "harness_context.py",
+        "harness_context_metrics.py",
+        "harness_execution_metrics.py",
+        "harness_metric_utils.py",
+        "harness_metrics.py",
+        "harness_usage_metrics.py",
         "tool_runtime.py",
         "termination.py",
         "evidence.py",
@@ -227,6 +233,12 @@ def test_runtime_v3_harness_modules_stay_under_mechanical_boundaries() -> None:
         "memory_policy.py": 700,
         "memory_store.py": 700,
         "live_context.py": 500,
+        "harness_context.py": 180,
+        "harness_context_metrics.py": 220,
+        "harness_execution_metrics.py": 240,
+        "harness_metric_utils.py": 60,
+        "harness_metrics.py": 300,
+        "harness_usage_metrics.py": 240,
     }
     for filename, limit in limits.items():
         lines = (RUNTIME / filename).read_text(encoding="utf-8").splitlines()

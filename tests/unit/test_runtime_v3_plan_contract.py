@@ -320,6 +320,7 @@ def test_r0_harness_design_package_is_linked_and_frozen() -> None:
     assert "h-m4-memory-isolation-design.md" in design_index
     assert "h-m5-competition-headless-design.md" in design_index
     assert "h-m5-live-context-sustained-design.md" in design_index
+    assert "h-m6-harness-metrics-design.md" in design_index
     for frozen_document in (product, harness, decisions, matrix, audit, frontend, roadmap):
         assert "real_world" not in frozen_document
         assert "long-running" not in frozen_document
@@ -361,7 +362,7 @@ def test_r0_harness_design_package_is_linked_and_frozen() -> None:
     assert "R0 已冻结" in harness
 
     assert "R0 — 设计冻结" in roadmap
-    assert "H1.1–H1.3、H2.1–H2.3、H3.1–H3.2、H4.1–H4.2、H5.1–H5.2 已实现并验证" in roadmap
+    assert "H1.1–H1.3、H2.1–H2.3、H3.1–H3.2、H4.1–H4.2、H5.1–H5.2、H6.1 已实现并验证" in roadmap
     assert "H2.3 已由最小协调器实现" in roadmap
     assert "H3.1 已建立 resident base capability 清单" in roadmap
     assert "H3.2 已完成渐进披露" in roadmap
@@ -369,6 +370,7 @@ def test_r0_harness_design_package_is_linked_and_frozen() -> None:
     assert "H4.2 已完成四层 Memory 收口" in roadmap
     assert "H5.1 已完成竞赛 headless 收口" in roadmap
     assert "H5.2 已完成 live context 收口" in roadmap
+    assert "H6.1 已完成 Harness 指标与回归门收口" in roadmap
     assert "R1 — Harness 核心与合同实现" in roadmap
     assert "R5 — 跨领域成熟与发布基线" in roadmap
     assert "Sustained Operation" in roadmap

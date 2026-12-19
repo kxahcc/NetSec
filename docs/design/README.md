@@ -46,6 +46,9 @@ This directory contains maintained design documents that support the root
 - `h-m5-live-context-sustained-design.md`: H5.2 design for frozen live-context
   RoE policy, mutation/raw approval, baseline/cleanup enforcement, model-visible
   policy projection and live `single_run`/`sustained` composition.
+- `h-m6-harness-metrics-design.md`: H6.1 design for canonical Run-event cache,
+  context, active-tool, delegation-quality, memory-isolation and recovery
+  metrics, including fail-closed `not_measured` semantics and threshold gates.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent

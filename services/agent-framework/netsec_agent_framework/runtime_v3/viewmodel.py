@@ -31,6 +31,7 @@ from netsec_runtime_v3_contracts import (
 
 from .context import _redact
 from .evidence import EvidenceLedger
+from .harness_metrics import project_harness_metrics
 from .ports import EventStorePort
 
 
@@ -52,6 +53,7 @@ class RuntimeV3ViewModelProjector:
             events = event_store.events(run_id)
             task = event_store.task(run_id)
             run_row = event_store.run_row(run_id)
+        harness_metrics = project_harness_metrics(events, task)
         observations: list[ObservationView] = []
         actions: list[ActionView] = []
         evidence: dict[str, EvidenceView] = {}
@@ -62,25 +64,6 @@ class RuntimeV3ViewModelProjector:
         latest_evaluator: EvaluatorFeedback | None = None
         report = ReportView(report_id=f"report-{run_id}")
         ledger = EvidenceLedger()
-        model_calls = 0
-        frozen_binding = task.metadata.get("model_binding")
-        provider_identities: set[str] = set(
-            (str(frozen_binding.get("provider") or ""),)
-            if isinstance(frozen_binding, Mapping)
-            and frozen_binding.get("provider")
-            else ()
-        )
-        model_identities: set[str] = set(
-            (str(frozen_binding.get("model") or ""),)
-            if isinstance(frozen_binding, Mapping)
-            and frozen_binding.get("model")
-            else ()
-        )
-        prompt_tokens = 0
-        cached_prompt_tokens = 0
-        uncached_prompt_tokens = 0
-        completion_tokens = 0
-        estimated_cost_usd = 0.0
         contract_failure_count = 0
         duplicate_action_count = 0
         action_by_id: dict[str, dict[str, object]] = {}
@@ -90,70 +73,6 @@ class RuntimeV3ViewModelProjector:
         accepted_tool_signature_by_step: dict[int, str] = {}
 
         for event in events:
-            if event.event_type in {
-                RunEventType.MODEL_DECISION,
-                RunEventType.VERDICT_RECORDED,
-            }:
-                usage = event.payload.get("usage")
-                if event.event_type == RunEventType.MODEL_DECISION:
-                    if event.payload.get("model_invocation", True):
-                        model_calls += 1
-                elif isinstance(usage, Mapping):
-                    model_calls += 1
-                if isinstance(usage, Mapping):
-                    prompt = _usage_int(usage.get("prompt_tokens"))
-                    cached = min(
-                        _usage_int(usage.get("cached_prompt_tokens")),
-                        prompt,
-                    )
-                    uncached = _usage_int(usage.get("uncached_prompt_tokens"))
-                    prompt_tokens += prompt
-                    cached_prompt_tokens += cached
-                    uncached_prompt_tokens += (
-                        uncached if uncached else max(0, prompt - cached)
-                    )
-                    completion_tokens += _usage_int(
-                        usage.get("completion_tokens")
-                    )
-                    estimated_cost_usd += _usage_float(
-                        usage.get("estimated_cost_usd")
-                    )
-                    provider = str(usage.get("provider") or "").strip()
-                    model = str(usage.get("model") or "").strip()
-                    if provider:
-                        provider_identities.add(provider)
-                    if model:
-                        model_identities.add(model)
-            if event.event_type in {
-                RunEventType.RUN_FINISHED,
-                RunEventType.RUN_CANCELLED,
-            }:
-                usage = event.payload.get("verifier_usage")
-                if isinstance(usage, Mapping) and usage:
-                    model_calls += 1
-                    prompt = _usage_int(usage.get("prompt_tokens"))
-                    cached = min(
-                        _usage_int(usage.get("cached_prompt_tokens")),
-                        prompt,
-                    )
-                    uncached = _usage_int(usage.get("uncached_prompt_tokens"))
-                    prompt_tokens += prompt
-                    cached_prompt_tokens += cached
-                    uncached_prompt_tokens += (
-                        uncached if uncached else max(0, prompt - cached)
-                    )
-                    completion_tokens += _usage_int(
-                        usage.get("completion_tokens")
-                    )
-                    estimated_cost_usd += _usage_float(
-                        usage.get("estimated_cost_usd")
-                    )
-                    provider = str(usage.get("provider") or "").strip()
-                    model = str(usage.get("model") or "").strip()
-                    if provider:
-                        provider_identities.add(provider)
-                    if model:
-                        model_identities.add(model)
             if event.event_type == RunEventType.MODEL_DECISION:
                 action = event.payload.get("action")
                 if isinstance(action, Mapping):
@@ -253,34 +172,6 @@ class RuntimeV3ViewModelProjector:
                             repeatable_tool_signatures.discard(accepted_signature)
                     if observation.error_code == ActionErrorCode.INVALID_ARGUMENT:
                         contract_failure_count += 1
-                    usage = observation.payload.get("usage")
-                    if isinstance(usage, Mapping):
-                        model_calls += 1
-                        prompt = _usage_int(usage.get("prompt_tokens"))
-                        cached = min(
-                            _usage_int(usage.get("cached_prompt_tokens")),
-                            prompt,
-                        )
-                        uncached = _usage_int(
-                            usage.get("uncached_prompt_tokens")
-                        )
-                        prompt_tokens += prompt
-                        cached_prompt_tokens += cached
-                        uncached_prompt_tokens += (
-                            uncached if uncached else max(0, prompt - cached)
-                        )
-                        completion_tokens += _usage_int(
-                            usage.get("completion_tokens")
-                        )
-                        estimated_cost_usd += _usage_float(
-                            usage.get("estimated_cost_usd")
-                        )
-                        provider = str(usage.get("provider") or "").strip()
-                        model = str(usage.get("model") or "").strip()
-                        if provider:
-                            provider_identities.add(provider)
-                        if model:
-                            model_identities.add(model)
                     observations.append(
                         ObservationView(
                             observation_id=observation.observation_id,
@@ -614,27 +505,23 @@ class RuntimeV3ViewModelProjector:
                 ),
                 observation_count=len(observations),
                 evidence_count=len(evidence),
-                provider_identity=(
-                    next(iter(provider_identities))
-                    if len(provider_identities) == 1
-                    else ",".join(sorted(provider_identities))
-                ),
-                model_identity=(
-                    next(iter(model_identities))
-                    if len(model_identities) == 1
-                    else ",".join(sorted(model_identities))
-                ),
-                model_calls=model_calls,
-                prompt_tokens=prompt_tokens,
-                cached_prompt_tokens=cached_prompt_tokens,
-                uncached_prompt_tokens=uncached_prompt_tokens,
-                completion_tokens=completion_tokens,
+                provider_identity=",".join(harness_metrics.model_usage.provider_identities),
+                model_identity=",".join(harness_metrics.model_usage.model_identities),
+                model_calls=harness_metrics.model_usage.model_calls,
+                prompt_tokens=harness_metrics.model_usage.prompt_tokens,
+                cached_prompt_tokens=harness_metrics.model_usage.cached_prompt_tokens,
+                uncached_prompt_tokens=harness_metrics.model_usage.uncached_prompt_tokens,
+                completion_tokens=harness_metrics.model_usage.completion_tokens,
                 cache_hit_rate=(
-                    round(cached_prompt_tokens / prompt_tokens, 6)
-                    if prompt_tokens
+                    round(
+                        harness_metrics.model_usage.cached_prompt_tokens
+                        / harness_metrics.model_usage.prompt_tokens,
+                        6,
+                    )
+                    if harness_metrics.model_usage.prompt_tokens
                     else 0.0
                 ),
-                estimated_cost_usd=round(estimated_cost_usd, 6),
+                estimated_cost_usd=harness_metrics.model_usage.estimated_cost_usd,
                 contract_failure_count=contract_failure_count,
                 duplicate_action_count=duplicate_action_count,
                 latest_evaluator_feedback=latest_evaluator,
@@ -653,6 +540,7 @@ class RuntimeV3ViewModelProjector:
             approvals=tuple(approvals.values()),
             evaluator_feedback=tuple(evaluator_feedback),
             report=report,
+            harness_metrics=harness_metrics,
         )
 
     @staticmethod
@@ -679,26 +567,6 @@ class RuntimeV3ViewModelProjector:
             artifact_id=evidence.artifact.artifact_id if evidence.artifact else "",
             observed_at=evidence.observed_at,
         )
-
-
-def _usage_int(value: object) -> int:
-    if value is None or isinstance(value, bool):
-        return 0
-    try:
-        return max(0, int(value))
-    except (TypeError, ValueError, OverflowError):
-        return 0
-
-
-def _usage_float(value: object) -> float:
-    if value is None or isinstance(value, bool):
-        return 0.0
-    try:
-        return max(0.0, float(value))
-    except (TypeError, ValueError, OverflowError):
-        return 0.0
-
-
 def _derive_run_state(
     events: Sequence[Any],
 ) -> tuple[RunStatus, TerminationReason | None]:

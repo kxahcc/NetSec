@@ -71,6 +71,7 @@ from .sustained_operation import (
     SustainedOperationState,
 )
 from .evidence import EvidenceLedger
+from .harness_metrics import project_harness_metrics
 from .providers import (
     BrowserAdapter,
     ContainerProcessRunner,
@@ -122,6 +123,7 @@ __all__ = [
     "EventStoreError",
     "EvaluatorPort",
     "EvidenceLedger",
+    "project_harness_metrics",
     "EventStorePort",
     "IdempotencyConflict",
     "DeclarativeTaskAdapter",

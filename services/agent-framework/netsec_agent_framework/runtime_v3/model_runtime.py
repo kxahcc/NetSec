@@ -25,6 +25,15 @@ from .model_tools import (
 CostEstimator = Callable[[str, str, int, int, int], float]
 RECENT_EVIDENCE_POINTER_LIMIT = 2
 MAX_NATIVE_TOOL_CALLS_PER_TURN = 8
+_CACHE_USAGE_KEYS = (
+    "cached_prompt_tokens",
+    "prompt_cache_hit_tokens",
+    "cache_read_input_tokens",
+    "cached_tokens",
+    "uncached_prompt_tokens",
+    "prompt_cache_miss_tokens",
+    "cache_creation_input_tokens",
+)
 
 
 def _model_history_projection(history: object) -> list[dict[str, Any]]:
@@ -462,10 +471,12 @@ def metered_usage(
         else max(0, prompt - cached)
     )
     completion = _non_negative_int(usage.get("completion_tokens"))
+    cache_reported = any(key in usage for key in _CACHE_USAGE_KEYS)
     normalized: dict[str, Any] = {
         **usage,
         "provider": provider_identity,
         "model": model_identity,
+        "cache_telemetry_reported": cache_reported,
         "prompt_tokens": prompt,
         "cached_prompt_tokens": cached,
         "uncached_prompt_tokens": uncached,

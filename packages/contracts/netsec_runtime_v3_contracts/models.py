@@ -10,6 +10,7 @@ from pydantic import Field, model_validator
 
 from .base import V3Model, utc_now
 from .base_tools import is_resident_base_capability
+from .harness_metrics_contracts import HarnessMetricsReport
 from .live_context_contracts import LiveContextPolicy, ModelVisibleLiveContext
 
 
@@ -1601,6 +1602,7 @@ class RunViewModel(V3Model):
     approvals: tuple[ApprovalView, ...] = Field(default_factory=tuple)
     evaluator_feedback: tuple[EvaluatorFeedbackView, ...] = Field(default_factory=tuple)
     report: ReportView
+    harness_metrics: HarnessMetricsReport | None = None
 
 
 class RuntimeVersion(StrEnum):

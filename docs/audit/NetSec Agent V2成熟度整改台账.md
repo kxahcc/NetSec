@@ -1,7 +1,7 @@
 # NetSec Agent V2 成熟度整改台账
 
-更新时间：2026-11-22
-维护分支：`phase-r/v2`
+更新时间：2026-12-19
+维护分支：`feat/runtime-v3-capability-expansion`
 
 ## 目标
 
@@ -5591,6 +5591,61 @@ AgentProfile 标签：Runtime/ToolRuntime 没有 typed RoE 合同；环境级 `a
   复验该恢复测试与 RSA 测试均通过（`2 passed in 7.72s`）；本轮未以 live run 作为集成调试器；
 - `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
   contracts：`58 passed`；Ruff、compileall、`git diff --check` 通过；未以 live run 作为集成调试器。
+
+### R288 H6.1 Harness 指标、阈值门与单一事件投影收口（2026-12-19）
+
+R1 的 H6.1 根因是 Harness 指标仍散落在 ViewModel 的事件循环中：model/token/cache 有一套局部累计，
+context/active tools/memory/delegation/recovery 没有事实投影；provider 未返回 cache 字段时与
+“真实 0% 命中”不可区分；也没有可机检的稳态 cache、稳定前缀、memory scope、delegation type 与
+recovery replay 门。继续在 UI 或模型 prompt 补字段会形成第二套口径，无法支撑跨方向复用。
+
+实现内容：
+
+- 合同：新增 `HarnessMetricsReport` 与 `netsec.runtime_v3_harness_metrics/1`，覆盖 model usage、
+  cache、context、active tools、delegation quality、memory isolation、recovery 与 typed gates；
+  `HarnessContextSample` 定义 `netsec.runtime_v3_harness_context/1`；`RunViewModel.harness_metrics`
+  为 additive 投影，既有 `RunSummary` token/cache/cost 字段仍保留；
+- 单一事实源：`RuntimeV3ViewModelProjector` 在同一 `projection_snapshot` 上调用纯函数
+  `project_harness_metrics(events, task)`；移除 ViewModel 内重复 usage 累计，RunSummary 的
+  model_calls/prompt/cached/uncached/cost、provider/model identity 改由该投影填充；
+- 真实上下文采样：AgentKernel 在每轮 `ModelVisibleContext` 构造后生成只含计数/代际/hash 的
+  `HarnessContextSample`，写入 `model.decision.context_sample`，包含 stable prefix hash、history/
+  observation/evidence 指针、active/resident tool、tool-surface hash、control actions、compaction
+  generation、四层 memory recall 计数与 scope 越界数；不包含目标/memory 正文、内部句柄，不进入
+  `ModelVisibleContext`；
+- cache 真实性：`metered_usage()` 记录 `cache_telemetry_reported`；只有 provider 真实返回 cache
+  hit/miss 字段才成为 measured sample，缺失显示为 `None` + `not_measured` 并累计
+  `missing_telemetry_samples`，不伪造 0%。冷启动按 AgentInstance 排除，后续 provider 调用聚合
+  steady-state cache；旧 RunSummary 口径保持兼容；
+- typed gates：稳态 cache ≥90%、stable prefix 变化=0、memory scope violation=0、委派结果合同错误=0、
+  恢复 pending action 重放=0；报告 status 由 gates 推导，任何 failed → `failed`，无 failed 但有
+  `not_measured` → `incomplete`，否则 `passed`。缺测与失败语义明确分离；
+- delegation/memory/recovery 事实：delegation 从 `model.decision`/`action.rejected`/
+  `delegation_*` observation 统计 completed/partial/blocked/unavailable/cancelled/failed/unknown、
+  completed/evidence-bearing rate、缺口、步骤、token、role 数与深度；memory scope 由 raw recall
+  `scope_key` 在投影前校验；recovery producer 写入通用 `recovery_kind`，恢复后的同名 pending
+  `tool.started` 会被精确计为重放；
+- 工程边界：按职责拆为 `harness_context.py`（113）、`harness_usage_metrics.py`（180）、
+  `harness_context_metrics.py`（162）、`harness_execution_metrics.py`（190）、
+  `harness_metric_utils.py`（21）、`harness_metrics.py`（218），均设机械行数门；`kernel.py`
+  保持在 3,500 行硬上限内，`viewmodel.py` 由 728 行降至 596 行；无任务/目标特判、无命令解析、
+  无 workflow 分支。
+
+定向验证：
+
+- 新增 `test_runtime_v3_harness_metrics_h61.py`（4 个用例）：metered usage 明确标记 cache 遥测
+  是否存在；真实 AgentKernel 产生 context sample 并聚合冷启动 + 稳态 cache 96% 通过 90% 门；
+  cache 缺失为 `not_measured` 而非 0、80% steady 回归失败且旧 RunSummary 字段一致；stable prefix
+  漂移、active tool surface 变化与 competition 跨 scope memory 泄漏分别可观测并触发 gate；
+- 新增 `test_runtime_v3_harness_recovery_h61.py`（3 个用例）：delegation completed/partial/
+  blocked/unknown/malformed 与证据率、缺口/步骤/token 统计；真实 pending mutation 恢复采样且
+  不重放，合成同名 `tool.started` 重放 trace 被 gate 拒绝；malformed context sample 被显式计数且
+  不破坏 ViewModel；
+- 受影响范围 H6.1 + viewmodel/context/compaction/memory/isolation/execution/kernel/fault-recovery/
+  recovery/H5.2/judge/agent-surface/contracts/architecture/plan：`240 passed, 1 skipped`；
+- `tests/guard`：`187 passed`；docs layout / requirement ledger / plan+architecture / 既有 V3
+  metrics gate / acceptance report：`66 passed`；API/frontend contract/scope API/H5.1：`38 passed`；
+  Ruff、compileall、`git diff --check` 通过；未使用 live run 调试本阶段实现。
 
 ### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
 

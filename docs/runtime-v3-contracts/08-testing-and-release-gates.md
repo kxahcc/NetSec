@@ -27,6 +27,10 @@
 - zero target/benchmark literals in Agent core;
 - new unknown scenario requires no Agent/Judge/frontend core edits;
 - cache/turn/call/cost must meet or improve the frozen ratchet;
+- `RunViewModel.harness_metrics` must expose steady-state cache (>=90% when
+  measured), stable-prefix, memory-scope, delegation-contract and
+  recovery-replay gates; missing provider cache telemetry is `not_measured`, not
+  a synthetic zero, while missing RunSummary usage remains a release-gate failure;
 - repeated stochastic runs use median/worst-case, not one best run.
 
 No live full run is an integration debugger. A failure first becomes a frozen

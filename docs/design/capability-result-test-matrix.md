@@ -84,6 +84,12 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 | Live-environment Sustained Operation | H2.3 已实现 Sustained Operation/Durable Run 协调器，H5.2 已接入冻结 live policy、RoE/risk 映射、审批/raw/mutation 控制、baseline/cleanup 与恢复；产品跨 Run 连续性聚合页面由 R2/R4 承接 | Sustained Operation/WorkSession 状态、TargetContext=live、范围/RoE/预算/时间窗、Run 链与调度、checkpoint/cursor、waiting/resume、连续资产/发现覆盖、审批/清理/health | 项目管理、项目任务、资产、运行分析、报告 | H-M5 离线审批/清理/续跑 golden、重启恢复与边界已通过；剩余 T4 产品投影与离线门禁后的 T5 live acceptance |
 | Agent orchestration / Preset × Role | 现有 Runtime V3 role catalog、delegation prototype、capability pack search/activate、context builder、memory ports | AgentInstance/root-child tree、Preset/TargetContext/ContinuityMode/Role/EffectiveProfile hash、delegation request/result、thinking effort/额度、tool/skill activation、context/cache/memory metrics | Agent 对话、专业模式、项目任务、运行分析 | H-M1/M2/M3/M4：配置注册表、常驻基础工具、渐进披露、上下文/缓存、分层记忆、隔离/并发/恢复；先离线 golden/fault gate |
 
+### 3.5 Harness 可观测性与成熟度门
+
+| 能力域 | 当前已有依据 | 必须产出的结构化结果 | 主要页面 | 必补测试/缺口 |
+| --- | --- | --- | --- | --- |
+| Harness Metrics | H6.1 已实现 Run-event 纯投影、context sample、provider cache 真实性、delegation/memory/recovery 统计与 typed gates；H6.2 负责跨故障汇总门禁 | `HarnessMetricsReport`：model usage/cache、context、active tools、delegation quality、memory isolation、recovery、gates/status | Run 详情/运行分析/报告的数据源；产品可见扩展由 R2/R4 承接 | H6.1 离线真实 Kernel、缺测、cache/context/memory/delegation/recovery 失败回归已通过；H6.2 golden trace/fault injection 汇总待完成 |
+
 ## 4. R0 能力结果对象的最低公共契约
 
 ### 4.1 所有结果共同字段

@@ -33,6 +33,13 @@ ViewModel, evidence, claim, verdict, finding and report projection must consume
 one database snapshot containing task, run row and ordered events. A UI or report
 projection may never combine independently read state snapshots.
 
+H6.1 telemetry stays on canonical events: a provider-invoked `model.decision`
+may carry a bounded `context_sample` containing only counts, generation and
+hashes (never target text, memory text or internal handles); recovery producers
+write an explicit generic `recovery_kind` (`tool` / `delegation` /
+`evaluator_submission`). Harness metrics are a pure projection over one ordered
+event snapshot and may not query provider objects, UI state or a second store.
+
 Event append and checkpoint cursor update share one transaction boundary.
 Artifacts are referenced only after their content is durable and readable.
 

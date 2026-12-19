@@ -130,3 +130,11 @@ TTL, time window and redacted notes. `policy_id` and `engagement_id` are
 excluded. Because ordinary turns and resume reuse the same frozen policy, the
 prefix remains cache-stable; a policy change requires a new Run and produces a
 new prefix identity.
+
+H6.1 samples context only as bounded counters and hashes (`HarnessContextSample`):
+stable prefix identity, history/observation/evidence pointer counts, active and
+resident tool counts, tool-surface hash, control-action count, compaction
+generation and per-layer memory recall counts. The sample is stored on
+`model.decision` for metrics and never enters `ModelVisibleContext`. Memory
+scope violations are computed from raw recall scope keys before projection and
+surfaced as a typed gate; the sample omits the keys themselves.

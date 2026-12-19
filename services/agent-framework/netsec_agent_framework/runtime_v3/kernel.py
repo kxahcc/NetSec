@@ -53,6 +53,7 @@ from .memory import (
     remember_observation_memory,
 )
 from .context import RuntimeV3ContextBuilder
+from .harness_context import build_context_metric_sample
 from .context_compaction import (
     checkpoint_context_fields,
     commit_context_compaction,
@@ -224,6 +225,7 @@ class AgentKernel:
         self._tool_state_epoch: dict[str, int] = {}
         self._context_compactions: dict[str, RunContextCompaction] = {}
         self._last_prompt_tokens: dict[str, int] = {}
+        self._last_context_samples: dict[str, dict[str, Any]] = {}
 
     def _capabilities_for_task(
         self, task: TaskSpec
@@ -265,13 +267,10 @@ class AgentKernel:
         pending_mutation_ids: Sequence[str] = (),
     ) -> ModelVisibleContext:
         memory_records = recall_context_memory(
-            self.memory,
-            task=task,
-            run_id=run_id,
-            step=step,
+            self.memory, task=task, run_id=run_id, step=step,
             limit=self.context_builder.memory_record_limit,
         )
-        return self.context_builder.build(
+        context = self.context_builder.build(
             run_id=run_id,
             step=step,
             task=task,
@@ -284,6 +283,13 @@ class AgentKernel:
             transcript=tuple(self._transcripts.get(run_id, ())),
             context_compaction=self._context_compactions.get(run_id),
         )
+        compaction = self._context_compactions.get(run_id)
+        self._last_context_samples[run_id] = build_context_metric_sample(
+            run_id=run_id, task=task, context=context,
+            raw_memory_records=memory_records,
+            context_generation=compaction.generation if compaction else 0,
+        ).model_dump(mode="json")
+        return context
 
     def _maybe_compact_context(
         self,
@@ -723,6 +729,7 @@ class AgentKernel:
                 "action": action.model_dump(mode="json"),
                 "action_id": action_id,
                 "usage": model_usage,
+                "context_sample": self._last_context_samples.pop(run_id, {}),
                 "model_invocation": bool(
                     getattr(self.model, "last_model_invocation", True)
                 ),
@@ -2548,6 +2555,7 @@ class AgentKernel:
                 RunEventType.EVALUATOR_FEEDBACK,
                 {
                     "feedback": feedback.model_dump(mode="json"),
+                    "recovery_kind": "evaluator_submission", "action_id": action_id,
                     "summary": "evaluator outcome unknown after recovery",
                 },
                 actor="evaluator",
@@ -2562,6 +2570,7 @@ class AgentKernel:
                 source_capability="evaluator",
                 trust_level="operator",
                 summary=feedback.message,
+                payload={"recovery_kind": "evaluator_submission", "action_id": action_id},
             )
             observations.append(observation)
             self._record_observation(
@@ -2593,7 +2602,7 @@ class AgentKernel:
                 ),
                 target=task.target,
                 payload={
-                    "action_id": action_id,
+                    "action_id": action_id, "recovery_kind": "delegation",
                     "delegation_attempt": True,
                     "delegation_role": str(pending_action.get("role") or ""),
                 },
@@ -2624,7 +2633,7 @@ class AgentKernel:
             run_id,
             RunEventType.TOOL_FAILED,
             {
-                "action_id": action_id,
+                "action_id": action_id, "recovery_kind": "tool",
                 "call_id": call_id,
                 "capability_id": capability_id,
                 "observation_id": f"obs-{run_id}-{step}-recovery",
@@ -2649,7 +2658,7 @@ class AgentKernel:
                 "Inspect the target state and clean up any effect before finishing."
             ),
             target=task.target,
-            payload={"action_id": action_id, "call_id": call_id},
+            payload={"action_id": action_id, "call_id": call_id, "recovery_kind": "tool"},
         )
         observations.append(observation)
         self._record_observation(
