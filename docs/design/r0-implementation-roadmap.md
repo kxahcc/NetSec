@@ -1,8 +1,9 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
 状态：R0 已冻结；R1 已完成（H1.1–H6.2 均已实现并验证；R290 收口提交 `c079bd10e534924e105d88803afba8f01b242950`
-通过 R1 gate 与 T3 全量门）；R2 已完成（D2.1–D2.6 均已实现并验证，实现提交
-`7b685ab597f98e9226ac2aec18da8490e955a9c9` 通过 R1 回归与 T3 全量门）；R3 尚未开始。
+通过 R1 gate 与 T3 全量门）；R2 已完成并经重审收口（D2.1–D2.6 均已实现并验证，实现提交
+`f108d69ab022d5e83e03132ee91ab74b5caf5bbf` 通过 R1 gate 与 T3 全量门；纠正记录见 R292）；
+R3 尚未开始。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -207,16 +208,21 @@ R1 退出条件已满足并关闭：H1.1–H6.2 全部 `VERIFIED`；离线 golde
 R2 退出条件：数据模型与 API 可重复构建项目视图、资源策略严格收窄、能力结果有真实 producer；
 无 UI 大改，不改 Kernel/Judge/Evaluator 终态语义。
 
-R2 已完成并关闭：Project 继续使用不可变 `ProjectConfigSnapshot` 版本管理 scope 与
-`ProjectResourcePolicy`；WorkSession 以 `agent_chat` / `professional_task` 两类一等持久化，编辑追加版本，
-Run 归属与 AgentInstance 树可从 TaskSpec/事件流重建；资源策略按 global installed → project enabled →
-run selected 严格收窄，默认提供基础 pack/environment，外部 Skill/MCP/知识源需显式启用；项目读模型按需
-重建累计 Assets/Coverage/已确认 Findings/Reports/Dossier，交付结果消费官方 Evaluator feedback；
-能力结果 Normalizer 覆盖 Recon/OSINT、Web/API、Crypto、Host/AD/Cloud 与 CTF/Benchmark
-代表结果，未分类结果不猜测资产。实现按 store/config/work-session/policy/normalizer/read-model/API
-拆分并以机械行数上限约束；`/runtime-v3/projects`、`/work-sessions`、`/tasks`、`/read-model`、
-`/assets`、`/coverage`、`/findings`、`/reports`、`/dossier`、`/capability-results` 与
-`/runs/{run_id}/agent-tree` 已接入权限与版本化契约。验证结果见 R291；R3 尚未开始。
+R2 已完成并关闭（R292 重审收口）：Project 继续使用不可变 `ProjectConfigSnapshot` 版本管理
+scope 与 `ProjectResourcePolicy`；WorkSession 以 `agent_chat` / `professional_task` 两类一等持久化，
+编辑及未绑定会话首次绑定均追加版本并冻结 `config_snapshot_id`，Run 归属、run-link 索引与
+AgentInstance 树可从 TaskSpec/事件流重建（启动/维护期自动 reconciliation）；资源策略在 production
+ToolRuntime 硬执行 global installed → project enabled → environment allowed → run selected 收窄，
+覆盖 pack registry/动态搜索、MCP、Skill、子 Agent 继承与持久化 Run 恢复校验；显式空集合不回退默认。
+项目读模型按需重建累计 Assets/Coverage/已确认 Findings/Reports/Dossier，交付结果消费官方 Evaluator
+feedback；CapabilityResult 归一化保留 provider/version/action/duration/environment/redacted target
+provenance，并结构化 RSA/数论结果且不把秘密原文写入项目读模型。Sustained WorkSession Run 真正创建
+Sustained Operation，非法请求在创建 Operation 前 fail-closed。实现按 models/base/schema/inventory/
+resolver/operations/capability projection/normalizer/read-model/API 拆分并通过机械行数上限；
+`/runtime-v3/projects`、`/work-sessions`、`/config-snapshots`、`/scope-roots`、`/resource-policy`、
+`/tasks`、`/read-model`、`/assets`、`/coverage`、`/findings`、`/reports`、`/dossier`、
+`/capability-results` 与 `/runs/{run_id}/agent-tree` 已接入权限与版本化契约。
+验证结果与 R291 提前关闭纠正见 R292；R3 尚未开始。
 
 ### R3 — 统一工作台与核心操作页
 

@@ -1,7 +1,7 @@
 # R2 产品数据基础与能力结果投影设计
 
-状态：VERIFIED（D2.1–D2.6 已实现；实现提交 `7b685ab597f98e9226ac2aec18da8490e955a9c9`；
-验证结果见 R291）。
+状态：VERIFIED（D2.1–D2.6 已实现并经重审收口；实现提交
+`f108d69ab022d5e83e03132ee91ab74b5caf5bbf`；验证结果见 R292。R291 的提前关闭结论已由 R292 纠正）。
 权威输入：[`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`r0-design-decisions.md`](r0-design-decisions.md)、
@@ -38,7 +38,7 @@ R2 只建设产品数据底座、资源策略、项目级读模型与能力结�
 新增 `runtime_v3_project_snapshots`，每次项目配置变化追加一条不可变记录：
 
 - `project_id`、`version`、`config_snapshot_id`；
-- `scope_snapshot`（完整 `ScopePolicySnapshot` JSON）与 `scope_sha256`；
+- `scope_snapshot`（完整 `ScopePolicySnapshot` JSON）；
 - `resource_policy`（`ProjectResourcePolicy` JSON）与 `policy_sha256`；
 - `previous_config_snapshot_id`、`created_at`、`actor_id`、`reason`。
 
@@ -49,6 +49,10 @@ R2 只建设产品数据底座、资源策略、项目级读模型与能力结�
   `scope_snapshot_id`/`config_snapshot_id` provenance；
 - 旧代码直接修改 Engagement 后，`ensure_current()` 通过 scope 指纹检测并追加新配置版本，保证迁移和
   兼容路径不产生静默漂移；
+- 产品 API 原生支持 `POST /runtime-v3/projects`、`PATCH /runtime-v3/projects/{project_id}` 与
+  `POST /runtime-v3/projects/{project_id}/scope-roots`；创建/扩域的目标根先经过 canonical
+  domain/URL/CIDR/ASN 校验与规范化，非法或截断目标 fail-closed，重复输入与重复同名/同 scope
+  更新不制造无意义版本；
 - 资产批准绑定原审批 snapshot，但 Run 授权以当前 scope 对实际资产值重新求值；scope 收窄时越界
   资产被拒绝，scope 扩大时已批准且仍在范围内的资产继续有效，不要求伪造新审批。
 
@@ -63,6 +67,8 @@ R2 只建设产品数据底座、资源策略、项目级读模型与能力结�
   `delivery_contract`；
 - `agent_chat` 可暂不绑定项目，但首次启动 Run 前必须解析到有效项目；
 - 标题、目标、交付合同或执行配置的编辑追加新版本，不重写历史版本；
+- WorkSessionVersion 同时冻结当时的 `config_snapshot_id`；未绑定项目的 `agent_chat` 首次确认项目时
+  追加新版本并绑定当前项目配置快照，legacy 入口创建的会话也同样记录配置 provenance；
 - Agent Chat 与 Professional Task 入口、列表、时间线和 provenance 永不混用。
 
 ### 3.2 Run 关联与 AgentInstance 树
@@ -73,7 +79,10 @@ R2 只建设产品数据底座、资源策略、项目级读模型与能力结�
 
 Run 的真实关联以冻结在 `TaskSpec.metadata` 的
 `project_id/engagement_id/work_session_id/work_session_version/config_snapshot_id` 为准；索引可从
-Runtime V3 Store 重建。AgentInstance 树从 Run 事件流中的
+Runtime V3 Store 重建：应用启动时执行一次 reconciliation，运行期作为 maintenance callback 修复漂移；
+旧/错/缺失 link 不会成为权威。`continuity_mode=sustained` 的 WorkSession Run 通过同一
+Sustained Operation 协调器启动并返回 `operation_id`，初始有界 Run 在创建 Operation 前先做请求
+preflight，非法请求不会留下无法启动的孤儿 Operation。AgentInstance 树从 Run 事件流中的
 `agent_instance.started/completed/paused/cancelled` 与 TaskSpec root binding 投影，不建第二张树表。
 
 ## 4. D2.3 ProjectResourcePolicy
@@ -112,6 +121,22 @@ Runtime V3 Store 重建。AgentInstance 树从 Run 事件流中的
    TaskSpec.metadata；后续项目修改不影响已有 Run；
 6. 外部 MCP/知识源/高扩展能力进入项目必须显式编辑策略，模型不能自行扩大。
 
+### 4.3 Runtime 硬执行边界
+
+ProjectResourcePolicy 不只存在于 API 校验层，而是冻结到每个 Run 的 TaskSpec metadata 并进入
+Runtime 生产装配：
+
+- `capability_packs_explicit=true` 的显式空集合不再回退默认 pack；项目策略、环境 `allowed_packs`
+  与全局 installed 三者求交集后作为 `CapabilityPackRegistry.allowed_pack_ids` 硬上限；
+- `capability.search` 只能在策略允许集合内搜索、激活与停用；被策略阻止或整体禁用时返回明确的
+  `capability_policy_blocked` / `capability_policy_disabled` observation，而不是伪装成未安装；
+- MCP 工具按 `project_allowed_mcp_connector_ids` 过滤；Skill 的加载、激活与搜索按
+  `project_allowed_skill_ids` 过滤，项目禁用外部 Skill 时返回 `skill_policy_disabled`；
+- 子 AgentInstance 继承父 Run 冻结的 `config_snapshot_id`、环境与四类资源 allowlist，继续使用同一
+  收窄后的 ToolRuntime；已持久化 Run 的策略字段在恢复时参与 identity 校验，任何扩大尝试被拒绝；
+- `knowledge_collections` 在 R2 冻结为项目/配置 provenance；当前 Runtime V3 没有知识源消费
+  capability，因此不存在绕过该策略的隐式知识调用路径。
+
 ## 5. D2.4 项目读模型
 
 ### 5.1 构建方式
@@ -146,11 +171,21 @@ Runtime V3 Store 重建。AgentInstance 树从 Run 事件流中的
 统一输出 `NormalizedCapabilityResult`：
 
 - `run_id`、`observation_id`、`capability_id`、`result_kind`、`status`、`observed_at`；
+- provenance：`project_id`、`work_session_id`、`provider`、`capability_version`、`action_id`、
+  `duration_ms`、`environment_id`、`environment_kind`、`target`、`redaction_state`；provider 与版本
+  由实际成功的 Capability provider 写入，`action_id`/`duration_ms` 优先从同一 Run 的
+  `tool.started` → `tool.completed/failed` 事件计算，环境来自冻结的 TaskSpec；
 - `assets`：结构化 asset type/value/attributes/confidence；
 - `coverage`：surface/subject/state/details；
 - `signals`：结构化候选事实（不自动成为 confirmed finding）；
 - `delivery`：flag/answer/evaluator/status/submission id/score；
 - `evidence_ids`、`artifact_ids`、`truncated`。
+
+脱敏边界：`target` 去除 URL userinfo/query/fragment；HTTP body/header、原始 secret、RSA 因子/模数/
+私钥、数论原始大整数结果与 flag 候选原文不进入项目读模型。RSA 输出结构化 valid-candidate、
+semiprime、factorization method/completed/count、modulus bits 与 exponent checks；数论输出 operation、
+input/result counts、bit length 与结果 hash；flag candidate 只保留 hash、length、offset 与
+pattern hash，且保持 `unverified`。
 
 首版注册覆盖：
 
@@ -166,14 +201,19 @@ Runtime V3 Store 重建。AgentInstance 树从 Run 事件流中的
 
 新增 Runtime V3 产品 API（全部返回显式 `schema_version`）：
 
-- `GET /runtime-v3/projects`、`GET /runtime-v3/projects/{project_id}`；
+- `GET/POST /runtime-v3/projects`、`GET/PATCH /runtime-v3/projects/{project_id}`；
+- `GET /runtime-v3/projects/{project_id}/config-snapshots`；
+- `POST /runtime-v3/projects/{project_id}/scope-roots`；
 - `PUT /runtime-v3/projects/{project_id}/resource-policy`；
 - `GET/POST /runtime-v3/projects/{project_id}/work-sessions`；
+- `GET /runtime-v3/work-sessions`（全局/按 project/kind 过滤，并按 owner 可见性收敛）；
 - `GET/PATCH /runtime-v3/work-sessions/{work_session_id}`；
 - `POST /runtime-v3/work-sessions/{work_session_id}/runs`；
 - `GET /runtime-v3/projects/{project_id}/tasks`；
 - `GET /runtime-v3/projects/{project_id}/read-model`；
-- `GET /runtime-v3/projects/{project_id}/assets`、`/coverage`、`/findings`、`/reports`、`/dossier`；
+- `GET /runtime-v3/projects/{project_id}/assets`、`/coverage`、`/findings`、`/reports`、`/dossier`、
+  `/capability-results`；
+- `GET /runtime-v3/runs/{run_id}/agent-tree`；
 - `GET /runtime-v3/work-sessions/{work_session_id}` 返回已冻结版本与关联 Run 摘要。
 
 旧 `/engagements` 与 `/runtime-v3/engagements/{id}/runs` 保持兼容，但新 Run 也写入
@@ -187,10 +227,14 @@ project/work-session provenance。所有写接口通过现有 owner/admin 权限
 - 不在 `kernel.py`、`judge`、`evaluator` 或 `settlement` 增加 R2 分支；
 - 单元/合同测试覆盖：
   - 项目配置快照不可变、scope 修改新版本、历史 Run 保留旧 snapshot；
-  - WorkSession 两类隔离、professional_task 必须项目、版本追加、run/tree 重建；
-  - 资源策略默认值、未知资源拒绝、越权 Run 选择拒绝、Run 冻结 provenance；
+  - 项目原生创建/重命名、规范目标校验、非法 scope 扩域拒绝、幂等更新；
+  - WorkSession 两类隔离、professional_task 必须项目、未绑定会话绑定追加版本、版本冻结
+    config_snapshot_id、run link 启动重建与漂移修复、run/tree 重建；
+  - 资源策略默认值、未知资源拒绝、越权 Run 选择拒绝、显式空集合不回退默认、环境交集、
+    production bundle 的 MCP/Skill/动态 search 过滤、子 Agent 继承、持久化 Run 扩大策略拒绝；
+  - sustained WorkSession Run 启动真实 Operation、非法请求在 Operation 创建前失败；
   - 五类能力结果归一化、资产去重、coverage 语义、Judge finding 聚合、report/dossier provenance、
-    evaluator/flag 交付结果；
+    evaluator/flag 交付结果、执行 provenance 字段、RSA/数论结构化与秘密不泄漏；
   - API 权限、版本字段、分页/筛选、无第二真相重建一致性；
 - 进入 R3 前必须在 clean commit 上通过受影响 Runtime V3 回归、全量 unit、guard 与 deterministic replay；
   不以 live run 调试 R2。
@@ -206,18 +250,25 @@ project/work-session provenance。所有写接口通过现有 owner/admin 权限
 - `runtime_v3_work_session_versions`：WorkSession 不可变版本；
 - `runtime_v3_work_session_runs`：可重建 run 索引，只保存归属与冻结版本，不保存状态/证据/报告。
 
-`RuntimeV3ProductStore` 由 `ProjectConfigStoreMixin` 与 `WorkSessionStoreMixin` 组合，避免单文件聚合继续膨胀。
+`RuntimeV3ProductStore` 由 `ProjectConfigStoreMixin` 与 `WorkSessionStoreMixin` 组合；
+`runtime_v3_product_schema.py` 单独持有 schema version、首次前向迁移、additive 列修复与未知版本
+fail-closed 逻辑，避免单文件聚合继续膨胀。
 
 ### 9.2 Runtime 与产品服务
 
-- `runtime_v3_resource_policy.py`：默认策略、global 校验、project 允许集合与 Run 选择收窄；
-- `runtime_v3_product_service.py`：项目配置版本、WorkSession、资源策略、Run 启动与关联；
-- `runtime_v3_capability_results.py` 及 `runtime_v3_capability_results_{recon,web,security,ctf}.py`：
+- `runtime_v3_resource_inventory.py` / `runtime_v3_run_resource_resolution.py`：默认策略、global 校验、
+  project 允许集合与 Run 选择收窄；`runtime_v3_resource_policy.py` 为稳定 facade；
+- `runtime_v3_project_operations.py`：项目创建/重命名/scope/配置快照/资源策略；
+  `runtime_v3_product_service.py`：WorkSession、Run 启动与产品读服务；
+- `runtime_v3_product_scope.py`：资产与目标 scope 授权解析；`runtime_v3_app_integration.py` 只做装配；
+- `runtime_v3_capability_results.py` 及 `runtime_v3_capability_results_{recon,web,security,crypto,ctf}.py`：
   分域结构化结果归一化；
 - `runtime_v3_project_runtime_views.py`：任务摘要、AgentInstance 树；
 - `runtime_v3_project_delivery_projection.py`：交付结果与 Dossier 计算；
+- `runtime_v3_project_capability_projection.py`：事件流 → capability result 的 provenance 提取；
 - `runtime_v3_project_read_model.py`：项目资产/覆盖/Finding/报告聚合与确定性投影哈希；
-- `route_runtime_v3_product.py`：项目、WorkSession、资源策略、任务列表、读模型与结果查询 API。
+- `route_runtime_v3_product.py` + `route_runtime_v3_product_reads.py`：项目/会话/命令路由与
+  读模型/结果查询路由分离；两者共享同一 included router，不改变路由表面。
 
 ### 9.3 兼容与迁移
 
@@ -228,3 +279,14 @@ project/work-session provenance。所有写接口通过现有 owner/admin 权限
   在当前 scope 中重新授权，不凭旧 snapshot 标签放行越界资产；
 - 旧 Run 没有 WorkSession/config 元数据时仍进入项目读模型，页面以空 session 来源与未知状态展示，
   不编造归属或结论。
+- `runtime_v3_product_schema` 记录产品库版本；没有该表的旧 R2 SQLite 文件首次启动时补建 schema
+  记录与缺失的 `config_snapshot_id` 列；未知未来版本 fail-closed；初始化使用 `BEGIN IMMEDIATE`
+  避免多进程启动竞态。
+
+## 10. R292 重审收口记录
+
+R291 在独立重审时被发现过早关闭：资源策略只在 API 层收窄而 production ToolRuntime 仍继承全量
+packs/MCP/Skill；项目创建/重命名与 scope 输入校验不完整；能力结果缺少真实执行 provenance 与
+RSA 结构化；WorkSession 绑定未冻结 config snapshot；run-link 索引无启动 reconciliation；产品库
+无 schema 版本；sustained 接口只写画像未启动 Operation。R292 已将上述问题全部在实现与测试层修复，
+并在 clean commit `f108d69ab022d5e83e03132ee91ab74b5caf5bbf` 上通过 R1 gate 与 T3 全量门后关闭。

@@ -5592,7 +5592,80 @@ AgentProfile 标签：Runtime/ToolRuntime 没有 typed RoE 合同；环境级 `a
 - `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
   contracts：`58 passed`；Ruff、compileall、`git diff --check` 通过；未以 live run 作为集成调试器。
 
+### R292 R2 重审返工与真正收口（2026-12-19）
+
+R291 将 R2 标记为关闭后，按“实现是否真的形成成熟 Runtime 边界”重新审计，确认 R291 的关闭判断
+过早，存在会延续到 R3/R4 的实质缺口：
+
+1. **D2.3 资源策略不是 Runtime 硬边界**：production bundle 仍把环境全量 packs、全局 MCP 与 Skill
+   handler 接给 ToolRuntime；`capability.search` 可在 Run 内搜索策略外 pack；显式空策略会回退默认
+   packs；环境 `allowed_packs` 与项目策略未统一求交集；子 Agent 未继承策略 provenance；持久化 Run
+   恢复未校验策略是否被请求扩大；
+2. **D2.1 项目生命周期不完整**：缺少产品原生项目创建/重命名/完整 scope 编辑 API；scope 扩展输入
+   未统一复用 canonical root 校验，非法 URL port、截断 IP、非规范 CIDR 存在绕过规范化风险；
+3. **D2.5 能力结果 provenance 不完整**：`NormalizedCapabilityResult` 没有真实 provider/version、
+   action id、duration、environment、redacted target、redaction state；Crypto 缺 RSA/数论结构化
+   结论；flag candidate 的原文和 pattern 仍可能进入项目读模型；
+4. **D2.2 会话与索引未闭合**：WorkSessionVersion 没有冻结 `config_snapshot_id`；未绑定 Agent Chat
+   首次绑定项目不产生新版本；legacy 创建会话不写配置快照；run-link 索引只存在于单测，启动/恢复
+   路径不重建；缺少全局 WorkSession 列表；`continuity_mode=sustained` 只写画像而未创建 Sustained
+   Operation；
+5. **D2.6 持久化/迁移债务**：产品 SQLite 没有 schema version、首次迁移与未知未来版本 fail-closed；
+   多进程初始化没有串行锁；旧表缺 additive 列时没有可执行修复；
+6. 修复初次落到聚合文件后触发既有机械架构门，说明不能靠把新职责继续塞回聚合模块；本次通过拆分新
+   owner 模块解决，未放宽 guard。
+
+本轮实际修复：
+
+- **资源策略进入 Runtime**：`runtime_v3_run_resource_resolution.py` 统一计算 project ∩ environment ∩
+  global；`RuntimeV3RunManager` 在 `_task_for` 校验越权 pack/env、显式空集合不回退、恢复时拒绝策略
+  变更；`CapabilityPackRegistry.allowed_pack_ids` 约束动态 search/activate，策略阻止返回明确 gap；
+  `_production_bundle` 过滤 MCP 与 Skill；Skill adapter 对禁用状态返回 `skill_policy_disabled`；
+  `RuntimeV3AgentInstanceResolver` 继承冻结的项目策略/环境/配置 provenance；Runtime 成功结果写入
+  provider/version 与 duration，且这些平台执行元数据不再污染 content-addressed artifact 正文；
+- **项目生命周期与 scope**：新增 `POST /runtime-v3/projects`、
+  `PATCH /runtime-v3/projects/{project_id}`，统一 `classify_scope_roots` / `normalize_scope_roots`，
+  创建/扩域目标先做 canonical 校验；重命名和重复 scope 扩展幂等，所有变更追加 ScopeSnapshot 与
+  ProjectConfigSnapshot，旧版本不可变；
+- **WorkSession、索引与恢复**：创建/编辑/首次项目绑定都冻结 `config_snapshot_id` 并追加版本；
+  legacy Agent Chat 创建同样记录配置快照；新增全局 `GET /runtime-v3/work-sessions` 并按 owner
+  过滤；应用启动调用 `sync_run_links`，R3 运行期维护 callback 自动修复漂移；Sustained WorkSession
+  Run 调用真实 `start_sustained`，返回 `operation_id`，并在创建 Operation 前 preflight；项目任务
+  摘要投影 `operation_id`；
+- **能力结果与安全边界**：结果新增 provider/version/action/duration/environment/target/
+  redaction_state；read model 从 tool.started/completed/failed 事件推导 action id 与 duration，
+  从冻结 TaskSpec 取 environment；RSA/数论拆到 `runtime_v3_capability_results_crypto.py`，输出结构化
+  valid candidate、semiprime、factorization method/completed/count、modulus bits、exponent checks、
+  number-theory operation/counts/bits/hash，不投影 RSA 因子/phi/私钥或原始大整数结果；flag candidate
+  只投影 value/pattern hash、length 与 offset；
+- **持久化与并发**：`runtime_v3_product_schema.py` 提供 schema version、首次 additive migration、
+  旧表缺列修复、未知未来版本 fail-closed 与 `BEGIN IMMEDIATE` 初始化串行化；`ArtifactStore` 修复
+  Windows 并发 content-addressed `os.replace` 竞态；
+- **工程拆分**：新增 product base/schema、resource inventory/resolver、capability result models、
+  crypto normalizer、project capability projection、project operations、product scope、
+  product read routes 等职责模块；`product_models`、`product_store`、`resource_policy`、
+  `capability_results`、`project_read_model`、`product_service`、`route_runtime_v3_product` 均重新低于
+  既有机械上限；`runtime_v3_fast_gate.py` 同步纳入新增模块与 `test_runtime_v3_policy_enforcement.py`，
+  未改动任何既有 acceptance guard。
+
+验证（clean commit `f108d69ab022d5e83e03132ee91ab74b5caf5bbf`，`dirty=false`）：
+
+- `scripts/runtime_v3_fast_gate.py`（变更集）：Ruff 全通过，受影响 Runtime V3 回归
+  `619 passed / 1 skipped`（Windows symlink 条件 skip）；
+- `scripts/runtime_v3_r1_gate.py`：`passed=true`、`dirty=false`、`327 passed / 0 failed / 0 skipped`，
+  19/19 golden/fault 节点通过；
+- `scripts/release_regression_gate.py`：`passed=true`、`dirty=false`，unit `4097 passed / 6 skipped`
+  （均为既有平台条件 skip）、guard `187 passed`、deterministic replay `87/87`、frontend
+  typecheck/build/bundle budget 全通过，failures=0；
+- 新增/扩展回归覆盖：项目创建/重命名/scope 规范校验、WorkSession 绑定版本与配置快照、启动重建
+  run-link、schema migration 与未来版本 fail-closed、显式空策略、environment 交集、production
+  MCP/Skill/search 过滤、子 Agent 策略继承、持久化 Run 策略扩大拒绝、Sustained Operation 真启动与
+  preflight、能力结果 provenance、RSA/数论结构与秘密不泄漏、artifact 并发写入；
+- 未启动 live run；R2 D2.1–D2.6 在 R292 后真正关闭，下一阶段 R3 尚未开始。
+
 ### R291 R2 产品数据基础、资源策略、能力结果归一化与项目读模型（2026-12-19）
+
+> 本条目记录的是首次实现快照；其“R2 关闭”结论过早，已由 R292 纠正。保留历史记录以追踪回归来源。
 
 R2 的根因不是缺少几组页面字段，而是 V3 已有 Run/Evidence 真相，却没有稳定的 Project、WorkSession、
 资源策略和可重建项目读模型。若直接让页面从事件或 Mission 拼数据，会再次形成第二套真相；若把项目配置
