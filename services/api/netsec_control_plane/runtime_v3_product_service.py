@@ -7,13 +7,11 @@ from typing import Any
 
 from .runtime_v3_product_models import (
     ProjectReadModel,
-    ProjectRunLaunchResponse,
     ProjectTaskListResponse,
     WorkSessionCreateRequest,
     WorkSessionKind,
     WorkSessionListResponse,
     WorkSessionRecord,
-    WorkSessionRunCreateRequest,
     WorkSessionUpdateRequest,
     WorkSessionView,
 )
@@ -26,9 +24,20 @@ from .runtime_v3_project_read_model import (
 )
 from .runtime_v3_project_operations import RuntimeV3ProjectOperationsMixin
 from .runtime_v3_resource_policy import ResourceInventory
+from .runtime_v3_work_session_validation import (
+    validate_work_session_delivery_contract,
+)
+from .runtime_v3_work_session_runtime import RuntimeV3WorkSessionRuntimeMixin
+from .runtime_v3_work_session_views import (
+    attach_latest_run,
+    hydrate_work_sessions,
+)
 
 
-class RuntimeV3ProductService(RuntimeV3ProjectOperationsMixin):
+class RuntimeV3ProductService(
+    RuntimeV3ProjectOperationsMixin,
+    RuntimeV3WorkSessionRuntimeMixin,
+):
     """Own R2 product metadata while leaving Runtime V3 event truth untouched."""
 
     def __init__(
@@ -53,6 +62,19 @@ class RuntimeV3ProductService(RuntimeV3ProjectOperationsMixin):
     ) -> None:
         self._start_run = start_run
 
+    def _validate_delivery_contract(
+        self,
+        contract: Any | None,
+        *,
+        project_config: Any | None = None,
+    ) -> None:
+        validate_work_session_delivery_contract(
+            contract,
+            catalog=self.model_catalog_provider(),
+            inventory=self.inventory(),
+            project_config=project_config,
+        )
+
     def inventory(self) -> ResourceInventory:
         if self._inventory_provider is not None:
             return self._inventory_provider()
@@ -63,9 +85,14 @@ class RuntimeV3ProductService(RuntimeV3ProjectOperationsMixin):
         request: WorkSessionCreateRequest,
     ) -> WorkSessionView:
         config_snapshot_id = ""
+        project_config = None
         if request.project_id:
-            _engagement, config = self.ensure_project(request.project_id)
-            config_snapshot_id = config.config_snapshot_id
+            _engagement, project_config = self.ensure_project(request.project_id)
+            config_snapshot_id = project_config.config_snapshot_id
+        self._validate_delivery_contract(
+            request.delivery_contract,
+            project_config=project_config,
+        )
         record = self.product_store.create_work_session(
             request,
             config_snapshot_id=config_snapshot_id,
@@ -115,10 +142,15 @@ class RuntimeV3ProductService(RuntimeV3ProjectOperationsMixin):
     ) -> WorkSessionListResponse:
         if project_id is not None:
             self.ensure_project(project_id)
+        records = self.product_store.list_work_sessions(
+            project_id=project_id,
+            kind=kind,
+        )
         return WorkSessionListResponse(
-            work_sessions=self.product_store.list_work_sessions(
-                project_id=project_id,
-                kind=kind,
+            work_sessions=hydrate_work_sessions(
+                records,
+                runtime_store=self.runtime_store,
+                product_store=self.product_store,
             )
         )
 
@@ -138,6 +170,7 @@ class RuntimeV3ProductService(RuntimeV3ProjectOperationsMixin):
             runs = tuple(
                 item for item in all_runs if item.work_session_id == work_session_id
             )
+            session = attach_latest_run(session, runs)
         return WorkSessionView(session=session, versions=versions, runs=runs)
 
     def update_work_session(
@@ -147,116 +180,26 @@ class RuntimeV3ProductService(RuntimeV3ProjectOperationsMixin):
     ) -> WorkSessionView:
         current = self.product_store.get_work_session(work_session_id)
         config_snapshot_id = ""
+        project_config = None
         if current.project_id:
-            _engagement, config = self.ensure_project(current.project_id)
-            config_snapshot_id = config.config_snapshot_id
+            _engagement, project_config = self.ensure_project(current.project_id)
+            config_snapshot_id = project_config.config_snapshot_id
+        effective_contract = (
+            request.delivery_contract
+            if request.delivery_contract is not None
+            else current.delivery_contract
+        )
+        if current.kind is WorkSessionKind.PROFESSIONAL_TASK:
+            self._validate_delivery_contract(
+                effective_contract,
+                project_config=project_config,
+            )
         self.product_store.update_work_session(
             work_session_id,
             request,
             config_snapshot_id=config_snapshot_id,
         )
         return self.get_work_session_view(work_session_id)
-
-    def start_work_session_run(
-        self,
-        work_session_id: str,
-        request: WorkSessionRunCreateRequest,
-    ) -> ProjectRunLaunchResponse:
-        if self._start_run is None:
-            raise RuntimeError("runtime v3 run starter is not attached")
-        session = self.product_store.get_work_session(work_session_id)
-        project_id = session.project_id or request.project_id.strip()
-        if not project_id:
-            raise ValueError("agent_chat run requires a confirmed project_id")
-        if session.project_id and request.project_id and request.project_id != session.project_id:
-            raise ValueError("work session belongs to a different project")
-        _engagement, config = self.ensure_project(project_id)
-        if not session.project_id:
-            session = self.product_store.bind_work_session_project(
-                work_session_id,
-                project_id,
-                config_snapshot_id=config.config_snapshot_id,
-                actor_id=request.actor_id,
-            )
-        contract = session.delivery_contract
-        contract_meta = dict(contract.metadata) if contract is not None else {}
-        if session.kind is WorkSessionKind.PROFESSIONAL_TASK:
-            if request.objective.strip() and request.objective.strip() != session.objective.strip():
-                raise ValueError(
-                    "professional_task objective is versioned; update the work session instead"
-                )
-            objective = session.objective.strip()
-        else:
-            objective = request.objective.strip() or session.objective.strip()
-        if not objective:
-            raise ValueError("work session run requires an objective")
-        task_type = request.task_type.strip() or str(
-            (contract.task_type if contract is not None else "")
-            or contract_meta.get("task_type")
-            or "general"
-        )
-        capability_packs = request.capability_packs
-        environment_profile = request.environment_profile
-        preset_id = request.preset_id
-        target_context = request.target_context
-        continuity_mode = request.continuity_mode
-        adapter_id = request.adapter_id
-        if contract is not None:
-            capability_packs = capability_packs or contract.capability_packs
-            environment_profile = environment_profile or contract.environment_profile
-            preset_id = preset_id or contract.preset_id
-            target_context = target_context or contract.target_context
-            continuity_mode = continuity_mode or contract.continuity_mode
-            adapter_id = adapter_id or contract.adapter_id
-        title = request.title.strip() or session.title or objective[:120]
-        metadata = {
-            **contract_meta,
-            **dict(request.metadata),
-            "task_package": (
-                contract.task_package
-                if contract is not None and contract.task_package
-                else str(request.metadata.get("task_package") or "")
-            ),
-        }
-        launched = self._start_run(
-            engagement_id=project_id,
-            objective=objective,
-            target=request.target,
-            task_type=task_type,
-            scope_targets=(),
-            resource_scope_targets=request.resource_scope_targets,
-            capability_packs=tuple(capability_packs or ()),
-            environment_profile=environment_profile or "",
-            adapter_id=adapter_id or "",
-            agent_profile_id=request.agent_profile_id,
-            agent_role=request.agent_role,
-            preset_id=preset_id or "",
-            target_context=target_context or "lab",
-            continuity_mode=continuity_mode or "single_run",
-            mission_id="",
-            conversation_id="",
-            actor_id=request.actor_id,
-            title=title,
-            asset_ids=request.asset_ids,
-            metadata=metadata,
-            work_session_id=work_session_id,
-            work_session_version=session.current_version,
-            source_kind=session.kind.value,
-            delivery_contract=(
-                contract.model_dump(mode="json") if contract is not None else None
-            ),
-        )
-        return ProjectRunLaunchResponse(
-            project_id=project_id,
-            work_session_id=work_session_id,
-            work_session_version=session.current_version,
-            config_snapshot_id=str(launched["config_snapshot_id"]),
-            run_id=str(launched["run_id"]),
-            operation_id=str(launched.get("operation_id") or ""),
-            task_id=str(launched["task_id"]),
-            capability_packs=tuple(launched.get("capability_packs") or ()),
-            environment_profile=str(launched.get("environment_profile") or ""),
-        )
 
     def project_read_model(self, project_id: str) -> ProjectReadModel:
         engagement, config = self.ensure_project(project_id)
@@ -274,12 +217,28 @@ class RuntimeV3ProductService(RuntimeV3ProjectOperationsMixin):
         *,
         offset: int = 0,
         limit: int = 100,
+        source_kind: str = "",
+        status: str = "",
+        task_type: str = "",
+        continuity_mode: str = "",
+        delivery_mode: str = "",
+        work_session_id: str = "",
     ) -> ProjectTaskListResponse:
         self.ensure_project(project_id)
         tasks = build_project_run_briefs(
             project_id,
             runtime_store=self.runtime_store,
             product_store=self.product_store,
+        )
+        tasks = tuple(
+            item
+            for item in tasks
+            if (not source_kind or (item.source_kind or item.work_session_kind) == source_kind)
+            and (not status or item.status == status)
+            and (not task_type or item.task_type == task_type)
+            and (not continuity_mode or item.continuity_mode == continuity_mode)
+            and (not delivery_mode or item.delivery_mode == delivery_mode)
+            and (not work_session_id or item.work_session_id == work_session_id)
         )
         total = len(tasks)
         start = max(0, int(offset))

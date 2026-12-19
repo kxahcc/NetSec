@@ -9,6 +9,7 @@ import { WorkspaceOverview } from "../../components/product-workspace";
 import { ProjectScopeSwitcher } from "../../components/project-scope-switcher";
 import { RuntimeV3RunsPanel } from "../../components/runtime-v3-runs-panel";
 import { useI18n } from "../../i18n";
+import type { WorkspaceId } from "../../product/workspaces";
 import { projectDisplayTitle, projectTargetLabel } from "../../product/project-presentation";
 import type { EngagementSummary, RuntimeV3RunSummary } from "../../types";
 
@@ -22,7 +23,7 @@ type ReportsPageProps = {
   currentEngagementId?: string;
   onSelectEngagement?: (engagementId: string) => void;
   onRefresh?: () => void;
-  onOpenWorkspace?: (workspace: string) => void;
+  onOpenWorkspace?: (workspace: WorkspaceId) => void;
   [key: string]: unknown;
 };
 
@@ -81,7 +82,7 @@ export function ReportsPage(props: ReportsPageProps) {
             >
               {L("common.refresh")}
             </Button>
-            <Button icon={<FolderOpenOutlined />} onClick={() => props.onOpenWorkspace?.("runtime")}>
+            <Button icon={<FolderOpenOutlined />} onClick={() => props.onOpenWorkspace?.("project_tasks")}>
               {L("runtimeV3.reports.openTaskCenter")}
             </Button>
           </Space>
@@ -107,7 +108,7 @@ export function ReportsPage(props: ReportsPageProps) {
       </section>
 
       {engagementId ? (
-        <RuntimeV3RunsPanel engagementId={engagementId} showComposer={false} />
+        <RuntimeV3RunsPanel engagementId={engagementId} />
       ) : (
         <Panel span="span-12" eyebrow={L("runtimeV3.reports.eyebrow")} title={L("runtimeV3.reports.noEngagement")}>
           <Empty

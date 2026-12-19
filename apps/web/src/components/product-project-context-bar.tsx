@@ -1,0 +1,84 @@
+import { AppstoreOutlined, SettingOutlined } from "@ant-design/icons";
+import { Button, Select, Space, Tag, Typography } from "antd";
+
+import { useI18n } from "../i18n";
+import {
+  runtimeV3StatusLabel,
+  runtimeV3StatusTone,
+  runtimeV3ToneColor,
+} from "./runtime-v3-format";
+import type { ProductView } from "../types/product-v3";
+
+const { Text } = Typography;
+
+export function ProductProjectContextBar({
+  projects,
+  currentProjectId,
+  onSelectProject,
+  onOpenProjects,
+  loading = false,
+}: {
+  projects: ProductView[];
+  currentProjectId: string;
+  onSelectProject: (projectId: string) => void;
+  onOpenProjects: () => void;
+  loading?: boolean;
+}) {
+  const { L } = useI18n();
+  const selected = projects.find((item) => item.project_id === currentProjectId) || null;
+  const roots = selected?.config_snapshot.scope_snapshot.allowed_roots || [];
+  const visibleRoots = roots.slice(0, 3);
+  return (
+    <section className="panel span-12 r3-project-context-bar" aria-label={L("r3.context.currentProject")}>
+      <div className="r3-project-context-main">
+        <Space size={10} align="start">
+          <span className="r3-context-icon" aria-hidden><AppstoreOutlined /></span>
+          <div className="r3-project-context-copy">
+            <Text type="secondary" className="r3-context-label">{L("r3.context.currentProject")}</Text>
+            <strong>{selected ? selected.title : L("r3.context.noProjectTitle")}</strong>
+            {selected ? (
+              <div className="r3-project-context-meta">
+                <Tag color="blue">{L("r3.context.version", { version: selected.config_snapshot.version })}</Tag>
+                <span>{L("r3.context.scopeRoots")}</span>
+                {visibleRoots.map((root) => <Tag key={root}>{root}</Tag>)}
+                {roots.length > visibleRoots.length ? (
+                  <Tag>{L("r3.context.moreRoots", { count: roots.length - visibleRoots.length })}</Tag>
+                ) : null}
+                <span>{L("r3.context.counts", { runs: selected.run_count, sessions: selected.work_session_count })}</span>
+                {selected.last_run_status ? (
+                  <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(selected.last_run_status))}>
+                    {runtimeV3StatusLabel(L, selected.last_run_status)}
+                  </Tag>
+                ) : null}
+              </div>
+            ) : (
+              <Text type="secondary">{L("r3.context.noProjectHint")}</Text>
+            )}
+          </div>
+        </Space>
+      </div>
+      <div className="r3-project-context-actions">
+        <Select
+          aria-label={L("r3.context.selectPlaceholder")}
+          loading={loading}
+          value={selected?.project_id || undefined}
+          placeholder={L("r3.context.selectPlaceholder")}
+          showSearch
+          optionFilterProp="label"
+          popupMatchSelectWidth={false}
+          className="r3-project-context-select"
+          options={projects.map((project) => ({
+            value: project.project_id,
+            label: `${project.title || project.project_id} · ${project.config_snapshot.scope_snapshot.allowed_roots[0] || project.project_id}`,
+          }))}
+          onChange={(value) => {
+            if (value && value !== currentProjectId) onSelectProject(String(value));
+          }}
+        />
+        <Button icon={<SettingOutlined />} onClick={onOpenProjects}>
+          {L("r3.common.openProjects")}
+        </Button>
+      </div>
+    </section>
+  );
+}

@@ -4,6 +4,7 @@ import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react
 import { getApiBase, setApiBase as persistApiBase } from "../api";
 import { quotaFormFrom } from "../app-support";
 import { netsecQueryKeys } from "../product/query-keys";
+import { isRuntimeV3ProductWorkspace, type WorkspaceId } from "../product/workspaces";
 import { compact } from "../ui-format";
 import type {
   AgentConversationListResponse,
@@ -41,6 +42,7 @@ export type ConsoleDataRefresh = {
  */
 export function useConsoleDataRefresh({
   currentEngagementId,
+  activeWorkspace,
   eventFeedTransport,
   localState,
   remoteState,
@@ -48,6 +50,7 @@ export function useConsoleDataRefresh({
   L,
 }: {
   currentEngagementId: string;
+  activeWorkspace: WorkspaceId;
   eventFeedTransport: string;
   localState: LocalConsoleState;
   remoteState: RemoteConsoleState;
@@ -78,16 +81,18 @@ export function useConsoleDataRefresh({
       // Keep the shell refresh bounded to resources used by the shell and
       // task navigation. Knowledge and Skills own potentially expensive
       // indexes and are refreshed by their workspaces/mutations instead.
-      await refetchQueries(queryClient, [
+      const legacyEngagements = !isRuntimeV3ProductWorkspace(activeWorkspace);
+      const globalKeysToRefresh = [
         globalKeys.health,
-        globalKeys.systemStatus,
         globalKeys.modelProvider,
-        globalKeys.modelCapabilities,
-        globalKeys.mcpConnectors,
-        globalKeys.engagements,
-        globalKeys.missions,
-        globalKeys.conversations,
-      ]);
+        ...(activeWorkspace === "settings"
+          ? [globalKeys.systemStatus, globalKeys.modelCapabilities, globalKeys.mcpConnectors]
+          : []),
+        ...(legacyEngagements
+          ? [globalKeys.engagements, globalKeys.missions, globalKeys.conversations]
+          : []),
+      ];
+      await refetchQueries(queryClient, globalKeysToRefresh);
       if (refreshGeneration !== selectionGenerationRef.current) return;
       const healthPayload = cached<HealthStatus>(queryClient, globalKeys.health);
       const modelPayload = cached<ModelProviderStatusResponse>(queryClient, globalKeys.modelProvider);
@@ -149,9 +154,11 @@ export function useConsoleDataRefresh({
         localState.setNotice(L("generated.previousMissionMissing"));
         queryClient.removeQueries({ queryKey: netsecQueryKeys.engagement.root(currentEngagementId) });
       }
-      if (!modelPayload || !mcpConnectorPayload) remoteState.resetEphemeralWorkspace();
+      if (!modelPayload || (activeWorkspace === "settings" && !mcpConnectorPayload)) {
+        remoteState.resetEphemeralWorkspace();
+      }
     },
-    [L, currentEngagementId, eventFeedTransport, localState, queryClient, remoteState],
+    [L, activeWorkspace, currentEngagementId, eventFeedTransport, localState, queryClient, remoteState],
   );
 
   const refreshMission = useCallback(

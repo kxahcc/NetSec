@@ -2,79 +2,83 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "apps" / "web" / "src"
-sys.path.insert(0, str(ROOT / "services" / "api"))
 
 
-def test_task_center_and_cockpit_use_the_stable_v3_panel() -> None:
-    panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(encoding="utf-8")
-    runs_panel = (WEB / "components" / "runtime-v3-runs-panel.tsx").read_text(encoding="utf-8")
-    task_center = (WEB / "features" / "tasks" / "TaskCenterPage.tsx").read_text(
-        encoding="utf-8"
-    )
-    cockpit = (WEB / "features" / "cockpit" / "AgentCockpitPage.tsx").read_text(
-        encoding="utf-8"
-    )
+def _text(relative: str) -> str:
+    return (WEB / relative).read_text(encoding="utf-8")
 
-    assert "RuntimeV3RunsPanel" in task_center
-    assert "RuntimeV3RunsPanel" in cockpit
-    assert "RuntimeV3RunPanel" in runs_panel
-    assert "className=\"span-12 runtime-v3-runs-panel\"" in runs_panel
-    assert "runtime-v3-page-stack" in cockpit
-    foundations = (WEB / "styles" / "foundation.css").read_text(encoding="utf-8")
-    assert ".runtime-v3-runs-panel" in foundations
-    assert "runtimeV3Runs" in runs_panel
-    assert "runtimeV3Runs(100, engagementId)" in runs_panel
-    assert "task?.runtime_v3_run_id" in panel
-    assert "runtime_v3_run_id" in panel
-    assert "pauseRuntimeV3Run" in panel
-    assert "resumeRuntimeV3Run" in panel
-    assert "cancelRuntimeV3Run" in panel
-    assert "decideRuntimeV3Approval" in panel
-    assert "view.approvals" in panel
-    assert "view.evaluator_feedback" in panel
-    assert "view.findings" in panel
-    assert "view.verdicts" in panel
-    assert '["planned", "running", "paused"]' in panel
-    types = (WEB / "types" / "runtime-v3.ts").read_text(encoding="utf-8")
+
+def test_r3_workbench_reuses_canonical_runtime_v3_surface() -> None:
+    project_tasks = _text("features/project-tasks/ProjectTasksPage.tsx")
+    agent_chat = _text("features/agent-chat/AgentChatPage.tsx")
+    agent_chat_thread = _text("features/agent-chat/AgentChatThread.tsx")
+    run_panel = _text("components/runtime-v3-run-panel.tsx")
+    run_card = _text("components/product-run-card.tsx")
+    types = _text("types/runtime-v3.ts")
+
+    assert "RuntimeV3RunPanel" in project_tasks
+    assert "ProductRunCard" in project_tasks
+    assert "ProductAgentTree" in project_tasks
+    assert "ProductRunCard" in agent_chat_thread
+    assert "ProductContextInspector" in agent_chat
+    assert "ProductDecisionPanel" in agent_chat
+    assert "ProductAgentTree" in agent_chat
+    assert "runtime_v3_run_id" not in project_tasks
+    assert "view.actions" in run_panel
+    assert "view.observations" in run_panel
+    assert "view.approvals" in run_panel
+    assert "view.evaluator_feedback" in run_panel
+    assert "{run.evidence_count}" in run_card
     assert "approvals: RuntimeV3Approval[]" in types
     assert "evaluator_feedback: RuntimeV3EvaluatorFeedback[]" in types
     for forbidden in ("obligation_id", "coverage_debt", "settlement", "hypothesis_id"):
-        assert forbidden not in panel.casefold()
+        assert forbidden not in project_tasks.casefold()
 
 
-def test_host_workspace_is_unified_into_runtime_v3_task_center() -> None:
-    router = (WEB / "product" / "workspace-router.tsx").read_text(encoding="utf-8")
-    workspaces = (WEB / "product" / "workspaces.ts").read_text(encoding="utf-8")
-    workspace_elements = (WEB / "app" / "consoleWorkspaceElements.tsx").read_text(
-        encoding="utf-8"
-    )
+def test_legacy_workbench_pages_are_removed_and_routes_redirect() -> None:
+    router = _text("product/workspace-router.tsx")
+    workspaces = _text("product/workspaces.ts")
+    elements = _text("app/consoleWorkspaceElements.tsx")
 
-    # V3 has one run model for Web, Host, Crypto, RE and every other domain.
-    # A separate Stage 2 Host workspace is therefore retired instead of kept
-    # as a second product surface or compatibility façade.
-    assert not (WEB / "features" / "host" / "HostPage.tsx").exists()
-    assert 'path="/host" element={<Navigate to="/tasks" replace />}' in router
-    assert 'path="/analytics" element={elements.analytics}' in router
+    for retired in (
+        "features/cockpit/AgentCockpitPage.tsx",
+        "features/scope/ScopePage.tsx",
+        "features/scope/ProfessionalTaskPanel.tsx",
+        "features/tasks/TaskCenterPage.tsx",
+        "features/tasks/task-center-support.tsx",
+        "components/runtime-v3-cockpit-workspace.tsx",
+        "features/host/HostPage.tsx",
+        "features/deeptest/DeepTestPage.tsx",
+    ):
+        assert not (WEB / retired).exists(), retired
+    assert 'path="/agent" element={elements.agent_chat}' in router
+    assert 'path="/professional" element={elements.professional}' in router
+    assert 'path="/project-tasks" element={elements.project_tasks}' in router
+    assert 'path="/scope" element={<Navigate to="/professional" replace />}' in router
+    assert 'path="/tasks" element={<Navigate to="/project-tasks" replace />}' in router
+    assert 'path="/runtime" element={<Navigate to="/project-tasks" replace />}' in router
+    assert 'path="/task-center" element={<Navigate to="/project-tasks" replace />}' in router
+    assert 'path="/host" element={<Navigate to="/project-tasks" replace />}' in router
     assert 'path="/deeptest" element={<Navigate to="/analytics" replace />}' in router
-    assert 'id: "analytics"' in workspaces
-    assert 'id: "host"' not in workspaces
-    assert "RuntimeV3AnalyticsPage" in workspace_elements
-    assert "HostPage" not in workspace_elements
-    assert "DeepTestPage" not in workspace_elements
-    for forbidden in ("hostEvidenceProps", "runRecoveryProps", "selectedHostLoopState"):
-        assert forbidden not in workspace_elements
+    for workspace_id in ("agent_chat", "professional", "project_tasks"):
+        assert f'id: "{workspace_id}"' in workspaces
+    for retired_id in ('id: "cockpit"', 'id: "scope"', 'id: "runtime"', 'id: "host"'):
+        assert retired_id not in workspaces
+    assert "AgentChatPage" in elements
+    assert "ProfessionalModePage" in elements
+    assert "ProjectTasksPage" in elements
+    assert "ScopePage" not in elements
+    assert "TaskCenterPage" not in elements
+    assert "AgentCockpitPage" not in elements
 
 
 def test_assets_and_analytics_consume_runtime_v3_not_legacy_apis() -> None:
-    assets = (WEB / "features" / "assets" / "AssetsPage.tsx").read_text(encoding="utf-8")
-    analytics = (
-        WEB / "features" / "analytics" / "RuntimeV3AnalyticsPage.tsx"
-    ).read_text(encoding="utf-8")
+    assets = _text("features/assets/AssetsPage.tsx")
+    analytics = _text("features/analytics/RuntimeV3AnalyticsPage.tsx")
 
     assert "api.runtimeV3Runs(100, engagementId)" in assets
     assert "api.runtimeV3Run(selectedRunId)" in assets
@@ -88,27 +92,31 @@ def test_assets_and_analytics_consume_runtime_v3_not_legacy_apis() -> None:
 
 
 def test_product_navigation_and_settings_remove_retired_v2_surfaces() -> None:
-    workspace_model = (WEB / "product" / "workspaces.ts").read_text(encoding="utf-8")
-    router = (WEB / "product" / "workspace-router.tsx").read_text(encoding="utf-8")
-    settings = (WEB / "features" / "settings" / "SettingsPage.tsx").read_text(
-        encoding="utf-8"
-    )
-    settings_sections = (
-        WEB / "features" / "settings" / "settings-sections.tsx"
-    ).read_text(encoding="utf-8")
-    settings_support = (
-        WEB / "features" / "settings" / "settings-support.ts"
-    ).read_text(encoding="utf-8")
-    i18n = (WEB / "i18n.tsx").read_text(encoding="utf-8")
+    workspaces = _text("product/workspaces.ts")
+    router = _text("product/workspace-router.tsx")
+    settings = _text("features/settings/SettingsPage.tsx")
+    settings_sections = _text("features/settings/settings-sections.tsx")
+    settings_support = _text("features/settings/settings-support.ts")
+    i18n = _text("i18n.tsx")
+    r3_locale = _text("locales/r3Product.ts")
 
-    assert 'id: "analytics"' in workspace_model
-    assert 'id: "host"' not in workspace_model
+    assert 'path: "/agent"' in workspaces
+    assert 'path: "/professional"' in workspaces
+    assert 'path: "/projects"' in workspaces
+    assert 'path: "/project-tasks"' in workspaces
     assert 'path="/analytics" element={elements.analytics}' in router
-    assert 'path="/host" element={<Navigate to="/tasks" replace />}' in router
     assert (WEB / "components" / "project-scope-switcher.tsx").exists()
     assert not (WEB / "components" / "task-scope-switcher.tsx").exists()
-    assert 'nav.analytics' in i18n
-    assert '"nav.host":' not in i18n
+    assert '"nav.agentChat": "Agent 对话"' in i18n
+    assert '"nav.professional": "专业模式"' in i18n
+    assert '"nav.projectTasks": "项目任务"' in i18n
+    assert '"nav.cockpit":' not in i18n
+    assert '"nav.scope":' not in i18n
+    assert '"nav.runtime":' not in i18n
+    assert "任务中心" not in i18n
+    assert "任务中心" not in _text("locales/generated.ts")
+    assert "Task Center" not in i18n
+    assert '"r3.projects.title": "项目管理"' in r3_locale
     for retired in (
         "SubagentSettings",
         "GovernancePanel",
@@ -125,8 +133,6 @@ def test_product_navigation_and_settings_remove_retired_v2_surfaces() -> None:
     assert 'defaultModel: "deepseek-flash"' in settings_support
     assert 'defaultModel: "deepseek-v4-pro"' not in settings_support
     for retired_file in (
-        WEB / "features" / "deeptest" / "DeepTestPage.tsx",
-        WEB / "features" / "host" / "HostPage.tsx",
         WEB / "features" / "settings" / "subagent-settings.tsx",
         WEB / "features" / "settings" / "GovernancePanel.tsx",
         WEB / "features" / "settings" / "IntelligenceGovernancePanel.tsx",
@@ -138,7 +144,11 @@ def test_product_navigation_and_settings_remove_retired_v2_surfaces() -> None:
 
 def test_v2_compatibility_facade_is_deleted() -> None:
     route = (
-        ROOT / "services" / "api" / "netsec_control_plane" / "route_runtime_v3.py"
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "route_runtime_v3.py"
     ).read_text(encoding="utf-8")
 
     assert "RuntimeV3ViewModelProjector" in route
@@ -153,92 +163,84 @@ def test_v2_compatibility_facade_is_deleted() -> None:
 
 
 def test_runtime_catalog_drives_generic_ui_without_domain_workflows() -> None:
-    composer = (
-        WEB / "components" / "runtime-v3-run-composer.tsx"
-    ).read_text(encoding="utf-8")
-    api = (WEB / "api.ts").read_text(encoding="utf-8")
+    form = _text("features/professional/ProfessionalTaskForm.tsx")
+    uploader = _text("features/professional/ProfessionalPackageUpload.tsx")
+    support = _text("features/professional/professional-support.ts")
+    api = _text("api.ts")
     route = (
-        ROOT / "services" / "api" / "netsec_control_plane" / "route_runtime_v3.py"
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "route_runtime_v3.py"
     ).read_text(encoding="utf-8")
 
     assert "runtimeV3Catalog" in api
-    assert "uploadRuntimeV3TaskPackage" in api
     assert 'prefix="/runtime-v3"' in route
     assert "/engagements/{engagement_id}/catalog" in route
     assert "/engagements/{engagement_id}/packages:upload" in route
     assert "RuntimeV3CatalogResponse" in route
     assert "RuntimeV3PackageInstallResponse" in route
-    assert "catalog.task_types" in composer
-    assert "catalog.capability_packs" in composer
-    assert "catalog.environments" in composer
-    assert "catalog?.adapters" in composer
-    assert "catalog?.roles" in composer
-    assert "showRoleSelection" in composer
-    assert "agent_profile_id" in composer
-    assert "agent_role" in composer
-    assert "environment_profile" in composer
-    assert "resource_scope_targets" in composer
-    assert "task_package" in composer
-    assert "task_package_enabled" in composer
-    assert "FormData" in composer
-    assert "packageUpload" in composer
-    assert 'L("runtimeV3.composer.uploadPackage")' in composer
+    for field in (
+        "catalog.task_types",
+        "catalog.presets",
+        "catalog.target_contexts",
+        "catalog.continuity_modes",
+        "catalog.delivery_modes",
+        "catalog.adapters",
+        "catalog.environments",
+        "catalog.roles",
+        "catalog.capability_packs",
+    ):
+        assert field in form
+    assert "allowedPackIds" in form
+    assert "form.getFieldsValue(true)" in form
+    assert "forceRender: true" in form
+    assert "resourceOptions.policy" in support
+    assert "uploadRuntimeV3TaskPackage" in uploader
+    assert "catalog.task_package_enabled" in form
+    assert "DEFAULT_PRESETS" not in form
+    assert "DEFAULT_DELIVERY_MODES" not in form
     for forbidden in (
         'task_type === "cloud"',
         'task_type === "osint"',
         'task_type === "pwn"',
         "tool_sequence",
         "workflow_steps",
-    ):
-        assert forbidden not in composer
-
-
-def test_professional_mode_directs_catalog_roles_without_implicit_project_run() -> None:
-    scope = (WEB / "features" / "scope" / "ScopePage.tsx").read_text(encoding="utf-8")
-    panel = (
-        WEB / "features" / "scope" / "ProfessionalTaskPanel.tsx"
-    ).read_text(encoding="utf-8")
-    composer = (WEB / "components" / "runtime-v3-run-composer.tsx").read_text(
-        encoding="utf-8"
-    )
-    i18n = (WEB / "i18n.tsx").read_text(encoding="utf-8")
-    styles = (WEB / "styles" / "foundation.css").read_text(encoding="utf-8")
-
-    assert "ProfessionalTaskPanel" in scope
-    assert "api.createEngagement" not in scope
-    assert "createEngagement({" in scope
-    assert "selectExistingEngagement" in scope
-    assert "api.startRuntimeV3EngagementRun" not in scope
-    assert 'task_type: benchmarkMode ? "benchmark" : "web"' not in scope
-    assert "RuntimeV3RunComposer" in panel
-    assert 'variant="bare"' in panel
-    assert "showRoleSelection" in panel
-    assert "submitLabel" in panel
-    assert "initialObjective" in panel
-    assert "catalog?.roles" in composer
-    assert "roleOptions" in composer
-    assert "selectedRole" in composer
-    assert "runtimeV3RoleDescription" in composer
-    assert "agent_profile_id" in composer
-    assert "agent_role" in composer
-    for hardcoded_role in (
         "web_security_analyst",
         "cryptography_analyst",
         "runtime-v3-web-agent",
     ):
-        assert hardcoded_role not in panel
-        assert hardcoded_role not in scope
-    assert '"nav.scope": "专业模式"' in i18n
-    assert '"nav.scope": "Professional Mode"' in i18n
-    assert '"nav.scope": "目标与授权"' not in i18n
-    assert '"nav.scope": "Targets & Authorization"' not in i18n
-    assert '"scope.createAndStart": "创建授权项目"' in i18n
-    assert '"scope.createAndStart": "Create authorized project"' in i18n
-    assert ".professional-task-panel" in styles
-    assert ".runtime-v3-composer-bare" in styles
-    assert ".scope-project-list {\n  grid-template-columns: minmax(0, 1fr);" in styles
-    assert ".professional-task-panel > * {\n  min-width: 0;\n  max-width: 100%;" in styles
-    assert "flex-direction: column;" in styles
+        assert forbidden not in form
+    assert "RuntimeV3RunComposer" not in _text("components/runtime-v3-runs-panel.tsx")
+
+
+def test_professional_mode_requires_project_and_versions_configuration() -> None:
+    page = _text("features/professional/ProfessionalModePage.tsx")
+    form = _text("features/professional/ProfessionalTaskForm.tsx")
+    tracking = _text("features/professional/ProfessionalTaskTracking.tsx")
+    i18n = _text("i18n.tsx")
+    styles = _text("styles/r3-product.css")
+
+    assert "if (!currentProjectId)" in page
+    assert "ProductProjectContextBar" in page
+    assert "productApi.createProject(" not in page
+    assert "productApi.createProjectWorkSession" in page
+    assert "productApi.updateWorkSession" in page
+    assert "productApi.startWorkSessionRun" in page
+    assert "initialSession" in page
+    assert "ProductEvaluatorTrace" in tracking
+    assert "RuntimeV3RunPanel" in tracking
+    assert "evaluator_required" in page
+    assert "allowedPackIds" in form
+    assert "environmentOptions" in form
+    assert "evaluatorBlocked" in form
+    assert "DEFAULT_PRESETS" not in form
+    assert "DEFAULT_DELIVERY_MODES" not in form
+    assert '"nav.professional": "专业模式"' in i18n
+    assert '"nav.professional": "Professional Mode"' in i18n
+    assert ".r3-professional-layout" in styles
+    assert ".r3-auth-confirm-card" in styles
 
 
 def test_react_spa_static_files_is_a_callable_static_files_subclass() -> None:
@@ -250,169 +252,150 @@ def test_react_spa_static_files_is_a_callable_static_files_subclass() -> None:
 
 
 def test_run_panel_projects_provenance_and_downloads_artifacts() -> None:
-    panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(
-        encoding="utf-8"
-    )
-    types = (WEB / "types" / "runtime-v3.ts").read_text(encoding="utf-8")
+    panel = _text("components/runtime-v3-run-panel.tsx")
+    evaluator_trace = _text("components/product-evaluator-trace.tsx")
+    types = _text("types/runtime-v3.ts")
 
     assert "downloadRuntimeV3Artifact" in panel
+    assert "downloadRuntimeV3Artifact" in evaluator_trace
     assert "downloadRunReportMarkdown" in panel
-    assert "view.report.status === \"final\"" in panel
+    assert 'view.report.status === "final"' in panel
     assert "item.artifact_id" in panel
-    assert "agent_role" in panel
-    assert "environment_id" in panel
-    assert "capability_packs" in panel
-    assert "resource_scope_targets" in panel
-    assert "task_package" in types
-    assert "RuntimeV3CatalogResponse" in types
-    assert "RuntimeV3PackageInstallResponse" in types
-
-
-def test_frontend_reports_and_runs_use_scoped_canonical_v3_surface() -> None:
-    reports = (WEB / "features" / "reports" / "ReportsPage.tsx").read_text(
-        encoding="utf-8"
-    )
-    panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(
-        encoding="utf-8"
-    )
-    api = (WEB / "api.ts").read_text(encoding="utf-8")
-
-    assert "RuntimeV3RunsPanel" in reports
-    assert "showComposer={false}" in reports
-    query_state = (WEB / "app" / "useConsoleQueryState.ts").read_text(encoding="utf-8")
-    assert 'hasEngagement && (isCockpit || isAssets || isHost || isSkills)' not in query_state
-    assert 'hasMission && (isCockpit ||' not in query_state
-    # Retired Host/DeepTest workspaces are no longer first-class console
-    # workspaces.  Only Analytics needs the mission catalog for scope names;
-    # Assets resolves its own engagement-scoped Runtime V3 run data.
-    assert 'const taskWorkspaces = isAnalytics;' in query_state
-    assert 'isDeepTest' not in query_state
-    assert 'isHost' not in query_state
-    assert "engagement_id" in api
     assert "view.actions" in panel
     assert "view.observations" in panel
     assert "view.claims" in panel
+    assert "artifact_id: string" in types
+    assert "download_uri: string" in types
+    assert "harness_metrics?: RuntimeV3HarnessMetrics | null" in types
 
 
 def test_runtime_v3_workspaces_restore_structured_ui_and_complete_i18n() -> None:
     component_paths = (
-        WEB / "components" / "runtime-v3-runs-panel.tsx",
-        WEB / "components" / "runtime-v3-run-composer.tsx",
+        WEB / "components" / "product-project-context-bar.tsx",
+        WEB / "components" / "product-run-card.tsx",
+        WEB / "components" / "product-agent-tree.tsx",
+        WEB / "components" / "product-context-inspector.tsx",
+        WEB / "components" / "product-decision-panel.tsx",
+        WEB / "components" / "product-evaluator-trace.tsx",
         WEB / "components" / "runtime-v3-run-panel.tsx",
-        WEB / "components" / "runtime-v3-cockpit-workspace.tsx",
-        WEB / "features" / "cockpit" / "AgentCockpitPage.tsx",
-        WEB / "features" / "tasks" / "TaskCenterPage.tsx",
+        WEB / "components" / "runtime-v3-runs-panel.tsx",
+        WEB / "features" / "agent-chat" / "AgentChatPage.tsx",
+        WEB / "features" / "agent-chat" / "AgentAuthorizationCard.tsx",
+        WEB / "features" / "agent-chat" / "AgentChatSessionList.tsx",
+        WEB / "features" / "agent-chat" / "AgentChatThread.tsx",
+        WEB / "features" / "professional" / "ProfessionalModePage.tsx",
+        WEB / "features" / "professional" / "ProfessionalTaskForm.tsx",
+        WEB / "features" / "professional" / "ProfessionalPackageUpload.tsx",
+        WEB / "features" / "professional" / "ProfessionalSessionList.tsx",
+        WEB / "features" / "professional" / "ProfessionalTaskTracking.tsx",
+        WEB / "features" / "projects" / "ProjectManagementPage.tsx",
+        WEB / "features" / "projects" / "ProjectFormDrawer.tsx",
+        WEB / "features" / "projects" / "ProjectResourcePolicyDrawer.tsx",
+        WEB / "features" / "project-tasks" / "ProjectTasksPage.tsx",
         WEB / "features" / "reports" / "ReportsPage.tsx",
         WEB / "features" / "analytics" / "RuntimeV3AnalyticsPage.tsx",
         WEB / "features" / "assets" / "AssetsPage.tsx",
     )
     texts = {path: path.read_text(encoding="utf-8") for path in component_paths}
-    i18n = (WEB / "i18n.tsx").read_text(encoding="utf-8")
+    i18n = _text("i18n.tsx")
+    r3_locale = _text("locales/r3Product.ts")
     zh, en = i18n.split('  "en-US": {', 1)
-
-    cockpit = texts[WEB / "features" / "cockpit" / "AgentCockpitPage.tsx"]
-    tasks = texts[WEB / "features" / "tasks" / "TaskCenterPage.tsx"]
-    reports = texts[WEB / "features" / "reports" / "ReportsPage.tsx"]
-    run_panel = texts[WEB / "components" / "runtime-v3-run-panel.tsx"]
-    composer = texts[WEB / "components" / "runtime-v3-run-composer.tsx"]
-
-    assert "WorkspaceOverview" in cockpit
-    assert "WorkspaceOverview" in tasks
-    assert "WorkspaceOverview" in reports
-    assert "ProjectScopeSwitcher" in tasks
-    assert "ProjectScopeSwitcher" in reports
-    assert "TaskScopeSwitcher" not in tasks
-    assert "TaskScopeSwitcher" not in reports
-    assert "ReactMarkdown" in run_panel
-    assert "runtime-v3-run-hero" in run_panel
-    assert "runtime-v3-form-section" in composer
-    assert "runtime-v3-project-list" in tasks
-    assert "runtime-v3-mission-list" not in tasks
-    assert "missionTargetLabel" not in tasks
-    assert "missionsTitle" not in tasks
-    scope = (WEB / "features" / "scope" / "ScopePage.tsx").read_text(encoding="utf-8")
-    assert "api.runtimeV3Runs(200)" in scope
-    assert "latestRunByEngagement" in scope
-    assert "projectStatus(" not in scope
-    assert "phaseLabel(engagement.current_phase" not in scope
-    assert "runtime-v3-markdown" in run_panel
+    r3_zh, r3_en = r3_locale.split("export const R3_PRODUCT_EN", 1)
 
     for path, text in texts.items():
-        assert "useI18n" in text
+        assert "useI18n" in text, str(path)
 
-    pattern = re.compile(r'\b[Lt]\("((?:runtimeV3|analytics|assets\.workspace)\.[^"]+)"')
+    pattern = re.compile(
+        r'\b[Lt]\("((?:r3|runtimeV3|analytics|assets\.workspace)\.[^"]+)"'
+    )
     used_keys: set[str] = set()
     for text in texts.values():
         used_keys.update(pattern.findall(text))
     assert used_keys
-    missing_zh = sorted(key for key in used_keys if f'"{key}"' not in zh)
-    missing_en = sorted(key for key in used_keys if f'"{key}"' not in en)
-    assert not missing_zh, f"missing zh-CN Runtime V3 labels: {missing_zh}"
-    assert not missing_en, f"missing en-US Runtime V3 labels: {missing_en}"
+    missing_zh = sorted(
+        key for key in used_keys
+        if (f'"{key}"' not in r3_zh if key.startswith("r3.") else f'"{key}"' not in zh)
+    )
+    missing_en = sorted(
+        key for key in used_keys
+        if (f'"{key}"' not in r3_en if key.startswith("r3.") else f'"{key}"' not in en)
+    )
+    assert not missing_zh, f"missing zh-CN labels: {missing_zh}"
+    assert not missing_en, f"missing en-US labels: {missing_en}"
 
-    dynamic_keys = (
+    static_r3_keys = (
+        "r3.professional.preset.assessment",
+        "r3.professional.delivery.evaluator",
+        "r3.professional.continuity.sustained",
+        "r3.professional.targetContext.lab",
+        "r3.risk.open_mode",
+    )
+    for key in static_r3_keys:
+        assert f'"{key}"' in r3_zh
+        assert f'"{key}"' in r3_en
+    for key in (
         "runtimeV3.status.succeeded",
         "runtimeV3.reportStatus.final",
         "runtimeV3.taskType.vulnerability_discovery",
-        "runtimeV3.taskType.end_to_end_pentesting",
         "runtimeV3.environmentKind.platform_sandbox",
         "runtimeV3.approvalStatus.pending",
         "runtimeV3.evaluatorStatus.accepted",
         "runtimeV3.event.run_finished",
-        "runtimeV3.event.context_compacted",
-    )
-    for key in dynamic_keys:
+    ):
         assert f'"{key}"' in zh
         assert f'"{key}"' in en
 
-    styles = (WEB / "styles" / "foundation.css").read_text(encoding="utf-8")
+    styles = _text("styles/foundation.css")
+    r3_styles = _text("styles/r3-product.css")
     for selector in (
         ".runtime-v3-runs-layout",
         ".runtime-v3-run-card.selected",
         ".runtime-v3-run-hero",
         ".runtime-v3-kpi-grid",
-        ".runtime-v3-form-section",
         ".runtime-v3-record-card",
-        ".runtime-v3-project-list",
         ".runtime-v3-markdown",
     ):
         assert selector in styles
+    for selector in (".r3-professional-layout", ".r3-project-list-panel"):
+        assert selector in r3_styles
+    r3_styles = _text("styles/r3-product.css")
+    for selector in (
+        ".r3-project-context-bar",
+        ".r3-agent-layout",
+        ".r3-auth-confirm-card",
+        ".r3-professional-layout",
+        ".r3-task-filters",
+        ".r3-agent-tree",
+        ".r3-evaluator-trace",
+    ):
+        assert selector in r3_styles
 
     index = (WEB.parent / "index.html").read_text(encoding="utf-8")
     assert "NetSec Agent V3 Console" in index
     assert "NetSec Agent V2 Console" not in index
 
 
-def test_task_center_default_project_filter_is_not_a_search_term() -> None:
-    local_state = (WEB / "app" / "useConsoleLocalState.ts").read_text(encoding="utf-8")
-    task_center = (WEB / "features" / "tasks" / "TaskCenterPage.tsx").read_text(
-        encoding="utf-8"
-    )
-    workspace_elements = (WEB / "app" / "consoleWorkspaceElements.tsx").read_text(
-        encoding="utf-8"
-    )
+def test_project_tasks_are_project_scoped_backend_paginated_and_not_global_search() -> None:
+    local_state = _text("app/useConsoleLocalState.ts")
+    tasks = _text("features/project-tasks/ProjectTasksPage.tsx")
+    workspace_elements = _text("app/consoleWorkspaceElements.tsx")
 
-    assert 'useState("all")' not in local_state
-    assert 'useState("")' in local_state
-    assert 'rawProjectFilter.toLowerCase() === "all"' in task_center
-    assert 'runtimeV3.tasks.projectsNoMatch' in task_center
-    assert 'ctx.setTaskCenterProjectFilter(engagementId)' not in workspace_elements
+    assert "taskCenterProjectFilter" not in local_state
+    assert "taskCenterProjectFilter" not in workspace_elements
+    assert "productApi.getProjectTasks(currentProjectId, filters)" in tasks
+    assert "offset: page * PAGE_SIZE" in tasks
+    assert "Pagination" in tasks
+    assert "setPage" in tasks
+    assert "runtimeV3Runs(" not in tasks
+    assert "ProductProjectContextBar" in tasks
 
 
 def test_settings_role_models_use_runtime_v3_catalog_not_legacy_roles() -> None:
-    settings_page = (WEB / "features" / "settings" / "SettingsPage.tsx").read_text(
-        encoding="utf-8"
-    )
-    model_sections = (
-        WEB / "features" / "settings" / "model-settings-sections.tsx"
-    ).read_text(encoding="utf-8")
-    query_state = (WEB / "app" / "useConsoleQueryState.ts").read_text(
-        encoding="utf-8"
-    )
-    api = (WEB / "api.ts").read_text(encoding="utf-8")
-    settings_support = (
-        WEB / "features" / "settings" / "settings-support.ts"
-    ).read_text(encoding="utf-8")
+    settings_page = _text("features/settings/SettingsPage.tsx")
+    model_sections = _text("features/settings/model-settings-sections.tsx")
+    query_state = _text("app/useConsoleQueryState.ts")
+    api = _text("api.ts")
+    settings_support = _text("features/settings/settings-support.ts")
 
     assert "runtimeV3ModelRoles" in settings_page
     assert "runtimeV3ModelRoles" in model_sections
@@ -428,67 +411,105 @@ def test_settings_role_models_use_runtime_v3_catalog_not_legacy_roles() -> None:
     assert "RiskModeSettings" not in settings_page
 
 
-def test_runtime_v3_cockpit_restores_conversation_hierarchy_and_compact_composer() -> None:
-    cockpit = (WEB / "features" / "cockpit" / "AgentCockpitPage.tsx").read_text(
-        encoding="utf-8"
-    )
-    workspace = (WEB / "components" / "runtime-v3-cockpit-workspace.tsx").read_text(
-        encoding="utf-8"
-    )
-    run_panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(
-        encoding="utf-8"
-    )
-    composer = (WEB / "components" / "runtime-v3-run-composer.tsx").read_text(
-        encoding="utf-8"
-    )
-    styles = (WEB / "styles" / "foundation.css").read_text(encoding="utf-8")
+def test_agent_chat_confirms_authorization_before_first_run() -> None:
+    page = _text("features/agent-chat/AgentChatPage.tsx")
+    auth_card = _text("features/agent-chat/AgentAuthorizationCard.tsx")
+    styles = _text("styles/r3-product.css")
 
-    assert "RuntimeV3CockpitWorkspace" in cockpit
-    assert "AdvancedSection" in cockpit
-    assert "RuntimeV3RunsPanel" in cockpit
-    assert "RuntimeV3RunComposer" in workspace
-    assert 'variant="embedded"' in workspace
-    assert "runtime-v3-conversation-feed" in workspace
-    assert "runtimeV3.cockpit.latestProgress" in workspace
-    assert "runtimeV3ObservationKindLabel" in workspace
-    assert "runtimeV3ObservationStatusLabel" in workspace
-    assert "runtimeV3ObservationSummary" in workspace
-    assert "runtimeV3ObservationSummary" in run_panel
-    assert "runtimeV3ObservationTrustLabel" in run_panel
-    assert "Collapse" in composer
-    assert "runtime-v3-composer-advanced" in composer
-    assert "runtimeV3.composer.defaultPackSummary" in composer
-    assert "RuntimeV3RunComposer" in composer
-    for selector in (
-        ".runtime-v3-cockpit-layout",
-        ".runtime-v3-conversation-feed",
-        ".runtime-v3-cockpit-side",
-        ".runtime-v3-composer-embedded",
-        ".runtime-v3-markdown h1",
-    ):
+    assert "productApi.createWorkSession" in page
+    assert "productApi.getWorkSession" in page
+    assert "productApi.startWorkSessionRun" in page
+    assert "pendingObjective" in page
+    assert "disabled={!currentProjectId}" in auth_card
+    assert "directRunAvailable" in page
+    assert "sessionProjectId === currentProjectId" in page
+    assert 'preset_id: "main"' in page
+    assert "ProductProjectContextBar" in page
+    assert "ProductContextInspector" in page
+    assert "ProductDecisionPanel" in page
+    assert "ProductAgentTree" in page
+    assert "writeProfessionalDraft" in page
+    assert "productApi.createProject" not in page
+    assert "api.createEngagement" not in page
+    for forbidden in ("tool_sequence", "workflow_steps", "command_parser", "argv"):
+        assert forbidden not in page.casefold()
+    for selector in (".r3-agent-layout", ".r3-auth-confirm-card", ".r3-agent-tree"):
         assert selector in styles
-    assert "grid-template-columns: minmax(0, 1fr)" in styles
-    assert "min-width: min(270px, 100%)" in styles
+
+
+def test_r3_frontend_modules_stay_under_mechanical_limits() -> None:
+    limits = {
+        "features/agent-chat/AgentChatPage.tsx": 420,
+        "features/agent-chat/AgentAuthorizationCard.tsx": 120,
+        "features/agent-chat/AgentChatSessionList.tsx": 100,
+        "features/agent-chat/AgentChatThread.tsx": 140,
+        "features/professional/ProfessionalModePage.tsx": 420,
+        "features/professional/ProfessionalTaskForm.tsx": 400,
+        "features/professional/ProfessionalPackageUpload.tsx": 110,
+        "features/professional/ProfessionalSessionList.tsx": 120,
+        "features/professional/ProfessionalTaskTracking.tsx": 150,
+        "features/projects/ProjectManagementPage.tsx": 480,
+        "features/projects/ProjectFormDrawer.tsx": 250,
+        "features/projects/ProjectResourcePolicyDrawer.tsx": 190,
+        "features/project-tasks/ProjectTasksPage.tsx": 360,
+        "components/product-project-context-bar.tsx": 120,
+        "components/product-run-card.tsx": 100,
+        "components/product-agent-tree.tsx": 130,
+        "components/product-context-inspector.tsx": 150,
+        "components/product-decision-panel.tsx": 120,
+        "components/product-evaluator-trace.tsx": 100,
+    }
+    for relative, limit in limits.items():
+        lines = _text(relative).splitlines()
+        assert len(lines) <= limit, (
+            f"{relative} grew to {len(lines)} lines; extract a focused component"
+        )
+
+
+def test_project_management_edits_authorization_without_starting_runs() -> None:
+    page = _text("features/projects/ProjectManagementPage.tsx")
+    form = _text("features/projects/ProjectFormDrawer.tsx")
+    resource_drawer = _text("features/projects/ProjectResourcePolicyDrawer.tsx")
+
+    assert "productApi.createProject" in page
+    assert "productApi.updateProject" in page
+    assert "new_roots: values.newTargets" in page
+    assert "productApi.expandProjectScope" not in page
+    assert "startWorkSessionRun" not in page
+    assert "productApi.resourceOptions" in page
+    assert "productApi.updateResourcePolicy" in page
+    assert "ProductProjectContextBar" in page
+    assert "readModelQuery" in page
+    assert "snapshotsQuery" in page
+    assert "selection.mode === \"allowlist\" ? selection.ids || [] : []" in resource_drawer
+    assert "new_targets" in form
+    assert "form.getFieldsValue(true)" in form
+    assert "forceRender: true" in form
+    assert "auto_approve_candidates" in form
+    assert "measured_samples" in _text("components/runtime-v3-run-panel.tsx")
+    assert "measured_samples" in _text("components/product-context-inspector.tsx")
+
+
+def test_r3_product_workspaces_do_not_fetch_legacy_engagement_catalog() -> None:
+    query_state = _text("app/useConsoleQueryState.ts")
+    refresh = _text("app/useConsoleDataRefresh.ts")
+
+    assert "isRuntimeV3ProductWorkspace(activeWorkspace)" in query_state
+    assert "needsLegacyEngagements" in query_state
+    assert "isRuntimeV3ProductWorkspace(activeWorkspace)" in refresh
+    assert "legacyEngagements" in refresh
 
 
 def test_reports_metrics_and_run_details_derive_from_runtime_v3_projection() -> None:
-    reports = (WEB / "features" / "reports" / "ReportsPage.tsx").read_text(
-        encoding="utf-8"
-    )
-    run_panel = (WEB / "components" / "runtime-v3-run-panel.tsx").read_text(
-        encoding="utf-8"
-    )
-    runs_panel = (WEB / "components" / "runtime-v3-runs-panel.tsx").read_text(
-        encoding="utf-8"
-    )
+    reports = _text("features/reports/ReportsPage.tsx")
+    run_panel = _text("components/runtime-v3-run-panel.tsx")
+    runs_panel = _text("components/runtime-v3-runs-panel.tsx")
 
     assert "runtimeV3Runs(100, engagementId)" in reports
     assert "evidenceTotal" in reports
     assert "finalReports" in reports
     assert "RuntimeV3RunsPanel" in reports
-    assert "showComposer={false}" in reports
     assert "runtime-v3-provenance-collapse" in run_panel
     assert "runtimeV3PackLabel" in run_panel
     assert "runtime-v3-runs-layout" in runs_panel
-    assert 'variant="embedded"' in runs_panel
-    assert "composerOpen" in runs_panel
+    assert "RuntimeV3RunComposer" not in runs_panel

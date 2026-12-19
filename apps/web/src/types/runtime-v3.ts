@@ -9,6 +9,13 @@ export interface RuntimeV3RunSummary {
   agent_role?: string;
   agent_profile_id?: string;
   agent_profile_version?: string;
+  preset_id?: string;
+  preset_version?: string;
+  target_context?: string;
+  continuity_mode?: string;
+  agent_instance_id?: string;
+  parent_agent_instance_id?: string;
+  effective_profile_hash?: string;
   scope_targets?: string[];
   resource_scope_targets?: string[];
   capability_packs?: string[];
@@ -34,6 +41,88 @@ export interface RuntimeV3RunSummary {
   duplicate_action_count?: number;
   report_status: "not_started" | "pending" | "final" | "failed";
   revision: number;
+}
+
+export interface RuntimeV3CapabilityCallView {
+  call_id: string;
+  capability_id: string;
+  provider: string;
+  status: string;
+  started_sequence: number;
+  finished_sequence: number | null;
+}
+
+export interface RuntimeV3HarnessContextMetrics {
+  model_decisions: number;
+  samples: number;
+  missing_samples: number;
+  agent_instances: number;
+  stable_prefix_changes: number;
+  compaction_count: number;
+  max_context_generation: number;
+  max_history_entries: number;
+  max_observation_pointers: number;
+  max_evidence_pointers: number;
+  max_prompt_tokens: number | null;
+  mean_prompt_tokens: number | null;
+}
+
+export interface RuntimeV3HarnessMetrics {
+  schema_version: string;
+  status: "passed" | "failed" | "incomplete";
+  model_usage: {
+    model_calls: number;
+    prompt_tokens: number;
+    cached_prompt_tokens: number;
+    uncached_prompt_tokens: number;
+    completion_tokens: number;
+    estimated_cost_usd: number;
+    provider_identities: string[];
+    model_identities: string[];
+  };
+  cache: {
+    agent_invocations: number;
+    measured_samples: number;
+    missing_telemetry_samples: number;
+    overall_cache_hit_rate: number | null;
+    steady_state_cache_hit_rate: number | null;
+  };
+  context: RuntimeV3HarnessContextMetrics;
+  active_tools: {
+    samples: number;
+    min_active_tools: number | null;
+    max_active_tools: number | null;
+    mean_active_tools: number | null;
+    min_resident_tools: number | null;
+    max_resident_tools: number | null;
+    tool_surface_changes: number;
+    distinct_tool_surfaces: number;
+  };
+  delegation: {
+    requests: number;
+    outcomes: number;
+    completed: number;
+    partial: number;
+    blocked: number;
+    failed: number;
+    distinct_role_count: number;
+    max_depth: number;
+  };
+  memory: {
+    policy_mode: string;
+    recall_samples: number;
+    recall_record_samples: number;
+    agent_instance_record_samples: number;
+    work_session_record_samples: number;
+    project_record_samples: number;
+    scope_violation_count: number;
+  };
+  recovery: {
+    resume_count: number;
+    tool_recovery_count: number;
+    delegation_recovery_count: number;
+    evaluator_recovery_count: number;
+  };
 }
 export interface RuntimeV3TimelineEvent {
   sequence: number;
@@ -132,6 +221,8 @@ export interface RuntimeV3EvaluatorFeedback {
   submission_id: string;
   score: number | null;
   sequence: number;
+  artifact_id: string;
+  download_uri: string;
 }
 
 export interface RuntimeV3Report {
@@ -150,6 +241,7 @@ export interface RuntimeV3RunViewModel {
   summary: RuntimeV3RunSummary;
   timeline: RuntimeV3TimelineEvent[];
   actions: RuntimeV3Action[];
+  capability_calls?: RuntimeV3CapabilityCallView[];
   observations: RuntimeV3Observation[];
   evidence: RuntimeV3Evidence[];
   claims: RuntimeV3Claim[];
@@ -159,6 +251,7 @@ export interface RuntimeV3RunViewModel {
   approvals: RuntimeV3Approval[];
   evaluator_feedback: RuntimeV3EvaluatorFeedback[];
   report: RuntimeV3Report;
+  harness_metrics?: RuntimeV3HarnessMetrics | null;
 }
 
 export interface RuntimeV3CatalogCapability {
@@ -185,6 +278,16 @@ export interface RuntimeV3CatalogRole {
   task_types: string[];
   summary: string;
   skills: string[];
+  delegation_enabled: boolean;
+}
+
+export interface RuntimeV3CatalogPreset {
+  preset_id: string;
+  version: string;
+  title: string;
+  summary: string;
+  allowed_target_contexts: string[];
+  allowed_continuity_modes: string[];
   delegation_enabled: boolean;
 }
 
@@ -215,9 +318,17 @@ export interface RuntimeV3CatalogResponse {
   schema_version: "netsec.runtime_v3_catalog/1";
   task_types: string[];
   roles: RuntimeV3CatalogRole[];
+  presets: RuntimeV3CatalogPreset[];
   capability_packs: RuntimeV3CatalogPack[];
   environments: RuntimeV3CatalogEnvironment[];
   adapters: RuntimeV3CatalogAdapter[];
+  target_contexts: string[];
+  continuity_modes: string[];
+  delivery_modes: string[];
+  default_preset_id: string;
+  default_target_context: string;
+  default_continuity_mode: string;
+  default_delivery_mode: string;
   default_capability_packs: string[];
   default_environment_profile: string;
   default_task_type: string;

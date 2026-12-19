@@ -157,6 +157,14 @@ class AgentInstanceEventStore:
                         "task_id": self._task.task_id,
                         "preset_id": profile.preset_id,
                         "role": profile.role,
+                        "objective": self._task.objective,
+                        "task_type": self._task.task_type,
+                        "max_steps": int(
+                            self._task.metadata.get("max_steps") or 0
+                        ),
+                        "reasoning_effort": str(
+                            self._task.metadata.get("reasoning_effort") or ""
+                        ),
                         "target_context": (
                             profile.target_context.value
                             if profile.target_context is not None

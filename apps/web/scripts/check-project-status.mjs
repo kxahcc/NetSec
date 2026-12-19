@@ -92,19 +92,24 @@ if (!fs.existsSync(localStatePath)) {
 // settings connector vocabulary. Reusing the latter through a generic
 // `shortStatusLabel` prop is how `budget_exhausted` leaked raw onto the Host
 // task card while the sidebar correctly said "预算已耗尽".
-const taskCenterPath = path.join(srcRoot, "features", "tasks", "TaskCenterPage.tsx");
-if (!fs.existsSync(taskCenterPath)) {
-  failures.push("src/features/tasks/TaskCenterPage.tsx is missing");
+const projectTasksPath = path.join(srcRoot, "features", "project-tasks", "ProjectTasksPage.tsx");
+if (!fs.existsSync(projectTasksPath)) {
+  failures.push("src/features/project-tasks/ProjectTasksPage.tsx is missing");
 } else {
-  const source = fs.readFileSync(taskCenterPath, "utf8");
+  const source = fs.readFileSync(projectTasksPath, "utf8");
   if (/shortStatusLabel/.test(source)) {
     failures.push(
-      "src/features/tasks/TaskCenterPage.tsx: mission/session status must use statusLabel, not settings shortStatusLabel",
+      "src/features/project-tasks/ProjectTasksPage.tsx: run status must use runtimeV3StatusLabel, not settings shortStatusLabel",
     );
   }
-  if (!source.includes("RuntimeV3RunsPanel")) {
+  if (!source.includes("RuntimeV3RunPanel")) {
     failures.push(
-      "src/features/tasks/TaskCenterPage.tsx: task center must render the canonical Runtime V3 run surface",
+      "src/features/project-tasks/ProjectTasksPage.tsx: project tasks must render the canonical RuntimeV3RunPanel",
+    );
+  }
+  if (!source.includes("productApi.getProjectTasks")) {
+    failures.push(
+      "src/features/project-tasks/ProjectTasksPage.tsx: project tasks must consume the project-scoped product API",
     );
   }
 }

@@ -387,7 +387,7 @@ export interface ScopeSnapshotSummary {
   allowed_roots: string[];
   denied_patterns: string[];
   risk_mode: string;
-  quotas: LayeredQuotas;
+  quotas: ScopeQuotas;
   proof_channels?: string[];
   benchmark_mode?: boolean;
   /** Free-text instructions carried with the project; the console loads them as a template. */
@@ -403,6 +403,10 @@ export interface LayeredQuotas {
   port_scan: number;
   deep_test_targets: number;
 }
+
+export type ScopeQuotas = LayeredQuotas & {
+  auto_approve_candidates?: boolean;
+};
 
 export interface ApprovalDecision {
   schema_version: string;

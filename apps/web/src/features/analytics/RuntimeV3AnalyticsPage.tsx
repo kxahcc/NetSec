@@ -29,6 +29,7 @@ import {
   runtimeV3TaskTypeLabel,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import type { WorkspaceId } from "../../product/workspaces";
 import { formatCount } from "../../product/number-format";
 import { projectOptionLabel } from "../../product/project-presentation";
 import { usePaging } from "../../product/table-paging";
@@ -49,7 +50,7 @@ type RuntimeV3AnalyticsPageProps = {
   engagementId?: string;
   engagements?: EngagementSummary[];
   onSelectEngagement?: (engagementId: string) => void;
-  onOpenWorkspace?: (workspace: string) => void;
+  onOpenWorkspace?: (workspace: WorkspaceId) => void;
 };
 
 type StatusFilter = "all" | "active" | "finished" | "attention";
@@ -277,7 +278,7 @@ export function RuntimeV3AnalyticsPage({
             <Button icon={<ReloadOutlined />} loading={runsQuery.isFetching} onClick={refresh}>
               {L("common.refresh")}
             </Button>
-            <Button onClick={() => onOpenWorkspace?.("runtime")}>{L("analytics.openTaskCenter")}</Button>
+            <Button onClick={() => onOpenWorkspace?.("project_tasks")}>{L("analytics.openTaskCenter")}</Button>
             <Button icon={<FileTextOutlined />} onClick={() => onOpenWorkspace?.("reports")}>
               {L("analytics.openReports")}
             </Button>

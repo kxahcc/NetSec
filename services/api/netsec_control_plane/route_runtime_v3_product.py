@@ -10,12 +10,13 @@ from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
     ProjectCreateRequest,
     ProjectReadModel,
-    ProjectRenameRequest,
     ProjectResourcePolicyUpdateRequest,
+    ProjectResourceOptions,
     ProjectRunLaunchResponse,
     ProjectWorkSessionCreateRequest,
     ProjectScopeExpansionRequest,
     ProjectTaskListResponse,
+    ProjectUpdateRequest,
     ProjectView,
     WorkSessionCreateRequest,
     WorkSessionKind,
@@ -90,14 +91,14 @@ def register_runtime_v3_product_routes(
             raise HTTPException(status_code=404, detail="project not found") from None
 
     @router.patch("/projects/{project_id}", response_model=ProjectView)
-    def rename_project(
+    def update_project(
         project_id: str,
-        request: ProjectRenameRequest,
+        request: ProjectUpdateRequest,
         http_request: Request,
     ) -> ProjectView:
         require_project(http_request, project_id)
         try:
-            return service.rename_project(
+            return service.update_project(
                 project_id,
                 request,
                 actor_id=actor_resolver(http_request),
@@ -138,6 +139,23 @@ def register_runtime_v3_product_routes(
             raise HTTPException(status_code=404, detail="project not found") from None
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    @router.get(
+        "/projects/{project_id}/resource-options",
+        response_model=ProjectResourceOptions,
+    )
+    def get_project_resource_options(
+        project_id: str,
+        http_request: Request,
+    ) -> ProjectResourceOptions:
+        require_project(http_request, project_id)
+        try:
+            return service.resource_options(project_id)
+        except KeyError:
+            raise HTTPException(
+                status_code=404,
+                detail="project not found",
+            ) from None
 
     @router.put(
         "/projects/{project_id}/resource-policy",
@@ -309,12 +327,28 @@ def register_runtime_v3_product_routes(
     def list_project_tasks(
         project_id: str,
         http_request: Request,
+        source_kind: str = Query(default="", max_length=80),
+        status: str = Query(default="", max_length=80),
+        task_type: str = Query(default="", max_length=80),
+        continuity_mode: str = Query(default="", max_length=80),
+        delivery_mode: str = Query(default="", max_length=80),
+        work_session_id: str = Query(default="", max_length=200),
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=100, ge=1, le=500),
     ) -> ProjectTaskListResponse:
         require_project(http_request, project_id)
         try:
-            return service.project_tasks(project_id, offset=offset, limit=limit)
+            return service.project_tasks(
+                project_id,
+                offset=offset,
+                limit=limit,
+                source_kind=source_kind,
+                status=status,
+                task_type=task_type,
+                continuity_mode=continuity_mode,
+                delivery_mode=delivery_mode,
+                work_session_id=work_session_id,
+            )
         except KeyError:
             raise HTTPException(status_code=404, detail="project not found") from None
 

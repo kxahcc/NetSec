@@ -73,6 +73,7 @@ from .runtime_v3_api_models import (
     RuntimeV3CatalogCapability,
     RuntimeV3CatalogEnvironment,
     RuntimeV3CatalogPack,
+    RuntimeV3CatalogPreset,
     RuntimeV3CatalogResponse,
     RuntimeV3CatalogRole,
     RuntimeV3RunRequest,
@@ -503,6 +504,25 @@ class RuntimeV3RunManager:
             for item in self.domain_agent_registry.role_catalog()
             if item.role in surfaces_by_role
         )
+        presets = tuple(
+            RuntimeV3CatalogPreset(
+                preset_id=preset.preset_id,
+                version=preset.version,
+                title=preset.title,
+                summary=preset.summary,
+                allowed_target_contexts=tuple(
+                    item.value for item in preset.allowed_target_contexts
+                ),
+                allowed_continuity_modes=tuple(
+                    item.value for item in preset.allowed_continuity_modes
+                ),
+                delegation_enabled=preset.delegation_policy.enabled,
+            )
+            for preset in sorted(
+                self.harness_registry.presets.presets,
+                key=lambda item: item.preset_id,
+            )
+        )
         configured_profiles = load_runtime_v3_environment_profiles()
         environments = tuple(
             RuntimeV3CatalogEnvironment(
@@ -545,12 +565,24 @@ class RuntimeV3RunManager:
                 TaskSpec.model_fields["task_type"].annotation
             )
         )
+        default_preset_id = (
+            "assessment"
+            if any(item.preset_id == "assessment" for item in presets)
+            else presets[0].preset_id
+            if presets
+            else ""
+        )
         return RuntimeV3CatalogResponse(
             task_types=task_types,
             roles=roles,
+            presets=presets,
             capability_packs=tuple(pack_rows),
             environments=environments,
             adapters=adapters,
+            default_preset_id=default_preset_id,
+            default_target_context="lab",
+            default_continuity_mode="single_run",
+            default_delivery_mode="report",
             default_capability_packs=tuple(_default_capability_packs()),
             default_environment_profile=default_profile,
             default_task_type="general",

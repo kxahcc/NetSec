@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../api";
 import { netsecQueryKeys } from "../product/query-keys";
-import type { WorkspaceId } from "../product/workspaces";
+import { isRuntimeV3ProductWorkspace, type WorkspaceId } from "../product/workspaces";
 import type {
   AgentActionCandidateListResponse,
   AgentActionCandidate,
@@ -86,13 +86,13 @@ export function useConsoleQueryState({
   const isSkills = activeWorkspace === "skills";
   const isAssets = activeWorkspace === "assets";
   const isAnalytics = activeWorkspace === "analytics";
-  const isScope = activeWorkspace === "scope";
   const needsToolAvailability = isSettings;
   const needsKnowledgeCatalog = isSettings || isKnowledge;
-  // V3 Agent, Task Center, Assets, Analytics and Reports consume Runtime V3
-  // run projections directly. Mission catalogs only supply project/task names.
+  const needsLegacyEngagements = !isRuntimeV3ProductWorkspace(activeWorkspace);
+  // Assets, Analytics and Reports consume Runtime V3 run projections directly.
+  // Only Analytics still uses the legacy mission catalogue for scope labels.
   const taskWorkspaces = isAnalytics;
-  const needsGlobalMissionCatalog = taskWorkspaces || isScope || isAssets || activeWorkspace === "runtime" || activeWorkspace === "reports";
+  const needsGlobalMissionCatalog = taskWorkspaces;
   const needsMissionDetail = false;
   const needsConversationState = false;
   const needsTaskCatalog = false;
@@ -113,7 +113,7 @@ export function useConsoleQueryState({
   const runtimeV3ModelRoles = useSafeQuery(
     global.runtimeV3ModelRoles,
     () => api.runtimeV3ModelRoles() as Promise<RuntimeV3ModelRoleCatalogResponse>,
-    true,
+    isSettings,
     { refetchInterval: backgroundAwareInterval(60_000) },
   );
   const mcpConnectors = useSafeQuery(
@@ -121,7 +121,12 @@ export function useConsoleQueryState({
     () => api.mcpConnectors() as Promise<MCPConnectorConfigResponse>,
     isSettings,
   );
-  const engagements = useSafeQuery(global.engagements, () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>, true, { refetchInterval: backgroundAwareInterval(30_000) });
+  const engagements = useSafeQuery(
+    global.engagements,
+    () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>,
+    needsLegacyEngagements,
+    { refetchInterval: backgroundAwareInterval(30_000) },
+  );
   const engagementCatalogLoaded = engagements.data !== undefined;
   const hasEngagement = Boolean(
     scopedEngagementId &&
@@ -268,7 +273,7 @@ export function useConsoleQueryState({
   const quotas = useSafeQuery(
     engagement.quotas(scopedEngagementId),
     () => api.quotas(scopedEngagementId) as Promise<QuotaStateResponse>,
-    hasEngagement && isScope,
+    false,
   );
   const engagementConversations = useSafeQuery(
     engagement.conversations(scopedEngagementId),

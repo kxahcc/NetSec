@@ -1,0 +1,414 @@
+import { FolderOpenOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { App as AntApp, Alert, Button, Space, Typography } from "antd";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+
+import { api } from "../../api";
+import { ProductProjectContextBar } from "../../components/product-project-context-bar";
+import { ProductLoadingPanel, ProductMessagePanel } from "../../components/product-state-panel";
+import { WorkspaceOverview } from "../../components/product-workspace";
+import { runtimeV3StatusLabel } from "../../components/runtime-v3-format";
+import { useI18n } from "../../i18n";
+import {
+  clearProfessionalDraft,
+  consumeSelectedWorkSession,
+  readProfessionalDraft,
+  type ProfessionalDraft,
+} from "../../product/handoff";
+import { productApi } from "../../product/product-api";
+import { productQueryKeys } from "../../product/product-query-keys";
+import { netsecQueryKeys } from "../../product/query-keys";
+import { useProductProjects } from "../../product/use-product-projects";
+import type { WorkspaceId } from "../../product/workspaces";
+import type {
+  WorkSessionDeliveryContract,
+  WorkSessionRecord,
+  WorkSessionView,
+} from "../../types/product-v3";
+import type { RuntimeV3CatalogResponse, RuntimeV3RunViewModel } from "../../types/runtime-v3";
+import { ProfessionalSessionList } from "./ProfessionalSessionList";
+import { ProfessionalTaskForm, type ProfessionalTaskSubmission } from "./ProfessionalTaskForm";
+import { ProfessionalTaskTracking } from "./ProfessionalTaskTracking";
+
+const { Text } = Typography;
+
+export function ProfessionalModePage({
+  currentProjectId,
+  onSelectProject,
+  onOpenWorkspace,
+}: {
+  currentProjectId: string;
+  onSelectProject: (projectId: string) => void;
+  onOpenWorkspace?: (workspace: WorkspaceId) => void;
+}) {
+  const { L } = useI18n();
+  const { message } = AntApp.useApp();
+  const queryClient = useQueryClient();
+  const projectsQuery = useProductProjects();
+  const projects = projectsQuery.projects;
+  const currentProject = projects.find((item) => item.project_id === currentProjectId) || null;
+  const [selectedSessionId, setSelectedSessionId] = useState("");
+  const [newTask, setNewTask] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [selectedRunId, setSelectedRunId] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [initialDraft, setInitialDraft] = useState<ProfessionalDraft | null>(null);
+
+  useEffect(() => {
+    const draft = readProfessionalDraft();
+    if (!draft) return;
+    setInitialDraft(draft);
+    if (draft.projectId && draft.projectId !== currentProjectId) {
+      onSelectProject(draft.projectId);
+    }
+    clearProfessionalDraft();
+    setNewTask(true);
+    setEditing(false);
+    // The handoff draft is consumed once when the page mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    setSelectedSessionId("");
+    setSelectedRunId("");
+    setNewTask(true);
+    setEditing(false);
+    setFormError("");
+  }, [currentProjectId]);
+
+  useEffect(() => {
+    const remembered = consumeSelectedWorkSession("professional_task");
+    if (!remembered) return;
+    setSelectedSessionId(remembered);
+    setNewTask(false);
+    setEditing(false);
+    setSelectedRunId("");
+  }, []);
+
+  const catalogQuery = useQuery({
+    queryKey: ["runtime-v3-catalog", currentProjectId],
+    queryFn: () => api.runtimeV3Catalog(currentProjectId) as Promise<RuntimeV3CatalogResponse>,
+    enabled: Boolean(currentProjectId),
+  });
+  const resourceOptionsQuery = useQuery({
+    queryKey: productQueryKeys.resourceOptions(currentProjectId),
+    queryFn: () => productApi.resourceOptions(currentProjectId),
+    enabled: Boolean(currentProjectId),
+  });
+  const sessionsQuery = useQuery({
+    queryKey: productQueryKeys.workSessions(currentProjectId, "professional_task"),
+    queryFn: () => productApi.listWorkSessions({ projectId: currentProjectId, kind: "professional_task" }),
+    enabled: Boolean(currentProjectId),
+    refetchInterval: 6000,
+  });
+  const sessions = useMemo(() => sessionsQuery.data?.work_sessions || [], [sessionsQuery.data]);
+  const sessionQuery = useQuery({
+    queryKey: productQueryKeys.workSession(selectedSessionId),
+    queryFn: () => productApi.getWorkSession(selectedSessionId),
+    enabled: Boolean(selectedSessionId),
+    refetchInterval: 4000,
+  });
+  const sessionView: WorkSessionView | undefined = sessionQuery.data;
+  const selectedSession = sessionView?.session
+    || sessions.find((item) => item.work_session_id === selectedSessionId)
+    || null;
+  const runs = useMemo(
+    () => [...(sessionView?.runs || [])].sort((left, right) => (
+      (right.created_at || "").localeCompare(left.created_at || "")
+    )),
+    [sessionView?.runs],
+  );
+  const activeRunId = selectedRunId || runs[0]?.run_id || "";
+  const runViewQuery = useQuery({
+    queryKey: ["runtime-v3-run-view", activeRunId],
+    queryFn: () => api.runtimeV3Run(activeRunId) as Promise<RuntimeV3RunViewModel>,
+    enabled: Boolean(activeRunId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.summary.status;
+      return status && ["planned", "running", "paused"].includes(status) ? 2500 : false;
+    },
+  });
+  const runView = runViewQuery.data || null;
+  const activeRun = runs.find((run) => run.run_id === activeRunId) || null;
+
+  const invalidateProject = async (sessionId = "") => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: productQueryKeys.workSessions(currentProjectId, "professional_task") }),
+      queryClient.invalidateQueries({ queryKey: productQueryKeys.projects }),
+      queryClient.invalidateQueries({ queryKey: productQueryKeys.readModel(currentProjectId) }),
+      sessionId
+        ? queryClient.invalidateQueries({ queryKey: productQueryKeys.workSession(sessionId) })
+        : Promise.resolve(),
+      queryClient.invalidateQueries({ queryKey: ["runtime-v3-runs"] }),
+      queryClient.invalidateQueries({ queryKey: ["product-v3", "tasks"] }),
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.engagements }),
+    ]);
+  };
+
+  const startRun = async (sessionId: string, objective: string, title: string) => {
+    const launched = await productApi.startWorkSessionRun(sessionId, {
+      project_id: currentProjectId,
+      objective,
+      title,
+    });
+    await invalidateProject(sessionId);
+    setSelectedRunId(launched.run_id);
+    return launched;
+  };
+
+  const launchFromSubmission = async (values: ProfessionalTaskSubmission) => {
+    if (!currentProjectId) return;
+    setSubmitting(true);
+    setFormError("");
+    const contract: WorkSessionDeliveryContract = {
+      task_type: values.task_type,
+      verification_mode: values.verification_mode,
+      evaluator_required: values.verification_mode === "evaluator",
+      adapter_id: values.adapter_id,
+      preset_id: values.preset_id,
+      target_context: values.target_context,
+      continuity_mode: values.continuity_mode,
+      environment_profile: values.environment_profile,
+      capability_packs: values.capability_packs,
+      task_package: values.task_package,
+      metadata: {},
+    };
+    const metadata = {
+      agent_role: values.agent_role,
+      agent_profile_id: values.agent_profile_id,
+      max_steps: values.max_steps,
+      target: values.target,
+      resource_scope_targets: values.resource_scope_targets,
+    };
+    let sessionId = editing ? selectedSessionId : "";
+    try {
+      if (editing && selectedSessionId) {
+        await productApi.updateWorkSession(selectedSessionId, {
+          title: values.title,
+          objective: values.objective,
+          delivery_contract: contract,
+          metadata,
+        });
+      } else {
+        const created = await productApi.createProjectWorkSession(currentProjectId, {
+          kind: "professional_task",
+          title: values.title,
+          objective: values.objective,
+          delivery_contract: contract,
+          metadata,
+        });
+        sessionId = created.session.work_session_id;
+      }
+    } catch (error) {
+      setFormError((error as Error).message);
+      message.error(L(editing ? "r3.professional.updateFailed" : "r3.professional.createFailed"));
+      setSubmitting(false);
+      return;
+    }
+    setSelectedSessionId(sessionId);
+    setNewTask(false);
+    setEditing(false);
+    setInitialDraft(null);
+    await invalidateProject(sessionId);
+    try {
+      await startRun(sessionId, values.objective, values.title);
+      message.success(L("r3.professional.launched"));
+    } catch (error) {
+      setFormError((error as Error).message);
+      message.error(L("r3.professional.launchFailed"));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const launchAnotherRun = async () => {
+    if (!sessionView || submitting) return;
+    setSubmitting(true);
+    setFormError("");
+    try {
+      await startRun(
+        sessionView.session.work_session_id,
+        sessionView.session.objective,
+        sessionView.session.title,
+      );
+      message.success(L("r3.professional.launched"));
+    } catch (error) {
+      setFormError((error as Error).message);
+      message.error(L("r3.professional.launchFailed"));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const startNewTask = () => {
+    setNewTask(true);
+    setEditing(false);
+    setSelectedSessionId("");
+    setSelectedRunId("");
+    setFormError("");
+    setInitialDraft(null);
+  };
+
+  const startEditing = () => {
+    if (!selectedSessionId) return;
+    setNewTask(false);
+    setEditing(true);
+    setSelectedRunId("");
+    setFormError("");
+  };
+
+  const selectSession = (session: WorkSessionRecord) => {
+    setSelectedSessionId(session.work_session_id);
+    setSelectedRunId("");
+    setNewTask(false);
+    setEditing(false);
+    setFormError("");
+  };
+
+  if (!currentProjectId) {
+    return (
+      <div className="span-12 r3-page r3-professional-page">
+        <WorkspaceOverview
+          eyebrow={L("r3.professional.eyebrow")}
+          title={L("r3.professional.title")}
+          description={L("r3.professional.description")}
+          metrics={[
+            { label: L("r3.context.currentProject"), value: L("r3.common.noProject") },
+            { label: L("r3.professional.sessionsTitle"), value: L("r3.common.notAvailable") },
+          ]}
+        />
+        <ProductProjectContextBar
+          projects={projects}
+          currentProjectId={currentProjectId}
+          onSelectProject={onSelectProject}
+          onOpenProjects={() => onOpenWorkspace?.("projects")}
+        />
+        <ProductMessagePanel
+          tone="info"
+          title={L("r3.professional.noProject")}
+          description={L("r3.professional.noProjectHint")}
+          action={<Button type="primary" onClick={() => onOpenWorkspace?.("projects")}>{L("r3.common.openProjects")}</Button>}
+        />
+      </div>
+    );
+  }
+
+  const showComposer = newTask || editing || !selectedSessionId;
+  const formKey = `${currentProjectId}:${editing ? `${selectedSessionId}:${selectedSession?.current_version || 0}` : "new"}:${initialDraft?.objective || ""}`;
+  const catalogLoading = catalogQuery.isLoading || resourceOptionsQuery.isLoading;
+  const catalogFailed = catalogQuery.isError || resourceOptionsQuery.isError || !catalogQuery.data || !resourceOptionsQuery.data;
+  const catalogError = (catalogQuery.error || resourceOptionsQuery.error) as Error | null;
+
+  return (
+    <div className="span-12 r3-page r3-professional-page">
+      <WorkspaceOverview
+        eyebrow={L("r3.professional.eyebrow")}
+        title={L("r3.professional.title")}
+        description={L("r3.professional.description")}
+        metrics={[
+          { label: L("r3.context.currentProject"), value: currentProject?.title || currentProjectId },
+          { label: L("r3.professional.sessionsTitle"), value: sessions.length },
+          { label: L("r3.professional.runsTitle"), value: sessionView?.runs.length || 0 },
+          { label: L("r3.agent.latestRun"), value: activeRun ? runtimeV3StatusLabel(L, activeRun.status) : L("r3.common.notAvailable") },
+        ]}
+        actions={(
+          <Space wrap>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={sessionsQuery.isFetching}
+              onClick={() => { void sessionsQuery.refetch(); void sessionQuery.refetch(); }}
+            >
+              {L("r3.common.refresh")}
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={startNewTask}>{L("r3.professional.newTask")}</Button>
+          </Space>
+        )}
+      />
+
+      <ProductProjectContextBar
+        projects={projects}
+        currentProjectId={currentProjectId}
+        onSelectProject={onSelectProject}
+        onOpenProjects={() => onOpenWorkspace?.("projects")}
+        loading={projectsQuery.isFetching}
+      />
+
+      <div className="span-12 r3-professional-layout">
+        <ProfessionalSessionList
+          sessions={sessions}
+          activeSessionId={showComposer ? "" : selectedSessionId}
+          loading={sessionsQuery.isLoading}
+          error={sessionsQuery.isError ? (sessionsQuery.error as Error) : null}
+          onRetry={() => void sessionsQuery.refetch()}
+          onSelect={selectSession}
+        />
+
+        <section className="panel r3-professional-main">
+          {showComposer ? (
+            <>
+              <div className="panel-head">
+                <div>
+                  <p className="eyebrow">{L(editing ? "r3.professional.editTask" : "r3.professional.newTask")}</p>
+                  <h2>{L("r3.professional.taskTitle")}</h2>
+                </div>
+                <Space wrap>
+                  <Text type="secondary">{currentProject?.title}</Text>
+                  {editing ? <Button onClick={() => { setEditing(false); setNewTask(false); }}>{L("r3.common.cancel")}</Button> : null}
+                  <Button icon={<FolderOpenOutlined />} onClick={() => onOpenWorkspace?.("project_tasks")}>{L("r3.common.openTasks")}</Button>
+                </Space>
+              </div>
+              {catalogLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
+              {catalogFailed && !catalogLoading ? (
+                <ProductMessagePanel
+                  tone="error"
+                  title={L("r3.state.failedTitle")}
+                  description={catalogError?.message || L("runtimeV3.composer.catalogUnavailable")}
+                  action={<Button size="small" onClick={() => { void catalogQuery.refetch(); void resourceOptionsQuery.refetch(); }}>{L("r3.common.retry")}</Button>}
+                />
+              ) : null}
+              {!catalogLoading && !catalogFailed && catalogQuery.data && resourceOptionsQuery.data ? (
+                <ProfessionalTaskForm
+                  key={formKey}
+                  projectId={currentProjectId}
+                  catalog={catalogQuery.data}
+                  resourceOptions={resourceOptionsQuery.data}
+                  initialDraft={initialDraft}
+                  initialSession={editing ? selectedSession : null}
+                  submitLabel={L(editing ? "r3.professional.updateAndLaunch" : "r3.professional.createOrLaunch")}
+                  submitting={submitting}
+                  error={formError}
+                  onSubmit={launchFromSubmission}
+                />
+              ) : null}
+            </>
+          ) : sessionQuery.isLoading ? (
+            <ProductLoadingPanel label={L("r3.state.loadingTitle")} />
+          ) : sessionQuery.isError || !sessionView ? (
+            <Alert
+              type="error"
+              showIcon
+              message={L("r3.state.failedTitle")}
+              description={(sessionQuery.error as Error)?.message || L("r3.tasks.runNotFound")}
+              action={<Button size="small" onClick={() => void sessionQuery.refetch()}>{L("r3.common.retry")}</Button>}
+            />
+          ) : (
+            <ProfessionalTaskTracking
+              sessionView={sessionView}
+              runs={runs}
+              activeRunId={activeRunId}
+              activeRun={activeRun}
+              runView={runView}
+              submitting={submitting}
+              error={formError}
+              onSelectRun={setSelectedRunId}
+              onLaunchAnother={() => void launchAnotherRun()}
+              onEdit={startEditing}
+              onOpenTasks={() => onOpenWorkspace?.("project_tasks")}
+            />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

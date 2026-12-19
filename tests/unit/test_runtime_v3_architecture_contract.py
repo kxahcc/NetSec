@@ -366,39 +366,57 @@ def test_engagement_routes_do_not_restart_the_retired_langgraph() -> None:
         assert retired not in source
 
 
-def test_scope_creation_is_authorization_only_and_professional_panel_starts_v3() -> None:
-    """2026-12-18 professional-mode amendment: project creation stores authorization only.
-
-    Both Agent Chat and Professional Mode must enter the same Runtime V3 run
-    contract, with Professional Mode specifying the domain role explicitly
-    through the catalog-driven composer instead of implicitly launching a
-    hard-coded web/benchmark run from project creation.
-    """
+def test_r3_workbench_keeps_projects_authorization_only_and_uses_catalog_runs() -> None:
+    """R3: project editing is authorization-only; execution starts from WorkSessions."""
     app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
-    scope_page = (
-        ROOT / "apps" / "web" / "src" / "features" / "scope" / "ScopePage.tsx"
+    web = ROOT / "apps" / "web" / "src"
+    project_page = (
+        web / "features" / "projects" / "ProjectManagementPage.tsx"
     ).read_text(encoding="utf-8")
-    professional_panel = (
-        ROOT
-        / "apps"
-        / "web"
-        / "src"
-        / "features"
-        / "scope"
-        / "ProfessionalTaskPanel.tsx"
+    professional_page = (
+        web / "features" / "professional" / "ProfessionalModePage.tsx"
+    ).read_text(encoding="utf-8")
+    professional_form = (
+        web / "features" / "professional" / "ProfessionalTaskForm.tsx"
+    ).read_text(encoding="utf-8")
+    agent_chat_page = (
+        web / "features" / "agent-chat" / "AgentChatPage.tsx"
+    ).read_text(encoding="utf-8")
+    agent_auth_card = (
+        web / "features" / "agent-chat" / "AgentAuthorizationCard.tsx"
     ).read_text(encoding="utf-8")
     workflow_actions = (
         ROOT / "apps" / "web" / "src" / "app" / "useEngagementWorkflowActions.ts"
     ).read_text(encoding="utf-8")
     assert "def _execute_engagement_agent_graph(" not in app_source
     assert "run_agent_worker_runner(" not in app_source
-    assert "api.createEngagement" not in scope_page
-    assert "createEngagement({" in scope_page
-    assert "api.startRuntimeV3EngagementRun" not in scope_page
-    assert "ProfessionalTaskPanel" in scope_page
-    assert "RuntimeV3RunComposer" in professional_panel
-    assert 'variant="bare"' in professional_panel
-    assert "showRoleSelection" in professional_panel
+    assert not (web / "features" / "scope" / "ScopePage.tsx").exists()
+    assert not (web / "features" / "tasks" / "TaskCenterPage.tsx").exists()
+    assert not (web / "features" / "cockpit" / "AgentCockpitPage.tsx").exists()
+    assert "productApi.createProject" in project_page
+    assert "productApi.updateProject" in project_page
+    assert "startWorkSessionRun" not in project_page
+    assert "productApi.createProject(" not in professional_page
+    assert "if (!currentProjectId)" in professional_page
+    assert "productApi.createProjectWorkSession" in professional_page
+    assert "productApi.startWorkSessionRun" in professional_page
+    assert "productApi.createProjectWorkSession" not in agent_chat_page
+    assert "productApi.startWorkSessionRun" in agent_chat_page
+    assert "pendingObjective" in agent_chat_page
+    assert "AgentAuthorizationCard" in agent_chat_page
+    assert "disabled={!currentProjectId}" in agent_auth_card
+    for catalog_field in (
+        "catalog.presets",
+        "catalog.target_contexts",
+        "catalog.continuity_modes",
+        "catalog.delivery_modes",
+        "catalog.adapters",
+        "catalog.environments",
+        "catalog.roles",
+    ):
+        assert catalog_field in professional_form
+    assert "DEFAULT_PRESETS" not in professional_form
+    assert "DEFAULT_DELIVERY_MODES" not in professional_form
     workflow_create = workflow_actions.index("async function createEngagement")
     cache_new = workflow_actions.index("cacheNewEngagement", workflow_create)
     set_current = workflow_actions.index("setCurrentEngagementId", cache_new)
@@ -865,6 +883,9 @@ def test_runtime_v3_r2_product_modules_stay_under_mechanical_limits() -> None:
         "runtime_v3_product_store.py": 100,
         "runtime_v3_project_config_store.py": 320,
         "runtime_v3_work_session_store.py": 560,
+            "runtime_v3_work_session_runtime.py": 240,
+            "runtime_v3_work_session_validation.py": 140,
+            "runtime_v3_work_session_views.py": 120,
         "runtime_v3_resource_policy.py": 260,
         "runtime_v3_capability_result_common.py": 160,
         "runtime_v3_capability_results.py": 220,

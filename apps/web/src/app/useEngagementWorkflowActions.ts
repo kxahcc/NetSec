@@ -221,7 +221,7 @@ export function useEngagementWorkflowActions({
       L("generated.newConversationReadyDescribeTheAuthorizedTargetAndDesiredOutcome"),
     );
     setNotice(L("generated.createdANewBlankAgentConversation"));
-    setActiveWorkspace("cockpit");
+    setActiveWorkspace("agent_chat");
   }
 
   function startAdjustedConversation(targets: string[], goal: string) {
@@ -255,7 +255,7 @@ export function useEngagementWorkflowActions({
     }));
     setOperatorIntakeNotice(L("cockpit.plan.adjustNotice"));
     setNotice(L("cockpit.plan.adjustNotice"));
-    setActiveWorkspace("cockpit");
+    setActiveWorkspace("agent_chat");
   }
 
   async function selectConversation(conversation: AgentConversationSummary) {
@@ -269,7 +269,7 @@ export function useEngagementWorkflowActions({
     setSelectedRuntimeSessionId(conversation.session_id);
     setSelectedRuntimeTaskId(conversation.root_task_id);
     setSelectedHostRunId(conversation.host_run_id || "");
-    setActiveWorkspace("cockpit");
+    setActiveWorkspace("agent_chat");
     setNotice(
       conversation.is_branch
         ? L("generated.switchedToBranchConversation", { value1: conversation.title })
@@ -332,7 +332,7 @@ export function useEngagementWorkflowActions({
     setSelectedConversationId(conversationId);
     setPreferredConversationSessionId(conversationId);
     setCurrentEngagementId(mission.engagement_id);
-    setActiveWorkspace("cockpit");
+    setActiveWorkspace("agent_chat");
     setNotice(L("generated.openedMission", { value1: mission.title }));
     void refreshMission(mission.mission_id, conversationId).catch(() => undefined);
   }
@@ -402,7 +402,7 @@ export function useEngagementWorkflowActions({
       setSelectedRuntimeSessionId(hostConversation.session_id);
       setSelectedRuntimeTaskId(hostConversation.root_task_id);
       setSelectedHostRunId(hostConversation.host_run_id || "");
-      setActiveWorkspace("cockpit");
+      setActiveWorkspace("agent_chat");
       await refreshMission(hostConversation.mission_id, hostConversation.conversation_id);
     } catch {
       // The approval is durable. A later event refresh or the Task Center can

@@ -13,6 +13,7 @@ import type {
   HostRunRecoveryResponse,
   HostRunRecord,
   LayeredQuotas,
+  ScopeQuotas,
   MCPConnectorStatus,
   MCPToolSchemaStatus,
   ModelAgentRole,
@@ -53,29 +54,46 @@ export const TERMINAL_HOST_RUN_STATUSES = new Set([
 export const WORKSPACE_META = Object.fromEntries(PRODUCT_WORKSPACES.map((workspace) => [workspace.id, workspace])) as Record<WorkspaceId, (typeof PRODUCT_WORKSPACES)[number]>;
 
 export const WORKSPACE_ITEMS = PRODUCT_WORKSPACES.filter((workspace) =>
-  ["cockpit", "scope", "runtime", "assets", "analytics", "reports", "knowledge", "skills"].includes(workspace.id),
+  workspace.group !== "system",
 );
 
 export const WORKSPACE_STORAGE_KEY = "netsec.v2.activeWorkspace";
 export const APP_ENTRY_PATH = normalizeAppEntryPath(import.meta.env.BASE_URL || "/");
+const LEGACY_WORKSPACE_IDS: Record<string, WorkspaceId> = {
+  cockpit: "agent_chat",
+  scope: "professional",
+  runtime: "project_tasks",
+};
+
+function normalizeWorkspaceId(value: string | null): WorkspaceId | null {
+  if (!value) return null;
+  if (isWorkspaceId(value)) return value;
+  return LEGACY_WORKSPACE_IDS[value] || null;
+}
 
 export function readStoredWorkspace(): WorkspaceId {
   if (typeof window === "undefined") {
-    return "cockpit";
+    return "agent_chat";
   }
   const requested = new URLSearchParams(window.location.search).get("workspace");
-  if (isWorkspaceId(requested)) {
-    return requested as WorkspaceId;
+  const requestedWorkspace = normalizeWorkspaceId(requested);
+  if (requestedWorkspace) {
+    return requestedWorkspace;
   }
   const normalizedPath = stripAppEntryPath(window.location.pathname).replace(/\/+$/, "") || "/";
   const pathAliases: Record<string, WorkspaceId> = {
-    "/runtime": "runtime",
-    "/task-center": "runtime",
+    "/agent": "agent_chat",
+    "/professional": "professional",
+    "/projects": "projects",
+    "/project-tasks": "project_tasks",
+    "/runtime": "project_tasks",
+    "/task-center": "project_tasks",
     "/validation": "settings",
-    "/scope": "scope",
+    "/scope": "professional",
+    "/tasks": "project_tasks",
     "/report": "reports",
     "/deeptest": "analytics",
-    "/host": "runtime",
+    "/host": "project_tasks",
     "/settings/model": "settings",
     "/settings/validation": "settings",
   };
@@ -84,7 +102,7 @@ export function readStoredWorkspace(): WorkspaceId {
     return pathWorkspace as WorkspaceId;
   }
   const stored = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
-  return isWorkspaceId(stored) ? (stored as WorkspaceId) : "cockpit";
+  return normalizeWorkspaceId(stored) || "agent_chat";
 }
 
 export function normalizeAppEntryPath(baseUrl: string): string {
@@ -138,6 +156,11 @@ export const DEFAULT_QUOTAS: LayeredQuotas = {
   http_probe: 500,
   port_scan: 100,
   deep_test_targets: 5,
+};
+
+export const DEFAULT_PROJECT_QUOTAS: ScopeQuotas = {
+  ...DEFAULT_QUOTAS,
+  auto_approve_candidates: true,
 };
 export const DEFAULT_QUOTA_REASON_ZH = "用户复核后调整当前任务配额。";
 export const DEFAULT_QUOTA_REASON_EN = "Adjust active runtime quotas after operator review.";

@@ -21,6 +21,7 @@ from netsec_v2_contracts import (
     EvidenceReference,
     HostRunRecord,
     LayeredQuotas,
+    RiskMode,
     ScopePolicySnapshot,
     WebSurface,
     require_asset_approved,
@@ -385,6 +386,20 @@ class ControlPlaneStore(Protocol):
         reason: str = "",
     ) -> tuple[EngagementRecord, AgentEvent]: ...
 
+    def update_engagement_authorization(
+        self,
+        engagement_id: str,
+        *,
+        title: str | None = None,
+        risk_mode: RiskMode | None = None,
+        quotas: LayeredQuotas | None = None,
+        roe_notes: str | None = None,
+        objectives: str | None = None,
+        add_roots: tuple[str, ...] = (),
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> tuple[EngagementRecord, AgentEvent | None]: ...
+
     def delete_engagement(
         self,
         engagement_id: str,
@@ -729,6 +744,71 @@ class InMemoryControlPlaneStore:
                 "previous_snapshot_id": previous_snapshot_id,
                 "scope_snapshot_id": updated_snapshot.snapshot_id,
                 "actor_id": actor_id,
+                "reason": reason,
+            },
+        )
+        return updated_record, event
+
+    def update_engagement_authorization(
+        self,
+        engagement_id: str,
+        *,
+        title: str | None = None,
+        risk_mode: RiskMode | None = None,
+        quotas: LayeredQuotas | None = None,
+        roe_notes: str | None = None,
+        objectives: str | None = None,
+        add_roots: tuple[str, ...] = (),
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> tuple[EngagementRecord, AgentEvent | None]:
+        record = self.get_engagement(engagement_id)
+        snapshot = record.scope_snapshot
+        updates: dict[str, Any] = {}
+        if title is not None and title.strip() != snapshot.title:
+            updates["title"] = title.strip()
+        if risk_mode is not None and risk_mode != snapshot.risk_mode:
+            updates["risk_mode"] = risk_mode
+        if quotas is not None and quotas != snapshot.quotas:
+            updates["quotas"] = quotas
+        if roe_notes is not None and roe_notes.strip() != snapshot.roe_notes:
+            updates["roe_notes"] = roe_notes.strip()
+        if objectives is not None and objectives.strip() != snapshot.objectives:
+            updates["objectives"] = objectives.strip()
+        requested_roots = tuple(dict.fromkeys(add_roots))
+        added_roots = tuple(
+            root for root in requested_roots if root not in snapshot.allowed_roots
+        )
+        if added_roots:
+            updates["allowed_roots"] = tuple(
+                dict.fromkeys((*snapshot.allowed_roots, *added_roots))
+            )
+        if not updates:
+            return record, None
+        previous_snapshot_id = snapshot.snapshot_id
+        updated_snapshot = snapshot.model_copy(
+            update={
+                **updates,
+                "snapshot_id": f"scope_{uuid4().hex}",
+            }
+        )
+        updated_record = replace(record, scope_snapshot=updated_snapshot)
+        self._engagements[engagement_id] = updated_record
+        event = self.append_event(
+            engagement_id,
+            event_type="scope.amended",
+            actor=actor_id,
+            payload={
+                "added_roots": list(added_roots),
+                "allowed_roots": list(updated_snapshot.allowed_roots),
+                "updated_fields": sorted(updates),
+                "title": updated_snapshot.title,
+                "risk_mode": updated_snapshot.risk_mode.value,
+                "quotas": updated_snapshot.quotas.model_dump(mode="json"),
+                "roe_notes": updated_snapshot.roe_notes,
+                "objectives": updated_snapshot.objectives,
+                "previous_snapshot_id": previous_snapshot_id,
+                "scope_snapshot_id": updated_snapshot.snapshot_id,
                 "reason": reason,
             },
         )

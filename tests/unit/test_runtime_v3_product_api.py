@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -89,6 +90,35 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     assert config_v1["version"] == 1
     assert "web-api" in config_v1["resource_policy"]["capability_packs"]["ids"]
     assert config_v1["resource_policy"]["skills"]["mode"] == "none"
+    resource_options = client.get(
+        "/runtime-v3/projects/eng-r2-api/resource-options"
+    )
+    assert resource_options.status_code == 200, resource_options.text
+    options_payload = resource_options.json()
+    assert options_payload["project_id"] == "eng-r2-api"
+    assert options_payload["policy"] == config_v1["resource_policy"]
+    assert "web-api" in options_payload["options"]["capability_packs"]
+    assert options_payload["options"]["environment_profiles"]
+    catalog = client.get(
+        "/runtime-v3/engagements/eng-r2-api/catalog"
+    ).json()
+    assert {item["preset_id"] for item in catalog["presets"]} >= {
+        "main",
+        "general",
+        "assessment",
+        "ctf",
+        "benchmark",
+    }
+    assert catalog["target_contexts"] == ["lab", "live", "competition"]
+    assert catalog["continuity_modes"] == ["single_run", "sustained"]
+    assert "sustained" not in catalog["delivery_modes"]
+    assert {"report", "flag", "evaluator", "trace", "repair"} <= set(
+        catalog["delivery_modes"]
+    )
+    assert catalog["default_preset_id"] == "assessment"
+    assert catalog["default_target_context"] == "lab"
+    assert catalog["default_continuity_mode"] == "single_run"
+    assert catalog["default_delivery_mode"] == "report"
 
     snapshots = client.get("/runtime-v3/projects/eng-r2-api/config-snapshots")
     assert snapshots.status_code == 200
@@ -119,11 +149,19 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
             "title": "Authorized web task",
             "objective": "Assess the web surface.",
             "delivery_contract": {
+                "task_type": "web",
                 "verification_mode": "report",
                 "preset_id": "assessment",
                 "target_context": "lab",
                 "continuity_mode": "single_run",
                 "capability_packs": ["web-api"],
+            },
+            "metadata": {
+                "agent_role": "web_security_analyst",
+                "agent_profile_id": "runtime-v3-web-agent",
+                "max_steps": 3,
+                "target": "example.test",
+                "resource_scope_targets": [],
             },
         },
     )
@@ -158,27 +196,15 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     denied = client.post(
         f"/runtime-v3/work-sessions/{session_id}/runs",
         json={
-            "task_type": "web",
-            "target": "example.test",
-            "agent_role": "web_security_analyst",
-            "agent_profile_id": "runtime-v3-web-agent",
             "capability_packs": ["crypto"],
-            "max_steps": 1,
         },
     )
     assert denied.status_code == 400
-    assert "not enabled by the project policy" in denied.json()["detail"]
+    assert "capability_packs is versioned" in denied.json()["detail"]
 
     launched = client.post(
         f"/runtime-v3/work-sessions/{session_id}/runs",
-        json={
-            "task_type": "web",
-            "target": "example.test",
-            "agent_role": "web_security_analyst",
-            "agent_profile_id": "runtime-v3-web-agent",
-            "capability_packs": ["web-api"],
-            "max_steps": 1,
-        },
+        json={},
     )
     assert launched.status_code == 202, launched.text
     launch_payload = launched.json()
@@ -196,6 +222,9 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     assert frozen_task.metadata["project_allowed_mcp_connector_ids"] == []
     assert frozen_task.metadata["project_allowed_knowledge_collection_ids"] == []
     assert frozen_task.metadata["project_resource_policy"]["skills"]["mode"] == "none"
+    assert frozen_task.metadata["max_steps"] == 3
+    assert frozen_task.agent_profile is not None
+    assert frozen_task.agent_profile.role == "web_security_analyst"
 
     tasks = client.get("/runtime-v3/projects/eng-r2-api/tasks")
     assert tasks.status_code == 200, tasks.text
@@ -206,6 +235,19 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     assert task["work_session_id"] == session_id
     assert task["work_session_version"] == 2
     assert task["config_snapshot_id"] == config_v2["config_snapshot_id"]
+    assert task["delivery_mode"] == "report"
+    project_after_run = client.get("/runtime-v3/projects/eng-r2-api").json()
+    assert project_after_run["last_run_status"]
+    assert project_after_run["last_run_at"]
+    filtered_tasks = client.get(
+        "/runtime-v3/projects/eng-r2-api/tasks"
+        "?source_kind=professional_task&delivery_mode=report&task_type=web"
+    )
+    assert filtered_tasks.status_code == 200
+    assert filtered_tasks.json()["total"] == 1
+    assert client.get(
+        "/runtime-v3/projects/eng-r2-api/tasks?delivery_mode=evaluator"
+    ).json()["total"] == 0
 
     read_model = client.get("/runtime-v3/projects/eng-r2-api/read-model")
     assert read_model.status_code == 200, read_model.text
@@ -427,6 +469,184 @@ def test_r2_unbound_agent_chat_binds_to_project_with_frozen_config(
         "/runtime-v3/work-sessions?project_id=eng-r2-session&kind=agent_chat"
     ).json()["work_sessions"]
     assert [item["work_session_id"] for item in project_sessions] == [first_id]
+    assert project_sessions[0]["last_run_id"] == launched.json()["run_id"]
+    assert project_sessions[0]["last_run_status"]
+    assert project_sessions[0]["last_run_at"]
+    bound_view = client.get(f"/runtime-v3/work-sessions/{first_id}").json()["session"]
+    assert bound_view["last_run_id"] == launched.json()["run_id"]
+    assert bound_view["last_run_status"] == project_sessions[0]["last_run_status"]
+
+
+def test_work_session_run_rechecks_current_project_resource_policy(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    _create_project(client, "eng-r2-policy-recheck")
+    project = client.get("/runtime-v3/projects/eng-r2-policy-recheck").json()
+    session = client.post(
+        "/runtime-v3/projects/eng-r2-policy-recheck/work-sessions",
+        json={
+            "kind": "professional_task",
+            "title": "Frozen web task",
+            "objective": "Assess the web target.",
+            "delivery_contract": {
+                "task_type": "web",
+                "verification_mode": "report",
+                "preset_id": "assessment",
+                "target_context": "lab",
+                "continuity_mode": "single_run",
+                "capability_packs": ["web-api"],
+            },
+        },
+    )
+    assert session.status_code == 201, session.text
+    narrowed = project["config_snapshot"]["resource_policy"]
+    narrowed["capability_packs"] = {"mode": "none", "ids": []}
+    policy = client.put(
+        "/runtime-v3/projects/eng-r2-policy-recheck/resource-policy",
+        json={"policy": narrowed, "reason": "remove web-api for future runs"},
+    )
+    assert policy.status_code == 200, policy.text
+    session_id = session.json()["session"]["work_session_id"]
+    denied = client.post(
+        f"/runtime-v3/work-sessions/{session_id}/runs",
+        json={},
+    )
+    assert denied.status_code == 400
+    assert "not enabled by the project policy" in denied.json()["detail"]
+
+
+def test_project_update_combines_authorization_and_scope_in_one_snapshot(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    created = client.post(
+        "/runtime-v3/projects",
+        json={
+            "project_id": "eng-r2-update",
+            "title": "Combined update",
+            "targets": ["example.test"],
+            "risk_mode": "manual_review",
+        },
+    )
+    assert created.status_code == 201, created.text
+    config_v1 = created.json()["config_snapshot"]
+    updated = client.patch(
+        "/runtime-v3/projects/eng-r2-update",
+        json={
+            "title": "Updated project",
+            "risk_mode": "safe_mode",
+            "roe_notes": "Business hours only.",
+            "objectives": "Assess the web perimeter.",
+            "quotas": {
+                "passive_candidates": 9000,
+                "dns_verification": 4000,
+                "http_probe": 750,
+                "port_scan": 60,
+                "deep_test_targets": 4,
+                "auto_approve_candidates": False,
+            },
+            "new_roots": ["API.Example.Test."],
+            "reason": "one operator edit",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    config_v2 = updated.json()["config_snapshot"]
+    scope = config_v2["scope_snapshot"]
+    assert config_v2["version"] == 2
+    assert config_v2["previous_config_snapshot_id"] == config_v1["config_snapshot_id"]
+    assert updated.json()["title"] == "Updated project"
+    assert scope["risk_mode"] == "safe_mode"
+    assert scope["roe_notes"] == "Business hours only."
+    assert scope["objectives"] == "Assess the web perimeter."
+    assert scope["quotas"]["auto_approve_candidates"] is False
+    assert scope["quotas"]["passive_candidates"] == 9000
+    assert set(scope["allowed_roots"]) == {"example.test", "api.example.test"}
+    history = client.get(
+        "/runtime-v3/projects/eng-r2-update/config-snapshots"
+    ).json()
+    assert [item["version"] for item in history] == [2, 1]
+    repeated = client.patch(
+        "/runtime-v3/projects/eng-r2-update",
+        json={
+            "title": "Updated project",
+            "risk_mode": "safe_mode",
+            "roe_notes": "Business hours only.",
+            "objectives": "Assess the web perimeter.",
+            "new_roots": ["api.example.test"],
+        },
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["config_snapshot"]["version"] == 2
+
+
+def test_work_session_delivery_contract_requires_real_catalog_adapter(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    adapter_config = tmp_path / "r3-adapters.yaml"
+    adapter_config.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.runtime_v3_adapters/1",
+                "adapters": [
+                    {
+                        "adapter_id": "fixture-web-no-evaluator",
+                        "task_type": "web",
+                        "objective": "Assess the declared web target.",
+                        "capability_packs": ["web-api"],
+                        "outcome_contract": {
+                            "outcome_id": "outcome-fixture-web",
+                            "kind": "web",
+                            "evaluator_required": False,
+                        },
+                        "termination": {"mode": "verifier"},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NETSEC_RUNTIME_V3_ADAPTER_CONFIG", str(adapter_config))
+    client = _client(tmp_path, monkeypatch)
+    _create_project(client, "eng-r2-delivery")
+    unknown = client.post(
+        "/runtime-v3/projects/eng-r2-delivery/work-sessions",
+        json={
+            "kind": "professional_task",
+            "title": "Unknown adapter",
+            "objective": "Run an unknown adapter.",
+            "delivery_contract": {
+                "task_type": "web",
+                "verification_mode": "report",
+                "adapter_id": "missing-adapter",
+                "preset_id": "assessment",
+                "capability_packs": ["web-api"],
+            },
+        },
+    )
+    assert unknown.status_code == 400
+    assert "adapter is not registered" in unknown.json()["detail"]
+    no_evaluator = client.post(
+        "/runtime-v3/projects/eng-r2-delivery/work-sessions",
+        json={
+            "kind": "professional_task",
+            "title": "No evaluator",
+            "objective": "Require an evaluator from a non-evaluator adapter.",
+            "delivery_contract": {
+                "task_type": "web",
+                "verification_mode": "evaluator",
+                "evaluator_required": True,
+                "adapter_id": "fixture-web-no-evaluator",
+                "preset_id": "assessment",
+                "capability_packs": ["web-api"],
+            },
+        },
+    )
+    assert no_evaluator.status_code == 400
+    assert "registered adapter with an evaluator" in no_evaluator.json()["detail"]
 
 
 def test_r2_sustained_work_session_run_creates_real_operation(

@@ -22,6 +22,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     AgentAction,
     ArtifactRef,
     CapabilityDescriptor,
+    EvaluatorFeedback,
     EvidenceRef,
     JudgeDecision,
     ModelVisibleContext,
@@ -141,6 +142,45 @@ def test_viewmodel_is_a_deterministic_safe_projection(tmp_path: Path) -> None:
     assert "super-secret" not in view.report.markdown
     assert view.summary.revision == view.timeline[-1].sequence
     assert projected_again.evidence[0].observed_at == view.evidence[0].observed_at
+
+
+def test_evaluator_feedback_view_preserves_downloadable_raw_artifact(
+    tmp_path: Path,
+) -> None:
+    store = RuntimeV3SQLiteStore(tmp_path / "runtime.sqlite3")
+    store.create_run(
+        "run-evaluator",
+        TaskSpec(task_id="task-evaluator", objective="Submit proof.", task_type="ctf"),
+    )
+    artifact = ArtifactRef(
+        artifact_id="artifact-evaluator-1",
+        uri="artifact://run-evaluator/evaluator.json",
+        sha256="b" * 64,
+        media_type="application/json",
+        size=24,
+        summary="official evaluator response",
+    )
+    store.append_event(
+        "run-evaluator",
+        RunEventType.EVALUATOR_FEEDBACK,
+        {
+            "feedback": EvaluatorFeedback(
+                status="rejected",
+                message="wrong answer",
+                submission_id="submission-1",
+                score=0,
+                raw_artifact=artifact,
+            ).model_dump(mode="json")
+        },
+        idempotency_key="evaluator-artifact",
+    )
+    view = RuntimeV3ViewModelProjector().project("run-evaluator", store)
+    feedback = view.evaluator_feedback[0]
+    assert feedback.artifact_id == "artifact-evaluator-1"
+    assert feedback.download_uri == (
+        "/runtime-v3/runs/run-evaluator/artifacts/artifact-evaluator-1"
+    )
+    assert any(item.artifact_id == "artifact-evaluator-1" for item in view.artifacts)
 
 
 def test_unfinished_report_is_explicit(tmp_path: Path) -> None:

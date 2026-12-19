@@ -22,11 +22,17 @@ from .runtime_v3_product_base import (
     ProductModel as ProductModel,
     utc_now as utc_now,
 )
-
-
-PROJECT_RESOURCE_POLICY_SCHEMA_VERSION = (
-    "netsec.runtime_v3_project_resource_policy/1"
+from .runtime_v3_product_resource_models import (
+    PROJECT_RESOURCE_OPTIONS_SCHEMA_VERSION as PROJECT_RESOURCE_OPTIONS_SCHEMA_VERSION,
+    PROJECT_RESOURCE_POLICY_SCHEMA_VERSION as PROJECT_RESOURCE_POLICY_SCHEMA_VERSION,
+    ProjectResourceOptions as ProjectResourceOptions,
+    ProjectResourceOptionSet as ProjectResourceOptionSet,
+    ProjectResourcePolicy as ProjectResourcePolicy,
+    ResourceSelection as ResourceSelection,
+    ResourceSelectionMode as ResourceSelectionMode,
 )
+
+
 PROJECT_CONFIG_SNAPSHOT_SCHEMA_VERSION = (
     "netsec.runtime_v3_project_config_snapshot/1"
 )
@@ -40,6 +46,10 @@ PROJECT_READ_MODEL_SCHEMA_VERSION = (
 )
 
 
+def _normalize_ids(values: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(sorted({str(item).strip() for item in values if str(item).strip()}))
+
+
 class WorkSessionKind(StrEnum):
     AGENT_CHAT = "agent_chat"
     PROFESSIONAL_TASK = "professional_task"
@@ -48,49 +58,6 @@ class WorkSessionKind(StrEnum):
 class WorkSessionStatus(StrEnum):
     OPEN = "open"
     ARCHIVED = "archived"
-
-
-class ResourceSelectionMode(StrEnum):
-    ALL_INSTALLED = "all_installed"
-    ALLOWLIST = "allowlist"
-    NONE = "none"
-
-
-def _normalize_ids(values: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(sorted({str(item).strip() for item in values if str(item).strip()}))
-
-
-class ResourceSelection(ProductModel):
-    mode: ResourceSelectionMode = ResourceSelectionMode.NONE
-    ids: tuple[str, ...] = Field(default_factory=tuple)
-
-    @field_validator("ids", mode="before")
-    @classmethod
-    def normalize_ids(cls, value: Any) -> tuple[str, ...]:
-        if value is None:
-            return ()
-        if isinstance(value, str):
-            return (value.strip(),) if value.strip() else ()
-        return _normalize_ids(tuple(value))
-
-    @model_validator(mode="after")
-    def validate_ids_for_mode(self) -> ResourceSelection:
-        if self.mode is not ResourceSelectionMode.ALLOWLIST and self.ids:
-            raise ValueError(f"resource selection mode {self.mode.value} must not carry ids")
-        if self.mode is ResourceSelectionMode.ALLOWLIST and not self.ids:
-            raise ValueError("allowlist resource selection requires at least one id")
-        return self
-
-
-class ProjectResourcePolicy(ProductModel):
-    schema_version: Literal[
-        "netsec.runtime_v3_project_resource_policy/1"
-    ] = PROJECT_RESOURCE_POLICY_SCHEMA_VERSION
-    capability_packs: ResourceSelection
-    environment_profiles: ResourceSelection
-    skills: ResourceSelection
-    mcp_connectors: ResourceSelection
-    knowledge_collections: ResourceSelection
 
 
 class ProjectConfigSnapshot(ProductModel):
@@ -131,6 +98,8 @@ class ProjectView(ProductModel):
     config_snapshot: ProjectConfigSnapshot
     work_session_count: int = Field(default=0, ge=0)
     run_count: int = Field(default=0, ge=0)
+    last_run_status: str = ""
+    last_run_at: datetime | None = None
 
 
 class ProjectCreateRequest(ProductModel):
@@ -162,17 +131,37 @@ class ProjectCreateRequest(ProductModel):
         return title
 
 
-class ProjectRenameRequest(ProductModel):
-    title: str = Field(min_length=1, max_length=200)
-    reason: str = Field(default="project renamed", max_length=1000)
+class ProjectUpdateRequest(ProductModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    risk_mode: RiskMode | None = None
+    quotas: LayeredQuotas | None = None
+    roe_notes: str | None = Field(default=None, max_length=4000)
+    objectives: str | None = Field(default=None, max_length=4000)
+    new_roots: tuple[str, ...] = Field(default_factory=tuple)
+    reason: str = Field(default="project updated", max_length=1000)
 
     @field_validator("title", mode="before")
     @classmethod
-    def normalize_title(cls, value: Any) -> str:
+    def normalize_title(cls, value: Any) -> str | None:
+        if value is None:
+            return None
         title = str(value or "").strip()
         if not title:
             raise ValueError("project title must not be blank")
         return title
+
+    @field_validator("new_roots", mode="before")
+    @classmethod
+    def normalize_new_roots(cls, value: Any) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            value = (value,)
+        return tuple(
+            dict.fromkeys(
+                str(item).strip() for item in value if str(item).strip()
+            )
+        )
 
 
 class ProjectScopeExpansionRequest(ProductModel):
@@ -220,6 +209,10 @@ class WorkSessionDeliveryContract(ProductModel):
             raise ValueError("evaluator delivery requires an adapter_id")
         if self.evaluator_required and not self.adapter_id:
             raise ValueError("evaluator_required delivery requires an adapter_id")
+        if self.verification_mode == "evaluator" and not self.evaluator_required:
+            raise ValueError("evaluator delivery requires evaluator_required=true")
+        if self.evaluator_required and self.verification_mode != "evaluator":
+            raise ValueError("evaluator_required requires verification_mode=evaluator")
         return self
 
 
@@ -326,6 +319,9 @@ class WorkSessionRecord(ProductModel):
     created_by: str = "operator"
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+    last_run_id: str = ""
+    last_run_status: str = ""
+    last_run_at: datetime | None = None
 
 
 class WorkSessionRunLink(ProductModel):
@@ -349,6 +345,14 @@ class AgentInstanceNode(ProductModel):
     status: str = "running"
     task_id: str = ""
     effective_profile_hash: str = ""
+    objective: str = ""
+    task_type: str = ""
+    target_context: str = ""
+    continuity_mode: str = ""
+    max_steps: int = Field(default=0, ge=0)
+    reasoning_effort: str = ""
+    result_summary: str = ""
+    evidence_count: int = Field(default=0, ge=0)
 
 
 class RunAgentTree(ProductModel):
@@ -452,6 +456,8 @@ class ProjectRunBrief(ProductModel):
     target_context: str = ""
     continuity_mode: str = ""
     environment_profile: str = ""
+    delivery_mode: str = ""
+    adapter_id: str = ""
     config_snapshot_id: str = ""
     scope_snapshot_id: str = ""
     finding_count: int = Field(default=0, ge=0)

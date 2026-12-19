@@ -211,6 +211,16 @@ class RuntimeV3ViewModelProjector:
                 raw = event.payload.get("feedback")
                 if isinstance(raw, Mapping):
                     latest_evaluator = EvaluatorFeedback.model_validate(raw)
+                    feedback_artifact_id = ""
+                    feedback_download_uri = ""
+                    if latest_evaluator.raw_artifact is not None:
+                        artifact_view = self._artifact_view(
+                            latest_evaluator.raw_artifact,
+                            run_id=run_id,
+                        )
+                        artifacts.setdefault(artifact_view.artifact_id, artifact_view)
+                        feedback_artifact_id = artifact_view.artifact_id
+                        feedback_download_uri = artifact_view.download_uri
                     evaluator_feedback.append(
                         EvaluatorFeedbackView(
                             status=latest_evaluator.status,
@@ -218,6 +228,8 @@ class RuntimeV3ViewModelProjector:
                             submission_id=latest_evaluator.submission_id,
                             score=latest_evaluator.score,
                             sequence=event.sequence,
+                            artifact_id=feedback_artifact_id,
+                            download_uri=feedback_download_uri,
                         )
                     )
             elif event.event_type == RunEventType.REPORT_STARTED:

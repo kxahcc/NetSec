@@ -3,6 +3,14 @@ import { eventTypeLabel } from "./agent-conversation-labels";
 
 export type RuntimeV3Tone = "success" | "processing" | "warning" | "error" | "default";
 
+export function runtimeV3ToneColor(tone: RuntimeV3Tone): string {
+  if (tone === "success") return "green";
+  if (tone === "processing") return "blue";
+  if (tone === "warning") return "orange";
+  if (tone === "error") return "red";
+  return "default";
+}
+
 export function runtimeV3StatusTone(status: string): RuntimeV3Tone {
   if (status === "succeeded") return "success";
   if (status === "running" || status === "planned") return "processing";

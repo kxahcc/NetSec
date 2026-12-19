@@ -222,6 +222,8 @@ class RuntimeV3AgentInstanceResolver:
                 **inherited_scope_metadata,
                 "parent_task_id": parent_task.task_id,
                 "delegation_step": int(step),
+                "max_steps": int(effective_steps),
+                "reasoning_effort": reasoning_effort,
             },
         )
         effective_budget = DelegationBudget(

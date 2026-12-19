@@ -254,7 +254,7 @@ export function SettingsPage(props: SettingsPageProps) {
           <aside className="settings-product-sidebar" aria-label={L("generated.settingsSections.bf1c11c7")}>
             <div className="settings-product-sidebar-head">
               <span>{L("generated.domains")}</span>
-              <Button size="small" type="link" onClick={() => onOpenWorkspace("cockpit")}>
+              <Button size="small" type="link" onClick={() => onOpenWorkspace("agent_chat")}>
                 {L("generated.back")}
               </Button>
             </div>

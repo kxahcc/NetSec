@@ -185,6 +185,8 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
   const promptTokens = Number(summary.prompt_tokens || 0);
   const cachedTokens = Number(summary.cached_prompt_tokens || 0);
   const cacheRate = runtimeV3CachePercent(promptTokens, cachedTokens, summary.cache_hit_rate);
+  const cacheSamples = view.harness_metrics?.cache?.measured_samples;
+  const hasCacheSample = cacheSamples === undefined ? promptTokens > 0 : cacheSamples > 0;
   const findings = view.findings;
   const verdictsByFinding = new Map<string, string[]>();
   view.verdicts.forEach((verdict) => {
@@ -236,12 +238,14 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
     {
       key: "cache",
       label: L("runtimeV3.run.metricCache"),
-      value: `${cacheRate}%`,
+      value: hasCacheSample ? `${cacheRate}%` : L("runtimeV3.run.notAvailable"),
     },
     {
       key: "cost",
       label: L("runtimeV3.run.metricCost"),
-      value: formatRuntimeV3Cost(Number(summary.estimated_cost_usd || 0)),
+      value: Number(summary.model_calls || 0) > 0
+        ? formatRuntimeV3Cost(Number(summary.estimated_cost_usd || 0))
+        : L("runtimeV3.run.notAvailable"),
     },
   ];
 

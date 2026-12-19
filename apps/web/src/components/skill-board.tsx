@@ -75,7 +75,7 @@ export type SkillBoardPanelProps = {
   skillRecommendations: SkillRecommendationEntry[];
   searchSkills: (query: string, limit?: number) => Promise<unknown>;
   skillLibraryTotal: number;
-  onOpenCockpit: () => void;
+  onOpenAgentChat: () => void;
 };
 
 export function SkillBoardPanel({
@@ -96,7 +96,7 @@ export function SkillBoardPanel({
   skillRecommendations,
   searchSkills,
   skillLibraryTotal,
-  onOpenCockpit,
+  onOpenAgentChat,
 }: SkillBoardPanelProps) {
   const { L } = useI18n();
   const [query, setQuery] = useState("");
@@ -270,7 +270,7 @@ export function SkillBoardPanel({
           selectionMode === "new_task" ? "skills.selection.newTaskDescription" : "skills.selection.currentMissionDescription",
         )}
         action={
-          <Button icon={<ArrowLeftOutlined />} onClick={onOpenCockpit}>
+          <Button icon={<ArrowLeftOutlined />} onClick={onOpenAgentChat}>
             {L(selectionMode === "new_task" ? "skills.action.backToNewTask" : "skills.action.backToMission")}
           </Button>
         }

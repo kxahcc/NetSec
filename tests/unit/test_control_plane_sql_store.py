@@ -18,7 +18,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane import EngagementCreateRequest, ServerSettings, SqlControlPlaneStore, create_app  # noqa: E402
+from netsec_control_plane import (  # noqa: E402
+    EngagementCreateRequest,
+    InMemoryControlPlaneStore,
+    ServerSettings,
+    SqlControlPlaneStore,
+    create_app,
+)
 import netsec_control_plane.store as store_module  # noqa: E402
 from netsec_legacy_v2_runtime.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
 from netsec_control_plane.agent_runtime import AgentRuntimeTaskLease  # noqa: E402
@@ -32,6 +38,7 @@ from netsec_v2_contracts import (  # noqa: E402
     LayeredQuotas,
     PentestHandoff,
     PentestTarget,
+    RiskMode,
     RunIsolation,
 )
 
@@ -838,3 +845,86 @@ def test_sql_store_persists_runtime_lease_owner_as_a_revisioned_row(tmp_path: Pa
         assert revision == 2
 
         store.delete_engagement(engagement.engagement_id)
+
+
+def test_project_authorization_update_has_sql_memory_parity_and_single_snapshot(
+    tmp_path: Path,
+) -> None:
+    """R3 project edits persist one snapshot and no-op retries stay idempotent."""
+    database_url = sqlite_url(tmp_path / "authorization-update.sqlite3")
+    stores = {
+        "memory": InMemoryControlPlaneStore(),
+        "sql": SqlControlPlaneStore(database_url),
+    }
+    outcomes: dict[str, dict[str, object]] = {}
+
+    for backend, store in stores.items():
+        project_id = f"eng-r3-update-{backend}"
+        created = store.create_engagement(
+            EngagementCreateRequest(
+                engagement_id=project_id,
+                title="Initial project",
+                root_domains=("example.test",),
+                risk_mode=RiskMode.MANUAL_REVIEW,
+            )
+        )
+        updated, event = store.update_engagement_authorization(
+            project_id,
+            title="Updated project",
+            risk_mode=RiskMode.SAFE_MODE,
+            quotas=LayeredQuotas(
+                passive_candidates=7500,
+                dns_verification=1200,
+                http_probe=500,
+                port_scan=25,
+                deep_test_targets=3,
+                auto_approve_candidates=False,
+            ),
+            roe_notes="Business hours only.",
+            objectives="Assess the web perimeter.",
+            add_roots=("api.example.test",),
+            actor_id="operator-r3",
+            reason="one operator edit",
+        )
+        assert event is not None
+        unchanged, retry_event = store.update_engagement_authorization(
+            project_id,
+            title="Updated project",
+            risk_mode=RiskMode.SAFE_MODE,
+            quotas=updated.scope_snapshot.quotas,
+            roe_notes="Business hours only.",
+            objectives="Assess the web perimeter.",
+            add_roots=("api.example.test",),
+            actor_id="operator-r3",
+            reason="duplicate retry",
+        )
+
+        assert created.scope_snapshot.snapshot_id != updated.scope_snapshot.snapshot_id
+        assert retry_event is None
+        assert unchanged.scope_snapshot == updated.scope_snapshot
+        events = store.list_events(project_id)
+        assert [item.event_type for item in events] == ["engagement.created", "scope.amended"]
+        outcomes[backend] = {
+            "title": updated.scope_snapshot.title,
+            "risk_mode": updated.scope_snapshot.risk_mode.value,
+            "quotas": updated.scope_snapshot.quotas.model_dump(mode="json"),
+            "roe_notes": updated.scope_snapshot.roe_notes,
+            "objectives": updated.scope_snapshot.objectives,
+            "allowed_roots": updated.scope_snapshot.allowed_roots,
+            "updated_fields": event.payload["updated_fields"],
+            "added_roots": event.payload["added_roots"],
+            "reason": event.payload["reason"],
+        }
+
+    assert outcomes["sql"] == outcomes["memory"]
+    reopened = SqlControlPlaneStore(database_url)
+    persisted = reopened.get_engagement("eng-r3-update-sql").scope_snapshot
+    assert persisted.title == "Updated project"
+    assert persisted.risk_mode is RiskMode.SAFE_MODE
+    assert persisted.allowed_roots == ("example.test", "api.example.test")
+    assert [item.event_type for item in reopened.list_events("eng-r3-update-sql")] == [
+        "engagement.created",
+        "scope.amended",
+    ]
+    reopened.engine.dispose()
+    stores["sql"].engine.dispose()

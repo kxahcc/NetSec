@@ -11,8 +11,10 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    AgentInstanceEventStore,
     AgentKernel,
     InProcessDelegationPort,
+    RuntimeV3SQLiteStore,
     RuntimeV3AgentInstanceResolver,
     default_runtime_v3_domain_agents,
     default_runtime_v3_harness_registry,
@@ -34,6 +36,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     DelegationResult,
     EvidenceRef,
     Observation,
+    RunEventType,
     RunStatus,
     TargetContext,
     TaskSpec,
@@ -587,6 +590,8 @@ def test_child_agent_instance_inherits_project_and_work_session_scope() -> None:
             role="cryptography_analyst",
             objective="Inspect the supplied ciphertext.",
             preset_id="ctf",
+            reasoning_effort="high",
+            max_steps=3,
         ),
         run_id="run-1",
         step=0,
@@ -608,4 +613,52 @@ def test_child_agent_instance_inherits_project_and_work_session_scope() -> None:
     ] == []
     assert resolved.task.metadata["capability_packs_explicit"] is True
     assert resolved.task.metadata["environment"]["environment_id"] == "fixture-env"
+    assert resolved.task.metadata["max_steps"] == 3
+    assert resolved.task.metadata["reasoning_effort"] == "high"
     assert resolved.task.metadata["cross_run_memory"] is True
+
+
+def test_child_lifecycle_event_projects_agent_tree_metadata(
+    tmp_path: Path,
+) -> None:
+    registry = default_runtime_v3_harness_registry()
+    parent = _parent_task(registry)
+    resolved = RuntimeV3AgentInstanceResolver(registry).resolve_child(
+        parent_task=parent,
+        request=DelegationRequest(
+            role="cryptography_analyst",
+            objective="Inspect the assigned binary.",
+            preset_id="assessment",
+            reasoning_effort="medium",
+            max_steps=6,
+        ),
+        run_id="run-projection",
+        step=0,
+        depth=1,
+        budget=DelegationBudget(max_steps=8, remaining_parent_steps=8),
+    )
+    store = RuntimeV3SQLiteStore(tmp_path / "agent-tree.sqlite3")
+    store.create_run("run-projection", parent)
+    scoped = AgentInstanceEventStore(
+        parent_store=store,
+        parent_run_id="run-projection",
+        agent_instance_id=resolved.spec.agent_instance_id,
+        parent_agent_instance_id=resolved.spec.parent_agent_instance_id,
+    )
+    scoped.create_run(resolved.spec.agent_instance_id, resolved.task)
+    scoped.append_event(
+        resolved.spec.agent_instance_id,
+        RunEventType.RUN_STARTED,
+        {"task_id": resolved.task.task_id},
+        idempotency_key="child-start",
+    )
+    started = next(
+        event
+        for event in store.events("run-projection")
+        if event.event_type is RunEventType.AGENT_INSTANCE_STARTED
+    )
+    assert started.payload["objective"] == "Inspect the assigned binary."
+    assert started.payload["task_type"] == resolved.task.task_type
+    assert started.payload["max_steps"] == 6
+    assert started.payload["reasoning_effort"] == "medium"
+    store.close()

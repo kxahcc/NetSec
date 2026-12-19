@@ -151,6 +151,18 @@ class RuntimeV3CatalogRole(BaseModel):
     delegation_enabled: bool = False
 
 
+class RuntimeV3CatalogPreset(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    preset_id: str
+    version: str = "1"
+    title: str = ""
+    summary: str = ""
+    allowed_target_contexts: tuple[str, ...] = ()
+    allowed_continuity_modes: tuple[str, ...] = ()
+    delegation_enabled: bool = False
+
+
 class RuntimeV3CatalogEnvironment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -186,9 +198,23 @@ class RuntimeV3CatalogResponse(BaseModel):
     )
     task_types: tuple[str, ...]
     roles: tuple[RuntimeV3CatalogRole, ...]
+    presets: tuple[RuntimeV3CatalogPreset, ...] = ()
     capability_packs: tuple[RuntimeV3CatalogPack, ...]
     environments: tuple[RuntimeV3CatalogEnvironment, ...]
     adapters: tuple[RuntimeV3CatalogAdapter, ...]
+    target_contexts: tuple[str, ...] = ("lab", "live", "competition")
+    continuity_modes: tuple[str, ...] = ("single_run", "sustained")
+    delivery_modes: tuple[str, ...] = (
+        "report",
+        "flag",
+        "evaluator",
+        "trace",
+        "repair",
+    )
+    default_preset_id: str = "assessment"
+    default_target_context: str = "lab"
+    default_continuity_mode: str = "single_run"
+    default_delivery_mode: str = "report"
     default_capability_packs: tuple[str, ...] = ()
     default_environment_profile: str = ""
     default_task_type: str = "general"

@@ -20,13 +20,15 @@ from .runtime_v3_environment import (
 from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
     ProjectCreateRequest,
-    ProjectRenameRequest,
     ProjectResourcePolicyUpdateRequest,
+    ProjectResourceOptionSet,
+    ProjectResourceOptions,
     ProjectScopeExpansionRequest,
+    ProjectUpdateRequest,
     ProjectView,
     ResourceSelectionMode,
 )
-from .runtime_v3_project_runtime_views import _project_runs
+from .runtime_v3_project_runtime_views import _as_datetime, _project_runs
 from .runtime_v3_resource_policy import (
     ResolvedRunResources,
     default_project_resource_policy,
@@ -63,6 +65,11 @@ class RuntimeV3ProjectOperationsMixin:
     def project_view(self, project_id: str) -> ProjectView:
         engagement, config = self.ensure_project(project_id)
         runs = _project_runs(project_id, self.runtime_store)
+        latest_run = (
+            max(runs, key=lambda item: str(item[2].get("updated_at") or ""))
+            if runs
+            else None
+        )
         return ProjectView(
             project_id=project_id,
             engagement_id=project_id,
@@ -74,6 +81,12 @@ class RuntimeV3ProjectOperationsMixin:
                 self.product_store.list_work_sessions(project_id=project_id)
             ),
             run_count=len(runs),
+            last_run_status=str(latest_run[2].get("status") or "") if latest_run else "",
+            last_run_at=(
+                _as_datetime(latest_run[2].get("updated_at"))
+                if latest_run
+                else None
+            ),
         )
 
     def create_project(
@@ -113,22 +126,28 @@ class RuntimeV3ProjectOperationsMixin:
         self.ensure_project(project_id)
         return self.project_view(project_id)
 
-    def rename_project(
+    def update_project(
         self,
         project_id: str,
-        request: ProjectRenameRequest,
+        request: ProjectUpdateRequest,
         *,
         actor_id: str = "operator",
     ) -> ProjectView:
-        engagement, _ = self.ensure_project(project_id)
-        if request.title == engagement.scope_snapshot.title:
-            return self.project_view(project_id)
-        updated, _event = self.active_store.rename_engagement(
+        self.ensure_project(project_id)
+        new_roots = normalize_scope_roots(request.new_roots)
+        updated, event = self.active_store.update_engagement_authorization(
             project_id,
-            request.title,
+            title=request.title,
+            risk_mode=request.risk_mode,
+            quotas=request.quotas,
+            roe_notes=request.roe_notes,
+            objectives=request.objectives,
+            add_roots=new_roots,
             actor_id=actor_id,
             reason=request.reason,
         )
+        if event is None:
+            return self.project_view(project_id)
         self.product_store.ensure_project_config(
             project_id,
             updated.scope_snapshot,
@@ -136,7 +155,7 @@ class RuntimeV3ProjectOperationsMixin:
                 self.inventory()
             ),
             actor_id=actor_id,
-            reason=request.reason,
+            reason=request.reason or "project authorization updated",
         )
         return self.project_view(project_id)
 
@@ -150,6 +169,23 @@ class RuntimeV3ProjectOperationsMixin:
         return self.product_store.list_config_snapshots(
             project_id,
             limit=limit,
+        )
+
+    def resource_options(self, project_id: str) -> ProjectResourceOptions:
+        _engagement, config = self.ensure_project(project_id)
+        inventory = self.inventory()
+        return ProjectResourceOptions(
+            project_id=project_id,
+            policy=config.resource_policy,
+            options=ProjectResourceOptionSet(
+                capability_packs=inventory.capability_packs,
+                environment_profiles=inventory.environment_profiles,
+                skills=inventory.skills,
+                mcp_connectors=inventory.mcp_connectors,
+                knowledge_collections=inventory.knowledge_collections,
+            ),
+            default_capability_packs=inventory.default_capability_packs,
+            default_environment_profile=inventory.default_environment_profile,
         )
 
     def update_resource_policy(

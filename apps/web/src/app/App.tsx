@@ -47,6 +47,7 @@ export default function App() {
 
   const { refreshGlobal, refreshMission, refreshEngagement } = useConsoleDataRefresh({
     currentEngagementId,
+    activeWorkspace,
     eventFeedTransport,
     localState,
     remoteState,

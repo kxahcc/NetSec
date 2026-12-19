@@ -439,6 +439,12 @@ def test_agent_tree_projects_parent_and_delegated_instances(tmp_path: Path) -> N
             "parent_agent_instance_id": "run-tree-root",
             "role": "web_security_analyst",
             "preset_id": "assessment",
+            "objective": "Inspect the assigned endpoint.",
+            "task_type": "web",
+            "target_context": "lab",
+            "continuity_mode": "single_run",
+            "max_steps": 8,
+            "reasoning_effort": "high",
         },
         correlation_id="child-1",
         idempotency_key="child-start",
@@ -446,9 +452,30 @@ def test_agent_tree_projects_parent_and_delegated_instances(tmp_path: Path) -> N
     runtime_store.append_event(
         "run-tree",
         RunEventType.AGENT_INSTANCE_COMPLETED,
-        {"agent_instance_id": "child-1"},
+        {
+            "agent_instance_id": "child-1",
+            "status": "succeeded",
+            "reason": "objective_verified",
+            "summary": "run closed: succeeded/objective_verified",
+        },
         correlation_id="child-1",
         idempotency_key="child-complete",
+    )
+    runtime_store.append_event(
+        "run-tree",
+        RunEventType.EVIDENCE_BOUND,
+        {
+            "agent_instance_id": "child-1",
+            "evidence_id": "ev-child-1",
+            "observation_id": "obs-child-1",
+            "evidence": {
+                "evidence_id": "ev-child-1",
+                "observation_id": "obs-child-1",
+                "kind": "http_response",
+                "target": "https://target.test/",
+            },
+        },
+        idempotency_key="child-evidence",
     )
     tree = build_run_agent_tree("run-tree", runtime_store=runtime_store)
     assert tree.root_agent_instance_id == "run-tree-root"
@@ -460,6 +487,12 @@ def test_agent_tree_projects_parent_and_delegated_instances(tmp_path: Path) -> N
     assert child.parent_agent_instance_id == "run-tree-root"
     assert child.role == "web_security_analyst"
     assert child.status == "completed"
+    assert child.objective == "Inspect the assigned endpoint."
+    assert child.task_type == "web"
+    assert child.max_steps == 8
+    assert child.reasoning_effort == "high"
+    assert child.evidence_count == 1
+    assert child.result_summary == "run closed: succeeded/objective_verified"
 
 
 def test_capability_results_project_tool_and_environment_provenance(

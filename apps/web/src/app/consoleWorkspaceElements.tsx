@@ -3,7 +3,6 @@ import { api } from "../api";
 import { runtimeV3RunIdForTask } from "../components/runtime-v3-run-panel";
 import type { WorkspaceId } from "../product/workspaces";
 import type { Locale } from "../i18n";
-import { conversationRecordProductTitle } from "../product/mission-presentation";
 import type { RunAction } from "./useRunAction";
 import type { useAgentActionQueueActions } from "./useAgentActionQueueActions";
 import type { useAgentFrameworkActions } from "./useAgentFrameworkActions";
@@ -20,22 +19,18 @@ import type { useKnowledgeActions } from "./useKnowledgeActions";
 import type { useSettingsActions } from "./useSettingsActions";
 import type { useSkillActions } from "./useSkillActions";
 import {
-  AgentCockpitPage,
+  AgentChatPage,
   AssetsPage,
   KnowledgePage,
+  ProfessionalModePage,
+  ProjectManagementPage,
+  ProjectTasksPage,
   ReportsPage,
   RuntimeV3AnalyticsPage,
-  ScopePage,
   SettingsPage,
   SkillsPage,
-  TaskCenterPage,
 } from "./lazyWorkspacePages";
-import {
-  KNOWLEDGE_STATUSES,
-  QUOTA_KEYS,
-  QUOTA_LABEL_KEYS,
-  RISK_MODES,
-} from "../app-support";
+import { KNOWLEDGE_STATUSES } from "../app-support";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 
@@ -74,45 +69,19 @@ export type ConsoleWorkspaceElementsContext = ConsoleLocalState &
   responseLanguage: string;
   runAction: RunAction;
   setActiveWorkspace: (workspace: WorkspaceId) => void;
-  taskCenterProjectFilter: string;
-  setTaskCenterProjectFilter: (value: string) => void;
   refreshGlobal: (options?: { attemptApiFallback?: boolean }) => Promise<void>;
   refreshMission: (missionId?: string, conversationId?: string) => Promise<void>;
   refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<void>;
 };
 
 export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsContext): AppWorkspaceRouteElements {
-  const openWorkspace = (workspace: string) => ctx.setActiveWorkspace(workspace as WorkspaceId);
+  const openWorkspace = (workspace: WorkspaceId) => ctx.setActiveWorkspace(workspace);
   const {
     L,
     t,
     locale,
     runAction,
   } = ctx;
-  const catalogConversation = ctx.agentConversations.find(
-    (item) => item.conversation_id === ctx.selectedConversationId,
-  ) || null;
-  const activeMission = ctx.blankConversationIntent
-    ? null
-    : ctx.missionDetail?.mission ||
-      ctx.missions.find((item) => item.mission_id === ctx.selectedMissionId) ||
-      ctx.missions.find((item) => item.mission_id === catalogConversation?.mission_id) ||
-      null;
-  const activeConversation = ctx.blankConversationIntent
-    ? null
-    : ctx.missionDetail?.conversations.find((item) => item.conversation_id === ctx.selectedConversationId) || null;
-  const activeConversationBranchOrdinal = activeConversation?.conversation_type === "branch"
-    ? Math.max(
-        1,
-        (ctx.missionDetail?.conversations || [])
-          .filter((item) => item.conversation_type === "branch")
-          .sort((left, right) => new Date(left.created_at).getTime() - new Date(right.created_at).getTime())
-          .findIndex((item) => item.conversation_id === activeConversation.conversation_id) + 1,
-      )
-    : 1;
-  const activeConversationDisplayTitle = activeMission && activeConversation
-    ? conversationRecordProductTitle(activeConversation, activeMission, L, activeConversationBranchOrdinal)
-    : "";
   return {
     settings: (
       <SettingsPage
@@ -164,158 +133,31 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenWorkspace={openWorkspace}
       />
     ),
-    cockpit: (
-      <AgentCockpitPage
-        promptValue={ctx.intakeForm.message}
-        onPromptChange={(message) => ctx.setIntakeForm({
-          ...ctx.intakeForm,
-          message,
-          explicitTargets: activeMission ? ctx.intakeForm.explicitTargets : [],
-        })}
-        targetOverrides={ctx.intakeForm.explicitTargets}
-        onTargetOverridesChange={(explicitTargets) => ctx.setIntakeForm({ ...ctx.intakeForm, explicitTargets })}
-        onPlan={() => runAction(ctx.planOperatorIntake, {
-          loading: L("cockpit.action.planning"),
-          failure: t("error.planIntake"),
-        })}
-        onCommit={() => runAction(ctx.commitOperatorIntake, {
-          loading: L("cockpit.action.creating"),
-          failure: t("error.commitIntake"),
-        })}
-        canCommit={Boolean(
-          ctx.modelProvider?.configured &&
-          ctx.intakeForm.message.trim() &&
-          (!ctx.operatorIntakePlan || !ctx.operatorIntakePlan.blockers.length),
-        )}
-        busy={ctx.busy}
-        notice={ctx.operatorIntakeNotice}
-        modelConfigured={Boolean(ctx.modelProvider?.configured)}
-        modelLabel={
-          ctx.modelProvider?.configured ? `${ctx.modelProvider.model}` : L("generated.notConfigured")
-        }
-        accessLabel={ctx.riskModeLabel(ctx.intakeForm.riskMode)}
-        currentEngagementId={ctx.currentEngagementId}
-        blankConversationIntent={ctx.blankConversationIntent}
-        plan={ctx.operatorIntakePlan}
-        history={ctx.operatorIntakeHistory}
-        runtime={ctx.agentRuntime}
-        agentGraphRuns={ctx.agentFrameworkRuns}
-        latestAgentGraphRun={ctx.agentFrameworkRuns[0] || null}
-        selectedRuntimeTask={ctx.selectedRuntimeTask}
-        selectedRuntimeSession={ctx.selectedRuntimeSession}
-        cockpit={ctx.runtimeSessionCockpit}
-        toolLoop={ctx.lastRuntimeTaskToolLoop}
-        actionRequests={ctx.actionRequests}
-        agentActions={ctx.agentActions}
-        mission={activeMission}
-        conversation={activeConversation}
-        flowState={ctx.flowState}
-        conversationDisplayTitle={activeConversationDisplayTitle}
-        planningStream={ctx.planningStream}
-        restoringConversation={Boolean(
-          !ctx.blankConversationIntent &&
-          ctx.engagementCatalogLoaded &&
-          ctx.currentEngagementId &&
-          ctx.selectedConversationId &&
-          (!ctx.missionDetail || !activeConversation),
-        )}
-        events={ctx.conversationTimeline?.events || []}
+    agent_chat: (
+      <AgentChatPage
+        currentProjectId={ctx.currentEngagementId}
+        onSelectProject={ctx.selectExistingEngagement}
         onOpenWorkspace={openWorkspace}
-        onPrepareHandoff={(assetIds) =>
-          runAction(
-            () => ctx.prepareHostRuns(assetIds),
-            L("generated.prepareHostRunsFailed"),
-          )
-        }
-        onRefresh={() =>
-          ctx.currentEngagementId
-            ? runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), {
-                loading: L("cockpit.action.refreshing"),
-                failure: L("generated.refreshEngagementFailed.a71dd421"),
-              })
-            : ctx.setNotice(t("notice.intake"))
-        }
-        onLoadCockpit={() => undefined}
-        onLoadEnvelope={() => undefined}
-        onDecideActionRequest={(request, decision) =>
-          runAction(() => ctx.decideActionRequest(request, decision), L("generated.humanReviewFailed"))
-        }
-        onRetryAgentAction={(action) =>
-          runAction(
-            async () => {
-              if (action.action_type === "inspect_host_runtime") {
-                await ctx.focusHostAgentAction(action);
-                openWorkspace("host");
-                return;
-              }
-              ctx.setNotice(L("error.retryAgentAction"));
-            },
-            action.action_type === "inspect_host_runtime"
-              ? L("agent.repair.openHostEvidenceFailed")
-              : L("error.retryAgentAction"),
-          )
-        }
-        onRejectAgentAction={(action) =>
-          ctx.setNotice(L("error.rejectAgentAction"))
-        }
-        onPause={() => undefined}
-        onContinue={() => undefined}
-        onFork={() => undefined}
-        onAdjustTargets={() => {
-          const plan = ctx.operatorIntakePlan;
-          const targets = plan?.targets.map((target) => target.value) || ctx.intakeForm.explicitTargets;
-          ctx.startAdjustedConversation(targets, plan?.normalized_goal || ctx.intakeForm.message);
-        }}
-        advancedSlot={null}
-        debugSlot={null}
       />
     ),
-    scope: (
-      <ScopePage
-        L={L}
-        t={t}
-        currentEngagementId={ctx.currentEngagementId}
-        activeEngagement={ctx.activeEngagement}
-        engagementForm={ctx.engagementForm}
-        setEngagementForm={ctx.setEngagementForm}
-        engagements={ctx.engagements}
-        missions={ctx.missions}
-        riskModes={RISK_MODES}
-        riskModeLabel={ctx.riskModeLabel}
-        quotaState={ctx.quotaState}
-        quotaForm={ctx.quotaForm}
-        setQuotaForm={ctx.setQuotaForm}
-        quotaKeys={QUOTA_KEYS}
-        quotaLabelKeys={QUOTA_LABEL_KEYS}
-        baselineQuotas={ctx.baselineQuotas}
-        displayedQuotas={ctx.displayedQuotas}
-        notice={ctx.notice}
-        runAction={runAction}
-        onBackToCockpit={() => ctx.setActiveWorkspace("cockpit")}
-        onOpenTasks={(engagementId) => {
-          if (engagementId) {
-            ctx.setTaskCenterProjectFilter("");
-            void ctx.selectEngagementInPlace(engagementId).catch(() => undefined);
-          }
-          openWorkspace("runtime");
-        }}
-        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshEngagementFailed.a71dd421"))}
-        selectExistingEngagement={ctx.selectExistingEngagement}
-        createEngagement={ctx.createEngagement}
-        createDemoEngagement={ctx.createDemoEngagement}
-        adjustEngagementQuotas={ctx.adjustEngagementQuotas}
+    projects: (
+      <ProjectManagementPage
+        currentProjectId={ctx.currentEngagementId}
+        onSelectProject={ctx.selectExistingEngagement}
+        onOpenWorkspace={openWorkspace}
       />
     ),
-    runtime: (
-      <TaskCenterPage
-        engagementId={ctx.currentEngagementId}
-        engagements={ctx.engagements}
-        projectFilter={ctx.taskCenterProjectFilter}
-        onProjectFilterChange={ctx.setTaskCenterProjectFilter}
-        onSelectEngagement={ctx.selectEngagementInPlace}
-        riskModeLabel={ctx.riskModeLabel}
-        onRefresh={() => runAction(ctx.refreshGlobal, L("generated.refreshMissionsFailed"))}
-        onOpenCockpit={() => ctx.setActiveWorkspace("cockpit")}
+    professional: (
+      <ProfessionalModePage
+        currentProjectId={ctx.currentEngagementId}
+        onSelectProject={ctx.selectExistingEngagement}
+        onOpenWorkspace={openWorkspace}
+      />
+    ),
+    project_tasks: (
+      <ProjectTasksPage
+        currentProjectId={ctx.currentEngagementId}
+        onSelectProject={ctx.selectExistingEngagement}
         onOpenWorkspace={openWorkspace}
       />
     ),
@@ -402,7 +244,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           skillRecommendations: ctx.skillRecommendations,
           searchSkills: ctx.searchSkills,
           skillLibraryTotal: ctx.skillLibraryTotal,
-          onOpenCockpit: () => openWorkspace("cockpit"),
+          onOpenAgentChat: () => openWorkspace("agent_chat"),
         }}
       />
     ),

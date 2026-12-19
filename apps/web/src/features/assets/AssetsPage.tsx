@@ -19,6 +19,7 @@ import { formatCount } from "../../product/number-format";
 import { observedText } from "../../product/observed-value";
 import { projectOptionLabel } from "../../product/project-presentation";
 import { formatTimestamp } from "../../product/time-format";
+import type { WorkspaceId } from "../../product/workspaces";
 import type {
   EngagementSummary,
   RuntimeV3Evidence,
@@ -35,7 +36,7 @@ type AssetsPageProps = {
   engagements?: EngagementSummary[];
   linkedRunId?: string;
   onSelectEngagement?: (engagementId: string) => void;
-  onOpenWorkspace?: (workspace: string) => void;
+  onOpenWorkspace?: (workspace: WorkspaceId) => void;
 };
 
 type ObservedEndpoint = {
@@ -238,7 +239,7 @@ export function AssetsPage({
             </Button>
             <Button
               icon={<ThunderboltOutlined />}
-              onClick={() => onOpenWorkspace?.("cockpit")}
+              onClick={() => onOpenWorkspace?.("agent_chat")}
             >
               {L("assets.workspace.newTask")}
             </Button>
@@ -300,7 +301,7 @@ export function AssetsPage({
               </span>
             )}
           />
-          <Button type="primary" onClick={() => onOpenWorkspace?.("cockpit")}>
+          <Button type="primary" onClick={() => onOpenWorkspace?.("agent_chat")}>
             {L("assets.workspace.newTask")}
           </Button>
         </section>

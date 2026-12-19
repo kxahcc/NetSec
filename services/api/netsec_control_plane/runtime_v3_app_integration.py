@@ -258,6 +258,7 @@ def install_runtime_v3_product_surface(
         work_session_version: int = 0,
         source_kind: str = "",
         delivery_contract: Mapping[str, Any] | None = None,
+        max_steps: int = 96,
     ) -> dict[str, str]:
         from .runtime_v3_execution import RuntimeV3RunRequest
 
@@ -421,6 +422,7 @@ def install_runtime_v3_product_surface(
                 preset_id=preset_id,
                 target_context=target_context,
                 continuity_mode=continuity_mode,
+                max_steps=max_steps,
                 live_context_policy=live_policy,
                 environment=environment,
                 environment_profile=environment_profile,

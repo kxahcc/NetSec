@@ -15,7 +15,7 @@ import {
   ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { Button, Drawer, Dropdown, Grid, Layout, Menu, Space, Spin, Tooltip, Typography } from "antd";
+import { Button, Drawer, Dropdown, Grid, Layout, Menu, Space, Spin, Tooltip, Typography, type MenuProps } from "antd";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { LanguageSelector } from "../components/ui";
@@ -29,6 +29,7 @@ type ShellWorkspace = {
   labelKey: string;
   descriptionKey: string;
   icon: string;
+  group: "execution" | "project" | "resources" | "system";
 };
 
 const { Header, Sider, Content } = Layout;
@@ -81,10 +82,18 @@ export function ProductAppShell({
   const engagementLabel = currentEngagementId ? L("generated.activeEngagement") : "";
   const workspaceLabel = t(activeWorkspaceItem.labelKey);
   const selectedWorkspaceKeys = useMemo(() => [activeWorkspace], [activeWorkspace]);
-  const menuItems = useMemo(
-    () =>
-      workspaces
-        .filter((workspace) => workspace.id !== "settings")
+  const menuItems = useMemo<NonNullable<MenuProps["items"]>>(() => {
+    const groups = [
+      { key: "execution", labelKey: "r3.nav.groupExecution" },
+      { key: "project", labelKey: "r3.nav.groupProject" },
+      { key: "resources", labelKey: "r3.nav.groupResources" },
+    ] as const;
+    return groups.map((group) => ({
+      type: "group" as const,
+      key: `group-${group.key}`,
+      label: <span className="r3-nav-group-label">{t(group.labelKey)}</span>,
+      children: workspaces
+        .filter((workspace) => workspace.id !== "settings" && workspace.group === group.key)
         .map((workspace) => ({
           key: workspace.id,
           icon: WORKSPACE_ICON[workspace.icon] || workspace.icon,
@@ -94,8 +103,8 @@ export function ProductAppShell({
             </Tooltip>
           ),
         })),
-    [t, workspaces],
-  );
+    }));
+  }, [t, workspaces]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
@@ -109,11 +118,11 @@ export function ProductAppShell({
 
   const sidebarContent = (
     <div className="sidebar-layout">
-      <Button className="sidebar-brand" type="text" onClick={() => changeWorkspace("cockpit")}>
+      <Button className="sidebar-brand" type="text" onClick={() => changeWorkspace("agent_chat")}>
         <span className="brand-mark">V3</span>
         <span>
           <strong>{t("nav.product")}</strong>
-          <small>{engagementLabel || t("nav.cockpit")}</small>
+          <small>{engagementLabel || t("nav.agentChat")}</small>
         </span>
       </Button>
 
@@ -170,7 +179,12 @@ function UserStatusChip() {
   ];
   return (
     <Dropdown menu={{ items }} placement="bottomRight">
-      <Button type="text" className="header-status-chip user-status-chip" title={`${user.username} (${roleLabel})`}>
+      <Button
+        type="text"
+        className="header-status-chip user-status-chip"
+        title={`${user.username} (${roleLabel})`}
+        aria-label={`${user.username} (${roleLabel})`}
+      >
         <span className="status-dot ok" />
         <UserOutlined />
         <span className="user-status-name">{compact(user.username, 16)}</span>
@@ -205,18 +219,24 @@ function UserStatusChip() {
             className="header-status-chip"
             onClick={() => changeWorkspace("settings")}
             title={health ? `${health.host}:${health.port}` : L("generated.controlPlaneIsNotConnected")}
+            aria-label={apiOk ? L("generated.controlPlaneConnected") : L("generated.controlPlaneOffline")}
           >
             <span className={`status-dot ${apiOk ? "ok" : "warn"}`} />
-            {apiOk ? L("generated.controlPlaneConnected") : L("generated.controlPlaneOffline")}
+            <span className="header-status-label">
+              {apiOk ? L("generated.controlPlaneConnected") : L("generated.controlPlaneOffline")}
+            </span>
           </Button>
           <Button
             type="text"
             className={`header-status-chip ${modelReady ? "" : "warn"}`}
             onClick={() => changeWorkspace("settings")}
             title={modelReady ? modelLabel : L("generated.configureModelProvider")}
+            aria-label={modelReady ? modelLabel : L("generated.configureModel.728a0390")}
           >
             <span className={`status-dot ${modelReady ? "ok" : "warn"}`} />
-            {modelReady ? compact(modelLabel, 30) : L("generated.configureModel.728a0390")}
+            <span className="header-status-label">
+              {modelReady ? compact(modelLabel, 30) : L("generated.configureModel.728a0390")}
+            </span>
           </Button>
           <UserStatusChip />
         </Space>

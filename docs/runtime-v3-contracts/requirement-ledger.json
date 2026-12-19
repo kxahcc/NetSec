@@ -2945,11 +2945,13 @@
         "services/api/netsec_control_plane/runtime_v3_api_models.py",
         "apps/web/src/api.ts",
         "apps/web/src/types/runtime-v3.ts",
-        "apps/web/src/components/runtime-v3-run-composer.tsx",
-        "apps/web/src/components/runtime-v3-runs-panel.tsx"
+        "apps/web/src/features/professional/ProfessionalModePage.tsx",
+        "apps/web/src/features/professional/ProfessionalTaskForm.tsx",
+        "apps/web/src/components/runtime-v3-runs-panel.tsx",
+        "docs/design/r3-product-workbench-design.md"
       ],
       "blocking": true,
-      "notes": "The engagement-scoped catalog derives task types, Roles/Skills, packs, environment profiles and adapter summaries from runtime registries. A generic catalog-driven composer is mounted from Task Center and Cockpit without per-domain UI workflows; explicit environment/profile conflicts fail closed.",
+      "notes": "The engagement-scoped catalog derives task types, Presets, target contexts, continuity modes, delivery modes, Roles/Skills, packs, environment profiles and adapter summaries from runtime registries. R3 ProfessionalTaskForm consumes these catalog values and project resource options without per-domain UI workflows; explicit environment/profile conflicts fail closed.",
       "verification_scope": "product"
     },
     {
@@ -2990,7 +2992,8 @@
         "services/api/netsec_control_plane/runtime_v3_app_integration.py",
         "apps/web/src/api.ts",
         "apps/web/src/types/runtime-v3.ts",
-        "apps/web/src/components/runtime-v3-run-composer.tsx"
+        "apps/web/src/features/professional/ProfessionalPackageUpload.tsx",
+        "apps/web/src/features/professional/ProfessionalTaskForm.tsx"
       ],
       "blocking": true,
       "notes": "The engagement-scoped upload endpoint is owner/admin authorized and installs bounded ZIP/TAR packages atomically under the configured root. It rejects traversal, links, special files, malformed archives, case collisions and overwrite attempts, returns provenance only, and never executes package content.",
@@ -3276,14 +3279,18 @@
         "tests/unit/test_runtime_v3_frontend_contract.py"
       ],
       "evidence": [
-        "apps/web/src/features/cockpit/AgentCockpitPage.tsx",
-        "apps/web/src/components/runtime-v3-cockpit-workspace.tsx",
-        "apps/web/src/components/runtime-v3-run-composer.tsx",
-        "apps/web/src/styles/foundation.css",
-        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+        "apps/web/src/features/agent-chat/AgentChatPage.tsx",
+        "apps/web/src/features/agent-chat/AgentAuthorizationCard.tsx",
+        "apps/web/src/features/agent-chat/AgentChatThread.tsx",
+        "apps/web/src/features/agent-chat/AgentChatSessionList.tsx",
+        "apps/web/src/components/product-context-inspector.tsx",
+        "apps/web/src/components/product-decision-panel.tsx",
+        "apps/web/src/components/product-agent-tree.tsx",
+        "apps/web/src/styles/r3-product.css",
+        "docs/design/r3-product-workbench-design.md"
       ],
       "blocking": true,
-      "notes": "Cockpit restores the mature V2 hierarchy with a conversation-first workspace: objective, latest observations, findings and final-report state live in the main column, while mission context, current-run metrics and recent runs live in a sticky side rail. Full run/evidence/report detail remains available through an explicit collapsed manager and the Reports workspace. The catalog-driven Composer keeps intent, task type and environment visible while moving capability packs, scope, assets, adapter, max steps and task package into an advanced collapse. No target, benchmark or legacy workflow branch is introduced.",
+      "notes": "R3 Agent Chat is a WorkSession-backed free entry. The first goal creates an unbound agent_chat session and shows a project authorization confirmation card; no Run is created until the operator confirms an existing project. After binding, later goals in the same session launch new main-preset Runs in that project. ContextInspector, DecisionPanel and AgentTree project real RunViewModel and agent-instance fields without hidden reasoning or legacy workflow branches.",
       "verification_scope": "product"
     },
     {
@@ -3297,14 +3304,15 @@
         "tests/guard/test_frontend_failure_and_counts_do_not_reuse_stale_state.py"
       ],
       "evidence": [
-        "apps/web/src/app/useConsoleLocalState.ts",
-        "apps/web/src/features/tasks/TaskCenterPage.tsx",
+        "apps/web/src/features/project-tasks/ProjectTasksPage.tsx",
+        "apps/web/src/components/product-run-card.tsx",
         "apps/web/src/features/reports/ReportsPage.tsx",
         "apps/web/src/components/runtime-v3-run-panel.tsx",
-        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+        "apps/web/src/styles/r3-product.css",
+        "docs/design/r3-product-workbench-design.md"
       ],
       "blocking": true,
-      "notes": "Task Center no longer initializes its project filter to the literal 'all' or reuses an engagement id as free-text search; project cards render by default. Reports metrics are aggregated from engagement-scoped Runtime V3 runs rather than stale legacy report/evidence props. Run provenance is collapsible, capability-pack text uses localized labels, and the report renderer bounds heading and body typography so canonical Markdown stays readable. All new runtimeV3 copy has both zh-CN and en-US entries.",
+      "notes": "Project Tasks is scoped to the current Product Project and consumes backend-filtered, offset-paginated Run briefs. Run cards render localized status, task type, delivery, source, evidence and report state; empty/loading/error states are explicit. Reports metrics remain derived from Runtime V3 projections, and all R3 copy exists in both zh-CN and en-US.",
       "verification_scope": "product"
     },
     {
@@ -3358,15 +3366,19 @@
       "evidence": [
         "apps/web/src/product/workspaces.ts",
         "apps/web/src/product/workspace-router.tsx",
+        "apps/web/src/product/app-shell.tsx",
+        "apps/web/src/features/agent-chat/AgentChatPage.tsx",
+        "apps/web/src/features/professional/ProfessionalModePage.tsx",
+        "apps/web/src/features/projects/ProjectManagementPage.tsx",
+        "apps/web/src/features/project-tasks/ProjectTasksPage.tsx",
         "apps/web/src/features/settings/SettingsPage.tsx",
-        "apps/web/src/features/scope/ProfessionalTaskPanel.tsx",
         "apps/web/src/components/project-scope-switcher.tsx",
         "apps/web/scripts/check-page-glossary.mjs",
         "apps/web/scripts/check-run-vocabulary.mjs",
-        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+        "docs/design/r3-product-workbench-design.md"
       ],
       "blocking": true,
-      "notes": "The primary navigation now describes the uniform Runtime V3 product: Agent Chat, Professional Mode, Task Center, Assets & Attack Surface, Run Analytics, Reports & Evidence, Knowledge, Skills and Settings. /host redirects to Task Center and /deeptest redirects to /analytics. Retired Stage-2 Host, legacy channel dashboard, V2 sub-agent validators, disconnected governance/notification controls, archive/project-memory panels and Host-learning governance are physically removed from the product surface. DeepSeek frontend defaults are flash-only, and V3 remains the only execution authority.",
+      "notes": "The primary navigation is grouped into execution entries, project workspaces, platform resources and system settings. Agent Chat, Professional Mode, Project Management and Project Tasks are first-class surfaces. Retired ScopePage, TaskCenterPage, AgentCockpitPage, their orchestrating workspace components and old V2/Host/governance surfaces are physically removed; /scope, /tasks, /runtime, /task-center and /host redirect to the canonical R3 routes. DeepSeek frontend defaults remain flash-only and V3 remains the only execution authority.",
       "verification_scope": "product"
     },
     {
@@ -3383,15 +3395,17 @@
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
         "services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py",
-        "apps/web/src/features/scope/ScopePage.tsx",
-        "apps/web/src/features/tasks/TaskCenterPage.tsx",
+        "apps/web/src/features/projects/ProjectManagementPage.tsx",
+        "apps/web/src/features/project-tasks/ProjectTasksPage.tsx",
+        "apps/web/src/components/product-project-context-bar.tsx",
+        "services/api/netsec_control_plane/runtime_v3_project_operations.py",
+        "services/api/netsec_control_plane/runtime_v3_work_session_views.py",
         "apps/web/src/features/reports/ReportsPage.tsx",
-        "apps/web/src/components/project-scope-switcher.tsx",
-        "apps/web/src/styles/foundation.css",
-        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
+        "apps/web/src/styles/r3-product.css",
+        "docs/design/r3-product-workbench-design.md"
       ],
       "blocking": true,
-      "notes": "RunSummary now carries the canonical engagement_id from task metadata. Scope, Task Center and Reports group runs by that id and display the latest Runtime V3 status; the retired mission switcher and V2 mission status/phase badges are removed. Control Plane settings no longer renders the legacy two-stage Stage 2 readiness card. Workspace overview grids and project pickers are shrinkable and all primary workspaces have zero horizontal overflow at 390x844, verified in Chromium.",
+      "notes": "ProjectView and WorkSession list/detail views expose latest Run status/time derived from canonical Runtime V3 rows and run briefs. The shared ProductProjectContextBar displays project identity, config version, authorized roots, Run/session counts and latest Run status. Project Management, Professional Mode and Project Tasks all switch with explicit project boundaries and no fake zero/status values.",
       "verification_scope": "product"
     },
     {
@@ -3438,16 +3452,18 @@
         "services/api/netsec_control_plane/runtime_v3_api_models.py",
         "services/api/netsec_control_plane/runtime_v3_app_integration.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py",
-        "apps/web/src/components/runtime-v3-run-composer.tsx",
-        "apps/web/src/features/scope/ProfessionalTaskPanel.tsx",
-        "apps/web/src/features/scope/ScopePage.tsx",
-        "apps/web/src/styles/foundation.css",
+        "apps/web/src/features/professional/ProfessionalModePage.tsx",
+        "apps/web/src/features/professional/ProfessionalTaskForm.tsx",
+        "apps/web/src/features/professional/ProfessionalTaskTracking.tsx",
+        "apps/web/src/features/professional/ProfessionalPackageUpload.tsx",
+        "services/api/netsec_control_plane/runtime_v3_work_session_runtime.py",
+        "services/api/netsec_control_plane/runtime_v3_work_session_validation.py",
+        "apps/web/src/styles/r3-product.css",
         "apps/web/scripts/check-page-glossary.mjs",
-        "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md",
-        "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md"
+        "docs/design/r3-product-workbench-design.md"
       ],
       "blocking": true,
-      "notes": "Agent Chat remains the free-form model-led entry. Professional Mode is the controlled entry: its authorized-project form stores targets and RoE only and never starts a run implicitly, while its shared RuntimeV3RunComposer with catalog-driven role selection launches the same Runtime V3 pipeline. Project creation caches the returned engagement before changing currentEngagementId, so catalog refresh cannot revert the selection. Engagement run creation accepts and validates explicit agent_profile_id/agent_role against the domain Agent registry, rejects unknown, mismatched or task-incompatible roles without creating a run, preserves capability packs, and reconstructs explicit role provenance from stored tasks for recovery/resume.",
+      "notes": "Agent Chat remains the free-form main-preset entry. Professional Mode operates only on an existing project and uses the catalog-driven ProfessionalTaskForm for Preset, Role, TargetContext, ContinuityMode, delivery, environment, packs, adapter and optional task package upload. WorkSession versions are the sole configuration source for professional Runs; updates create a new version while historical Runs retain their frozen contract. Evaluator delivery requires a registered evaluator-backed adapter, and backend validation rechecks catalog and current project resource policy.",
       "verification_scope": "product"
     }
   ]

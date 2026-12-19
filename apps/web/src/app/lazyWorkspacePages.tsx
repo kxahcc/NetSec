@@ -1,7 +1,19 @@
 import { lazy } from "react";
 
-export const AgentCockpitPage = lazy(() =>
-  import("../features/cockpit/AgentCockpitPage").then((module) => ({ default: module.AgentCockpitPage })),
+export const AgentChatPage = lazy(() =>
+  import("../features/agent-chat/AgentChatPage").then((module) => ({ default: module.AgentChatPage })),
+);
+
+export const ProjectManagementPage = lazy(() =>
+  import("../features/projects/ProjectManagementPage").then((module) => ({ default: module.ProjectManagementPage })),
+);
+
+export const ProfessionalModePage = lazy(() =>
+  import("../features/professional/ProfessionalModePage").then((module) => ({ default: module.ProfessionalModePage })),
+);
+
+export const ProjectTasksPage = lazy(() =>
+  import("../features/project-tasks/ProjectTasksPage").then((module) => ({ default: module.ProjectTasksPage })),
 );
 
 export const AssetsPage = lazy(() =>
@@ -16,20 +28,12 @@ export const ReportsPage = lazy(() =>
   import("../features/reports/ReportsPage").then((module) => ({ default: module.ReportsPage })),
 );
 
-export const ScopePage = lazy(() =>
-  import("../features/scope/ScopePage").then((module) => ({ default: module.ScopePage })),
-);
-
 export const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then((module) => ({ default: module.SettingsPage })),
 );
 
 export const SkillsPage = lazy(() =>
   import("../features/skills/SkillsPage").then((module) => ({ default: module.SkillsPage })),
-);
-
-export const TaskCenterPage = lazy(() =>
-  import("../features/tasks/TaskCenterPage").then((module) => ({ default: module.TaskCenterPage })),
 );
 
 export const RuntimeV3AnalyticsPage = lazy(() =>

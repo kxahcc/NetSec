@@ -1,0 +1,113 @@
+import { ArrowRightOutlined, RobotOutlined, UserOutlined } from "@ant-design/icons";
+import { Alert, Button, Space, Tag, Typography } from "antd";
+import type { ReactNode } from "react";
+
+import { ProductLoadingPanel } from "../../components/product-state-panel";
+import { ProductRunCard } from "../../components/product-run-card";
+import {
+  runtimeV3StatusLabel,
+  runtimeV3StatusTone,
+  runtimeV3ToneColor,
+} from "../../components/runtime-v3-format";
+import { useI18n } from "../../i18n";
+import { formatTimestamp } from "../../product/time-format";
+import type { ProductRunBrief, WorkSessionView } from "../../types/product-v3";
+import type { RuntimeV3RunViewModel } from "../../types/runtime-v3";
+import { sessionTitle } from "./agent-chat-support";
+
+const { Paragraph, Text } = Typography;
+
+export function AgentChatThread({
+  sessionView,
+  loading,
+  error,
+  onRetry,
+  runs,
+  activeRunId,
+  runView,
+  latestAgentMessage,
+  onSelectRun,
+  onOpenTasks,
+  children,
+}: {
+  sessionView?: WorkSessionView;
+  loading: boolean;
+  error: Error | null;
+  onRetry: () => void;
+  runs: ProductRunBrief[];
+  activeRunId: string;
+  runView: RuntimeV3RunViewModel | null;
+  latestAgentMessage: string;
+  onSelectRun: (runId: string) => void;
+  onOpenTasks: () => void;
+  children: ReactNode;
+}) {
+  const { L } = useI18n();
+  return (
+    <section className="panel r3-agent-thread" aria-label={L("r3.agent.threadTitle")}>
+      <div className="panel-head">
+        <div>
+          <p className="eyebrow">{L("r3.agent.threadTitle")}</p>
+          <h2>{sessionView ? sessionTitle(sessionView.session, L) : L("r3.agent.emptyThreadTitle")}</h2>
+        </div>
+        {sessionView?.session.project_id ? (
+          <Button size="small" icon={<ArrowRightOutlined />} onClick={onOpenTasks}>
+            {L("r3.agent.openTasks")}
+          </Button>
+        ) : null}
+      </div>
+      {loading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} /> : null}
+      {error ? (
+        <Alert
+          type="error"
+          showIcon
+          message={L("r3.state.failedTitle")}
+          description={error.message}
+          action={<Button size="small" onClick={onRetry}>{L("r3.common.retry")}</Button>}
+        />
+      ) : null}
+      <div className="r3-chat-thread">
+        {!runs.length ? (
+          <div className="r3-chat-empty">
+            <RobotOutlined aria-hidden />
+            <strong>{L("r3.agent.emptyThreadTitle")}</strong>
+            <Text type="secondary">{L("r3.agent.emptyThreadHint")}</Text>
+          </div>
+        ) : runs.map((run) => (
+          <div className="r3-chat-turn" key={run.run_id}>
+            <div className="r3-chat-user-message">
+              <span className="r3-chat-avatar" aria-hidden><UserOutlined /></span>
+              <div>
+                <Text type="secondary">{formatTimestamp(run.created_at || "")}</Text>
+                <Paragraph>{run.objective || run.title}</Paragraph>
+              </div>
+            </div>
+            <ProductRunCard
+              run={run}
+              selected={run.run_id === activeRunId}
+              onSelect={onSelectRun}
+              compact
+            />
+            {run.run_id === activeRunId && runView ? (
+              <div className="r3-chat-agent-message">
+                <span className="r3-chat-avatar agent" aria-hidden><RobotOutlined /></span>
+                <div>
+                  <Space wrap>
+                    <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(runView.summary.status))}>
+                      {runtimeV3StatusLabel(L, runView.summary.status)}
+                    </Tag>
+                    <Text type="secondary">
+                      {formatTimestamp(runView.observations.slice(-1)[0]?.occurred_at || "")}
+                    </Text>
+                  </Space>
+                  <Paragraph>{latestAgentMessage}</Paragraph>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+      {children}
+    </section>
+  );
+}

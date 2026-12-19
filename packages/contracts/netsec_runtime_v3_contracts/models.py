@@ -1556,6 +1556,8 @@ class EvaluatorFeedbackView(V3Model):
     submission_id: str = ""
     score: float | None = None
     sequence: int = Field(ge=1)
+    artifact_id: str = ""
+    download_uri: str = ""
 
 
 class MutationRecord(V3Model):

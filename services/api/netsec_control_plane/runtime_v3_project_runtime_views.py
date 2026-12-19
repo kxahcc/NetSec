@@ -87,6 +87,8 @@ def _run_brief(
     session_id, session_kind, session_version, session_title, metadata_title = (
         _work_session_metadata(task, product_store)
     )
+    contract = task.metadata.get("delivery_contract")
+    contract = contract if isinstance(contract, Mapping) else {}
     return ProjectRunBrief(
         run_id=run_id,
         project_id=project_id,
@@ -108,6 +110,8 @@ def _run_brief(
         target_context=summary.target_context,
         continuity_mode=summary.continuity_mode,
         environment_profile=str(task.metadata.get("environment_profile") or ""),
+        delivery_mode=str(contract.get("verification_mode") or ""),
+        adapter_id=str(task.adapter_id or contract.get("adapter_id") or ""),
         config_snapshot_id=str(task.metadata.get("config_snapshot_id") or ""),
         scope_snapshot_id=str(task.metadata.get("scope_snapshot_id") or ""),
         finding_count=len(view.findings),
@@ -172,6 +176,14 @@ def build_run_agent_tree(
             status=summary.status.value,
             task_id=task.task_id,
             effective_profile_hash=summary.effective_profile_hash,
+            objective=task.objective,
+            task_type=task.task_type,
+            target_context=summary.target_context,
+            continuity_mode=summary.continuity_mode,
+            max_steps=int(task.metadata.get("max_steps") or 0),
+            reasoning_effort=str(
+                task.metadata.get("reasoning_effort") or ""
+            ),
         )
         order.append(root_id)
     terminal_map = {
@@ -199,6 +211,14 @@ def build_run_agent_tree(
                 status="running",
                 task_id=str(payload.get("task_id") or ""),
                 effective_profile_hash=str(payload.get("effective_profile_hash") or ""),
+                objective=str(payload.get("objective") or "")[:4000],
+                task_type=str(payload.get("task_type") or ""),
+                target_context=str(payload.get("target_context") or ""),
+                continuity_mode=str(payload.get("continuity_mode") or ""),
+                max_steps=int(payload.get("max_steps") or 0),
+                reasoning_effort=str(
+                    payload.get("reasoning_effort") or ""
+                ),
             )
             nodes[instance_id] = node
             if instance_id not in order:
@@ -210,7 +230,26 @@ def build_run_agent_tree(
             if instance_id not in order:
                 order.append(instance_id)
         nodes[instance_id] = current.model_copy(
-            update={"status": terminal_map[event.event_type]}
+            update={
+                "status": terminal_map[event.event_type],
+                "result_summary": str(
+                    payload.get("answer")
+                    or payload.get("summary")
+                    or payload.get("reason")
+                    or ""
+                )[:4000],
+            }
+        )
+    evidence_counts: dict[str, int] = {}
+    for event in events:
+        if event.event_type is not RunEventType.EVIDENCE_BOUND:
+            continue
+        owner = str(event.payload.get("agent_instance_id") or root_id)
+        if owner:
+            evidence_counts[owner] = evidence_counts.get(owner, 0) + 1
+    for node_id, node in tuple(nodes.items()):
+        nodes[node_id] = node.model_copy(
+            update={"evidence_count": evidence_counts.get(node_id, 0)}
         )
     for node_id in list(nodes):
         node = nodes[node_id]

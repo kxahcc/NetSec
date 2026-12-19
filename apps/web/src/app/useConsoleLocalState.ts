@@ -63,7 +63,6 @@ export function useConsoleLocalState({
     writeStoredBlankConversationIntent(blankConversationIntent);
   }, [blankConversationIntent]);
 
-  const [taskCenterProjectFilter, setTaskCenterProjectFilter] = useState("");
   const [notice, setNotice] = useState(() => t("notice.ready"));
   const [knowledgeNotice, setKnowledgeNotice] = useState(() => t("notice.knowledge"));
   // The library is self-describing. Reserve this transient notice for an
@@ -397,8 +396,6 @@ export function useConsoleLocalState({
     advanceSelectionGeneration,
     reportScope,
     setReportScope,
-    taskCenterProjectFilter,
-    setTaskCenterProjectFilter,
     notice,
     setNotice,
     knowledgeNotice,

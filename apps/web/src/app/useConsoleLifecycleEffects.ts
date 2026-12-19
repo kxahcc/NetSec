@@ -186,7 +186,15 @@ export function useConsoleLifecycleEffects({
     // The report page owns its scope through the task switcher (project vs
     // mission). A lifecycle-driven conversation sync would silently jump the
     // report back to the last mission, so it is disabled there.
-    const SCOPE_OWNING_WORKSPACES = new Set(["runtime", "assets", "analytics", "reports"]);
+    const SCOPE_OWNING_WORKSPACES = new Set([
+      "agent_chat",
+      "professional",
+      "projects",
+      "project_tasks",
+      "assets",
+      "analytics",
+      "reports",
+    ]);
     if (SCOPE_OWNING_WORKSPACES.has(activeWorkspace)) return;
     if (blankConversationIntent) return;
     const persistedConversation = agentConversations.find(
