@@ -41,6 +41,10 @@ _FILES = {
     / "configs"
     / "runtime-v3"
     / "domain-agents.yaml",
+    "configs/runtime-v3/presets.yaml": ROOT
+    / "configs"
+    / "runtime-v3"
+    / "presets.yaml",
     "README.md": ROOT / "deploy" / "runtime-v3" / "portable" / "README.md",
     "Dockerfile": ROOT / "deploy" / "runtime-v3" / "portable" / "Dockerfile",
     "entrypoint.sh": ROOT / "deploy" / "runtime-v3" / "portable" / "entrypoint.sh",
