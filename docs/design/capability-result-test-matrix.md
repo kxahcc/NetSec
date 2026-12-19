@@ -88,7 +88,7 @@ Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 
 | 能力域 | 当前已有依据 | 必须产出的结构化结果 | 主要页面 | 必补测试/缺口 |
 | --- | --- | --- | --- | --- |
-| Harness Metrics | H6.1 已实现 Run-event 纯投影、context sample、provider cache 真实性、delegation/memory/recovery 统计与 typed gates；H6.2 负责跨故障汇总门禁 | `HarnessMetricsReport`：model usage/cache、context、active tools、delegation quality、memory isolation、recovery、gates/status | Run 详情/运行分析/报告的数据源；产品可见扩展由 R2/R4 承接 | H6.1 离线真实 Kernel、缺测、cache/context/memory/delegation/recovery 失败回归已通过；H6.2 golden trace/fault injection 汇总待完成 |
+| Harness Metrics | H6.1 已实现 Run-event 纯投影、context sample、provider cache 真实性、delegation/memory/recovery 统计与 typed gates；H6.2 已完成 R1 golden/fault 清单与离线 clean-commit 门禁 | `HarnessMetricsReport`：model usage/cache、context、active tools、delegation quality、memory isolation、recovery、gates/status | Run 详情/运行分析/报告的数据源；产品可见扩展由 R2/R4 承接 | H6.1 真实 Kernel/缺测/失败回归与 H6.2 R1 gate `300 passed`、T3 unit `4048` + guard `187` + replay `87` + frontend 通过；无未决失败 |
 
 ## 4. R0 能力结果对象的最低公共契约
 

@@ -1,6 +1,6 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
-状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1–H3.2、H4.1–H4.2、H5.1–H5.2、H6.1 已实现并验证；其余 R1 任务为 TODO）。
+状态：R0 已冻结；R1 已完成（H1.1–H6.2 均已实现并验证，离线 R1 门与 T3 全量门在 clean commit 通过）；R2 尚未开始。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -75,7 +75,7 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 | H5.1 | Competition headless 自动读题-调度-提交-官方反馈闭环、结果 bundle、隔离/时限/重启 | H2,H3,H4, competition contracts | 多 Role 竞赛 golden trace、fake evaluator accepted/pending/rejected、隔离/恢复测试 | VERIFIED |
 | H5.2 | `target_context=live` 评估/作业路径：RoE/审批/change/cleanup、single_run 与 sustained 组合 | H2,H3,H4 | live context policy、持续作业/审批/清理/恢复 golden trace | VERIFIED |
 | H6.1 | Harness 指标：cache、context、active tools、delegation quality、memory isolation、recovery | H2–H5 | 指标采样、阈值/回归测试、报告 | VERIFIED |
-| H6.2 | Golden trace/fault injection 汇总与 R1 门禁 | H1–H6.1 | 离线全套测试、无 live；所有未决失败登记 | TODO |
+| H6.2 | Golden trace/fault injection 汇总与 R1 门禁 | H1–H6.1 | 离线全套测试、无 live；所有未决失败登记 | VERIFIED |
 
 模块详细设计：[`h-m1-configuration-registry-design.md`](h-m1-configuration-registry-design.md)、
 [`h-m2-agent-instance-delegation-design.md`](h-m2-agent-instance-delegation-design.md)、
@@ -85,7 +85,8 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 [`h-m4-memory-isolation-design.md`](h-m4-memory-isolation-design.md)、
 [`h-m5-competition-headless-design.md`](h-m5-competition-headless-design.md)、
 [`h-m5-live-context-sustained-design.md`](h-m5-live-context-sustained-design.md)、
-[`h-m6-harness-metrics-design.md`](h-m6-harness-metrics-design.md)。
+[`h-m6-harness-metrics-design.md`](h-m6-harness-metrics-design.md)、
+[`h-m6-r1-golden-fault-gate.md`](h-m6-r1-golden-fault-gate.md)。
 截至 2026-12-18，H1.1–H1.3 与 H2.1–H2.2 已按这些设计实现并通过定向与 Runtime V3 回归测试；
 H2.3 已由最小协调器实现：Operation Store 只保存协调状态和租约，RunManager 负责
 start/resume/pause/cancel，RunEvent/checkpoint 继续是执行与终态真相。`revision` 作为 fencing
@@ -164,8 +165,19 @@ RunSummary token/cache/cost 字段改由同一投影填充，避免双重口径�
 metrics 拆分为有机械上限的小模块，未增加任务分支、模型 DSL 或 live 调试；设计见
 `h-m6-harness-metrics-design.md`；验证结果见 R288。
 
-R1 退出条件：上述任务全部 `VERIFIED`，离线 golden trace、故障注入、恢复、缓存/上下文/记忆/隔离门禁通过；
-不改产品页面代码、不启动 live run 直到 R1 门禁通过。
+H6.2 已完成 R1 golden/fault 汇总与离线门收口：`configs/runtime-v3-r1-gate.json` 将 H1.1–H6.2
+映射到 required tests 与 16 个代表性 golden/fault 节点；`scripts/runtime_v3_r1_gate.py` 在 clean
+commit 上执行清单、解析 JUnit 并要求每个 golden/fault 节点真实 passed（missing/failed/skipped 均失败）。
+`runtime_v3_fast_gate.py` 的核心选择表已补齐 H2 concurrency/instances、H3 base/progressive、
+H4 compaction/memory、H5 competition/live 与 H6 metrics/recovery，未再出现“测试存在但门未选”。
+验证 commit `dbcf612c9b94451bacf5911a452bdb2f88c7f69f` 上：R1 gate `300 passed / 0 failed /
+0 skipped`，16/16 golden/fault passed；T3 全量门 unit `4048 passed`、guard `187 passed`、
+deterministic replay `87/87`、frontend typecheck/build 均通过；`dirty=false`，未决失败为 0，未以 live
+run 调试或验收。设计见 `h-m6-r1-golden-fault-gate.md`；验证结果见 R289。
+
+R1 退出条件已满足并关闭：H1.1–H6.2 全部 `VERIFIED`；离线 golden trace、故障注入、恢复、
+缓存/上下文/记忆/租约/清理与隔离门禁通过；验证 commit `dbcf612c9` 无未决失败，且 R1 期间未启动
+live run。后续 R2 才进入产品数据基础与能力结果投影。
 
 ### R2 — 产品数据基础与能力结果投影
 

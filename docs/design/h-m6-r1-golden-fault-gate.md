@@ -1,6 +1,8 @@
 # H6.2 R1 Golden Trace / Fault Injection 汇总与离线门禁
 
-状态：R1 最终阶段门设计合同；执行证据见成熟度整改台账 R289。  
+状态：VERIFIED（clean commit `dbcf612c9` 上 R1 gate `300 passed / 0 skipped`，T3 unit `4048 passed`、
+guard `187 passed`、replay `87/87`、frontend typecheck/build 通过；执行证据见 R289）。
+
 权威输入：`r0-implementation-roadmap.md`、H-M1..H-M6 模块设计、`capability-result-test-matrix.md`
 和 `docs/runtime-v3-contracts/08-testing-and-release-gates.md`。
 

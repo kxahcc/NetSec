@@ -5592,6 +5592,45 @@ AgentProfile 标签：Runtime/ToolRuntime 没有 typed RoE 合同；环境级 `a
 - `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
   contracts：`58 passed`；Ruff、compileall、`git diff --check` 通过；未以 live run 作为集成调试器。
 
+### R289 H6.2 R1 Golden Trace/Fault Injection 汇总、离线 R1 门与 R1 收口（2026-12-19）
+
+H6.2 发现的门禁缺口不是“测试不存在”，而是 `runtime_v3_fast_gate.py` 的核心变更选择表仍停留在早期
+测试集合：H2 concurrency/instances、H3 base/progressive、H4 compaction/memory、H5 competition/live
+与 H6 metrics/recovery 等后续阶段测试没有随核心变更自动选中；同时缺少一份把 H1.1–H6.2 与代表性
+golden/fault 节点绑定、按 JUnit 实际执行结果判定的 clean-commit 汇总门。若直接宣布 R1 完成，后续对
+Kernel 的任何修改都可能跳过关键回归，形成假收口。
+
+实现内容：
+
+- 新增单一清单 `configs/runtime-v3-r1-gate.json`（`netsec.runtime_v3_r1_gate_manifest/1`，
+  `mode=offline_only`），将 H1.1–H6.2 映射到 required tests；crosscutting 覆盖 fake-provider vertical
+  slice、contracts/event/evidence/recovery/architecture/plan/requirement ledger；并登记 16 个必须真实
+  执行的 golden/fault 节点（并发锁、pending tool/delegation 不重放、sustained crash reuse、provider
+  native cache 回放、memory 隔离、competition feedback/restart、live approval/cleanup/continue、H6
+  cache/context 与 recovery replay detector）；
+- 新增 `scripts/runtime_v3_r1_gate.py`（`netsec.runtime_v3_r1_gate/1`）：展开清单、一次运行 required
+  tests、解析 JUnit XML，要求存在真实 passed 且任何 failed/error 失败；逐 golden/fault 节点要求
+  passed，missing/failed/skipped 均失败；start/end commit 不一致、worktree dirty、manifest/运行集合
+  不一致均 fail-closed；
+- 修正 `scripts/runtime_v3_fast_gate.py` 的核心选择表，补齐 19 个 H2–H6 测试文件及 R1 gate 自身；
+  增加脚本/清单规则。`test_runtime_v3_r1_gate.py` 机械核对 phase 完整性、测试文件存在、golden/fault
+  函数存在、fast-gate 选择覆盖与 evaluator 的 dirty/missing fail-closed；`test_runtime_v3_fast_gate.py`
+  增加完整 R1 suite 选择与 R1 脚本规则回归；
+- 文档：新增 `h-m6-r1-golden-fault-gate.md`，更新设计索引、路线图、能力矩阵与
+  `11-test-strategy-and-ci-efficiency.md`；H6.2 改 `VERIFIED`，R1 退出条件关闭，R2 作为下一阶段但
+  尚未开始；未修改运行时行为、guard 期望或任何 live 配置。
+
+clean-commit 验收（实现 commit `dbcf612c9b94451bacf5911a452bdb2f88c7f69f`）：
+
+- `python scripts/runtime_v3_r1_gate.py`：`passed=true`、`commit=dbcf612c9...`、`dirty=false`；
+  `300 passed / 0 failed / 0 skipped`，16/16 golden/fault 节点均为 passed，failures 为空；
+- T3 全量门 `python scripts/release_regression_gate.py`
+  （即 `runtime_v3_fast_gate.py --full` 的最终通道）：`passed=true`、同一 clean commit、
+  `dirty=false`；unit `4048 passed`、guard `187 passed`、deterministic replay `87/87 passed`、
+  frontend typecheck 与 build 均退出 0，failures 为空；
+- 未决失败：0；未启动 live run；未以 live run 作为调试或验收；未放宽任何 guard/baseline 期望。
+- R1（H1.1–H6.2）在本次离线证据下正式收口；后续从 R2 产品数据基础与能力结果投影继续。
+
 ### R288 H6.1 Harness 指标、阈值门与单一事件投影收口（2026-12-19）
 
 R1 的 H6.1 根因是 Harness 指标仍散落在 ViewModel 的事件循环中：model/token/cache 有一套局部累计，
