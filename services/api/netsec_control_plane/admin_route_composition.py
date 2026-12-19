@@ -11,7 +11,6 @@ from .route_mcp_connectors import register_mcp_connectors_routes
 from .route_missions import register_missions_routes
 from .route_model_provider import register_model_provider_routes
 from .route_payloads_learned import register_payloads_learned_routes
-from .route_probe_specs import register_probe_specs_routes
 from .route_reports import register_reports_routes
 from .route_runtime_config import register_runtime_config_routes
 from .route_skills import register_skills_routes
@@ -177,5 +176,4 @@ def register_admin_routes(
         _require_admin=callbacks.require_admin,
         active_store=runtime.active_store,
     )
-    register_probe_specs_routes(app, _require_admin=callbacks.require_admin)
     register_payloads_learned_routes(app, _require_admin=callbacks.require_admin)

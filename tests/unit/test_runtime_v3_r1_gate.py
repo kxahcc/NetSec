@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = ROOT / "configs" / "runtime-v3-r1-gate.json"
+MANIFEST = ROOT / "tests" / "fixtures" / "runtime-v3" / "r1-gate.json"
 SCRIPT = ROOT / "scripts" / "runtime_v3_r1_gate.py"
 FAST_GATE = ROOT / "scripts" / "runtime_v3_fast_gate.py"
 

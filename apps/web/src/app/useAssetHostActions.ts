@@ -22,13 +22,6 @@ type AssetForm = {
   riskFlag: string;
 };
 
-type PassiveForm = {
-  connectorNames: string;
-  dryRun: boolean;
-  includeScopeSeeds: boolean;
-  ingestCandidates: boolean;
-};
-
 type ProbeForm = {
   dryRun: boolean;
   maxAssets: string;
@@ -53,7 +46,6 @@ export function useAssetHostActions({
   actionRequests,
   decideActionRequest,
   assetForm,
-  passiveForm,
   probeForm,
   setLastWebProbe,
   setHandoffPreview,
@@ -83,7 +75,6 @@ export function useAssetHostActions({
     resumePayload?: Record<string, unknown>,
   ) => Promise<ActionRequestDecisionResponse>;
   assetForm: AssetForm;
-  passiveForm: PassiveForm;
   probeForm: ProbeForm;
   setLastWebProbe: Dispatch<SetStateAction<WebSurfaceProbeResponse | null>>;
   setHandoffPreview: Dispatch<SetStateAction<string>>;
@@ -200,22 +191,6 @@ export function useAssetHostActions({
     await refreshEngagement(currentEngagementId, { silent: true });
   }
 
-  async function runPassiveDiscovery() {
-    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
-    const payload = (await api.passiveDiscovery(currentEngagementId, {
-      actor_id: "web_asset_agent",
-      ingest_candidates: passiveForm.ingestCandidates,
-      profile: {
-        connector_names: csv(passiveForm.connectorNames),
-        dry_run: passiveForm.dryRun,
-        include_scope_seeds: passiveForm.includeScopeSeeds,
-      },
-    })) as { run?: { discoveries?: unknown[]; relations?: unknown[] }; ingestion?: { assets?: unknown[] } | null };
-    await afterMutation(
-      L("generated.passiveDiscoveryCompletedCandidateSRelationSIngestedAssetS", { value1: payload.run?.discoveries?.length || 0, value2: payload.run?.relations?.length || 0, value3: payload.ingestion?.assets?.length || 0 }),
-    );
-  }
-
   async function runWebSurfaceProbe() {
     if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select approved assets first.");
     const payload = (await api.probeWebSurface(currentEngagementId, {
@@ -306,7 +281,6 @@ export function useAssetHostActions({
     approveAsset,
     rejectAsset,
     probeAsset,
-    runPassiveDiscovery,
     runWebSurfaceProbe,
     previewHandoff,
     prepareHostRuns,

@@ -16,7 +16,7 @@ from agent.core.models import Scope
 from agent.core.policy import PolicyEngine
 from agent.core.tool_registry import ToolRegistry
 
-REGISTRY = ToolRegistry.from_file("configs/tool-registry.yaml")
+REGISTRY = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
 
 
 def _engine(stage: str | None, mode: str = "open_mode") -> PolicyEngine:

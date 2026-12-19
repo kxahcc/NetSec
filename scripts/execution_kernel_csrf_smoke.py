@@ -249,7 +249,7 @@ def main() -> int:
             control_plane_url=args.control_plane_url,
             engagement_id=engagement_id,
             config_path=str(config_path),
-            tools_path=str(PROJECT_ROOT / "configs" / "tool-registry.yaml"),
+            tools_path=str(PROJECT_ROOT / "configs" / "shared" / "tool-registry.yaml"),
             execute_tools=True,
         ),
         task={
@@ -268,7 +268,7 @@ def main() -> int:
         },
     )
     registry = ToolRegistry.from_file(
-        str(PROJECT_ROOT / "configs" / "tool-registry.yaml")
+        str(PROJECT_ROOT / "configs" / "shared" / "tool-registry.yaml")
     )
     cancellation = ExecutionCancellation()
     provider = None

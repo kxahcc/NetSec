@@ -317,7 +317,7 @@ configure_system() {
   CURRENT_STAGE="configure"
   ensure_secrets
   if [[ ! -x "$REPO_DIR/.venv/bin/python" ]]; then
-    echo "Run bootstrap-v2-control-plane.sh before configure." >&2
+    echo "Run bootstrap-control-plane.sh before configure." >&2
     return 1
   fi
   set -a
@@ -340,7 +340,7 @@ from netsec_control_plane.system_config import (
 store = LocalSystemConfigStore(
     config_path=Path("runtime/config/system.json"),
     secret_path=Path("runtime/secrets/system.env"),
-    defaults_path=Path("configs/runtime.defaults.yaml"),
+    defaults_path=Path("configs/shared/runtime.defaults.yaml"),
 )
 current = store.get_document()
 updated = store.update(
@@ -409,7 +409,7 @@ migrate_schema() {
   CURRENT_STAGE="migrate"
   ensure_secrets
   if [[ ! -x "$REPO_DIR/.venv/bin/python" ]]; then
-    echo "Run bootstrap-v2-control-plane.sh before migrate." >&2
+    echo "Run bootstrap-control-plane.sh before migrate." >&2
     return 1
   fi
   "$REPO_DIR/.venv/bin/python" - <<'PY'

@@ -514,8 +514,8 @@ class AgentWorkerRunnerConfig:
     runner_id: str = ""
     worker_id_prefix: str = "agent-worker"
     holder_id_prefix: str = "agent-worker"
-    config_path: str = "configs/runtime.defaults.yaml"
-    tools_path: str = "configs/tool-registry.yaml"
+    config_path: str = "configs/shared/runtime.defaults.yaml"
+    tools_path: str = "configs/shared/tool-registry.yaml"
     mcp_servers_path: str = "runtime/config/mcp-connectors.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     max_tasks: int = 1

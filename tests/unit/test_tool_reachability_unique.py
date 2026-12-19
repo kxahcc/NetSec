@@ -57,7 +57,7 @@ def _user_tool_dirs() -> tuple[Path, Path]:
 
 def test_asm_channels_have_known_tool_and_adapter() -> None:
     known_binaries = {tool.binary for tool in KNOWN_KALI_TOOLS}
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     adapters = {tool.id: tool for tool in registry.list(include_hidden=True)}
 
     for binary, tool_id in (*ASM_MANDATORY_CHANNELS.items(), *ASM_OPTIONAL_CHANNELS.items()):
@@ -114,7 +114,7 @@ def test_asm_channels_render_an_executable_argv() -> None:
         "cvemap_lookup": {"cve_id": "CVE-2021-44228"},
         "chaos_dataset": {"domain": "example.test"},
     }
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     by_id = {tool.id: tool for tool in registry.list(include_hidden=True)}
 
     for tool_id, values in arguments.items():
@@ -128,7 +128,7 @@ def test_asm_channels_render_an_executable_argv() -> None:
 def test_registered_asm_binaries_have_a_single_declared_adapter() -> None:
     """One binary must not be reachable through two semantically identical adapters."""
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     channels: dict[str, list[str]] = {}
     for binary, tool_id in (*ASM_MANDATORY_CHANNELS.items(), *ASM_OPTIONAL_CHANNELS.items()):
         channels.setdefault(tool_id, []).append(binary)

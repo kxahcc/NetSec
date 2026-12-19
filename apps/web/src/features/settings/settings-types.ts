@@ -108,7 +108,6 @@ export type SettingsPageProps = {
   knowledgeCatalog: KnowledgeCatalogEntry[];
   knowledgeHits: KnowledgeSearchHit[];
   knowledgeIndexRuns: KnowledgeIndexRunRecord[];
-  passiveTools: ToolAvailability[];
   webTools: ToolAvailability[];
   runAction: RunAction;
   refreshGlobal: () => Promise<unknown> | unknown;

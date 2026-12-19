@@ -38,8 +38,8 @@ def _catalog_fingerprint(role: str, phase: str, *, stable: bool) -> str:
     catalog = build_agent_tool_catalog(
         agent_role=role,
         current_phase=phase,
-        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+        tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
         stable_tool_catalog=stable,
     )
     payload = [
@@ -63,8 +63,8 @@ def _catalog_tool_ids(role: str, phase: str, *, stable: bool) -> set[str]:
     catalog = build_agent_tool_catalog(
         agent_role=role,
         current_phase=phase,
-        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+        tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
         stable_tool_catalog=stable,
     )
     return {tool.tool_id for tool in catalog.callable_tools}
@@ -116,8 +116,8 @@ def test_the_resident_payload_is_a_bounded_starting_kit() -> None:
         catalog = build_agent_tool_catalog(
             agent_role=role,
             current_phase="web_surface_assessment",
-            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-            mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+            tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+            mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
             max_tools=RESIDENT_TOOL_CAP,
             resident_core=True,
         )
@@ -151,8 +151,8 @@ def test_the_resident_payload_is_a_bounded_starting_kit() -> None:
         full = build_agent_tool_catalog(
             agent_role=role,
             current_phase="",
-            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-            mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+            tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+            mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
             max_tools=300,
             include_hidden=True,
         )
@@ -178,8 +178,8 @@ def test_the_resident_payload_is_still_byte_identical_across_phases() -> None:
             catalog = build_agent_tool_catalog(
                 agent_role=role,
                 current_phase=phase,
-                tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-                mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+                tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+                mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
                 max_tools=20,
                 resident_core=True,
             )
@@ -210,8 +210,8 @@ def test_the_phase_reorders_the_catalogue_but_does_not_change_it() -> None:
         catalog = build_agent_tool_catalog(
             agent_role="web_asset_intelligence",
             current_phase=phase,
-            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-            mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+            tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+            mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
             max_tools=300,
             include_hidden=True,
         )
@@ -232,7 +232,7 @@ def test_runtime_defaults_ship_the_switch_on() -> None:
     """The stabilised catalogue ships ON: it is the cache-prefix fix, and it is
     only safe because it is a strict superset of every node-scoped catalogue."""
 
-    raw = yaml.safe_load((ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8"))
+    raw = yaml.safe_load((ROOT / "configs" / "shared" / "runtime.defaults.yaml").read_text(encoding="utf-8"))
     assert (raw.get("run") or {}).get("stable_tool_catalog") is True, (
         "run.stable_tool_catalog must default to true; the provider caches the "
         "tool schemas, so a node-scoped catalogue cold-starts every node change"
@@ -247,8 +247,8 @@ def test_direct_payload_ignores_node_worker_kind_when_catalog_is_pinned() -> Non
     catalog = build_agent_tool_catalog(
         agent_role="host_pentest",
         current_phase="web_surface_assessment",
-        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+        tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
         max_tools=32,
         resident_core=True,
     ).model_dump(mode="json")
@@ -268,7 +268,7 @@ def test_direct_payload_ignores_node_worker_kind_when_catalog_is_pinned() -> Non
 def test_stable_bootstrap_reads_the_operator_mcp_store(tmp_path: Path) -> None:
     """The cached payload must use the operator-managed connector store.
 
-    ``configs/runtime.defaults.yaml`` ships only bootstrap server defaults; the
+    ``configs/shared/runtime.defaults.yaml`` ships only bootstrap server defaults; the
     approved/discovered tool schemas live in ``runtime/config/mcp-connectors.yaml``.
     A stable catalog that falls back to the immutable defaults silently deletes
     every approved external MCP tool even though the operator enabled it.
@@ -306,7 +306,7 @@ def test_stable_bootstrap_reads_the_operator_mcp_store(tmp_path: Path) -> None:
 
     catalog = _run_stable_bootstrap_catalog(
         agent_role="host_pentest",
-        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
         mcp_servers_path=str(mcp_path),
     )
 

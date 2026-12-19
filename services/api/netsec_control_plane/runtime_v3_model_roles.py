@@ -2,7 +2,7 @@
 
 Runtime V3 does not execute the retired eight-role V2 pipeline. Its model
 surface consists of the core execution roles plus the domain Agents declared
-by ``configs/runtime-v3-domain-agents.yaml``. Settings, model status APIs and
+by ``configs/runtime-v3/domain-agents.yaml``. Settings, model status APIs and
 Runtime V3 execution bindings all consume this catalog so the configured role
 and the runtime role cannot drift apart.
 """
@@ -82,7 +82,7 @@ def _configured_domain_agent_path() -> Path:
     configured = str(os.environ.get("NETSEC_RUNTIME_V3_DOMAIN_AGENT_CONFIG") or "").strip()
     if configured:
         return Path(configured).expanduser().resolve()
-    return (Path(__file__).resolve().parents[3] / "configs" / "runtime-v3-domain-agents.yaml").resolve()
+    return (Path(__file__).resolve().parents[3] / "configs" / "runtime-v3" / "domain-agents.yaml").resolve()
 
 
 def _load_role_definitions(path: Path) -> tuple[RuntimeV3ModelRoleDefinition, ...]:

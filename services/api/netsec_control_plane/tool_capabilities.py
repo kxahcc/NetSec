@@ -33,7 +33,7 @@ _RUNTIME_YAML_CACHE: dict[tuple[str, int, int], Any] = {}
 _RUNTIME_YAML_CACHE_LOCK = threading.Lock()
 _RUNTIME_YAML_CACHE_MISSING = object()
 
-# ``run.stable_tool_catalog`` (configs/runtime.defaults.yaml) is the ASM
+# ``run.stable_tool_catalog`` (configs/shared/runtime.defaults.yaml) is the ASM
 # workstream's cache switch.  Providers bill a prompt as cached only for the
 # byte prefix that matches a previous request, and the prefix includes the tool
 # schemas.  The catalogue used to be *node*-scoped, so every node advance
@@ -42,7 +42,7 @@ _RUNTIME_YAML_CACHE_MISSING = object()
 # members become the role's phase *union* and the ordering is phase
 # independent, so one run sends byte-identical tool schemas from the first node
 # to the last.  Default off: behaviour is unchanged.
-_RUNTIME_DEFAULTS_PATH = Path("configs/runtime.defaults.yaml")
+_RUNTIME_DEFAULTS_PATH = Path("configs/shared/runtime.defaults.yaml")
 _stable_catalog_cache: dict[tuple[str, float], bool] = {}
 _stable_catalog_cache_lock = threading.RLock()
 
@@ -376,7 +376,7 @@ _HOST_ENUMERATION_PHASES = frozenset(
 )
 
 # Local service integrations the control plane drives over an API instead of
-# executing a binary (configs/runtime.defaults.yaml `integrations`).
+# executing a binary (configs/shared/runtime.defaults.yaml `integrations`).
 #
 # Their adapters are registered with ``binary: netsec-control-plane``, so the
 # Kali-binary view could not see them at all: ZAP appeared as "zaproxy, no
@@ -631,8 +631,8 @@ def build_agent_tool_catalog(
     *,
     agent_role: AgentToolRole,
     current_phase: str,
-    tools_path: str = "configs/tool-registry.yaml",
-    mcp_servers_path: str = "configs/runtime.defaults.yaml",
+    tools_path: str = "configs/shared/tool-registry.yaml",
+    mcp_servers_path: str = "configs/shared/runtime.defaults.yaml",
     allowed_tool_groups: tuple[str, ...] = (),
     blocked_tool_groups: tuple[str, ...] = (),
     max_tools: int | None = None,
@@ -938,7 +938,7 @@ def build_agent_tool_catalog(
 
 def build_platform_tool_inventory(
     *,
-    tools_path: str = "configs/tool-registry.yaml",
+    tools_path: str = "configs/shared/tool-registry.yaml",
     mcp_servers_path: str = "runtime/config/mcp-connectors.yaml",
     mcp_runtime_store_path: str | None = None,
     force_refresh: bool = False,
@@ -2155,7 +2155,7 @@ def _install_hint(binary: str) -> str | None:
     hints = {
         "subfinder": "Install ProjectDiscovery subfinder in Kali, then run subfinder -version.",
         "amass": "Install OWASP Amass, then run amass -version.",
-        "pd-httpx": "Install ProjectDiscovery httpx and expose it as pd-httpx or adjust configs/tool-registry.yaml.",
+        "pd-httpx": "Install ProjectDiscovery httpx and expose it as pd-httpx or adjust configs/shared/tool-registry.yaml.",
         "tlsx": "Install ProjectDiscovery tlsx, then run tlsx -version.",
         "wafw00f": "Install wafw00f with apt or pipx, then run wafw00f --version.",
         "cdncheck": "Install ProjectDiscovery cdncheck, then run cdncheck -version.",

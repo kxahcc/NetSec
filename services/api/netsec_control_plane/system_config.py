@@ -239,7 +239,7 @@ class LocalSystemConfigStore:
         repo_root = Path(__file__).resolve().parents[3]
         resolved_config_path = config_path or repo_root / "runtime" / "config" / "system.json"
         resolved_secret_path = secret_path or repo_root / "runtime" / "secrets" / "system.env"
-        resolved_defaults_path = defaults_path or repo_root / "configs" / "runtime.defaults.yaml"
+        resolved_defaults_path = defaults_path or repo_root / "configs" / "shared" / "runtime.defaults.yaml"
         self.config_path = (
             resolved_config_path
             if resolved_config_path.is_absolute()

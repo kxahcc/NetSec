@@ -69,7 +69,7 @@ def test_core_change_selects_complete_r1_golden_and_fault_suite() -> None:
 def test_r1_gate_change_selects_its_manifest_and_fast_gate_contracts() -> None:
     tests = set(
         _module().select_tests(
-            ["scripts/runtime_v3_r1_gate.py", "configs/runtime-v3-r1-gate.json"]
+            ["scripts/runtime_v3_r1_gate.py", "tests/fixtures/runtime-v3/r1-gate.json"]
         )
     )
     assert "tests/unit/test_runtime_v3_r1_gate.py" in tests
@@ -111,4 +111,3 @@ def test_acceptance_entrypoint_change_selects_gate_and_entrypoint_tests() -> Non
 def test_unknown_core_change_fails_closed() -> None:
     with pytest.raises(ValueError, match="unmapped Python changes"):
         _module().select_tests(["services/api/netsec_control_plane/new_runtime.py"])
-

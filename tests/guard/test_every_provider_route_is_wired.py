@@ -29,7 +29,7 @@ from agent.llm.litellm_provider import (  # noqa: E402
 )
 from netsec_control_plane.model_config import provider_presets  # noqa: E402
 
-PRICING = json.loads((ROOT / "configs" / "model-pricing.json").read_text(encoding="utf-8"))
+PRICING = json.loads((ROOT / "configs" / "shared" / "model-pricing.json").read_text(encoding="utf-8"))
 FAMILIES = {str(key).lower() for key in (PRICING.get("provider_family") or {})}
 #: Providers served by a local runtime that needs no remote endpoint.
 LOCAL_PROVIDERS = {"ollama", "local", "local_ollama", "lmstudio", "vllm", "openai_compatible"}

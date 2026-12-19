@@ -38,7 +38,7 @@ def test_evidence_store_tool_artifacts_are_unique_and_indexed(tmp_path: Path) ->
 
 
 def test_tool_registry_loads_and_exports_deepseek_schema() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
 
     tool = registry.get("nmap_service_scan")
     fscan = registry.get("fscan_intranet_enum")
@@ -81,7 +81,7 @@ def test_tool_schema_required_reason_is_not_duplicated() -> None:
 
 
 def test_passive_discovery_adapters_registered_and_parsed() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     subfinder = registry.get("subfinder_passive")
     amass = registry.get("amass_passive")
     assert subfinder is not None and subfinder.binary == "subfinder"
@@ -136,7 +136,7 @@ Parameter: id (GET)
 def test_tool_timeout_is_model_tunable_and_capped() -> None:
     from agent.core.executor import _effective_tool_timeout, _tool_max_timeout
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     nmap = registry.get("nmap_scan")
     katana = registry.get("katana_crawl")
 
@@ -161,7 +161,7 @@ def test_burp_status_degrades_cleanly_when_disabled(tmp_path: Path, monkeypatch:
     from agent.core.models import Decision, PolicyDecision, ToolCall
 
     monkeypatch.delenv("NETSEC_BURP_ENABLED", raising=False)
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("burp_status")
     store = EvidenceStore(tmp_path / "runs", run_id="burp-disabled")
     executor = ToolExecutor(store, dry_run=False)
@@ -194,7 +194,7 @@ def test_burp_status_reports_success_with_fake_client(tmp_path: Path, monkeypatc
     monkeypatch.setenv("NETSEC_BURP_BASE_URL", "http://127.0.0.1:1337")
     monkeypatch.setattr("agent.core.executor.BurpClient", FakeBurpClient)
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("burp_status")
     store = EvidenceStore(tmp_path / "runs", run_id="burp-enabled")
     executor = ToolExecutor(store, dry_run=False)
@@ -219,7 +219,7 @@ def test_httpx_probe_disables_tech_detect_by_default_and_passes_timeout(
 
     monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: False)
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("httpx_probe")
 
     plan = _build_httpx_probe(
@@ -241,7 +241,7 @@ def test_httpx_probe_disables_tech_detect_by_default_and_passes_timeout(
 def test_amass_passive_streams_jsonl_to_dev_stdout() -> None:
     from agent.core.executor import _build_amass_passive
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("amass_passive")
 
     plan = _build_amass_passive(tool, {"domain": "example.test"})
@@ -281,7 +281,7 @@ def test_tool_registry_rejects_duplicate_ids(tmp_path: Path) -> None:
 
 
 def test_tool_registry_exports_strict_semantic_json_schema() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     schemas = {
         item["function"]["name"]: item["function"]
         for item in registry.to_deepseek_tools()
@@ -315,7 +315,7 @@ def test_tool_registry_exports_strict_semantic_json_schema() -> None:
 
 
 def test_metasploit_argument_normalizer_drops_bad_rhost_and_bind_lhost() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("metasploit_exploit")
 
     args = normalize_tool_arguments(
@@ -339,7 +339,7 @@ def test_metasploit_argument_normalizer_drops_bad_rhost_and_bind_lhost() -> None
 
 
 def test_metasploit_exploit_normalizer_maps_top_level_cmd_to_extra_options() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("metasploit_exploit")
 
     args = normalize_tool_arguments(
@@ -365,7 +365,7 @@ def test_metasploit_exploit_normalizer_maps_top_level_cmd_to_extra_options() -> 
 
 
 def test_target_shell_command_infers_target_from_command() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("target_shell_command")
 
     args = normalize_tool_arguments(
@@ -405,7 +405,7 @@ def test_tool_registry_backfills_critical_builtin_tools_from_old_registry() -> N
 
 
 def test_tool_registry_marks_required_function_arguments() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     schemas = {
         item["function"]["name"]: item["function"]["parameters"]
         for item in registry.to_deepseek_tools()
@@ -422,7 +422,7 @@ def test_tool_registry_marks_required_function_arguments() -> None:
 
 
 def test_tool_registry_schema_marks_repairable_adapter_fields_optional() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     schemas = {
         item["function"]["name"]: item["function"]["parameters"]
         for item in registry.to_deepseek_tools()
@@ -437,7 +437,7 @@ def test_tool_registry_schema_marks_repairable_adapter_fields_optional() -> None
 
 
 def test_executor_dry_run_does_not_execute(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("nmap_service_scan")
     call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "ports": ["80"]})
     decision = PolicyDecision(Decision.ALLOW, ("test",), call)
@@ -453,7 +453,7 @@ def test_executor_dry_run_does_not_execute(tmp_path: Path) -> None:
 
 
 def test_nmap_service_scan_defaults_to_full_tcp_ports(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("nmap_service_scan")
     call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130"})
     decision = PolicyDecision(Decision.ALLOW, ("test",), call)
@@ -469,7 +469,7 @@ def test_nmap_service_scan_defaults_to_full_tcp_ports(tmp_path: Path) -> None:
 
 
 def test_nmap_service_scan_respects_model_selected_ports(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("nmap_service_scan")
     call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "ports": ["80", "445"]})
     decision = PolicyDecision(Decision.ALLOW, ("test",), call)
@@ -484,7 +484,7 @@ def test_nmap_service_scan_respects_model_selected_ports(tmp_path: Path) -> None
 
 
 def test_fscan_intranet_enum_exposes_default_capability_without_forced_nobr(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("fscan_intranet_enum")
     call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "ports": "80,445"})
     decision = PolicyDecision(Decision.ALLOW, ("test",), call)
@@ -503,7 +503,7 @@ def test_fscan_intranet_enum_exposes_default_capability_without_forced_nobr(tmp_
 
 
 def test_fscan_disable_bruteforce_is_model_selected_not_forced(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("fscan_intranet_enum")
     call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "disable_bruteforce": True})
     decision = PolicyDecision(Decision.ALLOW, ("test",), call)
@@ -517,7 +517,7 @@ def test_fscan_disable_bruteforce_is_model_selected_not_forced(tmp_path: Path) -
 
 
 def test_fscan_credential_arguments_are_gated_not_disabled() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("fscan_intranet_enum")
     call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "extra_args": ["-user", "admin", "-pwd", "secret"]})
 
@@ -528,7 +528,7 @@ def test_fscan_credential_arguments_are_gated_not_disabled() -> None:
 
 
 def test_fscan_advanced_arguments_execute_with_secret_redaction(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("fscan_intranet_enum")
     call = ToolCall(
         tool_id=tool.id,
@@ -548,7 +548,7 @@ def test_fscan_advanced_arguments_execute_with_secret_redaction(tmp_path: Path) 
 
 
 def test_fscan_structured_credential_arguments_map_to_fscan_flags_and_redact(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("fscan_intranet_enum")
     call = ToolCall(
         tool_id=tool.id,
@@ -583,7 +583,7 @@ def test_fscan_parser_returns_candidates_not_successful_exploit() -> None:
 
 
 def test_executor_builds_new_safe_adapters(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
 
@@ -611,7 +611,7 @@ def test_executor_builds_new_safe_adapters(tmp_path: Path) -> None:
 
 
 def test_command_template_tools_are_executable_and_redact_secrets(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
 
@@ -658,7 +658,7 @@ def test_command_template_tools_are_executable_and_redact_secrets(tmp_path: Path
 
 
 def test_content_discovery_adapters_accept_bounded_inline_wordlists(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     executor = ToolExecutor(EvidenceStore(tmp_path), dry_run=True, registry=registry)
     wordlist = ["login.php", "setup.php", "config/config.inc.php.bak"]
 
@@ -713,7 +713,7 @@ def test_content_discovery_adapters_accept_bounded_inline_wordlists(tmp_path: Pa
 
 
 def test_credential_candidate_query_returns_bounded_public_refs(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("credential_candidate_query")
@@ -736,7 +736,7 @@ def test_credential_candidate_query_returns_bounded_public_refs(tmp_path: Path) 
 
 
 def test_curl_http_probe_accepts_http_candidate_and_redacts(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("curl_http_probe")
@@ -766,7 +766,7 @@ def test_curl_http_probe_accepts_http_candidate_and_redacts(tmp_path: Path) -> N
 
 
 def test_curl_http_probe_attaches_request_host_to_proof_findings(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("curl_http_probe")
@@ -793,7 +793,7 @@ def test_curl_http_probe_attaches_request_host_to_proof_findings(tmp_path: Path,
 
 
 def test_windows_credential_tools_accept_candidate_ids_and_redact(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
 
@@ -834,7 +834,7 @@ def test_windows_credential_tools_accept_candidate_ids_and_redact(tmp_path: Path
 
 
 def test_netexec_winrm_one_shot_command_is_constructed_and_redacted(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("netexec_protocol_enum")
@@ -866,7 +866,7 @@ def test_netexec_winrm_one_shot_command_is_constructed_and_redacted(tmp_path: Pa
 
 
 def test_evil_winrm_command_uses_noninteractive_netexec_and_redacts(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("evil_winrm_connect_check")
@@ -895,7 +895,7 @@ def test_evil_winrm_command_uses_noninteractive_netexec_and_redacts(tmp_path: Pa
 
 
 def test_content_discovery_defaults_reduce_model_argument_failures(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
 
@@ -941,7 +941,7 @@ def test_adapter_argument_normalization_handles_common_llm_variants(
         "_FFUF_COMMON_WORDLIST_CANDIDATES",
         (str(planted_wordlist),),
     )
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
 
@@ -990,7 +990,7 @@ def test_ffuf_inline_wordlist_is_materialized_to_temp_file(tmp_path: Path) -> No
     from agent.core.executor import _build_ffuf_content_discovery
     from agent.core.tool_registry import ToolRegistry
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("ffuf_content_discovery")
     command = _build_ffuf_content_discovery(
         tool,
@@ -1028,7 +1028,7 @@ def test_httpx_tech_detect_falls_back_offline_with_note(
     import agent.core.executor as executor_module
 
     monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: True)
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("httpx_probe")
@@ -1056,7 +1056,7 @@ def test_httpx_tech_detect_falls_back_offline_with_note(
 
 
 def test_curl_http_probe_supports_cookie_replay(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("curl_http_probe")
@@ -1096,7 +1096,7 @@ def test_curl_http_probe_supports_cookie_replay(tmp_path: Path) -> None:
 
 
 def test_curl_http_probe_supports_post_body_and_json(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("curl_http_probe")
@@ -1145,7 +1145,7 @@ def test_curl_http_probe_supports_post_body_and_json(tmp_path: Path) -> None:
 def test_curl_http_probe_supports_session_aware_multipart_upload() -> None:
     from agent.core.executor import _build_curl_http_probe
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("curl_http_probe")
     plan = _build_curl_http_probe(
         tool,
@@ -1184,7 +1184,7 @@ def test_curl_http_probe_supports_session_aware_multipart_upload() -> None:
 def test_curl_http_probe_accepts_an_explicit_cookie_session_without_username() -> None:
     from agent.core.executor import _build_curl_http_probe
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("curl_http_probe")
     plan = _build_curl_http_probe(
         tool,
@@ -1203,7 +1203,7 @@ def test_httpx_probe_supports_cookie_header(tmp_path: Path, monkeypatch: pytest.
     from agent.core import executor as executor_module
 
     monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: False)
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("httpx_probe")
@@ -1232,7 +1232,7 @@ def test_httpx_probe_normalizes_headers_and_drops_invalid_headers_flag(tmp_path:
     from agent.core import executor as executor_module
 
     monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: False)
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("httpx_probe")
@@ -1264,7 +1264,7 @@ def test_httpx_probe_normalizes_headers_and_drops_invalid_headers_flag(tmp_path:
 
 
 def test_browser_challenge_solve_builds_challenge_command(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("browser_challenge_solve")
@@ -1294,7 +1294,7 @@ def test_browser_challenge_solve_builds_challenge_command(tmp_path: Path) -> Non
 
 
 def test_command_template_blocks_unsafe_paths_and_values(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
     tool = registry.get("feroxbuster_content_discovery")
@@ -1323,7 +1323,7 @@ def test_command_template_blocks_unsafe_paths_and_values(tmp_path: Path) -> None
 
 
 def test_tool_inventory_and_runtime_registration_tools(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
 
@@ -1361,7 +1361,7 @@ def test_tool_inventory_exposes_jndi_helper_capabilities(monkeypatch: pytest.Mon
     monkeypatch.setattr(tool_discovery, "_glob_existing_paths", fake_glob)
     tool_discovery.clear_tool_discovery_cache()
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     inventory = tool_discovery.discover_known_tools(registry)
     compact = tool_discovery.compact_tool_inventory(registry)
 
@@ -1374,7 +1374,7 @@ def test_tool_inventory_exposes_jndi_helper_capabilities(monkeypatch: pytest.Mon
 
 
 def test_nmap_scan_builds_capability_profiles(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("nmap_scan")
@@ -1465,7 +1465,7 @@ def test_nmap_scan_builds_capability_profiles(tmp_path: Path) -> None:
 
 
 def test_nmap_host_discovery_timeout_keeps_partial_text_findings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("nmap_host_discovery")
@@ -1497,7 +1497,7 @@ def test_nmap_host_discovery_timeout_keeps_partial_text_findings(tmp_path: Path,
 
 
 def test_nmap_scan_extra_args_allow_deep_version_fingerprinting(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("nmap_scan")
@@ -1528,7 +1528,7 @@ def test_nmap_scan_extra_args_allow_deep_version_fingerprinting(tmp_path: Path) 
 
 
 def test_nmap_scan_extra_args_are_passed_through_without_adapter_allowlist(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("nmap_scan")
@@ -1558,7 +1558,7 @@ def test_nmap_scan_extra_args_are_passed_through_without_adapter_allowlist(tmp_p
 
 
 def test_nmap_scan_rejects_deprecated_extra_safe_args_alias() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     schema = next(
         item["function"]["parameters"]
         for item in registry.to_deepseek_tools()
@@ -1570,7 +1570,7 @@ def test_nmap_scan_rejects_deprecated_extra_safe_args_alias() -> None:
 
 
 def test_nmap_scan_accepts_common_model_aliases_and_safe_script_wildcard(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("nmap_scan")
@@ -1604,7 +1604,7 @@ def test_nmap_scan_accepts_common_model_aliases_and_safe_script_wildcard(tmp_pat
 
 
 def test_nmap_scan_defaults_to_full_tcp_when_profile_omitted(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("nmap_scan")
@@ -1622,14 +1622,14 @@ def test_nmap_scan_defaults_to_full_tcp_when_profile_omitted(tmp_path: Path) -> 
 
 
 def test_local_file_tools_execute_inside_project_roots(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False)
 
     read_tool = registry.get("local_file_read")
     read_output = executor.execute(
         read_tool,
-        PolicyDecision(Decision.ALLOW, ("test",), ToolCall(read_tool.id, {"path": "configs/tool-registry.yaml", "max_chars": 80})),
+        PolicyDecision(Decision.ALLOW, ("test",), ToolCall(read_tool.id, {"path": "configs/shared/tool-registry.yaml", "max_chars": 80})),
     )
     list_tool = registry.get("local_file_list")
     list_output = executor.execute(
@@ -1660,7 +1660,7 @@ def test_local_file_read_allows_configured_tool_source_roots(tmp_path: Path, mon
     module_path.write_text("class Exploit\nend\n", encoding="utf-8")
     monkeypatch.setenv("NETSEC_LOCAL_READ_ROOTS", str(tool_root))
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=False)
     tool = registry.get("local_file_read")
@@ -1679,7 +1679,7 @@ def test_local_file_read_allows_configured_tool_source_roots(tmp_path: Path, mon
 
 
 def test_local_file_write_artifact_normalizes_existing_run_artifact_path(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=False)
     write_tool = registry.get("local_file_write_artifact")
@@ -1701,7 +1701,7 @@ def test_local_file_write_artifact_normalizes_existing_run_artifact_path(tmp_pat
 
 
 def test_local_file_write_artifact_maps_artifacts_prefix_to_current_run(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=False)
     write_tool = registry.get("local_file_write_artifact")
@@ -1729,7 +1729,7 @@ def test_local_file_write_artifact_maps_artifacts_prefix_to_current_run(tmp_path
 
 
 def test_local_file_write_artifact_maps_absolute_project_artifact_to_current_run(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=False)
     write_tool = registry.get("local_file_write_artifact")
@@ -1754,7 +1754,7 @@ def test_local_file_write_artifact_maps_absolute_project_artifact_to_current_run
 
 
 def test_local_file_write_artifact_strips_nested_run_prefix_under_artifact_root(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=False)
     write_tool = registry.get("local_file_write_artifact")
@@ -1777,7 +1777,7 @@ def test_local_file_write_artifact_strips_nested_run_prefix_under_artifact_root(
 
 
 def test_local_file_write_artifact_reports_run_root_url_path(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=False)
     write_tool = registry.get("local_file_write_artifact")
@@ -1798,7 +1798,7 @@ def test_local_file_write_artifact_reports_run_root_url_path(tmp_path: Path) -> 
 
 
 def test_local_shell_command_allows_kali_shell_and_redacts(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("local_shell_command")
@@ -1826,7 +1826,7 @@ def test_local_shell_command_allows_kali_shell_and_redacts(tmp_path: Path) -> No
 
 
 def test_executor_uses_noninteractive_stdin_defaults_for_local_commands(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("local_shell_command")
@@ -1858,7 +1858,7 @@ def test_executor_uses_noninteractive_stdin_defaults_for_local_commands(tmp_path
 
 
 def test_executor_uses_input_without_stdin_when_local_command_has_stdin(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("local_shell_command")
@@ -1891,7 +1891,7 @@ def test_executor_uses_input_without_stdin_when_local_command_has_stdin(tmp_path
 
 
 def test_executor_uses_input_without_stdin_for_external_tool_stdin(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("httpx_probe")
@@ -1926,7 +1926,7 @@ def test_executor_uses_input_without_stdin_for_external_tool_stdin(tmp_path: Pat
 
 
 def test_target_shell_command_uses_requested_bounded_timeout(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("target_shell_command")
@@ -1962,7 +1962,7 @@ def test_target_shell_command_uses_requested_bounded_timeout(tmp_path: Path, mon
 
 
 def test_executor_uses_input_without_stdin_for_external_stdin_tools(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("httpx_probe")
@@ -1996,7 +1996,7 @@ def test_executor_uses_input_without_stdin_for_external_stdin_tools(tmp_path: Pa
 
 
 def test_executor_external_subprocess_value_error_returns_tool_output(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("httpx_probe")
@@ -2019,7 +2019,7 @@ def test_executor_external_subprocess_value_error_returns_tool_output(tmp_path: 
 
 
 def test_executor_local_internal_runtime_error_returns_tool_output(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("kali_bash_exec")
@@ -2043,7 +2043,7 @@ def test_executor_local_internal_runtime_error_returns_tool_output(tmp_path: Pat
 def test_kali_bash_exec_explicit_cwd_keeps_run_dir_for_artifact_rewrite(
     tmp_path: Path, monkeypatch
 ) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("kali_bash_exec")
@@ -2100,7 +2100,7 @@ def test_kali_bash_exec_explicit_cwd_keeps_run_dir_for_artifact_rewrite(
 
 
 def test_kali_bash_tools_build_persistent_operator_shell_commands(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     exec_tool = registry.get("kali_bash_exec")
@@ -2143,7 +2143,7 @@ def test_kali_bash_tools_build_persistent_operator_shell_commands(tmp_path: Path
 
 
 def test_kali_bash_exec_normalizes_trailing_ampersand_listener_to_managed_background(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("kali_bash_exec")
@@ -2164,7 +2164,7 @@ def test_kali_bash_exec_normalizes_trailing_ampersand_listener_to_managed_backgr
 
 
 def test_kali_bash_exec_materializes_complex_multiline_python_dash_c(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("kali_bash_exec")
@@ -2189,7 +2189,7 @@ print(f"proof {fmt}")
 
 
 def test_target_shell_command_materializes_multiline_python_dash_c(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("target_shell_command")
@@ -2207,7 +2207,7 @@ def test_target_shell_command_materializes_multiline_python_dash_c(tmp_path: Pat
 
 
 def test_kali_bash_exec_extends_short_timeout_for_dependency_setup(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False)
     tool = registry.get("kali_bash_exec")
@@ -2254,7 +2254,7 @@ def test_kali_bash_exec_extends_short_timeout_for_dependency_setup(tmp_path: Pat
 
 
 def test_kali_bash_exec_resolves_current_run_artifact_paths(tmp_path: Path, monkeypatch) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=False, registry=registry)
     tool = registry.get("kali_bash_exec")
@@ -2367,7 +2367,7 @@ def test_kali_bash_session_starts_detached_from_controlling_tty(tmp_path: Path, 
 
 
 def test_kali_bash_status_includes_log_excerpt(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     session_store = SessionStore(store.run_dir, store.run_id)
     session_store.write_kali_shell_state(
@@ -2460,7 +2460,7 @@ def test_kali_bash_background_jobs_are_launched_detached(tmp_path: Path, monkeyp
 
 
 def test_target_shell_command_builds_scoped_verification_command(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("target_shell_command")
@@ -2507,7 +2507,7 @@ def test_target_shell_command_builds_scoped_verification_command(tmp_path: Path)
 
 
 def test_target_shell_command_normalizes_cmd_alias(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("target_shell_command")
@@ -2527,7 +2527,7 @@ def test_target_shell_command_normalizes_cmd_alias(tmp_path: Path) -> None:
 
 
 def test_target_shell_command_allows_python_and_shell_style_command(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
     tool = registry.get("target_shell_command")
@@ -2553,7 +2553,7 @@ def test_target_shell_command_allows_python_and_shell_style_command(tmp_path: Pa
 
 
 def test_searchsploit_lookup_uses_kali_compatible_arguments(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
 
@@ -2568,7 +2568,7 @@ def test_searchsploit_lookup_uses_kali_compatible_arguments(tmp_path: Path) -> N
 
 
 def test_httpx_probe_uses_stdin_target_feed(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
 
@@ -2583,7 +2583,7 @@ def test_httpx_probe_uses_stdin_target_feed(tmp_path: Path) -> None:
 
 
 def test_executor_builds_python_probe_runner_from_repo_relative_path(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True)
 
@@ -2600,7 +2600,7 @@ def test_executor_builds_python_probe_runner_from_repo_relative_path(tmp_path: P
 
 
 def test_python_probe_runner_resolves_current_run_artifact_script(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=True)
     script = store.run_dir / "artifacts" / "winrm_exec.py"
@@ -2622,7 +2622,7 @@ def test_python_probe_runner_resolves_current_run_artifact_script(tmp_path: Path
 
 
 def test_python_probe_runner_prefers_current_run_artifact_over_project_artifacts_cwd(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=True)
     run_script = store.run_dir / "artifacts" / "same_name_probe.py"
@@ -2654,7 +2654,7 @@ def test_python_probe_runner_prefers_current_run_artifact_over_project_artifacts
 
 
 def test_python_probe_runner_marks_stderr_traceback_as_failed(tmp_path: Path, monkeypatch: Any) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=False)
     bin_dir = tmp_path / "bin"
@@ -2706,7 +2706,7 @@ def test_python_probe_runner_marks_stderr_traceback_as_failed(tmp_path: Path, mo
 
 
 def test_python_probe_runner_resolves_current_run_non_artifact_script(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=True)
     script = store.run_dir / "exploit" / "send_exploit.py"
@@ -2728,7 +2728,7 @@ def test_python_probe_runner_resolves_current_run_non_artifact_script(tmp_path: 
 
 
 def test_activemq_openwire_command_probe_dry_run_builds_reviewed_script_command(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     executor = ToolExecutor(store, dry_run=True)
 
@@ -2763,7 +2763,7 @@ def test_chain_validation_tools_registered_and_built() -> None:
         _build_webshell_probe,
     )
 
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     ids = {tool.id for tool in registry.list()}
     assert {"webshell_probe", "proxy_request", "browser_verify", "hydra_wordlist_brute"} <= ids
 

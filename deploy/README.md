@@ -1,43 +1,73 @@
-# NetSec V2 deployment assets
+# NetSec Agent Runtime V3 deployment assets
 
-The product starts from immutable defaults in `configs/runtime.defaults.yaml`. Web-managed operator settings are persisted under `runtime/config`, and write-only secrets under `runtime/secrets`; neither directory is committed.
+Runtime V3 reads immutable product defaults from `configs/runtime-v3/` and
+shared capability/tool definitions from `configs/shared/`. Web-managed
+operator settings live under `runtime/config/`, write-only secrets under
+`runtime/secrets/`, and runtime state under `runtime/state/`; these runtime
+directories are not committed.
 
 | File | Purpose |
 | --- | --- |
-| `scripts/kali/bootstrap-v2-control-plane.sh` | Create the Python environment, install full Agent dependencies, install/build the React Web app, run focused smoke tests and print the `/app/` URL |
+| `scripts/kali/bootstrap-control-plane.sh` | Create the Python environment, install dependencies, build the React Web app, run focused smoke checks and print the `/app/` URL |
 | `scripts/kali/bootstrap-kali-product.sh` | Run the control-plane, Knowledge stack and pinned MCP preparation in the required order |
-| `compose/knowledge-stack.yaml` | Loopback-only PostgreSQL/pgvector, OpenSearch and Neo4j services |
-| `scripts/kali/bootstrap-knowledge-stack.sh` | Generate local service secrets, start/inspect/stop the Knowledge stack, persist its connection settings and apply the idempotent pgvector/HNSW migration |
-| `scripts/kali/bootstrap-mcp-connectors.sh` | Install three pinned stdio MCP packages locally, enable their runtime connectors, and probe/import concrete schemas through the running control plane |
-| `scripts/kali/run-mcp-connector.sh` | Start a managed MCP server with a minimal environment and only that connector's allowlisted local credentials |
-| `scripts/kali/import-cyberstrike-knowledge.sh` | Idempotently queue the prepared CyberStrike MITRE/NIST bundles through the product Knowledge ingestion API |
+| `compose/knowledge-stack.yaml` | Loopback-only PostgreSQL/pgvector, OpenSearch, Neo4j and TEI services |
+| `scripts/kali/bootstrap-knowledge-stack.sh` | Generate local service secrets, start/inspect/stop the Knowledge stack, persist connection settings and apply the idempotent pgvector/HNSW migration |
+| `scripts/kali/bootstrap-mcp-connectors.sh` | Install pinned stdio MCP packages locally, enable runtime connectors and probe/import concrete schemas through the running control plane |
+| `scripts/kali/run-mcp-connector.sh` | Start a managed MCP server with a minimal environment and that connector's allowlisted local credentials only |
+| `scripts/kali/import-cyberstrike-knowledge.sh` | Idempotently queue prepared CyberStrike MITRE/NIST bundles through the product Knowledge ingestion API |
 | `scripts/kali/check-tooling.sh` | Inspect native Kali tool availability in text or JSON form |
-| `scripts/kali/verify-v2-package.sh` | Verify an optional tracked-source release package before bootstrap |
-| `scripts/host/prepare-v2-kali-release.ps1` | Windows compile/test/Web build/package preflight |
-| `scripts/host/package-v2-for-kali.ps1` | Optional clean-HEAD archive with manifest, SBOM and SHA256 sidecars |
+| `scripts/kali/verify-package.sh` | Verify a tracked-source release package before bootstrap |
+| `scripts/host/prepare-runtime-v3-kali-release.ps1` | Windows compile/test/Web build/package preflight |
+| `scripts/host/package-runtime-v3-for-kali.ps1` | Optional clean-HEAD archive with manifest, SBOM and SHA256 sidecars |
 
-For the user's direct-folder transfer workflow, copy the repository while excluding generated state such as `.venv`, `.tmp`, `runtime`, `artifacts`, `output`, `apps/web/node_modules` and `apps/web/dist`. Do not delete `ref/`; simply omit it from the transfer when it is not needed on Kali.
+Generated state such as `.venv`, `.tmp`, `runtime`, `artifacts`, `output`,
+`apps/web/node_modules`, `apps/web/dist` and `ref/` must not be copied into a
+release transfer.
 
-The normal full Kali preparation path is:
+## Normal Kali preparation
 
 ```bash
 bash deploy/scripts/kali/bootstrap-kali-product.sh
 export PATH="$HOME/.local/bin:$HOME/go/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
 source .venv/bin/activate
-python -m netsec_control_plane --host 127.0.0.1 --port 8000
+bash deploy/scripts/kali/start-control-plane.sh
 ```
 
-Open `http://127.0.0.1:8000/app/`. Configure models, secrets, MCP connectors and Knowledge services from Web Settings. A production-shaped Knowledge setup can then be prepared with:
+Open `http://127.0.0.1:8000/app/`. Configure model providers, Role model
+routes, MCP connectors and Knowledge services from Web Settings.
+
+The production-shaped Knowledge and MCP preparation path is:
 
 ```bash
 bash deploy/scripts/kali/bootstrap-knowledge-stack.sh bootstrap
 bash deploy/scripts/kali/bootstrap-mcp-connectors.sh bootstrap
-```
-
-Start the control plane, then discover and import MCP schemas with:
-
-```bash
 bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe
 ```
 
-The Kali profile enables the connectors, but discovered tools stay hidden from the LLM until their concrete schemas are reviewed in Web Settings. Optional MCP credentials are stored in the ignored `runtime/secrets/mcp-connectors.env` file instead of requiring shell exports. Database/embedding/search/graph changes made later in Web Settings remain restart-bound; the initial PostgreSQL/pgvector migration is already applied by the bootstrap. After restart, test each connection, import the prepared Knowledge bundles and review graph candidates.
+The Kali profile enables connectors, but discovered tools stay hidden from the
+model until their concrete schemas are reviewed in Web Settings. Optional MCP
+credentials belong in the ignored `runtime/secrets/mcp-connectors.env` file.
+Database, Embedding, search, graph and model-route changes made later in Web
+Settings remain restart-bound; the initial PostgreSQL/pgvector migration is
+already applied by bootstrap.
+
+## Release package
+
+On Windows, build Web, run the relevant gates, then package the exact commit:
+
+```powershell
+npm --prefix apps/web run build
+powershell -ExecutionPolicy Bypass -File deploy/scripts/host/prepare-runtime-v3-kali-release.ps1
+powershell -ExecutionPolicy Bypass -File deploy/scripts/host/package-runtime-v3-for-kali.ps1
+```
+
+On Kali, verify the archive before installing or starting anything:
+
+```bash
+unzip <package>.zip -d netsec-agent-runtime-v3
+cd netsec-agent-runtime-v3
+bash deploy/scripts/kali/verify-package.sh --strict-clean
+```
+
+`verify-package.sh` is read-only and does not install packages, start services,
+call models, or run tools.

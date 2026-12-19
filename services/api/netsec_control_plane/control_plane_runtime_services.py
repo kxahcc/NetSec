@@ -21,10 +21,7 @@ from netsec_v2_contracts import (
     ContractViolation,
     AgentGraphRunRecord,
 )
-from netsec_web_intel_agent import (
-    LocalPassiveCommandRunner,
-    LocalWebSurfaceCommandRunner,
-)
+from netsec_web_intel_agent import LocalWebSurfaceCommandRunner
 from .agent_runtime import (
     AgentRuntimeSession,
     AgentRuntimeSnapshot,
@@ -717,13 +714,12 @@ _MAX_HOST_TARGET_INPUT_EVIDENCE_IDS = 256
 
 def _snapshot_config_before_change(*, active_config_snapshot_store) -> None:
     for path in (
-        Path.cwd() / "configs" / "runtime.defaults.yaml",
-        Path.cwd() / "configs" / "tool-registry.yaml",
+        Path.cwd() / "configs" / "shared" / "runtime.defaults.yaml",
+        Path.cwd() / "configs" / "shared" / "tool-registry.yaml",
         Path.cwd() / "runtime" / "config" / "model-provider.json",
         Path.cwd() / "runtime" / "config" / "mcp-connectors.yaml",
         Path.cwd() / "runtime" / "config" / "system.json",
         Path.cwd() / "runtime" / "config" / "agent-runtime.json",
-        Path.cwd() / "runtime" / "config" / "subagent-profiles.json",
     ):
         try:
             active_config_snapshot_store.snapshot(path)
@@ -1059,7 +1055,7 @@ def current_engagement_readiness(engagement_id: str, *, active_knowledge_catalog
         model_provider=model_provider,
         model_provider_error=model_provider_error,
         role_profiles=role_profiles,
-        passive_tools=LocalPassiveCommandRunner().inspect_tools(),
+        passive_tools=(),
         web_surface_tools=LocalWebSurfaceCommandRunner().inspect_tools(),
         approved_skill_count=len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
         skill_draft_count=len(active_skill_draft_store.list_draft_records()),

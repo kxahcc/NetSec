@@ -19,7 +19,6 @@ from .route_engagements_reports import register_engagement_report_routes
 from .route_engagements_roe import register_engagement_roe_routes
 from .route_engagements_spa_snapshots import register_engagement_spa_snapshot_routes
 from .route_engagements_stage1 import register_engagement_stage1_routes
-from .route_engagements_stage_gates import register_engagement_stage_gate_routes
 from .route_engagements_test_identities import register_engagement_test_identity_routes
 from .route_engagements_web_traffic import register_engagement_web_traffic_routes
 from .route_engagements_zap_proxy import register_engagement_zap_proxy_routes
@@ -135,12 +134,6 @@ def register_engagement_feature_routes(
     register_engagement_canary_routes(
         app,
         active_canary_store=runtime.active_canary_store,
-        active_store=runtime.active_store,
-    )
-    register_engagement_stage_gate_routes(
-        app,
-        active_capability_telemetry_store=runtime.active_capability_telemetry_store,
-        active_stage_gate_store=runtime.active_stage_gate_store,
         active_store=runtime.active_store,
     )
     register_engagement_asset_routes(

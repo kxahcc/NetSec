@@ -35,7 +35,7 @@ class _ExternalMCPClient:
 
 
 def _runtime(tmp_path: Path, responses: list[dict[str, Any]]) -> tuple[_TaskToolRuntime, _ExternalMCPClient]:
-    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "shared" / "runtime.defaults.yaml").read_text(encoding="utf-8")
     config_path = tmp_path / "runtime.yaml"
     config_path.write_text(
         config_text.replace(
@@ -55,7 +55,7 @@ def _runtime(tmp_path: Path, responses: list[dict[str, Any]]) -> tuple[_TaskTool
             engagement_id="eng-external-mcp-gateway",
             actor_id="agent-worker-test",
             config_path=str(config_path),
-            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
             execute_tools=True,
         ),
         task={

@@ -77,7 +77,12 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # Its individual endpoints and authorization boundaries are asserted by
 # test_runtime_v3_product_api.py, so the included-router drift alarm advances
 # once for the new product surface.
-_EXPECTED_ROUTE_COUNT = 349
+# Pre-R4 V2 retirement deletes the stage-gate, subagent-profile, playbook,
+# passive-discovery and probe-spec route families (14 route entries). These
+# were V2 workflow entrypoints, not V3 capabilities; their replacements are
+# the declarative Runtime V3 presets/domain-agent catalog, WorkSession run
+# lifecycle and capability-pack execution path.
+_EXPECTED_ROUTE_COUNT = 335
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -87,7 +92,6 @@ _CRITICAL_PATHS = (
     "/engagements",
     "/knowledge:search",
     "/evidence-learning:lookup",
-    "/probe-specs",
     "/model-provider/v3-roles",
     "/runtime-v3/runs",
     "/runtime-v3/engagements/{engagement_id}/runs",
@@ -131,3 +135,18 @@ def test_create_app_exposes_full_route_surface() -> None:
         for path in paths
     )
     assert not any(path.endswith(":run-capability-probes") for path in paths)
+    assert not {
+        "/playbooks",
+        "/playbooks/{playbook_id}/runs",
+        "/subagent-profiles",
+        "/subagent-profiles/{profile_id}",
+        "/engagements/{engagement_id}/stage-gates",
+        "/engagements/{engagement_id}/stage-gates/{stage}",
+        "/engagements/{engagement_id}/stage-gates:evaluate",
+        "/engagements/{engagement_id}/passive-discovery:run",
+        "/web-intel/passive-discovery/tools",
+        "/probe-specs",
+        "/probe-specs:candidates",
+        "/probe-specs:candidates/{candidate_id}:approve",
+        "/probe-specs:candidates/{candidate_id}:reject",
+    } & paths

@@ -57,7 +57,7 @@ SERVICE_DIRS = (
     *V2_RUNTIME_DIRS,
 )
 SCAN_DIRS = (*SERVICE_DIRS, ROOT / "tests", ROOT / "scripts")
-CONFIG_FILES = (ROOT / "configs" / "runtime.defaults.yaml", ROOT / "configs" / "tool-policy.yaml")
+CONFIG_FILES = (ROOT / "configs" / "shared" / "runtime.defaults.yaml", ROOT / "configs" / "shared" / "tool-policy.yaml")
 
 # Names that are legitimately referenced indirectly (framework hooks, dunders,
 # pytest fixtures, module re-export tables) and would be noise here.

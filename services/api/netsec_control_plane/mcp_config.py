@@ -247,7 +247,7 @@ class LocalMCPConnectorConfigStore:
         defaults_path: Path | None = None,
     ) -> None:
         repo_root = Path(__file__).resolve().parents[3]
-        resolved_defaults_path = defaults_path or repo_root / "configs" / "runtime.defaults.yaml"
+        resolved_defaults_path = defaults_path or repo_root / "configs" / "shared" / "runtime.defaults.yaml"
         self.defaults_path = (
             resolved_defaults_path
             if resolved_defaults_path.is_absolute()

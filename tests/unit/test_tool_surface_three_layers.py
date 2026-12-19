@@ -36,8 +36,8 @@ from netsec_control_plane.tool_capabilities import (  # noqa: E402
     build_agent_tool_catalog,
 )
 
-_TOOLS_PATH = str(ROOT / "configs" / "tool-registry.yaml")
-_MCP_PATH = str(ROOT / "configs" / "runtime.defaults.yaml")
+_TOOLS_PATH = str(ROOT / "configs" / "shared" / "tool-registry.yaml")
+_MCP_PATH = str(ROOT / "configs" / "shared" / "runtime.defaults.yaml")
 
 
 def _payload(role: str) -> list[str]:
@@ -130,7 +130,7 @@ def test_the_payload_does_not_grow_back_into_the_catalogue() -> None:
     }
     from agent.core.tool_registry import ToolRegistry
 
-    registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+    registry = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml"))
     resident = _direct_model_tools(
         envelope={**base, "resident_tool_core": True}, registry=registry, cap=RESIDENT_TOOL_CAP
     )
@@ -193,7 +193,7 @@ def test_a_policy_refusal_names_the_constraint_and_the_way_forward() -> None:
     from agent.core.policy import PolicyEngine
     from agent.core.tool_registry import ToolRegistry
 
-    registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+    registry = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml"))
     tool = registry.get("nmap_scan")
     engine = PolicyEngine(
         scope=Scope(allowed_hosts=("example.test",)), mode="open_mode", stage="asm"
@@ -257,7 +257,7 @@ def test_the_guidance_does_not_route_classes_to_registered_tools() -> None:
     from netsec_legacy_v2_runtime.runner_helpers import TOOL_SELECTION_HINTS
 
     document = yaml.safe_load(
-        (ROOT / "configs" / "tool-registry.yaml").read_text(encoding="utf-8")
+        (ROOT / "configs" / "shared" / "tool-registry.yaml").read_text(encoding="utf-8")
     ) or {}
     registered = {
         str(row.get("id") or "") for row in (document.get("tools") or ()) if isinstance(row, dict)

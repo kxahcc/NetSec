@@ -41,12 +41,14 @@ _FILES = {
     / "agent-framework"
     / "netsec_agent_framework"
     / "__init__.py",
-    "configs/runtime-v3-environment-profiles.yaml": ROOT
+    "configs/runtime-v3/environment-profiles.yaml": ROOT
     / "configs"
-    / "runtime-v3-environment-profiles.yaml",
-    "configs/runtime-v3-domain-agents.yaml": ROOT
+    / "runtime-v3"
+    / "environment-profiles.yaml",
+    "configs/runtime-v3/domain-agents.yaml": ROOT
     / "configs"
-    / "runtime-v3-domain-agents.yaml",
+    / "runtime-v3"
+    / "domain-agents.yaml",
     "README.md": ROOT / "deploy" / "runtime-v3" / "portable" / "README.md",
     "Dockerfile": ROOT / "deploy" / "runtime-v3" / "portable" / "Dockerfile",
     "entrypoint.sh": ROOT / "deploy" / "runtime-v3" / "portable" / "entrypoint.sh",

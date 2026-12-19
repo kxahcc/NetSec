@@ -387,14 +387,6 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  subagentProfiles: () => requestJson("/subagent-profiles"),
-  updateSubagentProfile: (profileId: string, body: unknown) =>
-    requestJson(`/subagent-profiles/${encodeURIComponent(profileId)}`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  resetSubagentProfile: (profileId: string) =>
-    requestJson(`/subagent-profiles/${encodeURIComponent(profileId)}`, { method: "DELETE" }),
   agentRuntimeConfig: () => requestJson("/agent-runtime-config"),
   updateAgentRuntimeConfig: (body: unknown) =>
     requestJson("/agent-runtime-config", {
@@ -765,12 +757,6 @@ export const api = {
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-assessment`),
   asmDepth: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/asm-depth`),
-  passiveDiscovery: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/passive-discovery:run`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  passiveDiscoveryTools: () => requestJson("/web-intel/passive-discovery/tools"),
   webSurfaceTools: () => requestJson("/web-intel/web-surface/tools"),
   probeWebSurface: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-surface:probe`, {
@@ -1077,19 +1063,10 @@ export const api = {
     requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
   rejectEvidenceLearning: (entryId: string) =>
     requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
-  probeSpecs: () => requestJson("/probe-specs"),
-  probeSpecCandidates: () => requestJson("/probe-specs:candidates"),
-  approveProbeSpecCandidate: (candidateId: string) =>
-    requestJson(`/probe-specs:candidates/${encodeURIComponent(candidateId)}:approve`, { method: "POST" }),
-  rejectProbeSpecCandidate: (candidateId: string) =>
-    requestJson(`/probe-specs:candidates/${encodeURIComponent(candidateId)}:reject`, { method: "POST" }),
   rollbackConfig: (snapshotId: string) =>
     requestJson(`/config/audit/${encodeURIComponent(snapshotId)}:rollback`, { method: "POST" }),
   modelDiscovery: () => requestJson("/model-discovery"),
   modelPricing: () => requestJson("/model-pricing"),
-  playbooks: () => requestJson("/playbooks"),
-  playbookRuns: (playbookId: string) =>
-    requestJson(`/playbooks/${encodeURIComponent(playbookId)}/runs`),
   regression: () => requestJson("/regression"),
   runRegression: (body: unknown) => requestJson("/regression:run", { method: "POST", body: JSON.stringify(body) }),
   regressionRuns: () => requestJson("/regression/runs"),

@@ -23,7 +23,7 @@ DOMAIN_AGENT_SCHEMA_VERSION = "netsec.runtime_v3_domain_agents/2"
 LEGACY_DOMAIN_AGENT_SCHEMA_VERSIONS = frozenset(
     {"netsec.runtime_v3_domain_agents/1"}
 )
-CONFIG_RELATIVE_PATH = Path("configs") / "runtime-v3-domain-agents.yaml"
+CONFIG_RELATIVE_PATH = Path("configs") / "runtime-v3" / "domain-agents.yaml"
 _TASK_TYPES = frozenset(get_args(TaskSpec.model_fields["task_type"].annotation))
 
 

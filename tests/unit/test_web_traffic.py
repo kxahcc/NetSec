@@ -380,7 +380,7 @@ def test_url_allowed_by_scope_accepts_paths_under_a_full_url_root() -> None:
 
 def test_web_traffic_tools_registered_in_registry() -> None:
     registry = ToolRegistry.from_file(
-        Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"
+        Path(__file__).resolve().parents[2] / "configs" / "shared" / "tool-registry.yaml"
     )
     replay = registry.get("http_replay")
     assert replay is not None

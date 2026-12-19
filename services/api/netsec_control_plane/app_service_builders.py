@@ -58,9 +58,6 @@ from .system_config import (
 from .agent_runtime_config import (
     LocalAgentRuntimeConfigStore,
 )
-from .subagent_profile_config import (
-    LocalSubagentProfileConfigStore,
-)
 from .test_identities import (
     TestIdentityStore,
 )
@@ -90,9 +87,6 @@ from .api_contracts import (
 )
 from .proxy_bridge import (
     ProxySessionStore,
-)
-from .stage_gates import (
-    StageGateStore,
 )
 from .roe import (
     RoEStore,
@@ -406,9 +400,6 @@ def _build_core_services(
     active_agent_runtime_config_store = LocalAgentRuntimeConfigStore(
         active_settings.agent_runtime_config_path
     )
-    active_subagent_profile_config_store = LocalSubagentProfileConfigStore(
-        active_settings.subagent_profile_config_path
-    )
     active_test_identity_store = TestIdentityStore(active_settings.test_identities_path)
     active_channel_journal_store = ChannelJournalStore(
         active_settings.channel_journal_path
@@ -429,7 +420,6 @@ def _build_core_services(
         active_settings.browser_sessions_path
     )
     active_cve_intel_store = CveIntelStore(active_settings.cve_intel_path)
-    active_stage_gate_store = StageGateStore(active_settings.stage_gates_path)
     active_roe_store = RoEStore(active_settings.roe_path)
     active_capability_telemetry_store = CapabilityTelemetryStore(
         active_settings.capability_telemetry_path
@@ -517,7 +507,6 @@ def _build_core_services(
         active_skill_lifecycle_store=active_skill_lifecycle_store,
         active_system_config_store=active_system_config_store,
         active_agent_runtime_config_store=active_agent_runtime_config_store,
-        active_subagent_profile_config_store=active_subagent_profile_config_store,
         active_test_identity_store=active_test_identity_store,
         active_channel_journal_store=active_channel_journal_store,
         active_canary_store=active_canary_store,
@@ -525,7 +514,6 @@ def _build_core_services(
         active_poc_store=active_poc_store,
         active_browser_session_store=active_browser_session_store,
         active_cve_intel_store=active_cve_intel_store,
-        active_stage_gate_store=active_stage_gate_store,
         active_roe_store=active_roe_store,
         active_capability_telemetry_store=active_capability_telemetry_store,
         active_learning_loop_store=active_learning_loop_store,

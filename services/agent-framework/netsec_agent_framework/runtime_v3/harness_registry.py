@@ -34,7 +34,7 @@ from .domain_agents import (
 
 
 PRESET_SCHEMA_VERSION = "netsec.runtime_v3_presets/1"
-PRESET_CONFIG_RELATIVE_PATH = Path("configs") / "runtime-v3-presets.yaml"
+PRESET_CONFIG_RELATIVE_PATH = Path("configs") / "runtime-v3" / "presets.yaml"
 CORE_MAIN_AGENT_ROLE = "main_agent"
 CORE_MAIN_AGENT_PROFILE_ID = "runtime-v3-main-agent"
 

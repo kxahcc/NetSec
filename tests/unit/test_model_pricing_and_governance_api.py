@@ -137,7 +137,7 @@ def test_governance_lists_baseline_as_approved(monkeypatch, tmp_path) -> None:
     import json as _json
     from pathlib import Path as _Path
 
-    baseline = _Path(__file__).resolve().parents[2] / "configs" / "cve-curated.json"
+    baseline = _Path(__file__).resolve().parents[2] / "configs" / "shared" / "cve-curated.json"
     monkeypatch.setenv("NETSEC_CVE_CURATED_PATH", str(baseline))
     monkeypatch.setenv("NETSEC_PAYLOAD_LIBRARY_PATH", str(_Path(__file__).resolve().parents[2] / "configs" / "payload-library.json"))
     learned = tmp_path / "cve-learned.json"

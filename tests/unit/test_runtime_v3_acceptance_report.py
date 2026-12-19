@@ -267,7 +267,7 @@ def _events(*, leave_mutation_pending: bool = False) -> tuple[RunEvent, ...]:
 
 def _baselines() -> tuple[dict, dict, dict]:
     runtime = json.loads(
-        (ROOT / "configs" / "runtime-v3-metrics-baseline.json").read_text(encoding="utf-8")
+        (ROOT / "tests" / "fixtures" / "runtime-v3" / "metrics-baseline.json").read_text(encoding="utf-8")
     )
     capability = json.loads(
         (ROOT / "docs" / "gates" / "release-capability-baseline.json").read_text(
@@ -275,7 +275,7 @@ def _baselines() -> tuple[dict, dict, dict]:
         )
     )
     manifest = {
-        "schema_version": "netsec.v2.kali_package_manifest/1",
+        "schema_version": "netsec.kali_package_manifest/1",
         "package_name": "netsec-agent-test.zip",
         "archive_sha256": "b" * 64,
         "source": {
@@ -457,7 +457,7 @@ def test_report_cli_collects_from_runtime_v3_sqlite_into_gate_artifacts(
             "--profile",
             "dvwa",
             "--runtime-baseline",
-            str(ROOT / "configs" / "runtime-v3-metrics-baseline.json"),
+            str(ROOT / "tests" / "fixtures" / "runtime-v3" / "metrics-baseline.json"),
             "--capability-baseline",
             str(ROOT / "docs" / "gates" / "release-capability-baseline.json"),
             "--output-dir",

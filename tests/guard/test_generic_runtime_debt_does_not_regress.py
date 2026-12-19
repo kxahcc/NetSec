@@ -100,7 +100,7 @@ def test_category_fanout_runtime_is_physically_retired() -> None:
         ROOT / "services" / "api" / "netsec_control_plane" / "subagent_parallel.py"
     ).exists()
     app = _source("services/api/netsec_control_plane/app.py")
-    config = _source("configs/runtime.defaults.yaml")
+    config = _source("configs/shared/runtime.defaults.yaml")
     assert not (
         ROOT
         / "services"

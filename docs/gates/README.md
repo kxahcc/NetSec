@@ -11,3 +11,6 @@ without updating all callers in the same commit.
 - `runtime-ownership-audit.json`
 - `g2-mechanism-acceptance.json`
 
+Only machine-consumed gate JSON remains here. V2-era narrative gate documents
+were moved to `ref/docs-archive/v2/gates/`; test-only manifests and metric
+baselines live under `tests/fixtures/runtime-v3/`, not in `configs/`.

@@ -65,7 +65,7 @@ def test_registry_source_is_cached_by_file_signature(tmp_path: Path, monkeypatch
     from agent.core.tool_registry import ToolRegistry
 
     path = tmp_path / "tools.yaml"
-    shutil.copyfile(ROOT / "configs" / "tool-registry.yaml", path)
+    shutil.copyfile(ROOT / "configs" / "shared" / "tool-registry.yaml", path)
     calls = 0
     original_from_file = ToolRegistry.from_file
 

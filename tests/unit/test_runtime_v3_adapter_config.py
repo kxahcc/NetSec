@@ -16,7 +16,7 @@ from netsec_control_plane.runtime_v3_adapters import (  # noqa: E402
 
 
 def test_checked_in_adapter_catalog_loads_without_core_code_changes() -> None:
-    registry = load_adapter_registry(ROOT / "configs" / "runtime-v3-adapters.yaml")
+    registry = load_adapter_registry(ROOT / "configs" / "runtime-v3" / "adapters.yaml")
 
     with pytest.raises(KeyError):
         registry.compile("not-configured", task_id="task-missing")

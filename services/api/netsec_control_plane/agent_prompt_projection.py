@@ -266,7 +266,7 @@ def _build_agent_prompt_brief(
     conversation_memory: ConversationMemorySnapshot | None = None,
     tool_catalog: AgentToolCapabilityCatalog | None = None,
     context_plan: AgentContextPackPlan | None = None,
-    mcp_servers_path: str = "configs/runtime.defaults.yaml",
+    mcp_servers_path: str = "configs/shared/runtime.defaults.yaml",
     skill_selection: Any = None,
     obligation_workspace: Mapping[str, Any] | None = None,
 ) -> AgentPromptBrief:

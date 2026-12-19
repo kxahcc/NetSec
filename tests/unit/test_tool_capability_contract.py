@@ -22,7 +22,7 @@ from netsec_control_plane.tool_capabilities import (  # noqa: E402
 )
 
 
-REGISTRY = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+REGISTRY = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml"))
 
 
 def test_registry_tools_declare_capability_evidence_and_mutation_contracts() -> None:
@@ -76,7 +76,7 @@ def test_catalog_rows_carry_structured_capability_contracts() -> None:
     catalog = build_agent_tool_catalog(
         agent_role="host_pentest",
         current_phase="l3_safe_validation",
-        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
         mcp_servers_path=str(ROOT / "runtime" / "config" / "mcp-connectors.yaml"),
     )
     rows = {

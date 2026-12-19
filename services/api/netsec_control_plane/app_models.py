@@ -58,9 +58,6 @@ from netsec_v2_contracts import (
 from netsec_web_intel_agent import DiscoveredAsset
 
 from netsec_web_intel_agent import (
-    PassiveDiscoveryProfile,
-    PassiveDiscoveryRunResult,
-    PassiveToolAvailability,
     WebSurfaceProbeCommand,
     WebSurfaceProbeProfile,
     WebSurfaceProbeRunResult,
@@ -79,8 +76,6 @@ from .agent_runtime import (
     AgentRuntimeTask,
     AgentRuntimeWorkerReportResponse,
 )
-
-from .subagent_profiles import SubagentProfileRegistry
 
 from .conversation_memory import (
     ConversationMemorySnapshot,
@@ -229,9 +224,6 @@ __all__ = [
     'OperatorConversationTurn',
     'OperatorIntakeCommitResponse',
     'OperatorIntakeHistoryResponse',
-    'PassiveDiscoveryRequest',
-    'PassiveDiscoveryResponse',
-    'PassiveToolAvailabilityResponse',
     'QuotaAdjustmentRequest',
     'QuotaAdjustmentResponse',
     'QuotaStateResponse',
@@ -268,9 +260,6 @@ __all__ = [
     'WebSurfaceProbeRequest',
     'WebSurfaceProbeResponse',
     'WebSurfaceToolAvailabilityResponse',
-    '_SUBAGENT_AGENT_ROLES',
-    '_SUBAGENT_PROFILE_REGISTRY',
-    '_SUBAGENT_WORKER_KINDS',
     'ReportConfigUpdateRequest',
     '_AppScopedViewCache',
 ]
@@ -648,7 +637,6 @@ class AgentRuntimeDispatchRequest(BaseModel):
     worker_id_prefix: str = Field(default="dispatcher", min_length=1, max_length=80)
     dry_run: bool = True
     ingest_passive_candidates: bool = True
-    passive_profile: PassiveDiscoveryProfile | None = None
     web_surface_profile: WebSurfaceProbeProfile | None = None
     include_mission_reports: bool = True
     reason: str = Field(default="run explicit maintenance runtime workers", max_length=800)
@@ -1546,11 +1534,6 @@ class OperatorIntakeHistoryResponse(BaseModel):
     conversation_tail: tuple[OperatorConversationTurn, ...] = Field(default_factory=tuple)
     context_cache: AgentContextCacheSnapshot
 
-class PassiveToolAvailabilityResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    tools: tuple[PassiveToolAvailability, ...]
-
 class WebSurfaceToolAvailabilityResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -2052,21 +2035,6 @@ class HandoffPreviewRequest(BaseModel):
         ),
     )
 
-class PassiveDiscoveryRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    profile: PassiveDiscoveryProfile = Field(default_factory=PassiveDiscoveryProfile)
-    ingest_candidates: bool = False
-    actor_id: str = Field(default="web_asset_agent", min_length=1)
-
-class PassiveDiscoveryResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    engagement_id: str
-    run: PassiveDiscoveryRunResult
-    ingestion: AssetIngestionResponse | None = None
-    event: AgentEvent
-
 class WebSurfaceProbeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -2246,41 +2214,6 @@ HOST_AGENT_INTEGRATION_ENV_KEYS = (
     "NETSEC_NETWORK_CONTEXT_UNTRUSTED_BY_DEFAULT",
     "NETSEC_NETWORK_CONTEXT_TTL_SECONDS",
 )
-
-_SUBAGENT_AGENT_ROLES = frozenset(
-    {
-        "supervisor",
-        "web_asset_intelligence",
-        "host_pentest",
-        "knowledge",
-        "skill_distiller",
-        "skill_reviewer",
-        "evidence_judge",
-        "subagent",
-    }
-)
-
-_SUBAGENT_WORKER_KINDS = frozenset(
-    {
-        "supervisor",
-        "passive_recon",
-        "dns_ownership",
-        "web_surface",
-        "technology_waf",
-        "attack_correlator",
-        "safe_validation",
-        "host_handoff",
-        "host_pentest",
-        "knowledge_retriever",
-        "skill_loader",
-        "skill_distiller",
-        "skill_reviewer",
-        "evidence_judge",
-        "subagent",
-    }
-)
-
-_SUBAGENT_PROFILE_REGISTRY: SubagentProfileRegistry | None = None
 
 class ReportConfigUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

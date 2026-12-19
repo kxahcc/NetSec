@@ -19,10 +19,7 @@ from netsec_knowledge_service import (
     KnowledgeQuery,
     KnowledgeStatus,
 )
-from netsec_web_intel_agent import (
-    LocalPassiveCommandRunner,
-    LocalWebSurfaceCommandRunner,
-)
+from netsec_web_intel_agent import LocalWebSurfaceCommandRunner
 from .conversation_memory import (
     ConversationMemoryQuery,
     build_conversation_memory_snapshot,
@@ -283,7 +280,6 @@ def register_system_routes(
         except Exception as exc:
             skill_draft_count = 0
             skill_draft_error = str(exc)
-        passive_tools = _cached_stage("passive_tools", 300.0, lambda: LocalPassiveCommandRunner().inspect_tools())
         web_tools = _cached_stage("web_tools", 300.0, lambda: LocalWebSurfaceCommandRunner().inspect_tools())
         mcp_status = _cached_stage("mcp_connectors", 60.0, active_mcp_connector_store.response)
         tool_inventory = _cached_stage(
@@ -464,8 +460,6 @@ def register_system_routes(
                 ),
                 "external_mcp_total": int(tool_inventory.metrics.get("external_mcp_total") or 0),
                 "external_mcp_callable": int(tool_inventory.metrics.get("external_mcp_callable") or 0),
-                "passive_total": len(passive_tools),
-                "passive_available": sum(1 for item in passive_tools if item.available),
                 "web_total": len(web_tools),
                 "web_available": sum(1 for item in web_tools if item.available),
                 "missing_count": missing_tool_count,

@@ -57,7 +57,7 @@ def test_the_override_reaches_the_config_the_adapters_read(monkeypatch, tmp_path
 
     from agent.core.config import load_app_config
 
-    config = load_app_config("configs/runtime.defaults.yaml")
+    config = load_app_config("configs/shared/runtime.defaults.yaml")
     assert config.integrations.burp.enabled is True
     assert config.integrations.burp.base_url == "http://127.0.0.1:9999"
     # Untouched integrations keep their committed defaults.
@@ -71,7 +71,7 @@ def test_applying_environment_makes_the_key_visible_to_the_adapter(monkeypatch, 
     monkeypatch.delenv("NETSEC_BURP_API_KEY", raising=False)
 
     applied = local_integrations.apply_local_integration_environment(
-        runtime_config_path="configs/runtime.defaults.yaml",
+        runtime_config_path="configs/shared/runtime.defaults.yaml",
         secret_values={"NETSEC_BURP_API_KEY": "operator-key"},
     )
 
@@ -81,7 +81,7 @@ def test_applying_environment_makes_the_key_visible_to_the_adapter(monkeypatch, 
 
     # Deleting the credential must also remove it from the adapter's world.
     local_integrations.apply_local_integration_environment(
-        runtime_config_path="configs/runtime.defaults.yaml",
+        runtime_config_path="configs/shared/runtime.defaults.yaml",
         secret_values={"NETSEC_BURP_API_KEY": ""},
     )
     assert "NETSEC_BURP_API_KEY" not in os.environ

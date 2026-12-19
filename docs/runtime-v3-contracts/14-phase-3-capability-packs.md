@@ -292,7 +292,7 @@ selection is supplied as data; task type does not add a kernel branch.
 
 ## Domain Agent surfaces
 
-The checked-in `configs/runtime-v3-domain-agents.yaml` is declarative profile
+The checked-in `configs/runtime-v3/domain-agents.yaml` is declarative profile
 data, not a workflow:
 
 - web, API, whitebox, cryptography, reverse, forensics, CTF and host each select

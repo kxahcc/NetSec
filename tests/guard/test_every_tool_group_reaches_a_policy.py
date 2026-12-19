@@ -40,7 +40,7 @@ from netsec_control_plane import tool_capabilities as capabilities  # noqa: E402
 from netsec_control_plane.app_helpers import _build_agent_safety_policy  # noqa: E402
 from netsec_v2_contracts import RiskMode, ScopePolicySnapshot  # noqa: E402
 
-TOOLS_PATH = ROOT / "configs" / "tool-registry.yaml"
+TOOLS_PATH = ROOT / "configs" / "shared" / "tool-registry.yaml"
 
 #: group -> the LLM-visible tools that map to it, where no mode can reach it.  Empty since
 #: the modes stopped naming hand-written lists: the 26 groups that used to sit here (52

@@ -34,7 +34,7 @@ from netsec_control_plane import tool_capabilities as capabilities  # noqa: E402
 from netsec_control_plane.app_helpers import _build_agent_safety_policy  # noqa: E402
 from netsec_v2_contracts import RiskMode, ScopePolicySnapshot  # noqa: E402
 
-TOOLS_PATH = ROOT / "configs" / "tool-registry.yaml"
+TOOLS_PATH = ROOT / "configs" / "shared" / "tool-registry.yaml"
 
 #: The only group a mode may block without the operator saying so: targeting outside the
 #: engagement's allowed roots is the scope statement itself, i.e. the operator's own RoE.

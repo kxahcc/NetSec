@@ -327,7 +327,7 @@ def test_tool_normalizer_never_invents_facts_without_evidence_or_structure() -> 
 
 def test_every_proof_contract_candidate_tool_is_registered() -> None:
     registry = yaml.safe_load(
-        (ROOT / "configs" / "tool-registry.yaml").read_text(encoding="utf-8")
+        (ROOT / "configs" / "shared" / "tool-registry.yaml").read_text(encoding="utf-8")
     )
     registered = {str(row["id"]) for row in registry["tools"]}
     registered.update(

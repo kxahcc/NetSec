@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-REGISTRY = Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"
+REGISTRY = Path(__file__).resolve().parents[2] / "configs" / "shared" / "tool-registry.yaml"
 _TOOL_HEADER = re.compile(r"^\s+-\s+id:\s*(\S+)")
 
 

@@ -106,7 +106,7 @@ fi
 if [ "${NETSEC_SKIP_WEB_BUILD:-0}" != "1" ] && [ "$WEB_BUILD_REQUIRED" = "1" ]; then
   if command -v npm >/dev/null 2>&1; then
     if [ ! -d apps/web/node_modules ]; then
-      echo "frontend dependencies are missing in this package; run bootstrap-v2-control-plane.sh or link a trusted apps/web/node_modules before starting" >&2
+      echo "frontend dependencies are missing in this package; run bootstrap-control-plane.sh or link a trusted apps/web/node_modules before starting" >&2
       exit 7
     fi
     echo "frontend source is newer than apps/web/dist; rebuilding operator console" >&2

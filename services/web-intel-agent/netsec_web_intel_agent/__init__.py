@@ -38,7 +38,6 @@ from .passive_discovery import (
     parse_subfinder_jsonl,
     passive_seed_from_scope,
 )
-from .passive_runner import LocalPassiveCommandRunner, PassiveToolAvailability, PassiveToolExecutionPolicy
 from .technology import (
     TechnologyToken,
     canonical_product,
@@ -85,7 +84,6 @@ __all__ = [
     "DiscoveredAsset",
     "BoundaryAssessment",
     "is_subdomain",
-    "LocalPassiveCommandRunner",
     "LocalWebSurfaceCommandRunner",
     "NucleiSafeTemplatePolicy",
     "WebAgentContextSummary",
@@ -102,8 +100,6 @@ __all__ = [
     "PassiveDiscoveryRunResult",
     "PassiveDiscoverySeed",
     "PassiveDiscoveryWorker",
-    "PassiveToolAvailability",
-    "PassiveToolExecutionPolicy",
     "WebSurfaceProbeAssetResult",
     "WebSurfaceProbeCommand",
     "WebSurfaceProbeCommandResult",

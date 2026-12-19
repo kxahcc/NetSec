@@ -814,7 +814,7 @@ failed slice even if the toy task passes.
 
 Implemented agent-facing slices:
 
-- `configs/runtime-v3-domain-agents.yaml` defines role, mission, Skill,
+- `configs/runtime-v3/domain-agents.yaml` defines role, mission, Skill,
   tool-policy, context/reflection and memory data for web, API, whitebox,
   cryptography, reverse, forensics, CTF and host;
 - profiles and Skills are versioned/hash-bound and selected only when the task or

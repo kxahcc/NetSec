@@ -32,7 +32,6 @@ from netsec_control_plane.notifications import (  # noqa: E402
     dispatch_notifications,
     ensure_default_notification_rules,
 )
-from netsec_control_plane.playbooks import summarize_playbook_runs  # noqa: E402
 from netsec_control_plane.regression_suite import (  # noqa: E402
     evaluate_regression_case,
     load_regression_suite,
@@ -107,20 +106,6 @@ def test_g54_worker_registry_heartbeat_leader_and_suggestion() -> None:
     assert registry.leader().worker_id == "w1"
     assert registry.suggested_worker("host_pentest").worker_id == "w1"
     assert registry.heartbeat("w1") is not None
-
-
-def test_g55_playbook_defaults_are_read_only() -> None:
-    store = InMemoryControlPlaneStore()
-    client = TestClient(create_app(store=store))
-    engagement_id = "eng-playbook"
-    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
-    playbooks = client.get("/playbooks").json()["playbooks"]
-    assert any(item["playbook_id"] == "web-login-validation" for item in playbooks)
-    response = client.post(
-        "/playbooks/web-login-validation:run",
-        json={"engagement_id": engagement_id, "context": {"url": "http://127.0.0.1:8080/app"}, "actor_id": "operator"},
-    )
-    assert response.status_code == 405
 
 
 def test_g56_regression_suite_loads_and_summarizes() -> None:
@@ -293,35 +278,6 @@ def test_phase_i_api_smoke(tmp_path) -> None:
     assert client.get("/regression").status_code == 200
     assert client.get("/regression/runs").status_code == 200
     assert client.get("/auth/status").status_code == 200
-
-
-def test_g55_playbook_runs_success_rate() -> None:
-    events = (
-        SimpleNamespace(
-            event_type="playbook.run_started",
-            payload={"playbook_id": "p1", "playbook_name": "P1", "version": "1.0"},
-        ),
-        SimpleNamespace(
-            event_type="agent_runtime.worker_reported",
-            payload={
-                "status": "completed",
-                "metadata": {"playbook_id": "p1", "playbook_step_index": 0},
-            },
-        ),
-        SimpleNamespace(
-            event_type="agent_runtime.worker_reported",
-            payload={
-                "status": "failed",
-                "metadata": {"playbook_id": "p1", "playbook_step_index": 1},
-            },
-        ),
-    )
-    summary = summarize_playbook_runs(events)
-    row = summary["runs"][0]
-    assert row["run_count"] == 1
-    assert row["completed"] == 1
-    assert row["failed"] == 1
-    assert row["success_rate"] == 0.5
 
 
 def test_g56_regression_does_not_pass_on_prose_alone() -> None:

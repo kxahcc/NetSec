@@ -65,7 +65,7 @@ def _skill_manifest(
             "authorized_scope": True,
             "target_reconfirmation": True,
             "human_gate_for_high_risk": True,
-            "same_tool_registry": "configs/tool-registry.yaml",
+            "same_tool_registry": "configs/shared/tool-registry.yaml",
         },
         "safety": [
             "Use only inside the authorized local lab.",

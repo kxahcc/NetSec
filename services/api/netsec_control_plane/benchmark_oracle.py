@@ -181,10 +181,6 @@ DISCOVERY_PATHS: tuple[str, ...] = (
     "/health",
 )
 
-_DEFAULT_PROFILE_FILE = "configs/benchmark-profiles.yaml"
-_OPERATOR_PROFILE_FILE = "runtime/config/benchmark-profiles.yaml"
-
-
 @dataclass(frozen=True)
 class OracleContract:
     """How an oracle wants its submission shaped, and how it states success."""
@@ -997,73 +993,6 @@ def _dedupe_mappings(items: Sequence[Any]) -> list[dict[str, Any]]:
         seen.add(key)
         rows.append(item)
     return rows
-
-
-def load_benchmark_profile(channel: str, *, repo_root: Path | None = None) -> OracleContract | None:
-    """Operator-supplied submission hints for one oracle (data, not code).
-
-    Profiles are optional: with no match the platform still discovers the
-    contract from the service itself.  A profile only short-circuits discovery
-    when the operator already knows the contract.
-    """
-
-    root = repo_root or Path.cwd()
-    entries = _load_profile_data((root / _OPERATOR_PROFILE_FILE, root / _DEFAULT_PROFILE_FILE))
-    if not entries:
-        return None
-    channel_base = base_url_of(channel)
-    channel_stripped = str(channel or "").strip().rstrip("/")
-    if not channel_base:
-        return None
-    for entry in entries:
-        declared = str(entry.get("base_url") or entry.get("channel") or entry.get("url") or "").strip()
-        if not declared:
-            continue
-        declared_base = base_url_of(declared) or declared.rstrip("/")
-        declared_stripped = declared.rstrip("/")
-        if not (
-            channel_stripped == declared_stripped
-            or channel_stripped.startswith(declared_stripped + "/")
-            or declared_stripped.startswith(channel_stripped + "/")
-            or channel_base == declared_base
-        ):
-            continue
-        contract = contract_from_mapping(entry, source="profile")
-        if contract is None:
-            continue
-        if not contract.endpoint:
-            suffix = declared_stripped[len(declared_base) :] if declared_stripped.startswith(declared_base) else ""
-            if suffix:
-                contract = OracleContract(**{**_contract_kwargs(contract), "endpoint": suffix})
-        return contract
-    return None
-
-
-def _load_profile_data(paths: Sequence[Path]) -> list[dict[str, Any]]:
-    import yaml  # noqa: PLC0415 - local import keeps startup light
-
-    for path in paths:
-        try:
-            if not path.is_file():
-                continue
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 - a missing/bad profile means "no profile"
-            continue
-        if not isinstance(data, dict) or not bool(data.get("enabled", True)):
-            continue
-        entries = data.get("profiles")
-        if isinstance(entries, dict):
-            rows = [
-                {"name": name, **(value if isinstance(value, dict) else {})}
-                for name, value in entries.items()
-            ]
-        elif isinstance(entries, list):
-            rows = [entry for entry in entries if isinstance(entry, dict)]
-        else:
-            continue
-        if rows:
-            return rows
-    return []
 
 
 # ---------------------------------------------------------------------------

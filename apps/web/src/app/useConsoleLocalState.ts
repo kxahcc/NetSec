@@ -101,14 +101,6 @@ export function useConsoleLocalState({
     value: "www.example.test",
     riskFlag: "",
   });
-  const [passiveForm, setPassiveForm] = useState({
-    // Product actions execute the approved Stage 1 workflow. Dry-run remains
-    // an API/test capability, not a hidden default behind a primary button.
-    connectorNames: "",
-    dryRun: false,
-    includeScopeSeeds: true,
-    ingestCandidates: true,
-  });
   const [probeForm, setProbeForm] = useState({
     dryRun: false,
     maxAssets: "",
@@ -416,8 +408,6 @@ export function useConsoleLocalState({
     setQuotaForm,
     assetForm,
     setAssetForm,
-    passiveForm,
-    setPassiveForm,
     probeForm,
     setProbeForm,
     modelForm,

@@ -44,7 +44,7 @@ SKIP_DIRS = {
     "output",
     "ref",
 }
-ALLOWED = {Path("configs/lab-module-profiles.yaml")}
+ALLOWED: set[Path] = set()
 
 # Shapes of one product: its module names, its own response strings, its default
 # credentials and paths.  Extend this list only with a shape that is *specific

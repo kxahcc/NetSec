@@ -37,10 +37,10 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/api/netsec_control_plane/runtime_v3_adapters.py",
             "services/api/netsec_control_plane/runtime_v3_environment.py",
             "services/api/netsec_control_plane/server.py",
-            "configs/runtime-v3.defaults.yaml",
-            "configs/runtime-v3-environment-profiles.yaml",
-            "configs/runtime-v3-adapters.yaml",
-            "configs/runtime-v3-metrics-baseline.json",
+            "configs/runtime-v3/defaults.yaml",
+            "configs/runtime-v3/environment-profiles.yaml",
+            "configs/runtime-v3/adapters.yaml",
+            "tests/fixtures/runtime-v3/metrics-baseline.json",
         ),
         (
             "tests/unit/test_runtime_v3_capabilities.py",
@@ -184,7 +184,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ),
     ),
     (
-        ("scripts/runtime_v3_r1_gate.py", "configs/runtime-v3-r1-gate.json"),
+        ("scripts/runtime_v3_r1_gate.py", "tests/fixtures/runtime-v3/r1-gate.json"),
         (
             "tests/unit/test_runtime_v3_r1_gate.py",
             "tests/unit/test_runtime_v3_fast_gate.py",
@@ -343,4 +343,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

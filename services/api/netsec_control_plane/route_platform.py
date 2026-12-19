@@ -38,11 +38,6 @@ from .operator_intake import (
     OperatorIntakeAmendResponse,
     OperatorIntakeCommitRequest,
 )
-from .probe_spec_registry import (
-    merged_probe_specs,
-    probe_spec_execution_mode,
-)
-from .probe_specs import CLASS_PROBE_SPECS
 from .runtime_status import (
     build_runtime_metadata,
     control_plane_contract,
@@ -573,16 +568,6 @@ def register_platform_routes(
             mcp_runtime_store_path=str(active_mcp_connector_store.config_path),
             force_refresh=refresh,
         )
-    @app.get("/probe-specs")
-    def list_probe_specs() -> dict[str, Any]:
-        specs = merged_probe_specs()
-        rows: dict[str, dict[str, Any]] = {}
-        for spec_key, spec in specs.items():
-            row = dict(spec)
-            row["execution_mode"] = probe_spec_execution_mode(spec, spec_key=spec_key)
-            row["builtin"] = spec_key in CLASS_PROBE_SPECS
-            rows[spec_key] = row
-        return {"specs": rows, "count": len(rows)}
     @app.post("/retention:run")
     def run_retention_route(
         dry_run: bool = Query(default=True),

@@ -109,12 +109,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--runtime-config",
-        default=os.getenv("NETSEC_V2_RUNTIME_CONFIG", "configs/runtime.defaults.yaml"),
+        default=os.getenv("NETSEC_V2_RUNTIME_CONFIG", "configs/shared/runtime.defaults.yaml"),
         help="Target-agnostic NetSec runtime config passed to Host Agent integration setup.",
     )
     parser.add_argument(
         "--tools-path",
-        default=os.getenv("NETSEC_V2_TOOLS_PATH", "configs/tool-registry.yaml"),
+        default=os.getenv("NETSEC_V2_TOOLS_PATH", "configs/shared/tool-registry.yaml"),
         help="Tool Runtime registry path used by control-plane inspections and Agent workers.",
     )
     parser.add_argument(

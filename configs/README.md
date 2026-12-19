@@ -1,99 +1,85 @@
-# NetSec V2 configuration model
+# NetSec configuration layout
 
-`configs/` contains committed, read-only product definitions. The Web console does not modify files in this directory.
+`configs/` contains committed, read-only product definitions. The Web console
+never writes these files. Operator-specific changes live under `runtime/config`
+and secrets under `runtime/secrets`, both ignored by Git.
 
-| File | Purpose | Mutability |
+## Runtime V3 product configuration
+
+`configs/runtime-v3/` is the production configuration authority for Runtime V3:
+
+| File | Contract | Purpose |
 | --- | --- | --- |
-| `runtime.defaults.yaml` | Bootstrap defaults, runtime store locations, Agent budgets, risk defaults, Knowledge defaults, MCP policy, and integration defaults. | Read-only product default |
-| `tool-registry.yaml` | Reviewed native Tool Runtime manifest: tool IDs, input contracts, phases, risk metadata, parsers, retries, and local binary dependencies. | Read-only product manifest |
-| `lab-module-profiles.yaml` | Per-project lab module-index profile (module sub-paths + default credentials). NOT loaded by default; selected/uploaded per engagement at task creation (Strix-style optional instruction file). This is the only file in `configs/` allowed to name a target shape; everything else must stay target-neutral. | Reviewed seed (operator selects/loads per project) |
-| ~~`completion-classes.yaml`~~ | Removed (see commit `b2c1b277`): it was a "recognise class X from response text" table that could confirm on its own -- an index page merely listing a directory name became a confirmed blind-SQLi row. Judgements now come only from the evidence ledger, and class recognition is structural plus the model. | Deleted |
-| `probe-specs.yaml` | Spec-driven deterministic capability probes (class / VERDICT markers / evidence standard). | Read-only product default |
-| ~~`hint-vocabulary.yaml`~~ | Deleted 2026-09-15 by the P4 retention gate: with the layer on and off, findings, coverage units, per-class results, derived channels and probe candidates were **identical**, and its only remaining effect was to infer a class from a path word. Probe candidates now come from structure (`capability_probe_executor._structural_probe_candidates`: cookie-issuing endpoints / observed pages / pages with a DOM sink), and proof-coverage matching uses the channel's own `category`. See review 02 §1.2 (P1–P5), review 09 §4.1 action 2. | Removed (do not reintroduce without a new evidence gate) |
-| `provider-probes.yaml` | Declared usability probes for credential services (endpoint + auth shape). A service with no declaration is reported as `unknown`, never green. | Read-only product default (operator override in `runtime/config/provider-probes.yaml`) |
-| `benchmark-profiles.yaml` | Optional submission hints for a declared proof channel (endpoint / method / where the answer goes / success criterion). Empty by default: the platform discovers the contract from the service itself, so no profile is required. | Reviewed seed (operator override in `runtime/config/benchmark-profiles.yaml`) |
-| `subagent-profiles.yaml` | Sub-agent role profiles (role, tools, input/output contracts, model hints). | Read-only product default |
-| `passive-commands.yaml` | Declarative allowlist for the deterministic passive-discovery bootstrap channel (subfinder/amass/dns_resolver command shapes, timeouts, fallback hints). | Read-only product default |
-| `recon/` | Wordlists for the deterministic DNS/passive-recon channel: `resolvers.txt` (resolver pool) and `subdomains-common.txt` (common label seed). | Read-only product seed |
-| ~~`regression-suite.yaml`~~ | Moved to `tests/fixtures/regression-suite.yaml`: the manifest names concrete lab targets, so it is a validation fixture rather than a product definition. Operators point `NETSEC_REGRESSION_SUITE` at their own manifest. | Validation fixture |
-| `playbooks.json` | Seed playbook library (parameterized step templates with tool ids, argument templates, evidence/gate flags) merged with operator playbooks in `runtime/state/playbooks.json`. | Read-only seed |
-| `payload-library.json` | Reviewed per-class payload baseline (SQLi/XSS/command injection/SSTI/traversal/XXE/SSRF/redirect/upload/IDOR/JWT); learned candidates are merged here on admin approval. | Reviewed baseline (admin approval writes back) |
-| `cve-curated.json` | Reviewed component→version→CVE baseline used by `cve_lookup`; learned external mappings are merged here on admin approval. | Reviewed baseline (admin approval writes back) |
-| `tool-policy.yaml` | Tool catalog policy: direct-preferred tool order, per-node blocked tool prefixes, Host common tool order, readiness tool hints. | Read-only product default |
-| `model-hints.yaml` | Node-level model hint policy (fast vs strong routes) used by the run-agent bridge. | Read-only product default |
-| `skill-family-rules.yaml` | Keyword→Skill family recommendation rules (data-driven, not code). | Read-only product default |
-| `stage-gates.yaml` | Stage quality gate requirements (evidence/coverage thresholds per stage). | Read-only product default |
-| `host-state-machine.yaml` | Data-driven Host state-machine definition (phase skeleton, transitions, gate requirements) read by the state-machine engine; declarative only, no per-target or code rules. | Read-only product default |
-| `model-pricing.json` | Active LLM pricing catalog (current models only, Web picker source). Explicit prices in this file are authoritative; LiteLLM's bundled cost map (updated via `pip install -U litellm`, offline) only fills in models without an explicit price, and `runtime/config/model-pricing.json` deep-merges operator overrides on top. | Reviewed baseline (operator override in runtime) |
-| ~~`replay/*.json`~~ | Moved to `tests/fixtures/replay/`: recorded LLM replay fixtures for demo/dry-run mode (`demo-full-flow.json` includes `stage1-flow.json` + `host-proof-loop.json`). They are test artifacts, not product configuration. | Validation fixture |
+| `defaults.yaml` | `netsec.runtime_v3_defaults/1` | Default execution environment profile, SQLite/workspace/artifact/memory paths, context budgets and default capability packs |
+| `environment-profiles.yaml` | `netsec.runtime_v3_environment_profiles/1` | Local Full Kali, Container Portable, Platform Sandbox / Remote MCP capability profiles |
+| `presets.yaml` | `netsec.runtime_v3_presets/1` | Starting organizational postures (`main`, `general`, `assessment`, `ctf`, `benchmark`) with tool, context, memory and delegation policy |
+| `domain-agents.yaml` | `netsec.runtime_v3_domain_agents/2` | Domain Roles, legacy role aliases and capability mappings |
+| `adapters.yaml` | `netsec.runtime_v3_adapters/1` | Declarative benchmark/competition adapters and official Evaluator bindings |
 
-Everything under `configs/` is target-neutral on purpose. A concrete lab or
-customer target belongs in `runtime/` (operator-managed), in
-`lab-module-profiles.yaml` (selected per engagement), or in a test fixture --
-never in a product definition file.
+Adding a target, benchmark or capability pack should happen through these data
+contracts and capability code, never through Kernel, Judge, settlement or model
+command parsing changes.
 
-Both documents are versioned contracts:
+## Shared definitions still consumed by the current control plane
 
-- `runtime.defaults.yaml` declares `netsec.runtime_defaults/2`; `system_defaults` is validated by `netsec.system_config/1` before it becomes a Web-managed runtime document.
-- `tool-registry.yaml` declares `netsec.tool_registry/2`; startup rejects missing versions, duplicate IDs, invalid risk metadata, and deprecated parameter aliases.
+`configs/shared/` contains reviewed data shared with the current control-plane
+and tool layers. Some entries are transitional V2-era tables that are still
+loaded while their legacy consumers remain; they are not Runtime V3 Kernel
+policy and must be retired with their consumers rather than silently treated as
+V3 contracts.
 
-Actual operator configuration is persisted outside Git:
+| File | Current consumer | Notes |
+| --- | --- | --- |
+| `runtime.defaults.yaml` | Shared control-plane bootstrap/settings | Legacy bootstrap defaults; V3 runtime defaults are in `configs/runtime-v3/defaults.yaml` |
+| `tool-registry.yaml` | Native tool runtime, MCP/skill discovery | Reviewed tool adapter manifest; binary presence alone never makes a tool callable |
+| `tool-policy.yaml` | Current control-plane readiness/task projection | Transitional V2 policy table; not V3 preset/role authority |
+| `model-hints.yaml` | Current control-plane model projection | Transitional node-level hints; V3 Role models come from `configs/runtime-v3/domain-agents.yaml` and model routes |
+| `skill-family-rules.yaml` | Current control-plane knowledge context | Transitional keyword-to-skill rules |
+| `model-pricing.json` | Costing and governance endpoints | Fallback pricing baseline; LiteLLM cost map remains primary |
+| `provider-probes.yaml` | Provider credential checks | Declared usability probes for credential services |
+| `cve-curated.json` | CVE intelligence tool | Reviewed offline component/version/CVE baseline |
+| `recon/resolvers.txt` | Recon tooling reference seed | Resolver pool data |
+| `recon/subdomains-common.txt` | Recon tooling reference seed | Common subdomain label seed |
+
+Legacy shared data files still loaded by the V2 evidence/payload services:
+
+| File | Current consumer | Notes |
+| --- | --- | --- |
+| `evidence-standards.yaml` | V2 judgement ledger only | Retires with the V2 evidence/judgement chain |
+| `payload-library.json` | V2 payload generator / learned payload API | Retires with the V2 payload workflow |
+
+## Test-only assets are not product configuration
+
+Gate manifests and acceptance baselines belong under `tests/fixtures/runtime-v3/`:
+
+- `tests/fixtures/runtime-v3/r1-gate.json`
+- `tests/fixtures/runtime-v3/metrics-baseline.json`
+
+Do not place test manifests, coverage baselines or fixture data in `configs/`.
+
+## Runtime state (not committed)
 
 | Runtime path | Managed data |
 | --- | --- |
-| `runtime/config/system.json` | Database, Embedding, vector index, reranker, search index, graph database, and object storage |
-| `runtime/config/model-provider.json` | Default model route and per-role model routes |
-| `runtime/config/mcp-connectors.yaml` | External MCP servers, server approval state, and read-only discovered tool catalogs |
-| `runtime/state/payload-learned.json` | Auto-learned payload candidates (from confirmed channel validations and operator submissions) awaiting approval |
-| `runtime/state/cve-learned.json` | Auto-learned component→CVE candidates (from external intel lookups) awaiting approval |
+| `runtime/config/system.json` | Database, embedding, vector index, reranker, search index, graph and object storage |
+| `runtime/config/model-provider.json` | Default model route and Role model routes |
+| `runtime/config/mcp-connectors.yaml` | External MCP servers, approval state and discovered catalogs |
 | `runtime/secrets/system.env` | Database/RAG/backend credentials |
 | `runtime/secrets/model-provider.env` | Model provider credentials |
-
-The Web settings API writes only these runtime files. Saving a database, Embedding, model, or MCP setting never rewrites `runtime.defaults.yaml` or `tool-registry.yaml`.
-
-Tool layers are intentionally separate:
-
-1. Agent built-ins such as `tool_search`, `tool_detail`, `resource_read`, `online_search`, and `tool_call` are implemented in code.
-2. Native adapters are declared in `tool-registry.yaml` and executed through ScopeGuard, PolicyEngine, Human Gate, parsers, and evidence envelopes.
-3. Kali binaries are discovered from `PATH` and known installation locations; an installed binary is not automatically treated as a reviewed callable adapter.
-4. External MCP servers are user-managed runtime integrations. `tools/list` is a read-only catalog; approval applies to the complete server, so all current and newly discovered tools inherit the same trust decision.
-5. Skills are context packages, not Kali binaries or MCP tools. Knowledge retrieval is a platform service and its output remains distinct from target observations.
-
-## Retention and disk (F59)
-
-The control plane runs a retention pass at startup and then at most every six
-hours.  It walks `artifacts/` and `runtime/backups/` and reports what is older
-than the policy TTLs (`RetentionPolicy`: **artifacts 30 days, backups 14 days**).
-
-**It does not delete anything unless `NETSEC_AUTO_RETENTION` is set** (`1`, `true`
-or `yes`) in the control plane's environment — by default every pass is a
-**dry run**.  That is deliberate (deleting evidence is destructive), but it was
-undocumented and invisible: the only record was a line in
-`runtime/state/governance-audit.jsonl`, so "is disk being managed, and what would
-be deleted?" could not be answered from the console or the readings.
-
-Two things now make the decision legible:
-
-1. `docs/history/legacy/v2/tools/acceptance_pack.py` prints the last retention record
-   (`dry_run`, `ran_at`, `removed_count`, `removed_bytes`, the TTLs) at the end of
-   its run.
-2. This section names the switch, so turning it on is a normal, reviewable change
-   rather than a hidden one.
-
-Enabling it deletes files older than the TTLs on the next pass; it is **not**
-enabled by any shipped script, and turning it on is an operator decision (see the
-ledger's F60).
+| `runtime/secrets/mcp-connectors.env` | Optional MCP connector credentials |
+| `runtime/state/netsec-runtime-v3.sqlite3` | Runtime V3 canonical events, Runs, evidence, reports and memory |
+| `runtime/runtime-v3-workspaces/` | Per-Run bounded workspaces |
+| `artifacts/runtime-v3/` | Artifacts, excerpts and exported evidence |
 
 ## Maintenance rules
 
-Add a runtime default only when a named consumer reads it. Web-editable values belong in one of the runtime stores above and must have a typed API document, connection check, persistence test, and restart/reindex semantics where applicable. Provider, database, and remote-service secrets are represented by `*_env` references. The loopback-only bundled Metasploit RPC service keeps a documented local bootstrap credential so a single-user Kali deployment works without extra shell setup; `MSF_RPC_PASS` always takes precedence and must replace it for shared or non-local deployments.
-
-Adding a native tool requires all of the following:
-
-1. A reviewed entry in `tool-registry.yaml` with a stable ID, phases, risk metadata, semantic input schema, parser, and execution notes.
-2. A native executor/adapter implementation. Presence of a Kali binary alone never makes it callable.
-3. Dynamic Scope/Policy/Human Gate handling appropriate to the operation. The manifest must not hide capability merely because it can be risky.
-4. A structured observation parser and artifact/evidence behavior.
-5. Registry schema, dry-run command construction, redaction, and policy tests.
-
-External MCP tools follow server configuration, probe, catalog refresh, and server approval instead. They must not be copied into `tool-registry.yaml` or managed as individual approval records.
+1. Production configuration stays in `configs/runtime-v3/`; shared/transitional
+   tables stay in `configs/shared/` only while a named consumer loads them.
+2. A new config key requires a named reader and a contract test. Unread keys are
+   removed instead of documented as decoration.
+3. Secrets are always referenced through `*_env` secret names, never embedded in
+   committed configuration.
+4. Model pricing, provider probes and capability manifests are reviewed data;
+   operator overrides belong in `runtime/config/`.
+5. Moving or deleting a configuration file requires updating every loader,
+   deployment manifest and test in the same change.

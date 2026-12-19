@@ -87,7 +87,7 @@ def load_policy_yaml(*, env_var: str, default_name: str, schema_version: str) ->
 def load_tool_policy() -> dict[str, Any]:
     return load_policy_yaml(
         env_var="NETSEC_TOOL_POLICY_PATH",
-        default_name="tool-policy.yaml",
+        default_name="shared/tool-policy.yaml",
         schema_version="netsec.tool_policy/1",
     )
 
@@ -95,7 +95,7 @@ def load_tool_policy() -> dict[str, Any]:
 def load_model_hints() -> dict[str, Any]:
     return load_policy_yaml(
         env_var="NETSEC_MODEL_HINTS_PATH",
-        default_name="model-hints.yaml",
+        default_name="shared/model-hints.yaml",
         schema_version="netsec.model_hints/1",
     )
 
@@ -103,16 +103,8 @@ def load_model_hints() -> dict[str, Any]:
 def load_skill_family_rules() -> dict[str, Any]:
     return load_policy_yaml(
         env_var="NETSEC_SKILL_FAMILY_RULES_PATH",
-        default_name="skill-family-rules.yaml",
+        default_name="shared/skill-family-rules.yaml",
         schema_version="netsec.skill_family_rules/1",
-    )
-
-
-def load_stage_gate_requirements() -> dict[str, Any]:
-    return load_policy_yaml(
-        env_var="NETSEC_STAGE_GATES_PATH",
-        default_name="stage-gates.yaml",
-        schema_version="netsec.stage_gates/1",
     )
 
 
@@ -120,12 +112,12 @@ def load_model_pricing() -> dict[str, Any]:
     """Load the reviewed model pricing baseline and merge any operator
     override at runtime/config/model-pricing.json on top.
 
-    The baseline is committed data (configs/model-pricing.json); operators can
+    The baseline is committed data (configs/shared/model-pricing.json); operators can
     override individual providers/models without touching the repository by
     copying the file to runtime/config/model-pricing.json and editing it.  An
     explicit NETSEC_MODEL_PRICING_PATH replaces both locations.
     """
-    path = _config_path("NETSEC_MODEL_PRICING_PATH", "model-pricing.json")
+    path = _config_path("NETSEC_MODEL_PRICING_PATH", "shared/model-pricing.json")
     cached = _CACHE.get(path)
     if cached is not None:
         return cached
@@ -157,14 +149,17 @@ def load_model_pricing() -> dict[str, Any]:
 def _merge_pricing_archive(payload: dict[str, Any]) -> dict[str, Any]:
     """Merge historical pricing entries kept out of the active catalog.
 
-    ``configs/model-pricing.json`` intentionally contains only models that
+    ``configs/shared/model-pricing.json`` intentionally contains only models that
     are currently offered in the Web picker.  Retired/legacy entries live in
     ``configs/model-pricing-archive.json`` so past-run cost attribution can
     still resolve their exact rates; the archive is never exposed through the
     Web catalog.  A missing archive is fine (no history); a malformed one
     fails fast so operators notice corrupt data instead of misattributing.
     """
-    archive_path = _config_path("NETSEC_MODEL_PRICING_ARCHIVE_PATH", "model-pricing-archive.json")
+    archive_path = _config_path(
+        "NETSEC_MODEL_PRICING_ARCHIVE_PATH",
+        "shared/model-pricing-archive.json",
+    )
     try:
         archive = json.loads(archive_path.read_text(encoding="utf-8"))
     except OSError:

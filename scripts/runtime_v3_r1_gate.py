@@ -18,7 +18,7 @@ from typing import Any
 SCHEMA_VERSION = "netsec.runtime_v3_r1_gate/1"
 MANIFEST_SCHEMA = "netsec.runtime_v3_r1_gate_manifest/1"
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MANIFEST = Path("configs/runtime-v3-r1-gate.json")
+DEFAULT_MANIFEST = Path("tests/fixtures/runtime-v3/r1-gate.json")
 
 
 def _load(path: Path) -> dict[str, Any]:

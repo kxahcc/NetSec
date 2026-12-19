@@ -142,11 +142,6 @@ export function useConsoleQueryState({
     { refetchInterval: backgroundAwareInterval(30_000) },
   );
   const conversations = useSafeQuery(global.conversations, () => api.agentConversations() as Promise<AgentConversationListResponse>, false);
-  const passiveTools = useSafeQuery(
-    global.passiveTools,
-    () => api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>,
-    needsToolAvailability,
-  );
   const webTools = useSafeQuery(
     global.webTools,
     () => api.webSurfaceTools() as Promise<{ tools: ToolAvailability[] }>,
@@ -337,7 +332,6 @@ export function useConsoleQueryState({
     engagementConversationsLoaded: engagementConversations.data !== undefined,
     missions: mergedMissions,
     agentConversations: mergedConversations,
-    passiveTools: pickList(passiveTools.data, [], (value) => value?.tools || []),
     webTools: pickList(webTools.data, [], (value) => value?.tools || []),
     knowledgeCatalog: pickList(knowledgeCatalog.data, [], (value) => value?.entries || []),
     knowledgeIndexRuns: pickList(knowledgeIndexRuns.data, [], (value) => value?.index_runs || []),

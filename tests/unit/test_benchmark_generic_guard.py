@@ -121,14 +121,11 @@ def test_synthetic_oracle_fixtures_live_outside_the_production_packages() -> Non
         assert "tests.unit" not in text
 
 
-def test_benchmark_profile_file_is_data_only_and_optional() -> None:
-    profile_path = ROOT / "configs" / "benchmark-profiles.yaml"
-    assert profile_path.is_file(), "the optional operator profile seed must exist"
-    data = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
-    assert isinstance(data, dict)
-    assert data.get("schema_version") == "netsec.benchmark_profiles/1"
-    # Empty by default: no harness is assumed, and the discovery path is the norm.
-    assert not data.get("profiles")
+def test_retired_benchmark_profile_file_does_not_return() -> None:
+    # V2 allowed target-specific profile files before Runtime V3 made the
+    # declarative adapter the only benchmark boundary. Keep that retirement
+    # explicit so a later change cannot silently reintroduce the legacy path.
+    assert not (ROOT / "configs" / "benchmark-profiles.yaml").exists()
 
 
 def _python_literal_offenders(root: Path) -> list[str]:

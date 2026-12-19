@@ -8,14 +8,14 @@ usage() {
   cat <<'EOF'
 Usage: bash deploy/scripts/kali/check-tooling.sh [--json] [--strict]
 
-Read-only NetSec Agent V2 Kali tooling check.
+Read-only NetSec Agent Runtime V3 Kali tooling check.
 
 The script checks local command availability, versions, coarse identity, Python
 virtualenv status and Docker reachability. It does not scan targets, start
 services, call models, update templates, or change system packages.
 
 Options:
-  --json    Emit a machine-readable netsec.v2.kali_tooling_check/1 payload.
+  --json    Emit a machine-readable netsec.kali_tooling_check/1 payload.
   --strict  Return non-zero when recommended tools or identity warnings exist.
 EOF
 }
@@ -46,7 +46,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   if [[ "$FORMAT" == "json" ]]; then
     cat <<'EOF'
 {
-  "schema_version": "netsec.v2.kali_tooling_check/1",
+  "schema_version": "netsec.kali_tooling_check/1",
   "status": "blocked",
   "summary": {
     "required_missing": 1,
@@ -460,7 +460,7 @@ elif missing_recommended or identity_warnings or sudo_warnings or docker_status[
     status = "warn"
 
 payload = {
-    "schema_version": "netsec.v2.kali_tooling_check/1",
+    "schema_version": "netsec.kali_tooling_check/1",
     "generated_at": datetime.now(timezone.utc).isoformat(),
     "status": status,
     "strict": strict,
@@ -493,7 +493,7 @@ payload = {
 if fmt == "json":
     print(json.dumps(payload, indent=2, ensure_ascii=False))
 else:
-    print("[*] NetSec Agent V2 Kali tooling check")
+    print("[*] NetSec Agent Runtime V3 Kali tooling check")
     print("[*] Read-only: no scans, no package installs, no model calls, no service starts.")
     print()
     print(f"{'level':<12} {'stage':<26} {'command':<18} {'status':<10} {'path':<36} version")

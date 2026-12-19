@@ -68,7 +68,8 @@ def test_runtime_v3_has_no_v2_tool_catalog_bridge() -> None:
         / "runtime_v3_bundle.py",
         ROOT
         / "configs"
-        / "runtime-v3-environment-profiles.yaml",
+        / "runtime-v3"
+        / "environment-profiles.yaml",
     )
     forbidden = (
         "runtime_v3_tool_bridge",

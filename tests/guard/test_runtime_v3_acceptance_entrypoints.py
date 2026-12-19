@@ -77,7 +77,7 @@ def test_operator_harnesses_use_runtime_v3_routes() -> None:
 
 def test_operator_owned_kali_profile_runs_without_manual_approval_stalls() -> None:
     payload = yaml.safe_load(
-        (ROOT / "configs" / "runtime-v3-environment-profiles.yaml").read_text(
+        (ROOT / "configs" / "runtime-v3" / "environment-profiles.yaml").read_text(
             encoding="utf-8-sig"
         )
     )

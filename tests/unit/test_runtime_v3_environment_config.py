@@ -19,7 +19,7 @@ from netsec_runtime_v3_contracts import ExecutionEnvironmentKind  # noqa: E402
 
 
 def test_default_environment_is_loaded_from_the_runtime_config() -> None:
-    environment = load_execution_environment(ROOT / "configs" / "runtime-v3.defaults.yaml")
+    environment = load_execution_environment(ROOT / "configs" / "runtime-v3" / "defaults.yaml")
 
     assert environment.kind == ExecutionEnvironmentKind.LOCAL_VM
     assert environment.environment_id == "runtime-v3-local-vm"
@@ -63,7 +63,7 @@ def test_default_environment_is_loaded_from_the_runtime_config() -> None:
 
 
 def test_runtime_defaults_have_one_source_for_paths_context_and_memory() -> None:
-    config = ROOT / "configs" / "runtime-v3.defaults.yaml"
+    config = ROOT / "configs" / "runtime-v3" / "defaults.yaml"
     defaults = load_runtime_v3_defaults(config)
     settings = ServerSettings()
 
@@ -125,7 +125,7 @@ def test_named_environment_profile_controls_providers_and_packs(
 ) -> None:
     monkeypatch.setenv(
         "NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES",
-        str(ROOT / "configs" / "runtime-v3-environment-profiles.yaml"),
+        str(ROOT / "configs" / "runtime-v3" / "environment-profiles.yaml"),
     )
     config = tmp_path / "mcp.yaml"
     config.write_text(
@@ -151,7 +151,7 @@ def test_competition_profile_can_expose_a_quickjs_runtime(
 ) -> None:
     monkeypatch.setenv(
         "NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES",
-        str(ROOT / "configs" / "runtime-v3-environment-profiles.yaml"),
+        str(ROOT / "configs" / "runtime-v3" / "environment-profiles.yaml"),
     )
     config = tmp_path / "competition.yaml"
     config.write_text(
@@ -172,7 +172,7 @@ def test_portable_container_profile_uses_the_current_container_boundary(
 ) -> None:
     monkeypatch.setenv(
         "NETSEC_RUNTIME_V3_ENVIRONMENT_PROFILES",
-        str(ROOT / "configs" / "runtime-v3-environment-profiles.yaml"),
+        str(ROOT / "configs" / "runtime-v3" / "environment-profiles.yaml"),
     )
     config = tmp_path / "portable.yaml"
     config.write_text(

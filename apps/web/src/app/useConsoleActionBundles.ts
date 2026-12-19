@@ -180,7 +180,6 @@ export function useConsoleActionBundles({
     actionRequests: remoteState.actionRequests,
     decideActionRequest: engagementWorkflowActions.decideActionRequest,
     assetForm: localState.assetForm,
-    passiveForm: localState.passiveForm,
     probeForm: localState.probeForm,
     setLastWebProbe: remoteState.setLastWebProbe,
     setHandoffPreview: localState.setHandoffPreview,

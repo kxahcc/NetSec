@@ -276,7 +276,7 @@ def register_cve_intel_routes(
             raise ContractViolation(f"unknown learned CVE entry {entry_id}")
         if str(target.get("status") or "") != "approved":
             # Approval means the mapping becomes part of the reviewed baseline
-            # file (configs/cve-curated.json), not just a runtime flag.
+            # file (configs/shared/cve-curated.json), not just a runtime flag.
             _merge_into_curated(
                 str(target.get("component") or ""),
                 [str(v) for v in (target.get("versions") or ())],
@@ -286,7 +286,7 @@ def register_cve_intel_routes(
             target["reviewed_at"] = datetime.now(timezone.utc).isoformat()
             target["reviewed_by"] = "operator"
             _write_learned_entries(entries)
-        return {"entry_id": entry_id, "status": "approved", "baseline": "configs/cve-curated.json"}
+        return {"entry_id": entry_id, "status": "approved", "baseline": "configs/shared/cve-curated.json"}
     @app.post("/cve-intel/learned/{entry_id}:reject")
     def reject_learned_cve_entry(entry_id: str) -> dict[str, Any]:
         _require_admin()

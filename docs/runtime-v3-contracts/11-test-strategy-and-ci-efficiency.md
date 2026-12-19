@@ -46,7 +46,7 @@ full gate. Unrelated documentation changes do not trigger runtime tests.
 
 ## R1 offline closure
 
-`configs/runtime-v3-r1-gate.json` is the phase manifest for H1.1–H6.2. Runtime V3
+`tests/fixtures/runtime-v3/r1-gate.json` is the phase manifest for H1.1–H6.2. Runtime V3
 core changes select every manifest test through `runtime_v3_fast_gate.py`; the
 manifest contract test fails when a required test is missing from selection.
 `scripts/runtime_v3_r1_gate.py` runs the manifest offline, parses JUnit results,
@@ -65,4 +65,3 @@ regression and blocks the workstream.
 T3/T4 are integration evidence, not the edit loop. Live runs remain acceptance
 only. No repeated full-suite or live runs are used to compensate for a missing
 contract or unexamined root cause.
-

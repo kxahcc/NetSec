@@ -11,7 +11,7 @@ from netsec_runtime_v3_contracts import TaskAdapterSpec
 
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3-adapters.yaml"
+DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3" / "adapters.yaml"
 SCHEMA_VERSION = "netsec.runtime_v3_adapters/1"
 
 

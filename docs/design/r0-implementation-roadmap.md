@@ -168,7 +168,7 @@ RunSummary token/cache/cost 字段改由同一投影填充，避免双重口径�
 metrics 拆分为有机械上限的小模块，未增加任务分支、模型 DSL 或 live 调试；设计见
 `h-m6-harness-metrics-design.md`；验证结果见 R288。
 
-H6.2 已完成 R1 golden/fault 汇总与离线门收口：`configs/runtime-v3-r1-gate.json` 将 H1.1–H6.2
+H6.2 已完成 R1 golden/fault 汇总与离线门收口：`tests/fixtures/runtime-v3/r1-gate.json` 将 H1.1–H6.2
 映射到 required tests 与 16 个代表性 golden/fault 节点；`scripts/runtime_v3_r1_gate.py` 在 clean
 commit 上执行清单、解析 JUnit 并要求每个 golden/fault 节点真实 passed（missing/failed/skipped 均失败）。
 `runtime_v3_fast_gate.py` 的核心选择表已补齐 H2 concurrency/instances、H3 base/progressive、

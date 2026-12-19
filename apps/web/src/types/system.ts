@@ -192,8 +192,6 @@ export interface SystemStatus {
     system_integration_callable?: number;
     external_mcp_total?: number;
     external_mcp_callable?: number;
-    passive_total: number;
-    passive_available: number;
     web_total: number;
     web_available: number;
     missing_count: number;

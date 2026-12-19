@@ -141,7 +141,7 @@ def test_provider_rows_report_state_and_where_to_get_keys() -> None:
 def test_local_tools_ship_with_working_defaults() -> None:
     """"Local tools are the system's own: ZAP and Metasploit come ready.
 
-    Their defaults live in configs/runtime.defaults.yaml (loopback-only RPC
+    Their defaults live in configs/shared/runtime.defaults.yaml (loopback-only RPC
     password ``netsec-pass``, local ZAP key), so their state starts at ready and
     an operator only overrides the secret through MSF_RPC_PASS /
     NETSEC_ZAP_API_KEY.

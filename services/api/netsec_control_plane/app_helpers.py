@@ -456,7 +456,6 @@ from .app_models import (
     WorkerPoolSwitch,
 )
 from .operator_intake import OperatorIntakeRequest
-from .subagent_profiles import SubagentProfileRegistry
 from .readiness import ReadinessResponse
 from .operator_intake import build_operator_intake_plan
 from .reporting import EngagementReportResponse
@@ -470,7 +469,6 @@ __all__ = [
     "_HOST_STAGE_TARGET_RUNTIME_NODES",
     "_KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS",
     "_KNOWLEDGE_OWNER_CTX",
-    "_MODULE_PROFILE_PATH",
     "_REPORT_CONFIG_PATH",
     "_ReactSpaStaticFiles",
     "_SAFE_RUNTIME_DISPATCH_WORKERS",
@@ -572,13 +570,11 @@ __all__ = [
     "_knowledge_bootstrap_cache",
     "_knowledge_bootstrap_cache_lock",
     "_knowledge_hit_source_id",
-    "_lab_default_credentials",
     "_langgraph_checkpoint_uri",
     "_latest_event_of_type",
     "_latest_event_of_types",
     "_latest_intake_is_direct_host",
     "_latest_operator_intake_event",
-    "_load_module_index_profile",
     "_load_report_language",
     "_looks_like_ip",
     "_mcp_offline_alternative_warnings",
@@ -698,7 +694,6 @@ __all__ = [
     "_install_hint_for_system_tool",
     "_model_provider_probe_tools",
     "_build_operator_intake_plan_for_control_plane",
-    "_subagent_profile_registry",
     "_build_llm_intake_router_from_model_config",
     "_build_llm_obligation_selector_from_model_config",
     "_build_llm_hypothesis_proposer_from_model_config",
@@ -1589,79 +1584,6 @@ def time_list_projection(stage: str, started_at: float, *, detail: str = "") -> 
     return elapsed
 
 
-def bootstrap_host_session(
-    *,
-    store: Any,
-    engagement_id: str,
-    host_run: Any,
-    actor_id: str,
-    session_store: Any,
-) -> str:
-    """Bootstrap a reusable browser session from selected lab credentials.
-
-    The Agent's HTTP, scanner, and browser adapters consume the durable browser
-    session store.  A private cookie-jar file would be invisible to them, so the
-    bootstrap must use the same login service that records successful sessions
-    there.
-    """
-
-    from .web_login_service import run_form_login
-
-    target = getattr(getattr(host_run, "handoff", None), "target", None)
-    base_url = str(getattr(target, "url", "") or "")
-    if not base_url:
-        host = str(getattr(target, "host", "") or getattr(target, "ip", "") or "")
-        port = getattr(target, "port", None)
-        service = str(getattr(target, "service", "") or "").lower()
-        scheme = "https" if "https" in service else "http"
-        if host and port:
-            base_url = f"{scheme}://{host}:{int(port)}"
-    if not base_url:
-        return ""
-    credentials = [
-        {
-            "username": username,
-            "password": password,
-            "why": "credential from the operator-selected lab profile",
-        }
-        for username, password in _lab_default_credentials(
-            _host_lab_profile_ref(host_run)
-        )
-    ]
-    if not credentials:
-        return ""
-    try:
-        reading = run_form_login(
-            store=store,
-            engagement_id=engagement_id,
-            target=base_url,
-            credentials=credentials,
-            actor_id=actor_id,
-            reason="bootstrap host session from selected lab profile",
-            session_store=session_store,
-        )
-    except Exception:  # noqa: BLE001 - best-effort session bootstrap
-        return ""
-    if str(reading.get("outcome") or "") != "established":
-        return ""
-    session_id = str(reading.get("session_id") or "")
-    if not session_id:
-        return ""
-    emit_control_plane_event(
-        store,
-        engagement_id,
-        event_type="agent_runtime.session_bootstrapped",
-        actor=actor_id,
-        run_id=str(getattr(host_run, "run_id", "") or ""),
-        payload={
-            "session_id": session_id,
-            "base_url": base_url,
-            "source": "lab_default_credentials",
-        },
-    )
-    return session_id
-
-
 def _work_order_channel_class(order: Mapping[str, Any]) -> str:
     """Use the class the work order declared, not its free-form category label."""
 
@@ -2471,76 +2393,6 @@ def _save_report_language(language: str) -> None:
     )
 
 
-_MODULE_PROFILE_PATH = Path("configs/lab-module-profiles.yaml")
-
-
-def _host_lab_profile_ref(host_run: HostRunRecord) -> str:
-    """Return the per-project lab-module-profile path selected at task creation."""
-    try:
-        scope = getattr(getattr(host_run, "handoff", None), "scope_snapshot", None)
-        return str(getattr(scope, "lab_profile_ref", "") or "").strip()
-    except Exception:  # noqa: BLE001 - best-effort
-        return ""
-
-
-def _load_module_index_profile(profile_path: str = "") -> dict[str, tuple[str, str]]:
-    """Load a per-project lab module-index profile (data, not code).
-
-    Empty ``profile_path`` means "no lab profile selected": the module-index
-    expansion is skipped and the model relies on the operator's free-text
-    instruction and its own discovery.  This mirrors Strix's optional
-    instruction file instead of a process-wide default.
-    """
-    if not profile_path:
-        return {}
-    try:
-        import yaml  # noqa: PLC0415 - local import keeps startup light
-
-        raw = Path(profile_path).read_text(encoding="utf-8")
-        data = yaml.safe_load(raw)
-        if not isinstance(data, dict) or not bool(data.get("enabled", True)):
-            return {}
-        entries = data.get("entries") or ()
-        out: dict[str, tuple[str, str]] = {}
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            name = str(entry.get("name") or "").strip()
-            category = str(entry.get("category") or "").strip()
-            if not name or not category:
-                continue
-            out[name] = (
-                category,
-                str(entry.get("module_hint") or name).strip() or category,
-            )
-        return out
-    except Exception:  # noqa: BLE001 - a missing/bad per-project profile means "no profile"
-        return {}
-
-
-def _lab_default_credentials(profile_path: str = "") -> list[tuple[str, str]]:
-    """Lab default credentials from a selected per-project profile (data)."""
-    if not profile_path:
-        return []
-    try:
-        import yaml  # noqa: PLC0415
-
-        raw = Path(profile_path).read_text(encoding="utf-8")
-        data = yaml.safe_load(raw)
-        rows = data.get("default_credentials") or ()
-        out: list[tuple[str, str]] = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            user = str(row.get("username") or "")
-            pwd = str(row.get("password") or "")
-            if user and pwd:
-                out.append((user, pwd))
-        return out
-    except Exception:  # noqa: BLE001 - default empty
-        return []
-
-
 _INDEX_HREF_RE = re.compile(r'href=["\']([a-z0-9_.-]+)/["\']', re.I)
 _URL_IN_COMMAND_RE = re.compile(r'https?://[^\s"\']+', re.I)
 _INDEX_ROOT_MIN_CHILDREN = 2
@@ -2968,21 +2820,6 @@ def _build_operator_intake_plan_for_control_plane(
             stream_lock=stream_lock,
         ),
     )
-
-
-_SUBAGENT_PROFILE_REGISTRY: SubagentProfileRegistry | None = None
-
-
-def _subagent_profile_registry() -> SubagentProfileRegistry:
-    global _SUBAGENT_PROFILE_REGISTRY
-    if _SUBAGENT_PROFILE_REGISTRY is None:
-        path = Path("configs/subagent-profiles.yaml")
-        _SUBAGENT_PROFILE_REGISTRY = (
-            SubagentProfileRegistry.from_yaml(path)
-            if path.is_file()
-            else SubagentProfileRegistry()
-        )
-    return _SUBAGENT_PROFILE_REGISTRY
 
 
 #: How much of one recorded observation the judge reads, per free-text field.  The block used

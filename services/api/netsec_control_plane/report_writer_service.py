@@ -132,7 +132,6 @@ from .benchmark_oracle import (
     contract_from_events,
     contract_from_mapping,
     contract_signature,
-    load_benchmark_profile,
     recon_and_submit,
 )
 # ---------------------------------------------------------------------------
@@ -1470,7 +1469,6 @@ def _benchmark_proof_submission(
                 findings=findings,
                 proof_text=proof_text,
                 remembered=contract_from_events(existing, channel),
-                profile=load_benchmark_profile(channel),
                 env=os.environ,
             )
             contract = outcome_result.contract

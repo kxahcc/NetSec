@@ -23,7 +23,6 @@ RETIRED_REEXPORTS = (
     "_engagement_run_analytics_payload",
     "_find_reusable_action_request",
     "_flow_has_gate",
-    "_load_module_index_profile",
     "_mcp_offline_alternative_warnings",
     "_merge_browser_session_headers",
     "_normalize_external_mcp_tool_arguments",

@@ -112,7 +112,7 @@ def test_roe_expire_and_canary_flag(tmp_path: Path) -> None:
 
 def test_governance_tools_registered_in_registry() -> None:
     registry = ToolRegistry.from_file(
-        Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"
+        Path(__file__).resolve().parents[2] / "configs" / "shared" / "tool-registry.yaml"
     )
     for tool_id in (
         "action_classify",

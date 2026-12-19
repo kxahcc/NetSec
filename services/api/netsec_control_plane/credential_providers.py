@@ -280,7 +280,7 @@ def _local_tool_defaults() -> dict[str, dict[str, object]]:
         import yaml  # local import keeps module import cheap for callers that never need it
 
         repo_root = Path(__file__).resolve().parents[3]
-        document = yaml.safe_load((repo_root / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")) or {}
+        document = yaml.safe_load((repo_root / "configs" / "shared" / "runtime.defaults.yaml").read_text(encoding="utf-8")) or {}
     except Exception:  # noqa: BLE001 - defaults are best-effort context
         return {}
     tools = document.get("integrations") if isinstance(document, dict) else {}

@@ -44,8 +44,8 @@ class ServerSettings(BaseModel):
     admin_password_env: str = "NETSEC_ADMIN_PASSWORD"
     database_url: str | None = None
     langgraph_checkpoint_uri: str | None = None
-    runtime_config_path: str = "configs/runtime.defaults.yaml"
-    tools_path: str = "configs/tool-registry.yaml"
+    runtime_config_path: str = "configs/shared/runtime.defaults.yaml"
+    tools_path: str = "configs/shared/tool-registry.yaml"
     model_defaults: ModelProviderDefaults = Field(default_factory=ModelProviderDefaults)
     model_config_path: str = "runtime/config/model-provider.json"
     model_secret_path: str = "runtime/secrets/model-provider.env"
@@ -79,7 +79,6 @@ class ServerSettings(BaseModel):
     agent_worker_max_uncached_tokens_per_engagement: int = Field(default=1_000_000, ge=0)
     agent_worker_max_cost_per_engagement_usd: float = Field(default=0.0, ge=0)
     agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
-    subagent_profile_config_path: str = "runtime/config/subagent-profiles.json"
     test_identities_path: str = "runtime/state/test-identities.json"
     channel_journal_path: str = "runtime/state/channel-journal.json"
     canaries_path: str = "runtime/state/canaries.json"
@@ -87,7 +86,6 @@ class ServerSettings(BaseModel):
     poc_contracts_path: str = "runtime/state/poc-contracts.json"
     browser_sessions_path: str = "runtime/state/browser-sessions.json"
     cve_intel_path: str = "runtime/state/cve-intel.json"
-    stage_gates_path: str = "runtime/state/stage-gates.json"
     roe_path: str = "runtime/state/roe.json"
     capability_telemetry_path: str = "runtime/state/capability-telemetry.json"
     learning_loop_path: str = "runtime/state/learning-loop.json"
@@ -170,7 +168,6 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
                 settings.runtime_v3_package_directory
             ),
             "agent_runtime_config_path": resolve_project_path(settings.agent_runtime_config_path),
-            "subagent_profile_config_path": resolve_project_path(settings.subagent_profile_config_path),
             "test_identities_path": resolve_project_path(settings.test_identities_path),
             "channel_journal_path": resolve_project_path(settings.channel_journal_path),
             "canaries_path": resolve_project_path(settings.canaries_path),
@@ -178,7 +175,6 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             "poc_contracts_path": resolve_project_path(settings.poc_contracts_path),
             "browser_sessions_path": resolve_project_path(settings.browser_sessions_path),
             "cve_intel_path": resolve_project_path(settings.cve_intel_path),
-            "stage_gates_path": resolve_project_path(settings.stage_gates_path),
             "roe_path": resolve_project_path(settings.roe_path),
             "capability_telemetry_path": resolve_project_path(settings.capability_telemetry_path),
             "learning_loop_path": resolve_project_path(settings.learning_loop_path),

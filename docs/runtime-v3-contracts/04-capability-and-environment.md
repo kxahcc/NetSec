@@ -67,7 +67,7 @@ afterwards.
 
 ## Environment profiles
 
-`configs/runtime-v3-environment-profiles.yaml` defines named deployment
+`configs/runtime-v3/environment-profiles.yaml` defines named deployment
 profiles. The checked-in profiles cover `kali-full`, `container-portable`,
 `competition-sandbox`, and `mcp-only`. A profile declares the environment kind,
 supported execution facilities, providers, and an `allowed_packs` catalog.

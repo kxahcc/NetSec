@@ -21,7 +21,7 @@ from agent.storage.evidence import EvidenceStore
 
 
 def _tool_spec(tool_id: str) -> ToolSpec:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get(tool_id)
     assert tool is not None
     return tool

@@ -254,7 +254,7 @@ def test_browser_session_mark_solved_and_missing(tmp_path: Path) -> None:
 
 def test_c3_c4_tools_registered_in_registry() -> None:
     registry = ToolRegistry.from_file(
-        Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"
+        Path(__file__).resolve().parents[2] / "configs" / "shared" / "tool-registry.yaml"
     )
     for tool_id in (
         "browser_session_create",

@@ -96,7 +96,6 @@ from .notifications import (
 from .retention import RetentionPolicy, run_retention
 from .config_audit import ConfigSnapshotStore
 from .auth import auth_required, auth_role
-from .playbooks import PlaybookRegistry
 
 
 from .host_evidence import (
@@ -312,8 +311,6 @@ from .app_models import (
 # app_helpers' private surface as its own.
 # ---------------------------------------------------------------------------
 from .route_settings import register_settings_routes
-from .route_subagent_profiles import register_subagent_profiles_routes
-from .route_playbooks import register_playbooks_routes
 from .route_project_memory import register_project_memory_routes
 from .route_agent_runtime_config import register_agent_runtime_config_routes
 from .route_operator_intake import register_operator_intake_routes
@@ -1813,7 +1810,6 @@ def create_app(
     active_skill_lifecycle_store = _core.active_skill_lifecycle_store
     active_system_config_store = _core.active_system_config_store
     active_agent_runtime_config_store = _core.active_agent_runtime_config_store
-    active_subagent_profile_config_store = _core.active_subagent_profile_config_store
     active_test_identity_store = _core.active_test_identity_store
     active_channel_journal_store = _core.active_channel_journal_store
     active_canary_store = _core.active_canary_store
@@ -1821,7 +1817,6 @@ def create_app(
     active_poc_store = _core.active_poc_store
     active_browser_session_store = _core.active_browser_session_store
     active_cve_intel_store = _core.active_cve_intel_store
-    active_stage_gate_store = _core.active_stage_gate_store
     active_roe_store = _core.active_roe_store
     active_capability_telemetry_store = _core.active_capability_telemetry_store
     active_learning_loop_store = _core.active_learning_loop_store
@@ -2072,7 +2067,6 @@ def create_app(
     app.state.mcp_external_tool_caller = active_mcp_external_tool_caller
     app.state.mcp_resource_caller = active_mcp_resource_caller
     app.state.agent_runtime_config_store = active_agent_runtime_config_store
-    app.state.subagent_profile_config_store = active_subagent_profile_config_store
     app.state.test_identity_store = active_test_identity_store
     app.state.channel_journal_store = active_channel_journal_store
     app.state.canary_store = active_canary_store
@@ -2080,7 +2074,6 @@ def create_app(
     app.state.poc_store = active_poc_store
     app.state.browser_session_store = active_browser_session_store
     app.state.cve_intel_store = active_cve_intel_store
-    app.state.stage_gate_store = active_stage_gate_store
     app.state.roe_store = active_roe_store
     app.state.capability_telemetry_store = active_capability_telemetry_store
     app.state.learning_loop_store = active_learning_loop_store
@@ -2145,10 +2138,6 @@ def create_app(
     active_config_snapshot_store = ConfigSnapshotStore(
         Path.cwd() / "runtime" / "state" / "config-snapshots"
     )
-    active_playbook_registry = PlaybookRegistry(
-        Path.cwd() / "configs" / "playbooks.json",
-        Path.cwd() / "runtime" / "state" / "playbooks.json",
-    )
     for key, value in (
         ("hook_registry", active_hook_registry),
         ("schedule_registry", active_schedule_registry),
@@ -2156,7 +2145,6 @@ def create_app(
         ("notification_outbox", active_notification_outbox),
         ("secret_store", active_secret_store),
         ("config_snapshot_store", active_config_snapshot_store),
-        ("playbook_registry", active_playbook_registry),
     ):
         setattr(app.state, key, value)
     ensure_default_notification_rules(active_notification_registry)
@@ -2365,21 +2353,6 @@ def create_app(
         stage1_mission_id=stage1_mission_id,
         runtime_conversation_id=runtime_conversation_id,
     )
-    register_subagent_profiles_routes(
-        app,
-        _snapshot_config_before_change=partial(
-            _snapshot_config_before_change,
-            active_config_snapshot_store=active_config_snapshot_store,
-        ),
-        active_subagent_profile_config_store=active_subagent_profile_config_store,
-    )
-
-    register_playbooks_routes(
-        app,
-        active_playbook_registry=active_playbook_registry,
-        active_store=active_store,
-    )
-
     register_project_memory_routes(
         app,
         active_project_memory_store=active_project_memory_store,

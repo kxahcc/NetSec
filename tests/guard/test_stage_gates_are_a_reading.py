@@ -6,8 +6,9 @@ and the evidence standard (see the completion gate): a count table that can be
 satisfied by bookkeeping is exactly what made a run look complete with nothing
 proven.
 
-This guard keeps that separation structural: the judgement ledger, the
-completion gate and the finalize predicate may not import the stage-gate module.
+Runtime V3 retired the V2 stage-gate machine entirely.  This guard pins both
+that absence and the original separation rule: judgement/completion modules may
+not import a stage-gate checklist.
 """
 
 from __future__ import annotations
@@ -61,6 +62,16 @@ def test_the_decision_modules_do_not_depend_on_the_stage_checklist() -> None:
         "the judgement/completion path must not read the stage-gate checklist:\n  "
         + "\n  ".join(offenders)
     )
+
+
+def test_the_v2_stage_gate_machine_is_retired() -> None:
+    retired = (
+        "services/api/netsec_control_plane/stage_gates.py",
+        "services/api/netsec_control_plane/route_engagements_stage_gates.py",
+        "configs/stage-gates.yaml",
+    )
+    present = [path for path in retired if (REPO_ROOT / path).exists()]
+    assert present == [], f"retired V2 stage-gate machinery returned: {present}"
 
 
 def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:

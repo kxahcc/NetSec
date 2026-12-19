@@ -7,7 +7,7 @@ table.  ``LITELLM_LOCAL_MODEL_COST_MAP=true`` is forced by the control plane
 package so the optional remote refresh never blocks or times out at import.
 
 For models LiteLLM does not know (or that carry no input/output price), the
-reviewed baseline in configs/model-pricing.json is the fallback, with
+reviewed baseline in configs/shared/model-pricing.json is the fallback, with
 runtime/config/model-pricing.json as an operator deep-merge override.
 """
 

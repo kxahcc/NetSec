@@ -43,7 +43,6 @@ export function useConsoleQueryActions({
     "conversations",
     [],
   );
-  const setPassiveTools = fieldSetter<QueryState["passiveTools"]>(queryClient, global.passiveTools, "tools", []);
   const setWebTools = fieldSetter<QueryState["webTools"]>(queryClient, global.webTools, "tools", []);
   const setKnowledgeCatalog = fieldSetter<QueryState["knowledgeCatalog"]>(
     queryClient,
@@ -215,7 +214,6 @@ export function useConsoleQueryActions({
     setEngagements,
     setMissions,
     setAgentConversations,
-    setPassiveTools,
     setWebTools,
     setKnowledgeCatalog,
     setKnowledgeIndexRuns,

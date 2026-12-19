@@ -190,7 +190,6 @@ from .benchmark_oracle import (
     contract_from_events,
     discover_oracle_contract,
     evaluate_success_signal,
-    load_benchmark_profile,
     merge_contracts,
     probe_verdict,
 )
@@ -343,9 +342,8 @@ def _benchmark_oracle_contract(
     """
 
     remembered = contract_from_events(events, channel)
-    profile = load_benchmark_profile(channel)
     discovered, probe_log = discover_oracle_contract(
-        channel, profile=profile, timeout=timeout
+        channel, timeout=timeout
     )
     return merge_contracts(remembered, discovered), probe_log
 

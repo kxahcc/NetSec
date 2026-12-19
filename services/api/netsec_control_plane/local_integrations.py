@@ -2,7 +2,7 @@
 
 ZAP, Burp and the Metasploit RPC are *local services*: the adapters talk to them
 over an API instead of executing a Kali binary.  Their defaults live in the
-read-only ``configs/runtime.defaults.yaml`` (``integrations`` block), which is
+read-only ``configs/shared/runtime.defaults.yaml`` (``integrations`` block), which is
 why Burp ships disabled and why a key typed in the console used to have no
 effect at all -- the executor reads ``NETSEC_BURP_*`` from the process
 environment, and nothing ever put the operator's credential there.

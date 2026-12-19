@@ -58,7 +58,6 @@ export function useConsoleDerivedState({
   selectedRuntimeSessionId,
   conversationMemory,
   selectedMemoryId,
-  passiveTools,
   webTools,
 }: {
   assets: Asset[];
@@ -90,7 +89,6 @@ export function useConsoleDerivedState({
   selectedRuntimeSessionId: string;
   conversationMemory: ConversationMemorySnapshot | null;
   selectedMemoryId: string;
-  passiveTools: ToolAvailability[];
   webTools: ToolAvailability[];
 }) {
   const selectedAssets = useMemo(
@@ -197,10 +195,6 @@ export function useConsoleDerivedState({
       return haystack.includes(query);
     });
   }, [hostEvidenceArtifactScope, hostEvidenceArtifactSearch, selectedHostEvidenceSyncRecord]);
-  const missingPassiveTools = useMemo(
-    () => passiveTools.filter((tool) => !tool.available).map((tool) => tool.binary),
-    [passiveTools],
-  );
   const missingWebTools = useMemo(
     () => webTools.filter((tool) => !tool.available).map((tool) => tool.binary),
     [webTools],
@@ -276,7 +270,6 @@ export function useConsoleDerivedState({
     selectedHostEvidenceArtifactRefs,
     selectedHostEvidenceRecovery,
     selectedHostEvidenceArtifacts,
-    missingPassiveTools,
     missingWebTools,
     assessedAssetIds,
     selectedPendingApproval,

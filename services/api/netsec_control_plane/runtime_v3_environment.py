@@ -11,8 +11,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3.defaults.yaml"
-DEFAULT_PROFILES = ROOT / "configs" / "runtime-v3-environment-profiles.yaml"
+DEFAULT_CONFIG = ROOT / "configs" / "runtime-v3" / "defaults.yaml"
+DEFAULT_PROFILES = ROOT / "configs" / "runtime-v3" / "environment-profiles.yaml"
 
 
 @dataclass(frozen=True)

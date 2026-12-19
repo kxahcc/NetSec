@@ -156,11 +156,7 @@ def test_enhancement_capabilities_api_smoke(tmp_path: Path) -> None:
     assert diff.status_code == 200
     assert diff.json()["differential"] is True
 
-    # Stage gate + RoE + CVE + learning + consistency + graph + usage
-    assert client.post(
-        f"/engagements/{engagement}/stage-gates:evaluate",
-        json={"actor_id": "operator", "stage": "asset_discovery", "state": {"approved_assets": 1}},
-    ).status_code == 200
+    # RoE + CVE + learning + consistency + graph + usage
     roe = client.post(
         f"/engagements/{engagement}/roe",
         json={"actor_id": "operator", "scope_roots": ["example.test"], "destructive_max_score": 2},

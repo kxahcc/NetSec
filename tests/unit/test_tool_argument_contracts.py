@@ -39,7 +39,7 @@ from netsec_web_intel_agent.web_surface import (  # noqa: E402
 
 
 def _registry_entries() -> list[dict]:
-    document = yaml.safe_load((ROOT / "configs" / "tool-registry.yaml").read_text(encoding="utf-8"))
+    document = yaml.safe_load((ROOT / "configs" / "shared" / "tool-registry.yaml").read_text(encoding="utf-8"))
     rows = document.get("tools") if isinstance(document, dict) else document
     return [row for row in (rows or []) if isinstance(row, dict)]
 
@@ -67,7 +67,7 @@ def test_no_flat_input_schema_declares_a_documentation_key_as_an_argument() -> N
     ],
 )
 def test_ffuf_content_discovery_renders_for_either_url_form(arguments: dict) -> None:
-    tool = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml")).get("ffuf_content_discovery")
+    tool = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml")).get("ffuf_content_discovery")
     merged = _apply_tool_defaults(tool, dict(arguments))
     command = _build_ffuf_content_discovery(tool, merged)
     assert command[:2] == ("ffuf", "-u") or command[:2] == ["ffuf", "-u"]
@@ -80,7 +80,7 @@ def test_ffuf_resolves_logical_and_missing_common_wordlists(tmp_path, monkeypatc
     missing_seclists = tmp_path / "seclists" / "common.txt"
     monkeypatch.setattr(executor, "_FFUF_DEFAULT_WORDLIST", str(default))
     monkeypatch.setattr(executor, "_FFUF_COMMON_WORDLIST_CANDIDATES", (str(default), str(missing_seclists)))
-    tool = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml")).get("ffuf_content_discovery")
+    tool = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml")).get("ffuf_content_discovery")
 
     for wordlist in ("common", str(missing_seclists)):
         command = _build_ffuf_content_discovery(
@@ -95,7 +95,7 @@ def test_ffuf_resolves_logical_and_missing_common_wordlists(tmp_path, monkeypatc
 
 
 def test_ffuf_bare_non_alias_is_an_inline_wordlist() -> None:
-    tool = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml")).get("ffuf_content_discovery")
+    tool = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml")).get("ffuf_content_discovery")
     command = _build_ffuf_content_discovery(
         tool,
         _apply_tool_defaults(
@@ -113,7 +113,7 @@ def test_ffuf_honors_max_words_and_extensions(tmp_path, monkeypatch) -> None:
     base.write_text("\n".join(f"word-{index}" for index in range(10)) + "\n", encoding="utf-8")
     monkeypatch.setattr(executor, "_FFUF_DEFAULT_WORDLIST", str(base))
     monkeypatch.setattr(executor, "_FFUF_COMMON_WORDLIST_CANDIDATES", (str(base),))
-    tool = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml")).get("ffuf_content_discovery")
+    tool = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml")).get("ffuf_content_discovery")
 
     command = _build_ffuf_content_discovery(
         tool,

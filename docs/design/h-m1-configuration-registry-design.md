@@ -25,8 +25,8 @@ H-M1 把“Preset 怎样工作、Role 解决什么问题、目标上下文、连
 
 | 数据 | 唯一来源 | 说明 |
 | --- | --- | --- |
-| Preset | `configs/runtime-v3-presets.yaml` | 起始工作/协调姿态、通用纪律和预算上限 |
-| Domain Role + Skill + Pack 映射 | `configs/runtime-v3-domain-agents.yaml` | 19 个领域 Role；SkillManifest 与 profile 同源加载 |
+| Preset | `configs/runtime-v3/presets.yaml` | 起始工作/协调姿态、通用纪律和预算上限 |
+| Domain Role + Skill + Pack 映射 | `configs/runtime-v3/domain-agents.yaml` | 19 个领域 Role；SkillManifest 与 profile 同源加载 |
 | Capability Pack / Tool | 现有 `build_domain_pack_registry()` 与 pack manifest | 真实 capability descriptor、provider chain、结果 schema；不复制工具清单 |
 | Prompt/Description | 由 Preset、Role、Skill、Capability 的规范化元数据派生 | 统一进入 `PromptDescriptionRegistry`；不维护第二份手写目录 |
 | 模型角色绑定 | 全局 `ModelConfig`，由 `runtime_v3_model_roles.py` 派生角色名 | Preset/Role 不保存密钥或 provider route |

@@ -55,7 +55,7 @@ def _sample_value(key: str, documented: object) -> object:
 
 
 def test_every_builder_renders_from_its_own_schema() -> None:
-    registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+    registry = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml"))
     problems: list[str] = []
     checked = 0
     for tool_id, builder in _builders().items():

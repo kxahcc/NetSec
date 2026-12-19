@@ -29,7 +29,7 @@ CACHE_TTL_SECONDS = 24 * 3600
 # (configs/ and runtime/state/), resolved from the repository root so the code
 # never carries a second embedded copy that can drift from the data.
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
-CURATED_TABLE_PATH = _PROJECT_ROOT / "configs" / "cve-curated.json"
+CURATED_TABLE_PATH = _PROJECT_ROOT / "configs" / "shared" / "cve-curated.json"
 LEARNED_CVE_PATH = _PROJECT_ROOT / "runtime" / "state" / "cve-learned.json"
 _curated_table_cache: tuple[str, tuple[dict[str, Any], ...], float] | None = None
 
@@ -259,7 +259,7 @@ def _curated_path() -> Path:
 
 
 def _load_curated_table() -> tuple[dict[str, Any], ...]:
-    """Load the reviewed CVE baseline from configs/cve-curated.json.
+    """Load the reviewed CVE baseline from configs/shared/cve-curated.json.
 
     The baseline is a data file (not code) so the system can maintain it:
     learned external mappings are reviewed and written back here by the
@@ -325,7 +325,7 @@ def _learned_path() -> Path:
 def _merge_into_curated(component: str, versions: list[str], cves: list[dict[str, Any]]) -> None:
     """Persist an approved learned mapping into the reviewed baseline file.
 
-    Approval means the mapping is now part of configs/cve-curated.json, not
+    Approval means the mapping is now part of configs/shared/cve-curated.json, not
     just a runtime flag, so it survives resets and is auditable as baseline."""
     path = _curated_path()
     try:

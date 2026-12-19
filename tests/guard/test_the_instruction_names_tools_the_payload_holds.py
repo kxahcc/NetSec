@@ -39,7 +39,7 @@ from netsec_legacy_v2_runtime.agent_worker_runner import native_tool_runtime_mod
 from netsec_legacy_v2_runtime.runner_helpers import _direct_model_tools  # noqa: E402
 from netsec_legacy_v2_runtime import host_target_worker  # noqa: E402
 
-TOOLS_PATH = ROOT / "configs" / "tool-registry.yaml"
+TOOLS_PATH = ROOT / "configs" / "shared" / "tool-registry.yaml"
 RUNNER_ROLES = ("host_pentest", "web_asset_intelligence", "supervisor")
 
 #: The instruction text the model reads that is *the same for every claim* -- the system

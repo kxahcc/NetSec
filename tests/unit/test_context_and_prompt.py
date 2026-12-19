@@ -20,7 +20,7 @@ from netsec_v2_contracts import EvidenceReference, EvidenceStage, EvidenceType, 
 
 
 def test_build_decision_context_contains_model_ready_fields(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -43,7 +43,7 @@ def test_build_decision_context_contains_model_ready_fields(tmp_path: Path) -> N
 
 
 def test_prompt_context_omits_stable_prefix_and_slims_tool_details(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -96,7 +96,7 @@ def test_run_overview_separates_total_turns_from_current_budget() -> None:
 
 
 def test_build_decision_context_includes_memory_and_gates() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -139,7 +139,7 @@ def test_build_decision_context_includes_memory_and_gates() -> None:
 
 
 def test_open_mode_context_targets_full_chain_not_validation_stop() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -168,7 +168,7 @@ def test_open_mode_context_targets_full_chain_not_validation_stop() -> None:
 
 
 def test_positive_l3_context_exposes_primary_control_path_and_budget_guard(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -260,7 +260,7 @@ def test_primary_control_path_prefers_operator_attack_surface_focus() -> None:
 
 
 def test_prompt_delta_slims_primary_path_and_proof_attempt_evidence(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -310,7 +310,7 @@ def test_prompt_delta_slims_primary_path_and_proof_attempt_evidence(tmp_path: Pa
 
 
 def test_metasploit_delivery_context_keeps_primary_cve_port_and_module(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -369,7 +369,7 @@ def test_metasploit_delivery_context_keeps_primary_cve_port_and_module(tmp_path:
 
 
 def test_rce_confirmation_context_prefers_small_command_proof_first(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -389,7 +389,7 @@ def test_rce_confirmation_context_prefers_small_command_proof_first(tmp_path: Pa
 
 
 def test_open_mode_context_targets_l5_after_l4_control(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -410,7 +410,7 @@ def test_open_mode_context_targets_l5_after_l4_control(tmp_path: Path) -> None:
 
 
 def test_context_exposes_kali_shell_workspace_for_parallel_proof_roles(tmp_path: Path) -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -473,7 +473,7 @@ def test_context_exposes_kali_shell_workspace_for_parallel_proof_roles(tmp_path:
 
 
 def test_l3_attack_surface_queue_exposes_multiple_candidate_paths() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -527,7 +527,7 @@ def test_l3_attack_surface_queue_exposes_multiple_candidate_paths() -> None:
 
 
 def test_fast_port_scan_context_requires_service_version_followup() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -573,7 +573,7 @@ def test_fast_port_scan_context_requires_service_version_followup() -> None:
 
 
 def test_ttp_playbooks_include_operator_reference_command_skeletons() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -593,7 +593,7 @@ def test_ttp_playbooks_include_operator_reference_command_skeletons() -> None:
 
 
 def test_prompt_delta_surfaces_focused_log4j_channel_playbook() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -621,7 +621,7 @@ def test_prompt_delta_surfaces_focused_log4j_channel_playbook() -> None:
 
 
 def test_prompt_delta_surfaces_focused_activemq_oob_playbook() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -649,7 +649,7 @@ def test_prompt_delta_surfaces_focused_activemq_oob_playbook() -> None:
 
 
 def test_fast_targeted_unknown_service_does_not_force_hypothesis_synthesis() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -704,7 +704,7 @@ def test_has_unresolved_attack_surfaces_requires_l3_attack_surface_when_l4_missi
 
 
 def test_phase_aliases_share_validation_memory_and_context() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -720,7 +720,7 @@ def test_phase_aliases_share_validation_memory_and_context() -> None:
 
 
 def test_attack_path_manager_marks_repeated_no_session_and_context_guides_switch() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -830,7 +830,7 @@ def test_attack_path_manager_marks_repeated_no_session_and_context_guides_switch
 
 
 def test_attack_path_manager_guides_listener_conflict_and_invalid_payload() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -950,7 +950,7 @@ def test_local_script_error_does_not_exhaust_attack_path_retry_budget() -> None:
 
 
 def test_payload_delivery_creates_active_control_proof_attempt_in_context() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -997,7 +997,7 @@ PAYLOAD => cmd/windows/powershell_reverse_tcp
 
 
 def test_context_tells_model_to_try_bounded_credentials_before_operator_password() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
@@ -1385,7 +1385,7 @@ def test_tool_result_envelope_is_model_facing_and_marks_refreshable_scan_superse
 
 
 def test_salient_observation_selection_prefers_phase_relevant_entries() -> None:
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     state = RunState(
         run_id="test",
         intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),

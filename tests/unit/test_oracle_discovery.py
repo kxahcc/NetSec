@@ -26,7 +26,6 @@ from netsec_control_plane.benchmark_oracle import (  # noqa: E402
     contract_from_mapping,
     discover_oracle_contract,
     evaluate_success_signal,
-    load_benchmark_profile,
     merge_contracts,
     recon_and_submit,
 )
@@ -203,32 +202,6 @@ def test_model_reconnaissance_contract_is_picked_up_from_the_run_scope() -> None
     assert contract.location == "header"
     assert contract.field_name == "X-Proof"
     assert contract.success_signal == "json:passed==true"
-
-
-def test_operator_profile_is_optional_and_applied_when_present(tmp_path) -> None:
-    # No profile file at all: discovery still works (covered by the tests above).
-    assert load_benchmark_profile("http://127.0.0.1:9", repo_root=tmp_path) is None
-
-    (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "benchmark-profiles.yaml").write_text(
-        "schema_version: netsec.benchmark_profiles/1\n"
-        "enabled: true\n"
-        "profiles:\n"
-        "  - name: example\n"
-        "    base_url: http://127.0.0.1:9\n"
-        "    endpoint: /custom\n"
-        "    method: PUT\n"
-        "    location: header\n"
-        "    field_name: X-Custom\n"
-        "    success_signal: 'json:ok==true'\n",
-        encoding="utf-8",
-    )
-    contract = load_benchmark_profile("http://127.0.0.1:9", repo_root=tmp_path)
-    assert contract is not None
-    assert contract.source == "profile"
-    assert contract.endpoint == "/custom"
-    assert contract.method == "PUT"
-    assert contract.location == "header"
 
 
 def test_profile_can_short_circuit_discovery_without_touching_the_service() -> None:

@@ -159,8 +159,8 @@ def test_agent_tool_catalog_carries_full_input_schemas() -> None:
     catalog = build_agent_tool_catalog(
         agent_role="web_asset_intelligence",
         current_phase="web_surface_assessment",
-        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+        tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
     )
     by_id = {
         tool.tool_id: tool
@@ -177,15 +177,15 @@ def test_direct_model_tools_expose_agent_skill_and_native_tools_with_schemas() -
     catalog = build_agent_tool_catalog(
         agent_role="supervisor",
         current_phase="web_surface_assessment",
-        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+        tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
     )
     envelope = {
         "agent_role": "supervisor",
         "node_phase": "web_surface_assessment",
         "tool_catalog": catalog.model_dump(mode="json"),
     }
-    registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+    registry = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml"))
     tools = _direct_model_tools(envelope=envelope, registry=registry, cap=20)
     names = [str((item.get("function") or {}).get("name") or "") for item in tools]
     # G1 contract: the direct set stays bounded, and role/harness required
@@ -214,8 +214,8 @@ def test_host_pentest_catalog_exposes_web_validation_toolset_up_front() -> None:
     catalog = build_agent_tool_catalog(
         agent_role="host_pentest",
         current_phase="host_pentest_running",
-        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+        tools_path=str(ROOT / "configs" / "shared" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "shared" / "runtime.defaults.yaml"),
         required_tool_ids=required_tool_ids,
         max_tools=64,
     )

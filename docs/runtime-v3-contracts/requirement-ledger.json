@@ -119,7 +119,7 @@
         "tests/unit/test_runtime_v3_portability.py"
       ],
       "evidence": [
-        "configs/runtime-v3.defaults.yaml",
+        "configs/runtime-v3/defaults.yaml",
         "packages/contracts/netsec_runtime_v3_contracts/models.py"
       ],
       "blocking": true,
@@ -683,7 +683,7 @@
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
         "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py",
-        "configs/runtime-v3-environment-profiles.yaml"
+        "configs/runtime-v3/environment-profiles.yaml"
       ],
       "blocking": true,
       "notes": "The same semantic capability runs through native, container, platform API, remote MCP, Python and QuickJS fake providers; environment provider claims and chains fail closed when unknown, empty or duplicated.",
@@ -787,7 +787,7 @@
         "tests/unit/test_runtime_v3_domain_agents.py"
       ],
       "evidence": [
-        "configs/runtime-v3-domain-agents.yaml",
+        "configs/runtime-v3/domain-agents.yaml",
         "services/api/netsec_control_plane/runtime_v3_domain_agents.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py"
       ],
@@ -806,7 +806,7 @@
         "tests/unit/test_runtime_v3_domain_packs.py"
       ],
       "evidence": [
-        "configs/runtime-v3-domain-agents.yaml",
+        "configs/runtime-v3/domain-agents.yaml",
         "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
       ],
       "blocking": true,
@@ -2190,7 +2190,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/04-capability-and-environment.md",
-        "configs/runtime-v3-environment-profiles.yaml"
+        "configs/runtime-v3/environment-profiles.yaml"
       ],
       "blocking": true,
       "notes": "Preflight checks advertised providers, registered handlers and local binaries; unavailable rows are filtered from model capabilities and projected through workboard/guidance/current state, while remote binaries remain unverified.",
@@ -2210,7 +2210,7 @@
       "evidence": [
         "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
         "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md",
-        "configs/runtime-v3-environment-profiles.yaml"
+        "configs/runtime-v3/environment-profiles.yaml"
       ],
       "blocking": true,
       "notes": "Environment allowed_packs is a fail-closed catalog ceiling; task/adapter selection controls active packs and dynamic search/restoration cannot escape the ceiling.",
@@ -2306,7 +2306,7 @@
         "tests/unit/test_runtime_v3_agent_surface.py"
       ],
       "evidence": [
-        "configs/runtime-v3-domain-agents.yaml",
+        "configs/runtime-v3/domain-agents.yaml",
         "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
         "services/agent-framework/netsec_agent_framework/runtime_v3/context.py"
       ],
@@ -2541,7 +2541,7 @@
       "evidence": [
         "services/api/netsec_control_plane/runtime_v3_api_models.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py",
-        "configs/runtime-v3.defaults.yaml"
+        "configs/runtime-v3/defaults.yaml"
       ],
       "blocking": true,
       "notes": "Web/API runs may declare a task_package name; the platform validates it under the package root and copies it into the run-specific workspace.",
@@ -2555,8 +2555,8 @@
       "design_section": "04-capability-and-environment; explicit raw-execution trust boundary",
       "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
       "evidence": [
-        "configs/runtime-v3.defaults.yaml",
-        "configs/runtime-v3-environment-profiles.yaml",
+        "configs/runtime-v3/defaults.yaml",
+        "configs/runtime-v3/environment-profiles.yaml",
         "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py"
       ],
       "blocking": true,
@@ -2597,7 +2597,7 @@
         "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
         "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py",
-        "configs/runtime-v3-environment-profiles.yaml",
+        "configs/runtime-v3/environment-profiles.yaml",
         "scripts/runtime_v3_container_smoke.py"
       ],
       "blocking": true,
@@ -2634,7 +2634,7 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "configs/runtime-v3-domain-agents.yaml",
+        "configs/runtime-v3/domain-agents.yaml",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
@@ -2689,8 +2689,8 @@
       "evidence": [
         "services/agent-framework/netsec_agent_framework/runtime_v3/extended_security_packs.py",
         "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
-        "configs/runtime-v3.defaults.yaml",
-        "configs/runtime-v3-environment-profiles.yaml",
+        "configs/runtime-v3/defaults.yaml",
+        "configs/runtime-v3/environment-profiles.yaml",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
@@ -3431,7 +3431,7 @@
         "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
       ],
       "blocking": true,
-      "notes": "Settings role models are driven by GET /model-provider/v3-roles and the V3 runtime catalog (three core roles plus the domain Agents from configs/runtime-v3-domain-agents.yaml), not the legacy eight V2 pipeline roles. Runtime V3 resolves primary domain role, Judge, Objective Verifier and delegated child models from the role profile, while legacy host_pentest/evidence_judge overrides migrate safely. Risk mode is removed from global Settings because it is per-engagement authorization state.",
+      "notes": "Settings role models are driven by GET /model-provider/v3-roles and the V3 runtime catalog (three core roles plus the domain Agents from configs/runtime-v3/domain-agents.yaml), not the legacy eight V2 pipeline roles. Runtime V3 resolves primary domain role, Judge, Objective Verifier and delegated child models from the role profile, while legacy host_pentest/evidence_judge overrides migrate safely. Risk mode is removed from global Settings because it is per-engagement authorization state.",
       "verification_scope": "product"
     },
     {

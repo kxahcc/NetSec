@@ -82,7 +82,6 @@ export function useConsoleStateGraph({
     selectedRuntimeSessionId: localState.selectedRuntimeSessionId,
     conversationMemory: remoteState.conversationMemory,
     selectedMemoryId: localState.selectedMemoryId,
-    passiveTools: remoteState.passiveTools,
     webTools: remoteState.webTools,
   });
 

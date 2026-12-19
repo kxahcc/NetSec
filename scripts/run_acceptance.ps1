@@ -8,7 +8,7 @@ param(
     [string]$RequirementLedger = "docs/runtime-v3-contracts/requirement-ledger.json",
     [string]$RuntimeOwnershipManifest = "docs/gates/runtime-ownership.json",
     [string]$CandidateProvenance = "",
-    [string]$RuntimeBaseline = "configs/runtime-v3-metrics-baseline.json",
+    [string]$RuntimeBaseline = "tests/fixtures/runtime-v3/metrics-baseline.json",
     [string]$HoldoutReport = "artifacts/release-holdout-gate.json",
     [string]$RegressionReport = "artifacts/release-regression-gate.json",
     [string]$RegressionBaseline = "docs/gates/release-regression-baseline.json",

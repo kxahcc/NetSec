@@ -678,7 +678,7 @@ def test_g47_kali_bash_rejected_under_docker_sandbox(tmp_path, monkeypatch) -> N
     from agent.storage.evidence import EvidenceStore
 
     monkeypatch.setenv("NETSEC_TOOL_SANDBOX", "docker")
-    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    registry = ToolRegistry.from_file("configs/shared/tool-registry.yaml")
     tool = registry.get("kali_bash_exec")
     call = ToolCall(tool_id=tool.id, arguments={"command": "id"})
     decision = PolicyDecision(Decision.ALLOW, ("test",), call)

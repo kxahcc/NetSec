@@ -65,7 +65,7 @@ def test_durable_mutation_signal_targets_writes_without_blocking_reads() -> None
     ) == ""
 
 
-REGISTRY = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+REGISTRY = ToolRegistry.from_file(str(ROOT / "configs" / "shared" / "tool-registry.yaml"))
 
 
 class _RecordingGateway:

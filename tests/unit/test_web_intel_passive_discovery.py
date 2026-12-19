@@ -12,8 +12,6 @@ from netsec_web_intel_agent import (  # noqa: E402
     PassiveDiscoveryCommand,
     PassiveDiscoveryCommandResult,
     PassiveDiscoveryProfile,
-    PassiveDiscoverySeed,
-    PassiveToolExecutionPolicy,
     PassiveDiscoveryWorker,
     ScopeSeedConnector,
     StaticDiscoveryConnector,
@@ -24,9 +22,7 @@ from netsec_web_intel_agent import (  # noqa: E402
     passive_seed_from_scope,
 )
 from netsec_web_intel_agent.passive_discovery import (  # noqa: E402
-    AmassPassiveConnector,
     _amass_passive_command,
-    _dns_resolution_pass,
 )
 
 
@@ -64,31 +60,6 @@ def test_parse_subfinder_jsonl_collects_hosts_and_warnings() -> None:
     assert parsed.discoveries[0].source_id == "subfinder:crtsh"
     assert parsed.discoveries[1].source_id == "subfinder:alienvault,crtsh"
     assert len(parsed.warnings) == 2
-
-
-def test_all_generated_passive_commands_are_policy_allowed() -> None:
-    policy = PassiveToolExecutionPolicy()
-    seed = PassiveDiscoverySeed(
-        scope_snapshot_id="scope-passive-allowlist",
-        root_domains=("example.test",),
-        discovery_root_domains=("example.test",),
-    )
-    profile = PassiveDiscoveryProfile(dry_run=True)
-    commands: list[PassiveDiscoveryCommand] = []
-    commands.extend(SubfinderConnector().collect(seed, profile=profile).planned_commands)
-    commands.extend(AmassPassiveConnector().collect(seed, profile=profile).planned_commands)
-    commands.extend(
-        _dns_resolution_pass(
-            ("www.example.test",),
-            profile=profile,
-            runner=None,
-            scope_roots=("example.test",),
-        ).planned_commands
-    )
-    binaries = {command.argv[0] for command in commands}
-
-    assert {"subfinder", "amass", "dig"} <= binaries
-    assert binaries <= set(policy.allowed_binaries)
 
 
 def test_parse_subfinder_jsonl_extracts_dns_asn_certificate_relations_and_boundary_flags() -> None:

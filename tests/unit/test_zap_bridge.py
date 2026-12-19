@@ -88,7 +88,7 @@ def test_zap_config_parsing_and_env(tmp_path: Path) -> None:
 
 def test_zap_tools_registered_in_registry() -> None:
     registry = ToolRegistry.from_file(
-        Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"
+        Path(__file__).resolve().parents[2] / "configs" / "shared" / "tool-registry.yaml"
     )
     for tool_id in (
         "zap_status",

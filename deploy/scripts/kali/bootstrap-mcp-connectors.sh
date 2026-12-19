@@ -19,7 +19,7 @@ MCP_SECRET_FILE="$REPO_DIR/runtime/secrets/mcp-connectors.env"
 
 require_runtime() {
   if [[ ! -x "$REPO_DIR/.venv/bin/python" ]]; then
-    echo "Run bootstrap-v2-control-plane.sh before configuring MCP connectors." >&2
+    echo "Run bootstrap-control-plane.sh before configuring MCP connectors." >&2
     exit 2
   fi
 }
@@ -106,7 +106,7 @@ from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPCon
 
 store = LocalMCPConnectorConfigStore(
     config_path=Path("runtime/config/mcp-connectors.yaml"),
-    defaults_path=Path("configs/runtime.defaults.yaml"),
+    defaults_path=Path("configs/shared/runtime.defaults.yaml"),
 )
 runtime_dir = Path(os.environ["NETSEC_MCP_RUNTIME_DIR"]).resolve()
 repo_dir = Path.cwd().resolve()
@@ -197,7 +197,7 @@ from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPCon
 
 store = LocalMCPConnectorConfigStore(
     config_path=Path("runtime/config/mcp-connectors.yaml"),
-    defaults_path=Path("configs/runtime.defaults.yaml"),
+    defaults_path=Path("configs/shared/runtime.defaults.yaml"),
 )
 document, _source, _warnings = store.get_document_with_source()
 for connector in document.connectors:

@@ -37,7 +37,7 @@ def _callable_ids(agent_role: str, phase: str) -> set[str]:
     catalog = build_agent_tool_catalog(
         agent_role=agent_role,  # type: ignore[arg-type]
         current_phase=phase,
-        tools_path="configs/tool-registry.yaml",
+        tools_path="configs/shared/tool-registry.yaml",
     )
     return {
         tool.tool_id

@@ -4729,7 +4729,7 @@ code commit `5d5a1a63531f9513e7a4b8437cf99bd940494283`，`dirty=false`，release
 
 Domain packs 的 Agent-facing surface 已按声明式数据收口：
 
-- 新增 `configs/runtime-v3-domain-agents.yaml`，覆盖 web、API、whitebox、crypto、
+- 新增 `configs/runtime-v3/domain-agents.yaml`，覆盖 web、API、whitebox、crypto、
   reverse、forensics、CTF、host 八类 task；
 - 每类 surface 提供 role、mission、versioned Skill、domain tool policy、
   context/reflection limit、memory policy 和 expected pack association；
@@ -5841,7 +5841,7 @@ Kernel 的任何修改都可能跳过关键回归，形成假收口。
 
 实现内容：
 
-- 新增单一清单 `configs/runtime-v3-r1-gate.json`（`netsec.runtime_v3_r1_gate_manifest/1`，
+- 新增单一清单 `tests/fixtures/runtime-v3/r1-gate.json`（`netsec.runtime_v3_r1_gate_manifest/1`，
   `mode=offline_only`），将 H1.1–H6.2 映射到 required tests；crosscutting 覆盖 fake-provider vertical
   slice、contracts/event/evidence/recovery/architecture/plan/requirement ledger；并登记 16 个必须真实
   执行的 golden/fault 节点（并发锁、pending tool/delegation 不重放、sustained crash reuse、provider

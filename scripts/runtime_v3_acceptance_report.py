@@ -950,7 +950,7 @@ def evaluate_runtime_v3_acceptance(
             "values": runtime_metrics_report.get("values", {}),
             "failures": runtime_metrics_report.get("failures", []),
         },
-        target="configs/runtime-v3-metrics-baseline.json",
+        target="tests/fixtures/runtime-v3/metrics-baseline.json",
         diagnosis="runtime budget, cache or contract-failure ratchet regressed",
     )
 
@@ -1196,7 +1196,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--runtime-baseline",
         type=Path,
-        default=ROOT / "configs" / "runtime-v3-metrics-baseline.json",
+        default=ROOT / "tests" / "fixtures" / "runtime-v3" / "metrics-baseline.json",
     )
     parser.add_argument(
         "--capability-baseline",

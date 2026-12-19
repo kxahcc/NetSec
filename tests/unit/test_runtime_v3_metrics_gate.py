@@ -100,7 +100,7 @@ def test_metrics_gate_fails_closed_for_missing_or_inconsistent_usage() -> None:
 
 
 def test_checked_in_bootstrap_baseline_declares_every_required_bound() -> None:
-    path = ROOT / "configs" / "runtime-v3-metrics-baseline.json"
+    path = ROOT / "tests" / "fixtures" / "runtime-v3" / "metrics-baseline.json"
     baseline = json.loads(path.read_text(encoding="utf-8"))
 
     assert baseline["schema_version"] == "netsec.runtime_v3_metrics_baseline/1"

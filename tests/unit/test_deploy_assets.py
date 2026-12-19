@@ -24,13 +24,13 @@ def test_core_web_and_agent_runtime_dependencies_are_pinned() -> None:
 
 
 def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
-    script = (REPO_ROOT / "deploy" / "scripts" / "host" / "package-v2-for-kali.ps1").read_text(encoding="utf-8")
+    script = (REPO_ROOT / "deploy" / "scripts" / "host" / "package-runtime-v3-for-kali.ps1").read_text(encoding="utf-8")
 
     assert "NETSEC_PACKAGE_MANIFEST.json" in script
     assert "NETSEC_SBOM.cdx.json" in script
-    assert "netsec.v2.kali_package_manifest/1" in script
-    assert "netsec.v2.kali_package_sidecar/1" in script
-    assert "generate_v2_sbom.py" in script
+    assert "netsec.kali_package_manifest/1" in script
+    assert "netsec.kali_package_sidecar/1" in script
+    assert "generate_sbom.py" in script
     assert "apps/web/dist/index.html" in script
     assert "Web build artifacts are missing" in script
     assert "CreateEntryFromFile" in script
@@ -42,20 +42,20 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert "Package content is exact HEAD" in script
     assert "working_tree_dirty" in script
     assert "working_tree_changes_ignored" in script
-    assert "prepare-v2-kali-release.ps1" in script
-    assert "deploy/scripts/kali/verify-v2-package.sh" in script
-    assert '"bash deploy/scripts/kali/bootstrap-v2-control-plane.sh"' in script
+    assert "prepare-runtime-v3-kali-release.ps1" in script
+    assert "deploy/scripts/kali/verify-package.sh" in script
+    assert '"bash deploy/scripts/kali/bootstrap-control-plane.sh"' in script
     assert "requiredDocPaths" in script
     assert '"Kali*.md"' in script
-    assert '"NetSec Agent V2*.md"' in script
+    assert '"NetSec Agent V2*.md"' not in script
     assert '$requiredPaths += @($requiredDocPaths)' in script
     assert "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py" in script
     assert "host_target_loop.py" not in script
-    assert "configs/runtime-v3.defaults.yaml" in script
-    assert "configs/runtime-v3-environment-profiles.yaml" in script
+    assert "configs/runtime-v3/defaults.yaml" in script
+    assert "configs/runtime-v3/environment-profiles.yaml" in script
     assert "configs/runtime-v3-tool-migration.yaml" not in script
-    assert "configs/runtime-v3-adapters.yaml" in script
-    assert "configs/runtime-v3-metrics-baseline.json" in script
+    assert "configs/runtime-v3/adapters.yaml" in script
+    assert "metrics-baseline.json" not in script
     assert "bootstrap-knowledge-stack.sh" in script
     assert "bootstrap-mcp-connectors.sh" in script
     assert "run-mcp-connector.sh" in script
@@ -70,18 +70,18 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
 
 
 def test_windows_kali_release_preflight_script_groups_windows_checks() -> None:
-    script = (REPO_ROOT / "deploy" / "scripts" / "host" / "prepare-v2-kali-release.ps1").read_text(
+    script = (REPO_ROOT / "deploy" / "scripts" / "host" / "prepare-runtime-v3-kali-release.ps1").read_text(
         encoding="utf-8"
     )
 
-    assert "netsec.v2.windows_kali_release_preflight/1" in script
+    assert "netsec.runtime_v3_kali_release_preflight/1" in script
     assert "python -m compileall" in script
     assert "tests/unit/test_runtime_v3_kernel.py" in script
     assert "tests/unit/test_runtime_v3_api.py" in script
     assert "npm.cmd --prefix apps/web run typecheck" in script
     assert "npm.cmd --prefix apps/web run build" in script
-    assert "package-v2-for-kali.ps1" in script
-    assert "NETSEC_V2_KALI_HANDOFF.md" in script
+    assert "package-runtime-v3-for-kali.ps1" in script
+    assert "NETSEC_RUNTIME_V3_KALI_HANDOFF.md" in script
     assert "git archive HEAD" in script
     assert "uncommitted changes are never included unless committed first" in script
     # `$Args` is a PowerShell automatic variable; using it as the git argument
@@ -93,18 +93,18 @@ def test_windows_kali_release_preflight_script_groups_windows_checks() -> None:
 
 
 def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
-    verifier = (REPO_ROOT / "deploy" / "scripts" / "kali" / "verify-v2-package.sh").read_text(encoding="utf-8")
+    verifier = (REPO_ROOT / "deploy" / "scripts" / "kali" / "verify-package.sh").read_text(encoding="utf-8")
 
     assert "NETSEC_PACKAGE_MANIFEST.json" in verifier
     assert "NETSEC_SBOM.cdx.json" in verifier
-    assert "netsec.v2.kali_package_manifest/1" in verifier
-    assert "netsec.v2.sbom/1" in verifier
+    assert "netsec.kali_package_manifest/1" in verifier
+    assert "netsec.sbom/1" in verifier
     assert "CycloneDX" in verifier
     assert "--strict-clean" in verifier
     assert "package cannot be treated as an exact source snapshot" in verifier
     assert "required_paths" in verifier
     assert "bash -n" in verifier
-    assert "bootstrap-v2-control-plane.sh" in verifier
+    assert "bootstrap-control-plane.sh" in verifier
     assert "bootstrap-knowledge-stack.sh" in verifier
     assert "bootstrap-mcp-connectors.sh" in verifier
     assert "run-mcp-connector.sh" in verifier
@@ -137,7 +137,7 @@ def test_kali_launch_path_refuses_stale_or_dirty_code() -> None:
         REPO_ROOT / "deploy" / "scripts" / "kali" / "start-control-plane.sh"
     ).read_text(encoding="utf-8")
     bootstrap = (
-        REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-v2-control-plane.sh"
+        REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-control-plane.sh"
     ).read_text(encoding="utf-8")
     ensure = (REPO_ROOT / "scripts" / "ensure_control_plane.sh").read_text(
         encoding="utf-8"
@@ -158,12 +158,12 @@ def test_kali_launch_path_refuses_stale_or_dirty_code() -> None:
 
 
 def test_kali_bootstrap_runs_package_verifier_when_manifest_exists() -> None:
-    bootstrap = (REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-v2-control-plane.sh").read_text(
+    bootstrap = (REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-control-plane.sh").read_text(
         encoding="utf-8"
     )
 
     assert '[[ -f "NETSEC_PACKAGE_MANIFEST.json" ]]' in bootstrap
-    assert "bash deploy/scripts/kali/verify-v2-package.sh" in bootstrap
+    assert "bash deploy/scripts/kali/verify-package.sh" in bootstrap
     assert "Package manifest not found; continuing as a source checkout/bootstrap run." in bootstrap
     assert "Using verified prebuilt Web artifacts from the package." in bootstrap
 
@@ -268,7 +268,7 @@ def test_cyberstrike_knowledge_import_uses_stable_versions_and_upstream_trust() 
 def test_kali_tooling_checker_is_read_only_json_and_stage_aware() -> None:
     checker = (REPO_ROOT / "deploy" / "scripts" / "kali" / "check-tooling.sh").read_text(encoding="utf-8")
 
-    assert "netsec.v2.kali_tooling_check/1" in checker
+    assert "netsec.kali_tooling_check/1" in checker
     assert "--json" in checker
     assert "--strict" in checker
     assert "passive_discovery" in checker
@@ -295,9 +295,9 @@ def test_kali_tooling_checker_is_read_only_json_and_stage_aware() -> None:
     assert "agent-runtime/worker-pool:tick" not in checker
 
 
-def test_generate_v2_sbom_from_python_and_web_manifests(tmp_path: Path) -> None:
+def test_generate_sbom_from_python_and_web_manifests(tmp_path: Path) -> None:
     output = tmp_path / "sbom.cdx.json"
-    script = REPO_ROOT / "deploy" / "scripts" / "host" / "generate_v2_sbom.py"
+    script = REPO_ROOT / "deploy" / "scripts" / "host" / "generate_sbom.py"
 
     subprocess.run(
         [
@@ -318,7 +318,7 @@ def test_generate_v2_sbom_from_python_and_web_manifests(tmp_path: Path) -> None:
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert payload["bomFormat"] == "CycloneDX"
     assert payload["specVersion"] == "1.5"
-    assert any(item["name"] == "netsec:schema_version" and item["value"] == "netsec.v2.sbom/1" for item in payload["properties"])
+    assert any(item["name"] == "netsec:schema_version" and item["value"] == "netsec.sbom/1" for item in payload["properties"])
 
     components = payload["components"]
     names = {item["name"] for item in components}
@@ -336,7 +336,7 @@ def test_kali_bootstrap_does_not_require_tests_in_release_package() -> None:
         / "deploy"
         / "scripts"
         / "kali"
-        / "bootstrap-v2-control-plane.sh"
+        / "bootstrap-control-plane.sh"
     ).read_text(encoding="utf-8")
     assert 'if [[ -d tests/unit ]]; then' in script
     assert "Release package excludes tests by design" in script

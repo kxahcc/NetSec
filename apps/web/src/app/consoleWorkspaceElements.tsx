@@ -119,7 +119,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         knowledgeCatalog={ctx.knowledgeCatalog}
         knowledgeHits={ctx.knowledgeHits}
         knowledgeIndexRuns={ctx.knowledgeIndexRuns}
-        passiveTools={ctx.passiveTools}
         webTools={ctx.webTools}
         runAction={runAction}
         refreshGlobal={ctx.refreshGlobal}

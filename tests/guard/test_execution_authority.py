@@ -30,6 +30,12 @@ RETIRED_CONTROL_FILES = (
     "worker_pool_service_preflight.py",
     "worker_registry.py",
 )
+RETIRED_AGENT_FILES = (
+    "agent/core/flow_judge.py",
+    "agent/core/proposal_guard.py",
+    "agent/core/tool_output_analyst.py",
+    "agent/reports/bundle.py",
+)
 
 
 def test_legacy_execution_route_modules_are_physically_deleted() -> None:
@@ -53,6 +59,10 @@ def test_legacy_worker_deployment_assets_are_physically_deleted() -> None:
 def test_worker_pool_preflight_control_module_stays_deleted() -> None:
     control = ROOT / "services" / "api" / "netsec_control_plane"
     assert all(not (control / name).exists() for name in RETIRED_CONTROL_FILES)
+
+
+def test_retired_v2_agent_modules_stay_deleted() -> None:
+    assert [name for name in RETIRED_AGENT_FILES if (ROOT / name).exists()] == []
 
 
 def test_frontend_cannot_call_retired_agent_runtime_execution_paths() -> None:

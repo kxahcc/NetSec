@@ -14,7 +14,7 @@ netsec-runtime-v3-portable.tar.gz
     netsec_agent_framework/__init__.py
     netsec_agent_framework/runtime_v3/
     netsec_runtime_v3_cli/
-  configs/runtime-v3-environment-profiles.yaml
+  configs/runtime-v3/environment-profiles.yaml
   entrypoint.sh
   Dockerfile
   README.md

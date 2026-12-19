@@ -151,7 +151,7 @@ The Settings model-role surface is catalog-driven from the Runtime V3 runtime
 role catalog, not from the retired eight-role V2 pipeline list. The catalog
 contains three core model roles (`main_agent`, `evidence_judge`,
 `objective_verifier`) and the 19 canonical domain Agent roles declared in
-`configs/runtime-v3-domain-agents.yaml`. Legacy combined domain-role names are
+`configs/runtime-v3/domain-agents.yaml`. Legacy combined domain-role names are
 mapped through the declarative `role_aliases` table; ambiguous split roles
 require the task type to choose a replacement. The API exposes role definitions and
 resolved role profiles at `GET /model-provider/v3-roles`; role overrides use

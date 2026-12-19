@@ -36,7 +36,7 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 
 打开 `http://127.0.0.1:8000/app/`，在设置页配置模型 Provider、Role 模型路由和控制面凭据，再为 Engagement 配置授权 Scope、Rules of Engagement、环境档位和运行目标。
 
-默认变量见 `configs/runtime-v3.defaults.yaml`。本地 Kali 开发使用 `kali-full`；容器与比赛运行使用 `configs/runtime-v3-environment-profiles.yaml` 中的受控档位。
+默认变量见 `configs/runtime-v3/defaults.yaml`。本地 Kali 开发使用 `kali-full`；容器与比赛运行使用 `configs/runtime-v3/environment-profiles.yaml` 中的受控档位。
 
 ## 验收入口
 

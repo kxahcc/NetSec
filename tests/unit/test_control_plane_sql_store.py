@@ -685,46 +685,6 @@ def test_control_plane_api_uses_sql_store_when_database_url_is_configured() -> N
         client.app.state.store.engine.dispose()
 
 
-def test_control_plane_api_persists_passive_discovery_results_with_sql_store() -> None:
-    with disposable_sqlite_path() as database_path:
-        database_url = sqlite_url(database_path)
-        settings = ServerSettings(database_url=database_url)
-        client = TestClient(create_app(settings=settings))
-        created = client.post(
-            "/engagements",
-            json={
-                "engagement_id": "eng-api-passive-sql-1",
-                "root_domains": ["example.test"],
-            },
-        )
-        assert created.status_code == 200
-        discovery = client.post(
-            "/engagements/eng-api-passive-sql-1/passive-discovery:run",
-            json={
-                "profile": {
-                    "connector_names": ["scope_seed"],
-                    "dry_run": True,
-                    "include_scope_seeds": True,
-                },
-                "ingest_candidates": True,
-            },
-        )
-        assert discovery.status_code == 200
-
-        restarted_client = TestClient(create_app(settings=settings))
-        assets_response = restarted_client.get("/engagements/eng-api-passive-sql-1/assets")
-        events_response = restarted_client.get("/engagements/eng-api-passive-sql-1/events")
-
-        assert [asset["value"] for asset in assets_response.json()["assets"]] == ["example.test"]
-        assert [event["event_type"] for event in events_response.json()["events"]] == [
-            "engagement.created",
-            "passive_discovery.completed",
-            "assets.ingested",
-        ]
-        restarted_client.app.state.store.engine.dispose()
-        client.app.state.store.engine.dispose()
-
-
 def test_control_plane_api_persists_web_surface_assessment_with_sql_store() -> None:
     with disposable_sqlite_path() as database_path:
         database_url = sqlite_url(database_path)

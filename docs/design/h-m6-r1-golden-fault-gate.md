@@ -16,7 +16,7 @@ pass”的假收口。
 R1 门只允许离线执行。live/官方平台 validation 继续属于 T5，必须在 R1 离线门通过并获得显式授权后
 单独进行。
 
-## 2. 单一清单：`configs/runtime-v3-r1-gate.json`
+## 2. 单一清单：`tests/fixtures/runtime-v3/r1-gate.json`
 
 清单 schema 为 `netsec.runtime_v3_r1_gate_manifest/1`，`mode=offline_only`，包含：
 

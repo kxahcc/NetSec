@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 from netsec_control_plane import tool_capabilities as capabilities  # noqa: E402
 from netsec_legacy_v2_runtime.runner_helpers import CANARY_TOOL_IDS  # noqa: E402
 
-TOOLS_PATH = ROOT / "configs" / "tool-registry.yaml"
+TOOLS_PATH = ROOT / "configs" / "shared" / "tool-registry.yaml"
 
 
 def _registry_ids() -> set[str]:

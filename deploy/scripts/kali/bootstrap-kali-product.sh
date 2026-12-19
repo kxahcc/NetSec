@@ -6,7 +6,7 @@ REPO_DIR="${1:-$(pwd)}"
 cd "$REPO_DIR"
 REPO_DIR="$(pwd)"
 
-bash deploy/scripts/kali/bootstrap-v2-control-plane.sh "$REPO_DIR"
+bash deploy/scripts/kali/bootstrap-control-plane.sh "$REPO_DIR"
 bash deploy/scripts/kali/bootstrap-knowledge-stack.sh bootstrap "$REPO_DIR"
 bash deploy/scripts/kali/bootstrap-mcp-connectors.sh bootstrap "$REPO_DIR"
 

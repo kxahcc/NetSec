@@ -188,7 +188,7 @@ BUILTIN_PROBES: dict[str, ProbeSpec] = {
 
 def _provider_probe_override_paths() -> tuple[Path, Path]:
     repo_root = Path(__file__).resolve().parents[3]
-    defaults = repo_root / "configs" / "provider-probes.yaml"
+    defaults = repo_root / "configs" / "shared" / "provider-probes.yaml"
     runtime = repo_root / "runtime" / "config" / "provider-probes.yaml"
     return defaults, runtime
 
@@ -408,7 +408,7 @@ def check_usability(provider_id: str, keys: dict[str, str]) -> dict[str, Any]:
             "usable",
             "unknown",
             "no usability probe is declared for this service; declare one in "
-            "configs/provider-probes.yaml or runtime/config/provider-probes.yaml to verify the key",
+            "configs/shared/provider-probes.yaml or runtime/config/provider-probes.yaml to verify the key",
         )
     try:
         verdict, detail = _run_probe(spec, keys)

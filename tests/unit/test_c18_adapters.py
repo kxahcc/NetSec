@@ -33,7 +33,7 @@ EXPECTED = {
 
 def test_c18_command_template_adapters_registered() -> None:
     registry = ToolRegistry.from_file(
-        Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"
+        Path(__file__).resolve().parents[2] / "configs" / "shared" / "tool-registry.yaml"
     )
     for tool_id, (binary, gated) in EXPECTED.items():
         tool = registry.get(tool_id)
@@ -47,7 +47,7 @@ def test_c18_command_template_adapters_registered() -> None:
 
 def test_c18_adapter_schemas_carry_key_fields() -> None:
     registry = ToolRegistry.from_file(
-        Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"
+        Path(__file__).resolve().parents[2] / "configs" / "shared" / "tool-registry.yaml"
     )
     assert "url" in (registry.get("arjun_parameter_discovery").input_schema or {})
     assert "token" in (registry.get("jwt_tool_analyze").input_schema or {})

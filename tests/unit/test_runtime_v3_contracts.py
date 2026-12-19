@@ -30,7 +30,7 @@ from netsec_agent_framework.runtime_v3 import validate_action_registry  # noqa: 
 
 def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:
     config = yaml.safe_load(
-        (ROOT / "configs" / "runtime-v3.defaults.yaml").read_text(encoding="utf-8")
+        (ROOT / "configs" / "runtime-v3" / "defaults.yaml").read_text(encoding="utf-8")
     )
 
     assert config["runtime"]["database"]["backend"] == "sqlite"

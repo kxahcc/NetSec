@@ -25,11 +25,10 @@ def test_tool_policy_loader_reads_repo_config_and_missing_file_fails_fast(tmp_pa
         load_tool_policy()
 
 
-def test_model_hints_skill_rules_stage_gates_load(tmp_path, monkeypatch) -> None:
+def test_model_hints_and_skill_rules_load(tmp_path, monkeypatch) -> None:
     from netsec_control_plane.external_policy import (
         load_model_hints,
         load_skill_family_rules,
-        load_stage_gate_requirements,
     )
 
     hints = load_model_hints()
@@ -40,10 +39,6 @@ def test_model_hints_skill_rules_stage_gates_load(tmp_path, monkeypatch) -> None
     rules = load_skill_family_rules()
     assert rules["schema_version"] == "netsec.skill_family_rules/1"
     assert any(r["keyword"] == "sqli" and r["skill_ref"] == "wstg-inpv-05" for r in rules["rules"])
-
-    gates = load_stage_gate_requirements()
-    assert gates["schema_version"] == "netsec.stage_gates/1"
-    assert gates["requirements"]["asset_discovery"]
 
     monkeypatch.setenv("NETSEC_MODEL_HINTS_PATH", str(tmp_path / "missing.yaml"))
     with pytest.raises(FileNotFoundError):

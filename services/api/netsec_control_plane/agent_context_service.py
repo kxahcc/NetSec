@@ -1703,8 +1703,8 @@ def _build_agent_context_response_impl(
     knowledge_sql_store: KnowledgeSqlCatalogStore | None,
     knowledge_embedding_provider: Any | None,
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
-    tools_path: str = "configs/tool-registry.yaml",
-    mcp_servers_path: str = "configs/runtime.defaults.yaml",
+    tools_path: str = "configs/shared/tool-registry.yaml",
+    mcp_servers_path: str = "configs/shared/runtime.defaults.yaml",
     enable_knowledge: bool = True,
 ) -> AgentContextResponse:
     engagement = store.get_engagement(engagement_id)
