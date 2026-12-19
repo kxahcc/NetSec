@@ -2628,7 +2628,7 @@
       "evidence_runs": ["r124", "r145"],
       "fix_commit": "bbba070eb",
       "fail_first_tests": [
-        "tests/unit/test_runtime_v3_frontend_contract.py::test_task_center_and_cockpit_use_the_stable_v3_panel",
+        "tests/unit/test_runtime_v3_frontend_contract.py::test_r3_workbench_reuses_canonical_runtime_v3_surface",
         "tests/unit/test_runtime_v3_viewmodel.py::test_pending_approval_expires_in_the_projection"
       ],
       "replay_evidence": ["apps/web/src/components/runtime-v3-run-panel.tsx", "docs/runtime-v3-contracts/21-runtime-architecture-map.md"],
