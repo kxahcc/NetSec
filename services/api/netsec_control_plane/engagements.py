@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -114,12 +115,20 @@ def _is_domain_name(value: str) -> bool:
 def _is_http_url(value: str) -> bool:
     from urllib.parse import urlparse  # noqa: PLC0415 - keep module import light
 
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+        port = parsed.port
+    except ValueError:
+        return False
     if parsed.scheme not in {"http", "https"}:
         return False
     if not parsed.hostname:
         return False
-    return not (parsed.hostname.split(".")[-1].isdigit() and parsed.port is None and parsed.path in {"", "/"})
+    return not (
+        parsed.hostname.split(".")[-1].isdigit()
+        and port is None
+        and parsed.path in {"", "/"}
+    )
 
 
 def _is_canonical_cidr(value: str) -> bool:
@@ -301,3 +310,53 @@ def _normalized_allowed_roots(request: EngagementCreateRequest) -> tuple[str, ..
     roots.extend(normalize_asset_value(AssetType.CIDR, value) for value in request.cidrs)
     roots.extend(normalize_asset_value(AssetType.ASN, value) for value in request.asns)
     return tuple(sorted(set(roots)))
+
+
+def classify_scope_roots(
+    roots: Sequence[str],
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """Validate and classify product scope roots into EngagementCreateRequest fields."""
+
+    root_domains: list[str] = []
+    root_urls: list[str] = []
+    cidrs: list[str] = []
+    asns: list[str] = []
+    for raw in roots:
+        value = str(raw or "").strip()
+        if not value:
+            continue
+        upper = value.upper()
+        if "://" in value:
+            root_urls.append(value)
+        elif (upper.startswith("AS") and upper[2:].isdigit()) or value.isdigit():
+            asns.append(value)
+        elif "/" in value:
+            cidrs.append(value)
+        else:
+            root_domains.append(value)
+    problems = target_shape_problems(
+        root_domains=tuple(root_domains),
+        root_urls=tuple(root_urls),
+        cidrs=tuple(cidrs),
+        asns=tuple(asns),
+    )
+    if problems:
+        raise ValueError("target roots are not canonical: " + " | ".join(problems))
+    normalized_domains = tuple(
+        sorted(set(normalize_asset_value(AssetType.ROOT_DOMAIN, value) for value in root_domains))
+    )
+    normalized_urls = tuple(
+        sorted(set(normalize_asset_value(AssetType.URL, value) for value in root_urls))
+    )
+    normalized_cidrs = tuple(
+        sorted(set(normalize_asset_value(AssetType.CIDR, value) for value in cidrs))
+    )
+    normalized_asns = tuple(
+        sorted(set(normalize_asset_value(AssetType.ASN, value) for value in asns))
+    )
+    return normalized_domains, normalized_urls, normalized_cidrs, normalized_asns
+
+
+def normalize_scope_roots(roots: Sequence[str]) -> tuple[str, ...]:
+    classified = classify_scope_roots(roots)
+    return tuple(sorted(set(item for group in classified for item in group)))

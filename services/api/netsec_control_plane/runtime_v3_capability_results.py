@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from netsec_runtime_v3_contracts import Observation
 
+from .runtime_v3_capability_result_common import _provenance_target
 from .runtime_v3_capability_results_ctf import _normalize_ctf
+from .runtime_v3_capability_results_crypto import _normalize_crypto
 from .runtime_v3_capability_results_recon import (
     _normalize_osint,
     _normalize_recon,
@@ -17,14 +19,14 @@ from .runtime_v3_capability_results_security import (
     _normalize_technical,
 )
 from .runtime_v3_capability_results_web import _normalize_web_api
-from .runtime_v3_product_models import (
+from .runtime_v3_capability_result_models import (
     CapabilityAsset,
     CapabilityCoverage,
     CapabilityDelivery,
     CapabilitySignal,
     NormalizedCapabilityResult,
-    utc_now,
 )
+from .runtime_v3_product_base import utc_now
 from .runtime_v3_product_utils import stable_id
 
 
@@ -50,9 +52,7 @@ _WEB_API_KINDS = frozenset(
         "api_openapi_diff",
     }
 )
-_OSINT_KINDS = frozenset(
-    {"osint_entities", "osint_source_profile", "osint_correlation"}
-)
+_OSINT_KINDS = frozenset({"osint_entities", "osint_source_profile", "osint_correlation"})
 _HOST_CLOUD_KINDS = frozenset(
     {
         "ad_identities",
@@ -91,6 +91,7 @@ _TECHNICAL_KINDS = frozenset(
         "patch_diff",
     }
 )
+_CRYPTO_KINDS = frozenset({"crypto_rsa_analysis", "number_theory_result", "crypto_number_theory"})
 _CTF_KINDS = frozenset({"flag_candidates", "evaluator", "evaluator_submission"})
 
 
@@ -100,6 +101,10 @@ def normalize_observation(
     project_id: str = "",
     work_session_id: str = "",
     evidence_ids: Sequence[str] = (),
+    action_id: str = "",
+    duration_ms: int | None = None,
+    environment_id: str = "",
+    environment_kind: str = "",
 ) -> NormalizedCapabilityResult:
     """Convert one Runtime V3 observation into a provenance-preserving result."""
 
@@ -125,6 +130,13 @@ def normalize_observation(
     elif kind in _CTF_KINDS:
         assets, coverage, signals, delivery = _normalize_ctf(kind, payload, observation)
         handled = True
+    elif kind in _CRYPTO_KINDS:
+        assets, coverage, signals = _normalize_crypto(
+            kind,
+            payload,
+            observation,
+        )
+        handled = True
     elif kind.startswith(_TECHNICAL_PREFIXES) or kind in _TECHNICAL_KINDS:
         assets, coverage, signals = _normalize_technical(kind, payload, observation)
         handled = True
@@ -146,6 +158,25 @@ def normalize_observation(
             item.artifact_id for item in observation.artifact_refs if item.artifact_id
         )
     )
+    provider = str(payload.get("capability_provider") or "").strip()
+    if not provider:
+        attempts = payload.get("provider_attempts")
+        if isinstance(attempts, (list, tuple)):
+            for attempt in reversed(attempts):
+                if isinstance(attempt, Mapping) and str(
+                    attempt.get("provider") or ""
+                ).strip():
+                    provider = str(attempt["provider"]).strip()
+                    break
+    capability_version = str(payload.get("capability_version") or "").strip()
+    if duration_ms is None:
+        raw_duration = payload.get("duration_ms")
+        if isinstance(raw_duration, (int, float)) and not isinstance(
+            raw_duration, bool
+        ):
+            duration_ms = max(0, int(raw_duration))
+    elif duration_ms < 0:
+        duration_ms = 0
     observed_at: datetime = observation.observed_at or utc_now()
     return NormalizedCapabilityResult(
         result_id=stable_id(
@@ -163,8 +194,16 @@ def normalize_observation(
         observation_id=observation.observation_id,
         capability_id=observation.source_capability,
         result_kind=kind,
+        target=_provenance_target(observation.target),
         status=observation.status,
         trust_level=observation.trust_level,
+        provider=provider[:160],
+        capability_version=capability_version[:80],
+        action_id=str(action_id or "")[:200],
+        duration_ms=duration_ms,
+        environment_id=str(environment_id or "")[:200],
+        environment_kind=str(environment_kind or "")[:80],
+        redaction_state="structured_bounded",
         observed_at=observed_at,
         assets=tuple(assets),
         coverage=tuple(coverage),

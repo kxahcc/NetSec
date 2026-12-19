@@ -136,3 +136,64 @@ def test_policy_all_installed_core_selection_uses_only_global_catalog() -> None:
             _inventory(),
             requested_capability_packs=("not-installed",),
         )
+
+
+def test_run_resources_intersect_environment_allowlist_and_carry_allowed_sets() -> None:
+    inventory = ResourceInventory(
+        capability_packs=("crypto", "exec-whitebox", "recon", "web-api"),
+        environment_profiles=("competition-sandbox", "kali-full"),
+        skills=("skill-a", "skill-b"),
+        mcp_connectors=("mcp-a", "mcp-b"),
+        knowledge_collections=("kb-a",),
+        default_capability_packs=("web-api", "recon", "crypto", "exec-whitebox"),
+        default_environment_profile="kali-full",
+        environment_allowed_packs=(
+            ("competition-sandbox", ("web-api", "crypto", "mcp")),
+            ("kali-full", ("web-api", "recon", "crypto", "exec-whitebox")),
+        ),
+    )
+    policy = _policy(
+        packs=("web-api", "recon", "crypto", "exec-whitebox"),
+        environments=("competition-sandbox",),
+        skills=("skill-a",),
+        mcp=("mcp-a",),
+        knowledge=("kb-a",),
+    )
+
+    resolved = resolve_run_resources(
+        policy,
+        inventory,
+        requested_environment_profile="competition-sandbox",
+    )
+
+    assert resolved.capability_packs == ("web-api", "crypto")
+    assert resolved.allowed_capability_packs == ("crypto", "web-api")
+    assert resolved.allowed_skill_ids == ("skill-a",)
+    assert resolved.allowed_mcp_connector_ids == ("mcp-a",)
+    assert resolved.allowed_knowledge_collection_ids == ("kb-a",)
+
+    with pytest.raises(ValueError, match="not allowed by the execution environment"):
+        resolve_run_resources(
+            policy,
+            inventory,
+            requested_environment_profile="competition-sandbox",
+            requested_capability_packs=("recon",),
+        )
+
+
+def test_none_pack_policy_resolves_explicitly_empty_selection() -> None:
+    policy = ProjectResourcePolicy(
+        capability_packs=ResourceSelection(mode=ResourceSelectionMode.NONE),
+        environment_profiles=ResourceSelection(
+            mode=ResourceSelectionMode.ALLOWLIST, ids=("kali-full",)
+        ),
+        skills=ResourceSelection(mode=ResourceSelectionMode.NONE),
+        mcp_connectors=ResourceSelection(mode=ResourceSelectionMode.NONE),
+        knowledge_collections=ResourceSelection(mode=ResourceSelectionMode.NONE),
+    )
+    resolved = resolve_run_resources(policy, _inventory())
+    assert resolved.capability_packs == ()
+    assert resolved.allowed_capability_packs == ()
+    assert resolved.allowed_skill_ids == ()
+    assert resolved.allowed_mcp_connector_ids == ()
+    assert resolved.allowed_knowledge_collection_ids == ()

@@ -376,6 +376,15 @@ class ControlPlaneStore(Protocol):
         reason: str = "",
     ) -> tuple[EngagementRecord, AgentEvent]: ...
 
+    def rename_engagement(
+        self,
+        engagement_id: str,
+        title: str,
+        *,
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> tuple[EngagementRecord, AgentEvent]: ...
+
     def delete_engagement(
         self,
         engagement_id: str,
@@ -686,6 +695,40 @@ class InMemoryControlPlaneStore:
                 "allowed_roots": list(merged),
                 "previous_snapshot_id": previous_snapshot_id,
                 "scope_snapshot_id": updated_snapshot.snapshot_id,
+                "reason": reason,
+            },
+        )
+        return updated_record, event
+
+    def rename_engagement(
+        self,
+        engagement_id: str,
+        title: str,
+        *,
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> tuple[EngagementRecord, AgentEvent]:
+        record = self.get_engagement(engagement_id)
+        previous_snapshot_id = record.scope_snapshot.snapshot_id
+        updated_snapshot = record.scope_snapshot.model_copy(
+            update={
+                "snapshot_id": f"scope_{uuid4().hex}",
+                "title": title.strip(),
+            }
+        )
+        updated_record = replace(record, scope_snapshot=updated_snapshot)
+        self._engagements[engagement_id] = updated_record
+        event = self.append_event(
+            engagement_id,
+            event_type="engagement.renamed",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.engagement_rename/1",
+                "engagement_id": engagement_id,
+                "title": title.strip(),
+                "previous_snapshot_id": previous_snapshot_id,
+                "scope_snapshot_id": updated_snapshot.snapshot_id,
+                "actor_id": actor_id,
                 "reason": reason,
             },
         )

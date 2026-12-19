@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -234,11 +235,18 @@ class CapabilityRegistry:
         handlers: Mapping[CapabilityProviderKind, CapabilityHandler],
     ) -> None:
         self._capabilities = {item.capability_id: item for item in capabilities}
+        self._capability_versions = {
+            item.capability_id: str(item.metadata.get("version") or "1")
+            for item in capabilities
+        }
         self._handlers = dict(handlers)
         self._capability_handlers: dict[
             tuple[str, CapabilityProviderKind], CapabilityHandler
         ] = {}
         self._cleanup_hooks: list[Callable[[], None]] = []
+
+    def capability_version(self, capability_id: str) -> str:
+        return self._capability_versions.get(str(capability_id), "")
 
     def register_cleanup(self, hook: Callable[[], None]) -> None:
         self._cleanup_hooks.append(hook)
@@ -463,8 +471,9 @@ class CapabilityRegistry:
                 ActionErrorCode.INVALID_ARGUMENT,
                 str(exc),
             )
+        started = time.monotonic()
         with operation_deadline(timeout_seconds):
-            return self._execute_candidates(
+            observation = self._execute_candidates(
                 run_id=run_id,
                 step=step,
                 task=task,
@@ -473,6 +482,37 @@ class CapabilityRegistry:
                 capability_id=capability_id,
                 arguments=arguments,
             )
+        return self._attach_execution_provenance(
+            observation,
+            capability_id=capability_id,
+            duration_ms=max(0, int((time.monotonic() - started) * 1000)),
+        )
+
+    def _attach_execution_provenance(
+        self,
+        observation: Observation,
+        *,
+        capability_id: str,
+        duration_ms: int,
+    ) -> Observation:
+        payload = dict(observation.payload)
+        provider = str(payload.get("capability_provider") or "").strip()
+        if not provider:
+            attempts = payload.get("provider_attempts")
+            if isinstance(attempts, (list, tuple)):
+                for attempt in reversed(attempts):
+                    if isinstance(attempt, Mapping) and str(
+                        attempt.get("provider") or ""
+                    ).strip():
+                        provider = str(attempt["provider"]).strip()
+                        break
+        if provider:
+            payload["capability_provider"] = provider
+        version = self.capability_version(capability_id)
+        if version:
+            payload["capability_version"] = version
+        payload["duration_ms"] = max(0, int(duration_ms))
+        return observation.model_copy(update={"payload": payload})
 
     def _execute_candidates(
         self,
@@ -627,8 +667,6 @@ class CapabilityRegistry:
                 and not observation.side_effect_possible
             ):
                 continue
-            if len(attempts) <= 1:
-                return observation
             return observation.model_copy(
                 update={
                     "payload": {

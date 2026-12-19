@@ -1,0 +1,179 @@
+"""Installed resource inventory, defaults and project policy validation."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+from .runtime_v3_product_models import (
+    ProjectResourcePolicy,
+    ResourceSelection,
+    ResourceSelectionMode,
+)
+
+
+@dataclass(frozen=True)
+class ResourceInventory:
+    capability_packs: tuple[str, ...] = field(default_factory=tuple)
+    environment_profiles: tuple[str, ...] = field(default_factory=tuple)
+    skills: tuple[str, ...] = field(default_factory=tuple)
+    mcp_connectors: tuple[str, ...] = field(default_factory=tuple)
+    knowledge_collections: tuple[str, ...] = field(default_factory=tuple)
+    default_capability_packs: tuple[str, ...] = field(default_factory=tuple)
+    default_environment_profile: str = ""
+    environment_allowed_packs: tuple[tuple[str, tuple[str, ...]], ...] = field(
+        default_factory=tuple
+    )
+
+    @classmethod
+    def from_catalog(
+        cls,
+        catalog: Any,
+        *,
+        skills: tuple[str, ...] = (),
+        mcp_connectors: tuple[str, ...] = (),
+        knowledge_collections: tuple[str, ...] = (),
+        environment_allowed_packs: Mapping[str, tuple[str, ...]] | None = None,
+    ) -> "ResourceInventory":
+        packs = _catalog_ids(catalog, "capability_packs", "pack_id")
+        environments = _catalog_ids(catalog, "environments", "profile_id")
+        defaults = tuple(
+            str(item)
+            for item in getattr(catalog, "default_capability_packs", ())
+            if str(item)
+        )
+        default_environment = str(
+            getattr(catalog, "default_environment_profile", "") or ""
+        )
+        return cls(
+            capability_packs=packs,
+            environment_profiles=environments,
+            skills=tuple(sorted(set(str(item) for item in skills if str(item)))),
+            mcp_connectors=tuple(
+                sorted(set(str(item) for item in mcp_connectors if str(item)))
+            ),
+            knowledge_collections=tuple(
+                sorted(
+                    set(
+                        str(item)
+                        for item in knowledge_collections
+                        if str(item)
+                    )
+                )
+            ),
+            default_capability_packs=defaults,
+            default_environment_profile=default_environment,
+            environment_allowed_packs=tuple(
+                sorted(
+                    (
+                        str(profile),
+                        tuple(
+                            sorted(
+                                set(
+                                    str(item)
+                                    for item in values
+                                    if str(item)
+                                )
+                            )
+                        ),
+                    )
+                    for profile, values in (
+                        environment_allowed_packs or {}
+                    ).items()
+                )
+            ),
+        )
+
+    def ids_for(self, category: str) -> tuple[str, ...]:
+        return {
+            "capability_packs": self.capability_packs,
+            "environment_profiles": self.environment_profiles,
+            "skills": self.skills,
+            "mcp_connectors": self.mcp_connectors,
+            "knowledge_collections": self.knowledge_collections,
+        }.get(category, ())
+
+    def allowed_packs_for_environment(
+        self,
+        profile_id: str,
+    ) -> tuple[str, ...] | None:
+        mapping = dict(self.environment_allowed_packs)
+        return mapping.get(profile_id)
+
+
+def _catalog_ids(catalog: Any, attribute: str, key: str) -> tuple[str, ...]:
+    values = getattr(catalog, attribute, ()) or ()
+    ids: list[str] = []
+    for item in values:
+        if isinstance(item, Mapping):
+            value = item.get(key)
+        else:
+            value = getattr(item, key, "")
+        text = str(value or "").strip()
+        if text:
+            ids.append(text)
+    return tuple(sorted(set(ids)))
+
+
+def _allowlist(ids: tuple[str, ...]) -> ResourceSelection:
+    unique = tuple(sorted(set(ids)))
+    if not unique:
+        return ResourceSelection(mode=ResourceSelectionMode.NONE)
+    return ResourceSelection(mode=ResourceSelectionMode.ALLOWLIST, ids=unique)
+
+
+def default_project_resource_policy(
+    inventory: ResourceInventory,
+) -> ProjectResourcePolicy:
+    core_packs = tuple(
+        item
+        for item in inventory.default_capability_packs
+        if item in set(inventory.capability_packs)
+    )
+    return ProjectResourcePolicy(
+        capability_packs=_allowlist(core_packs),
+        environment_profiles=_allowlist(inventory.environment_profiles),
+        skills=ResourceSelection(mode=ResourceSelectionMode.NONE),
+        mcp_connectors=ResourceSelection(mode=ResourceSelectionMode.NONE),
+        knowledge_collections=ResourceSelection(mode=ResourceSelectionMode.NONE),
+    )
+
+
+_EXTERNAL_CATEGORIES = frozenset(
+    {"skills", "mcp_connectors", "knowledge_collections"}
+)
+
+
+def validate_project_resource_policy(
+    policy: ProjectResourcePolicy,
+    inventory: ResourceInventory,
+) -> None:
+    for category in (
+        "capability_packs",
+        "environment_profiles",
+        "skills",
+        "mcp_connectors",
+        "knowledge_collections",
+    ):
+        selection = getattr(policy, category)
+        if (
+            selection.mode is ResourceSelectionMode.ALL_INSTALLED
+            and category in _EXTERNAL_CATEGORIES
+        ):
+            raise ValueError(
+                f"{category} cannot use all_installed; explicit project "
+                "enablement is required"
+            )
+        if selection.mode is not ResourceSelectionMode.ALLOWLIST:
+            continue
+        unknown = tuple(
+            item
+            for item in selection.ids
+            if item not in set(inventory.ids_for(category))
+        )
+        if unknown:
+            raise ValueError(
+                f"{category} references resources not installed or approved "
+                "globally: "
+                + ", ".join(unknown)
+            )

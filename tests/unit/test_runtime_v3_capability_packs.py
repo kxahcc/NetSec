@@ -67,6 +67,59 @@ def test_capability_manifest_hash_binds_content_and_provenance() -> None:
     assert base.manifest_hash != changed_source.manifest_hash
 
 
+def test_capability_execution_records_selected_provider_and_pack_version() -> None:
+    definition = CapabilityPackDefinition(
+        pack_id="fixture-provenance",
+        version="2.4.0",
+        domains=("fixture",),
+        description="Provenance fixture pack.",
+        capabilities=(
+            CapabilityDescriptor(
+                capability_id="fixture.read",
+                domains=("fixture",),
+                description="Read fixture data.",
+                requires_scope=False,
+                scope_type="none",
+                provider_chain=(CapabilityProviderKind.PYTHON_RUNTIME,),
+            ),
+        ),
+    )
+
+    def handler(arguments, task, provider):
+        del arguments, task, provider
+        return {"kind": "fixture", "status": "ok", "payload": {"value": 1}}
+
+    registry = CapabilityPackRegistry(
+        (
+            CapabilityPack(
+                definition,
+                {CapabilityProviderKind.PYTHON_RUNTIME: handler},
+            ),
+        ),
+        allowed_pack_ids=("fixture-provenance",),
+    )
+    observation = registry.execute(
+        run_id="run-provenance",
+        step=0,
+        task=TaskSpec(
+            task_id="task-provenance",
+            objective="Run fixture.",
+            capability_packs=("fixture-provenance",),
+        ),
+        environment=ExecutionEnvironmentSpec(
+            environment_id="local-vm",
+            kind=ExecutionEnvironmentKind.LOCAL_VM,
+        ),
+        capability_id="fixture.read",
+        arguments={},
+    )
+    assert observation.status == "ok"
+    assert observation.payload["capability_provider"] == "python_runtime"
+    assert observation.payload["capability_version"] == "2.4.0"
+    assert observation.payload["duration_ms"] >= 0
+    assert observation.payload["provider_attempts"][-1]["provider"] == "python_runtime"
+
+
 def test_capability_packs_cannot_claim_reserved_core_domain() -> None:
     definition = CapabilityPackDefinition(
         pack_id="reserved-core-fixture",

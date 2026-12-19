@@ -14,7 +14,7 @@ from .runtime_v3_capability_result_common import (
     _signal,
     _text,
 )
-from .runtime_v3_product_models import (
+from .runtime_v3_capability_result_models import (
     CapabilityAsset,
     CapabilityCoverage,
     CapabilityDelivery,
@@ -41,14 +41,21 @@ def _normalize_ctf(
         for candidate in candidates:
             value = _text(candidate.get("value"), 1000)
             if value:
+                value_sha256 = hashlib.sha256(value.encode("utf-8")).hexdigest()
+                pattern = _text(candidate.get("pattern"), 1000)
                 signals.append(
                     _signal(
                         "flag_candidate",
                         summary=observation.summary,
                         details={
-                            "value": value,
+                            "value_sha256": value_sha256,
+                            "value_length": len(value),
                             "offset": candidate.get("offset"),
-                            "pattern": candidate.get("pattern"),
+                            "pattern_sha256": (
+                                hashlib.sha256(pattern.encode("utf-8")).hexdigest()
+                                if pattern
+                                else ""
+                            ),
                             "verified": False,
                         },
                     )

@@ -7,14 +7,13 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from .runtime_v3_project_config_store import (
-    PROJECT_CONFIG_SCHEMA,
-    ProjectConfigStoreMixin,
+from .runtime_v3_product_schema import (
+    PRODUCT_SCHEMA_VERSION as PRODUCT_SCHEMA_VERSION,
+    initialize_product_schema,
+    read_product_schema_version,
 )
-from .runtime_v3_work_session_store import (
-    WORK_SESSION_SCHEMA,
-    WorkSessionStoreMixin,
-)
+from .runtime_v3_project_config_store import ProjectConfigStoreMixin
+from .runtime_v3_work_session_store import WorkSessionStoreMixin
 
 
 class RuntimeV3ProductStore(ProjectConfigStoreMixin, WorkSessionStoreMixin):
@@ -49,5 +48,8 @@ class RuntimeV3ProductStore(ProjectConfigStoreMixin, WorkSessionStoreMixin):
 
     def _initialize(self) -> None:
         with self._lock, self._connection() as connection:
-            connection.executescript(PROJECT_CONFIG_SCHEMA)
-            connection.executescript(WORK_SESSION_SCHEMA)
+            initialize_product_schema(connection)
+
+    def schema_version(self) -> str:
+        with self._connection() as connection:
+            return read_product_schema_version(connection)

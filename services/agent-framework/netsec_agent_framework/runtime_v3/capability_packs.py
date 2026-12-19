@@ -190,6 +190,13 @@ class CapabilityPackRegistry(CapabilityRegistry):
             capability for pack in packs for capability in pack.definition.capabilities
         )
         super().__init__(capabilities, self._core_handlers)
+        self._capability_versions.update(
+            {
+                capability.capability_id: str(pack.definition.version or "1")
+                for pack in packs
+                for capability in pack.definition.capabilities
+            }
+        )
         resident_ids = frozenset(str(item) for item in resident_capability_ids)
         unknown_resident = sorted(resident_ids - set(self._capabilities))
         if unknown_resident:
@@ -321,13 +328,26 @@ class CapabilityPackRegistry(CapabilityRegistry):
     def search(
         self, query: str, *, limit: int = 5
     ) -> tuple[CapabilitySearchResult, ...]:
+        return self._search_packs(
+            query,
+            pack_ids=self._allowed_pack_ids,
+            limit=limit,
+        )
+
+    def _search_packs(
+        self,
+        query: str,
+        *,
+        pack_ids: frozenset[str],
+        limit: int,
+    ) -> tuple[CapabilitySearchResult, ...]:
         terms = {
             item
             for item in re.findall(r"[a-z0-9_]+", query.casefold())
             if len(item) >= 2
         }
         results: list[CapabilitySearchResult] = []
-        for pack_id in sorted(self._allowed_pack_ids):
+        for pack_id in sorted(pack_ids):
             pack = self._packs[pack_id]
             definition = pack.definition
             haystack_text = " ".join(
@@ -456,12 +476,41 @@ class CapabilityPackRegistry(CapabilityRegistry):
 
         gap: dict[str, Any] = {}
         if operation == "search" and not results:
-            gap = {
-                "kind": "unknown_capability_gap",
-                "query": query,
-                "catalog_pack_count": len(self._allowed_pack_ids),
-            }
-            summary = "no installed capability pack matched the observed gap"
+            blocked = self._search_packs(
+                query,
+                pack_ids=frozenset(self._packs) - self._allowed_pack_ids,
+                limit=min(limit, 5),
+            )
+            if not self._allowed_pack_ids:
+                gap = {
+                    "kind": "capability_policy_disabled",
+                    "query": query,
+                    "message": (
+                        "capability packs are disabled by the active project "
+                        "resource policy"
+                    ),
+                    "catalog_pack_count": 0,
+                }
+                summary = gap["message"]
+            elif blocked:
+                gap = {
+                    "kind": "capability_policy_blocked",
+                    "query": query,
+                    "message": (
+                        "matching capability packs are installed but not enabled "
+                        "by the active project resource policy"
+                    ),
+                    "blocked_pack_ids": [item.pack_id for item in blocked],
+                    "catalog_pack_count": len(self._allowed_pack_ids),
+                }
+                summary = gap["message"]
+            else:
+                gap = {
+                    "kind": "unknown_capability_gap",
+                    "query": query,
+                    "catalog_pack_count": len(self._allowed_pack_ids),
+                }
+                summary = "no enabled capability pack matched the observed gap"
         elif operation == "search":
             summary = "capability packs matched the observed gap"
         elif operation == "activate":

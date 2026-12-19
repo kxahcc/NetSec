@@ -8,8 +8,9 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from .runtime_v3_product_models import (
     ProjectConfigSnapshot,
-    ProjectDossier,
+    ProjectCreateRequest,
     ProjectReadModel,
+    ProjectRenameRequest,
     ProjectResourcePolicyUpdateRequest,
     ProjectRunLaunchResponse,
     ProjectWorkSessionCreateRequest,
@@ -23,13 +24,10 @@ from .runtime_v3_product_models import (
     WorkSessionUpdateRequest,
     WorkSessionView,
 )
+from .route_runtime_v3_product_reads import (
+    register_runtime_v3_product_read_routes,
+)
 from .runtime_v3_product_service import RuntimeV3ProductService
-
-
-def _page(items: tuple[Any, ...], offset: int, limit: int) -> tuple[tuple[Any, ...], int]:
-    size = max(1, min(int(limit), 500))
-    start = max(0, int(offset))
-    return items[start : start + size], size
 
 
 def register_runtime_v3_product_routes(
@@ -41,6 +39,7 @@ def register_runtime_v3_product_routes(
     session_authorizer: Callable[[Request, Any], None],
     run_authorizer: Callable[[Request, str], None],
     actor_resolver: Callable[[Request], str],
+    owner_id_resolver: Callable[[Request], str | None],
 ) -> APIRouter:
     router = APIRouter(prefix="/runtime-v3", tags=["runtime-v3-product"])
 
@@ -65,6 +64,23 @@ def register_runtime_v3_product_routes(
                 continue
         return tuple(views)
 
+    @router.post("/projects", response_model=ProjectView, status_code=201)
+    def create_project(
+        request: ProjectCreateRequest,
+        http_request: Request,
+    ) -> ProjectView:
+        try:
+            return service.create_project(
+                request,
+                owner_user_id=owner_id_resolver(http_request),
+            )
+        except ValueError as exc:
+            message = str(exc)
+            raise HTTPException(
+                status_code=409 if "already exists" in message else 400,
+                detail=message,
+            ) from None
+
     @router.get("/projects/{project_id}", response_model=ProjectView)
     def get_project(project_id: str, http_request: Request) -> ProjectView:
         require_project(http_request, project_id)
@@ -72,6 +88,24 @@ def register_runtime_v3_product_routes(
             return service.project_view(project_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="project not found") from None
+
+    @router.patch("/projects/{project_id}", response_model=ProjectView)
+    def rename_project(
+        project_id: str,
+        request: ProjectRenameRequest,
+        http_request: Request,
+    ) -> ProjectView:
+        require_project(http_request, project_id)
+        try:
+            return service.rename_project(
+                project_id,
+                request,
+                actor_id=actor_resolver(http_request),
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="project not found") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
 
     @router.get(
         "/projects/{project_id}/config-snapshots",
@@ -193,6 +227,27 @@ def register_runtime_v3_product_routes(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
 
+    @router.get("/work-sessions", response_model=WorkSessionListResponse)
+    def list_work_sessions(
+        http_request: Request,
+        project_id: str = Query(default="", max_length=200),
+        kind: WorkSessionKind | None = Query(default=None),
+    ) -> WorkSessionListResponse:
+        if project_id:
+            require_project(http_request, project_id)
+            return service.list_work_sessions(
+                project_id=project_id,
+                kind=kind,
+            )
+        visible = []
+        for session in service.list_work_sessions(kind=kind).work_sessions:
+            try:
+                session_authorizer(http_request, session)
+            except HTTPException:
+                continue
+            visible.append(session)
+        return WorkSessionListResponse(work_sessions=tuple(visible))
+
     @router.get("/work-sessions/{work_session_id}", response_model=WorkSessionView)
     def get_work_session(
         work_session_id: str,
@@ -277,141 +332,12 @@ def register_runtime_v3_product_routes(
         except KeyError:
             raise HTTPException(status_code=404, detail="project not found") from None
 
-    @router.get("/projects/{project_id}/assets")
-    def list_project_assets(
-        project_id: str,
-        http_request: Request,
-        asset_type: str = Query(default="", max_length=80),
-        run_id: str = Query(default="", max_length=200),
-        offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=100, ge=1, le=500),
-    ) -> dict[str, Any]:
-        require_project(http_request, project_id)
-        model = service.project_read_model(project_id)
-        rows = tuple(
-            item
-            for item in model.assets
-            if (not asset_type or item.asset_type == asset_type)
-            and (not run_id or run_id in item.run_ids)
-        )
-        page, size = _page(rows, offset, limit)
-        return {
-            "schema_version": "netsec.runtime_v3_project_assets/1",
-            "project_id": project_id,
-            "assets": [item.model_dump(mode="json") for item in page],
-            "total": len(rows),
-            "offset": max(0, offset),
-            "limit": size,
-        }
-
-    @router.get("/projects/{project_id}/coverage")
-    def list_project_coverage(
-        project_id: str,
-        http_request: Request,
-        surface: str = Query(default="", max_length=100),
-        run_id: str = Query(default="", max_length=200),
-        offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=100, ge=1, le=500),
-    ) -> dict[str, Any]:
-        require_project(http_request, project_id)
-        model = service.project_read_model(project_id)
-        rows = tuple(
-            item
-            for item in model.coverage
-            if (not surface or item.surface == surface)
-            and (not run_id or run_id in item.run_ids)
-        )
-        page, size = _page(rows, offset, limit)
-        return {
-            "schema_version": "netsec.runtime_v3_project_coverage/1",
-            "project_id": project_id,
-            "coverage": [item.model_dump(mode="json") for item in page],
-            "total": len(rows),
-            "offset": max(0, offset),
-            "limit": size,
-        }
-
-    @router.get("/projects/{project_id}/findings")
-    def list_project_findings(
-        project_id: str,
-        http_request: Request,
-        run_id: str = Query(default="", max_length=200),
-        offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=100, ge=1, le=500),
-    ) -> dict[str, Any]:
-        require_project(http_request, project_id)
-        model = service.project_read_model(project_id)
-        rows = tuple(
-            item for item in model.findings if not run_id or item.run_id == run_id
-        )
-        page, size = _page(rows, offset, limit)
-        return {
-            "schema_version": "netsec.runtime_v3_project_findings/1",
-            "project_id": project_id,
-            "findings": [item.model_dump(mode="json") for item in page],
-            "total": len(rows),
-            "offset": max(0, offset),
-            "limit": size,
-        }
-
-    @router.get("/projects/{project_id}/reports")
-    def list_project_reports(
-        project_id: str,
-        http_request: Request,
-    ) -> dict[str, Any]:
-        require_project(http_request, project_id)
-        model = service.project_read_model(project_id)
-        return {
-            "schema_version": "netsec.runtime_v3_project_reports/1",
-            "project_id": project_id,
-            "reports": [item.model_dump(mode="json") for item in model.reports],
-            "delivery_outcomes": [
-                item.model_dump(mode="json") for item in model.delivery_outcomes
-            ],
-            "dossier": model.dossier.model_dump(mode="json"),
-        }
-
-    @router.get(
-        "/projects/{project_id}/dossier",
-        response_model=ProjectDossier,
+    register_runtime_v3_product_read_routes(
+        router,
+        service=service,
+        project_authorizer=project_authorizer,
+        run_authorizer=run_authorizer,
     )
-    def get_project_dossier(
-        project_id: str,
-        http_request: Request,
-    ) -> ProjectDossier:
-        require_project(http_request, project_id)
-        return service.project_read_model(project_id).dossier
-
-    @router.get("/projects/{project_id}/capability-results")
-    def list_project_capability_results(
-        project_id: str,
-        http_request: Request,
-        run_id: str = Query(default="", max_length=200),
-        offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=100, ge=1, le=500),
-    ) -> dict[str, Any]:
-        require_project(http_request, project_id)
-        results = service.project_capability_results(project_id, run_id=run_id)
-        page, size = _page(results, offset, limit)
-        return {
-            "schema_version": "netsec.runtime_v3_capability_results/1",
-            "project_id": project_id,
-            "results": [item.model_dump(mode="json") for item in page],
-            "total": len(results),
-            "offset": max(0, offset),
-            "limit": size,
-        }
-
-    @router.get("/runs/{run_id}/agent-tree")
-    def get_run_agent_tree(
-        run_id: str,
-        http_request: Request,
-    ) -> dict[str, Any]:
-        run_authorizer(http_request, run_id)
-        try:
-            return service.run_agent_tree(run_id).model_dump(mode="json")
-        except KeyError:
-            raise HTTPException(status_code=404, detail="runtime v3 run not found") from None
 
     app.include_router(router)
     return router

@@ -1135,9 +1135,20 @@ class ToolRuntime:
             combined += (
                 f"\n[stdout]\n{stdout}\n[stderr]\n{stderr}".encode("utf-8")
             )
-        if payload:
+        artifact_payload = {
+            key: value
+            for key, value in payload.items()
+            if key
+            not in {
+                "capability_provider",
+                "capability_version",
+                "duration_ms",
+                "provider_attempts",
+            }
+        }
+        if artifact_payload:
             combined += b"\n[payload]\n" + json.dumps(
-                payload,
+                artifact_payload,
                 ensure_ascii=False,
                 sort_keys=True,
                 default=str,

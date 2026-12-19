@@ -216,6 +216,91 @@ def _allowed_pack_ids(
     )
 
 
+def _metadata_str_tuple(
+    metadata: Mapping[str, Any],
+    key: str,
+) -> tuple[str, ...] | None:
+    if key not in metadata or metadata.get(key) is None:
+        return None
+    raw = metadata.get(key)
+    if isinstance(raw, str):
+        return (raw.strip(),) if raw.strip() else ()
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        raise ValueError(f"{key} must be a list of strings")
+    return tuple(
+        dict.fromkeys(
+            str(item).strip() for item in raw if str(item).strip()
+        )
+    )
+
+
+_PROJECT_POLICY_METADATA_KEYS = frozenset(
+    {
+        "capability_packs_explicit",
+        "project_resource_policy",
+        "project_allowed_pack_ids",
+        "project_allowed_skill_ids",
+        "project_allowed_mcp_connector_ids",
+        "project_allowed_knowledge_collection_ids",
+    }
+)
+
+
+def _request_project_policy(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Return only platform-frozen project policy fields from a request."""
+
+    return {
+        key: metadata[key]
+        for key in _PROJECT_POLICY_METADATA_KEYS
+        if key in metadata
+    }
+
+
+def _policy_resolution_metadata(
+    request_metadata: Mapping[str, Any],
+    task_metadata: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Merge metadata for policy resolution without trusting adapter policy overrides."""
+
+    merged = {
+        key: value
+        for key, value in task_metadata.items()
+        if key not in _PROJECT_POLICY_METADATA_KEYS
+    }
+    merged.update(_request_project_policy(request_metadata))
+    return merged
+
+
+def _merged_task_metadata(
+    request_metadata: Mapping[str, Any],
+    task_metadata: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Preserve existing metadata precedence while keeping project policy immutable."""
+
+    merged = {**request_metadata, **task_metadata}
+    for key in _PROJECT_POLICY_METADATA_KEYS:
+        merged.pop(key, None)
+    merged.update(_request_project_policy(request_metadata))
+    return merged
+
+
+def _effective_allowed_pack_ids(
+    task: TaskSpec,
+    environment: ExecutionEnvironmentSpec,
+) -> tuple[str, ...] | None:
+    project_allowed = _metadata_str_tuple(
+        task.metadata, "project_allowed_pack_ids"
+    )
+    environment_allowed = _allowed_pack_ids(environment)
+    if project_allowed is None:
+        return environment_allowed
+    if environment_allowed is None:
+        return project_allowed
+    return tuple(
+        sorted(set(project_allowed) & set(environment_allowed))
+    )
+
+
 def _validate_stored_run_request(task: TaskSpec, request: RuntimeV3RunRequest) -> None:
     mismatches: list[str] = []
     if request.objective != task.objective:
@@ -236,6 +321,9 @@ def _validate_stored_run_request(task: TaskSpec, request: RuntimeV3RunRequest) -
         mismatches.append("resource_scope_targets")
     if request.capability_packs and request.capability_packs != task.capability_packs:
         mismatches.append("capability_packs")
+    for key in sorted(_PROJECT_POLICY_METADATA_KEYS):
+        if key in request.metadata and request.metadata.get(key) != task.metadata.get(key):
+            mismatches.append(key)
     if not live_policy_matches_stored(task, request.live_context_policy):
         mismatches.append("live_context_policy")
     if request.adapter_id != task.adapter_id:
@@ -325,6 +413,7 @@ class RuntimeV3RunManager:
             if skill_registry is not None
             else None
         )
+        self.skill_registry = skill_registry
         self._threads: dict[str, threading.Thread] = {}
         self._runtimes: dict[str, ToolRuntime] = {}
         self._kernels: dict[str, AgentKernel] = {}
@@ -349,6 +438,9 @@ class RuntimeV3RunManager:
         self._operation_bundle_factories: dict[
             str,
             Callable[[TaskSpec, RuntimeV3RunRequest], RuntimeV3ExecutionBundle],
+        ] = {}
+        self._operation_finished_callbacks: dict[
+            str, Callable[[RuntimeV3ExecutionOutcome], None]
         ] = {}
 
     def new_run_id(self) -> str:
@@ -486,6 +578,7 @@ class RuntimeV3RunManager:
             [TaskSpec, RuntimeV3RunRequest], RuntimeV3ExecutionBundle
         ]
         | None = None,
+        on_finished: Callable[[RuntimeV3ExecutionOutcome], None] | None = None,
     ) -> SustainedOperationSnapshot:
         if request.continuity_mode != "sustained":
             raise ValueError(
@@ -498,6 +591,21 @@ class RuntimeV3RunManager:
             or str(request.metadata.get("work_session_id") or "")
             or effective_id
         )
+        # Preflight the first bounded run before persisting an Operation.  A
+        # bad adapter/profile/environment must fail the launch, not leave a
+        # waiting Operation whose first run silently failed to start.
+        first_request = request.model_copy(
+            update={
+                "metadata": {
+                    **request.metadata,
+                    "project_id": project,
+                    "work_session_id": work_session,
+                    "sustained_operation_id": effective_id,
+                    "sustained_run_sequence": 1,
+                }
+            }
+        )
+        self._task_for(f"{effective_id}-run-001", first_request)
         self.operation_store.create(
             SustainedOperationSpec(
                 operation_id=effective_id,
@@ -511,6 +619,8 @@ class RuntimeV3RunManager:
         )
         if bundle_factory is not None:
             self._operation_bundle_factories[effective_id] = bundle_factory
+        if on_finished is not None:
+            self._operation_finished_callbacks[effective_id] = on_finished
         self._operation_coordinator.tick()
         return self.operation_store.snapshot(effective_id)
 
@@ -572,6 +682,9 @@ class RuntimeV3RunManager:
         self.start(
             request,
             run_id=run.run_id,
+            on_finished=self._operation_finished_callbacks.get(
+                operation.spec.operation_id
+            ),
             bundle_factory=self._operation_bundle_factories.get(
                 operation.spec.operation_id
             ),
@@ -583,8 +696,13 @@ class RuntimeV3RunManager:
         run: OperationRunRecord,
         reason: str,
     ) -> None:
-        del operation
-        self.resume(run.run_id, reason=reason)
+        self.resume(
+            run.run_id,
+            reason=reason,
+            on_finished=self._operation_finished_callbacks.get(
+                operation.spec.operation_id
+            ),
+        )
 
     def pause_sustained_run(
         self,
@@ -798,6 +916,7 @@ class RuntimeV3RunManager:
         *,
         reason: str = "operator_request",
         max_steps: int | None = None,
+        on_finished: Callable[[RuntimeV3ExecutionOutcome], None] | None = None,
     ) -> Any:
         summary = RuntimeV3ViewModelProjector().project(run_id, self.store).summary
         terminal_reason = str(summary.terminal_reason or "")
@@ -859,11 +978,13 @@ class RuntimeV3RunManager:
                 actor="operator",
                 idempotency_key=f"operator-resume:{run_id}:{cursor}",
             )
-        self.start(
-            request,
-            run_id=run_id,
-            bundle_factory=self._bundle_factories.get(run_id),
-        )
+        start_kwargs: dict[str, Any] = {
+            "run_id": run_id,
+            "bundle_factory": self._bundle_factories.get(run_id),
+        }
+        if on_finished is not None:
+            start_kwargs["on_finished"] = on_finished
+        self.start(request, **start_kwargs)
         return RuntimeV3ViewModelProjector().project(run_id, self.store).summary
 
     def cancel(self, run_id: str, *, reason: str = "operator_request") -> Any:
@@ -1209,13 +1330,18 @@ class RuntimeV3RunManager:
                 raise ValueError(
                     "external Skill hydration requires an agent profile"
                 )
-            if self.skill_registry_adapter is None:
+            policy_metadata = _policy_resolution_metadata(
+                request.metadata,
+                task.metadata,
+            )
+            skill_adapter = self._skill_adapter_for_metadata(policy_metadata)
+            if skill_adapter is None:
                 raise ValueError(
                     "external Skill hydration is requested but no registry is configured"
                 )
             task = task.model_copy(
                 update={
-                    "skills": self.skill_registry_adapter.load_profile(
+                    "skills": skill_adapter.load_profile(
                         task.agent_profile
                     )
                 }
@@ -1239,17 +1365,51 @@ class RuntimeV3RunManager:
                     update={"environment_id": task.environment_id}
                 )
         _validate_adapter_task_contract(task)
-        requested_packs = (
+        policy_metadata = _policy_resolution_metadata(
+            request.metadata,
+            task.metadata,
+        )
+        explicit_packs = bool(policy_metadata.get("capability_packs_explicit"))
+        if request.capability_packs or task.capability_packs:
+            requested_packs = tuple(
+                request.capability_packs or task.capability_packs
+            )
+        elif explicit_packs:
+            requested_packs = ()
+        else:
+            requested_packs = _default_capability_packs()
+        project_allowed_packs = _metadata_str_tuple(
+            policy_metadata, "project_allowed_pack_ids"
+        )
+        environment_allowed_packs = _allowed_pack_ids(environment)
+        if project_allowed_packs is None:
+            allowed_packs = environment_allowed_packs
+        elif environment_allowed_packs is None:
+            allowed_packs = project_allowed_packs
+        else:
+            allowed_packs = tuple(
+                sorted(
+                    set(project_allowed_packs) & set(environment_allowed_packs)
+                )
+            )
+        if project_allowed_packs is not None:
+            outside_policy = tuple(
+                item for item in requested_packs if item not in project_allowed_packs
+            )
+            if outside_policy:
+                raise ValueError(
+                    "requested capability packs are not allowed by the project "
+                    "resource policy: "
+                    + ",".join(outside_policy)
+                )
+        explicitly_configured = bool(
             request.capability_packs
             or task.capability_packs
-            or _default_capability_packs()
-        )
-        allowed_packs = _allowed_pack_ids(environment)
-        explicitly_configured = bool(
-            request.capability_packs or task.capability_packs
+            or explicit_packs
+            or project_allowed_packs is not None
         )
         if allowed_packs is None:
-            selected_packs = tuple(requested_packs)
+            selected_packs = requested_packs
         else:
             disallowed = tuple(
                 item for item in requested_packs if item not in allowed_packs
@@ -1257,7 +1417,7 @@ class RuntimeV3RunManager:
             if disallowed and explicitly_configured:
                 raise ValueError(
                     "requested capability packs are not allowed by the "
-                    "environment profile: "
+                    "execution environment profile: "
                     + ",".join(disallowed)
                 )
             selected_packs = tuple(
@@ -1266,15 +1426,18 @@ class RuntimeV3RunManager:
         if environment.kind in {
             ExecutionEnvironmentKind.REMOTE_MCP,
             ExecutionEnvironmentKind.HYBRID,
-        } and (allowed_packs is None or "mcp" in allowed_packs):
+        } and (
+            allowed_packs is None or "mcp" in allowed_packs
+        ) and (
+            project_allowed_packs is None or "mcp" in project_allowed_packs
+        ):
             selected_packs = tuple(dict.fromkeys((*selected_packs, "mcp")))
         return task.model_copy(
             update={
                 "capability_packs": selected_packs,
                 "environment_id": environment.environment_id,
                 "metadata": {
-                    **request.metadata,
-                    **task.metadata,
+                    **_merged_task_metadata(request.metadata, task.metadata),
                     "engagement_id": request.engagement_id,
                     "scope_targets": list(request.scope_targets),
                     "resource_scope_targets": list(
@@ -1454,16 +1617,26 @@ class RuntimeV3RunManager:
             resource_scopes=task.resource_scope_targets,
             workspace=workspace,
         )
+        effective_allowed_packs = _effective_allowed_pack_ids(task, environment)
+        project_mcp_allowlist = _metadata_str_tuple(
+            task.metadata, "project_allowed_mcp_connector_ids"
+        )
+        allowed_mcp_servers = (
+            frozenset(project_mcp_allowlist)
+            if project_mcp_allowlist is not None
+            else None
+        )
+        task_skill_adapter = self._skill_adapter_for(task)
         registry = build_domain_pack_registry(
             workspace=workspace,
-            mcp_tools=self._mcp_tools(),
+            mcp_tools=self._mcp_tools(allowed_server_ids=allowed_mcp_servers),
             process_runner=process_runner,
             process_provider=self._process_provider_for(environment),
             browser_driver=self._browser_driver_for(environment, policy),
-            allowed_pack_ids=_allowed_pack_ids(environment),
+            allowed_pack_ids=effective_allowed_packs,
             skill_search_handler=(
-                self.skill_registry_adapter.agent_handler()
-                if self.skill_registry_adapter is not None
+                task_skill_adapter.agent_handler()
+                if task_skill_adapter is not None
                 else None
             ),
         )
@@ -1783,7 +1956,27 @@ class RuntimeV3RunManager:
             ),
         )
 
-    def _mcp_tools(self) -> tuple[McpToolAdapter, ...]:
+    def _skill_adapter_for_metadata(self, metadata: Mapping[str, Any]):
+        allowed_skill_ids = _metadata_str_tuple(
+            metadata, "project_allowed_skill_ids"
+        )
+        if allowed_skill_ids is None:
+            return self.skill_registry_adapter
+        if self.skill_registry is None:
+            return None
+        return RuntimeV3SkillRegistryAdapter(
+            self.skill_registry,
+            allowed_skill_ids=allowed_skill_ids,
+        )
+
+    def _skill_adapter_for(self, task: TaskSpec):
+        return self._skill_adapter_for_metadata(task.metadata)
+
+    def _mcp_tools(
+        self,
+        *,
+        allowed_server_ids: frozenset[str] | None = None,
+    ) -> tuple[McpToolAdapter, ...]:
         if self.mcp_config_store is None:
             return ()
         from netsec_v2_contracts import RiskMode
@@ -1800,6 +1993,10 @@ class RuntimeV3RunManager:
             if bool(getattr(item, "enabled", False))
             and str(getattr(item, "approval_status", "")) == "approved"
             and str(getattr(item, "availability", "")) == "configured"
+            and (
+                allowed_server_ids is None
+                or str(item.server_id) in allowed_server_ids
+            )
         }
         caller = self.mcp_tool_caller or DefaultMCPExternalToolCaller()
         adapters: list[McpToolAdapter] = []

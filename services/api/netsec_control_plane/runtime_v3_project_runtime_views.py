@@ -90,6 +90,7 @@ def _run_brief(
     return ProjectRunBrief(
         run_id=run_id,
         project_id=project_id,
+        operation_id=str(task.metadata.get("sustained_operation_id") or ""),
         work_session_id=session_id,
         work_session_kind=session_kind,
         work_session_version=session_version,

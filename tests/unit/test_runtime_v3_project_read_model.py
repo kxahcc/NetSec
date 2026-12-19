@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -459,6 +460,87 @@ def test_agent_tree_projects_parent_and_delegated_instances(tmp_path: Path) -> N
     assert child.parent_agent_instance_id == "run-tree-root"
     assert child.role == "web_security_analyst"
     assert child.status == "completed"
+
+
+def test_capability_results_project_tool_and_environment_provenance(
+    tmp_path: Path,
+) -> None:
+    product_store, runtime_store, config = _project(tmp_path)
+    task = TaskSpec(
+        task_id="task-provenance",
+        objective="Project capability provenance.",
+        metadata={
+            "project_id": "eng-read",
+            "engagement_id": "eng-read",
+            "work_session_id": "ws-provenance",
+            "environment": {
+                "environment_id": "kali-full",
+                "kind": "local_vm",
+            },
+        },
+    )
+    runtime_store.create_run("run-provenance", task)
+    runtime_store.append_event(
+        "run-provenance",
+        RunEventType.TOOL_STARTED,
+        {"action_id": "action-provenance", "capability_id": "recon.dns.resolve"},
+        action_id="action-provenance",
+        idempotency_key="provenance-start",
+    )
+    time.sleep(0.02)
+    observation = _observation(
+        "dns_records",
+        {
+            "host": "app.example.test",
+            "addresses": ["203.0.113.7"],
+            "capability_provider": "python_runtime",
+            "capability_version": "2.0",
+        },
+        run_id="run-provenance",
+        target="app.example.test",
+        capability_id="recon.dns.resolve",
+    )
+    runtime_store.append_event(
+        "run-provenance",
+        RunEventType.TOOL_COMPLETED,
+        {
+            "action_id": "action-provenance",
+            "capability_id": "recon.dns.resolve",
+            "observation_id": observation.observation_id,
+            "summary": observation.summary,
+        },
+        action_id="action-provenance",
+        observation_id=observation.observation_id,
+        idempotency_key="provenance-complete",
+    )
+    _append_observation(runtime_store, "run-provenance", observation, 3)
+
+    results = build_project_capability_results(
+        "eng-read",
+        runtime_store=runtime_store,
+        product_store=product_store,
+        run_id="run-provenance",
+    )
+    assert len(results) == 1
+    result = results[0]
+    assert result.provider == "python_runtime"
+    assert result.capability_version == "2.0"
+    assert result.action_id == "action-provenance"
+    assert result.duration_ms is not None and result.duration_ms >= 5
+    assert result.environment_id == "kali-full"
+    assert result.environment_kind == "local_vm"
+    assert result.redaction_state == "structured_bounded"
+
+    model = build_project_read_model(
+        "eng-read",
+        config,
+        runtime_store=runtime_store,
+        product_store=product_store,
+    )
+    assert any(
+        item.asset_type == "domain" and item.value == "app.example.test"
+        for item in model.assets
+    )
 
 
 def test_empty_and_legacy_projects_preserve_truthful_unknown_state(tmp_path: Path) -> None:

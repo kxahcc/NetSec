@@ -15,7 +15,7 @@ from .runtime_v3_capability_result_common import (
     _strings,
     _text,
 )
-from .runtime_v3_product_models import (
+from .runtime_v3_capability_result_models import (
     CapabilityAsset,
     CapabilityCoverage,
     CapabilitySignal,

@@ -11,10 +11,19 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane import InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
 from netsec_control_plane.model_config import (  # noqa: E402
     LocalModelConfigStore,
     ModelProviderDefaults,
 )
+from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+    RuntimeV3OperationStore,
+    RuntimeV3SQLiteStore,
+)
+from netsec_control_plane.runtime_v3_product_store import (  # noqa: E402
+    RuntimeV3ProductStore,
+)
+from netsec_runtime_v3_contracts import TaskSpec  # noqa: E402
 
 
 def _client(
@@ -179,6 +188,14 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     assert launch_payload["config_snapshot_id"] == config_v2["config_snapshot_id"]
     assert launch_payload["capability_packs"] == ["web-api"]
     run_id = launch_payload["run_id"]
+    runtime_store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    frozen_task = runtime_store.task(run_id)
+    assert frozen_task.metadata["capability_packs_explicit"] is True
+    assert frozen_task.metadata["project_allowed_pack_ids"] == ["web-api"]
+    assert frozen_task.metadata["project_allowed_skill_ids"] == []
+    assert frozen_task.metadata["project_allowed_mcp_connector_ids"] == []
+    assert frozen_task.metadata["project_allowed_knowledge_collection_ids"] == []
+    assert frozen_task.metadata["project_resource_policy"]["skills"]["mode"] == "none"
 
     tasks = client.get("/runtime-v3/projects/eng-r2-api/tasks")
     assert tasks.status_code == 200, tasks.text
@@ -237,6 +254,241 @@ def test_r2_project_work_session_resource_policy_and_read_model_api(
     assert tree.json()["nodes"]
 
     assert client.get("/runtime-v3/projects/missing-project").status_code == 404
+
+
+def test_r2_project_create_rename_and_scope_validation_preserve_history(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    created = client.post(
+        "/runtime-v3/projects",
+        json={
+            "project_id": "eng-r2-created",
+            "title": "Created project",
+            "targets": ["Example.Test.", "https://app.example.test:443/"],
+            "risk_mode": "manual_review",
+            "objectives": "Assess the authorized target.",
+        },
+    )
+    assert created.status_code == 201, created.text
+    created_body = created.json()
+    assert created_body["project_id"] == created_body["engagement_id"] == "eng-r2-created"
+    config_v1 = created_body["config_snapshot"]
+    assert config_v1["version"] == 1
+    roots_v1 = set(config_v1["scope_snapshot"]["allowed_roots"])
+    assert "example.test" in roots_v1
+    assert any("app.example.test" in item for item in roots_v1)
+
+    duplicate = client.post(
+        "/runtime-v3/projects",
+        json={
+            "project_id": "eng-r2-created",
+            "title": "Duplicate",
+            "targets": ["example.test"],
+        },
+    )
+    assert duplicate.status_code == 409
+    assert client.post(
+        "/runtime-v3/projects",
+        json={"title": "   ", "targets": ["example.test"]},
+    ).status_code == 422
+    for invalid_targets in (
+        ["78.1"],
+        ["10.0.0.1/24"],
+        ["https://example.test:notaport/"],
+        ["not a domain"],
+    ):
+        invalid = client.post(
+            "/runtime-v3/projects",
+            json={
+                "title": "Invalid project",
+                "targets": invalid_targets,
+            },
+        )
+        assert invalid.status_code == 400, (invalid_targets, invalid.text)
+
+    renamed = client.patch(
+        "/runtime-v3/projects/eng-r2-created",
+        json={"title": "Renamed project", "reason": "operator rename"},
+    )
+    assert renamed.status_code == 200, renamed.text
+    config_v2 = renamed.json()["config_snapshot"]
+    assert renamed.json()["title"] == "Renamed project"
+    assert config_v2["version"] == 2
+    assert config_v2["previous_config_snapshot_id"] == config_v1["config_snapshot_id"]
+    assert config_v2["scope_snapshot"]["snapshot_id"] != config_v1["scope_snapshot"]["snapshot_id"]
+    same_rename = client.patch(
+        "/runtime-v3/projects/eng-r2-created",
+        json={"title": "Renamed project"},
+    )
+    assert same_rename.status_code == 200
+    assert same_rename.json()["config_snapshot"]["version"] == 2
+    assert client.patch(
+        "/runtime-v3/projects/eng-r2-created",
+        json={"title": "   "},
+    ).status_code == 422
+
+    invalid_expand = client.post(
+        "/runtime-v3/projects/eng-r2-created/scope-roots",
+        json={"roots": ["78.1"], "reason": "invalid expansion"},
+    )
+    assert invalid_expand.status_code == 400
+    assert len(
+        client.get("/runtime-v3/projects/eng-r2-created/config-snapshots").json()
+    ) == 2
+
+    expanded = client.post(
+        "/runtime-v3/projects/eng-r2-created/scope-roots",
+        json={"roots": ["API.Example.Test."], "reason": "approved expansion"},
+    )
+    assert expanded.status_code == 200, expanded.text
+    config_v3 = expanded.json()["config_snapshot"]
+    assert config_v3["version"] == 3
+    assert config_v3["previous_config_snapshot_id"] == config_v2["config_snapshot_id"]
+    assert "api.example.test" in config_v3["scope_snapshot"]["allowed_roots"]
+    assert config_v3["scope_snapshot"]["title"] == "Renamed project"
+
+    repeated = client.post(
+        "/runtime-v3/projects/eng-r2-created/scope-roots",
+        json={"roots": ["api.example.test"]},
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["config_snapshot"]["version"] == 3
+    history = client.get(
+        "/runtime-v3/projects/eng-r2-created/config-snapshots"
+    ).json()
+    assert [item["version"] for item in history] == [3, 2, 1]
+    assert history[-1]["scope_snapshot"]["title"] == "Created project"
+    assert "api.example.test" not in history[-1]["scope_snapshot"]["allowed_roots"]
+
+    listed_ids = {item["project_id"] for item in client.get("/runtime-v3/projects").json()}
+    assert "eng-r2-created" in listed_ids
+
+
+def test_r2_unbound_agent_chat_binds_to_project_with_frozen_config(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    created = client.post(
+        "/runtime-v3/projects",
+        json={
+            "project_id": "eng-r2-session",
+            "title": "Session project",
+            "targets": ["example.test"],
+            "risk_mode": "manual_review",
+        },
+    )
+    assert created.status_code == 201, created.text
+    config_id = created.json()["config_snapshot"]["config_snapshot_id"]
+
+    first = client.post(
+        "/runtime-v3/work-sessions",
+        json={"kind": "agent_chat", "title": "Unbound chat"},
+    )
+    second = client.post(
+        "/runtime-v3/work-sessions",
+        json={"kind": "agent_chat", "title": "Private scratch chat"},
+    )
+    assert first.status_code == second.status_code == 201
+    first_id = first.json()["session"]["work_session_id"]
+    second_id = second.json()["session"]["work_session_id"]
+    assert first.json()["session"]["project_id"] == ""
+
+    global_sessions = client.get("/runtime-v3/work-sessions?kind=agent_chat")
+    assert global_sessions.status_code == 200, global_sessions.text
+    ids = {item["work_session_id"] for item in global_sessions.json()["work_sessions"]}
+    assert {first_id, second_id} <= ids
+    project_sessions = client.get(
+        "/runtime-v3/work-sessions?project_id=eng-r2-session&kind=agent_chat"
+    ).json()["work_sessions"]
+    assert project_sessions == []
+
+    launched = client.post(
+        f"/runtime-v3/work-sessions/{first_id}/runs",
+        json={
+            "project_id": "eng-r2-session",
+            "objective": "Explore the authorized project.",
+            "task_type": "general",
+            "max_steps": 1,
+        },
+    )
+    assert launched.status_code == 202, launched.text
+    assert launched.json()["work_session_version"] == 2
+    assert launched.json()["config_snapshot_id"] == config_id
+
+    bound = client.get(f"/runtime-v3/work-sessions/{first_id}").json()
+    assert bound["session"]["project_id"] == "eng-r2-session"
+    assert bound["session"]["current_version"] == 2
+    assert bound["versions"][0]["config_snapshot_id"] == ""
+    assert bound["versions"][1]["config_snapshot_id"] == config_id
+    project_sessions = client.get(
+        "/runtime-v3/work-sessions?project_id=eng-r2-session&kind=agent_chat"
+    ).json()["work_sessions"]
+    assert [item["work_session_id"] for item in project_sessions] == [first_id]
+
+
+def test_r2_sustained_work_session_run_creates_real_operation(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path, monkeypatch)
+    created = client.post(
+        "/runtime-v3/projects",
+        json={
+            "project_id": "eng-r2-sustained",
+            "title": "Sustained project",
+            "targets": ["example.test"],
+            "risk_mode": "manual_review",
+        },
+    )
+    assert created.status_code == 201, created.text
+    chat = client.post(
+        "/runtime-v3/work-sessions",
+        json={"kind": "agent_chat", "title": "Sustained chat"},
+    )
+    assert chat.status_code == 201
+    session_id = chat.json()["session"]["work_session_id"]
+
+    rejected = client.post(
+        f"/runtime-v3/work-sessions/{session_id}/runs",
+        json={
+            "project_id": "eng-r2-sustained",
+            "objective": "Reject before creating an Operation.",
+            "task_type": "general",
+            "preset_id": "does-not-exist",
+            "continuity_mode": "sustained",
+            "max_steps": 1,
+        },
+    )
+    assert rejected.status_code == 400
+    operation_store = RuntimeV3OperationStore(
+        tmp_path / "runtime-v3.sqlite3"
+    )
+    assert operation_store.list_operations() == ()
+
+    launched = client.post(
+        f"/runtime-v3/work-sessions/{session_id}/runs",
+        json={
+            "project_id": "eng-r2-sustained",
+            "objective": "Maintain a bounded sustained security operation.",
+            "task_type": "general",
+            "continuity_mode": "sustained",
+            "max_steps": 1,
+        },
+    )
+    assert launched.status_code == 202, launched.text
+    body = launched.json()
+    assert body["operation_id"].startswith("operation-")
+    assert body["run_id"] == f"{body['operation_id']}-run-001"
+    runtime_store = RuntimeV3SQLiteStore(tmp_path / "runtime-v3.sqlite3")
+    frozen = runtime_store.task(body["run_id"])
+    assert frozen.metadata["sustained_operation_id"] == body["operation_id"]
+    assert frozen.metadata["sustained_run_sequence"] == 1
+    task = client.get("/runtime-v3/projects/eng-r2-sustained/tasks").json()["tasks"][0]
+    assert task["operation_id"] == body["operation_id"]
+    assert task["run_id"] == body["run_id"]
 
 
 def test_r2_project_and_session_access_is_owner_scoped(tmp_path: Path, monkeypatch) -> None:
@@ -305,6 +557,11 @@ def test_r2_project_and_session_access_is_owner_scoped(tmp_path: Path, monkeypat
     assert client.get(
         f"/runtime-v3/work-sessions/{session_id}", headers=bob_headers
     ).status_code == 404
+    bob_sessions = client.get(
+        "/runtime-v3/work-sessions",
+        headers=bob_headers,
+    ).json()["work_sessions"]
+    assert session_id not in {item["work_session_id"] for item in bob_sessions}
 
 
 def test_legacy_engagement_runs_reuse_an_agent_chat_work_session(
@@ -333,8 +590,75 @@ def test_legacy_engagement_runs_reuse_an_agent_chat_work_session(
     ).json()["work_sessions"]
     assert len(sessions) == 1
     assert sessions[0]["work_session_id"] == launched[0]["work_session_id"]
+    session_view = client.get(
+        f"/runtime-v3/work-sessions/{launched[0]['work_session_id']}"
+    ).json()
+    assert session_view["versions"][0]["config_snapshot_id"]
     tasks = client.get("/runtime-v3/projects/eng-r2-legacy/tasks").json()
     assert tasks["total"] == 2
     assert {item["work_session_id"] for item in tasks["tasks"]} == {
         launched[0]["work_session_id"]
     }
+
+
+def test_app_startup_rebuilds_product_run_link_index(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    db_path = tmp_path / "runtime-v3.sqlite3"
+    runtime_store = RuntimeV3SQLiteStore(db_path)
+    runtime_store.create_run(
+        "run-startup-index",
+        TaskSpec(
+            task_id="task-startup-index",
+            objective="Verify startup reconciliation.",
+            metadata={
+                "project_id": "eng-startup",
+                "engagement_id": "eng-startup",
+                "work_session_id": "ws-startup",
+                "work_session_version": 2,
+                "source_kind": "professional_task",
+                "config_snapshot_id": "projcfg_startup",
+            },
+        ),
+    )
+    runtime_store.close()
+
+    monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
+    monkeypatch.setenv("NETSEC_ADMIN_PASSWORD", "AdminPass123!")
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
+    settings = ServerSettings(
+        agent_worker_mode="disabled",
+        auth_enabled=False,
+        runtime_v3_database_path=str(db_path),
+        runtime_v3_memory_enabled=False,
+        runtime_v3_artifact_directory=str(tmp_path / "artifacts"),
+        runtime_v3_workspace_directory=str(tmp_path / "workspaces"),
+        runtime_v3_package_directory=str(tmp_path / "packages"),
+        runtime_v3_auto_recover=False,
+    )
+    control_store = InMemoryControlPlaneStore()
+    control_store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-startup",
+            title="Startup project",
+            root_domains=("example.test",),
+            risk_mode="manual_review",
+        )
+    )
+    create_app(
+        store=control_store,
+        model_config_store=model_store,
+        settings=settings,
+    )
+    product_store = RuntimeV3ProductStore(db_path)
+    link = product_store.get_run_link("run-startup-index")
+    assert link is not None
+    assert link.work_session_id == "ws-startup"
+    assert link.work_session_version == 2
+    assert link.config_snapshot_id == "projcfg_startup"

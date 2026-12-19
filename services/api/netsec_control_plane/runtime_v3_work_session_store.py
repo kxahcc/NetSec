@@ -132,6 +132,8 @@ class WorkSessionStoreMixin:
     def create_work_session(
         self,
         request: WorkSessionCreateRequest,
+        *,
+        config_snapshot_id: str = "",
     ) -> WorkSessionRecord:
         session_id = f"ws_{uuid4().hex}"
         now = utc_now()
@@ -157,6 +159,7 @@ class WorkSessionStoreMixin:
             metadata=record.metadata,
             created_by=request.created_by,
             created_at=now,
+            config_snapshot_id=config_snapshot_id,
         )
         with self._lock, self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -271,6 +274,8 @@ class WorkSessionStoreMixin:
         self,
         work_session_id: str,
         request: WorkSessionUpdateRequest,
+        *,
+        config_snapshot_id: str = "",
     ) -> WorkSessionRecord:
         current = self.get_work_session(work_session_id)
         title = (
@@ -320,6 +325,7 @@ class WorkSessionStoreMixin:
             metadata=metadata,
             created_by=request.actor_id,
             created_at=now,
+            config_snapshot_id=config_snapshot_id,
         )
         with self._lock, self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -354,6 +360,9 @@ class WorkSessionStoreMixin:
         self,
         work_session_id: str,
         project_id: str,
+        *,
+        config_snapshot_id: str = "",
+        actor_id: str = "operator",
     ) -> WorkSessionRecord:
         current = self.get_work_session(work_session_id)
         if current.project_id and current.project_id != project_id:
@@ -365,8 +374,23 @@ class WorkSessionStoreMixin:
         if current.kind is WorkSessionKind.PROFESSIONAL_TASK:
             raise ValueError("professional_task must be created inside its project")
         now = utc_now()
+        version_number = current.current_version + 1
         updated = current.model_copy(
-            update={"project_id": project_id, "updated_at": now}
+            update={
+                "project_id": project_id,
+                "current_version": version_number,
+                "updated_at": now,
+            }
+        )
+        version = WorkSessionVersion(
+            version=version_number,
+            title=current.title,
+            objective=current.objective,
+            delivery_contract=current.delivery_contract,
+            metadata=dict(current.metadata),
+            created_by=actor_id,
+            created_at=now,
+            config_snapshot_id=config_snapshot_id,
         )
         with self._lock, self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -374,10 +398,20 @@ class WorkSessionStoreMixin:
                 connection.execute(
                     """
                     UPDATE runtime_v3_work_sessions
-                    SET project_id = ?, updated_at = ?
+                    SET project_id = ?, current_version = ?, updated_at = ?
                     WHERE work_session_id = ?
                     """,
-                    (project_id, now.isoformat(), work_session_id),
+                    (
+                        project_id,
+                        version_number,
+                        now.isoformat(),
+                        work_session_id,
+                    ),
+                )
+                self._insert_work_session_version(
+                    connection,
+                    work_session_id,
+                    version,
                 )
                 connection.commit()
                 return updated

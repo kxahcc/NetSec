@@ -1,0 +1,175 @@
+"""Crypto and number-theory capability-result normalization."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from typing import Any
+
+from netsec_runtime_v3_contracts import Observation
+
+from .runtime_v3_capability_result_common import (
+    _coverage,
+    _integer,
+    _mapping_list,
+    _signal,
+    _strings,
+    _text,
+)
+from .runtime_v3_capability_result_models import (
+    CapabilityAsset,
+    CapabilityCoverage,
+    CapabilitySignal,
+)
+
+
+def _normalize_crypto(
+    kind: str,
+    payload: Mapping[str, Any],
+    observation: Observation,
+) -> tuple[list[CapabilityAsset], list[CapabilityCoverage], list[CapabilitySignal]]:
+    assets: list[CapabilityAsset] = []
+    coverage: list[CapabilityCoverage] = []
+    signals: list[CapabilitySignal] = []
+    if kind == "crypto_rsa_analysis":
+        factorization = payload.get("factorization_attempt")
+        factorization = (
+            factorization if isinstance(factorization, Mapping) else {}
+        )
+        checks = payload.get("checks")
+        checks = checks if isinstance(checks, Mapping) else {}
+        public_checks = checks.get("public_exponent")
+        public_checks = (
+            public_checks if isinstance(public_checks, Mapping) else {}
+        )
+        factors = _mapping_list(payload.get("factors"), limit=256)
+        unresolved = _strings(payload.get("unresolved_factors"), limit=256)
+        details = {
+            "modulus_bits": _integer(payload.get("modulus_bits"), 0),
+            "valid_rsa_candidate": _optional_bool(
+                payload.get("valid_rsa_candidate")
+            ),
+            "two_prime_semiprime": _optional_bool(
+                payload.get("two_prime_semiprime")
+            ),
+            "public_exponent_invertible": _optional_bool(
+                payload.get("public_exponent_invertible")
+            ),
+            "factorization_method": _text(
+                factorization.get("method"), 64
+            ),
+            "factorization_completed": _optional_bool(
+                factorization.get("completed")
+            ),
+            "factor_count": len(factors),
+            "unresolved_factor_count": len(unresolved),
+            "checks": {
+                "modulus_greater_than_one": _optional_bool(
+                    checks.get("modulus_greater_than_one")
+                ),
+                "modulus_odd": _optional_bool(checks.get("modulus_odd")),
+                "modulus_probable_prime": _optional_bool(
+                    checks.get("modulus_probable_prime")
+                ),
+                "public_exponent_odd": _optional_bool(
+                    public_checks.get("odd")
+                ),
+                "public_exponent_greater_than_one": _optional_bool(
+                    public_checks.get("greater_than_one")
+                ),
+                "public_exponent_coprime_to_modulus": _optional_bool(
+                    public_checks.get("gcd_with_modulus_is_one")
+                ),
+                "public_exponent_bits": _integer(
+                    public_checks.get("bit_length"), 0
+                ),
+            },
+        }
+        signals.append(
+            _signal(
+                "rsa_analysis",
+                summary=observation.summary,
+                details=details,
+            )
+        )
+        coverage.append(
+            _coverage(
+                "crypto_rsa",
+                observation.target or "rsa_modulus",
+                "observed",
+                summary=observation.summary,
+                details={
+                    "modulus_bits": details["modulus_bits"],
+                    "factor_count": details["factor_count"],
+                    "unresolved_factor_count": details[
+                        "unresolved_factor_count"
+                    ],
+                    "factorization_completed": details[
+                        "factorization_completed"
+                    ],
+                },
+            )
+        )
+        return assets, coverage, signals
+
+    operation = _text(payload.get("operation"), 64)
+    raw_values = payload.get("values")
+    input_count = (
+        len(raw_values) if isinstance(raw_values, (list, tuple)) else 0
+    )
+    result = payload.get("result")
+    details = {
+        "operation": operation,
+        "input_count": input_count,
+    }
+    if isinstance(result, bool):
+        details["result_kind"] = "boolean"
+        details["result"] = result
+    elif isinstance(result, list):
+        integers = [
+            item
+            for item in result
+            if isinstance(item, int) and not isinstance(item, bool)
+        ]
+        details["result_kind"] = "integer_list"
+        details["result_count"] = len(result)
+        details["max_result_bits"] = max(
+            (max(0, int(item).bit_length()) for item in integers),
+            default=0,
+        )
+        details["result_sha256"] = hashlib.sha256(
+            str(result).encode("utf-8")
+        ).hexdigest()
+    elif isinstance(result, int) and not isinstance(result, bool):
+        details["result_kind"] = "integer"
+        details["result_bits"] = max(0, int(result).bit_length())
+        details["result_sha256"] = hashlib.sha256(
+            str(result).encode("utf-8")
+        ).hexdigest()
+    else:
+        details["result_kind"] = "unknown"
+    signals.append(
+        _signal(
+            "number_theory_result",
+            summary=observation.summary,
+            details=details,
+        )
+    )
+    coverage.append(
+        _coverage(
+            "crypto",
+            observation.target or f"number_theory:{operation or 'result'}",
+            "observed",
+            summary=observation.summary,
+            details={
+                "operation": operation,
+                "input_count": input_count,
+                "result_kind": details["result_kind"],
+            },
+        )
+    )
+    return assets, coverage, signals
+
+
+def _optional_bool(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None

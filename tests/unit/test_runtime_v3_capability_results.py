@@ -183,6 +183,140 @@ def test_web_osint_and_cloud_results_preserve_redaction_boundaries() -> None:
     assert iam.coverage[0].surface == "cloud_iam"
 
 
+def test_capability_result_provenance_is_explicit_and_bounded() -> None:
+    observation = _observation(
+        "dns_records",
+        {
+            "host": "app.example.test",
+            "addresses": ["203.0.113.7"],
+            "capability_provider": "python_runtime",
+            "capability_version": "2.1",
+            "duration_ms": 17,
+        },
+        capability_id="recon.dns.resolve",
+    ).model_copy(
+        update={
+            "target": (
+                "https://user:secret@app.example.test/path"
+                "?token=secret#fragment"
+            )
+        }
+    )
+    result = normalize_observation(
+        observation,
+        project_id="eng-r2",
+        action_id="action-7",
+        duration_ms=145,
+        environment_id="kali-full",
+        environment_kind="local_vm",
+    )
+    assert result.provider == "python_runtime"
+    assert result.capability_version == "2.1"
+    assert result.target == "https://app.example.test/path"
+    assert "secret" not in str(result.model_dump(mode="json"))
+    assert result.action_id == "action-7"
+    assert result.duration_ms == 145
+    assert result.environment_id == "kali-full"
+    assert result.environment_kind == "local_vm"
+    assert result.redaction_state == "structured_bounded"
+
+    fallback = normalize_observation(
+        _observation(
+            "dns_records",
+            {
+                "host": "app.example.test",
+                "provider_attempts": [
+                    {"provider": "native_process", "status": "timeout"},
+                    {"provider": "python_runtime", "status": "ok"},
+                ],
+                "duration_ms": 23,
+            },
+            capability_id="recon.dns.resolve",
+        )
+    )
+    assert fallback.provider == "python_runtime"
+    assert fallback.duration_ms == 23
+
+
+def test_crypto_results_keep_structured_conclusions_without_secret_values() -> None:
+    rsa = normalize_observation(
+        _observation(
+            "crypto_rsa_analysis",
+            {
+                "modulus_bits": 2048,
+                "modulus_hex": "0xSECRET_MODULUS",
+                "valid_rsa_candidate": True,
+                "two_prime_semiprime": True,
+                "public_exponent_invertible": True,
+                "factorization_attempt": {
+                    "method": "fermat",
+                    "completed": True,
+                },
+                "factors": [
+                    {"value": "SECRET_PRIME_P", "multiplicity": 1},
+                    {"value": "SECRET_PRIME_Q", "multiplicity": 1},
+                ],
+                "unresolved_factors": ["SECRET_UNRESOLVED"],
+                "phi": "SECRET_PHI",
+                "private_exponent_d": "SECRET_PRIVATE_KEY",
+                "checks": {
+                    "modulus_greater_than_one": True,
+                    "modulus_odd": True,
+                    "modulus_probable_prime": False,
+                    "public_exponent": {
+                        "odd": True,
+                        "greater_than_one": True,
+                        "gcd_with_modulus_is_one": True,
+                        "bit_length": 17,
+                    },
+                },
+            },
+            capability_id="crypto.rsa.inspect",
+        ),
+        project_id="eng-r2",
+    )
+    assert rsa.assets == ()
+    assert rsa.coverage[0].surface == "crypto_rsa"
+    rsa_signal = rsa.signals[0]
+    assert rsa_signal.signal_type == "rsa_analysis"
+    assert rsa_signal.details["modulus_bits"] == 2048
+    assert rsa_signal.details["valid_rsa_candidate"] is True
+    assert rsa_signal.details["factor_count"] == 2
+    assert rsa_signal.details["unresolved_factor_count"] == 1
+    assert rsa_signal.details["factorization_method"] == "fermat"
+    assert rsa_signal.details["factorization_completed"] is True
+    assert rsa_signal.details["checks"]["public_exponent_bits"] == 17
+    dumped = str(rsa.model_dump(mode="json"))
+    for secret in (
+        "SECRET_MODULUS",
+        "SECRET_PRIME_P",
+        "SECRET_PRIME_Q",
+        "SECRET_UNRESOLVED",
+        "SECRET_PHI",
+        "SECRET_PRIVATE_KEY",
+    ):
+        assert secret not in dumped
+
+    number_theory = normalize_observation(
+        _observation(
+            "number_theory_result",
+            {
+                "operation": "factor",
+                "values": [123456789012345],
+                "result": [3, 3607, 3803, 987654321],
+            },
+            capability_id="crypto.number_theory",
+        ),
+        project_id="eng-r2",
+    )
+    nt_signal = number_theory.signals[0]
+    assert nt_signal.signal_type == "number_theory_result"
+    assert nt_signal.details["operation"] == "factor"
+    assert nt_signal.details["result_kind"] == "integer_list"
+    assert nt_signal.details["result_count"] == 4
+    assert "987654321" not in str(number_theory.model_dump(mode="json"))
+
+
 def test_ctf_binary_and_unknown_results_remain_truthful() -> None:
     flag = normalize_observation(
         _observation(
@@ -202,6 +336,9 @@ def test_ctf_binary_and_unknown_results_remain_truthful() -> None:
     assert flag.delivery.answer_present is True
     assert flag.delivery.answer == ""
     assert flag.signals[0].details["verified"] is False
+    assert "FLAG{not_verified}" not in str(flag.model_dump(mode="json"))
+    assert "..." not in str(flag.model_dump(mode="json"))
+    assert len(flag.signals[0].details["value_sha256"]) == 64
 
     evaluator = normalize_observation(
         _observation(

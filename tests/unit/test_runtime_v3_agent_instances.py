@@ -560,6 +560,22 @@ def test_child_agent_instance_inherits_project_and_work_session_scope() -> None:
                 "project_id": "project-memory",
                 "engagement_id": "project-memory",
                 "work_session_id": "session-memory",
+                "work_session_version": 3,
+                "config_snapshot_id": "projcfg-parent",
+                "scope_snapshot_id": "scope-parent",
+                "policy_sha256": "a" * 64,
+                "project_resource_policy": {"schema_version": "policy/1"},
+                "project_allowed_pack_ids": ["web-api"],
+                "project_allowed_skill_ids": [],
+                "project_allowed_mcp_connector_ids": [],
+                "project_allowed_knowledge_collection_ids": [],
+                "capability_packs_explicit": True,
+                "source_kind": "professional_task",
+                "environment": {
+                    "environment_id": "fixture-env",
+                    "kind": "local_vm",
+                },
+                "environment_profile": "fixture-env",
                 "cross_run_memory": True,
             }
         }
@@ -582,4 +598,14 @@ def test_child_agent_instance_inherits_project_and_work_session_scope() -> None:
     assert resolved.task.metadata["project_id"] == "project-memory"
     assert resolved.task.metadata["engagement_id"] == "project-memory"
     assert resolved.task.metadata["work_session_id"] == "session-memory"
+    assert resolved.task.metadata["work_session_version"] == 3
+    assert resolved.task.metadata["config_snapshot_id"] == "projcfg-parent"
+    assert resolved.task.metadata["project_allowed_pack_ids"] == ["web-api"]
+    assert resolved.task.metadata["project_allowed_skill_ids"] == []
+    assert resolved.task.metadata["project_allowed_mcp_connector_ids"] == []
+    assert resolved.task.metadata[
+        "project_allowed_knowledge_collection_ids"
+    ] == []
+    assert resolved.task.metadata["capability_packs_explicit"] is True
+    assert resolved.task.metadata["environment"]["environment_id"] == "fixture-env"
     assert resolved.task.metadata["cross_run_memory"] is True

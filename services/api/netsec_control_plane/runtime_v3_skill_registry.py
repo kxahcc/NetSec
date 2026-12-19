@@ -28,14 +28,39 @@ def _unique(values: Iterable[str]) -> tuple[str, ...]:
 
 
 class RuntimeV3SkillRegistryAdapter:
-    def __init__(self, registry: Any, *, max_guidance_chars: int = 16000) -> None:
+    def __init__(
+        self,
+        registry: Any,
+        *,
+        max_guidance_chars: int = 16000,
+        allowed_skill_ids: Iterable[str] | None = None,
+    ) -> None:
         self.registry = registry
         self.max_guidance_chars = max(1, int(max_guidance_chars))
+        self.allowed_skill_ids = (
+            None
+            if allowed_skill_ids is None
+            else frozenset(
+                str(item).strip().casefold()
+                for item in allowed_skill_ids
+                if str(item).strip()
+            )
+        )
+
+    def _skill_allowed(self, skill_id: str) -> bool:
+        return self.allowed_skill_ids is None or (
+            str(skill_id).strip().casefold() in self.allowed_skill_ids
+        )
 
     def load_profile(self, profile: AgentProfileSpec) -> tuple[SkillManifest, ...]:
         return tuple(self.load(reference) for reference in profile.skill_refs)
 
     def load(self, reference: SkillReference) -> SkillManifest:
+        if not self._skill_allowed(reference.skill_id):
+            raise RuntimeV3SkillLoadError(
+                f"Skill {reference.skill_id}@{reference.version} is not enabled "
+                "by the project resource policy"
+            )
         try:
             record = self.registry.get_skill(reference.skill_id)
         except FileNotFoundError as exc:
@@ -74,6 +99,8 @@ class RuntimeV3SkillRegistryAdapter:
             record = self._record(raw)
             if record.status is not SkillStatus.APPROVED:
                 continue
+            if not self._skill_allowed(record.name):
+                continue
             results.append(
                 {
                     "skill_id": record.name,
@@ -110,7 +137,7 @@ class RuntimeV3SkillRegistryAdapter:
             closest = [
                 str(item)
                 for item in self.registry.closest(normalized, limit=3)
-                if str(item).strip()
+                if str(item).strip() and self._skill_allowed(str(item))
             ]
         return {
             "query": normalized,
@@ -122,6 +149,10 @@ class RuntimeV3SkillRegistryAdapter:
         normalized = str(skill_id or "").strip()
         if not normalized:
             raise RuntimeV3SkillLoadError("skill_id is required")
+        if not self._skill_allowed(normalized):
+            raise RuntimeV3SkillLoadError(
+                f"Skill {normalized} is not enabled by the project resource policy"
+            )
         record = self._record(self.registry.get_skill(normalized))
         requested_version = str(version or record.version).strip()
         return self._to_manifest(
@@ -174,19 +205,35 @@ class RuntimeV3SkillRegistryAdapter:
                 limit=int(arguments.get("limit") or 5),
             )
             gap: dict[str, Any] = {}
+            policy_disabled = (
+                self.allowed_skill_ids is not None
+                and not self.allowed_skill_ids
+            )
             if not found["results"]:
-                gap = {
-                    "kind": "unknown_skill_gap",
-                    "query": found["query"],
-                    "closest": found["closest"],
-                }
+                if policy_disabled:
+                    gap = {
+                        "kind": "skill_policy_disabled",
+                        "query": found["query"],
+                        "message": (
+                            "external Skills are disabled by the active project "
+                            "resource policy"
+                        ),
+                    }
+                else:
+                    gap = {
+                        "kind": "unknown_skill_gap",
+                        "query": found["query"],
+                        "closest": found["closest"],
+                    }
             return {
                 "kind": "skill_catalog",
                 "status": "ok",
                 "summary": (
-                    "approved skills matched the observed gap"
+                    "external Skills are disabled by the active project resource policy"
+                    if policy_disabled and not found["results"]
+                    else "approved skills matched the observed gap"
                     if found["results"]
-                    else "no approved skill matched the observed gap"
+                    else "no project-enabled Skill matched the observed gap"
                 ),
                 "payload": {
                     "operation": "search",
@@ -194,6 +241,7 @@ class RuntimeV3SkillRegistryAdapter:
                     "results": found["results"],
                     "closest": found["closest"],
                     "gap": gap,
+                    "policy_filtered": self.allowed_skill_ids is not None,
                     "activated_skills": [],
                     "deactivated_skills": [],
                 },

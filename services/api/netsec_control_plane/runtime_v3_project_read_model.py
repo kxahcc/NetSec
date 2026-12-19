@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Mapping
-
-from netsec_runtime_v3_contracts import Observation, RunEventType, TaskSpec
+from typing import Any
 
 from netsec_agent_framework.runtime_v3 import RuntimeV3ViewModelProjector
 
-from .runtime_v3_capability_results import normalize_observation
 from .runtime_v3_product_models import (
     CapabilityAsset,
     ProjectAsset,
@@ -24,6 +21,9 @@ from .runtime_v3_product_models import (
 )
 from .runtime_v3_product_store import RuntimeV3ProductStore
 from .runtime_v3_product_utils import canonical_sha256, stable_id
+from .runtime_v3_project_capability_projection import (
+    run_capability_results,
+)
 from .runtime_v3_project_delivery_projection import _delivery_outcome, _dossier
 from .runtime_v3_project_runtime_views import (
     _project_runs,
@@ -40,28 +40,6 @@ __all__ = [
 ]
 
 
-_INTERNAL_OBSERVATION_KINDS = frozenset(
-    {
-        "approval",
-        "action_policy",
-        "action_rejected",
-        "cleanup_required",
-        "context_compacted",
-        "delegation_error",
-        "delegation_policy_blocked",
-        "delegation_result",
-        "evaluator_required",
-        "mutation_cleanup",
-        "pending_action_recovery",
-        "policy_blocked",
-        "recovery",
-        "recovery_required",
-        "reflection",
-        "verifier",
-    }
-)
-
-
 def _asset_key(asset: CapabilityAsset) -> str:
     value = asset.value.strip()
     if asset.asset_type in {"domain", "ip", "cidr", "network_address"}:
@@ -71,63 +49,6 @@ def _asset_key(asset: CapabilityAsset) -> str:
 
 def _coverage_key(surface: str, subject: str) -> str:
     return stable_id("cov", [surface, subject.strip().casefold()])
-
-
-def _evidence_by_observation(
-    events: tuple[Any, ...],
-) -> dict[str, tuple[str, ...]]:
-    mapping: dict[str, list[str]] = {}
-    for event in events:
-        if event.event_type is not RunEventType.EVIDENCE_BOUND:
-            continue
-        raw = event.payload.get("evidence")
-        if not isinstance(raw, Mapping):
-            continue
-        observation_id = str(raw.get("observation_id") or event.observation_id or "")
-        evidence_id = str(raw.get("evidence_id") or event.evidence_id or "")
-        if observation_id and evidence_id:
-            values = mapping.setdefault(observation_id, [])
-            if evidence_id not in values:
-                values.append(evidence_id)
-    return {key: tuple(values) for key, values in mapping.items()}
-
-
-def _run_capability_results(
-    *,
-    project_id: str,
-    run_id: str,
-    task: TaskSpec,
-    events: tuple[Any, ...],
-) -> tuple[Any, ...]:
-    work_session_id = str(task.metadata.get("work_session_id") or "")
-    evidence_map = _evidence_by_observation(events)
-    results: list[Any] = []
-    for event in events:
-        if event.event_type is not RunEventType.OBSERVATION_RECORDED:
-            continue
-        raw = event.payload.get("observation")
-        if not isinstance(raw, Mapping):
-            continue
-        try:
-            observation = Observation.model_validate(raw)
-        except ValueError:
-            continue
-        if observation.kind in _INTERNAL_OBSERVATION_KINDS:
-            continue
-        if (
-            observation.trust_level != "capability"
-            and observation.kind not in {"evaluator", "flag_candidates"}
-        ):
-            continue
-        results.append(
-            normalize_observation(
-                observation,
-                project_id=project_id,
-                work_session_id=work_session_id,
-                evidence_ids=evidence_map.get(observation.observation_id, ()),
-            )
-        )
-    return tuple(results)
 
 
 def build_project_capability_results(
@@ -143,7 +64,7 @@ def build_project_capability_results(
             continue
         events = runtime_store.events(current_run_id)
         results.extend(
-            _run_capability_results(
+            run_capability_results(
                 project_id=project_id,
                 run_id=current_run_id,
                 task=task,
@@ -293,7 +214,7 @@ def build_project_read_model(
             product_store=product_store,
         )
         briefs.append(brief)
-        results = _run_capability_results(
+        results = run_capability_results(
             project_id=project_id,
             run_id=run_id,
             task=task,
@@ -332,9 +253,7 @@ def build_project_read_model(
             if verdict.status == "accepted"
         }
         for finding in view.findings:
-            if finding.verdict_ids and not (
-                accepted_verdict_ids & set(finding.verdict_ids)
-            ):
+            if not (accepted_verdict_ids & set(finding.verdict_ids)):
                 continue
             findings.append(
                 ProjectFinding(

@@ -344,3 +344,39 @@ def test_run_manager_production_bundle_registers_skill_catalog_handler(
     assert observation.status == "ok"
     assert observation.payload["results"][0]["skill_id"] == "evidence-review"
     manager.store.close()
+
+
+def test_skill_adapter_honors_project_allowed_skill_ids() -> None:
+    record = _record(name="evidence-review", version="2.1.0")
+    registry = _SearchRegistry((record,))
+    restricted = RuntimeV3SkillRegistryAdapter(
+        registry,
+        allowed_skill_ids=("other-skill",),
+    )
+    found = restricted.search("evidence")
+    assert found["results"] == []
+    assert found["closest"] == []
+    with pytest.raises(RuntimeV3SkillLoadError, match="not enabled"):
+        restricted.activate("evidence-review", version="2.1.0")
+    with pytest.raises(RuntimeV3SkillLoadError, match="not enabled"):
+        restricted.load(SkillReference(skill_id="evidence-review", version="2.1.0"))
+
+    allowed = RuntimeV3SkillRegistryAdapter(
+        registry,
+        allowed_skill_ids=("evidence-review",),
+    )
+    assert allowed.search("evidence")["results"][0]["skill_id"] == "evidence-review"
+    assert allowed.activate("evidence-review", version="2.1.0").skill_id == "evidence-review"
+
+
+def test_skill_search_reports_policy_disabled_when_project_enables_none() -> None:
+    record = _record(name="evidence-review", version="2.1.0")
+    registry = _SearchRegistry((record,))
+    adapter = RuntimeV3SkillRegistryAdapter(registry, allowed_skill_ids=())
+    task = TaskSpec(task_id="task-skill-policy", objective="Find a Skill.")
+    result = adapter.agent_handler()({}, task, None)
+    assert result["status"] == "ok"
+    assert result["payload"]["policy_filtered"] is True
+    assert result["payload"]["results"] == []
+    assert result["payload"]["gap"]["kind"] == "skill_policy_disabled"
+    assert "project resource policy" in result["summary"]

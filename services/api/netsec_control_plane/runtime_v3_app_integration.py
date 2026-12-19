@@ -4,12 +4,14 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from uuid import uuid4
 
 from fastapi import HTTPException, Request
 from netsec_v2_contracts import ContractViolation
 
 from .agent_runtime import AgentRuntimeTaskCreateRequest, task_from_create_request
 from .event_emitter import emit_control_plane_event
+from .runtime_v3_product_scope import authorize_product_scope
 from .route_runtime_v3 import register_runtime_v3_routes
 
 
@@ -77,6 +79,37 @@ def _installed_knowledge_ids(knowledge_catalog_store: Any | None) -> tuple[str, 
         if value:
             ids.add(value)
     return tuple(sorted(ids))
+
+
+def _installed_resource_inventory(
+    *,
+    manager: Any,
+    skill_registry: Any | None,
+    mcp_config_store: Any,
+    knowledge_catalog_store: Any | None,
+) -> Any:
+    from .runtime_v3_environment import load_runtime_v3_environment_profiles
+    from .runtime_v3_resource_policy import ResourceInventory
+
+    profiles = dict(load_runtime_v3_environment_profiles())
+    environment_allowed_packs = {
+        name: tuple(
+            str(item)
+            for item in (spec.limits.get("allowed_packs") or ())
+            if str(item)
+        )
+        for name, spec in profiles.items()
+        if "allowed_packs" in spec.limits
+    }
+    return ResourceInventory.from_catalog(
+        manager.catalog(),
+        skills=_installed_skill_ids(skill_registry),
+        mcp_connectors=_installed_mcp_ids(mcp_config_store),
+        knowledge_collections=_installed_knowledge_ids(
+            knowledge_catalog_store
+        ),
+        environment_allowed_packs=environment_allowed_packs,
+    )
 
 
 @dataclass(frozen=True)
@@ -178,6 +211,10 @@ def install_runtime_v3_product_surface(
         owner, _is_admin = owner_resolver(http_request)
         return str(owner) if owner else "operator"
 
+    def request_owner_id(http_request: Request) -> str | None:
+        owner, _is_admin = owner_resolver(http_request)
+        return owner
+
     def authorized_scope(
         *,
         engagement_id: str,
@@ -185,64 +222,13 @@ def install_runtime_v3_product_surface(
         requested_targets: tuple[str, ...],
         asset_ids: tuple[str, ...],
     ) -> tuple[str, tuple[str, ...]]:
-        from netsec_agent_framework.runtime_v3.scope import ScopeEnvelope
-
-        engagement = active_store.get_engagement(engagement_id)
-        scope_snapshot = engagement.scope_snapshot
-        from .runtime_v3_engagement_scope import expand_engagement_scope_roots
-
-        roots = expand_engagement_scope_roots(
-            tuple(str(item) for item in scope_snapshot.allowed_roots if str(item))
+        return authorize_product_scope(
+            active_store=active_store,
+            engagement_id=engagement_id,
+            task_type=task_type,
+            requested_targets=requested_targets,
+            asset_ids=asset_ids,
         )
-        if not roots:
-            raise ContractViolation("engagement scope has no authorized roots")
-        envelope = ScopeEnvelope(roots)
-        if asset_ids:
-            assets = {
-                asset.asset_id: asset
-                for asset in active_store.list_assets(engagement_id)
-            }
-            selected = []
-            for asset_id in dict.fromkeys(asset_ids):
-                asset = assets.get(asset_id)
-                if asset is None:
-                    raise ContractViolation(
-                        f"asset {asset_id} does not belong to engagement {engagement_id}"
-                    )
-                status = str(getattr(asset.status, "value", asset.status))
-                if status != "approved":
-                    raise ContractViolation(f"asset {asset_id} is not approved for execution")
-                decision = envelope.authorize(str(asset.value))
-                if not decision.allowed:
-                    raise ContractViolation(
-                        f"asset {asset_id} is outside the active authorized scope"
-                    )
-                selected.append(asset)
-            if task_type == "host" and not selected:
-                raise ContractViolation("Host execution requires approved target assets")
-            values = tuple(dict.fromkeys(str(asset.value) for asset in selected if asset.value))
-            if not values:
-                raise ContractViolation("approved assets have no executable target values")
-            scope_targets = values if task_type == "host" else tuple(dict.fromkeys((*roots, *values)))
-            primary = next(
-                (
-                    str(asset.value)
-                    for asset in selected
-                    if str(getattr(asset.asset_type, "value", asset.asset_type))
-                    in {"service", "url", "root_domain", "ip"}
-                ),
-                values[0],
-            )
-            return primary, scope_targets
-
-        requested = tuple(dict.fromkeys(item for item in requested_targets if item))
-        for requested_target in requested:
-            decision = envelope.authorize(requested_target)
-            if not decision.allowed:
-                raise ContractViolation(
-                    f"requested target is outside engagement scope: {requested_target}"
-                )
-        return (requested[0] if requested else roots[0]), roots
 
     def start_runtime_v3_run(
         *,
@@ -303,7 +289,16 @@ def install_runtime_v3_product_surface(
                 active_store=active_store,
                 roe_store=roe_store,
             )
-        run_id = manager.new_run_id()
+        operation_id = (
+            f"operation-{uuid4().hex}"
+            if continuity_mode == "sustained"
+            else ""
+        )
+        run_id = (
+            f"{operation_id}-run-001"
+            if operation_id
+            else manager.new_run_id()
+        )
         task_id = existing_task_id
         start_metadata = {
             "execution_owner": "runtime_v3",
@@ -413,45 +408,80 @@ def install_runtime_v3_product_surface(
             )
 
         try:
-            manager.start(
-                RuntimeV3RunRequest(
-                    engagement_id=engagement_id,
-                    objective=objective,
-                    target=target,
-                    task_type=task_type,
-                    scope_targets=scope_targets,
-                    resource_scope_targets=resource_scope_targets,
-                    capability_packs=capability_packs,
-                    agent_profile_id=agent_profile_id,
-                    agent_role=agent_role,
-                    preset_id=preset_id,
-                    target_context=target_context,
-                    continuity_mode=continuity_mode,
-                    live_context_policy=live_policy,
-                    environment=environment,
-                    environment_profile=environment_profile,
-                    adapter_id=adapter_id,
-                    task_package=str((metadata or {}).get("task_package") or ""),
-                    metadata={
-                        **(metadata or {}),
-                        "control_plane_task_id": task_id,
-                        "control_plane_mission_id": mission_id,
-                        "control_plane_conversation_id": conversation_id,
-                        "selected_asset_ids": list(asset_ids),
-                        "project_id": engagement_id,
-                        "work_session_id": work_session_id,
-                        "work_session_version": int(work_session_version or 0),
-                        "source_kind": source_kind,
-                        "config_snapshot_id": config.config_snapshot_id,
-                        "policy_sha256": config.policy_sha256,
-                        "title": title,
-                        "delivery_contract": dict(delivery_contract or {}),
-                        "scope_snapshot_id": config.scope_snapshot.snapshot_id,
-                    },
-                ),
-                run_id=run_id,
-                on_finished=finished,
+            run_request = RuntimeV3RunRequest(
+                engagement_id=engagement_id,
+                objective=objective,
+                target=target,
+                task_type=task_type,
+                scope_targets=scope_targets,
+                resource_scope_targets=resource_scope_targets,
+                capability_packs=capability_packs,
+                agent_profile_id=agent_profile_id,
+                agent_role=agent_role,
+                preset_id=preset_id,
+                target_context=target_context,
+                continuity_mode=continuity_mode,
+                live_context_policy=live_policy,
+                environment=environment,
+                environment_profile=environment_profile,
+                adapter_id=adapter_id,
+                task_package=str((metadata or {}).get("task_package") or ""),
+                metadata={
+                    **(metadata or {}),
+                    "control_plane_task_id": task_id,
+                    "control_plane_mission_id": mission_id,
+                    "control_plane_conversation_id": conversation_id,
+                    "selected_asset_ids": list(asset_ids),
+                    "project_id": engagement_id,
+                    "work_session_id": work_session_id,
+                    "work_session_version": int(work_session_version or 0),
+                    "source_kind": source_kind,
+                    "config_snapshot_id": config.config_snapshot_id,
+                    "policy_sha256": config.policy_sha256,
+                    "project_resource_policy": config.resource_policy.model_dump(
+                        mode="json"
+                    ),
+                    "project_allowed_pack_ids": list(
+                        resolved_resources.allowed_capability_packs
+                    ),
+                    "project_allowed_skill_ids": list(
+                        resolved_resources.allowed_skill_ids
+                    ),
+                    "project_allowed_mcp_connector_ids": list(
+                        resolved_resources.allowed_mcp_connector_ids
+                    ),
+                    "project_allowed_knowledge_collection_ids": list(
+                        resolved_resources.allowed_knowledge_collection_ids
+                    ),
+                    "capability_packs_explicit": True,
+                    "title": title,
+                    "delivery_contract": dict(delivery_contract or {}),
+                    "scope_snapshot_id": config.scope_snapshot.snapshot_id,
+                },
             )
+            if continuity_mode == "sustained":
+                operation = manager.start_sustained(
+                    run_request,
+                    operation_id=operation_id,
+                    project_id=engagement_id,
+                    work_session_id=work_session_id,
+                    on_finished=finished,
+                )
+                if not any(run.run_id == run_id for run in operation.runs):
+                    raise ValueError(
+                        "sustained operation did not reserve the initial run"
+                    )
+                wait_reason = str(operation.state.wait.reason or "")
+                if wait_reason.startswith("run_start_failed"):
+                    raise ValueError(
+                        "sustained run launch failed: " + wait_reason
+                    )
+            else:
+                manager.start(
+                    run_request,
+                    run_id=run_id,
+                    on_finished=finished,
+                )
             if work_session_id:
                 from .runtime_v3_product_models import (
                     WorkSessionRunLink,
@@ -501,6 +531,7 @@ def install_runtime_v3_product_surface(
             raise
         return {
             "run_id": run_id,
+            "operation_id": operation_id,
             "task_id": task_id,
             "config_snapshot_id": config.config_snapshot_id,
             "policy_sha256": config.policy_sha256,
@@ -553,8 +584,14 @@ def install_runtime_v3_product_surface(
                         status_code=400,
                         detail="professional_task must already belong to the project",
                     )
+                _engagement, config = product_service.ensure_project(
+                    engagement_id
+                )
                 session = product_store.bind_work_session_project(
-                    session.work_session_id, engagement_id
+                    session.work_session_id,
+                    engagement_id,
+                    config_snapshot_id=config.config_snapshot_id,
+                    actor_id=request.actor_id,
                 )
         else:
             session = product_service.ensure_agent_chat_session(
@@ -665,13 +702,11 @@ def install_runtime_v3_product_surface(
     )
 
     def installed_inventory() -> ResourceInventory:
-        return ResourceInventory.from_catalog(
-            manager.catalog(),
-            skills=_installed_skill_ids(skill_registry),
-            mcp_connectors=_installed_mcp_ids(mcp_config_store),
-            knowledge_collections=_installed_knowledge_ids(
-                knowledge_catalog_store
-            ),
+        return _installed_resource_inventory(
+            manager=manager,
+            skill_registry=skill_registry,
+            mcp_config_store=mcp_config_store,
+            knowledge_catalog_store=knowledge_catalog_store,
         )
 
     product_service = RuntimeV3ProductService(
@@ -682,6 +717,12 @@ def install_runtime_v3_product_surface(
         inventory_provider=installed_inventory,
     )
     product_service.attach_start_run(start_runtime_v3_run)
+    product_store.sync_run_links(manager.store)
+
+    def sync_product_run_links() -> None:
+        product_store.sync_run_links(manager.store)
+
+    manager.add_maintenance_callback(sync_product_run_links)
     register_runtime_v3_product_routes(
         app,
         service=product_service,
@@ -690,6 +731,7 @@ def install_runtime_v3_product_surface(
         session_authorizer=authorize_work_session,
         run_authorizer=authorize_access,
         actor_resolver=request_actor,
+        owner_id_resolver=request_owner_id,
     )
     from .runtime_v3_reconciliation import RuntimeV3ControlPlaneReconciler
 

@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
-from netsec_v2_contracts import ScopePolicySnapshot
+from netsec_v2_contracts import LayeredQuotas, RiskMode, ScopePolicySnapshot
+
+from .runtime_v3_capability_result_models import (
+    CAPABILITY_RESULT_SCHEMA_VERSION as CAPABILITY_RESULT_SCHEMA_VERSION,
+    CapabilityAsset as CapabilityAsset,
+    CapabilityCoverage as CapabilityCoverage,
+    CapabilityDelivery as CapabilityDelivery,
+    CapabilitySignal as CapabilitySignal,
+    NormalizedCapabilityResult as NormalizedCapabilityResult,
+)
+from .runtime_v3_product_base import (
+    ProductModel as ProductModel,
+    utc_now as utc_now,
+)
 
 
 PROJECT_RESOURCE_POLICY_SCHEMA_VERSION = (
@@ -22,20 +35,9 @@ WORK_SESSION_SCHEMA_VERSION = "netsec.runtime_v3_work_session/1"
 WORK_SESSION_RUN_LINK_SCHEMA_VERSION = (
     "netsec.runtime_v3_work_session_run_link/1"
 )
-CAPABILITY_RESULT_SCHEMA_VERSION = (
-    "netsec.runtime_v3_capability_result/1"
-)
 PROJECT_READ_MODEL_SCHEMA_VERSION = (
     "netsec.runtime_v3_project_read_model/1"
 )
-
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-class ProductModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 class WorkSessionKind(StrEnum):
@@ -131,6 +133,48 @@ class ProjectView(ProductModel):
     run_count: int = Field(default=0, ge=0)
 
 
+class ProjectCreateRequest(ProductModel):
+    project_id: str = Field(default="", max_length=200)
+    title: str = Field(min_length=1, max_length=200)
+    targets: tuple[str, ...] = Field(min_length=1)
+    risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
+    quotas: LayeredQuotas | None = None
+    roe_notes: str = Field(default="", max_length=4000)
+    objectives: str = Field(default="", max_length=4000)
+
+    @field_validator("targets", mode="before")
+    @classmethod
+    def normalize_targets(cls, value: Any) -> tuple[str, ...]:
+        if isinstance(value, str):
+            return (value.strip(),) if value.strip() else ()
+        return tuple(
+            dict.fromkeys(
+                str(item).strip() for item in value if str(item).strip()
+            )
+        )
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def normalize_title(cls, value: Any) -> str:
+        title = str(value or "").strip()
+        if not title:
+            raise ValueError("project title must not be blank")
+        return title
+
+
+class ProjectRenameRequest(ProductModel):
+    title: str = Field(min_length=1, max_length=200)
+    reason: str = Field(default="project renamed", max_length=1000)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def normalize_title(cls, value: Any) -> str:
+        title = str(value or "").strip()
+        if not title:
+            raise ValueError("project title must not be blank")
+        return title
+
+
 class ProjectScopeExpansionRequest(ProductModel):
     roots: tuple[str, ...] = Field(min_length=1)
     reason: str = Field(default="", max_length=1000)
@@ -201,6 +245,14 @@ class WorkSessionCreateRequest(ProductModel):
             raise ValueError("agent_chat does not own a professional delivery_contract")
         return self
 
+    @field_validator("title", mode="before")
+    @classmethod
+    def normalize_title(cls, value: Any) -> str:
+        title = str(value or "").strip()
+        if not title:
+            raise ValueError("work session title must not be blank")
+        return title
+
 
 class ProjectWorkSessionCreateRequest(ProductModel):
     kind: WorkSessionKind
@@ -220,6 +272,14 @@ class ProjectWorkSessionCreateRequest(ProductModel):
             raise ValueError("agent_chat does not own a professional delivery_contract")
         return self
 
+    @field_validator("title", mode="before")
+    @classmethod
+    def normalize_title(cls, value: Any) -> str:
+        title = str(value or "").strip()
+        if not title:
+            raise ValueError("work session title must not be blank")
+        return title
+
 
 class WorkSessionUpdateRequest(ProductModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
@@ -227,6 +287,16 @@ class WorkSessionUpdateRequest(ProductModel):
     delivery_contract: WorkSessionDeliveryContract | None = None
     metadata: dict[str, Any] | None = None
     actor_id: str = Field(default="operator", min_length=1, max_length=160)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def normalize_title(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        title = str(value).strip()
+        if not title:
+            raise ValueError("work session title must not be blank")
+        return title
 
 
 class WorkSessionVersion(ProductModel):
@@ -289,64 +359,6 @@ class RunAgentTree(ProductModel):
     project_id: str = ""
     root_agent_instance_id: str = ""
     nodes: tuple[AgentInstanceNode, ...] = Field(default_factory=tuple)
-
-
-class CapabilityAsset(ProductModel):
-    asset_type: str = Field(min_length=1, max_length=80)
-    value: str = Field(min_length=1, max_length=2000)
-    attributes: dict[str, Any] = Field(default_factory=dict)
-    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
-
-
-class CapabilityCoverage(ProductModel):
-    surface: str = Field(min_length=1, max_length=100)
-    subject: str = Field(min_length=1, max_length=2000)
-    state: Literal[
-        "observed", "observed_negative", "unknown", "blocked", "unavailable"
-    ]
-    summary: str = Field(default="", max_length=2000)
-    details: dict[str, Any] = Field(default_factory=dict)
-
-
-class CapabilitySignal(ProductModel):
-    signal_type: str = Field(min_length=1, max_length=120)
-    summary: str = Field(default="", max_length=2000)
-    details: dict[str, Any] = Field(default_factory=dict)
-    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
-
-
-class CapabilityDelivery(ProductModel):
-    kind: Literal["flag_candidate", "answer", "submission", "evaluator", "repair"]
-    status: Literal["accepted", "rejected", "pending", "unknown", "unverified"]
-    answer_present: bool = False
-    answer: str = ""
-    answer_sha256: str = ""
-    submission_id: str = ""
-    score: float | None = None
-
-
-class NormalizedCapabilityResult(ProductModel):
-    schema_version: Literal[
-        "netsec.runtime_v3_capability_result/1"
-    ] = CAPABILITY_RESULT_SCHEMA_VERSION
-    result_id: str
-    project_id: str = ""
-    work_session_id: str = ""
-    run_id: str
-    observation_id: str
-    capability_id: str
-    result_kind: str
-    status: str = "ok"
-    trust_level: str = "capability"
-    observed_at: datetime = Field(default_factory=utc_now)
-    assets: tuple[CapabilityAsset, ...] = Field(default_factory=tuple)
-    coverage: tuple[CapabilityCoverage, ...] = Field(default_factory=tuple)
-    signals: tuple[CapabilitySignal, ...] = Field(default_factory=tuple)
-    delivery: CapabilityDelivery | None = None
-    evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
-    artifact_ids: tuple[str, ...] = Field(default_factory=tuple)
-    truncated: bool = False
-    unclassified: bool = False
 
 
 class ProjectAsset(ProductModel):
@@ -424,6 +436,7 @@ class ProjectDeliveryOutcome(ProductModel):
 class ProjectRunBrief(ProductModel):
     run_id: str
     project_id: str
+    operation_id: str = ""
     work_session_id: str = ""
     work_session_kind: str = ""
     work_session_version: int = Field(default=0, ge=0)
@@ -545,6 +558,7 @@ class ProjectRunLaunchResponse(ProductModel):
     work_session_version: int
     config_snapshot_id: str
     run_id: str
+    operation_id: str = ""
     task_id: str
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     environment_profile: str = ""

@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .runtime_v3_product_models import (
+from .runtime_v3_capability_result_models import (
     CapabilityAsset,
     CapabilityCoverage,
     CapabilitySignal,
@@ -50,6 +50,29 @@ def _canonical_url(value: Any) -> str:
         netloc = f"{host}:{port}"
     path = parsed.path or "/"
     return urlunsplit((scheme, netloc, path, parsed.query, ""))
+
+
+def _provenance_target(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        return raw[:2000]
+    try:
+        parsed = urlsplit(raw)
+        port = parsed.port
+    except ValueError:
+        return ""
+    if not parsed.scheme or not parsed.hostname:
+        return ""
+    host = parsed.hostname.casefold().rstrip(".")
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    default_port = 443 if parsed.scheme.casefold() == "https" else 80
+    netloc = host if port in {None, default_port} else f"{host}:{port}"
+    return urlunsplit(
+        (parsed.scheme.casefold(), netloc, parsed.path or "/", "", "")
+    )[:2000]
 
 
 def _asset(
