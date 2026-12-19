@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import AgentKernel  # noqa: E402
-from netsec_agent_framework.runtime_v3.errors import (  # noqa: E402
+from agent.runtime import AgentKernel  # noqa: E402
+from agent.runtime.errors import (  # noqa: E402
     PolicyBlockedError,
     ScopeDeniedError,
 )

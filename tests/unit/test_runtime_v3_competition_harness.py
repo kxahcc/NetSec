@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "runtime-v3-cli"))
 
-from netsec_agent_framework.runtime_v3 import EvidenceLedger  # noqa: E402
+from agent.runtime import EvidenceLedger  # noqa: E402
 from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
 from netsec_runtime_v3_cli.challenge_session import ChallengeSessionManager  # noqa: E402
 from netsec_runtime_v3_cli.competition import (  # noqa: E402

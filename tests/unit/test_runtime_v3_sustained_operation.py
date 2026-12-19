@@ -12,11 +12,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     LeaseConflict,
     RuntimeV3SQLiteStore,
 )
-from netsec_agent_framework.runtime_v3.sustained_operation import (  # noqa: E402
+from agent.runtime.sustained_operation import (  # noqa: E402
     OperationStatus,
     OperationWaitKind,
     RuntimeV3OperationStore,

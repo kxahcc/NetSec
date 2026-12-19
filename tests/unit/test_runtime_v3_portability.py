@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     AgentKernel,
     CapabilityRegistry,
     CapabilityToolAdapter,
@@ -102,7 +102,7 @@ class BlockOptionalV2:
         return None
 
 sys.meta_path.insert(0, BlockOptionalV2())
-from netsec_agent_framework.runtime_v3 import AgentKernel
+from agent.runtime import AgentKernel
 assert AgentKernel is not None
 """
     completed = subprocess.run(

@@ -24,11 +24,7 @@ _DIRECTORIES = {
     / "packages"
     / "contracts"
     / "netsec_runtime_v3_contracts",
-    "python/netsec_agent_framework/runtime_v3": ROOT
-    / "services"
-    / "agent-framework"
-    / "netsec_agent_framework"
-    / "runtime_v3",
+    "python/agent/runtime": ROOT / "agent" / "runtime",
     "python/netsec_runtime_v3_cli": ROOT
     / "services"
     / "runtime-v3-cli"
@@ -36,11 +32,7 @@ _DIRECTORIES = {
 }
 
 _FILES = {
-    "python/netsec_agent_framework/__init__.py": ROOT
-    / "services"
-    / "agent-framework"
-    / "netsec_agent_framework"
-    / "__init__.py",
+    "python/agent/__init__.py": ROOT / "agent" / "__init__.py",
     "configs/runtime-v3/environment-profiles.yaml": ROOT
     / "configs"
     / "runtime-v3"

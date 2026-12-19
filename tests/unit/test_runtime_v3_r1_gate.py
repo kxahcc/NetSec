@@ -76,7 +76,7 @@ def test_runtime_v3_fast_gate_selects_every_r1_required_test() -> None:
     manifest = _manifest()
     selected = set(
         fast_gate.select_tests([
-            "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py"
+            "agent/runtime/kernel.py"
         ])
     )
     required = set(manifest_module.required_tests(manifest))

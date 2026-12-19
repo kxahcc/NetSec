@@ -648,7 +648,7 @@ def install_runtime_v3_product_surface(
         }
 
     starter_holder["start"] = start_engagement_run
-    from netsec_agent_framework.runtime_v3 import RuntimeV3ContextBuilder
+    from agent.runtime import RuntimeV3ContextBuilder
     from .runtime_v3_environment import load_runtime_v3_defaults
 
     defaults = load_runtime_v3_defaults()
@@ -661,7 +661,7 @@ def install_runtime_v3_product_surface(
     )
     memory_port = None
     if active_settings.runtime_v3_memory_enabled:
-        from netsec_agent_framework.runtime_v3 import SQLiteMemoryPort
+        from agent.runtime import SQLiteMemoryPort
 
         memory_port = SQLiteMemoryPort(active_settings.runtime_v3_memory_path)
 

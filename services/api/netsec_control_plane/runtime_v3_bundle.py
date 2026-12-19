@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from netsec_agent_framework.runtime_v3 import (
+from agent.runtime import (
     EvidenceLedger,
     InMemoryApprovalGate,
     ScopeEnvelope,
@@ -148,7 +148,7 @@ def validate_adapter_task_contract(task: TaskSpec) -> None:
         and termination_mode not in {"verifier", "operator"}
     ):
         raise ValueError("non-evaluator adapter requires verifier/operator termination")
-    from netsec_agent_framework.runtime_v3.action_contract import (
+    from agent.runtime.action_contract import (
         validate_action_registry,
     )
 

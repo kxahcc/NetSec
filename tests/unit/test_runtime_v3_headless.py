@@ -21,8 +21,8 @@ from netsec_runtime_v3_cli.headless import (  # noqa: E402
     request_control,
 )
 from netsec_runtime_v3_cli.cli import main as cli_main  # noqa: E402
-from netsec_agent_framework.runtime_v3 import RuntimeV3ViewModelProjector  # noqa: E402
-from netsec_agent_framework.runtime_v3.errors import ProviderUnavailableError  # noqa: E402
+from agent.runtime import RuntimeV3ViewModelProjector  # noqa: E402
+from agent.runtime.errors import ProviderUnavailableError  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,
@@ -102,7 +102,7 @@ def test_headless_runner_writes_result_report_and_matching_v3_database(
     assert payload["run_id"] == "headless-run"
     assert payload["status"] == "succeeded"
     assert Path(result.report_path).is_file()
-    from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore
+    from agent.runtime import RuntimeV3SQLiteStore
 
     view = RuntimeV3ViewModelProjector().project(
         "headless-run",

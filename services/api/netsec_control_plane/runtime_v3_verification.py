@@ -5,8 +5,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from netsec_agent_framework.runtime_v3 import EvidenceLedger
-from netsec_agent_framework.runtime_v3.outcomes import outcome_contract_for_task
+from agent.runtime import EvidenceLedger
+from agent.runtime.outcomes import outcome_contract_for_task
 from netsec_runtime_v3_contracts import (
     AgentAction,
     Claim,

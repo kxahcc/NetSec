@@ -14,13 +14,13 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     AgentKernel,
     ProviderNativeModelCall,
     RuntimeV3ContextBuilder,
     RuntimeV3SQLiteStore,
 )
-from netsec_agent_framework.runtime_v3.context_compaction import (  # noqa: E402
+from agent.runtime.context_compaction import (  # noqa: E402
     COMPACTION_TARGET_RATIO,
     compaction_watermark_tokens,
     context_compacted_event_payload,
@@ -28,8 +28,8 @@ from netsec_agent_framework.runtime_v3.context_compaction import (  # noqa: E402
     plan_context_compaction,
     restore_context_compaction_state,
 )
-from netsec_agent_framework.runtime_v3.errors import RecoveryConflict  # noqa: E402
-from netsec_agent_framework.runtime_v3.model_tools import (  # noqa: E402
+from agent.runtime.errors import RecoveryConflict  # noqa: E402
+from agent.runtime.model_tools import (  # noqa: E402
     capability_tool_name,
 )
 from netsec_control_plane.runtime_v3_execution import (  # noqa: E402

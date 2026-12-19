@@ -14,7 +14,6 @@ MAINTAINED_DIRS = {
     "design",
     "gates",
     "guides",
-    "history",
     "runtime-v3-contracts",
 }
 ACTIVE_LINK_ROOTS = (
@@ -58,4 +57,3 @@ def test_active_markdown_local_links_resolve() -> None:
             if not resolved.exists():
                 broken.append(f"{path.relative_to(ROOT)} -> {raw_target}")
     assert broken == [], "broken active documentation links: " + ", ".join(broken)
-

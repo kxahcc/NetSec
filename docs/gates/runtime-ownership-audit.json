@@ -1,6 +1,0 @@
-{
-  "schema_version": "netsec.runtime_ownership_audit/1",
-  "passed": true,
-  "owner_count": 10,
-  "failures": []
-}

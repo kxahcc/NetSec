@@ -12,7 +12,10 @@ from pathlib import Path
 import pytest
 
 
-_SERVICES_API = str(Path(__file__).resolve().parent.parent / "services" / "api")
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+_SERVICES_API = str(Path(_REPO_ROOT) / "services" / "api")
 if _SERVICES_API not in sys.path:
     sys.path.insert(0, _SERVICES_API)
 _LEGACY_REPLAY_FIXTURES = str(Path(__file__).resolve().parent / "fixtures")

@@ -15,7 +15,8 @@ def test_holdout_gate_covers_generic_effect_and_anti_overfit_guards() -> None:
     tests = set(holdout_gate.TESTS)
 
     assert "tests/unit/test_proof_plan.py" in tests
-    assert "tests/unit/test_runtime_ratchet_gate.py" in tests
+    assert "tests/unit/test_runtime_v3_vertical_slice.py" in tests
+    assert "tests/unit/test_runtime_v3_metrics_gate.py" in tests
     assert "tests/unit/test_release_regression_gate.py" in tests
     assert "tests/unit/test_runtime_v3_architecture_contract.py" in tests
     assert "tests/unit/test_runtime_v3_domain_packs.py" in tests

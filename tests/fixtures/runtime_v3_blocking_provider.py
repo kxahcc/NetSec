@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 
-from netsec_agent_framework.runtime_v3 import EvidenceLedger
+from agent.runtime import EvidenceLedger
 from netsec_runtime_v3_cli.headless import ConstantVerifier, NullTools, ProviderBundle
 from netsec_runtime_v3_contracts import AgentAction, CapabilityDescriptor, ModelVisibleContext
 

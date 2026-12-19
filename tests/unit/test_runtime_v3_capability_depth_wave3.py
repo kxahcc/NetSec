@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     ArtifactStore,
     PolicyEngine,
     ScopeEnvelope,
@@ -25,7 +25,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     build_domain_pack_registry,
     capability_pack_support,
 )
-from netsec_agent_framework.runtime_v3.arguments import (  # noqa: E402
+from agent.runtime.arguments import (  # noqa: E402
     CapabilityArgumentError,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402
@@ -641,7 +641,7 @@ def test_source_graph_aggregate_bytes_are_bounded(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from netsec_agent_framework.runtime_v3 import source_graph_pack
+    from agent.runtime import source_graph_pack
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -860,7 +860,7 @@ def test_sqlite_forensics_rejects_sidecar_outside_workspace(
 def test_sqlite_related_file_boundary_helper_rejects_outside_path(
     tmp_path: Path,
 ) -> None:
-    from netsec_agent_framework.runtime_v3.sqlite_snapshot import (
+    from agent.runtime.sqlite_snapshot import (
         validate_sqlite_sidecars as _validated_sidecars,
     )
 

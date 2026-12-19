@@ -49,7 +49,7 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert '"Kali*.md"' in script
     assert '"NetSec Agent V2*.md"' not in script
     assert '$requiredPaths += @($requiredDocPaths)' in script
-    assert "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py" in script
+    assert "agent/runtime/kernel.py" in script
     assert "host_target_loop.py" not in script
     assert "configs/runtime-v3/defaults.yaml" in script
     assert "configs/runtime-v3/environment-profiles.yaml" in script

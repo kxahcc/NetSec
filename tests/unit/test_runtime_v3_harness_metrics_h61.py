@@ -7,18 +7,18 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     AgentKernel,
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
 )
-from netsec_agent_framework.runtime_v3.harness_context import (  # noqa: E402
+from agent.runtime.harness_context import (  # noqa: E402
     build_context_metric_sample,
 )
-from netsec_agent_framework.runtime_v3.memory_policy import (  # noqa: E402
+from agent.runtime.memory_policy import (  # noqa: E402
     memory_scope_context,
 )
-from netsec_agent_framework.runtime_v3.model_runtime import metered_usage  # noqa: E402
+from agent.runtime.model_runtime import metered_usage  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ActionKind,
     AgentAction,

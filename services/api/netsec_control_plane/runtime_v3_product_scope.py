@@ -6,7 +6,7 @@ from typing import Any
 
 from netsec_v2_contracts import ContractViolation
 
-from netsec_agent_framework.runtime_v3.scope import ScopeEnvelope
+from agent.runtime.scope import ScopeEnvelope
 
 from .runtime_v3_engagement_scope import expand_engagement_scope_roots
 

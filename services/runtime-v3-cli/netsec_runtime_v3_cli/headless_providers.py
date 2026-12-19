@@ -22,7 +22,7 @@ for _runtime_path in (
         sys.path.insert(0, str(_runtime_path))
 
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     ArtifactStore,
     EvidenceLedger,
     InMemoryApprovalGate,
@@ -37,7 +37,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     default_runtime_v3_domain_agents,
     default_runtime_v3_harness_registry,
 )
-from netsec_agent_framework.runtime_v3.errors import (  # noqa: E402
+from agent.runtime.errors import (  # noqa: E402
     DeadlineExceededError,
     ProviderUnavailableError,
 )

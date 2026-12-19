@@ -11,7 +11,7 @@ from netsec_runtime_v3_contracts import (
     TaskSpec,
 )
 
-from netsec_agent_framework.runtime_v3 import RuntimeV3ViewModelProjector
+from agent.runtime import RuntimeV3ViewModelProjector
 
 from .runtime_v3_product_models import (
     AgentInstanceNode,

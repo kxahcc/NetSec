@@ -15,9 +15,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
-sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT))
 
-from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore  # noqa: E402
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
 from netsec_runtime_v3_contracts import RunStatus  # noqa: E402
 
 

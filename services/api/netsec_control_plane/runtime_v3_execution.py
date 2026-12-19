@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, get_args
 
-from netsec_agent_framework.runtime_v3 import (
+from agent.runtime import (
     AdapterRegistry,
     AgentKernel,
     ArtifactStore,
@@ -41,7 +41,7 @@ from netsec_agent_framework.runtime_v3 import (
     default_runtime_v3_harness_registry,
     model_visible_capabilities,
 )
-from netsec_agent_framework.runtime_v3.sustained_operation import (
+from agent.runtime.sustained_operation import (
     OperationRunRecord,
     RuntimeV3OperationStore,
     SustainedOperationCoordinator,
@@ -49,11 +49,11 @@ from netsec_agent_framework.runtime_v3.sustained_operation import (
     SustainedOperationSnapshot,
     SustainedOperationSpec,
 )
-from netsec_agent_framework.runtime_v3.live_context import (
+from agent.runtime.live_context import (
     live_policy_matches_stored,
     resolve_task_live_context_policy,
 )
-from netsec_agent_framework.runtime_v3.execution_limits import (
+from agent.runtime.execution_limits import (
     remaining_timeout_seconds,
 )
 from netsec_runtime_v3_contracts import (

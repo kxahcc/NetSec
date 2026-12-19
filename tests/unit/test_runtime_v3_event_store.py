@@ -13,15 +13,15 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     CheckpointConflict,
     IdempotencyConflict,
     LeaseConflict,
     RunIdentityConflict,
     RuntimeV3SQLiteStore,
 )
-from netsec_agent_framework.runtime_v3.event_store import EventStoreError  # noqa: E402
-from netsec_agent_framework.runtime_v3.event_store import TerminalStateConflict  # noqa: E402
+from agent.runtime.event_store import EventStoreError  # noqa: E402
+from agent.runtime.event_store import TerminalStateConflict  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     RunCheckpoint,
     RunEventType,
@@ -435,7 +435,7 @@ def test_takeover_increments_fencing_revision_and_rejects_stale_token(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    import netsec_agent_framework.runtime_v3.event_store as event_store_module
+    import agent.runtime.event_store as event_store_module
 
     store = _store(tmp_path)
     base = datetime(2026, 12, 18, tzinfo=timezone.utc)
@@ -463,7 +463,7 @@ def test_expired_owner_can_continue_until_another_worker_takes_over(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    import netsec_agent_framework.runtime_v3.event_store as event_store_module
+    import agent.runtime.event_store as event_store_module
 
     store = _store(tmp_path)
     base = datetime(2026, 12, 18, tzinfo=timezone.utc)

@@ -138,9 +138,9 @@ def test_extracted_bundle_runs_sqlite_artifact_only_challenge(tmp_path: Path) ->
             sys.executable,
             "-c",
             (
-                "import netsec_runtime_v3_cli, netsec_agent_framework.runtime_v3;"
+                "import netsec_runtime_v3_cli, agent.runtime;"
                 "print(netsec_runtime_v3_cli.__file__);"
-                "print(netsec_agent_framework.runtime_v3.__file__)"
+                "print(agent.runtime.__file__)"
             ),
         ],
         cwd=tmp_path,
@@ -166,7 +166,7 @@ def test_portable_runtime_executes_platform_and_mcp_provider_mode(tmp_path: Path
     env = dict(os.environ)
     env["PYTHONPATH"] = str(bundle_root / "python")
     script = r'''
-from netsec_agent_framework.runtime_v3 import CapabilityRegistry
+from agent.runtime import CapabilityRegistry
 from netsec_runtime_v3_contracts import (
     CapabilityDescriptor,
     CapabilityProviderKind,

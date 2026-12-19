@@ -9,7 +9,7 @@ The goal is fast feedback without weakening phase and release evidence.
 | T0 | Ruff, schema/docs/plan guards | under 30s | every edit batch |
 | T1 | affected unit tests | under 2m | every coherent change |
 | T2 | affected subsystem/replay subset | under 8m | contract or cross-module change |
-| T3 | full unit + guard + all deterministic replay | under 20m | commit-ready and phase boundary |
+| T3 | full unit + guard + Runtime V3 R1 golden/fault gate + frontend | under 20m | commit-ready and phase boundary |
 | T4 | holdout + frontend + package | release candidate | phase gate |
 | T5 | live acceptance/benchmark | explicit authorization | after all offline gates |
 
@@ -52,7 +52,7 @@ manifest contract test fails when a required test is missing from selection.
 `scripts/runtime_v3_r1_gate.py` runs the manifest offline, parses JUnit results,
 and requires every named golden/fault node to be executed and passed on a clean
 commit. `scripts/runtime_v3_fast_gate.py --full` remains the T3 full
-unit/guard/replay/frontend channel. Neither gate starts a live run.
+unit/guard/Runtime V3 R1 gate/frontend channel. Neither gate starts a live run.
 
 ## Retry rule
 

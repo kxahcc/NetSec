@@ -14,16 +14,16 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     EvidenceLedger,
     RunIdentityConflict,
     RuntimeV3SQLiteStore,
     ToolRuntimeAdapter,
 )
-from netsec_agent_framework.runtime_v3.operation_run_view import (  # noqa: E402
+from agent.runtime.operation_run_view import (  # noqa: E402
     pending_mutation_ids,
 )
-from netsec_agent_framework.runtime_v3.sustained_operation import (  # noqa: E402
+from agent.runtime.sustained_operation import (  # noqa: E402
     OperationStatus,
     SustainedOperationPolicy,
 )
@@ -394,12 +394,7 @@ def test_live_context_modules_stay_under_mechanical_boundaries() -> None:
         / "contracts"
         / "netsec_runtime_v3_contracts"
         / "base.py": 40,
-        ROOT
-        / "services"
-        / "agent-framework"
-        / "netsec_agent_framework"
-        / "runtime_v3"
-        / "live_context.py": 500,
+        ROOT / "agent" / "runtime" / "live_context.py": 500,
         ROOT
         / "services"
         / "api"

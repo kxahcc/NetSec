@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from netsec_agent_framework.runtime_v3 import RuntimeV3ViewModelProjector
+from agent.runtime import RuntimeV3ViewModelProjector
 
 from .runtime_v3_product_models import (
     CapabilityAsset,

@@ -7,15 +7,15 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 for relative in (
     "packages/contracts",
-    "services/agent-framework",
     "services/api",
     "scripts",
 ):
     sys.path.insert(0, str(ROOT / relative))
 
-from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore  # noqa: E402
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402
     ClaimView,
     EvidenceView,
@@ -32,7 +32,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     TerminationReason,
     VerdictView,
 )
-from release_gate import evaluate_provenance  # noqa: E402
+from runtime_v3_acceptance_checks import evaluate_provenance  # noqa: E402
 from runtime_v3_acceptance_report import (  # noqa: E402
     BEHAVIOR_SCHEMA,
     REPLAY_SCHEMA,
@@ -270,7 +270,7 @@ def _baselines() -> tuple[dict, dict, dict]:
         (ROOT / "tests" / "fixtures" / "runtime-v3" / "metrics-baseline.json").read_text(encoding="utf-8")
     )
     capability = json.loads(
-        (ROOT / "docs" / "gates" / "release-capability-baseline.json").read_text(
+        (ROOT / "tests" / "fixtures" / "runtime-v3" / "capability-baseline.json").read_text(
             encoding="utf-8"
         )
     )
@@ -459,7 +459,7 @@ def test_report_cli_collects_from_runtime_v3_sqlite_into_gate_artifacts(
             "--runtime-baseline",
             str(ROOT / "tests" / "fixtures" / "runtime-v3" / "metrics-baseline.json"),
             "--capability-baseline",
-            str(ROOT / "docs" / "gates" / "release-capability-baseline.json"),
+            str(ROOT / "tests" / "fixtures" / "runtime-v3" / "capability-baseline.json"),
             "--output-dir",
             str(output),
         ]

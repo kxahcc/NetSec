@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-import netsec_agent_framework
+import agent
 import netsec_runtime_v3_contracts
 
 from netsec_runtime_v3_contracts import RunStatus, TerminationReason
@@ -57,7 +57,7 @@ class SubprocessHeadlessRunner:
             command.append("--resume")
         python_paths = (
             Path(__file__).resolve().parents[1],
-            Path(netsec_agent_framework.__file__).resolve().parents[1],
+            Path(agent.__file__).resolve().parents[1],
             Path(netsec_runtime_v3_contracts.__file__).resolve().parents[1],
         )
         environment = dict(os.environ)

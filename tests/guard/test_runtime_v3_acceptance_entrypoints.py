@@ -11,8 +11,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 ACTIVE_SCRIPTS = (
     ROOT / "scripts" / "runtime_v3_acceptance_report.py",
-    ROOT / "scripts" / "agent_acceptance_scorecard.py",
-    ROOT / "scripts" / "host_contract_replay.py",
     ROOT / "scripts" / "cvebench_eval.py",
     ROOT / "scripts" / "check_dvwa_preflight.ps1",
     ROOT / "scripts" / "watch_dvwa_run.ps1",
@@ -42,20 +40,12 @@ def test_live_acceptance_uses_canonical_v3_sqlite_not_legacy_online_collection()
     acceptance = (
         ROOT / "scripts" / "runtime_v3_acceptance_report.py"
     ).read_text(encoding="utf-8")
-    scorecard = (
-        ROOT / "scripts" / "agent_acceptance_scorecard.py"
-    ).read_text(encoding="utf-8")
-    replay = (
-        ROOT / "scripts" / "host_contract_replay.py"
-    ).read_text(encoding="utf-8")
 
     assert "RuntimeV3SQLiteStore" in acceptance
     assert "RuntimeV3ViewModelProjector" in acceptance
     assert "netsec_legacy_v2_runtime" not in acceptance
-    assert "--scorecard-input" in scorecard
-    assert "def collect_scorecard(" not in scorecard
-    assert "parser.add_argument(\"--events-json\", required=True)" in replay
-    assert "def _fetch_events(" not in replay
+    assert "runtime_v3_acceptance_checks" in acceptance
+    assert "release_gate" not in acceptance
 
 
 def test_operator_harnesses_use_runtime_v3_routes() -> None:

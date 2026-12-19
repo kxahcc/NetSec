@@ -1,9 +1,9 @@
-# NetSec Agent V2 Working Invariants
+# NetSec Agent Runtime V3 Working Invariants
 
 These rules are cross-session product constraints, not preferences that may be
 re-tuned by a local optimization. Read the root `最终改进方案.md`,
-`docs/audit/NetSec Agent V2起run前审计清单.md` and the latest section of
-`docs/audit/NetSec Agent V2成熟度整改台账.md` before changing Host runtime,
+`docs/runtime-v3-contracts/README.md`, `docs/design/repository-architecture.md`
+and `docs/audit/runtime-v3-closure-ledger.md` before changing runtime, harness,
 coverage, evidence, context or report behavior.
 
 ## Decision precedence

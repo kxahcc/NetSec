@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3.artifacts import ArtifactStore  # noqa: E402
+from agent.runtime.artifacts import ArtifactStore  # noqa: E402
 
 
 def test_artifact_store_is_content_addressed_and_readable(tmp_path: Path) -> None:

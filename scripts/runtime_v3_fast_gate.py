@@ -15,10 +15,10 @@ PYTHON_ROOTS = ("agent/", "services/", "packages/", "scripts/")
 RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (
         (
-            "agent/core/executor.py",
+            "agent/core/models.py",
+            "agent/llm/",
             "packages/contracts/netsec_runtime_v3_contracts/",
-            "services/agent-framework/netsec_agent_framework/runtime_v3/",
-            "services/agent-framework/netsec_agent_framework/__init__.py",
+            "agent/runtime/",
             "services/api/netsec_control_plane/runtime_v3_execution.py",
             "services/api/netsec_control_plane/runtime_v3_app_integration.py",
             "services/api/netsec_control_plane/runtime_v3_skill_registry.py",
@@ -36,11 +36,16 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "services/api/netsec_control_plane/runtime_v3_verification.py",
             "services/api/netsec_control_plane/runtime_v3_adapters.py",
             "services/api/netsec_control_plane/runtime_v3_environment.py",
+            "services/api/netsec_control_plane/runtime_v3_domain_agents.py",
             "services/api/netsec_control_plane/server.py",
             "configs/runtime-v3/defaults.yaml",
             "configs/runtime-v3/environment-profiles.yaml",
             "configs/runtime-v3/adapters.yaml",
+            "configs/runtime-v3/presets.yaml",
+            "configs/runtime-v3/domain-agents.yaml",
             "tests/fixtures/runtime-v3/metrics-baseline.json",
+            "tests/fixtures/runtime-v3/capability-baseline.json",
+            "tests/fixtures/runtime-v3/regression-baseline.json",
         ),
         (
             "tests/unit/test_runtime_v3_capabilities.py",
@@ -145,34 +150,29 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (
         (
-            "scripts/release_gate.py",
             "scripts/release_regression_gate.py",
-            "scripts/deterministic_contract_replay.py",
-            "scripts/holdout_gate.py",
-            "scripts/capability_maturity_gate.py",
+            "scripts/runtime_v3_acceptance_report.py",
+            "scripts/runtime_v3_acceptance_checks.py",
         ),
         (
-            "tests/unit/test_release_gate.py",
             "tests/unit/test_release_regression_gate.py",
-            "tests/unit/test_capability_maturity_gate.py",
+            "tests/unit/test_runtime_v3_acceptance_report.py",
+            "tests/guard/test_runtime_v3_acceptance_entrypoints.py",
         ),
     ),
     (
         (
-            "scripts/runtime_v3_acceptance_report.py",
-            "scripts/agent_acceptance_scorecard.py",
-            "scripts/host_contract_replay.py",
+            "scripts/holdout_gate.py",
+        ),
+        ("tests/unit/test_holdout_gate.py",),
+    ),
+    (
+        (
             "scripts/cvebench_eval.py",
             "scripts/check_dvwa_preflight.ps1",
             "scripts/watch_dvwa_run.ps1",
-            "scripts/run_acceptance.ps1",
         ),
         (
-            "tests/unit/test_runtime_v3_acceptance_report.py",
-            "tests/unit/test_agent_acceptance_scorecard.py",
-            "tests/unit/test_host_contract_replay.py",
-            "tests/unit/test_capability_maturity_gate.py",
-            "tests/unit/test_release_gate.py",
             "tests/guard/test_runtime_v3_acceptance_entrypoints.py",
         ),
     ),
@@ -243,6 +243,17 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_cli_packaging.py",
         ),
     ),
+    (
+        ("scripts/runtime_v3_container_smoke.py",),
+        ("tests/unit/test_runtime_v3_portable_bundle.py",),
+    ),
+    (
+        ("services/agent-framework/",),
+        (
+            "tests/guard/test_execution_authority.py",
+            "tests/unit/test_runtime_v3_architecture_contract.py",
+        ),
+    ),
     (("deploy/", "deploy/scripts/"), ("tests/unit/test_deploy_assets.py",)),
 )
 
@@ -258,9 +269,9 @@ def select_tests(changed: list[str]) -> list[str]:
                 selected.update(tests)
                 matched = True
         if (
-            path.startswith("tests/")
+            path.startswith(("tests/unit/", "tests/guard/"))
+            and Path(path).name.startswith("test_")
             and path.endswith(".py")
-            and path != "tests/conftest.py"
         ):
             selected.add(path)
             matched = True
@@ -282,11 +293,13 @@ def _changed_files() -> list[str]:
         ["git", "ls-files", "--others", "--exclude-standard"], cwd=ROOT, text=True
     )
     return sorted(
-        {
+        p
+        for p in {
             line.strip()
             for line in (*diff.splitlines(), *untracked.splitlines())
             if line.strip()
         }
+        if (ROOT / p).is_file()
     )
 
 

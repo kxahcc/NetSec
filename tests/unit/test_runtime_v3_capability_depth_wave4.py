@@ -14,18 +14,18 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     ArtifactStore,
     PolicyEngine,
     ScopeEnvelope,
     ToolRuntime,
     build_domain_pack_registry,
 )
-from netsec_agent_framework.runtime_v3.crypto_rsa_pack import (  # noqa: E402
+from agent.runtime.crypto_rsa_pack import (  # noqa: E402
     inspect_rsa,
 )
-from netsec_agent_framework.runtime_v3.errors import ToolTimeoutError  # noqa: E402
-from netsec_agent_framework.runtime_v3.execution_limits import (  # noqa: E402
+from agent.runtime.errors import ToolTimeoutError  # noqa: E402
+from agent.runtime.execution_limits import (  # noqa: E402
     operation_deadline,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

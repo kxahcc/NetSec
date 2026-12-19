@@ -12,7 +12,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from netsec_agent_framework.runtime_v3 import default_runtime_v3_harness_registry
+from agent.runtime import default_runtime_v3_harness_registry
 from netsec_runtime_v3_contracts import ContinuityMode, TargetContext
 
 from .challenge_session import (

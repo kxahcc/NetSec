@@ -60,7 +60,7 @@ This directory contains maintained design documents that support the root
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent
   Tree/context/decision-summary, result pages, responsive/localization and
   browser acceptance blueprint.
-- `NetSec Agent V2单一终止合同.md`: historical terminal-state contract retained
-  only because `docs/gates/release-closure-ledger.json` cites it as replay
-  evidence; it is not a Runtime V3 design authority. Other V2 narrative design
-  documents are archived under `ref/docs-archive/v2/` and are not tracked.
+- `repository-architecture.md`: canonical repository layout, module ownership
+  and dependency direction for Runtime V3.
+All V2 narrative design documents (including the old V2 terminal-state
+contract) are archived under `ref/docs-archive/v2/` and are not tracked.

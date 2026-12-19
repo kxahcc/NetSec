@@ -19,7 +19,7 @@ def _module():
 
 def test_retention_prunes_only_terminal_task_directories(tmp_path: Path) -> None:
     module = _module()
-    from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore
+    from agent.runtime import RuntimeV3SQLiteStore
     from netsec_runtime_v3_contracts import RunEventType, TaskSpec
 
     database = tmp_path / "runtime.sqlite3"

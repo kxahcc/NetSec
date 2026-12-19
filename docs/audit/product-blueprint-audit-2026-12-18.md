@@ -79,7 +79,7 @@ end state.
 ### Runtime and persistence foundations
 
 - `packages/contracts/netsec_runtime_v3_contracts/models.py`
-- `services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py`
+- `agent/runtime/viewmodel.py`
 - `services/api/netsec_control_plane/runtime_v3_api_models.py`
 - `services/api/netsec_control_plane/runtime_v3_app_integration.py`
 - `services/api/netsec_control_plane/runtime_v3_execution.py`

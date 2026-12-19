@@ -68,12 +68,12 @@ python scripts/runtime_v3_fast_gate.py --full
 → scripts/release_regression_gate.py
   → tests/unit
   → tests/guard
-  → scripts/deterministic_contract_replay.py
+  → scripts/runtime_v3_r1_gate.py
   → apps/web typecheck + build
 ```
 
-`release_regression_gate.py` 在 clean commit 上执行并绑定 commit/dirty、unit/guard 计数、deterministic
-replay 场景数、frontend typecheck/build 和冻结 baseline；任何未决失败都进入 R290，不能以“单测通过”代替
+`release_regression_gate.py` 在 clean commit 上执行并绑定 commit/dirty、unit/guard 计数、Runtime V3 R1
+golden/fault 用例数、frontend typecheck/build 和冻结 baseline；任何未决失败都进入 R290，不能以“单测通过”代替
 阶段门，也不能用 live run 调试失败。
 
 ## 6. 退出条件

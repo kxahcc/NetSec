@@ -16,7 +16,7 @@ The command has no Web or PostgreSQL dependency. It writes one SQLite V3
 EventStore and one artifact volume, then emits a structured JSON result.
 
 Portable imports are an explicit boundary: importing
-`netsec_agent_framework.runtime_v3` must not load the optional V2
+`agent.runtime` must not load the optional V2
 LangChain/LangGraph stack. Historical top-level framework exports are resolved
 lazily so existing V2 imports remain compatible without contaminating the
 container runtime.

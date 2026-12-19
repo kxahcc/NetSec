@@ -90,7 +90,7 @@ try {
         "apps/web/package.json",
         "apps/web/package-lock.json",
         "services/api/netsec_control_plane/app.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "agent/runtime/kernel.py",
         "services/web-intel-agent/netsec_web_intel_agent/web_surface.py",
         "packages/contracts/netsec_v2_contracts/models.py",
         "knowledge/import-sources/cyberstrike/README.md",

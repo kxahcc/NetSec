@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     ArtifactStore,
     InMemoryApprovalGate,
     PolicyEngine,
@@ -19,7 +19,7 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     build_domain_pack_registry,
     native_action_tools,
 )
-from netsec_agent_framework.runtime_v3.capabilities import (  # noqa: E402
+from agent.runtime.capabilities import (  # noqa: E402
     capabilities_after_preflight,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

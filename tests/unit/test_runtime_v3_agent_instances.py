@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     AgentInstanceEventStore,
     AgentKernel,
     InProcessDelegationPort,
@@ -20,8 +20,8 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     default_runtime_v3_harness_registry,
     native_action_tools,
 )
-from netsec_agent_framework.runtime_v3 import kernel as kernel_module  # noqa: E402
-from netsec_agent_framework.runtime_v3.model_tools import (  # noqa: E402
+from agent.runtime import kernel as kernel_module  # noqa: E402
+from agent.runtime.model_tools import (  # noqa: E402
     ProviderToolInvocation,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

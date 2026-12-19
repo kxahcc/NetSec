@@ -10,16 +10,14 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_control_plane.runtime_v3_bundle import default_capability_packs  # noqa: E402
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     AgentKernel,
     default_runtime_v3_domain_agents,
 )
 from netsec_runtime_v3_contracts import CapabilityDescriptor, TaskSpec  # noqa: E402
 
 
-RUNTIME = (
-    ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3"
-)
+RUNTIME = ROOT / "agent" / "runtime"
 CONTROL = ROOT / "services" / "api" / "netsec_control_plane"
 LEGACY_CONTROL = ROOT / "tests" / "fixtures" / "netsec_legacy_v2_runtime"
 RETIRED_CONTROL_EXECUTION_FILES = (

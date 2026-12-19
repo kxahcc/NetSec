@@ -29,7 +29,7 @@ def _ensure_runtime_paths() -> None:
 
 _ensure_runtime_paths()
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     AdapterEvaluator,
     AgentKernel,
     EvidenceLedger,

@@ -33,7 +33,7 @@
       ],
       "evidence": [
         "docs/README.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Controlled docs tree and active local links are enforced.",
@@ -139,7 +139,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/05-outcome-verification-evaluator.md",
-        "docs/history/runs/r201-failure-closure.json"
+        "tests/fixtures/runtime-v3/r1-gate.json"
       ],
       "blocking": true,
       "notes": "Outcome-specific terminal authority, evaluator verdicts, Judge contracts and cleanup proof are executable.",
@@ -187,7 +187,7 @@
       "status": "verified",
       "design_section": "12.16; 12.18; 08-testing-and-release-gates.md",
       "tests": [
-        "tests/unit/test_release_gate.py",
+        "tests/unit/test_release_regression_gate.py",
         "tests/unit/test_runtime_v3_plan_contract.py",
         "tests/unit/test_runtime_v3_fault_recovery.py",
         "tests/unit/test_runtime_v3_vertical_slice.py",
@@ -195,7 +195,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/08-testing-and-release-gates.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Runtime V3 impact-scoped gate includes contracts, fault recovery, vertical slice, ViewModel and holdouts.",
@@ -389,7 +389,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/12-phase-1-agent-kernel.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Phase 1 impact gate passes; clean-commit release regression is the final phase boundary check.",
@@ -522,7 +522,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Phase 2 impact gate passes; clean-commit release regression is the final phase boundary check.",
@@ -592,7 +592,7 @@
         "tests/unit/test_runtime_v3_context.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "agent/runtime/context.py",
         "services/api/netsec_control_plane/runtime_v3_model_runtime.py"
       ],
       "blocking": true,
@@ -611,8 +611,8 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/ports.py"
+        "agent/runtime/kernel.py",
+        "agent/runtime/ports.py"
       ],
       "blocking": true,
       "notes": "The model may choose a semantic delegate action; the platform enforces profile roles, depth, attempt and step budgets, and never replays an unknown delegation after recovery.",
@@ -629,8 +629,8 @@
         "tests/unit/test_runtime_v3_context.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "agent/runtime/context.py",
+        "agent/runtime/kernel.py",
         "services/api/netsec_control_plane/runtime_v3_model_runtime.py"
       ],
       "blocking": true,
@@ -663,8 +663,8 @@
         "tests/unit/test_runtime_v3_agent_surface.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py"
+        "agent/runtime/context.py",
+        "agent/runtime/kernel.py"
       ],
       "blocking": true,
       "notes": "One kernel and scripted model run two profiles as data and produce different role, Skill and capability visibility with distinct stable-prefix hashes.",
@@ -682,7 +682,7 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py",
+        "agent/runtime/capabilities.py",
         "configs/runtime-v3/environment-profiles.yaml"
       ],
       "blocking": true,
@@ -701,9 +701,9 @@
         "tests/unit/test_runtime_v3_agent_surface.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py"
+        "agent/runtime/capabilities.py",
+        "agent/runtime/context.py",
+        "agent/runtime/kernel.py"
       ],
       "blocking": true,
       "notes": "Local missing binaries advance to a provider that owns dependency verification; unavailable capabilities remain visible only as bounded health guidance, never as model tool schemas or active IDs, and health is recomputed after resume.",
@@ -719,7 +719,7 @@
         "tests/unit/test_runtime_v3_capabilities.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py"
+        "agent/runtime/capabilities.py"
       ],
       "blocking": true,
       "notes": "Read-only timeout/transport fallback is environment-controlled; mutation/external-effect failures never fall back after a possible effect, and provider attempts remain observable.",
@@ -735,7 +735,7 @@
         "tests/unit/test_runtime_v3_capability_packs.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py"
+        "agent/runtime/capability_packs.py"
       ],
       "blocking": true,
       "notes": "Installed, environment-ceiling and active pack sets are explicit and enforce active subset allowed subset installed; unknown allowed or initial packs fail before execution.",
@@ -751,7 +751,7 @@
         "tests/unit/test_runtime_v3_capability_packs.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py"
+        "agent/runtime/capability_packs.py"
       ],
       "blocking": true,
       "notes": "Activation tracks explicit roots and atomically installs dependency closures; deactivation prunes only exclusive dependencies and refuses to remove a dependency still required by an active root.",
@@ -769,9 +769,9 @@
         "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/model_tools.py"
+        "agent/runtime/capability_packs.py",
+        "agent/runtime/context.py",
+        "agent/runtime/model_tools.py"
       ],
       "blocking": true,
       "notes": "Activation/deactivation observations restore in event order; activation changes only deterministic native capability tool definitions and the cacheable professional-command segment while the immutable task stable-prefix hash remains stable.",
@@ -807,7 +807,7 @@
       ],
       "evidence": [
         "configs/runtime-v3/domain-agents.yaml",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
+        "agent/runtime/domain_packs.py"
       ],
       "blocking": true,
       "notes": "Every domain surface projects its expected role, Skill and at least one real executable capability from its pack; all domain capabilities expose input schemas.",
@@ -824,7 +824,7 @@
         "tests/unit/test_runtime_v3_real_domain_holdout.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
+        "agent/runtime/domain_packs.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py"
       ],
       "blocking": true,
@@ -912,7 +912,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/adapters.py"
+        "agent/runtime/adapters.py"
       ],
       "blocking": true,
       "notes": "Bare HTTP success is not acceptance unless explicitly opted in; pending/deadline/rejected/unknown/unreachable remain non-success, and oracle HTTP errors cannot be reinterpreted from accepted-looking bodies.",
@@ -929,7 +929,7 @@
         "tests/unit/test_runtime_v3_context.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
+        "agent/runtime/context.py",
         "services/api/netsec_control_plane/runtime_v3_model_runtime.py"
       ],
       "blocking": true,
@@ -946,7 +946,7 @@
         "tests/unit/test_runtime_v3_task_adapters.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/adapters.py"
+        "agent/runtime/adapters.py"
       ],
       "blocking": true,
       "notes": "An unseen fake benchmark with novel verdict paths/vocabulary reaches official acceptance using adapter data and transport only, with no Kernel, Judge or settlement change.",
@@ -983,7 +983,7 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py"
+        "agent/runtime/capabilities.py"
       ],
       "blocking": true,
       "notes": "An extracted bundle runs a SQLite/artifact-only CLI challenge and executes platform-sandbox/remote-MCP capability mode without the repository, Web UI or Kali toolchain.",
@@ -1091,7 +1091,7 @@
         "tests/unit/test_runtime_v3_portable_bundle.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_agents.py",
+        "agent/runtime/domain_agents.py",
         "services/runtime-v3-cli/netsec_runtime_v3_cli/headless.py",
         "deploy/runtime-v3/build_portable_bundle.py"
       ],
@@ -1126,7 +1126,7 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/adapters.py"
+        "agent/runtime/adapters.py"
       ],
       "blocking": true,
       "notes": "Submission encodings cover JSON, form, multipart, raw text/bytes; response mapping covers nested paths, JSON Pointer, bounded regex, headers and text/HTML bodies.",
@@ -1142,7 +1142,7 @@
         "tests/unit/test_runtime_v3_agent_surface.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/delegation.py",
+        "agent/runtime/delegation.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py"
       ],
       "blocking": true,
@@ -1177,7 +1177,7 @@
         "tests/unit/test_runtime_v3_domain_packs.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
+        "agent/runtime/domain_packs.py"
       ],
       "blocking": true,
       "notes": "The exec pack exposes quickjs.execute with a real QUICKJS_RUNTIME handler invoking the configured qjs binary through the process abstraction.",
@@ -1331,7 +1331,7 @@
       "evidence": [
         "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
         "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Phase 3 impact gate passes; clean-commit release regression is the final phase boundary check.",
@@ -1365,7 +1365,7 @@
         "tests/unit/test_runtime_v3_viewmodel.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "agent/runtime/kernel.py",
         "docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md"
       ],
       "blocking": true,
@@ -1433,7 +1433,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/15-phase-4-evidence-judge-reporter.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Phase 4 impact gate passes; clean-commit release regression is the final phase boundary check.",
@@ -1530,7 +1530,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/16-phase-5-task-benchmark-adapter.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Phase 5 impact gate passes; clean-commit release regression is the final phase boundary check.",
@@ -1615,7 +1615,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/17-phase-6-api-frontend-migration.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Phase 6 impact gate passes; clean-commit release regression is the final boundary check.",
@@ -1715,7 +1715,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/18-phase-7-headless-cli.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Phase 7 impact gate passes; clean-commit release regression is the final boundary check.",
@@ -2067,7 +2067,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/19-phase-8-cutover.md",
-        "docs/gates/release-regression-baseline.json"
+        "tests/fixtures/runtime-v3/regression-baseline.json"
       ],
       "blocking": true,
       "notes": "Release admission binds the exact clean commit to closure, requirement scope, runtime ownership, holdout, full regression and exact-package provenance. Live capability remains a separate operator-authorized acceptance step.",
@@ -2153,7 +2153,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py"
+        "agent/runtime/providers.py"
       ],
       "blocking": true,
       "notes": "One serialized Playwright context/page persists per session ID across steps; target-free close/list remain scope-bound; close_all is a registered terminal cleanup hook.",
@@ -2171,7 +2171,7 @@
       ],
       "evidence": [
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
+        "agent/runtime/domain_packs.py"
       ],
       "blocking": true,
       "notes": "exec.session.create/run/list/close preserve cwd and environment across kernel steps and close every remaining session at runtime cleanup.",
@@ -2229,7 +2229,7 @@
       "evidence": [
         "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
         "docs/runtime-v3-contracts/22-phase-3-implementation-blueprint.md",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"
+        "agent/runtime/domain_packs.py"
       ],
       "blocking": true,
       "notes": "Runtime V3 has one model-visible tool catalog. The V2 ToolSpec bridge and migration ledger are deleted; local professional tools use shell.exec plus normal help discovery, and reusable native families require direct V3 capability descriptors.",
@@ -2242,7 +2242,7 @@
       "status": "verified",
       "design_section": "04-capability-and-environment; action-scoped effect policy",
       "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
-      "evidence": ["services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py"],
+      "evidence": ["agent/runtime/capabilities.py"],
       "blocking": true,
       "notes": "HTTP effects resolve from the actual method; GET/HEAD/OPTIONS are read-only, while write and unknown methods are external side effects.",
       "verification_scope": "kernel"
@@ -2254,7 +2254,7 @@
       "status": "verified",
       "design_section": "13-phase-2-tool-runtime; persistent HTTP cookies",
       "tests": ["tests/unit/test_runtime_v3_domain_packs.py"],
-      "evidence": ["services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py"],
+      "evidence": ["agent/runtime/domain_packs.py"],
       "blocking": true,
       "notes": "web.http.session.request preserves per-task session cookies, never emits cookie values as evidence, and clears sessions on runtime cleanup.",
       "verification_scope": "kernel"
@@ -2266,7 +2266,7 @@
       "status": "verified",
       "design_section": "13-phase-2-tool-runtime; process resources are not durable proof",
       "tests": ["tests/unit/test_runtime_v3_providers.py"],
-      "evidence": ["services/agent-framework/netsec_agent_framework/runtime_v3/providers.py"],
+      "evidence": ["agent/runtime/providers.py"],
       "blocking": true,
       "notes": "Unknown browser sessions fail closed after pause/resume/restart; evaluate/fill/click cannot silently recreate an about:blank page.",
       "verification_scope": "kernel"
@@ -2278,7 +2278,7 @@
       "status": "verified",
       "design_section": "13-phase-2-tool-runtime; ordered mutation cleanup proof",
       "tests": ["tests/unit/test_runtime_v3_tool_runtime.py"],
-      "evidence": ["services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py"],
+      "evidence": ["agent/runtime/tool_runtime.py"],
       "blocking": true,
       "notes": "mutation.verify_cleanup requires distinct, ordered, same-target baseline, mutation, compensating-action and post-cleanup readback observations; cleanup_for prevents nested mutation debt.",
       "verification_scope": "kernel"
@@ -2307,8 +2307,8 @@
       ],
       "evidence": [
         "configs/runtime-v3/domain-agents.yaml",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py"
+        "agent/runtime/kernel.py",
+        "agent/runtime/context.py"
       ],
       "blocking": true,
       "notes": "Role/profile metadata never filters executable capabilities; task packs plus execution-environment ceiling are the only catalog authority.",
@@ -2325,8 +2325,8 @@
         "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/model_runtime.py"
+        "agent/runtime/kernel.py",
+        "agent/runtime/model_runtime.py"
       ],
       "blocking": true,
       "notes": "Prior model actions are durable MODEL_DECISION events and are replayed as bounded native assistant tool_calls followed by paired role=tool observations, without a transcript wrapper, custom JSON envelope or platform-owned fields.",
@@ -2346,10 +2346,10 @@
         "tests/guard/test_runtime_v3_has_no_legacy_model_dsl.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/model_tools.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/model_runtime.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/provider.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py",
+        "agent/runtime/model_tools.py",
+        "agent/runtime/model_runtime.py",
+        "agent/runtime/provider.py",
+        "agent/runtime/viewmodel.py",
         "services/runtime-v3-cli/netsec_runtime_v3_cli/portable_model.py"
       ],
       "blocking": true,
@@ -2369,7 +2369,7 @@
         "tests/unit/test_runtime_v3_challenge_session.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
+        "agent/runtime/kernel.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py",
         "services/api/netsec_control_plane/route_runtime_v3.py"
       ],
@@ -2388,7 +2388,7 @@
         "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/event_store.py",
+        "agent/runtime/event_store.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py"
       ],
       "blocking": true,
@@ -2406,8 +2406,8 @@
         "tests/unit/test_runtime_v3_context.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py"
+        "agent/runtime/capability_packs.py",
+        "agent/runtime/tool_runtime.py"
       ],
       "blocking": true,
       "notes": "Truncated output remains in artifacts and is readable through the model-visible artifact.read capability with offset/limit paging.",
@@ -2437,7 +2437,7 @@
       ],
       "evidence": [
         "services/api/netsec_control_plane/runtime_v3_bundle.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/adapters.py"
+        "agent/runtime/adapters.py"
       ],
       "blocking": true,
       "notes": "Official submission and oracle URLs are checked against adapter-declared evaluator scope and are not merged into target tools' engagement scope.",
@@ -2469,8 +2469,8 @@
         "tests/unit/test_runtime_v3_providers.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py"
+        "agent/runtime/domain_packs.py",
+        "agent/runtime/providers.py"
       ],
       "blocking": true,
       "notes": "Persistent shell execution preserves command output and returns the actual exit code to the model observation.",
@@ -2557,7 +2557,7 @@
       "evidence": [
         "configs/runtime-v3/defaults.yaml",
         "configs/runtime-v3/environment-profiles.yaml",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py"
+        "agent/runtime/tool_runtime.py"
       ],
       "blocking": true,
       "notes": "Raw shell/process capabilities fail closed unless the environment declares operator, container or platform trust. The declared local trust mode remains distinct from competition/platform isolation.",
@@ -2576,7 +2576,7 @@
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py"
+        "agent/runtime/kernel.py"
       ],
       "blocking": true,
       "notes": "Platform crashes and deadlines are recorded as platform_failed/deadline_exceeded instead of being mislabeled as provider failures.",
@@ -2594,8 +2594,8 @@
         "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
+        "agent/runtime/providers.py",
+        "agent/runtime/domain_packs.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py",
         "configs/runtime-v3/environment-profiles.yaml",
         "scripts/runtime_v3_container_smoke.py"
@@ -2615,7 +2615,7 @@
         "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "agent/runtime/providers.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py"
       ],
       "blocking": true,
@@ -2667,8 +2667,8 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/scope.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py",
+        "agent/runtime/scope.py",
+        "agent/runtime/tool_runtime.py",
         "services/api/netsec_control_plane/runtime_v3_app_integration.py"
       ],
       "blocking": true,
@@ -2687,8 +2687,8 @@
         "tests/unit/test_runtime_v3_capability_packs.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/extended_security_packs.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
+        "agent/runtime/extended_security_packs.py",
+        "agent/runtime/domain_packs.py",
         "configs/runtime-v3/defaults.yaml",
         "configs/runtime-v3/environment-profiles.yaml",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
@@ -2708,8 +2708,8 @@
         "tests/unit/test_runtime_v3_scope_policy.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/extended_security_packs.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/scope.py",
+        "agent/runtime/extended_security_packs.py",
+        "agent/runtime/scope.py",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
@@ -2727,8 +2727,8 @@
         "tests/unit/test_runtime_v3_providers.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/advanced_security_packs.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "agent/runtime/advanced_security_packs.py",
+        "agent/runtime/providers.py",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
@@ -2748,11 +2748,11 @@
         "tests/unit/test_runtime_v3_architecture_contract.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/api_graphql_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_pack_support.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/source_graph_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/binary_format_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/sqlite_forensics_pack.py",
+        "agent/runtime/api_graphql_pack.py",
+        "agent/runtime/capability_pack_support.py",
+        "agent/runtime/source_graph_pack.py",
+        "agent/runtime/binary_format_pack.py",
+        "agent/runtime/sqlite_forensics_pack.py",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
@@ -2772,11 +2772,11 @@
         "tests/unit/test_runtime_v3_architecture_contract.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/crypto_rsa_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/execution_limits.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/cloud_iac_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/repair_project_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/ad_ldif_pack.py",
+        "agent/runtime/crypto_rsa_pack.py",
+        "agent/runtime/execution_limits.py",
+        "agent/runtime/cloud_iac_pack.py",
+        "agent/runtime/repair_project_pack.py",
+        "agent/runtime/ad_ldif_pack.py",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
@@ -2796,10 +2796,10 @@
         "tests/unit/test_runtime_v3_architecture_contract.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/container_config_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/mobile_apk_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/forensics_disk_pack.py",
+        "agent/runtime/dependency_lock_pack.py",
+        "agent/runtime/container_config_pack.py",
+        "agent/runtime/mobile_apk_pack.py",
+        "agent/runtime/forensics_disk_pack.py",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
@@ -2820,13 +2820,13 @@
         "tests/unit/test_runtime_v3_architecture_contract.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/api_contract_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/proto_contract_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/browser_forensics_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/host_baseline_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/pwn_core_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/sqlite_snapshot.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capability_packs.py",
+        "agent/runtime/api_contract_pack.py",
+        "agent/runtime/proto_contract_pack.py",
+        "agent/runtime/browser_forensics_pack.py",
+        "agent/runtime/host_baseline_pack.py",
+        "agent/runtime/pwn_core_pack.py",
+        "agent/runtime/sqlite_snapshot.py",
+        "agent/runtime/capability_packs.py",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
@@ -2847,11 +2847,11 @@
         "tests/unit/test_runtime_v3_architecture_contract.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/evidence_artifact_support.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/nmap_results_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/sarif_osv_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/forensics_export_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/junit_evidence_pack.py",
+        "agent/runtime/evidence_artifact_support.py",
+        "agent/runtime/nmap_results_pack.py",
+        "agent/runtime/sarif_osv_pack.py",
+        "agent/runtime/forensics_export_pack.py",
+        "agent/runtime/junit_evidence_pack.py",
         "docs/runtime-v3-contracts/28-unified-capability-matrix.md"
       ],
       "blocking": true,
@@ -2873,14 +2873,14 @@
         "tests/unit/test_runtime_v3_architecture_contract.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/evidence_redaction.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/container_config_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/dependency_lock_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/pwn_core_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/browser_forensics_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/api_contract_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/sarif_osv_pack.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/junit_evidence_pack.py",
+        "agent/runtime/evidence_redaction.py",
+        "agent/runtime/container_config_pack.py",
+        "agent/runtime/dependency_lock_pack.py",
+        "agent/runtime/pwn_core_pack.py",
+        "agent/runtime/browser_forensics_pack.py",
+        "agent/runtime/api_contract_pack.py",
+        "agent/runtime/sarif_osv_pack.py",
+        "agent/runtime/junit_evidence_pack.py",
         "docs/runtime-v3-contracts/14-phase-3-capability-packs.md",
         "docs/runtime-v3-contracts/08-testing-and-release-gates.md"
       ],
@@ -2920,8 +2920,8 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_agents.py",
+        "agent/runtime/context.py",
+        "agent/runtime/domain_agents.py",
         "services/api/netsec_control_plane/runtime_v3_model_runtime.py",
         "services/runtime-v3-cli/netsec_runtime_v3_cli/headless.py"
       ],
@@ -2966,7 +2966,7 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py",
+        "agent/runtime/viewmodel.py",
         "apps/web/src/types/runtime-v3.ts",
         "apps/web/src/components/runtime-v3-run-panel.tsx"
       ],
@@ -3099,7 +3099,7 @@
         "tests/unit/test_runtime_v3_event_store.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/event_store.py",
+        "agent/runtime/event_store.py",
         "docs/runtime-v3-contracts/03-events-checkpoint-recovery.md"
       ],
       "blocking": true,
@@ -3118,9 +3118,9 @@
         "tests/unit/test_runtime_v3_capability_packs.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/model_runtime.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/model_tools.py",
+        "agent/runtime/context.py",
+        "agent/runtime/model_runtime.py",
+        "agent/runtime/model_tools.py",
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,
@@ -3140,9 +3140,9 @@
         "tests/unit/test_runtime_v3_tool_runtime.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/arguments.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/scope.py",
+        "agent/runtime/arguments.py",
+        "agent/runtime/tool_runtime.py",
+        "agent/runtime/scope.py",
         "docs/runtime-v3-contracts/04-capability-and-environment.md"
       ],
       "blocking": true,
@@ -3162,9 +3162,9 @@
         "tests/unit/test_runtime_v3_phase1_termination.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/termination.py",
+        "agent/runtime/tool_runtime.py",
+        "agent/runtime/kernel.py",
+        "agent/runtime/termination.py",
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
       ],
       "blocking": true,
@@ -3182,9 +3182,9 @@
         "tests/unit/test_runtime_v3_providers.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/execution_limits.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/capabilities.py",
+        "agent/runtime/execution_limits.py",
+        "agent/runtime/providers.py",
+        "agent/runtime/capabilities.py",
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
       ],
       "blocking": true,
@@ -3202,9 +3202,9 @@
         "tests/unit/test_runtime_v3_tool_runtime.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/context.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/tool_runtime.py",
+        "agent/runtime/context.py",
+        "agent/runtime/providers.py",
+        "agent/runtime/tool_runtime.py",
         "docs/runtime-v3-contracts/06-context-memory-and-trust.md"
       ],
       "blocking": true,
@@ -3222,8 +3222,8 @@
         "tests/unit/test_runtime_v3_providers.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "agent/runtime/domain_packs.py",
+        "agent/runtime/providers.py",
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
       ],
       "blocking": true,
@@ -3242,8 +3242,8 @@
         "tests/unit/test_runtime_v3_execution.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py",
+        "agent/runtime/kernel.py",
+        "agent/runtime/viewmodel.py",
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
       ],
       "blocking": true,
@@ -3261,8 +3261,8 @@
         "tests/unit/test_runtime_v3_tool_runtime.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_packs.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/providers.py",
+        "agent/runtime/domain_packs.py",
+        "agent/runtime/providers.py",
         "docs/runtime-v3-contracts/13-phase-2-tool-runtime.md"
       ],
       "blocking": true,
@@ -3394,7 +3394,7 @@
       ],
       "evidence": [
         "packages/contracts/netsec_runtime_v3_contracts/models.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/viewmodel.py",
+        "agent/runtime/viewmodel.py",
         "apps/web/src/features/projects/ProjectManagementPage.tsx",
         "apps/web/src/features/project-tasks/ProjectTasksPage.tsx",
         "apps/web/src/components/product-project-context-bar.tsx",
@@ -3425,7 +3425,7 @@
         "services/api/netsec_control_plane/model_config.py",
         "services/api/netsec_control_plane/route_model_provider.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py",
-        "services/agent-framework/netsec_agent_framework/runtime_v3/delegation.py",
+        "agent/runtime/delegation.py",
         "apps/web/src/app/useConsoleQueryState.ts",
         "apps/web/src/features/settings/model-settings-sections.tsx",
         "docs/runtime-v3-contracts/07-frontend-run-viewmodel.md"
@@ -3448,7 +3448,7 @@
         "tests/unit/test_runtime_v3_architecture_contract.py"
       ],
       "evidence": [
-        "services/agent-framework/netsec_agent_framework/runtime_v3/domain_agents.py",
+        "agent/runtime/domain_agents.py",
         "services/api/netsec_control_plane/runtime_v3_api_models.py",
         "services/api/netsec_control_plane/runtime_v3_app_integration.py",
         "services/api/netsec_control_plane/runtime_v3_execution.py",

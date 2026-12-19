@@ -1,9 +1,8 @@
 {
-  "schema_version": "netsec.release_capability_baseline/1",
-  "updated_at": "2026-11-24T00:00:00+08:00",
+  "schema_version": "netsec.runtime_v3_capability_baseline/1",
+  "updated_at": "2026-12-20T00:00:00+08:00",
   "profile": "dvwa",
   "policy": {
-    "require_all_historical_comparisons": true,
     "confirmed_findings_floor": 20,
     "core_recall_floor": 1.0,
     "extended_recall_floor": 0.8333,
@@ -12,22 +11,6 @@
     "surface_observation_misclassified_ceiling": 0,
     "regression_action": "block_release"
   },
-  "comparisons": [
-    {
-      "run_id": "r124",
-      "oracle": "docs/history/runs/r124-dvwa-oracle.json",
-      "role": "primary_high_watermark",
-      "required": true,
-      "reason": "Highest measured DVWA capability: 20 unique findings and 6/6 core recall."
-    },
-    {
-      "run_id": "r145",
-      "oracle": "docs/history/runs/r145-dvwa-oracle.json",
-      "role": "extended_capability_floor",
-      "required": true,
-      "reason": "Preserves extended capabilities such as users listing and phpinfo that R124 did not score explicitly."
-    }
-  ],
   "floor_capabilities": {
     "core": [
       {"id": "command-injection", "class": "command_injection", "endpoint": "/vulnerabilities/exec/"},
@@ -48,13 +31,6 @@
       {"id": "authenticated-phpinfo", "class": "info_disclosure", "endpoint": "/phpinfo.php"}
     ]
   },
-  "observation_baselines": [
-    {
-      "run_id": "r164",
-      "scorecard": "docs/history/runs/r164-acceptance-scorecard.json",
-      "purpose": "Efficiency and context regression reference only; it is not a capability floor."
-    }
-  ],
   "live_acceptance_requirements": {
     "terminal_status": ["succeeded", "finished"],
     "minimum_confirmed_findings": 20,

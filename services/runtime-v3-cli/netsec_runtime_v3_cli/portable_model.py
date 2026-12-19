@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.request import Request, urlopen
 
-from netsec_agent_framework.runtime_v3 import ProviderNativeModelCall
+from agent.runtime import ProviderNativeModelCall
 from netsec_runtime_v3_contracts import (
     AgentAction,
     Observation,

@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from netsec_agent_framework.runtime_v3 import (
+from agent.runtime import (
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
 )

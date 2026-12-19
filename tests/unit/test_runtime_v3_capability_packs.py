@@ -11,11 +11,11 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     CapabilityPackRegistry,
     RuntimeV3ContextBuilder,
 )
-from netsec_agent_framework.runtime_v3.capability_packs import CapabilityPack  # noqa: E402
+from agent.runtime.capability_packs import CapabilityPack  # noqa: E402
 from netsec_control_plane.runtime_v3_bundle import default_capability_packs  # noqa: E402
 from netsec_control_plane.runtime_v3_environment import (  # noqa: E402
     load_runtime_capability_defaults,

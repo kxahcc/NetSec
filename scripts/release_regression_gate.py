@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 
-SCHEMA_VERSION = "netsec.release_regression_gate/1"
-BASELINE_SCHEMA = "netsec.release_regression_baseline/1"
+SCHEMA_VERSION = "netsec.runtime_v3_regression_gate/1"
+BASELINE_SCHEMA = "netsec.runtime_v3_regression_baseline/1"
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BASELINE = Path("docs/gates/release-regression-baseline.json")
+DEFAULT_BASELINE = Path("tests/fixtures/runtime-v3/regression-baseline.json")
 SUITES = {"unit": "tests/unit", "guard": "tests/guard"}
 PYTEST_SUITE_ARGS = ("-q", "--tb=short")
 
@@ -90,8 +90,8 @@ def _run_suite(name: str, target: str, timeout_seconds: int) -> dict[str, Any]:
     }
 
 
-def _run_deterministic_replay() -> dict[str, Any]:
-    command = [sys.executable, "scripts/deterministic_contract_replay.py"]
+def _run_runtime_v3_r1_gate() -> dict[str, Any]:
+    command = [sys.executable, "scripts/runtime_v3_r1_gate.py"]
     completed = subprocess.run(
         command,
         cwd=ROOT,
@@ -100,7 +100,7 @@ def _run_deterministic_replay() -> dict[str, Any]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=180,
+        timeout=900,
     )
     try:
         report = json.loads(completed.stdout)
@@ -143,7 +143,7 @@ def evaluate_regression_gate(
     *,
     unit: Mapping[str, Any],
     guard: Mapping[str, Any],
-    deterministic: Mapping[str, Any],
+    runtime_v3_gate: Mapping[str, Any],
     frontend: Mapping[str, Any] | None = None,
     commit: str,
     dirty: bool,
@@ -165,25 +165,44 @@ def evaluate_regression_gate(
                     "actual": actual,
                 }
             )
-    replay = (
-        deterministic.get("report")
-        if isinstance(deterministic.get("report"), Mapping)
+    gate_report = (
+        runtime_v3_gate.get("report")
+        if isinstance(runtime_v3_gate.get("report"), Mapping)
         else {}
     )
-    replay_floor = int(policy.get("replay_min_scenarios") or 0)
-    scenario_count = int(replay.get("scenario_count") or 0)
-    if deterministic.get("returncode") != 0 or replay.get("passed") is not True:
-        failures.append({"kind": "deterministic_replay_failed"})
-    if replay_floor <= 0 or scenario_count < replay_floor:
+    pytest_report = (
+        gate_report.get("pytest")
+        if isinstance(gate_report.get("pytest"), Mapping)
+        else {}
+    )
+    r1_floor = int(policy.get("runtime_v3_r1_min_passed") or 0)
+    r1_passed = int(pytest_report.get("passed_count") or 0)
+    golden_rows = [
+        row for row in gate_report.get("golden_fault_tests") or () if isinstance(row, Mapping)
+    ]
+    golden_floor = int(policy.get("golden_fault_min_passed") or 0)
+    if runtime_v3_gate.get("returncode") != 0 or gate_report.get("passed") is not True:
+        failures.append({"kind": "runtime_v3_r1_gate_failed"})
+    if r1_floor <= 0 or r1_passed < r1_floor:
         failures.append(
             {
-                "kind": "deterministic_replay_scenarios_regressed",
-                "baseline": replay_floor,
-                "actual": scenario_count,
+                "kind": "runtime_v3_r1_passed_count_regressed",
+                "baseline": r1_floor,
+                "actual": r1_passed,
             }
         )
-    if str(replay.get("schema_version") or "") != "netsec.deterministic_contract_replay/1":
-        failures.append({"kind": "deterministic_replay_schema_mismatch"})
+    if len(golden_rows) < golden_floor or any(
+        str(row.get("status") or "") != "passed" for row in golden_rows
+    ):
+        failures.append(
+            {
+                "kind": "runtime_v3_golden_fault_regressed",
+                "baseline": golden_floor,
+                "actual": len(golden_rows),
+            }
+        )
+    if str(gate_report.get("schema_version") or "") != "netsec.runtime_v3_r1_gate/1":
+        failures.append({"kind": "runtime_v3_r1_schema_mismatch"})
     if frontend is not None:
         for step_name in ("typecheck", "build"):
             step = (
@@ -197,7 +216,7 @@ def evaluate_regression_gate(
         failures.append({"kind": "source_commit_missing"})
     if dirty:
         failures.append({"kind": "source_worktree_dirty"})
-    for label, value in (("regression", replay),):
+    for label, value in (("runtime_v3_r1", gate_report),):
         report_commit = str(value.get("commit") or "").strip()
         if report_commit != commit:
             failures.append(
@@ -223,9 +242,9 @@ def evaluate_regression_gate_report(
     if str(report.get("schema_version") or "") != SCHEMA_VERSION:
         return {"passed": False, "failures": [{"kind": "regression_schema_mismatch"}]}
     suites = report.get("suites") if isinstance(report.get("suites"), Mapping) else {}
-    deterministic = (
-        report.get("deterministic")
-        if isinstance(report.get("deterministic"), Mapping)
+    runtime_v3_gate = (
+        report.get("runtime_v3_gate")
+        if isinstance(report.get("runtime_v3_gate"), Mapping)
         else {}
     )
     frontend = (
@@ -237,7 +256,7 @@ def evaluate_regression_gate_report(
         baseline,
         unit=suites.get("unit") or {},
         guard=suites.get("guard") or {},
-        deterministic=deterministic,
+        runtime_v3_gate=runtime_v3_gate,
         frontend=frontend,
         commit=str(report.get("commit") or "").strip(),
         dirty=report.get("dirty") is not False,
@@ -262,7 +281,7 @@ def generate(baseline_path: Path = DEFAULT_BASELINE) -> dict[str, Any]:
     start_commit, start_dirty = _source_identity()
     unit = _run_suite("unit", SUITES["unit"], 2_400)
     guard = _run_suite("guard", SUITES["guard"], 900)
-    deterministic = _run_deterministic_replay()
+    runtime_v3_gate = _run_runtime_v3_r1_gate()
     frontend = {
         "typecheck": _run_frontend_step("typecheck", "typecheck"),
         "build": _run_frontend_step("build", "build"),
@@ -274,7 +293,7 @@ def generate(baseline_path: Path = DEFAULT_BASELINE) -> dict[str, Any]:
         baseline,
         unit=unit,
         guard=guard,
-        deterministic=deterministic,
+        runtime_v3_gate=runtime_v3_gate,
         frontend=frontend,
         commit=commit,
         dirty=dirty,
@@ -286,7 +305,7 @@ def generate(baseline_path: Path = DEFAULT_BASELINE) -> dict[str, Any]:
         "dirty": dirty,
         "baseline": str(baseline_path),
         "suites": {"unit": unit, "guard": guard},
-        "deterministic": deterministic,
+        "runtime_v3_gate": runtime_v3_gate,
         "frontend": frontend,
         "failures": evaluation["failures"],
         "passed": evaluation["passed"],

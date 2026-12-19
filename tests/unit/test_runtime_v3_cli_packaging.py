@@ -34,8 +34,8 @@ def test_project_exposes_headless_netsec_entrypoint_and_container_asset() -> Non
     assert 'netsec = "netsec_runtime_v3_cli.cli:main"' in pyproject
     assert '"pydantic>=2"' in pyproject
     assert '"PyYAML>=6"' in pyproject
-    assert '"netsec_agent_framework.runtime_v3"' in pyproject
-    assert 'services/agent-framework/netsec_agent_framework/runtime_v3' in pyproject
+    assert '"agent.runtime"' in pyproject
+    assert 'agent/runtime' in pyproject
     assert dockerfile.is_file()
     assert "netsec run --task" in dockerfile.read_text(encoding="utf-8")
     assert (ROOT / "tests" / "fixtures" / "runtime_v3_headless_container.yaml").is_file()

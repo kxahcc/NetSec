@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from netsec_agent_framework.runtime_v3 import AdapterRegistry
+from agent.runtime import AdapterRegistry
 from netsec_runtime_v3_contracts import TaskAdapterSpec
 
 

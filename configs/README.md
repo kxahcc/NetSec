@@ -54,6 +54,8 @@ Gate manifests and acceptance baselines belong under `tests/fixtures/runtime-v3/
 
 - `tests/fixtures/runtime-v3/r1-gate.json`
 - `tests/fixtures/runtime-v3/metrics-baseline.json`
+- `tests/fixtures/runtime-v3/capability-baseline.json`
+- `tests/fixtures/runtime-v3/regression-baseline.json`
 
 Do not place test manifests, coverage baselines or fixture data in `configs/`.
 

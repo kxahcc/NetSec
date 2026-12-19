@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     ArtifactStore,
     PolicyEngine,
     RuntimeV3AgentInstanceResolver,
@@ -17,10 +17,10 @@ from netsec_agent_framework.runtime_v3 import (  # noqa: E402
     build_domain_pack_registry,
     default_runtime_v3_harness_registry,
 )
-from netsec_agent_framework.runtime_v3.capabilities import (  # noqa: E402
+from agent.runtime.capabilities import (  # noqa: E402
     execution_is_concurrency_safe,
 )
-from netsec_agent_framework.runtime_v3.session_scope import (  # noqa: E402
+from agent.runtime.session_scope import (  # noqa: E402
     session_scope_id,
 )
 from netsec_runtime_v3_contracts import (  # noqa: E402

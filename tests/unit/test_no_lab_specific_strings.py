@@ -21,7 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 #   configs/, runtime/, docs/, tests/, artifacts/  -> reviewed data & fixtures
 #   apps/web/src/locales/                          -> label tables keyed by
 #       regression-case ids (moving those labels into the regression manifest is
-#       tracked separately in docs/history/legacy/v2/阶段D-残留收口-清单-20260913.md)
+#       tracked separately in the historical V2 archive)
 SCAN_ROOTS = (
     "services",
     "agent",

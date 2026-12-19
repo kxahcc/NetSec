@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "skill-service"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     AdapterRegistry,
     RuntimeV3ContextBuilder,
     RuntimeV3SQLiteStore,

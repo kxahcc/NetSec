@@ -17,7 +17,7 @@ from netsec_control_plane.model_config import (  # noqa: E402
     LocalModelConfigStore,
     ModelProviderDefaults,
 )
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     RuntimeV3OperationStore,
     RuntimeV3SQLiteStore,
 )

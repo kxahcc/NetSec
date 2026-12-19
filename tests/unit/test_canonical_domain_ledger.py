@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import gzip
-import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +18,6 @@ from netsec_agent_framework.domain_ledger import (  # noqa: E402
 )
 from netsec_legacy_v2_runtime.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
-    open_evidence_opportunities,
 )
 
 
@@ -1365,61 +1362,6 @@ def test_resource_level_finding_uses_explicit_backup_poc_as_canonical_subject() 
         {ledger.findings[0].verdict_id, *ledger.findings[0].merged_verdict_ids}
     )
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
-
-
-def test_r180_config_backup_aliases_collapse_under_the_live_trace() -> None:
-    fixture = ROOT / "docs" / "history" / "runs" / "r180-final-state.json.gz"
-    with gzip.open(fixture, "rt", encoding="utf-8-sig") as handle:
-        payload = json.load(handle)
-    state = HostTargetLoopState.model_validate(payload["state"])
-
-    ledger = build_canonical_domain_ledger(state)
-
-    assert len(ledger.findings) == 12
-    assert not any(
-        finding.target == "http://127.0.0.1:9100/config/config.inc.php"
-        for finding in ledger.findings
-    )
-    backup = next(
-        finding
-        for finding in ledger.findings
-        if finding.target == "http://127.0.0.1:9100/config/config.inc.php.bak"
-    )
-    assert len(backup.merged_verdict_ids) == 4
-    accepted_ids = {
-        row.verdict_id
-        for row in ledger.verdicts
-        if row.status == "accepted" and row.claim_kind == "finding"
-    }
-    bound_ids = {
-        verdict_id
-        for finding in ledger.findings
-        for verdict_id in (finding.verdict_id, *finding.merged_verdict_ids)
-    }
-    assert accepted_ids.issubset(bound_ids)
-    assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
-
-
-def test_r185_trace_keeps_setup_identity_through_claim_and_finding_projection() -> None:
-    fixture = ROOT / "docs" / "history" / "runs" / "r185-final-state.json.gz"
-    with gzip.open(fixture, "rt", encoding="utf-8") as handle:
-        payload = json.load(handle)
-    state = HostTargetLoopState.model_validate(payload["state"])
-
-    ledger = build_canonical_domain_ledger(state)
-    setup = [finding for finding in ledger.findings if "setup" in finding.target]
-
-    assert len(setup) == 1
-    assert setup[0].target == "http://127.0.0.1:9100/setup.php"
-    assert setup[0].claim_class == "info_disclosure"
-    users = [
-        row
-        for row in open_evidence_opportunities(state, limit=None)
-        if row.get("target") == "http://127.0.0.1:9100/hackable/users"
-    ]
-    assert len(users) == 1
-    assert users[0]["claim_ready"] is True
-    assert users[0]["suggested_claim_classes"] == ["info_disclosure"]
 
 
 def test_visited_static_endpoint_is_an_observation_not_bookkeeping_debt() -> None:

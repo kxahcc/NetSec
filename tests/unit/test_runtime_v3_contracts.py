@@ -25,7 +25,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     Verdict,
     default_allowed_actions,
 )
-from netsec_agent_framework.runtime_v3 import validate_action_registry  # noqa: E402
+from agent.runtime import validate_action_registry  # noqa: E402
 
 
 def test_runtime_v3_defaults_are_sqlite_and_knowledge_light() -> None:

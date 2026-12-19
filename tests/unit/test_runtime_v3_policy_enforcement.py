@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore  # noqa: E402
-from netsec_agent_framework.runtime_v3 import AdapterRegistry  # noqa: E402
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
+from agent.runtime import AdapterRegistry  # noqa: E402
 from netsec_control_plane.runtime_v3_api_models import RuntimeV3RunRequest  # noqa: E402
 from netsec_control_plane.runtime_v3_execution import RuntimeV3RunManager  # noqa: E402
 from netsec_runtime_v3_contracts import (  # noqa: E402

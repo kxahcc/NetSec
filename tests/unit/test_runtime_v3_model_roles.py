@@ -27,7 +27,7 @@ from netsec_control_plane.runtime_v3_execution import (  # noqa: E402
     RuntimeV3RunManager,
     RuntimeV3RunRequest,
 )
-from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore  # noqa: E402
+from agent.runtime import RuntimeV3SQLiteStore  # noqa: E402
 
 
 def _status(provider: str, model: str) -> SimpleNamespace:

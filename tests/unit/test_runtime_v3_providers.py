@@ -12,12 +12,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-import netsec_agent_framework.runtime_v3.providers as providers_module  # noqa: E402
-from netsec_agent_framework.runtime_v3.errors import ToolTimeoutError  # noqa: E402
-from netsec_agent_framework.runtime_v3.execution_limits import (  # noqa: E402
+import agent.runtime.providers as providers_module  # noqa: E402
+from agent.runtime.errors import ToolTimeoutError  # noqa: E402
+from agent.runtime.execution_limits import (  # noqa: E402
     operation_deadline,
 )
-from netsec_agent_framework.runtime_v3.providers import (  # noqa: E402
+from agent.runtime.providers import (  # noqa: E402
     BrowserAdapter,
     ContainerProcessRunner,
     HttpAdapter,
@@ -407,7 +407,7 @@ def test_ssh_process_runner_uses_strict_host_and_argument_escaping() -> None:
         def run(self, argv, *, cwd=None, env=None, input_text=None):
             del env, input_text
             captured.append((list(argv), cwd))
-            return pytest.importorskip("netsec_agent_framework.runtime_v3.providers").ProcessResult(
+            return pytest.importorskip("agent.runtime.providers").ProcessResult(
                 exit_code=0,
                 stdout="remote-ok",
                 stderr="",

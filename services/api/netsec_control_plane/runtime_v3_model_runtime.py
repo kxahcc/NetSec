@@ -4,9 +4,9 @@ import json
 import re
 from typing import Any
 
-from netsec_agent_framework.runtime_v3 import ProviderNativeModelCall
-from netsec_agent_framework.runtime_v3.errors import ModelProtocolError
-from netsec_agent_framework.runtime_v3.model_runtime import (
+from agent.runtime import ProviderNativeModelCall
+from agent.runtime.errors import ModelProtocolError
+from agent.runtime.model_runtime import (
     CostEstimator,
     metered_usage,
 )

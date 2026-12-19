@@ -24,7 +24,7 @@ def _ensure_runtime_paths() -> None:
 
 _ensure_runtime_paths()
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     LeaseConflict,
     TerminalStateConflict,
 )
@@ -56,7 +56,7 @@ def create_runtime_v3_router(
     package_authorizer: Callable[[Request, str], None] | None = None,
 ) -> APIRouter:
     _ensure_runtime_paths()
-    from netsec_agent_framework.runtime_v3 import (
+    from agent.runtime import (
         EventStoreError,
         RuntimeV3ViewModelProjector,
     )
@@ -390,7 +390,7 @@ def register_runtime_v3_routes(
     catalog_provider: Callable[[str, Request], Any] | None = None,
 ) -> Any:
     _ensure_runtime_paths()
-    from netsec_agent_framework.runtime_v3 import RuntimeV3SQLiteStore
+    from agent.runtime import RuntimeV3SQLiteStore
     from .runtime_v3_adapters import load_adapter_registry
     from .runtime_v3_environment import load_execution_environment
     from .runtime_v3_execution import RuntimeV3RunManager

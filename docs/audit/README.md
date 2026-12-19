@@ -1,11 +1,12 @@
 # Current Audit Documents
 
-This directory contains the maintained audit trail, maturity ledger and
-pre-run evidence. Audit records are append-only. Historical live-run failures
-remain failures and are not rewritten after offline fixes.
+This directory contains the maintained Runtime V3 audit trail:
 
-Runtime V3 design audits (`product-blueprint-audit-2026-12-18.md`,
-`r0-design-audit-2026-12-18.md`) and the living maturity ledger are maintained
-here. Standalone V2-era audit narratives that are no longer referenced by a
-current gate were moved to the git-ignored `ref/docs-archive/v2/audit/`
-archive; old branches preserve their history.
+- `runtime-v3-closure-ledger.md`: the current phase closure ledger and gate
+  pointers;
+- `product-blueprint-audit-2026-12-18.md` and `r0-design-audit-2026-12-18.md`:
+  the R0 product/design audits.
+
+Standalone V2 audit ledgers, pre-run checklists and historical failure logs were
+moved to the git-ignored `ref/docs-archive/v2/audit/` archive. Old branches
+preserve their history; V3 Git does not.

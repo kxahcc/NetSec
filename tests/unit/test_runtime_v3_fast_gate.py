@@ -29,9 +29,9 @@ def test_v3_contract_change_selects_fast_contract_suite() -> None:
     assert "tests/unit/test_host_target_agent_loop.py" not in tests
 
 
-def test_framework_package_boundary_selects_v3_portability_suite() -> None:
+def test_runtime_package_boundary_selects_v3_portability_suite() -> None:
     tests = _module().select_tests(
-        ["services/agent-framework/netsec_agent_framework/__init__.py"]
+        ["agent/runtime/__init__.py"]
     )
 
     assert "tests/unit/test_runtime_v3_portability.py" in tests
@@ -50,7 +50,7 @@ def test_runtime_v3_execution_selects_api_and_default_entry_checks() -> None:
 def test_core_change_selects_complete_r1_golden_and_fault_suite() -> None:
     tests = set(
         _module().select_tests(
-            ["services/agent-framework/netsec_agent_framework/runtime_v3/kernel.py"]
+            ["agent/runtime/kernel.py"]
         )
     )
     assert {

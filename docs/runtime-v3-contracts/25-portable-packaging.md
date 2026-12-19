@@ -12,7 +12,7 @@ netsec-runtime-v3-portable.tar.gz
   python/
     netsec_runtime_v3_contracts/
     netsec_agent_framework/__init__.py
-    netsec_agent_framework/runtime_v3/
+    agent/runtime/
     netsec_runtime_v3_cli/
   configs/runtime-v3/environment-profiles.yaml
   entrypoint.sh

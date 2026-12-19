@@ -5,8 +5,8 @@ Acceptance needs a written-down expectation of what the target contains ("无漏
 modules, so it must never be reachable from product code: the moment a service or
 a config reads it, the platform knows the answer and the test proves nothing.
 
-The list lives under ``ref/docs-archive/v2/评估/`` (the ignored local maintenance area)
-and is read only by ``docs/history/legacy/v2/tools/acceptance_pack.py``.  This guard walks the
+The list lives under the ignored local maintenance area and is never read by
+product code.  This guard walks the
 product trees and fails if any of them mentions it.
 """
 

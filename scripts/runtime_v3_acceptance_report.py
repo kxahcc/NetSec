@@ -27,9 +27,10 @@ from urllib.parse import parse_qsl, urlparse
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 for relative in (
     "packages/contracts",
-    "services/agent-framework",
     "services/api",
     "scripts",
 ):
@@ -43,11 +44,11 @@ from dvwa_acceptance_oracle import (  # noqa: E402
     _matches as dvwa_match,
     score_report as score_dvwa_report,
 )
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     RuntimeV3SQLiteStore,
     RuntimeV3ViewModelProjector,
 )
-from netsec_agent_framework.runtime_v3.outcomes import (  # noqa: E402
+from agent.runtime.outcomes import (  # noqa: E402
     outcome_contract_for_task,
 )
 from netsec_control_plane.class_vocabulary import (  # noqa: E402
@@ -60,7 +61,7 @@ from netsec_runtime_v3_contracts import (  # noqa: E402
     RunViewModel,
     TaskSpec,
 )
-from release_gate import evaluate_capability_floor  # noqa: E402
+from runtime_v3_acceptance_checks import evaluate_capability_floor  # noqa: E402
 from runtime_v3_metrics_gate import evaluate_v3_runtime_metrics  # noqa: E402
 
 
@@ -1201,7 +1202,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--capability-baseline",
         type=Path,
-        default=ROOT / "docs" / "gates" / "release-capability-baseline.json",
+        default=ROOT / "tests" / "fixtures" / "runtime-v3" / "capability-baseline.json",
     )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--fail-on-reject", action="store_true")

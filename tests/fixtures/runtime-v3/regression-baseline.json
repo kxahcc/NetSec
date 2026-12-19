@@ -1,0 +1,10 @@
+{
+  "schema_version": "netsec.runtime_v3_regression_baseline/1",
+  "updated_at": "2026-12-20T00:00:00+08:00",
+  "policy": {
+    "unit_min_passed": 3300,
+    "guard_min_passed": 150,
+    "runtime_v3_r1_min_passed": 328,
+    "golden_fault_min_passed": 19
+  }
+}

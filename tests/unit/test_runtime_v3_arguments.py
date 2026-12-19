@@ -10,14 +10,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.runtime_v3 import (  # noqa: E402
+from agent.runtime import (  # noqa: E402
     ArtifactStore,
     PolicyEngine,
     ScopeEnvelope,
     ToolRuntime,
     build_domain_pack_registry,
 )
-from netsec_agent_framework.runtime_v3.arguments import (  # noqa: E402
+from agent.runtime.arguments import (  # noqa: E402
     CapabilityArgumentError,
     resolve_declared_target_argument,
     validate_capability_arguments,

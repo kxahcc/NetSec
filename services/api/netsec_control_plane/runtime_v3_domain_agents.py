@@ -1,6 +1,6 @@
 """Compatibility exports for the shared Runtime V3 domain Agent registry."""
 
-from netsec_agent_framework.runtime_v3.domain_agents import (
+from agent.runtime.domain_agents import (
     CONFIG_RELATIVE_PATH,
     DOMAIN_AGENT_SCHEMA_VERSION,
     DomainAgentSurface,
@@ -9,7 +9,7 @@ from netsec_agent_framework.runtime_v3.domain_agents import (
     default_runtime_v3_domain_agents,
     load_runtime_v3_domain_agents,
 )
-from netsec_agent_framework.runtime_v3.domain_agents import (
+from agent.runtime.domain_agents import (
     _default_config_path as _shared_default_config_path,
 )
 

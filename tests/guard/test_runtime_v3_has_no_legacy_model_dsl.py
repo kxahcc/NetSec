@@ -4,8 +4,9 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
+RUNTIME = ROOT / "agent" / "runtime"
 V3_ROOTS = (
-    ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "runtime_v3",
+    RUNTIME,
     ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_execution.py",
     ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_model_runtime.py",
     ROOT / "services" / "api" / "netsec_control_plane" / "runtime_v3_api_models.py",
@@ -94,18 +95,8 @@ def test_runtime_v3_has_no_v2_tool_catalog_bridge() -> None:
 
 def test_runtime_v3_models_use_native_function_calling_only() -> None:
     paths = (
-        ROOT
-        / "services"
-        / "agent-framework"
-        / "netsec_agent_framework"
-        / "runtime_v3"
-        / "model_runtime.py",
-        ROOT
-        / "services"
-        / "agent-framework"
-        / "netsec_agent_framework"
-        / "runtime_v3"
-        / "model_tools.py",
+        RUNTIME / "model_runtime.py",
+        RUNTIME / "model_tools.py",
         ROOT
         / "services"
         / "api"
@@ -126,21 +117,11 @@ def test_runtime_v3_models_use_native_function_calling_only() -> None:
     }
     assert violations == set()
     kernel = (
-        ROOT
-        / "services"
-        / "agent-framework"
-        / "netsec_agent_framework"
-        / "runtime_v3"
-        / "kernel.py"
+        RUNTIME / "kernel.py"
     ).read_text(encoding="utf-8")
     assert "return exactly one complete JSON" not in kernel
     model_runtime = (
-        ROOT
-        / "services"
-        / "agent-framework"
-        / "netsec_agent_framework"
-        / "runtime_v3"
-        / "model_runtime.py"
+        RUNTIME / "model_runtime.py"
     ).read_text(encoding="utf-8")
     assert "Call exactly one function tool per turn" not in model_runtime
     assert "parallel native tool batches may contain only capability" not in model_runtime
@@ -149,12 +130,7 @@ def test_runtime_v3_models_use_native_function_calling_only() -> None:
 
 def test_runtime_v3_has_no_explicit_session_workflow_api() -> None:
     domain_packs = (
-        ROOT
-        / "services"
-        / "agent-framework"
-        / "netsec_agent_framework"
-        / "runtime_v3"
-        / "domain_packs.py"
+        RUNTIME / "domain_packs.py"
     ).read_text(encoding="utf-8")
 
     for token in (
