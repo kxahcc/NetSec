@@ -1,0 +1,53 @@
+"""Composite SQLite store for R2 project configuration and WorkSessions."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
+from .runtime_v3_project_config_store import (
+    PROJECT_CONFIG_SCHEMA,
+    ProjectConfigStoreMixin,
+)
+from .runtime_v3_work_session_store import (
+    WORK_SESSION_SCHEMA,
+    WorkSessionStoreMixin,
+)
+
+
+class RuntimeV3ProductStore(ProjectConfigStoreMixin, WorkSessionStoreMixin):
+    """Co-located product metadata store with responsibility-specific mixins."""
+
+    def __init__(self, path: str | Path, *, create_schema: bool = True) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        if create_schema:
+            self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            self.path,
+            timeout=30,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA busy_timeout=15000")
+        return connection
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    def _initialize(self) -> None:
+        with self._lock, self._connection() as connection:
+            connection.executescript(PROJECT_CONFIG_SCHEMA)
+            connection.executescript(WORK_SESSION_SCHEMA)

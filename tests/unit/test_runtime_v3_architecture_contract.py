@@ -855,3 +855,32 @@ def test_agent_runtime_context_projection_is_not_inlined_in_runtime_logic() -> N
     ):
         assert f"def {command}(" not in runtime
         assert f"def {command}(" in context
+
+
+def test_runtime_v3_r2_product_modules_stay_under_mechanical_limits() -> None:
+    limits = {
+        "runtime_v3_product_models.py": 600,
+        "runtime_v3_product_utils.py": 80,
+        "runtime_v3_product_store_helpers.py": 60,
+        "runtime_v3_product_store.py": 100,
+        "runtime_v3_project_config_store.py": 320,
+        "runtime_v3_work_session_store.py": 560,
+        "runtime_v3_resource_policy.py": 260,
+        "runtime_v3_capability_result_common.py": 160,
+        "runtime_v3_capability_results.py": 220,
+        "runtime_v3_capability_results_recon.py": 400,
+        "runtime_v3_capability_results_web.py": 240,
+        "runtime_v3_capability_results_security.py": 340,
+        "runtime_v3_capability_results_ctf.py": 200,
+        "runtime_v3_project_runtime_views.py": 280,
+        "runtime_v3_project_delivery_projection.py": 240,
+        "runtime_v3_project_read_model.py": 480,
+        "runtime_v3_product_service.py": 460,
+        "route_runtime_v3_product.py": 460,
+    }
+    for filename, limit in limits.items():
+        lines = (CONTROL / filename).read_text(encoding="utf-8").splitlines()
+        assert len(lines) <= limit, (
+            f"{filename} grew to {len(lines)} lines; keep R2 responsibilities in "
+            "their focused product modules"
+        )

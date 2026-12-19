@@ -18,6 +18,10 @@ This directory contains maintained design documents that support the root
   Operation.
 - `r0-implementation-roadmap.md`: frozen R0-to-R5 implementation roadmap,
   task IDs, dependencies, exit gates and operator-visible verification ledger.
+- `r2-product-data-foundation-design.md`: R2 detail design for project identity
+  and immutable snapshots, WorkSession persistence, ProjectResourcePolicy,
+  rebuildable project read models, capability result normalization and the
+  product API surface without a second execution truth.
 - `h-m1-configuration-registry-design.md`: H1.1–H1.3 detail design for
   Preset/Role/TargetContext/ContinuityMode schemas, 19-Role migration and
   coverage, deterministic Prompt/Description composition and cache hashes.

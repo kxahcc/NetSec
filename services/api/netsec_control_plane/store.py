@@ -668,7 +668,13 @@ class InMemoryControlPlaneStore:
     ) -> tuple[EngagementRecord, AgentEvent]:
         record = self.get_engagement(engagement_id)
         merged = tuple(dict.fromkeys((*record.scope_snapshot.allowed_roots, *roots)))
-        updated_snapshot = record.scope_snapshot.model_copy(update={"allowed_roots": merged})
+        previous_snapshot_id = record.scope_snapshot.snapshot_id
+        updated_snapshot = record.scope_snapshot.model_copy(
+            update={
+                "snapshot_id": f"scope_{uuid4().hex}",
+                "allowed_roots": merged,
+            }
+        )
         updated_record = replace(record, scope_snapshot=updated_snapshot)
         self._engagements[engagement_id] = updated_record
         event = self.append_event(
@@ -678,6 +684,8 @@ class InMemoryControlPlaneStore:
             payload={
                 "added_roots": list(roots),
                 "allowed_roots": list(merged),
+                "previous_snapshot_id": previous_snapshot_id,
+                "scope_snapshot_id": updated_snapshot.snapshot_id,
                 "reason": reason,
             },
         )

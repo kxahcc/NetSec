@@ -63,6 +63,11 @@ terminal state or mutate event payloads directly.
 | `services/api/.../runtime_v3_verification.py` | Claim Judge and Outcome Verifier roles | Tool execution or terminal publication |
 | `services/api/.../runtime_v3_bundle.py` | Declarative bundle data, task pack mapping, MCP naming and adapter scope/contract validation | Active run lifecycle or model reasoning |
 | `services/api/.../runtime_v3_execution.py` | Product manager: provider/tool composition, lifecycle and recovery | Kernel invariants or benchmark literals |
+| `services/api/.../runtime_v3_product_store.py` | R2 product metadata: immutable project config snapshots, WorkSession versions, rebuildable run index | Run status, evidence, verdict or terminal truth |
+| `services/api/.../runtime_v3_resource_policy.py` | Global-to-project-to-run resource narrowing and project defaults | Global resource installation, model routing or Kernel decisions |
+| `services/api/.../runtime_v3_capability_results.py` | Structured capability-result normalization into provenance-bearing assets, coverage, signals and delivery facts | Claim acceptance, Judge authority or target exploration |
+| `services/api/.../runtime_v3_project_read_model.py` | Rebuildable project assets, coverage, findings, reports, delivery outcomes and dossier projection | A second execution truth, re-grading verdicts or static product data |
+| `services/api/.../route_runtime_v3_product.py` | Project, WorkSession, resource-policy and project read-model API surface | Kernel execution, report verdicts or direct terminal writes |
 | `services/api/.../runtime_v3_environment.py` | Single-source loader for V3 paths, context limits, memory policy, environment defaults and capability packs | Task-specific reasoning or active pack selection |
 | `services/api/.../runtime_v3_reconciliation.py` | One-way repair of the control-plane compatibility task from durable V3 truth | Writing execution state back into V3 |
 | `services/api/.../agent_model_builder.py` | LLM provider construction and bounded intake/hypothesis/verdict prompts | Task lifecycle, report acceptance, target exploration |

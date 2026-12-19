@@ -436,7 +436,13 @@ class SqlControlPlaneStore:
         with self.engine.begin() as conn:
             record = self._get_engagement(conn, engagement_id)
             merged = tuple(dict.fromkeys((*record.scope_snapshot.allowed_roots, *roots)))
-            updated_snapshot = record.scope_snapshot.model_copy(update={"allowed_roots": merged})
+            previous_snapshot_id = record.scope_snapshot.snapshot_id
+            updated_snapshot = record.scope_snapshot.model_copy(
+                update={
+                    "snapshot_id": f"scope_{uuid4().hex}",
+                    "allowed_roots": merged,
+                }
+            )
             conn.execute(
                 update(engagements)
                 .where(engagements.c.engagement_id == engagement_id)
@@ -449,6 +455,8 @@ class SqlControlPlaneStore:
             payload={
                 "added_roots": list(roots),
                 "allowed_roots": list(merged),
+                "previous_snapshot_id": previous_snapshot_id,
+                "scope_snapshot_id": updated_snapshot.snapshot_id,
                 "reason": reason,
             },
         )
@@ -470,7 +478,13 @@ class SqlControlPlaneStore:
         """
         with self.engine.begin() as conn:
             record = self._get_engagement(conn, engagement_id)
-            updated_snapshot = record.scope_snapshot.model_copy(update={"title": title.strip()})
+            previous_snapshot_id = record.scope_snapshot.snapshot_id
+            updated_snapshot = record.scope_snapshot.model_copy(
+                update={
+                    "snapshot_id": f"scope_{uuid4().hex}",
+                    "title": title.strip(),
+                }
+            )
             conn.execute(
                 update(engagements)
                 .where(engagements.c.engagement_id == engagement_id)
@@ -484,6 +498,8 @@ class SqlControlPlaneStore:
                 "schema_version": "netsec.engagement_rename/1",
                 "engagement_id": engagement_id,
                 "title": title.strip(),
+                "previous_snapshot_id": previous_snapshot_id,
+                "scope_snapshot_id": updated_snapshot.snapshot_id,
                 "actor_id": actor_id,
                 "reason": reason,
             },

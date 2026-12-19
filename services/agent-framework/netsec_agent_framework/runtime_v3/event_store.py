@@ -926,5 +926,14 @@ class RuntimeV3SQLiteStore:
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
+    def scan_runs(self) -> tuple[dict[str, object], ...]:
+        """Return all run rows for internal, rebuildable product projections."""
+
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM runtime_v3_runs ORDER BY updated_at DESC"
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
     def close(self) -> None:
         return None

@@ -110,6 +110,7 @@ class RuntimeV3EngagementRunCreateRequest(BaseModel):
     environment_profile: str = Field(default="", max_length=160)
     mission_id: str = Field(default="", max_length=160)
     conversation_id: str = Field(default="", max_length=180)
+    work_session_id: str = Field(default="", max_length=200)
     title: str = Field(default="Runtime V3 execution", min_length=1, max_length=180)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)

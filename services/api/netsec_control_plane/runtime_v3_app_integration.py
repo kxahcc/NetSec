@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,6 +11,72 @@ from netsec_v2_contracts import ContractViolation
 from .agent_runtime import AgentRuntimeTaskCreateRequest, task_from_create_request
 from .event_emitter import emit_control_plane_event
 from .route_runtime_v3 import register_runtime_v3_routes
+
+
+logger = logging.getLogger(__name__)
+
+
+def _installed_skill_ids(skill_registry: Any | None) -> tuple[str, ...]:
+    list_skills = getattr(skill_registry, "list_skills", None)
+    if not callable(list_skills):
+        return ()
+    try:
+        records = list_skills()
+    except Exception:  # noqa: BLE001 - optional global catalog
+        return ()
+    return tuple(
+        sorted(
+            {
+                str(getattr(record, "name", "") or "").strip()
+                for record in records
+                if str(getattr(record, "name", "") or "").strip()
+            }
+        )
+    )
+
+
+def _installed_mcp_ids(mcp_config_store: Any | None) -> tuple[str, ...]:
+    response = getattr(mcp_config_store, "response", None)
+    if not callable(response):
+        return ()
+    try:
+        connectors = getattr(response(), "connectors", ()) or ()
+    except Exception:  # noqa: BLE001 - optional external catalog
+        return ()
+    return tuple(
+        sorted(
+            {
+                str(getattr(item, "server_id", "") or "").strip()
+                for item in connectors
+                if bool(getattr(item, "enabled", False))
+                and str(getattr(item, "approval_status", "")).casefold()
+                == "approved"
+                and str(getattr(item, "server_id", "") or "").strip()
+            }
+        )
+    )
+
+
+def _installed_knowledge_ids(knowledge_catalog_store: Any | None) -> tuple[str, ...]:
+    list_catalog = getattr(knowledge_catalog_store, "list_catalog", None)
+    if not callable(list_catalog):
+        return ()
+    try:
+        entries = list_catalog()
+    except Exception:  # noqa: BLE001 - optional global catalog
+        return ()
+    ids: set[str] = set()
+    for entry in entries:
+        source = getattr(entry, "source", None)
+        value = str(
+            getattr(source, "source_id", "")
+            or getattr(entry, "source_id", "")
+            or getattr(entry, "id", "")
+            or ""
+        ).strip()
+        if value:
+            ids.add(value)
+    return tuple(sorted(ids))
 
 
 @dataclass(frozen=True)
@@ -26,6 +93,7 @@ def install_runtime_v3_product_surface(
     model_config_store: Any,
     mcp_config_store: Any,
     skill_registry: Any | None = None,
+    knowledge_catalog_store: Any | None = None,
     roe_store: Any | None = None,
     owner_resolver: Callable[[Request], tuple[str, bool]],
     mission_locator: Callable[[str], tuple[str, str, str]],
@@ -51,7 +119,7 @@ def install_runtime_v3_product_surface(
         owner, is_admin = owner_resolver(http_request)
         try:
             engagement = active_store.get_engagement(engagement_id)
-        except KeyError:
+        except (KeyError, ContractViolation):
             raise HTTPException(status_code=404, detail="runtime v3 run not found") from None
         if not is_admin and engagement.owner_user_id != owner:
             raise HTTPException(status_code=404, detail="runtime v3 run not found")
@@ -85,10 +153,30 @@ def install_runtime_v3_product_surface(
         owner, is_admin = owner_resolver(http_request)
         try:
             engagement = active_store.get_engagement(engagement_id)
-        except KeyError:
+        except (KeyError, ContractViolation):
             raise HTTPException(status_code=404, detail="resource not found") from None
         if not is_admin and engagement.owner_user_id != owner:
             raise HTTPException(status_code=404, detail="resource not found")
+
+    def list_authorized_projects(http_request: Request) -> tuple[str, ...]:
+        owner, is_admin = owner_resolver(http_request)
+        records = active_store.list_engagements(
+            owner_user_id=None if is_admin else owner
+        )
+        return tuple(record.engagement_id for record in records)
+
+    def authorize_work_session(http_request: Request, session: Any) -> None:
+        project_id = str(getattr(session, "project_id", "") or "")
+        if project_id:
+            authorize_engagement(http_request, project_id)
+            return
+        owner, is_admin = owner_resolver(http_request)
+        if not is_admin and owner and str(getattr(session, "created_by", "")) != owner:
+            raise HTTPException(status_code=404, detail="resource not found")
+
+    def request_actor(http_request: Request) -> str:
+        owner, _is_admin = owner_resolver(http_request)
+        return str(owner) if owner else "operator"
 
     def authorized_scope(
         *,
@@ -106,6 +194,9 @@ def install_runtime_v3_product_surface(
         roots = expand_engagement_scope_roots(
             tuple(str(item) for item in scope_snapshot.allowed_roots if str(item))
         )
+        if not roots:
+            raise ContractViolation("engagement scope has no authorized roots")
+        envelope = ScopeEnvelope(roots)
         if asset_ids:
             assets = {
                 asset.asset_id: asset
@@ -121,9 +212,10 @@ def install_runtime_v3_product_surface(
                 status = str(getattr(asset.status, "value", asset.status))
                 if status != "approved":
                     raise ContractViolation(f"asset {asset_id} is not approved for execution")
-                if asset.scope_snapshot_id != scope_snapshot.snapshot_id:
+                decision = envelope.authorize(str(asset.value))
+                if not decision.allowed:
                     raise ContractViolation(
-                        f"asset {asset_id} is not bound to the active scope snapshot"
+                        f"asset {asset_id} is outside the active authorized scope"
                     )
                 selected.append(asset)
             if task_type == "host" and not selected:
@@ -143,9 +235,6 @@ def install_runtime_v3_product_surface(
             )
             return primary, scope_targets
 
-        if not roots:
-            raise ContractViolation("engagement scope has no authorized roots")
-        envelope = ScopeEnvelope(roots)
         requested = tuple(dict.fromkeys(item for item in requested_targets if item))
         for requested_target in requested:
             decision = envelope.authorize(requested_target)
@@ -179,6 +268,10 @@ def install_runtime_v3_product_surface(
         asset_ids: tuple[str, ...] = (),
         metadata: dict[str, Any] | None = None,
         existing_task_id: str = "",
+        work_session_id: str = "",
+        work_session_version: int = 0,
+        source_kind: str = "",
+        delivery_contract: Mapping[str, Any] | None = None,
     ) -> dict[str, str]:
         from .runtime_v3_execution import RuntimeV3RunRequest
 
@@ -186,6 +279,15 @@ def install_runtime_v3_product_surface(
             raise ContractViolation(
                 f"{task_type} execution requires an explicit adapter and evaluator"
             )
+        _engagement, config, resolved_resources = product_service.prepare_run_resources(
+            engagement_id,
+            requested_capability_packs=tuple(capability_packs or ()),
+            requested_environment_profile=environment_profile,
+            direct_environment=environment,
+        )
+        environment = None
+        environment_profile = resolved_resources.environment_profile
+        capability_packs = resolved_resources.capability_packs
         target, scope_targets = authorized_scope(
             engagement_id=engagement_id,
             task_type=task_type,
@@ -336,14 +438,46 @@ def install_runtime_v3_product_surface(
                         "control_plane_mission_id": mission_id,
                         "control_plane_conversation_id": conversation_id,
                         "selected_asset_ids": list(asset_ids),
-                        "scope_snapshot_id": active_store.get_engagement(
-                            engagement_id
-                        ).scope_snapshot.snapshot_id,
+                        "project_id": engagement_id,
+                        "work_session_id": work_session_id,
+                        "work_session_version": int(work_session_version or 0),
+                        "source_kind": source_kind,
+                        "config_snapshot_id": config.config_snapshot_id,
+                        "policy_sha256": config.policy_sha256,
+                        "title": title,
+                        "delivery_contract": dict(delivery_contract or {}),
+                        "scope_snapshot_id": config.scope_snapshot.snapshot_id,
                     },
                 ),
                 run_id=run_id,
                 on_finished=finished,
             )
+            if work_session_id:
+                from .runtime_v3_product_models import (
+                    WorkSessionRunLink,
+                    utc_now,
+                )
+
+                try:
+                    product_store.link_run(
+                        WorkSessionRunLink(
+                            work_session_id=work_session_id,
+                            run_id=run_id,
+                            project_id=engagement_id,
+                            source_kind=source_kind or "agent_chat",
+                            work_session_version=max(
+                                1, int(work_session_version or 1)
+                            ),
+                            config_snapshot_id=config.config_snapshot_id,
+                            created_at=utc_now(),
+                        )
+                    )
+                except Exception:  # noqa: BLE001 - metadata remains authoritative
+                    logger.exception(
+                        "failed to index run %s under work session %s",
+                        run_id,
+                        work_session_id,
+                    )
         except Exception as exc:
             emit_control_plane_event(
                 active_store,
@@ -365,7 +499,15 @@ def install_runtime_v3_product_surface(
                 },
             )
             raise
-        return {"run_id": run_id, "task_id": task_id}
+        return {
+            "run_id": run_id,
+            "task_id": task_id,
+            "config_snapshot_id": config.config_snapshot_id,
+            "policy_sha256": config.policy_sha256,
+            "capability_packs": list(capability_packs),
+            "environment_profile": environment_profile,
+            "work_session_id": work_session_id,
+        }
 
     def start_engagement_run(
         engagement_id: str,
@@ -389,6 +531,41 @@ def install_runtime_v3_product_surface(
             conversation_engagement_id, _, _ = conversation_locator(request.conversation_id)
             if conversation_engagement_id != engagement_id:
                 raise HTTPException(status_code=404, detail="resource not found")
+        from .runtime_v3_product_models import WorkSessionKind
+
+        requested_session_id = str(
+            getattr(request, "work_session_id", "") or ""
+        ).strip()
+        if requested_session_id:
+            try:
+                session = product_service.get_work_session(requested_session_id)
+            except KeyError:
+                raise HTTPException(
+                    status_code=404, detail="work session not found"
+                ) from None
+            if session.project_id and session.project_id != engagement_id:
+                raise HTTPException(
+                    status_code=404, detail="work session not found"
+                )
+            if not session.project_id:
+                if session.kind is not WorkSessionKind.AGENT_CHAT:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="professional_task must already belong to the project",
+                    )
+                session = product_store.bind_work_session_project(
+                    session.work_session_id, engagement_id
+                )
+        else:
+            session = product_service.ensure_agent_chat_session(
+                project_id=engagement_id,
+                title=request.title,
+                objective=request.objective,
+                created_by=request.actor_id,
+                conversation_id=conversation_id,
+                mission_id=mission_id,
+            )
+        contract = session.delivery_contract
         launched = start_runtime_v3_run(
             engagement_id=engagement_id,
             objective=request.objective,
@@ -415,12 +592,20 @@ def install_runtime_v3_product_surface(
                 "max_steps": request.max_steps,
                 "task_package": request.task_package,
             },
+            work_session_id=session.work_session_id,
+            work_session_version=session.current_version,
+            source_kind=session.kind.value,
+            delivery_contract=(
+                contract.model_dump(mode="json") if contract is not None else None
+            ),
         )
         return {
             **launched,
             "engagement_id": engagement_id,
+            "project_id": engagement_id,
             "mission_id": mission_id,
             "conversation_id": conversation_id,
+            "work_session_id": session.work_session_id,
         }
 
     starter_holder["start"] = start_engagement_run
@@ -470,6 +655,42 @@ def install_runtime_v3_product_surface(
         catalog_provider=catalog_for_engagement,
     )
     store_holder["store"] = manager.store
+    from .route_runtime_v3_product import register_runtime_v3_product_routes
+    from .runtime_v3_product_service import RuntimeV3ProductService
+    from .runtime_v3_product_store import RuntimeV3ProductStore
+    from .runtime_v3_resource_policy import ResourceInventory
+
+    product_store = RuntimeV3ProductStore(
+        active_settings.runtime_v3_database_path
+    )
+
+    def installed_inventory() -> ResourceInventory:
+        return ResourceInventory.from_catalog(
+            manager.catalog(),
+            skills=_installed_skill_ids(skill_registry),
+            mcp_connectors=_installed_mcp_ids(mcp_config_store),
+            knowledge_collections=_installed_knowledge_ids(
+                knowledge_catalog_store
+            ),
+        )
+
+    product_service = RuntimeV3ProductService(
+        active_store=active_store,
+        runtime_store=manager.store,
+        product_store=product_store,
+        model_catalog_provider=manager.catalog,
+        inventory_provider=installed_inventory,
+    )
+    product_service.attach_start_run(start_runtime_v3_run)
+    register_runtime_v3_product_routes(
+        app,
+        service=product_service,
+        project_authorizer=authorize_engagement,
+        project_lister=list_authorized_projects,
+        session_authorizer=authorize_work_session,
+        run_authorizer=authorize_access,
+        actor_resolver=request_actor,
+    )
     from .runtime_v3_reconciliation import RuntimeV3ControlPlaneReconciler
 
     reconciler = RuntimeV3ControlPlaneReconciler(
