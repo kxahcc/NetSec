@@ -11,7 +11,32 @@
 | R1 | Runtime V3 Kernel、Harness、工具运行时、上下文压缩、四层记忆、竞赛/持续运行、指标与 golden/fault 门 | `docs/runtime-v3-contracts/12-21`、`docs/design/h-m*` | 已收口 |
 | R2 | 产品数据基础：Project、不可变配置快照、WorkSession、资源策略、能力结果归一化与项目读模型 | `docs/design/r2-product-data-foundation-design.md` | 已收口 |
 | R3 | 统一产品工作台：项目管理、专业模式、项目任务、Agent Chat、EvaluatorTrace、AgentTree | `docs/design/r3-product-workbench-design.md` | 已收口 |
-| R3.5 | 项目级仓库与架构整理：`agent/runtime` 为 V3 核心、`services/` 为平台业务、V2 文档/门禁退场、配置/测试资产归位 | `docs/design/repository-architecture.md` | 本轮收口 |
+| R3.5 | 项目级仓库与架构整理：`agent/runtime` 为 V3 核心、`services/` 为平台业务、V2 文档/门禁退场、配置/测试资产归位 | `docs/design/repository-architecture.md` | 已收口（`b09d42822`） |
+
+## R3.5 收口证据
+
+- 实现提交：`b09d42822`（`refactor(runtime-v3): move runtime core into agent and purge V2 history`）
+- `agent/runtime/` 承接原 `services/agent-framework/netsec_agent_framework/runtime_v3/` 全部 V3
+  kernel、harness、能力 pack、工具运行时与事件/证据/报告实现；导入、打包、部署路径与
+  `pyproject.toml` 同步更新；
+- `docs/history`、V2 审计台账/审计清单、V2 单一终止合同与 V2 专用门禁/脚本/测试移出 V3
+  Git（本地归档到 `ref/docs-archive/v2/`）；
+- `configs/runtime-v3/` 与 `configs/shared/` 归位；测试专用清单/基线统一移入
+  `tests/fixtures/runtime-v3/`（`r1-gate.json`、`metrics-baseline.json`、
+  `capability-baseline.json`、`regression-baseline.json`）；
+- T3 全量回归门改为 `unit + guard + scripts/runtime_v3_r1_gate.py + frontend`；
+  `release_gate.py`、V2 closure ledger、V2 capability/history gate 已退场；
+- `skills/` 未改动（外部 V3 能力语料，不属于 V2 工程债）。
+
+验证（clean commit `b09d42822`）：
+
+- `python scripts/runtime_v3_r1_gate.py`：`328 passed`，19/19 golden/fault 全部 passed；
+- `python -m pytest -q tests/guard`：`174 passed`；
+- 定向 API/frontend/CLI/打包/deploy/docs/acceptance/regression/holdout/portable/canonical-ledger
+  测试：`158 passed`；
+- `npm --prefix apps/web run typecheck` 通过；`npm --prefix apps/web run build` 通过且
+  bundle budget check 通过；
+- 未启动 live run；未以 live run 替代离线合同/门禁验收。
 
 ## V3 门禁与证据
 
