@@ -80,6 +80,15 @@ def test_wildcard_domain_scope_does_not_authorize_the_apex_or_suffix_tricks() ->
     assert scope.authorize("https://example.test.evil/app").allowed is False
 
 
+def test_bare_host_scope_authorizes_same_host_any_scheme_port_without_widening() -> None:
+    scope = ScopeEnvelope(("app.example.test",))
+
+    assert scope.authorize("https://app.example.test/").allowed is True
+    assert scope.authorize("http://app.example.test:8080/items").allowed is True
+    assert scope.authorize("https://api.app.example.test/").allowed is False
+    assert scope.authorize("https://notapp.example.test/").allowed is False
+
+
 def test_empty_scope_denies_all_scoped_targets() -> None:
     decision = ScopeEnvelope(()).authorize("https://target.test")
 

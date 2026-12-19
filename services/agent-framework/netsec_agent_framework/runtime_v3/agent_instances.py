@@ -192,6 +192,7 @@ class RuntimeV3AgentInstanceResolver:
             capability_ids=parent_task.capability_ids,
             capability_packs=parent_task.capability_packs,
             agent_profile=resolution.profile,
+            live_context_policy=parent_task.live_context_policy,
             agent_instance_id=child_instance_id,
             parent_agent_instance_id=parent_instance,
             skills=resolution.skills,

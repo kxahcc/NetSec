@@ -109,6 +109,40 @@ passwords, secrets and credentials are not inherited; an explicit provider
 environment may add only the values that provider is authorized to inject.
 Platform model-provider credentials therefore do not become ambient tool input.
 
+## Live context policy
+
+When `agent_profile.target_context=live`, ToolRuntime applies the frozen
+`TaskSpec.live_context_policy` after declared scope authorization and before
+baseline capture, approval, handler execution or mutation recording. A live task
+without an explicit policy receives a frozen conservative default: active
+read-only mutation mode, blocked raw execution, GET/HEAD/OPTIONS methods and no
+authenticated testing.
+
+The policy is evaluated in this order:
+
+1. policy status and absolute UTC time window;
+2. optional policy allow scope (intersected with the Run scope), including project
+   root-domain expansion to exact apex plus subdomain wildcard;
+3. case-insensitive bounded regex `denied_patterns` on the normalized target;
+4. declared HTTP method when the native schema or `effect_policy` exposes one;
+5. conservative destructive score versus `destructive_max_score`;
+6. credential/cookie/auth-bearing native arguments versus `allow_authenticated`;
+7. `raw_execution_mode` for capabilities advertising `raw_execution`, without
+   trusting a CLI basename classifier;
+8. `mutation_mode` for non-raw side effects.
+
+`approval_required` forces operator approval and cannot be overridden by the
+environment's `approval_policy=auto`. `authorized` records a
+`platform_policy` approval bound to target, action hash, scope hash and live
+policy digest. `read_only` blocks non-read-only effects. Live execution always
+retains scope/RoE checks, baseline, compensating rollback, same-path readback,
+explicit deny and environment trust boundaries.
+
+For a live `EffectClass.MUTATING` capability, absence of cleanup support is a
+policy denial before execution. Raw execution modes are `blocked`,
+`approval_required` and `authorized`; they are explicit operator policy, never
+inferred from shell text.
+
 `shell.exec`, `exec.process.run` and `host.process.run` always route through the
 execution-environment process runner. They do not silently fall back to a Host
 shell when a container runner is unavailable. The conservative effect class for

@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from netsec_runtime_v3_contracts import ExecutionEnvironmentSpec
+from netsec_runtime_v3_contracts import ExecutionEnvironmentSpec, LiveContextPolicy
 
 
 class RuntimeV3RunRequest(BaseModel):
@@ -45,6 +45,7 @@ class RuntimeV3RunRequest(BaseModel):
     preset_id: str = Field(default="", max_length=160)
     target_context: Literal["lab", "live", "competition"] = "lab"
     continuity_mode: Literal["single_run", "sustained"] = "single_run"
+    live_context_policy: LiveContextPolicy | None = None
     adapter_id: str = Field(default="", max_length=160)
     environment: ExecutionEnvironmentSpec | None = None
     environment_profile: str = Field(default="", max_length=160)

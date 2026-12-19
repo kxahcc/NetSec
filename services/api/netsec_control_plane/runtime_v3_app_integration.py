@@ -26,6 +26,7 @@ def install_runtime_v3_product_surface(
     model_config_store: Any,
     mcp_config_store: Any,
     skill_registry: Any | None = None,
+    roe_store: Any | None = None,
     owner_resolver: Callable[[Request], tuple[str, bool]],
     mission_locator: Callable[[str], tuple[str, str, str]],
     conversation_locator: Callable[[str], tuple[str, str, str]],
@@ -100,7 +101,11 @@ def install_runtime_v3_product_surface(
 
         engagement = active_store.get_engagement(engagement_id)
         scope_snapshot = engagement.scope_snapshot
-        roots = tuple(str(item) for item in scope_snapshot.allowed_roots if str(item))
+        from .runtime_v3_engagement_scope import expand_engagement_scope_roots
+
+        roots = expand_engagement_scope_roots(
+            tuple(str(item) for item in scope_snapshot.allowed_roots if str(item))
+        )
         if asset_ids:
             assets = {
                 asset.asset_id: asset
@@ -187,6 +192,15 @@ def install_runtime_v3_product_surface(
             requested_targets=scope_targets or ((target,) if target else ()),
             asset_ids=asset_ids,
         )
+        live_policy = None
+        if target_context == "live":
+            from .runtime_v3_live_policy import live_context_policy_for_engagement
+
+            live_policy = live_context_policy_for_engagement(
+                engagement_id,
+                active_store=active_store,
+                roe_store=roe_store,
+            )
         run_id = manager.new_run_id()
         task_id = existing_task_id
         start_metadata = {
@@ -311,6 +325,7 @@ def install_runtime_v3_product_surface(
                     preset_id=preset_id,
                     target_context=target_context,
                     continuity_mode=continuity_mode,
+                    live_context_policy=live_policy,
                     environment=environment,
                     environment_profile=environment_profile,
                     adapter_id=adapter_id,

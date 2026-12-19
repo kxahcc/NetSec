@@ -192,6 +192,7 @@ def test_core_loop_has_no_security_domain_branches_or_tool_sequences() -> None:
         "memory.py",
         "memory_policy.py",
         "memory_store.py",
+        "live_context.py",
         "tool_runtime.py",
         "termination.py",
         "evidence.py",
@@ -225,6 +226,7 @@ def test_runtime_v3_harness_modules_stay_under_mechanical_boundaries() -> None:
         "memory.py": 700,
         "memory_policy.py": 700,
         "memory_store.py": 700,
+        "live_context.py": 500,
     }
     for filename, limit in limits.items():
         lines = (RUNTIME / filename).read_text(encoding="utf-8").splitlines()

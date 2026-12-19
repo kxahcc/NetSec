@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from .models import V3Model, utc_now
+from .base import V3Model, utc_now
 
 
 class MemoryLayer(StrEnum):

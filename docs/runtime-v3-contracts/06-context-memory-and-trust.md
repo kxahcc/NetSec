@@ -122,3 +122,11 @@ H4.2 memory contract:
   source/source_ref, trust, confidence, created/expires time and opaque
   `artifact_refs`; internal memory/source/evidence handles are excluded. Memory
   lives in the dynamic tail and never changes the stable prefix/hash.
+
+Live context projection adds a frozen `ModelVisibleLiveContext` to the stable
+system/task prefix: policy status, allow/deny scopes (redacted), allowed HTTP
+methods, destructive ceiling, authentication flag, mutation/raw modes, approval
+TTL, time window and redacted notes. `policy_id` and `engagement_id` are
+excluded. Because ordinary turns and resume reuse the same frozen policy, the
+prefix remains cache-stable; a policy change requires a new Run and produces a
+new prefix identity.

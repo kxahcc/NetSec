@@ -59,10 +59,13 @@ class InMemoryApprovalGate:
         scope_hash: str = "",
         ttl_seconds: int = 900,
         policy_approved: bool = False,
+        operator_required: bool = False,
     ) -> ApprovalDecision:
         approval_id = self.approval_id(action_hash, target, risk, scope_hash)
         now = self._clock()
-        approved_by_policy = self.auto_approve or policy_approved
+        approved_by_policy = (
+            self.auto_approve or policy_approved
+        ) and not operator_required
         source = "platform_policy" if approved_by_policy else "operator"
         with self._lock:
             stored = self._decisions.get(approval_id)

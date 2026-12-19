@@ -36,6 +36,7 @@ from .action_contract import model_visible_capabilities
 from .artifacts import ArtifactStore
 from .capabilities import CapabilityRegistry, resolve_effect_class
 from .context import _redact, _redact_payload
+from .live_context import evaluate_live_context
 from .scope import PolicyEngine
 
 
@@ -334,9 +335,31 @@ class ToolRuntime:
             ).encode("utf-8")
         ).hexdigest()
         effect_class = resolve_effect_class(capability, arguments)
+        live_decision = evaluate_live_context(
+            task=task,
+            capability=capability,
+            arguments=arguments,
+            target=policy.normalized_target,
+            effect_class=effect_class,
+            scope_hash=self.policy.scope_hash,
+        )
+        if not live_decision.allowed:
+            return self._policy_error(
+                run_id,
+                step,
+                capability_id,
+                live_decision.reason,
+                payload={
+                    "effect_class": effect_class.value,
+                    "live_policy": live_decision.audit_payload(),
+                },
+            )
         cleanup_required = bool(
-            effect_class != EffectClass.READ_ONLY
-            and capability.metadata.get("requires_cleanup", True) is not False
+            (
+                effect_class != EffectClass.READ_ONLY
+                and capability.metadata.get("requires_cleanup", True) is not False
+            )
+            or live_decision.force_cleanup
         )
         rollback_for: MutationRecord | None = None
         baseline: Observation | None = None
@@ -385,20 +408,32 @@ class ToolRuntime:
         approval_required = (
             effect_class != EffectClass.READ_ONLY
             or capability.risk in {"high", "critical"}
+            or live_decision.requires_approval
         )
         approval: ApprovalDecision | None = None
+        approval_scope_hash = self.policy.scope_hash
         if approval_required:
             access_policy = self._access_policy(task)
             policy_approved = bool(
                 access_policy.authorization_mode == "open"
                 and is_resident_base_capability(capability)
             )
+            operator_required = False
+            if live_decision.applied:
+                policy_approved = live_decision.platform_approved
+                operator_required = live_decision.operator_required
+                approval_scope_hash = (
+                    live_decision.approval_scope_hash
+                    or self.policy.scope_hash
+                )
             approval = self.approvals.request(
                 action_hash=action_hash,
                 target=policy.normalized_target,
                 risk=capability.risk,
-                scope_hash=self.policy.scope_hash,
+                scope_hash=approval_scope_hash,
+                ttl_seconds=live_decision.approval_ttl_seconds,
                 policy_approved=policy_approved,
+                operator_required=operator_required,
             )
             if approval.status != "approved":
                 pending_approval = Observation(
@@ -419,7 +454,7 @@ class ToolRuntime:
                         "approval_target": policy.normalized_target,
                         "approval_risk": capability.risk,
                         "approval_source": approval.source,
-                        "approval_scope_hash": self.policy.scope_hash,
+                        "approval_scope_hash": approval_scope_hash,
                         "approval_expires_at": (
                             approval.expires_at.isoformat()
                             if approval.expires_at
@@ -427,6 +462,15 @@ class ToolRuntime:
                         ),
                     },
                 )
+                if live_decision.applied:
+                    pending_approval = pending_approval.model_copy(
+                        update={
+                            "payload": {
+                                **pending_approval.payload,
+                                "live_policy": live_decision.audit_payload(),
+                            }
+                        }
+                    )
                 return pending_approval.model_copy(
                     update={
                         "payload": {
@@ -458,6 +502,8 @@ class ToolRuntime:
         )
         payload = dict(observation.payload)
         payload["effect_class"] = effect_class.value
+        if live_decision.applied:
+            payload["live_policy"] = live_decision.audit_payload()
         if capability_id == "capability.search" and observation.status == "ok":
             relevant_capabilities = {
                 str(capability.get("capability_id") or "")
@@ -552,7 +598,7 @@ class ToolRuntime:
                     "approval_target": policy.normalized_target,
                     "approval_risk": capability.risk,
                     "approval_source": approval.source,
-                    "approval_scope_hash": self.policy.scope_hash,
+                    "approval_scope_hash": approval_scope_hash,
                     "approval_expires_at": (
                         approval.expires_at.isoformat()
                         if approval.expires_at
@@ -1232,6 +1278,31 @@ class ToolRuntime:
             source_capability=capability_id,
             trust_level="capability",
             summary=str(summary)[:4000],
+        )
+
+    @classmethod
+    def _policy_error(
+        cls,
+        run_id: str,
+        step: int,
+        capability_id: str,
+        summary: str,
+        *,
+        payload: Mapping[str, Any],
+    ) -> Observation:
+        observation = cls._error(
+            run_id,
+            step,
+            capability_id,
+            ActionErrorCode.POLICY_BLOCKED,
+            summary,
+        )
+        return observation.model_copy(
+            update={
+                "kind": "policy_blocked",
+                "trust_level": "platform",
+                "payload": dict(payload),
+            }
         )
 
 

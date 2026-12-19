@@ -43,6 +43,9 @@ This directory contains maintained design documents that support the root
 - `h-m5-competition-headless-design.md`: H5.1 design for competition execution
   selection, multi-Role delegation, official evaluator feedback, resumable
   paused sessions, persistent deadlines and the bounded result bundle.
+- `h-m5-live-context-sustained-design.md`: H5.2 design for frozen live-context
+  RoE policy, mutation/raw approval, baseline/cleanup enforcement, model-visible
+  policy projection and live `single_run`/`sustained` composition.
 - `capability-result-test-matrix.md`: R0 capability/result/pages/test matrix
   connecting domain providers, structured results and verification layers.
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent

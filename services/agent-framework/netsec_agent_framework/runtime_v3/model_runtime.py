@@ -317,6 +317,11 @@ class ProviderNativeModelCall:
             "outcome_kind": context.outcome_kind,
             "success_conditions": context.success_conditions,
             "requires_official_submission": context.requires_official_submission,
+            "live_context": (
+                context.live_context.model_dump(mode="json")
+                if context.live_context is not None
+                else None
+            ),
             "agent_profile": (
                 context.agent_profile.model_dump(mode="json")
                 if context.agent_profile is not None

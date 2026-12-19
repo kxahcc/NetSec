@@ -26,10 +26,18 @@ class _Target:
     path: str
     network: ipaddress.IPv4Network | ipaddress.IPv6Network | None = None
     wildcard_suffix: str = ""
+    host_only: bool = False
 
 
 def _target(value: str) -> _Target:
     raw = value.strip()
+    host_only = bool(
+        raw
+        and "://" not in raw
+        and "/" not in raw
+        and ":" not in raw
+        and not raw.startswith("*.")
+    )
     if "://" not in raw:
         try:
             network = ipaddress.ip_network(raw, strict=False)
@@ -64,6 +72,7 @@ def _target(value: str) -> _Target:
         port=port,
         path=path,
         wildcard_suffix=(host[2:] if host.startswith("*.") else ""),
+        host_only=host_only,
     )
 
 
@@ -104,6 +113,13 @@ class ScopeEnvelope:
         except ValueError as exc:
             return PolicyDecision(False, str(exc))
         for allowed in self._targets:
+            if allowed.host_only:
+                if allowed.host != candidate.host:
+                    continue
+                return PolicyDecision(
+                    True,
+                    normalized_target=_canonical_target(candidate, raw=value),
+                )
             if allowed.network is not None:
                 if candidate.network is not None:
                     if not candidate.network.subnet_of(allowed.network):

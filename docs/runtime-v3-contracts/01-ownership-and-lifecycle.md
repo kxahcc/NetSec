@@ -17,6 +17,12 @@
 
 No module writes another owner's fact directly.
 
+For `target_context=live`, the frozen `TaskSpec.live_context_policy` is part of the
+platform-owned Run contract. A child AgentInstance inherits the exact policy; it
+cannot widen scope or weaken mutation/raw/authentication controls. Resume compares
+the requested policy with the stored policy and rejects drift as a Run identity
+conflict rather than re-querying a newer project RoE.
+
 ## Lifecycle
 
 ```

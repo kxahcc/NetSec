@@ -89,6 +89,14 @@ from .memory_contracts import (
     MemoryRecord,
     MemoryTrustStatus,
 )
+from .live_context_contracts import (
+    LIVE_CONTEXT_POLICY_SCHEMA_VERSION,
+    LiveContextPolicy,
+    LiveMutationMode,
+    LivePolicyStatus,
+    LiveRawExecutionMode,
+    ModelVisibleLiveContext,
+)
 from .base_tools import (
     RESIDENT_BASE_CAPABILITY_IDS,
     environment_support_reason,
@@ -148,6 +156,12 @@ __all__ = [
     "MemoryLayer",
     "MemoryRecord",
     "MemoryTrustStatus",
+    "LIVE_CONTEXT_POLICY_SCHEMA_VERSION",
+    "LiveContextPolicy",
+    "LiveMutationMode",
+    "LivePolicyStatus",
+    "LiveRawExecutionMode",
+    "ModelVisibleLiveContext",
     "MutationRecord",
     "Observation",
     "ObservationView",

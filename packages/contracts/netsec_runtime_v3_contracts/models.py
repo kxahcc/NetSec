@@ -2,21 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Iterable, Literal, Mapping
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
+from .base import V3Model, utc_now
 from .base_tools import is_resident_base_capability
-
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-class V3Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+from .live_context_contracts import LiveContextPolicy, ModelVisibleLiveContext
 
 
 _WORKFLOW_METADATA_KEYS = frozenset(
@@ -828,6 +822,7 @@ class TaskSpec(V3Model):
     adapter_id: str = ""
     environment_id: str = ""
     outcome_contract: OutcomeContract | None = None
+    live_context_policy: LiveContextPolicy | None = None
     allowed_actions: tuple[ActionKind, ...] = Field(default_factory=tuple)
     delegation_depth: int = Field(default=0, ge=0, le=4)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -995,6 +990,7 @@ class TaskAdapterSpec(V3Model):
     capability_ids: tuple[str, ...] = Field(default_factory=tuple)
     capability_packs: tuple[str, ...] = Field(default_factory=tuple)
     agent_profile: AgentProfileSpec | None = None
+    live_context_policy: LiveContextPolicy | None = None
     skills: tuple[SkillManifest, ...] = Field(default_factory=tuple)
     outcome_contract: OutcomeContract
     evaluator: EvaluatorContract | None = None
@@ -1036,6 +1032,7 @@ class TaskAdapterSpec(V3Model):
             capability_ids=self.capability_ids,
             capability_packs=self.capability_packs,
             agent_profile=self.agent_profile,
+            live_context_policy=self.live_context_policy,
             skills=self.skills,
             adapter_id=self.adapter_id,
             environment_id=self.environment_id,
@@ -1355,6 +1352,7 @@ class ModelVisibleContext(V3Model):
     available_capability_groups: tuple[str, ...] = Field(default_factory=tuple)
     active_capabilities: tuple[str, ...] = Field(default_factory=tuple)
     latest_evaluator_feedback: ModelVisibleEvaluatorFeedback | None = None
+    live_context: ModelVisibleLiveContext | None = None
     workboard: ContextWorkboard = Field(default_factory=ContextWorkboard)
     guidance: tuple[str, ...] = Field(default_factory=tuple)
 

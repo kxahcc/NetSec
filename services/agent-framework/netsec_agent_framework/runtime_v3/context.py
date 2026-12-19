@@ -22,6 +22,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from .capabilities import capabilities_after_preflight
+from .live_context import model_visible_live_context
 from .prompt_composer import PromptComposer
 from .task_context_projection import task_outcome_projection, task_scope_values
 
@@ -362,6 +363,7 @@ class RuntimeV3ContextBuilder:
         profile = task.agent_profile
         active_skills = _active_skills(task)
         available_roles = self._available_roles(task)
+        live_context = model_visible_live_context(task)
         scope_targets = tuple(
             _redact(item)
             for item in task_scope_values(
@@ -412,6 +414,16 @@ class RuntimeV3ContextBuilder:
                 sort_keys=True,
                 separators=(",", ":"),
             ),
+            "live_context": (
+                json.dumps(
+                    live_context.model_dump(mode="json"),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                if live_context is not None
+                else ""
+            ),
         }
         return {key: _redact(value) for key, value in prefix.items()}
 
@@ -432,6 +444,7 @@ class RuntimeV3ContextBuilder:
     ) -> ModelVisibleContext:
         outcome = task_outcome_projection(task)
         profile = task.agent_profile
+        live_context = model_visible_live_context(task)
         active_skills = _active_skills(task)
         dynamic_skills = _runtime_activated_skills(
             observations,
@@ -700,6 +713,7 @@ class RuntimeV3ContextBuilder:
                 item.capability_id for item in active_capabilities
             ),
             latest_evaluator_feedback=evaluator_feedback,
+            live_context=live_context,
             workboard=ContextWorkboard(
                 open_observation_count=len(recent),
                 latest_error=latest_error,

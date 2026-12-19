@@ -5530,6 +5530,68 @@ AgentInstance provenance 与指标 bundle。本轮只补这些合同缺口，不
 - `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
   contracts：`58 passed`；Ruff、compileall、`git diff --check` 通过；未使用 live run 做集成调试。
 
+### R287 H5.2 Live Context Policy、RoE 审批/变更清理与 Sustained 组合收口（2026-12-19）
+
+H5.2 的根因不是再给 `target_context=live` 加一个模型提示，而是旧 V3 只把 `live` 存成
+AgentProfile 标签：Runtime/ToolRuntime 没有 typed RoE 合同；环境级 `approval_policy=auto` 可能越过
+项目风险模式自动批准写操作；raw shell/process 仅依赖 argv basename 分类；Project `root_domains`
+未展开 apex+subdomain，且 V3 `ScopeEnvelope` 会拒绝正常 HTTPS；Sustained Operation 虽已有审批等待、
+清理阻断和接管，却没有把 live 授权、审批来源、cleanup 与恢复绑定到同一冻结策略。
+
+实现内容：
+
+- 合同：新增 `LiveContextPolicy`、`LiveMutationMode`、`LiveRawExecutionMode`、
+  `ModelVisibleLiveContext`（`netsec.runtime_v3_live_policy/1`）；字段覆盖 policy status、
+  allow scope、bounded regex deny、allowed HTTP methods、destructive ceiling、authenticated、
+  mutation/raw 模式、UTC 时间窗、approval TTL 与 notes；`TaskSpec`/`TaskAdapterSpec` 可冻结
+  policy。新 `contracts/base.py` 统一 V3Model，避免 models 与新合同循环依赖；
+- ToolRuntime 执行：`evaluate_live_context` 在 scope 授权之后、baseline/审批/执行之前按固定顺序检查
+  status→time window→scope→regex deny→declared method→destructive score→auth→raw/mutation；
+  未声明 policy 的 live task 使用只读/raw blocked/GET-HEAD-OPTIONS/无 auth/score=1 的保守默认；
+  `raw_execution` 能力不再信任 argv basename 分类，只按显式 raw mode 决定 blocked / operator /
+  platform authorized；
+- 审批与变更清理：`approval_required` 通过新 `operator_required` 强制等待 operator，即使环境自动
+  审批为真；`authorized` 由平台记录 `platform_policy`，审批 scope hash 绑定 live policy digest；
+  Kernel 手工审批事件补齐 `source`；live MUTATING 能力缺 cleanup support 时提前拒绝，允许的写操作
+  仍强制 baseline→compensating rollback→同路径 readback，pending mutation 阻断终态与 Sustained
+  续 Run；
+- scope/deny 修正：`ScopeEnvelope` 支持裸 host exact scope 跨 scheme/port，但不隐式扩到子域；
+  产品适配器把 Project root domain 明确展开为 apex+`*.domain`，且 full URL/CIDR/IP 保持精确。
+  policy allow/deny scope 对 network、resource 与 workspace 目标都构成与 Run scope 的交集；任何显式
+  未知 HTTP method 或空 method（按能力默认 GET）都不能绕过 method allowlist。RoE `denied_patterns`
+  保持 bounded regex 语义并在 LiveContextPolicy 构造时校验；
+- 冻结/继承/恢复：RunManager 在创建 TaskSpec 前解析并冻结 policy，子 AgentInstance 精确继承，
+  resume 将请求 policy 与已存 policy 比对并产生 `RunIdentityConflict`；Sustained Operation 的
+  `run_template` 持久化 policy，后续 Run、审批恢复与重启接管都继续使用原策略；
+- 审计与 context：ToolRuntime 观察和审批 payload 记录 live policy audit 结果；Context 在稳定前缀
+  投影无 policy_id/engagement_id 的 `ModelVisibleLiveContext`，notes 脱敏，普通轮次与 resume 前缀
+  稳定，policy 改变会改变 Prefix identity 并要求新 Run；
+- 产品入口：新增 `runtime_v3_live_policy.py`，从 active RoE 与 `risk_mode` 确定性映射
+  safe→read_only/raw blocked、manual→operator approval、open→platform authorized；缺失 active RoE
+  时仍按项目 scope/risk mode 生成保守 mutation 姿态，但 raw execution 始终 blocked，并把 policy
+  注入通过 engagement 启动的 `RuntimeV3RunRequest`；app wiring 传入 active RoE store；
+- 工程边界：`runtime_v3/live_context.py` 462 行、`live_context_contracts.py` 134 行、
+  `runtime_v3_live_policy.py` 127 行、`runtime_v3_engagement_scope.py` 35 行，均设置机械上限；
+  H5.2 测试拆为 runtime-policy/sustained 两组与共享 fixture 模块，避免单文件膨胀。
+
+定向验证：
+
+- 新增 `test_runtime_v3_live_context_h52.py`（6 个用例）：保守默认阻断 mutation/raw/auth/窗口、
+  环境 auto 不得覆盖 manual、未知/空 method 不得绕过 allowlist、resource policy scope 收窄与
+  destructive score/auth 错误原因及合同校验、raw 三模式、
+  authorized 写操作完整 baseline/rollback/readback、Context 稳定前缀与父子 policy 继承；
+- 新增 `test_runtime_v3_live_sustained_h52.py`（3 个用例）：active RoE/risk mode 映射与 root domain
+  展开；真实 RunManager+SustainedOperationCoordinator 双审批、清理验证、重新打开 SQLite 与重建
+  Manager 的恢复、续 Run policy 继承及改 policy resume 拒绝；模块规模门禁；
+- 扩容 `test_runtime_v3_scope_policy.py` 覆盖裸 host scope 不扩大子域；受影响范围
+  H5.2 + scope/API/execution/kernel/tool-runtime/approval/sustained/context/compaction/
+  agent-instance/memory/contracts/architecture 回归：`250 passed, 1 skipped`；
+- Runtime V3 全量（排除既有 RSA 时序断言后）：`797 passed, 2 skipped`；全量执行中
+  `test_running_session_manifest_is_recovered_after_restart` 在 CPU 争用下超过原 20 秒等待，单独
+  复验该恢复测试与 RSA 测试均通过（`2 passed in 7.72s`）；本轮未以 live run 作为集成调试器；
+- `tests/guard`：`187 passed`；docs layout / requirement ledger / plan & architecture / migration
+  contracts：`58 passed`；Ruff、compileall、`git diff --check` 通过；未以 live run 作为集成调试器。
+
 ### R234 Reporting DTO 与持久化读取边界拆分（2026-12-13）
 
 `reporting.py` 仍同时承载报告 DTO、旧 snapshot 兼容、事实投影、正文生成和 Markdown

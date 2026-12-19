@@ -2935,6 +2935,7 @@ class AgentKernel:
             {
                 "approval_id": approval_id,
                 "decision": decision.status,
+                "source": decision.source,
                 "scope_hash": decision.scope_hash,
                 "expires_at": (
                     decision.expires_at.isoformat()

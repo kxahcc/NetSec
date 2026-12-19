@@ -49,6 +49,10 @@ from netsec_agent_framework.runtime_v3.sustained_operation import (
     SustainedOperationSnapshot,
     SustainedOperationSpec,
 )
+from netsec_agent_framework.runtime_v3.live_context import (
+    live_policy_matches_stored,
+    resolve_task_live_context_policy,
+)
 from netsec_agent_framework.runtime_v3.execution_limits import (
     remaining_timeout_seconds,
 )
@@ -232,6 +236,8 @@ def _validate_stored_run_request(task: TaskSpec, request: RuntimeV3RunRequest) -
         mismatches.append("resource_scope_targets")
     if request.capability_packs and request.capability_packs != task.capability_packs:
         mismatches.append("capability_packs")
+    if not live_policy_matches_stored(task, request.live_context_policy):
+        mismatches.append("live_context_policy")
     if request.adapter_id != task.adapter_id:
         mismatches.append("adapter_id")
     profile = task.agent_profile
@@ -1182,6 +1188,12 @@ class RuntimeV3RunManager:
             from netsec_v2_contracts import ContractViolation
 
             raise ContractViolation(str(exc)) from exc
+        live_policy = resolve_task_live_context_policy(
+            task,
+            requested=request.live_context_policy,
+        )
+        if live_policy is not None:
+            task = task.model_copy(update={"live_context_policy": live_policy})
         if not task.agent_instance_id:
             task = task.model_copy(update={"agent_instance_id": f"{run_id}-root"})
         if task.metadata.get("hydrate_skills_from_registry") is True:
@@ -1365,6 +1377,7 @@ class RuntimeV3RunManager:
                 if profile is not None and profile.continuity_mode is not None
                 else "single_run"
             ),
+            live_context_policy=task.live_context_policy,
             adapter_id=task.adapter_id,
             environment=(
                 ExecutionEnvironmentSpec.model_validate(environment_raw)

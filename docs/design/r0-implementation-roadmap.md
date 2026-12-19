@@ -1,6 +1,6 @@
 # NetSec Agent V3 R0 收口与实施路线追踪
 
-状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1–H3.2、H4.1–H4.2、H5.1 已实现并验证；其余 R1 任务为 TODO）。
+状态：R0 已冻结；R1 进行中（H1.1–H1.3、H2.1–H2.3、H3.1–H3.2、H4.1–H4.2、H5.1–H5.2 已实现并验证；其余 R1 任务为 TODO）。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -73,7 +73,7 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 | H4.1 | AgentInstance ContextBuilder：稳定前缀、追加历史、动态尾部、artifact/evidence 指针、checkpoint 压缩 | H2.1/H3.1 | `h-m4-context-compaction-design.md`；前缀 hash、append-only、压缩/恢复、cache >=90% 回放测试 | VERIFIED |
 | H4.2 | 四层 Memory、写入/召回/可信提升/过期删除、竞赛关闭跨 Run、跨项目隔离 | H2.1 | `h-m4-memory-isolation-design.md`；隔离/污染/提升/删除/恢复/secret 测试 | VERIFIED |
 | H5.1 | Competition headless 自动读题-调度-提交-官方反馈闭环、结果 bundle、隔离/时限/重启 | H2,H3,H4, competition contracts | 多 Role 竞赛 golden trace、fake evaluator accepted/pending/rejected、隔离/恢复测试 | VERIFIED |
-| H5.2 | `target_context=live` 评估/作业路径：RoE/审批/change/cleanup、single_run 与 sustained 组合 | H2,H3,H4 | live context policy、持续作业/审批/清理/恢复 golden trace | TODO |
+| H5.2 | `target_context=live` 评估/作业路径：RoE/审批/change/cleanup、single_run 与 sustained 组合 | H2,H3,H4 | live context policy、持续作业/审批/清理/恢复 golden trace | VERIFIED |
 | H6.1 | Harness 指标：cache、context、active tools、delegation quality、memory isolation、recovery | H2–H5 | 指标采样、阈值/回归测试、报告 | TODO |
 | H6.2 | Golden trace/fault injection 汇总与 R1 门禁 | H1–H6.1 | 离线全套测试、无 live；所有未决失败登记 | TODO |
 
@@ -83,7 +83,8 @@ R0 退出条件：设计文档与 Runtime V3 contracts 无原则冲突；核心�
 [`h-m3-progressive-disclosure-design.md`](h-m3-progressive-disclosure-design.md)、
 [`h-m4-context-compaction-design.md`](h-m4-context-compaction-design.md)、
 [`h-m4-memory-isolation-design.md`](h-m4-memory-isolation-design.md)、
-[`h-m5-competition-headless-design.md`](h-m5-competition-headless-design.md)。
+[`h-m5-competition-headless-design.md`](h-m5-competition-headless-design.md)、
+[`h-m5-live-context-sustained-design.md`](h-m5-live-context-sustained-design.md)。
 截至 2026-12-18，H1.1–H1.3 与 H2.1–H2.2 已按这些设计实现并通过定向与 Runtime V3 回归测试；
 H2.3 已由最小协调器实现：Operation Store 只保存协调状态和租约，RunManager 负责
 start/resume/pause/cancel，RunEvent/checkpoint 继续是执行与终态真相。`revision` 作为 fencing
@@ -137,6 +138,19 @@ workspace seed；pending evaluator 不再伪装为终态 partial，重启恢复�
 Run 指标与结果路径，不复制 secret、原始提交或完整 transcript。实现按职责拆为
 `headless.py`、`headless_providers.py`、`challenge_process_runner.py`、`challenge_session.py`、
 `competition.py` 与 `competition_bundle.py`，并新增机械规模门禁；验证结果见 R286。
+
+H5.2 已完成 live context 收口：`TaskSpec.live_context_policy` 冻结每个 live Run 的状态、目标
+allow/deny scope、允许 HTTP 方法、destructive ceiling、认证许可、时间窗、mutation/raw execution
+模式、审批 TTL 与备注；未显式声明时采用只读、raw blocked、无认证、低 destructive ceiling 的保守
+默认。ToolRuntime 在 baseline/审批/执行之前统一评估 policy status、时间窗、项目根域展开后的 scope、
+bounded regex deny pattern、方法、score、认证与 raw execution；`approval_required` 即使环境为
+`approval_policy=auto` 也必须等待 operator，`authorized` 仅由平台在 RoE 内记录
+`platform_policy`。live 目标写操作仍强制 baseline→compensating rollback→同路径 readback，
+子 AgentInstance 继承同一冻结 policy，Manager 拒绝以变更后的 policy 恢复既有 Run；产品入口从
+Project RoE + `risk_mode` 确定性编译 policy。Context 在稳定前缀中投影无内部句柄的
+`ModelVisibleLiveContext`。single_run 与 Sustained Operation 使用同一合同，持续作业的审批、
+清理、暂停恢复和续 Run golden trace 均已闭合。设计见
+`h-m5-live-context-sustained-design.md`；验证结果见 R287。
 
 R1 退出条件：上述任务全部 `VERIFIED`，离线 golden trace、故障注入、恢复、缓存/上下文/记忆/隔离门禁通过；
 不改产品页面代码、不启动 live run 直到 R1 门禁通过。
