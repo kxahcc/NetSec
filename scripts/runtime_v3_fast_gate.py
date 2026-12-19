@@ -101,6 +101,7 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/unit/test_runtime_v3_capability_results.py",
             "tests/unit/test_runtime_v3_project_read_model.py",
             "tests/unit/test_runtime_v3_product_api.py",
+            "tests/unit/test_create_app_smoke.py",
         ),
     ),
     (

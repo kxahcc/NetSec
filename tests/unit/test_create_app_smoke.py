@@ -73,7 +73,11 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # The V3 role-model catalog endpoint (`/model-provider/v3-roles`) is a
 # deliberate product capability: it exposes the V3 core + domain roles and
 # their resolved profiles to Settings without reviving the V2 role list.
-_EXPECTED_ROUTE_COUNT = 348
+# R2 adds one included product router for project/WorkSession/read-model APIs.
+# Its individual endpoints and authorization boundaries are asserted by
+# test_runtime_v3_product_api.py, so the included-router drift alarm advances
+# once for the new product surface.
+_EXPECTED_ROUTE_COUNT = 349
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
