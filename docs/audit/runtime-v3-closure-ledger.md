@@ -11,11 +11,13 @@
 | R1 | Runtime V3 Kernel、Harness、工具运行时、上下文压缩、四层记忆、竞赛/持续运行、指标与 golden/fault 门 | `docs/runtime-v3-contracts/12-21`、`docs/design/h-m*` | 已收口 |
 | R2 | 产品数据基础：Project、不可变配置快照、WorkSession、资源策略、能力结果归一化与项目读模型 | `docs/design/r2-product-data-foundation-design.md` | 已收口 |
 | R3 | 统一产品工作台：项目管理、专业模式、项目任务、Agent Chat、EvaluatorTrace、AgentTree | `docs/design/r3-product-workbench-design.md` | 已收口 |
-| R3.5 | 项目级仓库与架构整理：`agent/runtime` 为 V3 核心、`services/` 为平台业务、V2 文档/门禁退场、配置/测试资产归位 | `docs/design/repository-architecture.md` | 已收口（`b09d42822`） |
+| R3.5 | 项目级仓库与架构整理：`agent/runtime` 为 V3 核心、`services/` 为平台业务、V2 文档/门禁退场、配置/测试资产归位 | `docs/design/repository-architecture.md` | 已收口（最终代码提交 `f5d3e8bd2`） |
 
 ## R3.5 收口证据
 
-- 实现提交：`b09d42822`（`refactor(runtime-v3): move runtime core into agent and purge V2 history`）
+- 主体实现提交：`b09d42822`（`refactor(runtime-v3): move runtime core into agent and purge V2 history`）；
+  远端验收中暴露的两个收尾修复：`5ffc6263e`（移除 requirement ledger 对未跟踪 runtime
+  产物的引用）、`f5d3e8bd2`（portable bundle 补入 `presets.yaml`，确保可独立运行）；
 - `agent/runtime/` 承接原 `services/agent-framework/netsec_agent_framework/runtime_v3/` 全部 V3
   kernel、harness、能力 pack、工具运行时与事件/证据/报告实现；导入、打包、部署路径与
   `pyproject.toml` 同步更新；
@@ -28,7 +30,7 @@
   `release_gate.py`、V2 closure ledger、V2 capability/history gate 已退场；
 - `skills/` 未改动（外部 V3 能力语料，不属于 V2 工程债）。
 
-验证（clean commit `b09d42822`）：
+本地验证：
 
 - `python scripts/runtime_v3_r1_gate.py`：`328 passed`，19/19 golden/fault 全部 passed；
 - `python -m pytest -q tests/guard`：`174 passed`；
@@ -36,6 +38,15 @@
   测试：`158 passed`；
 - `npm --prefix apps/web run typecheck` 通过；`npm --prefix apps/web run build` 通过且
   bundle budget check 通过；
+- 最终代码提交 `f5d3e8bd2` 上再次执行 `runtime_v3_r1_gate.py`：`328 passed`、19/19 golden/fault。
+
+Kali 远端验证（`/home/kali/netsec` 已同步到 `f5d3e8bd2`，工作区 clean）：
+
+- `scripts/runtime_v3_r1_gate.py`：`328 passed`、19/19 golden/fault；
+- portable bundle / headless / acceptance report / release regression gate / docs layout /
+  acceptance entrypoint / requirement ledger 定向测试：`33 passed`；
+- `npm --prefix apps/web run typecheck` 通过；远端 editable install 已按新
+  `pyproject.toml`（`agent.runtime`）刷新；
 - 未启动 live run；未以 live run 替代离线合同/门禁验收。
 
 ## V3 门禁与证据
