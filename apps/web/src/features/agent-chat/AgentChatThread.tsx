@@ -10,6 +10,7 @@ import {
   runtimeV3ToneColor,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { formatTimestamp } from "../../product/time-format";
 import type { ProductRunBrief, WorkSessionView } from "../../types/product-v3";
 import type { RuntimeV3RunViewModel } from "../../types/runtime-v3";
@@ -62,7 +63,7 @@ export function AgentChatThread({
           type="error"
           showIcon
           message={L("r3.state.failedTitle")}
-          description={error.message}
+          description={userFacingErrorMessage(error, L)}
           action={<Button size="small" onClick={onRetry}>{L("r3.common.retry")}</Button>}
         />
       ) : null}

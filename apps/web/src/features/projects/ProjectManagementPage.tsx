@@ -20,6 +20,7 @@ import { ProductLoadingPanel, ProductMessagePanel, ProductRetryPanel } from "../
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Badge } from "../../components/ui";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
 import { projectResourceLabel } from "../../product/resource-labels";
@@ -33,28 +34,9 @@ import { ProjectFormDrawer, type ProjectFormSubmission } from "./ProjectFormDraw
 import { ProjectMaterialsPanel } from "./ProjectMaterialsPanel";
 import { ProjectOverviewPanel } from "./ProjectOverviewPanel";
 import { ProjectResourcePolicyDrawer } from "./ProjectResourcePolicyDrawer";
+import { configReasonLabel } from "./project-config-reasons";
 
 const { Text, Paragraph } = Typography;
-const BUILTIN_REASON_KEYS: Record<string, string> = {
-  "project configuration initialized": "r3.projects.reason.initialized",
-  "project created": "r3.projects.reason.created",
-  "assessment focus updated": "r3.projects.reason.assessmentFocusUpdated",
-  "assessment focus updated from project overview": "r3.projects.reason.assessmentFocusUpdated",
-  "assessment focus updated from project management": "r3.projects.reason.assessmentFocusUpdated",
-  "project authorization updated": "r3.projects.reason.authorizationUpdated",
-  "project authorization updated from project management": "r3.projects.reason.authorizationUpdated",
-  "project resource policy update": "r3.projects.reason.resourcePolicyUpdated",
-  "project resource policy updated": "r3.projects.reason.resourcePolicyUpdated",
-  "project resource policy updated from project management": "r3.projects.reason.resourcePolicyUpdated",
-  "scope expanded": "r3.projects.reason.scopeExpanded",
-  "project scope expanded": "r3.projects.reason.scopeExpanded",
-  "project updated": "r3.projects.reason.updated",
-};
-
-function configReasonLabel(L: (key: string) => string, reason: string): string {
-  const key = BUILTIN_REASON_KEYS[reason.trim().toLowerCase()];
-  return key ? L(key) : reason;
-}
 
 function resourceModeLabel(L: (key: string) => string, policy: ProductResourcePolicy, category: keyof ProductResourcePolicy): string {
   if (category === "schema_version") return "";
@@ -227,7 +209,7 @@ export function ProjectManagementPage({
       {projectsQuery.isError ? (
         <ProductRetryPanel
           title={L("r3.projects.listEmpty")}
-          description={(projectsQuery.error as Error).message}
+          description={userFacingErrorMessage(projectsQuery.error, L)}
           retryLabel={L("r3.common.retry")}
           onRetry={() => void projectsQuery.refetch()}
         />
@@ -350,7 +332,7 @@ export function ProjectManagementPage({
                       type="warning"
                       showIcon
                       message={L("r3.projects.resourceLoadFailed")}
-                      description={(resourceOptionsQuery.error as Error).message}
+                      description={userFacingErrorMessage(resourceOptionsQuery.error, L)}
                       action={<Button size="small" onClick={() => void resourceOptionsQuery.refetch()}>{L("r3.common.retry")}</Button>}
                     />
                   ) : (
@@ -396,7 +378,7 @@ export function ProjectManagementPage({
                       type="warning"
                       showIcon
                       message={L("r3.projects.overviewFailed")}
-                      description={(readModelQuery.error as Error).message}
+                      description={userFacingErrorMessage(readModelQuery.error, L)}
                       action={<Button size="small" onClick={() => void readModelQuery.refetch()}>{L("r3.common.retry")}</Button>}
                     />
                   ) : readModel ? (

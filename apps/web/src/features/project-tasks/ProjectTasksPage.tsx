@@ -21,6 +21,7 @@ import {
   runtimeV3ToneColor,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import {
   consumeSelectedRun,
   rememberSelectedWorkSession,
@@ -225,7 +226,7 @@ export function ProjectTasksPage({
               type="error"
               showIcon
               message={L("r3.state.failedTitle")}
-              description={(tasksQuery.error as Error).message}
+              description={userFacingErrorMessage(tasksQuery.error, L)}
               action={<Button size="small" onClick={() => void tasksQuery.refetch()}>{L("r3.common.retry")}</Button>}
             />
           ) : null}

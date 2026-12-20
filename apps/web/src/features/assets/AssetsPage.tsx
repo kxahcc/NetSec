@@ -16,6 +16,7 @@ import {
   runtimeV3CapabilityLabel,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { formatCount, formatPercent } from "../../product/number-format";
 import { observedText } from "../../product/observed-value";
 import { productApi } from "../../product/product-api";
@@ -184,7 +185,7 @@ export function AssetsPage({
           type="warning"
           showIcon
           message={L("r4.assets.relationsUnavailable")}
-          description={(relationsQuery.error as Error).message}
+          description={userFacingErrorMessage(relationsQuery.error, L)}
           action={<Button size="small" onClick={() => void relationsQuery.refetch()}>{L("r3.common.retry")}</Button>}
         />
       ) : null}
@@ -391,7 +392,7 @@ export function AssetsPage({
                 key: "relations",
                 label: `${L("r4.assets.tabRelations")} · ${formatCount(relationProjection?.total || 0)}`,
                 children: relationsQuery.isLoading ? <ProductLoadingPanel label={L("r3.state.loadingTitle")} />
-                  : relationsQuery.isError ? <ProductMessagePanel tone="warning" title={L("r4.assets.relationsUnavailable")} description={(relationsQuery.error as Error).message} />
+                  : relationsQuery.isError ? <ProductMessagePanel tone="warning" title={L("r4.assets.relationsUnavailable")} description={userFacingErrorMessage(relationsQuery.error, L)} />
                     : <ProductRelationPanel relations={relations} truncated={Boolean(relationProjection?.truncated)} total={relationProjection?.total || 0} onInspect={setSelectedRelation} />,
               },
             ]}

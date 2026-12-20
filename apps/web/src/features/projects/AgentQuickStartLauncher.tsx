@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
 import type { AssessmentTemplateView, ProductView } from "../../types/product-v3";
@@ -41,7 +42,7 @@ export function AgentQuickStartLauncher({
         type="warning"
         showIcon
         message={L("r4.agentQuickStart.unavailable")}
-        description={(templatesQuery.error as Error).message}
+        description={userFacingErrorMessage(templatesQuery.error, L)}
       />
     );
   }

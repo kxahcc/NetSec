@@ -9,6 +9,7 @@ import {
   runtimeV3ToneColor,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { formatTimestamp } from "../../product/time-format";
 import type { WorkSessionRecord } from "../../types/product-v3";
 import { deliveryLabel, presetLabel, sessionTitle } from "./professional-support";
@@ -45,7 +46,7 @@ export function ProfessionalSessionList({
           type="error"
           showIcon
           message={L("r3.state.failedTitle")}
-          description={error.message}
+          description={userFacingErrorMessage(error, L)}
           action={<Button size="small" onClick={onRetry}>{L("r3.common.retry")}</Button>}
         />
       ) : null}

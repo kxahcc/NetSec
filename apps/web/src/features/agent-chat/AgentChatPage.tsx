@@ -10,6 +10,7 @@ import { ProductLoadingPanel, ProductMessagePanel } from "../../components/produ
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { runtimeV3StatusLabel } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import {
   clearAgentDraft,
   consumeSelectedWorkSession,
@@ -325,7 +326,7 @@ export function AgentChatPage({
         <ProductMessagePanel
           tone="error"
           title={L("r3.state.failedTitle")}
-          description={(sessionsQuery.error as Error).message}
+          description={userFacingErrorMessage(sessionsQuery.error, L)}
           action={<Button size="small" onClick={() => void sessionsQuery.refetch()}>{L("r3.common.retry")}</Button>}
         />
       ) : null}

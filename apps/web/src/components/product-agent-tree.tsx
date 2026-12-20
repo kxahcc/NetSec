@@ -3,6 +3,7 @@ import { Alert, Button, Empty, Skeleton, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 
 import { useI18n } from "../i18n";
+import { userFacingErrorMessage } from "../product/error-message";
 import { productApi } from "../product/product-api";
 import { productQueryKeys } from "../product/product-query-keys";
 import type { RunAgentTree } from "../types/product-v3";
@@ -37,7 +38,7 @@ export function ProductAgentTree({ runId }: { runId: string }) {
         type="error"
         showIcon
         message={L("r3.tasks.treeLoadFailed")}
-        description={(query.error as Error).message}
+        description={userFacingErrorMessage(query.error, L)}
         action={<Button size="small" onClick={() => void query.refetch()}>{L("r3.common.retry")}</Button>}
       />
     );

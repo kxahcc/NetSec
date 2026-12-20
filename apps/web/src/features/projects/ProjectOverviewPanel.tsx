@@ -30,6 +30,7 @@ import {
   runtimeV3RoleLabel,
 } from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { rememberSelectedRun } from "../../product/handoff";
 import { formatCount } from "../../product/number-format";
 import { productApi } from "../../product/product-api";
@@ -240,7 +241,7 @@ export function ProjectOverviewPanel({
           type="warning"
           showIcon
           message={L("r3.state.failedTitle")}
-          description={(overviewQuery.error as Error).message}
+          description={userFacingErrorMessage(overviewQuery.error, L)}
           action={<Button size="small" onClick={() => void overviewQuery.refetch()}>{L("r3.common.retry")}</Button>}
         />
       ) : null}

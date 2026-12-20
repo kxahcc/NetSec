@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
+import { userFacingErrorMessage } from "../../product/error-message";
 import { formatCount } from "../../product/number-format";
 import { formatTimestamp } from "../../product/time-format";
 import { formatRuntimeV3Bytes } from "../../components/runtime-v3-format";
@@ -137,7 +138,7 @@ export function ProjectMaterialsPanel({ projectId }: { projectId: string }) {
             type="warning"
             showIcon
             message={L("r3.projects.materials.loadFailed")}
-            description={(materialsQuery.error as Error).message}
+            description={userFacingErrorMessage(materialsQuery.error, L)}
             action={<Button size="small" onClick={() => void materialsQuery.refetch()}>{L("r3.common.retry")}</Button>}
           />
         ) : materials.length ? (

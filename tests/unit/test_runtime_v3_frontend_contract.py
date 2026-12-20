@@ -565,3 +565,12 @@ def test_agent_session_list_surfaces_run_status_without_cancelling_on_switch() -
     assert "session.last_run_status" in session_list
     assert "runtimeV3StatusLabel(L, session.last_run_status)" in session_list
     assert "cancel" not in session_list.casefold()
+
+
+def test_product_errors_translate_network_failures_without_dropping_context() -> None:
+    error_message = _read("product/error-message.ts")
+    assert "failed to fetch" in error_message.lower()
+    assert "r3.state.networkError" in error_message
+    assert "userFacingErrorMessage" in _read("features/projects/ProjectManagementPage.tsx")
+    assert "userFacingErrorMessage" in _read("features/projects/ProjectOverviewPanel.tsx")
+    assert "userFacingErrorMessage" in _read("features/assets/AssetsPage.tsx")
