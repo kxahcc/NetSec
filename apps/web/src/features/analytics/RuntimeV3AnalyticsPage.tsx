@@ -236,7 +236,7 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.run"),
       key: "run",
-      width: 230,
+      width: 210,
       render: (_, run) => (
         <div className="runtime-v3-analytics-run-cell">
           <Text strong title={run.objective}>{run.objective || run.run_id}</Text>
@@ -247,31 +247,31 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.status"),
       key: "status",
-      width: 90,
+      width: 72,
       render: (_, run) => <Tag color={runtimeV3StatusTone(run.status)}>{runtimeV3StatusLabel(L, run.status)}</Tag>,
     },
     {
       title: L("analytics.column.type"),
       key: "type",
-      width: 92,
+      width: 76,
       render: (_, run) => runtimeV3TaskTypeLabel(L, run.task_type),
     },
     {
       title: L("analytics.column.turns"),
       key: "turns",
-      width: 58,
+      width: 48,
       render: (_, run) => formatCount(run.turn_count),
     },
     {
       title: L("analytics.column.evidence"),
       key: "evidence",
-      width: 60,
+      width: 52,
       render: (_, run) => formatCount(run.evidence_count),
     },
     {
       title: L("analytics.column.report"),
       key: "report",
-      width: 86,
+      width: 68,
       render: (_, run) => (
         <Tag color={runtimeV3ReportStatusTone(run.report_status)}>
           {runtimeV3ReportStatusLabel(L, run.report_status)}
@@ -281,7 +281,7 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.cache"),
       key: "cache",
-      width: 70,
+      width: 62,
       render: (_, run) => {
         const measured = analyticsRunById.get(run.run_id);
         if (!measured || measured.cache_measured_samples <= 0 || measured.cache_hit_rate === null) {
@@ -293,7 +293,7 @@ export function RuntimeV3AnalyticsPage({
     {
       title: L("analytics.column.cost"),
       key: "cost",
-      width: 80,
+      width: 64,
       align: "right",
       render: (_, run) => {
         const measured = analyticsRunById.get(run.run_id);
@@ -385,6 +385,7 @@ export function RuntimeV3AnalyticsPage({
 
       {analyticsQuery.isError ? (
         <Alert
+          className="span-12"
           type="warning"
           showIcon
           message={L("analytics.loadFailed")}
@@ -459,7 +460,7 @@ export function RuntimeV3AnalyticsPage({
               columns={columns}
               dataSource={filteredRuns}
               pagination={paging.pagination}
-              scroll={{ x: 766 }}
+              scroll={{ x: 652 }}
               rowClassName={(run) => run.run_id === selectedRunId ? "runtime-v3-analytics-row selected" : "runtime-v3-analytics-row"}
               onRow={(run) => ({ onClick: () => setSelectedRunId(run.run_id) })}
             />

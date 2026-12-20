@@ -39,6 +39,7 @@ import type { WorkspaceId } from "../../product/workspaces";
 import {
   TRIGGER_STATUS_TONE,
   formatTriggerDate,
+  formatTriggerInterval,
   triggerActionErrorMessage,
   triggerBlockedScopeLabel,
   triggerConditionLabel,
@@ -348,7 +349,7 @@ export function ProjectTriggerPanel({
               const nextRun = formatTriggerDate(view.next_run_at, locale);
               const lastEnqueued = formatTriggerDate(view.last_enqueued_at, locale);
               const conditionDetail = rule.condition_kind === "time"
-                ? L("r4.trigger.everySeconds", { seconds: rule.interval_seconds || 60 })
+                ? formatTriggerInterval(L, rule.interval_seconds || 60)
                 : rule.condition_kind === "event"
                   ? runtimeV3EventLabel(L, rule.event_type)
                   : "";
@@ -477,6 +478,9 @@ export function ProjectTriggerPanel({
               const awaitingConfirmation =
                 dispatch.status === "blocked" &&
                 dispatch.error_code === "confirmation_required";
+              const showBlocking = dispatch.status === "blocked" && Boolean(reason || scope);
+              const showTerminalReason = ["failed", "cancelled", "expired"].includes(dispatch.status)
+                && Boolean(reason);
               const busy = (suffix: string) =>
                 busyKey === `${suffix}:${dispatch.dispatch_id}`;
               return (
@@ -504,7 +508,7 @@ export function ProjectTriggerPanel({
                     <span><strong>{L("r4.trigger.scheduledFor")}</strong> {scheduled || L("r3.common.notAvailable")}</span>
                     <span><strong>{L("r4.trigger.updatedAt")}</strong> {updated || L("r3.common.notAvailable")}</span>
                   </div>
-                  {reason || scope ? (
+                  {showBlocking ? (
                     <div className="r4-trigger-blocked">
                       {reason ? (
                         <div>
@@ -519,6 +523,11 @@ export function ProjectTriggerPanel({
                         </div>
                       ) : null}
                     </div>
+                  ) : null}
+                  {showTerminalReason ? (
+                    <Text type="secondary" className="r4-trigger-terminal-reason">
+                      {L("r4.trigger.reason", { value: reason })}
+                    </Text>
                   ) : null}
                   <Space wrap className="r4-trigger-actions">
                     {awaitingConfirmation ? (

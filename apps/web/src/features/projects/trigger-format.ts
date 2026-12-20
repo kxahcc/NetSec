@@ -80,6 +80,19 @@ export function formatTriggerDate(
   }).format(date);
 }
 
+export function formatTriggerInterval(
+  L: Localizer,
+  seconds: number,
+): string {
+  if (seconds >= 3600 && seconds % 3600 === 0) {
+    return L("r4.trigger.everyHours", { hours: seconds / 3600 });
+  }
+  if (seconds >= 60 && seconds % 60 === 0) {
+    return L("r4.trigger.everyMinutes", { minutes: seconds / 60 });
+  }
+  return L("r4.trigger.everySeconds", { seconds });
+}
+
 export function triggerTargetLabel(
   L: Localizer,
   rule: ProductTriggerRuleView,

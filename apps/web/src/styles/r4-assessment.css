@@ -402,6 +402,11 @@
   overflow-wrap: anywhere;
 }
 
+.r4-trigger-terminal-reason {
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
 .r4-trigger-actions {
   align-self: end;
 }

@@ -3564,6 +3564,7 @@ h3 {
 }
 
 .runtime-v3-analytics-insights {
+  grid-column: 1 / -1;
   display: grid;
   gap: 0.85rem;
   padding: 0.95rem 1rem;
