@@ -1,6 +1,11 @@
-import { Empty, Typography } from "antd";
+import { Empty, Tag, Typography } from "antd";
 import { useMemo } from "react";
 
+import {
+  runtimeV3StatusLabel,
+  runtimeV3StatusTone,
+  runtimeV3ToneColor,
+} from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { formatTimestamp } from "../../product/time-format";
 import type { ProductView, WorkSessionRecord } from "../../types/product-v3";
@@ -57,7 +62,16 @@ export function AgentChatSessionList({
               onClick={() => onSelect(session)}
             >
               <strong>{sessionTitle(session, L)}</strong>
-              <span>{formatTimestamp(session.updated_at)}</span>
+              <div className="r3-agent-session-meta">
+                {session.last_run_status ? (
+                  <Tag color={runtimeV3ToneColor(runtimeV3StatusTone(session.last_run_status))}>
+                    {runtimeV3StatusLabel(L, session.last_run_status)}
+                  </Tag>
+                ) : <Tag>{L("r3.agent.notStarted")}</Tag>}
+                <Text type="secondary">
+                  {formatTimestamp(session.last_run_at || session.updated_at)}
+                </Text>
+              </div>
             </button>
           ))}
         </div>

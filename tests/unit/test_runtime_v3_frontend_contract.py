@@ -558,3 +558,10 @@ def test_selected_project_survives_initial_load_and_offline_state() -> None:
     app = _read("app/App.tsx")
     assert "if (projectsQuery.isPending || projectsQuery.isError) return;" in app
     assert "window.localStorage.setItem(CURRENT_PROJECT_KEY, projectId)" in app
+
+
+def test_agent_session_list_surfaces_run_status_without_cancelling_on_switch() -> None:
+    session_list = _read("features/agent-chat/AgentChatSessionList.tsx")
+    assert "session.last_run_status" in session_list
+    assert "runtimeV3StatusLabel(L, session.last_run_status)" in session_list
+    assert "cancel" not in session_list.casefold()

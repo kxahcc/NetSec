@@ -457,8 +457,25 @@
   border-radius: 13px;
 }
 
-.r3-session-card span {
+.r3-session-card > span {
   color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.r3-agent-session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.r3-agent-session-meta .ant-tag {
+  margin-inline-end: 0;
+  font-size: 0.7rem;
+}
+
+.r3-agent-session-meta .ant-typography {
   font-size: 0.72rem;
 }
 
