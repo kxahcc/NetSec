@@ -48,6 +48,9 @@ system_defaults:
     password_env: NETSEC_SEARCH_INDEX_PASSWORD
     verify_tls: true
     timeout_seconds: 10
+  retrieval:
+    strategy: bm25
+    graph_expansion_enabled: true
   knowledge_graph:
     provider: sql
     uri: bolt://127.0.0.1:7687

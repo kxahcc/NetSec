@@ -319,7 +319,7 @@ class KnowledgeRetrievalTrace(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    strategy: str = "hybrid_rrf"
+    strategy: str = "bm25_rrf"
     fusion: str = "reciprocal_rank_fusion"
     reranker: str = "deterministic_metadata"
     channels: tuple[str, ...] = Field(default_factory=tuple)

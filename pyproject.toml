@@ -30,10 +30,11 @@ packages = [
   "netsec_runtime_v3_cli",
   "netsec_control_plane",
   "netsec_execution_service",
+  "netsec_web_intel_service",
   "netsec_skill_service",
   "netsec_knowledge_service",
 ]
-package-dir = { "netsec_runtime_v3_contracts" = "packages/contracts/netsec_runtime_v3_contracts", "netsec_runtime_v3_cli" = "services/cli/netsec_runtime_v3_cli", "netsec_control_plane" = "services/control_plane/netsec_control_plane", "netsec_execution_service" = "services/execution/netsec_execution_service", "netsec_skill_service" = "services/skills/netsec_skill_service", "netsec_knowledge_service" = "services/knowledge/netsec_knowledge_service", "agent.kernel" = "agent/kernel", "agent.harness" = "agent/harness", "agent.runtime" = "agent/runtime", "agent.providers" = "agent/providers", "agent.providers.llm" = "agent/providers/llm", "agent.tools" = "agent/tools", "agent.verification" = "agent/verification" }
+package-dir = { "netsec_runtime_v3_contracts" = "packages/contracts/netsec_runtime_v3_contracts", "netsec_runtime_v3_cli" = "services/cli/netsec_runtime_v3_cli", "netsec_control_plane" = "services/control_plane/netsec_control_plane", "netsec_execution_service" = "services/execution/netsec_execution_service", "netsec_web_intel_service" = "services/web_intel/netsec_web_intel_service", "netsec_skill_service" = "services/skills/netsec_skill_service", "netsec_knowledge_service" = "services/knowledge/netsec_knowledge_service", "agent.kernel" = "agent/kernel", "agent.harness" = "agent/harness", "agent.runtime" = "agent/runtime", "agent.providers" = "agent/providers", "agent.providers.llm" = "agent/providers/llm", "agent.tools" = "agent/tools", "agent.verification" = "agent/verification" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

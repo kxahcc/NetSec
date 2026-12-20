@@ -1,0 +1,36 @@
+"""Runtime V3 domain-intelligence parsing and normalization service."""
+
+from .recon_results import normalize_osint_result, normalize_recon_result
+from .values import (
+    canonical_host,
+    canonical_url,
+    is_asn,
+    is_bare_ip,
+    is_canonical_cidr,
+    is_domain_name,
+    is_http_url,
+    looks_like_truncated_ip,
+    normalize_asn,
+    normalize_domain,
+    normalize_url,
+    provenance_target,
+)
+from .web_results import normalize_web_result
+
+__all__ = [
+    "canonical_host",
+    "canonical_url",
+    "is_asn",
+    "is_bare_ip",
+    "is_canonical_cidr",
+    "is_domain_name",
+    "is_http_url",
+    "looks_like_truncated_ip",
+    "normalize_asn",
+    "normalize_domain",
+    "normalize_osint_result",
+    "normalize_recon_result",
+    "normalize_url",
+    "normalize_web_result",
+    "provenance_target",
+]

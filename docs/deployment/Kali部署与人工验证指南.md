@@ -103,6 +103,10 @@ bash deploy/scripts/kali/check-tooling.sh --json
 
 ### 5.2 Knowledge 与 MCP
 
+默认 Knowledge 检索策略是本地 SQL BM25 + 可选 SQL 图扩展，不调用 Embedding 或重排模型；
+Embedding、OpenSearch、TEI 与 Neo4j 都是显式选择 Hybrid/外部后端后才启用。设置页的
+“检索策略” tab 会展示当前实际生效的通道。
+
 ```bash
 bash deploy/scripts/kali/bootstrap-knowledge-stack.sh bootstrap
 bash deploy/scripts/kali/bootstrap-mcp-connectors.sh bootstrap

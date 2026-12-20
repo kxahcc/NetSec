@@ -76,6 +76,7 @@ def register_runtime_config_routes(
                 ("vector_index", request.vector_index is not None and previous.vector_index != saved.vector_index),
                 ("reranker", request.reranker is not None and previous.reranker != saved.reranker),
                 ("search_index", request.search_index is not None and previous.search_index != saved.search_index),
+                ("retrieval", request.retrieval is not None and previous.retrieval != saved.retrieval),
                 ("knowledge_graph", request.knowledge_graph is not None and previous.knowledge_graph != saved.knowledge_graph),
                 ("object_storage", request.object_storage is not None and previous.object_storage != saved.object_storage),
             )
@@ -84,7 +85,7 @@ def register_runtime_config_routes(
         return RuntimeConfigMutationResponse(
             saved=active_system_config_store.safe_status(saved),
             restart_required=bool(
-                {"database", "embedding", "vector_index", "reranker", "search_index", "knowledge_graph", "object_storage", "secrets"}.intersection(
+                {"database", "embedding", "vector_index", "reranker", "search_index", "retrieval", "knowledge_graph", "object_storage", "secrets"}.intersection(
                     changed_sections
                 )
             ),

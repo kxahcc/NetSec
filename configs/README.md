@@ -10,7 +10,7 @@ and secrets under `runtime/secrets`, both ignored by Git.
 
 | File | Contract | Purpose |
 | --- | --- | --- |
-| `control-plane.yaml` | `netsec.runtime_v3_control_plane_defaults/1` | Product control-plane infrastructure defaults and committed external MCP connector catalog |
+| `control-plane.yaml` | `netsec.runtime_v3_control_plane_defaults/1` | Product control-plane, Knowledge retrieval policy defaults and committed external MCP connector catalog |
 | `defaults.yaml` | `netsec.runtime_v3_defaults/1` | Default execution environment profile, SQLite/workspace/artifact/memory paths, context budgets and default capability packs |
 | `environment-profiles.yaml` | `netsec.runtime_v3_environment_profiles/1` | Local Full Kali, Container Portable, Platform Sandbox / Remote MCP capability profiles |
 | `presets.yaml` | `netsec.runtime_v3_presets/1` | Starting organizational postures (`main`, `general`, `assessment`, `ctf`, `benchmark`) with tool, context, memory and delegation policy |
@@ -20,6 +20,10 @@ and secrets under `runtime/secrets`, both ignored by Git.
 Adding a target, benchmark or capability pack should happen through these data
 contracts and capability code, never through Kernel, Judge, settlement or model
 command parsing changes.
+
+The committed Knowledge default is local **BM25** with SQLite/SQL graph expansion.
+Embedding, reranker, OpenSearch and model-backed query/graph planners are optional
+Hybrid-mode lanes and are disabled by default to avoid local vector-model cost.
 
 ## Shared operational definitions
 

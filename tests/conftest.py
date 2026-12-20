@@ -19,6 +19,7 @@ for _relative in (
     "packages/contracts",
     "services/control_plane",
     "services/execution",
+    "services/web_intel",
     "services/knowledge",
     "services/skills",
     "services/cli",

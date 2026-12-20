@@ -5,20 +5,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from netsec_runtime_v3_contracts import Observation
-
-from .runtime_v3_capability_result_common import (
-    _asset,
-    _coverage,
-    _mapping_list,
-    _signal,
-    _strings,
-    _text,
-)
-from .runtime_v3_capability_result_models import (
+from netsec_runtime_v3_contracts import (
     CapabilityAsset,
     CapabilityCoverage,
     CapabilitySignal,
+    Observation,
+    bounded_strings as _strings,
+    bounded_text as _text,
+    capability_asset as _asset,
+    capability_coverage as _coverage,
+    capability_signal as _signal,
+    mapping_rows as _mapping_list,
 )
 
 

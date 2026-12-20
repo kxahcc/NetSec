@@ -63,8 +63,8 @@ class EmbeddingConfigDocument(BaseModel):
 class SearchIndexConfigDocument(BaseModel):
     """Production lexical/vector index configuration.
 
-    OpenSearch is the recommended deployment target.  Elasticsearch remains a wire-compatible option for operators
-    who already run it, while the SQL index stays the durable local/degraded retrieval backend.
+    OpenSearch/Elasticsearch are optional external lexical replicas. The local
+    SQLite/SQL BM25 index is the primary low-cost retrieval path.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -76,6 +76,20 @@ class SearchIndexConfigDocument(BaseModel):
     password_env: str = "NETSEC_SEARCH_INDEX_PASSWORD"
     verify_tls: bool = True
     timeout_seconds: float = Field(default=10.0, ge=1.0, le=120.0)
+
+
+class KnowledgeRetrievalConfigDocument(BaseModel):
+    """Runtime V3 knowledge retrieval policy.
+
+    ``bm25`` is the low-cost local default: SQLite/SQL BM25 and metadata
+    retrieval without embedding or reranker calls. ``hybrid`` explicitly opts
+    into configured semantic/vector/external-index and reranker lanes.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    strategy: Literal["bm25", "hybrid"] = "bm25"
+    graph_expansion_enabled: bool = True
 
 
 class KnowledgeGraphConfigDocument(BaseModel):
@@ -115,6 +129,9 @@ class SystemConfigDocument(BaseModel):
     vector_index: VectorIndexConfigDocument = Field(default_factory=VectorIndexConfigDocument)
     reranker: KnowledgeRerankerConfig = Field(default_factory=KnowledgeRerankerConfig)
     search_index: SearchIndexConfigDocument = Field(default_factory=SearchIndexConfigDocument)
+    retrieval: KnowledgeRetrievalConfigDocument = Field(
+        default_factory=KnowledgeRetrievalConfigDocument
+    )
     knowledge_graph: KnowledgeGraphConfigDocument = Field(default_factory=KnowledgeGraphConfigDocument)
     object_storage: KnowledgeObjectStorageConfigDocument = Field(default_factory=KnowledgeObjectStorageConfigDocument)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -129,6 +146,7 @@ class SystemConfigUpdate(BaseModel):
     vector_index: VectorIndexConfigDocument | None = None
     reranker: KnowledgeRerankerConfig | None = None
     search_index: SearchIndexConfigDocument | None = None
+    retrieval: KnowledgeRetrievalConfigDocument | None = None
     knowledge_graph: KnowledgeGraphConfigDocument | None = None
     object_storage: KnowledgeObjectStorageConfigDocument | None = None
     database_password: str | None = Field(default=None, repr=False)
@@ -281,6 +299,7 @@ class LocalSystemConfigStore:
             vector_index=request.vector_index or previous.vector_index,
             reranker=request.reranker or previous.reranker,
             search_index=request.search_index or previous.search_index,
+            retrieval=request.retrieval or previous.retrieval,
             knowledge_graph=request.knowledge_graph or previous.knowledge_graph,
             object_storage=request.object_storage or previous.object_storage,
             updated_by=request.actor_id,
@@ -399,6 +418,7 @@ class LocalSystemConfigStore:
                 **config.reranker.model_dump(mode="json"),
                 "api_key_configured": bool(config.reranker.auth_env and secrets.get(config.reranker.auth_env)),
             },
+            "retrieval": config.retrieval.model_dump(mode="json"),
             "search_index": {
                 **config.search_index.model_dump(mode="json"),
                 "password_configured": bool(secrets.get(config.search_index.password_env)),

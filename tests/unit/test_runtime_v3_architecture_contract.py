@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "control_plane"))
 sys.path.insert(0, str(ROOT / "services" / "execution"))
+sys.path.insert(0, str(ROOT / "services" / "web_intel"))
 
 from agent.runtime import (  # noqa: E402
     AgentKernel,
@@ -25,6 +26,7 @@ AGENT_CORE_ROOTS = tuple(
 )
 CONTROL = ROOT / "services" / "control_plane" / "netsec_control_plane"
 EXECUTION = ROOT / "services" / "execution" / "netsec_execution_service"
+WEB_INTEL = ROOT / "services" / "web_intel" / "netsec_web_intel_service"
 
 
 def _runtime_file(name: str) -> Path:
@@ -50,6 +52,7 @@ def test_agent_core_has_no_platform_or_retired_runtime_dependencies() -> None:
     forbidden = (
         "netsec_control_plane",
         "netsec_execution_service",
+        "netsec_web_intel_service",
         "netsec_knowledge_service",
         "netsec_skill_service",
         "fastapi",
@@ -276,6 +279,29 @@ def test_retired_v2_packages_and_compatibility_surfaces_are_absent() -> None:
         assert retired_role not in mcp
 
 
+def test_web_intel_service_owns_domain_intelligence_parsing() -> None:
+    assert WEB_INTEL.is_dir()
+    assert not (ROOT / "services" / "web_intel" / "netsec_web_intel_agent").exists()
+    for name in ("values.py", "recon_results.py", "web_results.py"):
+        path = WEB_INTEL / name
+        assert path.is_file(), name
+        imports = _imports(path)
+        assert "fastapi" not in imports
+        assert "netsec_control_plane" not in imports
+        assert not any(module.startswith("agent.") for module in imports)
+
+    capability_results = (CONTROL / "runtime_v3_capability_results.py").read_text(
+        encoding="utf-8"
+    )
+    project_scope = (CONTROL / "runtime_v3_project_scope.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from netsec_web_intel_service import" in capability_results
+    assert "from netsec_web_intel_service import" in project_scope
+    assert not (CONTROL / "runtime_v3_capability_results_recon.py").exists()
+    assert not (CONTROL / "runtime_v3_capability_results_web.py").exists()
+
+
 def test_control_plane_app_is_composed_from_runtime_v3_route_owners() -> None:
     app_source = (CONTROL / "app.py").read_text(encoding="utf-8")
     assert "@app." not in app_source
@@ -306,10 +332,7 @@ def test_runtime_v3_control_plane_modules_stay_under_mechanical_limits() -> None
         "runtime_v3_work_session_runtime.py": 240,
         "runtime_v3_work_session_validation.py": 140,
         "runtime_v3_work_session_views.py": 120,
-        "runtime_v3_capability_result_common.py": 160,
         "runtime_v3_capability_results.py": 220,
-        "runtime_v3_capability_results_recon.py": 400,
-        "runtime_v3_capability_results_web.py": 240,
         "runtime_v3_capability_results_security.py": 340,
         "runtime_v3_capability_results_ctf.py": 200,
         "runtime_v3_project_runtime_views.py": 280,
@@ -330,6 +353,15 @@ def test_runtime_v3_control_plane_modules_stay_under_mechanical_limits() -> None
             f"{filename} grew to {len(lines)} lines; keep responsibilities in "
             "their focused modules instead of regrowing an aggregate"
         )
+
+    web_intel_limits = {
+        "values.py": 180,
+        "recon_results.py": 400,
+        "web_results.py": 260,
+    }
+    for filename, limit in web_intel_limits.items():
+        lines = (WEB_INTEL / filename).read_text(encoding="utf-8").splitlines()
+        assert len(lines) <= limit, (filename, len(lines), limit)
 
 
 def test_runtime_v3_product_surface_is_not_inlined_in_create_app() -> None:

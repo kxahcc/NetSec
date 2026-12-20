@@ -98,6 +98,7 @@ function SettingsPageContent(props: SettingsPageProps) {
     (row) => row.state === "ready" || row.state === "degraded",
   ).length;
   const runtimeDatabase = runtimeConfigQuery.data?.active.database;
+  const retrievalStrategy = runtimeConfigQuery.data?.active.retrieval?.strategy || "bm25";
   const databaseMode = runtimeDatabase?.mode || systemStatus?.runtime?.database_mode;
   const latestKnowledgeIndex = knowledgeIndexRuns[0] || null;
   const configuredRoleCount = roleProfiles.filter((profile) => profile.configured).length;
@@ -116,12 +117,19 @@ function SettingsPageContent(props: SettingsPageProps) {
   const vectorIndexReady = Boolean(latestKnowledgeIndex?.embedding_count);
   const knowledgeSourceReady = knowledgeCatalog.length > 0;
   const databaseReady = runtimeDatabase?.connected ?? Boolean(systemStatus?.runtime?.database_connected);
-  const dataReady = databaseReady && (knowledgeSourceReady || vectorIndexReady);
-  const dataDetail = vectorIndexReady
-    ? L("generated.vectorIndex", { value1: latestKnowledgeIndex?.embedding_provider || "-" })
-    : knowledgeSourceReady
-      ? L("generated.sourcesAvailableVectorsPending")
-      : L("generated.importKnowledgeOrEnableEmbeddings");
+  const retrievalReady = retrievalStrategy === "bm25"
+    ? knowledgeSourceReady
+    : knowledgeSourceReady && vectorIndexReady;
+  const dataReady = databaseReady && retrievalReady;
+  const dataDetail = retrievalStrategy === "bm25"
+    ? knowledgeSourceReady
+      ? L("settings.knowledgeRetrieval.bm25Summary")
+      : L("generated.importKnowledgeOrEnableEmbeddings")
+    : vectorIndexReady
+      ? L("generated.vectorIndex", { value1: latestKnowledgeIndex?.embedding_provider || "-" })
+      : knowledgeSourceReady
+        ? L("generated.sourcesAvailableVectorsPending")
+        : L("generated.importKnowledgeOrEnableEmbeddings");
   const liveProbePassed = Boolean(modelProviderCheck?.live_probe && modelProviderCheck.probe_status === "ok");
   const liveProbeFailed = Boolean(modelProviderCheck?.live_probe && modelProviderCheck.probe_status === "failed");
   const modelStatus = !modelProvider?.configured
@@ -252,12 +260,14 @@ function SettingsPageContent(props: SettingsPageProps) {
         <Badge tone={(runtimeDatabase?.configured ?? systemStatus?.runtime?.database_configured) ? "ok" : "neutral"}>
           {storageBackendLabel(databaseMode, L)}
         </Badge>
-        <Badge tone={latestKnowledgeIndex?.embedding_count ? "ok" : "neutral"}>
-          {latestKnowledgeIndex?.embedding_provider
-            ? `${L("generated.embedding")} ${latestKnowledgeIndex.embedding_provider}`
-            : knowledgeCatalog.length
-              ? L("generated.lexicalRetrievalAvailable")
-              : L("generated.embeddingIndexPending")}
+        <Badge tone={retrievalReady ? "ok" : "neutral"}>
+          {retrievalStrategy === "bm25"
+            ? L("settings.knowledgeRetrieval.bm25Summary")
+            : latestKnowledgeIndex?.embedding_provider
+              ? `${L("generated.embedding")} ${latestKnowledgeIndex.embedding_provider}`
+              : knowledgeCatalog.length
+                ? L("generated.lexicalRetrievalAvailable")
+                : L("generated.embeddingIndexPending")}
         </Badge>
       </WorkspaceOverview>
 

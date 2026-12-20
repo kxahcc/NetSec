@@ -145,8 +145,7 @@ def test_kali_launch_path_refuses_stale_or_dirty_code() -> None:
 
     assert "git status --porcelain --untracked-files=normal" in launcher
     assert 'ROOT="${NETSEC_ROOT:-/home/kali/netsec}"' in launcher
-    assert 'export PYTHONPATH="$ROOT/services/control_plane:$ROOT/services/execution:$ROOT/services/cli' in launcher
-    assert "$ROOT/services/web_intel" not in launcher
+    assert 'export PYTHONPATH="$ROOT/services/control_plane:$ROOT/services/execution:$ROOT/services/web_intel:$ROOT/services/cli' in launcher
     assert '$ROOT/packages/contracts:$ROOT${PYTHONPATH:+:$PYTHONPATH}' in launcher
     assert 'frontend dependencies are missing in this package' in launcher
     assert 'export NETSEC_BUILD_COMMIT="$(git rev-parse HEAD)"' in launcher

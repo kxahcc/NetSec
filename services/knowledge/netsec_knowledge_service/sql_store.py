@@ -56,6 +56,7 @@ from .retrieval import (
     HybridKnowledgeRetrievalBackend,
     KnowledgeRetrievalBackend,
     KnowledgeSearchDocument,
+    LexicalKnowledgeRetrievalBackend,
     citation_for_chunk,
     retrieve_with_diagnostics,
 )
@@ -1076,26 +1077,37 @@ class KnowledgeSqlCatalogStore:
         lexical_candidates: dict[tuple[str, str, str], float] | None = None,
         retrieval_notes: tuple[str, ...] = (),
         query_embedding_timeout_seconds: float = 12.0,
+        retrieval_strategy: str = "hybrid",
+        graph_expansion_enabled: bool = True,
     ) -> KnowledgeSearchResponse:
-        query_embedding = _query_embedding_or_none(
-            query,
-            embedding_provider,
-            timeout_seconds=query_embedding_timeout_seconds,
+        normalized_strategy = str(retrieval_strategy or "hybrid").strip().lower()
+        if normalized_strategy not in {"bm25", "hybrid"}:
+            raise ValueError("retrieval strategy must be 'bm25' or 'hybrid'")
+        effective_embedding = embedding_provider if normalized_strategy == "hybrid" else None
+        effective_lexical = lexical_candidates if normalized_strategy == "hybrid" else None
+        query_embedding = (
+            _query_embedding_or_none(
+                query,
+                effective_embedding,
+                timeout_seconds=query_embedding_timeout_seconds,
+            )
+            if normalized_strategy == "hybrid"
+            else None
         )
         vector_ranks: dict[tuple[str, str, str], int] | None = None
         schema = self.schema_status()
         if (
             query_embedding is not None
-            and embedding_provider is not None
+            and effective_embedding is not None
             and str(schema.get("retrieval_backend") or "").startswith("pgvector_")
         ):
             vector_ranks = self._pgvector_candidate_ranks(
                 query_embedding,
-                provider=embedding_provider.provider_name,
-                model=embedding_provider.model,
+                provider=effective_embedding.provider_name,
+                model=effective_embedding.model,
                 limit=max(query.max_results * 8, 40),
             )
-        candidate_keys = set((vector_ranks or {}).keys()) | set((lexical_candidates or {}).keys())
+        candidate_keys = set((vector_ranks or {}).keys()) | set((effective_lexical or {}).keys())
         if not candidate_keys:
             retrieval_notes = (
                 *retrieval_notes,
@@ -1103,11 +1115,15 @@ class KnowledgeSqlCatalogStore:
             )
         documents = self._search_documents(
             query,
-            embedding_provider=embedding_provider,
+            embedding_provider=effective_embedding,
             vector_ranks=vector_ranks,
-            lexical_candidates=lexical_candidates,
+            lexical_candidates=effective_lexical,
         )
-        graph_expansion = self._graph_expansion(query, documents)
+        graph_expansion = (
+            self._graph_expansion(query, documents)
+            if graph_expansion_enabled
+            else expand_graph_records(query, entities=(), mentions=(), relations=())
+        )
         if graph_expansion.reasons_by_chunk:
             documents = tuple(
                 KnowledgeSearchDocument(
@@ -1134,9 +1150,18 @@ class KnowledgeSqlCatalogStore:
                     query_embedding=query_embedding,
                     vector_backend=str(schema.get("retrieval_backend") or "pgvector_exact") if vector_ranks else "json_cosine",
                     reranker=reranker,
+                    graph_expansion=graph_expansion_enabled,
                 )
-                if query_embedding is not None
-                else HybridKnowledgeRetrievalBackend(reranker=reranker)
+                if normalized_strategy == "hybrid" and query_embedding is not None
+                else HybridKnowledgeRetrievalBackend(
+                    reranker=reranker,
+                    graph_expansion=graph_expansion_enabled,
+                )
+                if normalized_strategy == "hybrid"
+                else LexicalKnowledgeRetrievalBackend(
+                    graph_expansion=graph_expansion_enabled,
+                    reranker=None,
+                )
             )
         result = retrieve_with_diagnostics(backend, query, documents)
         trace = result.trace.model_copy(

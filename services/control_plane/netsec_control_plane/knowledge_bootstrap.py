@@ -19,10 +19,12 @@ from netsec_knowledge_service import (
     KnowledgeRefreshService,
     KnowledgeRegistry,
     KnowledgeSqlCatalogStore,
+    LexicalKnowledgeRetrievalBackend,
     LocalContentAddressedObjectStore,
     Neo4jKnowledgeGraph,
     OpenSearchKnowledgeIndex,
     S3KnowledgeObjectStore,
+    HybridKnowledgeRetrievalBackend,
     embedding_provider_from_config,
     build_langchain_graph_extractor,
     build_langchain_query_rewriter,
@@ -134,7 +136,24 @@ def build_knowledge_services(
     """Assemble the shared knowledge catalog, retrieval and ingestion services."""
 
     online_gateway = knowledge_online_search_gateway or KnowledgeOnlineSearchGateway()
-    registry = knowledge_registry or KnowledgeRegistry()
+    retrieval_config = getattr(active_settings, "knowledge_retrieval", None)
+    retrieval_strategy = str(
+        getattr(retrieval_config, "strategy", "bm25") or "bm25"
+    ).strip().lower()
+    graph_expansion_enabled = bool(
+        getattr(retrieval_config, "graph_expansion_enabled", True)
+    )
+    hybrid_enabled = retrieval_strategy == "hybrid"
+    retrieval_backend = (
+        HybridKnowledgeRetrievalBackend(graph_expansion=graph_expansion_enabled)
+        if hybrid_enabled
+        else LexicalKnowledgeRetrievalBackend(
+            graph_expansion=graph_expansion_enabled
+        )
+    )
+    registry = knowledge_registry or KnowledgeRegistry(
+        retrieval_backend=retrieval_backend
+    )
     system_environment = active_system_config_store.effective_environment()
     sql_store = (
         KnowledgeSqlCatalogStore(
@@ -146,46 +165,56 @@ def build_knowledge_services(
         if active_settings.database_url
         else None
     )
-    embedding_provider = knowledge_embedding_provider or embedding_provider_from_config(
-        active_settings.knowledge_embedding,
-        environ={
-            **active_system_config_store.effective_environment(),
-            **active_model_config_store.effective_environment(),
-        },
-    )
-    reranker = reranker_from_config(
-        active_settings.knowledge_reranker,
-        environ=system_environment,
+    if knowledge_embedding_provider is not None:
+        embedding_provider = knowledge_embedding_provider
+    elif hybrid_enabled:
+        embedding_provider = embedding_provider_from_config(
+            active_settings.knowledge_embedding,
+            environ={
+                **active_system_config_store.effective_environment(),
+                **active_model_config_store.effective_environment(),
+            },
+        )
+    else:
+        embedding_provider = None
+    reranker = (
+        reranker_from_config(
+            active_settings.knowledge_reranker,
+            environ=system_environment,
+        )
+        if hybrid_enabled
+        else None
     )
     query_rewriter = None
     graph_extractor = None
     llm_model_name = ""
-    try:
-        knowledge_model_status = active_model_config_store.get_status()
-        if (
-            knowledge_model_status.configured
-            and knowledge_model_status.resolved_backend != "recorded_replay"
-        ):
-            chat_model = _build_knowledge_langchain_chat_model(
-                knowledge_model_status,
-                environ=active_model_config_store.effective_environment(),
-            )
-            query_rewriter = build_langchain_query_rewriter(chat_model)
-            graph_chat_model = _build_knowledge_langchain_chat_model(
-                knowledge_model_status,
-                environ=active_model_config_store.effective_environment(),
-                max_output_tokens=16000,
-                request_timeout=240.0,
-            )
-            graph_extractor = build_langchain_graph_extractor(
-                graph_chat_model,
-                batch_mode=False,
-            )
-            llm_model_name = knowledge_model_status.model
-    except Exception:  # noqa: BLE001 - optional model-backed RAG planners degrade safely
-        pass
+    if hybrid_enabled:
+        try:
+            knowledge_model_status = active_model_config_store.get_status()
+            if (
+                knowledge_model_status.configured
+                and knowledge_model_status.resolved_backend != "recorded_replay"
+            ):
+                chat_model = _build_knowledge_langchain_chat_model(
+                    knowledge_model_status,
+                    environ=active_model_config_store.effective_environment(),
+                )
+                query_rewriter = build_langchain_query_rewriter(chat_model)
+                graph_chat_model = _build_knowledge_langchain_chat_model(
+                    knowledge_model_status,
+                    environ=active_model_config_store.effective_environment(),
+                    max_output_tokens=16000,
+                    request_timeout=240.0,
+                )
+                graph_extractor = build_langchain_graph_extractor(
+                    graph_chat_model,
+                    batch_mode=False,
+                )
+                llm_model_name = knowledge_model_status.model
+        except Exception:  # noqa: BLE001 - optional hybrid planners degrade safely
+            pass
     search_index = None
-    if active_settings.knowledge_search_index.provider != "disabled":
+    if hybrid_enabled and active_settings.knowledge_search_index.provider != "disabled":
         search_config = active_settings.knowledge_search_index
         search_index = OpenSearchKnowledgeIndex(
             provider=search_config.provider,
@@ -239,6 +268,8 @@ def build_knowledge_services(
         reranker=reranker,
         query_rewriter=query_rewriter,
         query_rewrite_model=llm_model_name,
+        retrieval_strategy=retrieval_strategy,
+        graph_expansion_enabled=graph_expansion_enabled,
     )
     document_sql_catalog = sql_store or getattr(catalog_store, "sql_store", None)
     document_service = None

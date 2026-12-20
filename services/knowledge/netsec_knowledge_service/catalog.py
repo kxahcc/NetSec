@@ -49,7 +49,7 @@ from .graph import (
 from .registry import KnowledgeRegistry, _split_frontmatter, default_runtime_knowledge_root, load_knowledge_file
 from .sql_store import KnowledgeSqlCatalogStore
 from .reranking import KnowledgeReranker
-from .retrieval import HybridKnowledgeRetrievalBackend
+from .retrieval import HybridKnowledgeRetrievalBackend, LexicalKnowledgeRetrievalBackend
 from .query_rewrite import QueryRewriteRunnable, rewrite_knowledge_query
 from .rag_graph import build_knowledge_rag_graph
 from .rag_pipeline import KnowledgeBaseRetriever, KnowledgeRerankCompressor, build_knowledge_rag_retriever
@@ -83,6 +83,8 @@ class KnowledgeCatalogStore:
         reranker: KnowledgeReranker | None = None,
         query_rewriter: QueryRewriteRunnable | None = None,
         query_rewrite_model: str = "",
+        retrieval_strategy: str = "hybrid",
+        graph_expansion_enabled: bool = True,
     ) -> None:
         self.runtime_root = Path(runtime_root) if runtime_root is not None else default_runtime_knowledge_root()
         self.index_snapshot_path = (
@@ -105,7 +107,6 @@ class KnowledgeCatalogStore:
         self._catalog_sources_cache: tuple[tuple[KnowledgeSource, int], ...] | None = None
         self._reindexed_at_key: tuple[int, int] | None = None
         self._reindexed_at_value: datetime | None = None
-        self.registry = registry or KnowledgeRegistry()
         self.sql_store = sql_store
         self.embedding_provider = embedding_provider
         self.embedding_batch_size = max(1, int(embedding_batch_size))
@@ -114,9 +115,23 @@ class KnowledgeCatalogStore:
         self.reranker = reranker
         self.query_rewriter = query_rewriter
         self.query_rewrite_model = query_rewrite_model
+        normalized_strategy = str(retrieval_strategy or "hybrid").strip().lower()
+        if normalized_strategy not in {"bm25", "hybrid"}:
+            raise ValueError("retrieval strategy must be 'bm25' or 'hybrid'")
+        self.retrieval_strategy = normalized_strategy
+        self.graph_expansion_enabled = bool(graph_expansion_enabled)
+        if registry is None:
+            backend = (
+                HybridKnowledgeRetrievalBackend(reranker=reranker)
+                if normalized_strategy == "hybrid"
+                else LexicalKnowledgeRetrievalBackend(
+                    graph_expansion=self.graph_expansion_enabled
+                )
+            )
+            self.registry = KnowledgeRegistry(retrieval_backend=backend)
+        else:
+            self.registry = registry
         self._rag_graph_cache: dict[tuple[Any, ...], Any] = {}
-        if reranker is not None:
-            self.registry.retrieval_backend = HybridKnowledgeRetrievalBackend(reranker=reranker)
 
     def list_catalog(
         self,
@@ -326,6 +341,8 @@ class KnowledgeCatalogStore:
             lexical_candidates=lexical_candidates,
             retrieval_notes=tuple(notes),
             reranker=reranker,
+            retrieval_strategy=self.retrieval_strategy,
+            graph_expansion_enabled=self.graph_expansion_enabled,
             query_embedding_timeout_seconds=query_embedding_timeout_seconds,
         )
 

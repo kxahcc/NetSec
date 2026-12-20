@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from .runtime_v3_capability_result_models import (
+from netsec_runtime_v3_contracts import (
     CAPABILITY_RESULT_SCHEMA_VERSION as CAPABILITY_RESULT_SCHEMA_VERSION,
     CapabilityAsset as CapabilityAsset,
     CapabilityCoverage as CapabilityCoverage,

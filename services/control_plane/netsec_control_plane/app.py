@@ -23,7 +23,6 @@ from netsec_skill_service import SkillRegistry
 
 from .app_cache import AppScopedViewCache
 from .app_auth_composition import install_authentication
-from .control_plane_errors import ControlPlaneContractError
 from .config_audit import ConfigSnapshotStore
 from .console_static import (
     _mount_console_entry_redirects,
@@ -151,6 +150,8 @@ def create_app(
         runtime_updates["knowledge_reranker"] = saved_system_config.reranker
     if "knowledge_search_index" not in explicit_fields:
         runtime_updates["knowledge_search_index"] = saved_system_config.search_index
+    if "knowledge_retrieval" not in explicit_fields:
+        runtime_updates["knowledge_retrieval"] = saved_system_config.retrieval
     if "knowledge_graph" not in explicit_fields:
         runtime_updates["knowledge_graph"] = saved_system_config.knowledge_graph
     if "knowledge_object_storage" not in explicit_fields:

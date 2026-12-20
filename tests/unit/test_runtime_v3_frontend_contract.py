@@ -149,6 +149,25 @@ def test_settings_use_v3_roles_and_real_tool_layers() -> None:
     assert ".vector_index.schema" not in vector
 
 
+def test_knowledge_retrieval_settings_expose_bm25_default_and_hybrid_opt_in() -> None:
+    runtime_data = _read("features/settings/runtime-data-settings.tsx")
+    settings_page = _read("features/settings/SettingsPage.tsx")
+    locale = _read("locales/runtimeKnowledge.ts")
+
+    assert "retrievalTab" in runtime_data
+    assert 'saveMutation.mutate("retrieval")' in runtime_data
+    assert "settings.knowledgeRetrieval.strategy" in runtime_data
+    assert 'value: "bm25"' in runtime_data
+    assert 'value: "hybrid"' in runtime_data
+    assert "activeRetrieval?.semantic_enabled" in runtime_data
+    assert "activeRetrieval?.reranker_enabled" in runtime_data
+    assert "activeRetrieval?.external_search_enabled" in runtime_data
+    assert "retrievalStrategy" in settings_page
+    assert "settings.knowledgeRetrieval.bm25Summary" in settings_page
+    assert "settings.knowledgeRetrieval.bm25" in locale
+    assert "settings.knowledgeRetrieval.hybrid" in locale
+
+
 def test_react_spa_static_files_class_is_callable_and_owns_client_routes() -> None:
     sys.path.insert(0, str(CONTROL))
     from netsec_control_plane.console_static import (  # noqa: PLC0415

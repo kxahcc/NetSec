@@ -20,11 +20,14 @@ def runtime_config_snapshot(
     saved_database_url = active_system_config_store.effective_database_url(
         saved_document
     )
+    retrieval_strategy = active_settings.knowledge_retrieval.strategy
+    semantic_enabled = bool(
+        retrieval_strategy == "hybrid"
+        and active_settings.knowledge_embedding.provider != "disabled"
+    )
     active_database = database_runtime_status(
         active_settings.database_url,
-        embedding_enabled=(
-            active_settings.knowledge_embedding.provider != "disabled"
-        ),
+        embedding_enabled=semantic_enabled,
     )
     active_embedding = active_settings.knowledge_embedding.model_dump(mode="json")
     saved_embedding = saved_document.embedding.to_runtime_config().model_dump(
@@ -40,6 +43,8 @@ def runtime_config_snapshot(
         mode="json"
     )
     saved_search_index = saved_document.search_index.model_dump(mode="json")
+    active_retrieval = active_settings.knowledge_retrieval.model_dump(mode="json")
+    saved_retrieval = saved_document.retrieval.model_dump(mode="json")
     active_knowledge_graph = active_settings.knowledge_graph.model_dump(mode="json")
     saved_knowledge_graph = saved_document.knowledge_graph.model_dump(mode="json")
     active_object_storage = active_settings.knowledge_object_storage.model_dump(
@@ -72,6 +77,7 @@ def runtime_config_snapshot(
         )
         != knowledge.search_index_secret_fingerprint
     )
+    retrieval_pending = saved_retrieval != active_retrieval
     knowledge_graph_pending = (
         saved_knowledge_graph != active_knowledge_graph
         or _runtime_secret_fingerprint(
@@ -97,8 +103,14 @@ def runtime_config_snapshot(
         except Exception:  # noqa: BLE001 - status remains readable
             index_runs = ()
     latest_index = index_runs[0] if index_runs else None
-    embedding_enabled = (
-        active_settings.knowledge_embedding.provider != "disabled"
+    embedding_enabled = semantic_enabled
+    reranker_enabled = bool(
+        retrieval_strategy == "hybrid"
+        and active_settings.knowledge_reranker.provider != "disabled"
+    )
+    external_search_enabled = bool(
+        retrieval_strategy == "hybrid"
+        and active_settings.knowledge_search_index.provider != "disabled"
     )
     index_stale = bool(
         embedding_enabled
@@ -128,14 +140,18 @@ def runtime_config_snapshot(
         "vector_index": active_vector_index,
         "reranker": {
             **active_reranker,
-            "enabled": active_settings.knowledge_reranker.provider != "disabled",
+            "enabled": reranker_enabled,
             "provider_available": knowledge.reranker is not None,
+        },
+        "retrieval": {
+            **active_retrieval,
+            "semantic_enabled": embedding_enabled,
+            "reranker_enabled": reranker_enabled,
+            "external_search_enabled": external_search_enabled,
         },
         "search_index": {
             **active_search_index,
-            "enabled": (
-                active_settings.knowledge_search_index.provider != "disabled"
-            ),
+            "enabled": external_search_enabled,
         },
         "knowledge_graph": {**active_knowledge_graph, "enabled": True},
         "object_storage": {
@@ -154,6 +170,7 @@ def runtime_config_snapshot(
             ("vector_index", vector_index_pending),
             ("reranker", reranker_pending),
             ("search_index", search_index_pending),
+            ("retrieval", retrieval_pending),
             ("knowledge_graph", knowledge_graph_pending),
             ("object_storage", object_storage_pending),
         )

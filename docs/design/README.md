@@ -60,6 +60,9 @@ This directory contains maintained design documents that support the root
 - `frontend-experience-blueprint.md`: R0 frontend layout, interaction, Agent
   Tree/context/decision-summary, result pages, responsive/localization and
   browser acceptance blueprint.
+- `r3.6-web-intel-and-knowledge-retrieval.md`: R3.6 service boundary for
+  domain-intelligence parsing plus default local BM25, optional hybrid retrieval,
+  graph expansion and Knowledge settings/API behavior.
 - `repository-architecture.md`: canonical repository layout, module ownership
   and dependency direction for Runtime V3.
 All V2 narrative design documents (including the old V2 terminal-state

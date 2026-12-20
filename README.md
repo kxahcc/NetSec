@@ -22,6 +22,7 @@ Product API / Web UI / Portable CLI
 - **单一执行面**：`/runtime-v3/runs` 是唯一运行与投影入口；旧 V2 执行、兼容读取和模型侧 DSL 路由已物理删除。
 - **模型拥有决策**：模型选择目标探索、机制、工具和语义 claim；平台负责 scope、身份、证据、审批、清理、终止与验收权威。
 - **环境无关工具运行时**：同一 capability 接口支持 Local Full Kali、Container Portable、Platform Sandbox 和 Remote MCP。
+- **领域情报与知识边界**：`services/web_intel` 负责 URL/域名/Recon/Web/OSINT 解析归一化；Knowledge 默认可启用并使用本地 SQL BM25 + 可选 SQL 图扩展，Embedding/重排/OpenSearch 仅在显式 Hybrid 模式下调用。
 - **声明式扩展**：新增靶场或比赛只增加 Task Adapter、Evaluator、Role/Skill 或 Capability Pack 数据，不改 Kernel、Judge、settlement 或前端业务逻辑。
 - **持久且可恢复**：事件 append-only，SQLite 为默认持久层；支持 pause/resume/cancel、checkpoint、租约和跨重启恢复。
 

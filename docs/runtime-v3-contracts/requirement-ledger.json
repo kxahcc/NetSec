@@ -3464,6 +3464,59 @@
       "blocking": true,
       "notes": "Agent Chat remains the free-form main-preset entry. Professional Mode operates only on an existing project and uses the catalog-driven ProfessionalTaskForm for Preset, Role, TargetContext, ContinuityMode, delivery, environment, packs, adapter and optional task package upload. WorkSession versions are the sole configuration source for professional Runs; updates create a new version while historical Runs retain their frozen contract. Evaluator delivery requires a registered evaluator-backed adapter, and backend validation rechecks catalog and current project resource policy.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-R36-WEB-INTEL-SERVICE",
+      "phase": "3.6",
+      "owner": "service-boundaries",
+      "status": "verified",
+      "design_section": "最终改进方案 12.22; repository-architecture.md; r3.6-web-intel-and-knowledge-retrieval.md",
+      "tests": [
+        "tests/unit/test_web_intel_service.py",
+        "tests/unit/test_runtime_v3_capability_results.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py",
+        "tests/unit/test_runtime_v3_scope_policy.py"
+      ],
+      "evidence": [
+        "services/web_intel/netsec_web_intel_service/values.py",
+        "services/web_intel/netsec_web_intel_service/recon_results.py",
+        "services/web_intel/netsec_web_intel_service/web_results.py",
+        "packages/contracts/netsec_runtime_v3_contracts/capability_results.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_capability_results.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_project_scope.py",
+        "docs/design/r3.6-web-intel-and-knowledge-retrieval.md"
+      ],
+      "blocking": true,
+      "notes": "Domain/URL/host/ASN parsing and Recon/Web/OSINT result normalization live in services/web_intel/netsec_web_intel_service with no FastAPI, control-plane store, Agent loop or workflow dependency. Cross-service CapabilityAsset/Coverage/Signal/Delivery contracts live in packages/contracts; control plane consumes typed outputs instead of duplicating parsing.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-R36-KNOWLEDGE-BM25-RETRIEVAL",
+      "phase": "3.6",
+      "owner": "knowledge-runtime-and-web-ui",
+      "status": "verified",
+      "design_section": "最终改进方案 12.9 and 12.22; r3.6-web-intel-and-knowledge-retrieval.md",
+      "tests": [
+        "tests/unit/test_knowledge_retrieval_policy.py",
+        "tests/unit/test_knowledge_service_registry.py",
+        "tests/unit/test_knowledge_catalog_snapshot.py",
+        "tests/unit/test_runtime_v3_architecture_contract.py"
+      ],
+      "evidence": [
+        "configs/runtime-v3/control-plane.yaml",
+        "services/control_plane/netsec_control_plane/system_config.py",
+        "services/control_plane/netsec_control_plane/knowledge_bootstrap.py",
+        "services/control_plane/netsec_control_plane/runtime_config_view.py",
+        "services/knowledge/netsec_knowledge_service/retrieval.py",
+        "services/knowledge/netsec_knowledge_service/catalog.py",
+        "services/knowledge/netsec_knowledge_service/sql_store.py",
+        "apps/web/src/features/settings/runtime-data-settings.tsx",
+        "apps/web/src/locales/runtimeKnowledge.ts",
+        "docs/design/r3.6-web-intel-and-knowledge-retrieval.md"
+      ],
+      "blocking": true,
+      "notes": "Knowledge is enabled by default with local SQLite/SQL BM25 plus optional SQL graph expansion and no embedding, reranker, external OpenSearch or model-backed planner calls. Hybrid is an explicit opt-in. Runtime settings expose saved/active retrieval policy and restart semantics; Knowledge auto-injection into model context remains request-based.",
+      "verification_scope": "product"
     }
   ]
 }

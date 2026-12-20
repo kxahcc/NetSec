@@ -5,26 +5,25 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
-from netsec_runtime_v3_contracts import Observation
-
-from .runtime_v3_capability_result_common import _provenance_target
-from .runtime_v3_capability_results_ctf import _normalize_ctf
-from .runtime_v3_capability_results_crypto import _normalize_crypto
-from .runtime_v3_capability_results_recon import (
-    _normalize_osint,
-    _normalize_recon,
-)
-from .runtime_v3_capability_results_security import (
-    _normalize_host_cloud,
-    _normalize_technical,
-)
-from .runtime_v3_capability_results_web import _normalize_web_api
-from .runtime_v3_capability_result_models import (
+from netsec_runtime_v3_contracts import (
     CapabilityAsset,
     CapabilityCoverage,
     CapabilityDelivery,
     CapabilitySignal,
     NormalizedCapabilityResult,
+    Observation,
+)
+from netsec_web_intel_service import (
+    normalize_osint_result,
+    normalize_recon_result,
+    normalize_web_result,
+    provenance_target as _provenance_target,
+)
+from .runtime_v3_capability_results_ctf import _normalize_ctf
+from .runtime_v3_capability_results_crypto import _normalize_crypto
+from .runtime_v3_capability_results_security import (
+    _normalize_host_cloud,
+    _normalize_technical,
 )
 from .runtime_v3_product_base import utc_now
 from .runtime_v3_product_utils import stable_id
@@ -116,13 +115,13 @@ def normalize_observation(
     delivery: CapabilityDelivery | None = None
     handled = False
     if kind in _RECON_KINDS:
-        assets, coverage, signals = _normalize_recon(kind, payload, observation)
+        assets, coverage, signals = normalize_recon_result(kind, payload, observation)
         handled = True
     elif kind in _WEB_API_KINDS:
-        assets, coverage, signals = _normalize_web_api(kind, payload, observation)
+        assets, coverage, signals = normalize_web_result(kind, payload, observation)
         handled = True
     elif kind in _OSINT_KINDS:
-        assets, coverage, signals = _normalize_osint(kind, payload, observation)
+        assets, coverage, signals = normalize_osint_result(kind, payload, observation)
         handled = True
     elif kind in _HOST_CLOUD_KINDS:
         assets, coverage, signals = _normalize_host_cloud(kind, payload, observation)

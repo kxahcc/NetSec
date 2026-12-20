@@ -15,6 +15,7 @@ services/control_plane
   -> services/execution
   -> services/knowledge
   -> services/skills
+  -> services/web_intel
   -> agent.runtime public facade
   -> packages/contracts
 
@@ -73,7 +74,8 @@ reverse.
 | `services/control_plane/.../runtime_v3_product_store.py` | Project, WorkSession, immutable config snapshots and rebuildable run index | Run status, evidence, verdict or terminal truth |
 | `services/control_plane/.../runtime_v3_resource_inventory.py` | Global resource inventory, project defaults and policy validation | Global installation, model routing or Kernel decisions |
 | `services/control_plane/.../runtime_v3_run_resource_resolution.py` | One Run's frozen resource selection inside project policy and environment limits | A second project or environment authority |
-| `services/control_plane/.../runtime_v3_capability_results.py` | Normalization of structured capability facts into project asset/coverage/finding/delivery projections | Claim acceptance, Judge authority or target exploration |
+| `services/web_intel/netsec_web_intel_service/` | Domain/URL/host/ASN parsing and Recon/Web/OSINT result normalization | Control-plane stores, FastAPI, Agent loop or fixed workflow |
+| `services/control_plane/.../runtime_v3_capability_results.py` | Aggregate domain normalizers into project asset/coverage/finding/delivery projections | Claim acceptance, Judge authority or target exploration |
 | `services/control_plane/.../runtime_v3_project_read_model.py` | Rebuildable project assets, coverage, findings, reports, outcomes and dossier | A second execution truth |
 | `services/control_plane/.../route_runtime_v3_product.py` | Project, WorkSession, resource-policy and project read-model API surface | Kernel execution or direct terminal writes |
 | `services/control_plane/.../route_runtime_v3.py` | Runtime Run read/control transport, timeline, artifacts and approval endpoints | Lifecycle inference or report authority |

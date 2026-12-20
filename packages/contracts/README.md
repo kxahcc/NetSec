@@ -6,6 +6,7 @@ Agent Runtime V3 core, platform services, headless CLI and React ViewModel.
 | Module | Responsibility |
 | --- | --- |
 | `models.py` | Run, task, action, capability, evidence, claim, verdict, finding, evaluator, report and ViewModel contracts |
+| `capability_results.py` | Cross-service normalized capability assets, coverage, signals, delivery and constructor helpers |
 | `base_tools.py` | Resident base capability identity and environment-support semantics |
 | `live_context_contracts.py` | Live-target policy, mutation mode and raw-execution contracts |
 | `memory_contracts.py` | Layered memory records, trust status and audit actions |

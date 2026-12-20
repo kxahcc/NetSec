@@ -6,27 +6,26 @@ import hashlib
 from collections.abc import Mapping
 from typing import Any
 
-from netsec_runtime_v3_contracts import Observation
-
-from .runtime_v3_capability_result_common import (
-    _asset,
-    _canonical_host,
-    _canonical_url,
-    _coverage,
-    _integer,
-    _mapping_list,
-    _signal,
-    _strings,
-    _text,
-)
-from .runtime_v3_capability_result_models import (
+from netsec_runtime_v3_contracts import (
     CapabilityAsset,
     CapabilityCoverage,
     CapabilitySignal,
+    Observation,
+    bounded_strings as _strings,
+    bounded_text as _text,
+    capability_asset as _asset,
+    capability_coverage as _coverage,
+    capability_signal as _signal,
+    integer_or_default as _integer,
+    mapping_rows as _mapping_list,
 )
+from .values import canonical_host as _canonical_host, canonical_url as _canonical_url
 
 
-def _normalize_recon(
+__all__ = ["normalize_osint_result", "normalize_recon_result"]
+
+
+def normalize_recon_result(
     kind: str,
     payload: Mapping[str, Any],
     observation: Observation,
@@ -264,7 +263,7 @@ def _normalize_recon(
 
 
 
-def _normalize_osint(
+def normalize_osint_result(
     kind: str,
     payload: Mapping[str, Any],
     observation: Observation,

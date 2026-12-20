@@ -21,6 +21,7 @@ services/                    # platform business logic and peripheral services
   execution/                 # environment profiles and local/container/SSH/browser adapter selection
   knowledge/                 # knowledge registry, ingestion, retrieval and graph/search backends
   skills/                    # external Skill catalog indexing, loading and availability
+  web_intel/                 # domain-intelligence parsing and Recon/Web/OSINT result normalization
   cli/                       # headless, competition and portable Runtime V3 CLI
 
 packages/contracts/          # cross-process typed contracts (Runtime V3 only)
@@ -79,6 +80,10 @@ command parser.
   retrieval, citations and graph/search projections.
 - `services/skills/netsec_skill_service/` owns indexing and loading the external
   corpus under `skills/`; the corpus itself remains independent and extensible.
+- `services/web_intel/netsec_web_intel_service/` owns canonical domain/URL/host/ASN
+  parsing and Recon, Web/API and OSINT capability-result normalization. It is a
+  pure typed service: no FastAPI, control-plane store, Agent loop or fixed
+  workflow dependency.
 - `services/cli/netsec_runtime_v3_cli/` owns headless/competition/portable CLI
   composition over the same Agent core.
 
@@ -102,9 +107,12 @@ runtime without introducing a second workflow engine.
    `configs/runtime-v3/environment-profiles.yaml` and
    `services/execution/netsec_execution_service/`; never add an environment branch
    to Kernel.
-9. **External Skill or knowledge source** -> `skills/` or `knowledge/` and the
+9. **Domain/URL/host parsing or Recon/Web/OSINT result normalization** ->
+   `services/web_intel/netsec_web_intel_service/`; cross-service result types
+   stay in `packages/contracts/`, never in product stores or Agent core.
+10. **External Skill or knowledge source** -> `skills/` or `knowledge/` and the
    corresponding service adapter; never vendor corpus files into Agent core code.
-10. **Tests, gates or acceptance tooling** -> `tests/unit`, `tests/guard`,
+11. **Tests, gates or acceptance tooling** -> `tests/unit`, `tests/guard`,
     `tests/gates`, `tests/tools` and `tests/fixtures/runtime-v3/`; gate manifests,
     baselines and machine-consumed acceptance artifacts never live in `configs/`,
     `docs/` or product directories.
@@ -114,7 +122,7 @@ runtime without introducing a second workflow engine.
 ```text
 apps/web -> services/control_plane -> packages/contracts
 services/control_plane -> services/execution -> agent public contracts
-services/control_plane -> services/{knowledge,skills}
+services/control_plane -> services/{knowledge,skills,web_intel}
 services/cli -> agent public contracts + packages/contracts
 agent/runtime facade -> agent/{kernel,harness,runtime,providers,tools,verification}
 ```

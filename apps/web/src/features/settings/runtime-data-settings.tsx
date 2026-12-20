@@ -27,6 +27,7 @@ import type {
   RuntimeConfigurationStatus,
   RuntimeDatabaseConfig,
   RuntimeEmbeddingConfig,
+  RuntimeKnowledgeRetrievalConfig,
 } from "../../types";
 import { storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
@@ -48,6 +49,8 @@ type EmbeddingFormValues = RuntimeEmbeddingConfig & {
   embedding_api_key?: string;
   clear_embedding_api_key?: boolean;
 };
+
+type RetrievalFormValues = RuntimeKnowledgeRetrievalConfig;
 
 const databaseDefaults: DatabaseFormValues = {
   backend: "sqlite",
@@ -71,6 +74,11 @@ const embeddingDefaults: EmbeddingFormValues = {
   timeout_seconds: 30,
   max_retries: 2,
   normalize: true,
+};
+
+const retrievalDefaults: RetrievalFormValues = {
+  strategy: "bm25",
+  graph_expansion_enabled: true,
 };
 
 function databasePayload(values: DatabaseFormValues): RuntimeDatabaseConfig {
@@ -165,6 +173,7 @@ export function RuntimeDataSettings({
   const queryClient = useQueryClient();
   const [databaseForm] = Form.useForm<DatabaseFormValues>();
   const [embeddingForm] = Form.useForm<EmbeddingFormValues>();
+  const [retrievalForm] = Form.useForm<RetrievalFormValues>();
   const [databaseCheck, setDatabaseCheck] = useState<RuntimeConfigurationCheckResponse | null>(null);
   const [embeddingCheck, setEmbeddingCheck] = useState<RuntimeConfigurationCheckResponse | null>(null);
   const showMutationError = (error: unknown) => {
@@ -181,7 +190,8 @@ export function RuntimeDataSettings({
     if (!runtimeConfig?.saved) return;
     databaseForm.setFieldsValue({ ...databaseDefaults, ...runtimeConfig.saved.database, database_password: "" });
     embeddingForm.setFieldsValue({ ...embeddingDefaults, ...runtimeConfig.saved.embedding, embedding_api_key: "" });
-  }, [databaseForm, embeddingForm, runtimeConfig]);
+    retrievalForm.setFieldsValue({ ...retrievalDefaults, ...(runtimeConfig.saved.retrieval || {}) });
+  }, [databaseForm, embeddingForm, retrievalForm, runtimeConfig]);
 
   const invalidateRuntime = async () => {
     await Promise.all([
@@ -191,7 +201,7 @@ export function RuntimeDataSettings({
   };
 
   const saveMutation = useMutation({
-    mutationFn: async (section: "database" | "embedding") => {
+    mutationFn: async (section: "database" | "embedding" | "retrieval") => {
       if (!runtimeConfig?.saved) throw new Error(L("generated.runtimeConfigurationHasNotLoadedYet"));
       const databaseValues = section === "database"
         ? await databaseForm.validateFields()
@@ -199,9 +209,13 @@ export function RuntimeDataSettings({
       const embeddingValues = section === "embedding"
         ? await embeddingForm.validateFields()
         : ({ ...embeddingDefaults, ...runtimeConfig.saved.embedding } as EmbeddingFormValues);
+      const retrievalValues = section === "retrieval"
+        ? await retrievalForm.validateFields()
+        : ({ ...retrievalDefaults, ...(runtimeConfig.saved.retrieval || {}) } as RetrievalFormValues);
       const response = (await api.updateRuntimeConfig({
         database: databasePayload(databaseValues),
         embedding: embeddingPayload(embeddingValues),
+        retrieval: retrievalValues,
         database_password: section === "database" ? databaseValues.database_password || null : null,
         clear_database_password: section === "database" && Boolean(databaseValues.clear_database_password),
         embedding_api_key: section === "embedding" ? embeddingValues.embedding_api_key || null : null,
@@ -210,12 +224,14 @@ export function RuntimeDataSettings({
       })) as RuntimeConfigurationMutationResponse;
       return response;
     },
-    onSuccess: async (response) => {
+    onSuccess: async (response, section) => {
       databaseForm.setFieldValue("database_password", "");
       embeddingForm.setFieldValue("embedding_api_key", "");
       await invalidateRuntime();
       message.success(
-        response.restart_required
+        section === "retrieval"
+          ? L("settings.knowledgeRetrieval.saved")
+          : response.restart_required
           ? L("generated.configurationSavedSecurelyRestartTheControlPlaneToApplyIt")
           : L("generated.configurationSaved"),
       );
@@ -270,9 +286,11 @@ export function RuntimeDataSettings({
 
   const databaseBackend = Form.useWatch("backend", databaseForm) || runtimeConfig?.saved.database.backend || "sqlite";
   const embeddingProvider = Form.useWatch("provider", embeddingForm) || runtimeConfig?.saved.embedding.provider || "disabled";
+  const retrievalStrategy = Form.useWatch("strategy", retrievalForm) || runtimeConfig?.saved.retrieval?.strategy || "bm25";
   const latestIndex = knowledgeIndexRuns[0] || null;
   const activeDatabase = runtimeConfig?.active.database;
   const activeEmbedding = runtimeConfig?.active.embedding;
+  const activeRetrieval = runtimeConfig?.active.retrieval;
   const savedDatabase = runtimeConfig?.saved.database;
   const indexSummary = useMemo(
     () =>
@@ -445,6 +463,66 @@ export function RuntimeDataSettings({
     </div>
   );
 
+  const retrievalTab = (
+    <div className="runtime-settings-grid">
+      <Card
+        className="settings-card"
+        bordered={false}
+        title={L("settings.knowledgeRetrieval.title")}
+        extra={<Tag color={retrievalStrategy === "bm25" ? "green" : "blue"}>{retrievalStrategy.toUpperCase()}</Tag>}
+      >
+        <p className="muted">{L("settings.knowledgeRetrieval.description")}</p>
+        <Form form={retrievalForm} layout="vertical" initialValues={retrievalDefaults} requiredMark={false}>
+          <Form.Item name="strategy" label={L("settings.knowledgeRetrieval.strategy")} rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: "bm25", label: L("settings.knowledgeRetrieval.bm25") },
+                { value: "hybrid", label: L("settings.knowledgeRetrieval.hybrid") },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="graph_expansion_enabled" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <div className="settings-inline-label">{L("settings.knowledgeRetrieval.graph")}</div>
+          <p className="muted">{L("settings.knowledgeRetrieval.graphHint")}</p>
+        </Form>
+        <Alert
+          showIcon
+          type={retrievalStrategy === "bm25" ? "success" : "info"}
+          title={retrievalStrategy === "bm25" ? L("settings.knowledgeRetrieval.bm25Summary") : L("settings.knowledgeRetrieval.hybridSummary")}
+          description={L("settings.knowledgeRetrieval.description")}
+        />
+        <Space wrap className="settings-form-actions">
+          <Button type="primary" loading={saveMutation.isPending} onClick={() => saveMutation.mutate("retrieval")}>
+            {L("settings.knowledgeRetrieval.save")}
+          </Button>
+        </Space>
+      </Card>
+      <Card className="settings-card compact" bordered={false} title={L("generated.activeRuntimeState")}>
+        <Descriptions column={1} size="small">
+          <Descriptions.Item label={L("settings.knowledgeRetrieval.strategy")}>
+            {activeRetrieval?.strategy === "hybrid"
+              ? L("settings.knowledgeRetrieval.hybridSummary")
+              : L("settings.knowledgeRetrieval.bm25Summary")}
+          </Descriptions.Item>
+          <Descriptions.Item label={L("settings.knowledgeRetrieval.semanticState")}>
+            {activeRetrieval?.semantic_enabled ? L("settings.knowledgeRetrieval.enabled") : L("settings.knowledgeRetrieval.disabled")}
+          </Descriptions.Item>
+          <Descriptions.Item label={L("settings.knowledgeRetrieval.rerankerState")}>
+            {activeRetrieval?.reranker_enabled ? L("settings.knowledgeRetrieval.enabled") : L("settings.knowledgeRetrieval.disabled")}
+          </Descriptions.Item>
+          <Descriptions.Item label={L("settings.knowledgeRetrieval.externalSearchState")}>
+            {activeRetrieval?.external_search_enabled ? L("settings.knowledgeRetrieval.enabled") : L("settings.knowledgeRetrieval.disabled")}
+          </Descriptions.Item>
+          <Descriptions.Item label={L("settings.knowledgeRetrieval.graph")}>
+            {activeRetrieval?.graph_expansion_enabled ? L("settings.knowledgeRetrieval.enabled") : L("settings.knowledgeRetrieval.disabled")}
+          </Descriptions.Item>
+        </Descriptions>
+      </Card>
+    </div>
+  );
+
   return (
     <Panel id="settings-data" title={L("generated.dataKnowledge")} eyebrow={L("generated.persistenceRag")} span="span-12">
       {runtimeConfigQuery.isError ? <Alert type="error" showIcon title={L("generated.unableToLoadRuntimeConfiguration")} description={String(runtimeConfigQuery.error)} /> : null}
@@ -454,13 +532,14 @@ export function RuntimeDataSettings({
           type="warning"
           showIcon
           title={L("generated.savedConfigurationIsPending")}
-          description={L("generated.restartTheControlPlaneAfterActiveMissionsAreSafelyStoppedPending", { value1: runtimeConfig.pending_sections.map((section) => section === "database" ? "数据库" : section === "embedding" ? "Embedding" : section).join("、"), value2: runtimeConfig.pending_sections.join(", ") })}
+          description={L("generated.restartTheControlPlaneAfterActiveMissionsAreSafelyStoppedPending", { value1: runtimeConfig.pending_sections.map((section) => section === "database" ? "数据库" : section === "embedding" ? "Embedding" : section === "retrieval" ? "检索策略" : section).join("、"), value2: runtimeConfig.pending_sections.join(", ") })}
         />
       ) : null}
       <Tabs
         destroyOnHidden
         items={[
           { key: "database", label: <span><DatabaseOutlined /> {L("generated.database")}</span>, children: databaseTab },
+          { key: "retrieval", label: <span><SearchOutlined /> {L("settings.knowledgeRetrieval.tab")}</span>, children: retrievalTab },
           { key: "embedding", label: <span><SearchOutlined /> Embedding / RAG</span>, children: embeddingTab },
           {
             key: "vector_reranker",

@@ -153,8 +153,35 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ),
     ),
     (
+        (
+            "services/web_intel/",
+            "services/control_plane/netsec_control_plane/runtime_v3_project_scope.py",
+        ),
+        (
+            "tests/unit/test_web_intel_service.py",
+            "tests/unit/test_runtime_v3_capability_results.py",
+            "tests/unit/test_runtime_v3_scope_api.py",
+            "tests/unit/test_runtime_v3_architecture_contract.py",
+        ),
+    ),
+    (
+        (
+            "services/control_plane/netsec_control_plane/knowledge_bootstrap.py",
+            "services/control_plane/netsec_control_plane/system_config.py",
+            "services/control_plane/netsec_control_plane/runtime_config_view.py",
+            "services/control_plane/netsec_control_plane/route_runtime_config.py",
+        ),
+        (
+            "tests/unit/test_knowledge_retrieval_policy.py",
+            "tests/unit/test_runtime_v3_product_api.py",
+            "tests/unit/test_runtime_v3_api.py",
+            "tests/unit/test_runtime_v3_frontend_contract.py",
+        ),
+    ),
+    (
         ("services/knowledge/netsec_knowledge_service/",),
         (
+            "tests/unit/test_knowledge_retrieval_policy.py",
             "tests/unit/test_knowledge_service_registry.py",
             "tests/unit/test_knowledge_catalog_snapshot.py",
             "tests/unit/test_knowledge_rag_pipeline.py",

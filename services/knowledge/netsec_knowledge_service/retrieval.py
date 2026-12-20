@@ -88,9 +88,16 @@ class LexicalKnowledgeRetrievalBackend:
     partial local installations; it keeps a read-only knowledge base useful before the complete dependency set lands.
     """
 
-    def __init__(self, *, rrf_k: int = _RRF_K, reranker: KnowledgeReranker | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        rrf_k: int = _RRF_K,
+        reranker: KnowledgeReranker | None = None,
+        graph_expansion: bool = False,
+    ) -> None:
         self.rrf_k = max(1, int(rrf_k))
         self.reranker = reranker
+        self.graph_expansion = bool(graph_expansion)
 
     def search(
         self,
@@ -99,19 +106,31 @@ class LexicalKnowledgeRetrievalBackend:
     ) -> tuple[KnowledgeSearchHit, ...]:
         return self.retrieve(query, documents).hits
 
+    def _channels(
+        self,
+        query: KnowledgeQuery,
+        documents: tuple[KnowledgeSearchDocument, ...],
+    ) -> tuple[dict[str, dict[tuple[str, str], _ChannelSignal]], list[str]]:
+        channels, notes = _lexical_channels(query, documents)
+        if self.graph_expansion:
+            graph = _graph_channel(documents)
+            if graph:
+                channels["graph"] = graph
+        return channels, notes
+
     def retrieve(
         self,
         query: KnowledgeQuery,
         documents: tuple[KnowledgeSearchDocument, ...],
     ) -> RetrievalResult:
-        channels, notes = _lexical_channels(query, documents)
+        channels, notes = self._channels(query, documents)
         return _fuse_channels(
             query,
             documents,
             channels=channels,
             rrf_k=self.rrf_k,
             vector_backend="unavailable",
-            graph_enabled=False,
+            graph_enabled=bool(channels.get("graph")),
             notes=notes,
             reranker=self.reranker,
         )
@@ -125,33 +144,37 @@ class HybridKnowledgeRetrievalBackend(LexicalKnowledgeRetrievalBackend):
     same ranking semantics as the pgvector path.
     """
 
-    def __init__(self, *, rrf_k: int = _RRF_K, semantic_weight: int | None = None, reranker: KnowledgeReranker | None = None) -> None:
-        # semantic_weight was accepted by the former implementation.  Preserve it as a non-behavioural compatibility
-        # parameter while RRF replaces raw score addition.
-        super().__init__(rrf_k=rrf_k, reranker=reranker)
-        self.semantic_weight = semantic_weight
+    def __init__(
+        self,
+        *,
+        rrf_k: int = _RRF_K,
+        reranker: KnowledgeReranker | None = None,
+        graph_expansion: bool = True,
+    ) -> None:
+        super().__init__(
+            rrf_k=rrf_k,
+            reranker=reranker,
+            graph_expansion=graph_expansion,
+        )
 
     def retrieve(
         self,
         query: KnowledgeQuery,
         documents: tuple[KnowledgeSearchDocument, ...],
     ) -> RetrievalResult:
-        channels, notes = _lexical_channels(query, documents)
+        channels, notes = self._channels(query, documents)
         tfidf, tfidf_note = _tfidf_channel(query, documents)
         if tfidf:
             channels["semantic_tfidf"] = tfidf
         if tfidf_note:
             notes.append(tfidf_note)
-        graph = _graph_channel(documents)
-        if graph:
-            channels["graph"] = graph
         return _fuse_channels(
             query,
             documents,
             channels=channels,
             rrf_k=self.rrf_k,
             vector_backend="unavailable",
-            graph_enabled=bool(graph),
+            graph_enabled=bool(channels.get("graph")),
             notes=notes,
             reranker=self.reranker,
         )
@@ -169,17 +192,18 @@ class EmbeddingKnowledgeRetrievalBackend(HybridKnowledgeRetrievalBackend):
         self,
         *,
         query_embedding: Sequence[float] | None,
-        fallback_backend: KnowledgeRetrievalBackend | None = None,
-        embedding_weight: int | None = None,
         min_similarity: float = 0.01,
         rrf_k: int = _RRF_K,
         vector_backend: str = "json_cosine",
         reranker: KnowledgeReranker | None = None,
+        graph_expansion: bool = True,
     ) -> None:
-        super().__init__(rrf_k=rrf_k, reranker=reranker)
+        super().__init__(
+            rrf_k=rrf_k,
+            reranker=reranker,
+            graph_expansion=graph_expansion,
+        )
         self.query_embedding = tuple(float(item) for item in query_embedding) if query_embedding else None
-        self.fallback_backend = fallback_backend
-        self.embedding_weight = embedding_weight
         self.min_similarity = max(0.0, float(min_similarity))
         self.vector_backend = vector_backend
 
@@ -188,7 +212,7 @@ class EmbeddingKnowledgeRetrievalBackend(HybridKnowledgeRetrievalBackend):
         query: KnowledgeQuery,
         documents: tuple[KnowledgeSearchDocument, ...],
     ) -> RetrievalResult:
-        channels, notes = _lexical_channels(query, documents)
+        channels, notes = self._channels(query, documents)
         tfidf, tfidf_note = _tfidf_channel(query, documents)
         if tfidf:
             channels["semantic_tfidf"] = tfidf
@@ -203,16 +227,13 @@ class EmbeddingKnowledgeRetrievalBackend(HybridKnowledgeRetrievalBackend):
             channels["embedding"] = vector
         if vector_note:
             notes.append(vector_note)
-        graph = _graph_channel(documents)
-        if graph:
-            channels["graph"] = graph
         return _fuse_channels(
             query,
             documents,
             channels=channels,
             rrf_k=self.rrf_k,
             vector_backend=self.vector_backend if vector else "unavailable",
-            graph_enabled=bool(graph),
+            graph_enabled=bool(channels.get("graph")),
             notes=notes,
             reranker=self.reranker,
         )
@@ -551,10 +572,20 @@ def _fuse_channels(
                 context_chunks=context_chunks,
             )
         )
+    semantic_channels = {"embedding", "semantic_tfidf"}
+    strategy = (
+        "hybrid_rrf"
+        if any(name in semantic_channels for name in channels)
+        else "bm25_rrf"
+        if any(name.startswith("bm25") for name in channels)
+        else "metadata_rrf"
+        if channels
+        else "empty"
+    )
     return RetrievalResult(
         hits=tuple(hits),
         trace=KnowledgeRetrievalTrace(
-            strategy="hybrid_rrf",
+            strategy=strategy,
             fusion="reciprocal_rank_fusion",
             reranker=reranker_name,
             channels=tuple(channels),

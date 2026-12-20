@@ -329,6 +329,11 @@ export interface RuntimeRerankerConfig {
   provider_available?: boolean;
 }
 
+export interface RuntimeKnowledgeRetrievalConfig {
+  strategy: "bm25" | "hybrid";
+  graph_expansion_enabled: boolean;
+}
+
 export interface RuntimeSearchIndexConfig {
   provider: "disabled" | "opensearch";
   base_url: string;
@@ -391,6 +396,7 @@ export interface RuntimeConfigurationStatus {
     embedding: RuntimeEmbeddingConfig;
     vector_index: RuntimeVectorIndexConfig;
     reranker: RuntimeRerankerConfig;
+    retrieval: RuntimeKnowledgeRetrievalConfig;
     search_index: RuntimeSearchIndexConfig;
     knowledge_graph: RuntimeKnowledgeGraphConfig;
     object_storage: RuntimeObjectStorageConfig;
@@ -404,6 +410,11 @@ export interface RuntimeConfigurationStatus {
     embedding: RuntimeEmbeddingStatus;
     vector_index: RuntimeVectorIndexConfig;
     reranker: RuntimeRerankerConfig;
+    retrieval: RuntimeKnowledgeRetrievalConfig & {
+      semantic_enabled: boolean;
+      reranker_enabled: boolean;
+      external_search_enabled: boolean;
+    };
     search_index: RuntimeSearchIndexConfig;
     knowledge_graph: RuntimeKnowledgeGraphConfig;
     object_storage: RuntimeObjectStorageConfig;
@@ -421,6 +432,7 @@ export interface RuntimeConfigurationUpdateRequest {
   embedding: RuntimeEmbeddingConfig;
   vector_index?: RuntimeVectorIndexConfig;
   reranker?: RuntimeRerankerConfig;
+  retrieval?: RuntimeKnowledgeRetrievalConfig;
   search_index?: RuntimeSearchIndexConfig;
   knowledge_graph?: RuntimeKnowledgeGraphConfig;
   object_storage?: RuntimeObjectStorageConfig;

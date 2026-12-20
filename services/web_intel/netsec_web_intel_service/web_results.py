@@ -6,26 +6,25 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
-from netsec_runtime_v3_contracts import Observation
-
-from .runtime_v3_capability_result_common import (
-    _asset,
-    _canonical_host,
-    _canonical_url,
-    _coverage,
-    _mapping_list,
-    _signal,
-    _strings,
-    _text,
-)
-from .runtime_v3_capability_result_models import (
+from netsec_runtime_v3_contracts import (
     CapabilityAsset,
     CapabilityCoverage,
     CapabilitySignal,
+    Observation,
+    bounded_strings as _strings,
+    bounded_text as _text,
+    capability_asset as _asset,
+    capability_coverage as _coverage,
+    capability_signal as _signal,
+    mapping_rows as _mapping_list,
 )
+from .values import canonical_host as _canonical_host, canonical_url as _canonical_url
 
 
-def _normalize_web_api(
+__all__ = ["normalize_web_result"]
+
+
+def normalize_web_result(
     kind: str,
     payload: Mapping[str, Any],
     observation: Observation,

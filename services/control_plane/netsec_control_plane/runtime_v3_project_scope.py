@@ -4,99 +4,17 @@ from __future__ import annotations
 
 import ipaddress
 from collections.abc import Sequence
-from urllib.parse import urlsplit
-
-
-def _is_bare_ip(value: str) -> bool:
-    try:
-        ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    return True
-
-
-def _looks_like_truncated_ip(value: str) -> bool:
-    labels = value.strip().strip(".").split(".")
-    if len(labels) < 2 or len(labels) > 4:
-        return False
-    if not all(label.isdigit() and 0 <= int(label) <= 255 for label in labels):
-        return False
-    return not _is_bare_ip(value)
-
-
-def _is_domain_name(value: str) -> bool:
-    candidate = value.strip().rstrip(".").lower()
-    if not candidate or len(candidate) > 253:
-        return False
-    labels = candidate.split(".")
-    if len(labels) < 2 or all(label.isdigit() for label in labels):
-        return False
-    if not labels[-1].isalpha() or len(labels[-1]) < 2:
-        return False
-    return all(
-        label
-        and len(label) <= 63
-        and label[0] != "-"
-        and label[-1] != "-"
-        and all(char.isalnum() or char == "-" for char in label)
-        for label in labels
-    )
-
-
-def _is_http_url(value: str) -> bool:
-    try:
-        parsed = urlsplit(value)
-        _ = parsed.port
-    except ValueError:
-        return False
-    return parsed.scheme in {"http", "https"} and bool(parsed.hostname)
-
-
-def _is_canonical_cidr(value: str) -> bool:
-    try:
-        network = ipaddress.ip_network(value, strict=False)
-    except ValueError:
-        return False
-    return "/" in value and str(network) == value.strip()
-
-
-def _is_asn(value: str) -> bool:
-    candidate = value.strip().upper()
-    if candidate.startswith("AS"):
-        candidate = candidate[2:]
-    return candidate.isdigit()
-
-
-def _normalize_domain(value: str) -> str:
-    without_scheme = value.split("://", 1)[-1]
-    host = without_scheme.split("/", 1)[0].split(":", 1)[0].strip().rstrip(".").lower()
-    if not host:
-        raise ValueError("domain cannot be empty")
-    return host.encode("idna").decode("ascii")
-
-
-def _normalize_url(value: str) -> str:
-    parsed = urlsplit(value if "://" in value else f"https://{value}")
-    scheme = (parsed.scheme or "https").lower()
-    host = _normalize_domain(parsed.hostname or "")
-    port = parsed.port
-    netloc = host
-    if port and not (
-        (scheme == "http" and port == 80)
-        or (scheme == "https" and port == 443)
-    ):
-        netloc = f"{host}:{port}"
-    path = parsed.path or "/"
-    query = f"?{parsed.query}" if parsed.query else ""
-    return f"{scheme}://{netloc}{path}{query}"
-
-
-def _normalize_asn(value: str) -> str:
-    stripped = value.strip().upper()
-    digits = stripped[2:] if stripped.startswith("AS") else stripped
-    if not digits.isdigit():
-        raise ValueError(f"invalid ASN {value!r}")
-    return f"AS{int(digits)}"
+from netsec_web_intel_service import (
+    is_asn as _is_asn,
+    is_bare_ip as _is_bare_ip,
+    is_canonical_cidr as _is_canonical_cidr,
+    is_domain_name as _is_domain_name,
+    is_http_url as _is_http_url,
+    looks_like_truncated_ip as _looks_like_truncated_ip,
+    normalize_asn as _normalize_asn,
+    normalize_domain as _normalize_domain,
+    normalize_url as _normalize_url,
+)
 
 
 def classify_scope_roots(

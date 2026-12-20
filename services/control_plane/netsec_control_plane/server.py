@@ -10,13 +10,14 @@ _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge"
 if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(_KNOWLEDGE_SERVICE_ROOT))
 
-from netsec_knowledge_service import KnowledgeEmbeddingConfig, KnowledgeRerankerConfig
+from netsec_knowledge_service import KnowledgeEmbeddingConfig, KnowledgeRerankerConfig  # noqa: E402
 
-from .model_config import ModelProviderDefaults
-from .runtime_v3_defaults import load_runtime_v3_defaults
-from .system_config import (
+from .model_config import ModelProviderDefaults  # noqa: E402
+from .runtime_v3_defaults import load_runtime_v3_defaults  # noqa: E402
+from .system_config import (  # noqa: E402
     KnowledgeGraphConfigDocument,
     KnowledgeObjectStorageConfigDocument,
+    KnowledgeRetrievalConfigDocument,
     SearchIndexConfigDocument,
     VectorIndexConfigDocument,
 )
@@ -50,6 +51,9 @@ class ServerSettings(BaseModel):
     knowledge_vector_index: VectorIndexConfigDocument = Field(default_factory=VectorIndexConfigDocument)
     knowledge_reranker: KnowledgeRerankerConfig = Field(default_factory=KnowledgeRerankerConfig)
     knowledge_search_index: SearchIndexConfigDocument = Field(default_factory=SearchIndexConfigDocument)
+    knowledge_retrieval: KnowledgeRetrievalConfigDocument = Field(
+        default_factory=KnowledgeRetrievalConfigDocument
+    )
     knowledge_graph: KnowledgeGraphConfigDocument = Field(default_factory=KnowledgeGraphConfigDocument)
     knowledge_object_storage: KnowledgeObjectStorageConfigDocument = Field(default_factory=KnowledgeObjectStorageConfigDocument)
     knowledge_maintenance_enabled: bool = True
