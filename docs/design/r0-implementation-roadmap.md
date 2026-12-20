@@ -295,6 +295,10 @@ Kali 实际 API/浏览器验收通过；设计、测试与闭口台账齐全。�
 R4.0–R4.2 是 R4 的前置基础收口，已登记在 §2.1；R4 主体任务的正式编号仍为原路线中的
 V4.1–V4.7：
 
+R4 主体必须按 `Capability Ready → Presentation Ready` 双就绪门推进：领域/perspective 先有真实
+handler/provider、结构化结果、normalizer、证据/覆盖与 T0–T3，再基于真实样本完成 T4 高工艺展示；
+能力未就绪时只显示缺口/unavailable，不先造空壳页面。V4.0 设计门是这一顺序与展示合同的共同基线。
+
 #### R4.0–R4.2 — R4 前置基础（已收口）
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
