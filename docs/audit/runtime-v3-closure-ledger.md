@@ -25,7 +25,7 @@ Readiness 审计已补齐。V4.1 已实现并收口为 **VERIFIED**：评估计�
 立即启动、过期提议和单 Run 取消隔离。干净提交 `bfad2b00e59871e7ff5ffd4e8bbbbf36493d366d`
 的完整 release gate 通过：unit `1150 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、
 frontend typecheck/build 通过。V4.2 随后已实现并按本台账下节收口为 **VERIFIED**；
-V4.3–V4.7 尚未开始实现，保持 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
+V4.3 已按 V4.3 审计收口为 **VERIFIED**；V4.4–V4.7 尚未开始实现，保持 PARTIAL；真实外部模型 live acceptance 仍按 R5 处理，
 不拿离线回放冒充 live 成功。
 
 ## 阶段路线归属
@@ -59,8 +59,9 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `docs/design/v4.0-r4-product-capability-experience-design.md`、`docs/design/v4.1-assessment-plan-and-surface-foundation-design.md`、`docs/audit/v4-perspective-capability-readiness.md` | **设计门已确认；V4.1 前置设计/审计已完成** |
 | V4.1 | Assets & Assessment Surface：评估计划/模板/提议、项目总览、资源型准入、攻击面资产/覆盖/关系与多项目多会话基础 | `docs/design/v4.1-assessment-plan-and-surface-foundation-design.md` | **VERIFIED（clean gate `bfad2b00e` + Kali 真实 API/浏览器矩阵）** |
 | V4.2 | Run Analytics & Process：项目累计 Harness/cache/异常卡、逐 Run 详情、有界触发规则/公平队列/审计/目标锁与标准 Run 启动 | `docs/design/v4.2-run-analytics-and-process-design.md` | **VERIFIED（clean gate `383894eb5` + Kali 真实 API/浏览器矩阵）** |
+| V4.3 | Reports & Evidence：Dossier/Run 双视图、canonical ReportBlock、ProofChain、Evidence/Artifact、Evaluator 与同源导出 | `docs/design/v4.3-reports-and-evidence-design.md` | **VERIFIED（clean gate `274a19cb0` + Kali 真实 API/浏览器矩阵）** |
 
-V4.1、V4.2 已完成并收口；V4.3–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次
+V4.1–V4.3 已完成并收口；V4.4–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次
 债务收口声明内，不会用已收口基础能力替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
 
 ## V4.2 Run Analytics & Trigger Queue 收口（2026-12-20）
@@ -84,6 +85,21 @@ V4.1、V4.2 已完成并收口；V4.3–V4.7 的领域深度与成果页面扩�
   中英文、390px 布局，以及单会话持续轮询 console error=0。
 - 不诚实边界：V4.2 不把真实模型解题成功作为验收；浏览器交互中一次由后台调度器启动并被
   取消的 `deepseek-flash` Run 只作为真实调度/取消链路观察，不作为 R5 live acceptance。
+
+## V4.3 Reports & Evidence 收口（2026-12-20）
+
+状态：**VERIFIED**。审计见 `docs/audit/v4.3-implementation-audit-2026-12-20.md`。
+
+- 实现链：`d83f3dbbb` → `0710c09d3` → `274a19cb0`（clean code/test HEAD）。
+- 已完成：项目 Dossier/Run Report 双视图、canonical `ReportBlock`、固定 ProofChain、
+  Evidence/Artifact 检查器、Delivery/Evaluator 权威状态、Markdown/JSON 同源导出、项目隔离、
+  双语和响应式。
+- 干净提交 `274a19cb024765ab3dbe58b204e94449697bb374` 的完整 release gate 通过：
+  unit `1179 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、前端 typecheck/build
+  与全部合同检查通过。
+- Kali `/home/kali/netsec` 同步至 `274a19cb024`，生产与隔离实例健康；浏览器覆盖 Dossier、
+  Run summary、ProofChain、Evidence drawer、无外部 Evaluator 文案、JSON 导出、英文界面、
+  390px 和 console error=0。本轮未调用外部模型，不冒充 R5 live acceptance。
 
 ## V4.0 设计确认与 V4.1 开工前置
 
