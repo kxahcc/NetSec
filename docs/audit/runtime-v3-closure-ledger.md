@@ -13,6 +13,11 @@ workflow、历史 oracle、旧台账与旧门禁已经退出当前 V3 分支，�
 R3.6 的历史收口提交为 `a60e7f6f8768c256b4533c574154376f1c881c8b`；R3.5 的仓库蓝图、
 依赖边界与 V2 退场结果继续有效。
 
+V4.0 正式开工前的前置债务收口补记见下：`2feea6aef` 的提前 R4 页面接入由 `ea7cd8ef4`
+回退；`b6257ab4c` 与 `1649674a4` 完成设置 readback/MCP callable 修复及剩余前端旧语义、
+旧路由、无消费者语料清理；`74e6bb52e` 提交 V4.0 总体设计门。R4.0–R4.2 的运行时与产品
+基础保持 VERIFIED，V4.1–V4.7 主体实现等待 V4.0 设计确认。
+
 ## 阶段路线归属
 
 R3.5、R3.6、R4.0–R4.2 已正式纳入 `docs/design/r0-implementation-roadmap.md` §2.1 的
@@ -22,8 +27,8 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 2026-12-20 已完成前序插入阶段复核与 V4.1–V4.7 基线对账：
 
 - R3.6、R4.0–R4.2 的运行时/合同/API/测试/Kali 证据复核通过，保持 `VERIFIED`；
-- R3.5 的仓库分层、V2 运行时退场和依赖边界继续有效；前端仍有旧 V2 settings action
-  映射/i18n 死文案，登记为 V4.5 必清项，清理前不宣称全仓无 V2 痕迹；
+- R3.5 的仓库分层、V2 运行时退场和依赖边界继续有效；原审计登记的旧 settings action 映射、
+  前端 V2 语料与旧设置字段已在 `b6257ab4c`、`1649674a4` 清零，机械检查与完整门禁通过；
 - V4.1–V4.7 当前全部为 `PARTIAL`，缺口编号、证据与后续顺序见
   `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。
 
@@ -40,9 +45,64 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | R4.0 | 统一成熟模型网关与目录、思考强度透传、配置职责拆分、token/上下文/缓存基础 | `docs/design/r4.0-model-and-project-input-foundation.md` §2 | **已收口** |
 | R4.1 | 项目级文件/源码包/Git 仓库材料、Run 冻结清单、工作区物化、SSH 哈希校验与 `workspace.git.*` 能力包 | `docs/design/r4.0-model-and-project-input-foundation.md` §3 | **已收口** |
 | R4.2 | 模型目录设置、角色搜索与思考强度、项目材料面板、Run provenance、双语与布局产品化 | `docs/design/r4.0-model-and-project-input-foundation.md` §4 | **已收口** |
+| V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `docs/design/v4.0-r4-product-capability-experience-design.md` | **设计已提交，待确认** |
 
-R4.3 之后的领域深度扩展与 R5 成熟化不在本次收口声明内；不会用本次基础能力验收替代
-后续领域能力扩展与真实外部模型 live acceptance 门禁。
+V4.1–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次债务收口声明内；不会用本次
+基础能力验收替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
+
+## V4.0 前置债务收口与回退记录（本轮）
+
+### 1. 设置 readback、MCP 指标与旧设置语义
+
+提交 `b6257ab4c` 修复并验证：
+
+- `runtime_config_view.py` 使用真实 Knowledge SQLite engine 计算数据库状态，`/runtime-config`
+  的 `active.database.connected=true`、`persistent=true` 与 `/system/status` 一致；
+- `runtime_v3_tool_inventory.py` 不再把 MCP server 与 tool schema 双计到
+  `external_mcp_callable`，callable 不大于 total；
+- 删除 `settings-action-codes.ts`、无消费者旧 settings action/readiness/cockpit/governance/
+  preflight 文案以及 `/system/status` 的 `worker_pool_role: "retired"`；
+- 定向回归见 `tests/unit/test_runtime_v3_settings_readback.py`。
+
+### 2. 剩余前端旧语义、旧入口与语料债务
+
+提交 `1649674a4` 完成：
+
+- 删除 `apps/web/src/locales/asmDepth.ts`、`reviewLabels.ts` 等无消费者旧语料；`generated.ts`
+  从约 6,400 行收敛为 304 个仍被引用的 key，并在 `check-i18n.mjs` 增加“未使用生成 key”
+  与旧 V2 产品文案机械门；
+- 新增共享 `runtimeV3Kinds` 双语映射，覆盖 Recon/API/OSINT/AD/Cloud/Crypto/Pwn/Forensics/
+  evaluator 等 observation kind、observation status 与 artifact media type；Analytics 和
+  RunPanel 不再直接渲染 `application/octet-stream` 等机器值；
+- 修正专业模式与项目任务中的中文标签（起始预设、领域角色、适配器、运行 ID、根 Agent 等），
+  并把无 Evaluator Adapter 的禁用原因显示在表单 Alert 中；
+- 退场旧工作区别名 `cockpit/scope/runtime`、旧 query/path 兼容别名、旧 React 路由重定向和
+  `CONSOLE_ENTRY_PATHS` 中的 `host/deeptest/tasks/task-center/scope/runtime` 旧入口；
+- `ui-format.ts` 删除无消费者的旧任务/决策 tone 分支；`cockpit.css` 更名为
+  `workspace-shell.css` 并删除未使用的旧布局 selectors；`skills/` 外部语料未改动；
+- 受影响测试：`test_runtime_v3_frontend_contract.py`、`test_runtime_v3_settings_readback.py`、
+  `test_runtime_v3_legacy_removal.py`、`test_docs_layout.py`、`test_runtime_v3_requirement_ledger.py`。
+
+### 3. 提前 R4 页面接入的撤回
+
+提交 `2feea6aef` 曾在 V4.0 之前提前接入 Assets/Analytics/Reports/MCP 的 R4 主体页面与资源
+目录。该提交的结果证明部分后端 producer 存在，但不构成 V4.1–V4.4 完成证据；本轮已由
+`ea7cd8ef4` 完整回退，不再以该提交的页面实现作为基线。
+
+### 4. V4.0 设计门与干净门禁
+
+提交 `74e6bb52e` 新增
+`docs/design/v4.0-r4-product-capability-experience-design.md`，冻结 R4 主体开始前的产品能力域、
+展示面、数据/producer、图、配置归属、缓存与缺测语义、i18n、状态矩阵和 V4.1–V4.7 验收条件。
+该提交的完整 release gate 结果：
+
+- `commit=74e6bb52ee17e0b3bf011494823cf23a58e4f37a`、`dirty=false`、`passed=true`、`failures=[]`；
+- unit：1120 passed / 2 skipped；guard：42 passed；
+- Runtime V3 R1 gate：306 passed；golden/fault：19/19；
+- 前端 typecheck 与完整 build（含 i18n/runtime labels/bundle budget）通过。
+
+本次没有启动真实外部模型 live run；V4.1–V4.7 仍为 `PARTIAL`，等待 V4.0 用户确认和逐任务
+模块小设计卡后才开始编码。
 
 ## R3.5 已完成基线
 

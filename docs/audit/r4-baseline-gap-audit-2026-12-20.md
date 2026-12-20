@@ -89,3 +89,27 @@ producer、合同与 deterministic 测试，但产品页面、readback、全局�
 - 本轮没有执行真实外部模型端到端 live run，也没有声称任何比赛/官方平台已通过。
 - 默认模型仍为 `deepseek-flash`，未使用 `pro`；`skills/` 未改动。
 - 可选 Docker Knowledge 栈仍未启动验证；默认 SQLite BM25 + SQL graph 已验证。
+
+## 6. V4.0 前置收口补记（取代上文已解决项）
+
+上文保留为 2026-12-20 首次基线审计的历史记录。其后的实际处理结果如下：
+
+- **提前 R4 页面接入已撤回**：`2feea6aef` 在 V4.0 之前提前接入 Assets/Analytics/Reports/MCP
+  页面与资源目录；该实现已由 `ea7cd8ef4` 完整回退，不再作为 V4.1–V4.4 的进度或验收证据。
+- **V4.5-01/02/03 已解决**：`b6257ab4c` 修复 SQLite 配置 readback、MCP callable 双计、
+  旧 settings action/readiness/cockpit/governance/preflight 映射与 `/system/status` 的
+  `worker_pool_role` 字段；新增 `test_runtime_v3_settings_readback.py` 回归。
+- **R3.5 剩余前端旧语义已清零**：`1649674a4` 删除无消费者 `asmDepth.ts`/`reviewLabels.ts`，
+  将 `generated.ts` 从 3,232 个 key 收敛到 304 个仍被引用的 key，增加未使用生成 key 与旧 V2
+  产品文案机械门；补齐 observation kind/status 与 artifact media type 双语映射；清退旧
+  workspace 别名、旧 path 重定向与 `CONSOLE_ENTRY_PATHS` 旧入口；`skills/` 外部语料未动。
+- **V4.0 总体设计门已提交**：设计提交 `74e6bb52e` 新增
+  `docs/design/v4.0-r4-product-capability-experience-design.md`，覆盖 R4 能力域、页面与操作
+  逻辑、项目级 read model/API/producer、真实关系图、缓存/缺测语义、配置归属、i18n、状态矩阵
+  与 V4.1–V4.7 退出条件。当前状态为待用户确认，确认前不得开始 V4.1 主体页面实现。
+- **干净全量门禁通过**：提交 `74e6bb52ee17e0b3bf011494823cf23a58e4f37a` 上执行完整
+  release gate，`dirty=false`、`passed=true`、`failures=[]`；unit 1120 passed / 2 skipped、
+  guard 42、Runtime V3 R1 gate 306、golden/fault 19/19、前端 typecheck 与 build 通过。
+- **状态不夸大**：R4.0–R4.2 基础保持 VERIFIED；V4.1–V4.7 仍是 PARTIAL，V4.1–V4.4 的
+  项目读模型接线尚未正式开始，V4.6/V4.7 领域深度缺口仍按 28 号矩阵执行。真实外部模型 live
+  acceptance 仍未执行，仍属 R5/T5。

@@ -5,9 +5,12 @@
 `f108d69ab022d5e83e03132ee91ab74b5caf5bbf` 通过 R1 gate 与 T3 全量门；纠正记录见 R292）；
 R3 已完成并经 R293 收口（实现提交 `fdab6d765`，clean gate 提交 `356f04948`）。
 R3.5、R3.6、R4.0–R4.2 已作为正式插入收口阶段纳入本路线并标记 VERIFIED（见 §2.1 与
-`docs/audit/runtime-v3-closure-ledger.md`）；R4 主体任务仍保留原编号 V4.1–V4.7，待完成
-基线对账审计后逐个更新状态。2026-12-20 已完成该对账，V4.1–V4.7 当前均为 PARTIAL，
-详见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。
+`docs/audit/runtime-v3-closure-ledger.md`）。R3.5–R4.2 的剩余前端旧语义、旧路由与设置
+readback 债务已在 `V4.0` 之前清零（提交 `b6257ab4c`、`1649674a4`）；`2feea6aef` 的提前
+R4 页面接入已由 `ea7cd8ef4` 回退。R4 主体任务仍保留原编号 V4.1–V4.7，并在开工前增加
+[`V4.0 总体设计门`](v4.0-r4-product-capability-experience-design.md)（设计提交 `74e6bb52e`，
+待用户确认）。V4.1–V4.7 当前均为 PARTIAL，详见
+`docs/audit/r4-baseline-gap-audit-2026-12-20.md`。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -53,7 +56,7 @@ R0 整体设计已经形成闭环：
 ### 2.1 阶段编号、插入收口与退出规则
 
 规范顺序为：
-`R0 → R1 → R2 → R3 → R3.5 → R3.6 → R4.0 → R4.1 → R4.2 → R4 主体（V4.1–V4.7）→ R5（G5.1–G5.5）`。
+`R0 → R1 → R2 → R3 → R3.5 → R3.6 → R4.0 → R4.1 → R4.2 → V4.0 设计门 → R4 主体（V4.1–V4.7）→ R5（G5.1–G5.5）`。
 
 - R3.5、R3.6、R4.0–R4.2 是宿主阶段的正式插入收口阶段，不是平行路线，也不替代原 R4
   主体任务 V4.1–V4.7；它们共享同一套 Kernel、Harness、工具运行时、证据链和验收体系。
@@ -73,6 +76,7 @@ R0 整体设计已经形成闭环：
 | R4.0 | R4 前置：统一模型网关、目录、思考强度与上下文/cache 基础 | `r4.0-model-and-project-input-foundation.md` §2 | `runtime-v3-closure-ledger.md` R4.0 节；干净提交 `69dc87a76` | VERIFIED |
 | R4.1 | R4 前置：项目材料、Run 冻结、工作区物化与 Git 能力包 | `r4.0-model-and-project-input-foundation.md` §3 | `runtime-v3-closure-ledger.md` R4.1 节；干净提交 `69dc87a76` | VERIFIED |
 | R4.2 | R4 前置：模型设置、项目材料面板、角色搜索与 Run provenance | `r4.0-model-and-project-input-foundation.md` §4 | `runtime-v3-closure-ledger.md` R4.2 节；干净提交 `404d7544c` | VERIFIED |
+| V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `v4.0-r4-product-capability-experience-design.md` | 设计提交 `74e6bb52e`；待用户确认，确认前不得开始 V4.1 页面主体实现 | 待确认 |
 
 ### R0 — 设计冻结（已完成）
 
@@ -256,7 +260,7 @@ resolver/operations/capability projection/normalizer/read-model/API 拆分并通
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| U3.1 | 全局导航分组、固定当前项目 ContextBar、上下文列表列/路由迁移与旧路径重定向 | R2 | 路由/导航/项目切换/桌面与窄屏浏览器测试 | VERIFIED |
+| U3.1 | 全局导航分组、固定当前项目 ContextBar、上下文列表列/路由迁移与旧兼容入口退场（不保留旧别名重定向） | R2 | 路由/导航/项目切换/桌面与窄屏浏览器测试 | VERIFIED |
 | U3.2 | Agent 对话：自然语言、项目复用/创建授权确认、Run 卡、AgentTree、ContextInspector、DecisionPanel、专业模式交接 | R1/R2/U3.1 | 真实 API + 浏览器状态矩阵；授权确认前不起 Run；0 console error | VERIFIED |
 | U3.3 | Professional Mode：已有项目 guard、Preset/TargetContext/ContinuityMode/Role/DeliveryContract、专业任务会话、EvaluatorTrace | R1/R2/U3.1 | 真实 API + 浏览器；项目/会话隔离；evaluator 状态真实 | VERIFIED |
 | U3.4 | Project Management：项目列表/创建/编辑抽屉、基础可用资源画像、RoE/配额渐进披露、资源矩阵 | R2/U3.1 | 项目 CRUD/回读/权限/默认资源/窄屏测试 | VERIFIED |
@@ -299,6 +303,15 @@ V4.1–V4.7：
 | R4.1 | 项目文件/源码包/Git 材料、Run manifest 冻结、工作区物化、SSH SHA-256 staging、`workspace.git.*` | R2/R4.0 | 材料存储/归档/API、Run 冻结、provider/SSH、Git 能力测试 + Kali API/DB | VERIFIED |
 | R4.2 | 模型设置、角色搜索/思考强度、项目材料面板、Run provenance、双语与布局 | R3/R4.0/R4.1 | 前端合同、typecheck/build/bundle-budget、隔离实例 Playwright/Edge 验收 | VERIFIED |
 
+#### V4.0 — R4 主体总体设计门（待确认）
+
+正式开始 V4.1 前，必须确认
+[`v4.0-r4-product-capability-experience-design.md`](v4.0-r4-product-capability-experience-design.md)。该设计把
+R4 的能力域、页面与操作逻辑、项目级 read model/API/producer、资产关系图、缓存与缺测语义、
+配置归属、国际化、状态矩阵、T0–T4 验收和 V4.1–V4.7 退出条件放在同一张监督表中。V4.0
+不修改 Kernel、Judge/settlement 或命令解析；确认前不得再以“先看看页面”为由提前接入 R4
+主体实现。当前状态：**设计已提交，待用户确认**。
+
 #### V4.1–V4.7 — R4 主体任务
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
@@ -328,6 +341,20 @@ V4.1–V4.7 已逐项对账，当前状态统一为 `PARTIAL`，均未达到 `VE
 - V4.6/V4.7：真实 capability handler、schema、deterministic fixture/holdout 已有较大基础，
   但各域深度、部分域 provider、生产 adapter 配置与 holdout 仍需按能力矩阵补齐；详细状态
   以 28 号能力矩阵和本次审计为准。
+
+#### R3.5–R4.2 债务清零与 V4.0 前置补记
+
+- `2feea6aef` 曾在 V4.0 之前提前接入 Assets/Analytics/Reports/MCP 的 R4 页面与资源目录；
+  该实现缺少总体设计和缺测语义，已由 `ea7cd8ef4` 回退，不得作为 V4.1–V4.4 的完成证据。
+- `b6257ab4c` 修复 SQLite 配置 readback、MCP callable 重复计数、移除旧 settings action 映射与
+  `/system/status` 的旧 worker-pool 字段；`1649674a4` 清退剩余旧工作区别名/路由重定向、
+  旧 locale 文件与无消费者生成文案，补齐观察类型/媒体类型双语映射、旧中文标签并加机械
+  防回归检查。`skills/` 未改动。
+- `74e6bb52e` 新增 V4.0 总体设计门文档。在干净提交 `74e6bb52e` 上执行完整 release gate：
+  `passed=true`、`dirty=false`、`failures=[]`；unit 1120 passed / 2 skipped、guard 42、
+  Runtime V3 R1 gate 306、golden/fault 19/19、前端 typecheck 与 build 通过。
+- R4.0–R4.2 运行时/材料/模型基础保持 VERIFIED；V4.1–V4.7 仍全部为 PARTIAL，正式实现等待
+  V4.0 确认及其逐任务模块小设计卡。
 
 ### R5 — 跨领域成熟与发布基线
 
