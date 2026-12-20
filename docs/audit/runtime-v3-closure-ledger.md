@@ -18,12 +18,14 @@ V4.0 正式开工前的前置债务收口补记见下：`2feea6aef` 的提前 R4
 旧路由、无消费者语料清理；`74e6bb52e` 提交 V4.0 总体设计门；`a8cf47762` 修复 Kali 回读
 发现的 `/system/status` 数据库模式误报并完成最终干净门禁。R4.0–R4.2 的运行时与产品基础
 保持 VERIFIED。随后 V4.0 设计方向已确认，V4.1 模块小设计卡与 Perspective Capability
-Readiness 审计已补齐。V4.1 已进入实现：评估计划/模板/WorkItem/提议、项目总览、资源型
-准入、项目级资产/覆盖/发现/关系投影、Agent 与专业模式 quick-start 均已落地；本轮在 Kali
-隔离实例上完成两轮真实浏览器修正，代码提交链到 `0c9127fa55`。但无评估重点、仅资产无关系、
-部分/截断、离线/错误、容量阻塞、多会话后台继续、立即启动与过期提议等浏览器矩阵，以及最终
-clean release gate 尚未完成，因此 **V4.1 保持 PARTIAL，不得标记 VERIFIED**；V4.2–V4.7
-尚未开始实现，同样保持 PARTIAL。
+Readiness 审计已补齐。V4.1 已实现并收口为 **VERIFIED**：评估计划/模板/WorkItem/提议、
+项目总览、资源型准入、项目级资产/覆盖/发现/关系投影、Agent 与专业模式 quick-start 均已落地；
+代码提交包含 `3ffb94c09`（会话运行状态）和 `c15445395`（离线错误文案），项目级浏览器矩阵
+覆盖无评估重点、有资产无关系、截断、离线/错误、容量阻塞、多会话后台继续、quick-start
+立即启动、过期提议和单 Run 取消隔离。干净提交 `bfad2b00e59871e7ff5ffd4e8bbbbf36493d366d`
+的完整 release gate 通过：unit `1150 passed, 2 skipped`、guard `42 passed`、R1 gate `308 passed`、
+frontend typecheck/build 通过。V4.2–V4.7 尚未开始实现，保持 PARTIAL；真实外部模型 live
+acceptance 仍按 R5 处理，不拿离线回放冒充 live 成功。
 
 ## 阶段路线归属
 
@@ -36,8 +38,9 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 - R3.6、R4.0–R4.2 的运行时/合同/API/测试/Kali 证据复核通过，保持 `VERIFIED`；
 - R3.5 的仓库分层、V2 运行时退场和依赖边界继续有效；原审计登记的旧 settings action 映射、
   前端 V2 语料与旧设置字段已在 `b6257ab4c`、`1649674a4` 清零，机械检查与完整门禁通过；
-- V4.1–V4.7 当前全部为 `PARTIAL`，缺口编号、证据与后续顺序见
-  `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。
+- 该次对账是 V4.1 开工前的基线快照；其中 V4.1 的缺口已按
+  `docs/audit/v4.1-implementation-audit-2026-12-15.md` 收口为 VERIFIED，其余 V4.2–V4.7
+  仍为 PARTIAL。
 
 ## 阶段状态
 
@@ -53,6 +56,7 @@ R4 主体任务的正式编号仍为 V4.1–V4.7，`R4.3+` 不是正式任务编
 | R4.1 | 项目级文件/源码包/Git 仓库材料、Run 冻结清单、工作区物化、SSH 哈希校验与 `workspace.git.*` 能力包 | `docs/design/r4.0-model-and-project-input-foundation.md` §3 | **已收口** |
 | R4.2 | 模型目录设置、角色搜索与思考强度、项目材料面板、Run provenance、双语与布局产品化 | `docs/design/r4.0-model-and-project-input-foundation.md` §4 | **已收口** |
 | V4.0 | R4 主体开工前的总体产品能力域、展示面、API/producer、图、配置、i18n 与阶段验收设计门 | `docs/design/v4.0-r4-product-capability-experience-design.md`、`docs/design/v4.1-assessment-plan-and-surface-foundation-design.md`、`docs/audit/v4-perspective-capability-readiness.md` | **设计门已确认；V4.1 前置设计/审计已完成** |
+| V4.1 | Assets & Assessment Surface：评估计划/模板/提议、项目总览、资源型准入、攻击面资产/覆盖/关系与多项目多会话基础 | `docs/design/v4.1-assessment-plan-and-surface-foundation-design.md` | **VERIFIED（clean gate `bfad2b00e` + Kali 真实 API/浏览器矩阵）** |
 
 V4.1–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本次债务收口声明内；不会用本次
 基础能力验收替代后续领域能力扩展与真实外部模型 live acceptance 门禁。
@@ -71,7 +75,8 @@ V4.1–V4.7 的领域深度与成果页面扩展、以及 R5 成熟化不在本�
 - V4.1 门控：仅 `attack_surface` 可进入基础资产/覆盖/发现页面；关系图必须等显式关系投影通过
   T0–T2；cloud、supply_chain、host_ad、source_code 在真实 provider/normalizer/关系/holdout 补齐前
   保持 blocked，不提前造页面，不把 shell/通用解析器当作完成。
-- 本次只完成 V4.0 后的设计与审计前置，不等于 V4.1 实现完成；V4.1–V4.7 继续均为 PARTIAL。
+- 本次记录的是 V4.0 收口时点：当时只完成设计与审计前置，V4.1 尚未开工；V4.1 后续实现与
+  VERIFIED 证据见上表和 `v4.1-implementation-audit-2026-12-15.md`。
 - 本次文档门复核：`python -m pytest -q tests/unit/test_docs_layout.py` 通过（2 passed，活动链接全部可解析），
   `git diff --check` 无空白错误； registry 复核仍为 40 packs / 87 capabilities / 19 metadata /
   0 `output_kinds` / 8 个测试文本缺口。
@@ -146,8 +151,8 @@ Kali `/home/kali/netsec` 已快进至 `a8cf477624` 并重启生产控制面；�
   不存在）、Agent 对话与报告页（中文空态、无裸 `Verdict/Claim/Evidence/Artifact`、console error=0）。
   截图保存在本机 `output/playwright/r3.5-pre-v4.0-{agent,settings,reports}.png`。
 
-本次没有启动真实外部模型 live run；V4.1–V4.7 仍为 `PARTIAL`，等待 V4.0 用户确认和逐任务
-模块小设计卡后才开始编码。
+该次 R3.5/R4 前置收口没有启动真实外部模型 live run；当时 V4.1–V4.7 均为 `PARTIAL`。
+V4.1 后续已按本台账顶部完成实现与门禁收口，真实外部模型 live acceptance 仍留待 R5。
 
 ## R3.5 已完成基线
 

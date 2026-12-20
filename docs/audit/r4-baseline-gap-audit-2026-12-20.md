@@ -5,6 +5,10 @@
 1. 前序插入阶段 R3.5、R3.6、R4.0–R4.2 的运行时、合同、API、测试与 Kali 证据复核；
 2. 原 R4 主体任务 V4.1–V4.7 的逐项基线对账。
 
+> 历史快照说明：本文件记录 V4.1 开工前的基线缺口。V4.1 后续已按
+> `docs/audit/v4.1-implementation-audit-2026-12-15.md` 完成实现、浏览器矩阵与 clean gate
+> 收口并为 VERIFIED；V4.2–V4.7 仍保持 PARTIAL，以路线图和闭口台账的当前状态为准。
+
 审计基线：当前分支 `feat/runtime-v3-capability-expansion`，文档 HEAD
 `5ccb37fad37daecf266711149b12943dfb42b1de`（与 `404d7544c` 代码树一致，仅新增路线
 文档提交）；Kali `build_revision=5ccb37fad3`。本轮没有执行真实外部模型 live run。
