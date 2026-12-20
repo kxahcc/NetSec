@@ -122,6 +122,29 @@ export function runtimeV3ProviderLabel(L: Localizer, providerId: string): string
   return label === key ? L("runtimeV3.provider.unknown") : label;
 }
 
+export function runtimeV3RequirementLabel(L: Localizer, value: string): string {
+  const raw = String(value || "").trim();
+  if (!raw) return L("runtimeV3.run.notAvailable");
+  const capabilityKey = `runtimeV3.capability.${raw}`;
+  const capability = L(capabilityKey);
+  if (capability !== capabilityKey) return capability;
+  const providerKey = `runtimeV3.provider.${raw}`;
+  const provider = L(providerKey);
+  if (provider !== providerKey) return provider;
+  const packKey = `runtimeV3.pack.${raw}`;
+  const pack = L(packKey);
+  if (pack !== packKey) return pack;
+  return L("runtimeV3.requirement.unknown");
+}
+
+export function runtimeV3AssessmentTemplateLabel(L: Localizer, templateId: string): string {
+  const raw = String(templateId || "").trim();
+  if (!raw) return L("runtimeV3.assessmentTemplate.unknown");
+  const key = `runtimeV3.assessmentTemplate.${raw}`;
+  const label = L(key);
+  return label === key ? L("runtimeV3.assessmentTemplate.unknown") : label;
+}
+
 export function runtimeV3ObservationKindLabel(L: Localizer, kind: string): string {
   const normalized = String(kind || "").trim();
   if (!normalized) return L("runtimeV3.run.notAvailable");

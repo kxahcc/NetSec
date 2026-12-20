@@ -140,6 +140,12 @@ export const RUNTIME_V3_KINDS_ZH: Record<string, string> = {
   "runtimeV3.provider.winrm_readonly": "WinRM 只读适配器",
   "runtimeV3.provider.kerberos_readonly": "Kerberos 只读适配器",
   "runtimeV3.provider.source_graph_projector": "源码图投影器",
+
+  "runtimeV3.requirement.unknown": "其他前置条件",
+  "runtimeV3.assessmentTemplate.unknown": "未登记评估模板",
+  "runtimeV3.assessmentTemplate.attack_surface_baseline": "攻击面基线测绘",
+  "runtimeV3.assessmentTemplate.cloud_readonly_review": "云资源只读评估",
+  "runtimeV3.assessmentTemplate.supply_chain_review": "供应链依赖评估",
 };
 
 export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
@@ -277,4 +283,10 @@ export const RUNTIME_V3_KINDS_EN: Record<string, string> = {
   "runtimeV3.provider.winrm_readonly": "WinRM read-only adapter",
   "runtimeV3.provider.kerberos_readonly": "Kerberos read-only adapter",
   "runtimeV3.provider.source_graph_projector": "Source graph projector",
+
+  "runtimeV3.requirement.unknown": "Other prerequisite",
+  "runtimeV3.assessmentTemplate.unknown": "Unregistered assessment template",
+  "runtimeV3.assessmentTemplate.attack_surface_baseline": "Attack-surface baseline",
+  "runtimeV3.assessmentTemplate.cloud_readonly_review": "Cloud read-only review",
+  "runtimeV3.assessmentTemplate.supply_chain_review": "Supply-chain review",
 };

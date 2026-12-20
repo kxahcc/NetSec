@@ -1,13 +1,20 @@
 import { CheckOutlined, CloseOutlined } from "@ant-design/icons";
 import { App as AntApp, Button, Space, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
+import { api } from "../../api";
+import {
+  runtimeV3AssessmentTemplateLabel,
+  runtimeV3RequirementLabel,
+  runtimeV3RoleLabel,
+} from "../../components/runtime-v3-format";
 import { useI18n } from "../../i18n";
 import { formatTimestamp } from "../../product/time-format";
 import { productApi } from "../../product/product-api";
 import { productQueryKeys } from "../../product/product-query-keys";
 import type { AssessmentPlanProposalView } from "../../types/product-v3";
+import type { RuntimeV3CatalogResponse } from "../../types/runtime-v3";
 
 const { Text } = Typography;
 
@@ -28,6 +35,15 @@ export function PlanProposalInbox({
     enabled: Boolean(projectId),
     refetchInterval: 6000,
   });
+  const catalogQuery = useQuery({
+    queryKey: ["runtime-v3-catalog", projectId],
+    queryFn: () => api.runtimeV3Catalog(projectId) as Promise<RuntimeV3CatalogResponse>,
+    enabled: Boolean(projectId),
+  });
+  const roleByProfileId = useMemo(
+    () => new Map((catalogQuery.data?.roles || []).map((role) => [role.profile_id, role.role])),
+    [catalogQuery.data?.roles],
+  );
   const proposals = (query.data || []).filter(
     (item) => !workSessionId || item.proposal.work_session_id === workSessionId,
   );
@@ -72,7 +88,14 @@ export function PlanProposalInbox({
         <strong>{L("r4.proposal.title")}</strong>
         <Text type="secondary">{L("r4.proposal.description")}</Text>
       </div>
-      {proposals.map((item) => (
+      {proposals.map((item) => {
+        const requirements = item.blocked_reason_key === "assessment.proposal.reason.targetMissing"
+          ? []
+          : item.requirements;
+        const role = item.proposal.agent_profile_id
+          ? roleByProfileId.get(item.proposal.agent_profile_id)
+          : "";
+        return (
         <article className="r4-proposal-card" key={item.proposal.proposal_id}>
           <div className="r4-card-top">
             <div>
@@ -89,12 +112,26 @@ export function PlanProposalInbox({
           {item.current_availability !== "ready" ? (
             <Text type="secondary">
               {item.blocked_reason_key ? L(item.blocked_reason_key) : L("r4.quickStart.blocked")}
-              {item.requirements.length ? ` · ${L("r4.quickStart.requirements", { value: item.requirements.join(", ") })}` : ""}
+              {requirements.length ? (
+                <span title={requirements.join(", ")}>
+                  {` · ${L("r4.quickStart.requirements", {
+                    value: requirements.map((value) => runtimeV3RequirementLabel(L, value)).join("、"),
+                  })}`}
+                </span>
+              ) : ""}
             </Text>
           ) : null}
           <div className="r4-proposal-meta">
-            {item.proposal.template_id ? <Tag>{item.proposal.template_id}</Tag> : null}
-            {item.proposal.agent_profile_id ? <Tag>{item.proposal.agent_profile_id}</Tag> : null}
+            {item.proposal.template_id ? (
+              <Tag title={item.proposal.template_id}>
+                {runtimeV3AssessmentTemplateLabel(L, item.proposal.template_id)}
+              </Tag>
+            ) : null}
+            {item.proposal.agent_profile_id ? (
+              <Tag title={item.proposal.agent_profile_id}>
+                {role ? runtimeV3RoleLabel(L, role) : L("runtimeV3.profile.unknown")}
+              </Tag>
+            ) : null}
             <Text type="secondary">{formatTimestamp(item.proposal.created_at)}</Text>
           </div>
           <Space wrap>
@@ -118,7 +155,8 @@ export function PlanProposalInbox({
             </Button>
           </Space>
         </article>
-      ))}
+        );
+      })}
     </div>
   );
 }

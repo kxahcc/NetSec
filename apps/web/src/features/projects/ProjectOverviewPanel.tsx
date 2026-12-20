@@ -104,6 +104,7 @@ export function ProjectOverviewPanel({
   const catalogQuery = useQuery({
     queryKey: ["runtime-v3-catalog", projectId],
     queryFn: () => api.runtimeV3Catalog(projectId) as Promise<RuntimeV3CatalogResponse>,
+    enabled: Boolean(projectId),
   });
   const overview = overviewQuery.data || null;
   const templates = templatesQuery.data || [];
