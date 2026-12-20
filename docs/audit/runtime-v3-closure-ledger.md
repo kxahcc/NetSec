@@ -4,11 +4,14 @@
 workflow、历史 oracle、旧台账与旧门禁已经退出当前 V3 分支，保留在旧分支或本机
 `ref/docs-archive/v2/` 中。
 
-本轮 R3.6 收口的最终代码/测试提交：
-`a60e7f6f8768c256b4533c574154376f1c881c8b`。R3.6 的 Web Intelligence 服务边界与
-Knowledge 默认 BM25 检索主提交为 `74aeae0110942081f5a2affaa09dcc1c70ef8036`，最终
-提交 `a60e7f6f8` 修复了设置页 7 个 Knowledge 页签在 1440px 下的可见性。R3.5 的仓库
-蓝图、依赖边界和 V2 退场结果继续有效。
+本轮 R4.0–R4.2 基础能力收口的干净代码/测试提交为：
+`69dc87a764e4a127434ab61463ac827de96fdf41`。R4.0 统一模型网关与目录、R4.1 项目材料
+与 Git 工作区、R4.2 产品界面由提交 `4ccedb08930051789b78eecaae76c309f4048d97`、
+`24ebca6d7207d7e39092e33e982e794ee69648cd`、`1d86bd72089617766cdd427f6a5f85f01d22251b`
+和 `69dc87a76` 组成。其后的收口台账提交只记录证据，不改变运行时实现。
+
+R3.6 的历史收口提交为 `a60e7f6f8768c256b4533c574154376f1c881c8b`；R3.5 的仓库蓝图、
+依赖边界与 V2 退场结果继续有效。
 
 ## 阶段状态
 
@@ -20,8 +23,12 @@ Knowledge 默认 BM25 检索主提交为 `74aeae0110942081f5a2affaa09dcc1c70ef80
 | R3 | 统一产品工作台：项目管理、专业模式、项目任务、Agent Chat、EvaluatorTrace、AgentTree | `docs/design/r3-product-workbench-design.md` | 已收口 |
 | R3.5 | 项目级仓库、依赖边界、V2 退场、测试/门禁归位、V3 兼容债务清除 | `docs/design/repository-architecture.md` | **已收口（代码与本机形态）** |
 | R3.6 | 恢复 V3 Web Intelligence 服务边界；Knowledge 默认 BM25 + SQL graph；Hybrid 显式启用；设置页与部署接入 | `docs/design/r3.6-web-intel-and-knowledge-retrieval.md` | **已收口** |
+| R4.0 | 统一成熟模型网关与目录、思考强度透传、配置职责拆分、token/上下文/缓存基础 | `docs/design/r4.0-model-and-project-input-foundation.md` §2 | **已收口** |
+| R4.1 | 项目级文件/源码包/Git 仓库材料、Run 冻结清单、工作区物化、SSH 哈希校验与 `workspace.git.*` 能力包 | `docs/design/r4.0-model-and-project-input-foundation.md` §3 | **已收口** |
+| R4.2 | 模型目录设置、角色搜索与思考强度、项目材料面板、Run provenance、双语与布局产品化 | `docs/design/r4.0-model-and-project-input-foundation.md` §4 | **已收口** |
 
-R4-R5 不在本次仓库清理收口声明内；不会用本次验收替代后续能力扩展与成熟化门禁。
+R4.3 之后的领域深度扩展与 R5 成熟化不在本次收口声明内；不会用本次基础能力验收替代
+后续领域能力扩展与真实外部模型 live acceptance 门禁。
 
 ## R3.5 已完成基线
 
@@ -94,6 +101,65 @@ R4-R5 不在本次仓库清理收口声明内；不会用本次验收替代后�
 - 默认模型路线保持 `deepseek_official / deepseek-flash`，本轮没有切换模型供应商。
 - `skills/` 与 `knowledge/` 是外部能力源，本轮没有清理或误删；`skills/` 未改动。
 
+## R4.0–R4.2 本轮完成项
+
+### R4.0 统一模型网关、目录与上下文基础
+
+- `auto` 后端在 LiteLLM 已安装时使用 LiteLLM 作为 canonical provider transport；
+  直接 OpenAI-compatible/Ollama 客户端仅作显式选择或 LiteLLM 不可用时的回退。LiteLLM 与
+  直接客户端均透传统一后的 `reasoning_effort`。
+- 新增 `netsec.runtime_v3_model_catalog/1` 投影与 `GET /model-provider/models`：按 provider
+  返回上下文窗口、最大输出、输入/输出/cache 计价、工具/结构化输出/流式/Prompt Cache/推理
+  能力、元数据来源与定价来源；自定义 `openai_compatible` 明确返回空目录，不伪造模型列表。
+- 思考强度统一为 `none|minimal|low|medium|high|xhigh|max`，可在 Role profile 持久化、
+  由模型控制工具校验并透传给 provider。默认模型仍为 `deepseek_official / deepseek-flash`，
+  未引入或使用 `pro`。
+- 原 1,489 行 `model_config.py` 按职责拆为 `model_provider_types.py`、
+  `model_provider_routing.py`、`model_provider_catalog.py`、`model_role_profiles.py`、
+  `model_provider_store.py`、`model_catalog.py`；`model_config.py` 保留 129 行公共导入边界。
+- token 估算优先 `tiktoken`，再回退 LiteLLM 或字符估计；上下文压缩保持 V3 的稳定前缀、
+  append-only 历史、高水位压缩与 target ratio ≤ 0.25 约束，未以外部黑盒 memory 替换。
+- `configs/shared/model-pricing.json` 补齐 `deepseek-flash` 的 1M 上下文、393,216 最大输出、
+  cache/推理/工具字段，供目录 API 与前端展示统一消费。
+
+### R4.1 项目材料、Run 冻结与 Git 工作区能力
+
+- 产品 schema 升级为 `netsec.runtime_v3_product_schema/4`，仅允许 `/3 -> /4` additive
+  migration；新增 `runtime_v3_project_materials`。
+- 项目材料支持普通文件/二进制上传、`.zip/.tar/.tar.gz/.tgz` 源码包安全解压，以及浅克隆
+  无 submodule 的 Git 仓库并记录请求 ref 与解析后的 HEAD commit。API 为材料列表、上传、
+  Git 导入与归档，材料原件不可被模型直接修改，Run 只消费冻结快照。
+- 上传、项目总配额、归档解压、Git clone 均有界；拒绝路径穿越、symlink/special file、
+  重复或冲突路径、加密包、危险 URL scheme、embedded credentials 与不安全目标路径。
+- Run 创建时把选定材料或全部 ready 材料冻结成 manifest，SHA-256 digest 写入
+  `TaskSpec.metadata["project_material_manifest"]`；执行环境将材料物化到 Run 工作区
+  `inputs/<name>/`。SSH 远端 staging 上传 tar、远端校验 SHA-256 后解压，不把本地路径
+  冒充远端路径。
+- 模型可见上下文只包含材料名称、类型、workspace 路径、内容 SHA/commit 与 source ref，
+  不暴露平台 material ID 或内部存储路径。
+- `exec-whitebox` 新增模型可自主选择的普通能力：`workspace.git.status/log/show/diff`
+  （只读）与 `workspace.git.clone/pull`（有界工作区变更）。这些是工具能力，不是源码分析/
+  修复 workflow，Kernel 未新增领域分支或命令解析。
+
+### R4.2 模型设置、项目材料与 Run provenance 产品化
+
+- 项目管理新增项目材料面板：上传文件、导入 Git 仓库、项目级材料/文件/仓库/占用指标、
+  单材料 kind/source/size/file count/time/creator/commit 展示与归档操作；并补齐中英文文案
+  与空态/失败态。
+- 项目管理布局调整为顶部项目列表、下方“项目资源策略 / 项目材料”双栏、累计结果整行，
+  窄屏自动单列。
+- 模型设置改为消费模型目录 API，展示所选模型的上下文窗口、最大输出、输入/输出/cache
+  计价、Prompt Cache 与推理能力；未收录模型保留手工输入并提示用 live probe 验证。
+- 角色模型设置新增搜索框，思考强度从高级折叠区提升到显眼位置；Run 面板展示冻结的
+  项目材料 provenance。
+
+### 本轮边界与不变量
+
+- `skills/` 是外部 V3 能力语料，本轮未修改；没有恢复任何 V2 模块、路由、配置或兼容层。
+- 本轮验收是离线门禁、Kali 实际 API/数据库核对与隔离实例浏览器验收，没有宣称已执行
+  真实外部模型端到端 live acceptance run；后续仍需以真实 provider 的 run 证据另行验收。
+- 可选 Docker Knowledge 栈未在本轮启动验证，其环境边界见下文。
+
 ## 回归基数变更说明
 
 V2 runtime、worker、workflow、config、history 与 gate 测试已经从 V3 分支物理删除，因此
@@ -105,52 +171,59 @@ unit 1066、guard 42、R1 304、golden/fault 19。该变更只针对已退场的
 
 ## 本地最终验证
 
-在干净提交 `a60e7f6f8` 上执行：
+在干净提交 `69dc87a764e4a127434ab61463ac827de96fdf41` 上执行：
 
-- `python tests/gates/release_regression_gate.py --output .tmp/release-regression-a60e7f6f8.json`
+- `python tests/gates/release_regression_gate.py --output .tmp/release-regression-69dc87a76.json`
   - `passed=true`、`dirty=false`、`failures=[]`；
-  - unit：1079 passed，2 skipped；
+  - unit：1116 passed，2 skipped；
   - guard：42 passed；
-  - Runtime V3 R1 gate：305 passed；
+  - Runtime V3 R1 gate：306 passed；
   - golden/fault：19/19 passed；
-  - frontend typecheck、i18n/labels/user-copy/table-paging/observed-values/glossary/time/number/
-    analytics checks、Vite build 与 bundle-budget：全部 passed。
-- 针对 R3.6 的 Web Intelligence、capability contracts、Knowledge BM25/SQL graph、配置、
-  架构与前端合同测试均通过；完整门禁结果已覆盖最终提交。
-- 最终工作树 clean；`skills/` 未改动。
+  - frontend typecheck、Vite build 与 bundle-budget：全部 passed，unit 内含前端合同测试。
+- R4.0–R4.2 定向测试覆盖模型目录/配置/角色、LiteLLM canonical routing、reasoning effort、
+  token 与上下文压缩、项目材料存储/归档/API、Run manifest 冻结、工作区物化、SSH staging、
+  `workspace.git.*` 能力包、前端合同、部署资产与 requirement ledger。
+- 最终工作树 clean；`skills/` 未改动。R3.6 历史基线在 `a60e7f6f8` 上为 unit 1079 /
+  guard 42 / R1 305 / golden-fault 19/19，保留为历史证据，不再代表当前最新代码规模。
 
 ## Kali 远端验证
 
-Kali：`kali@10.134.86.80`，仓库 `/home/kali/netsec`，当前代码树已同步到
-`a60e7f6f8`，工作树 clean。当前控制面使用文档规定的 SQLite 本机形态，默认 Knowledge
+Kali：`kali@10.134.86.80`，仓库 `/home/kali/netsec`。代码树已同步到本轮最终分支 HEAD
+（包含本台账；运行时代码等价于干净提交 `69dc87a76`），工作树 clean。当前控制面使用文档
+规定的 SQLite 本机形态，默认模型仍为 `deepseek_official / deepseek-flash`，默认 Knowledge
 检索使用本地 SQL BM25 + SQL graph。
 
-- Runtime V3 R1 gate：305 passed，19/19 golden/fault passed。
-- R3.6 定向回归（Web Intelligence、Knowledge retrieval policy、控制面、架构、前端合同、
-  部署清单等）：**203 passed**；随后在最终提交 `a60e7f6f8` 上完成设置页浏览器复验。
-- SQLite：产品 schema 为 `netsec.runtime_v3_product_schema/3`；`runtime_v3_projects` 仅
-  有 `project_id`；不存在 `runtime_v3_memory_legacy%` 表。
+- R4 定向回归（模型目录/配置/factory/角色、上下文压缩、项目材料存储/归档/API、Run manifest、
+  workspace Git 能力、SSH staging、前端合同、部署资产与 requirement ledger）在 Kali 最新代码
+  上通过；完整 release gate 在本地干净提交 `69dc87a76` 上通过，结果见上一节。
+- SQLite：产品 schema 为 `netsec.runtime_v3_product_schema/4`；存在
+  `runtime_v3_project_materials` 表；`/3 -> /4` additive migration 已在生产 SQLite 生效。
 
 运行时 API 与浏览器验收：
 
-- `GET /health`：`status=ok`，`build_revision=a60e7f6f87`，与本地最终提交一致，loopback 部署；
-- `GET /model-provider`：`deepseek_official / deepseek-flash`、`configured=true`、22 个角色；
-- `GET /model-provider/v3-roles`：3 个 core + 19 个 domain Role，无旧 V2 8 角色；
-- `GET /runtime-config`：saved/active 均为 `retrieval.strategy=bm25`、
-  `graph_expansion_enabled=true`、`semantic_enabled=false`、`reranker_enabled=false`、
-  `external_search_enabled=false`、`knowledge_graph.provider=sql`；
-- `POST /knowledge:search`：使用实际知识词查询时命中 `strategy=bm25_rrf`，通道包含 `bm25`
-  及命中图谱实体时的 `graph`；`vector_backend=unavailable`，模型 reranker 未启用，trace 中的
-  `deterministic_metadata` 仅表示本地确定性元数据排序；
-- `GET /system/status`：`status=ok`、Knowledge `source_count=5`、`warnings=0`；
-- `GET /tool-inventory`：318 项，layer 仅为 `agent_builtin / native_adapter / external_mcp`；
-- `GET /runtime-v3/projects`、`GET /runtime-v3/runs`：返回空数组（fresh SQLite）；
-- `GET /app/`：HTTP 200；Playwright/Edge 真实打开 `/app/settings`，进入“数据 / RAG”与
-  “检索策略”，确认 7 个页签全部直接可见，BM25 默认、语义/向量未启用、重排未启用、外部检索
-  未启用、图谱扩展已启用均正确；截图保存在本机
-  `output/playwright/kali-retrieval-policy-a60.png`。
+- `GET /health`：`status=ok`、loopback 部署，`build_revision` 与当前远端 Git HEAD 一致；
+- `GET /model-provider`：`deepseek_official / deepseek-flash`、`backend=litellm`、
+  `resolved_backend=litellm`、`configured=true`、22 个角色 profile，无 `pro` 默认路线；
+- `GET /model-provider/models?provider=deepseek_official&query=deepseek-flash`：`total=1`，
+  `context_window_tokens=1000000`、`max_output_tokens=393216`、输入 `$0.300/M`、输出
+  `$1.200/M`、cache read `$0.006/M`，tool/json/streaming/prompt-cache/reasoning 均为 true，
+  reasoning 支持 7 个统一级别，元数据来源为 `netsec_operator_override` / `operator_model_pricing`；
+- `GET /runtime-v3/projects`：fresh 生产 SQLite 返回 `[]`，未写入测试项目；
+- 临时隔离实例（Kali `127.0.0.1:18001`，数据目录 `/tmp/netsec-r4-browser`，不写生产
+  SQLite）：通过真实 API/UI 创建测试项目 `R4 Capability Acceptance`，上传二进制文件
+  `acceptance binary` 与源码压缩包 `source snapshot`，材料面板显示 2 个材料、3 个文件、
+  0 个仓库、51 B 占用及 kind/source/size/creator/time/归档操作；模型设置展示模型目录的
+  上下文/价格/cache/推理能力和 LiteLLM 状态；角色模型页展示角色搜索与思考强度 `low`；
+  Playwright/Edge 真实页面验收截图保存在本机：
+  `output/playwright/r4-project-materials-final.png`、
+  `output/playwright/r4-model-catalog.png`、`output/playwright/r4-role-settings.png`；
+- `GET /app/`：HTTP 200；生产控制面及隔离实例均正常提供产品前端。
 
 ### 当前环境边界
+
+本轮没有执行真实外部模型端到端 live acceptance run；以上结果是离线门禁、Kali 实际 API/
+数据库核对与隔离实例浏览器验收，不应被表述为真实 provider live run 已通过。后续 R4.3+
+能力扩展与真实模型验收需按计划另行采集运行证据。
 
 默认 BM25 路径不依赖 Docker Knowledge 栈，已在当前 SQLite + SQL graph 配置上完成 API
 与浏览器验收。可选的完整 Docker Knowledge 栈（PostgreSQL/pgvector、OpenSearch、Neo4j、
