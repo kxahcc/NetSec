@@ -6,7 +6,8 @@
 R3 已完成并经 R293 收口（实现提交 `fdab6d765`，clean gate 提交 `356f04948`）。
 R3.5、R3.6、R4.0–R4.2 已作为正式插入收口阶段纳入本路线并标记 VERIFIED（见 §2.1 与
 `docs/audit/runtime-v3-closure-ledger.md`）；R4 主体任务仍保留原编号 V4.1–V4.7，待完成
-基线对账审计后逐个更新状态。
+基线对账审计后逐个更新状态。2026-12-20 已完成该对账，V4.1–V4.7 当前均为 PARTIAL，
+详见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`。
 Authority: [`最终改进方案.md`](../../最终改进方案.md)、
 [`product-blueprint.md`](product-blueprint.md)、
 [`agent-harness-blueprint.md`](agent-harness-blueprint.md)、
@@ -302,16 +303,31 @@ V4.1–V4.7：
 
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| V4.1 | Assets & Attack Surface：累计资产/覆盖/来源/provenance，可选图与默认表格 | D2.4/D2.5/U3.1 | 规范化结果投影测试 + 浏览器空/错误/未知覆盖状态 | TODO |
-| V4.2 | Run Analytics：真实 KPI/cache/cost/contract failure、异常卡、下钻到 Agent/步骤/证据 | R1/D2.4/U3.5 | 真实 metrics fixture/浏览器；无 producer 显示未采集 | TODO |
-| V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、ProofChain、导出/来源 | D2.4 + runtime reports | report/evidence 来源链测试 + 浏览器 | TODO |
-| V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵 | H1.2/D2.3/U3.4 | 健康/schema/版本/使用/project binding 测试 + 浏览器 | TODO |
-| V4.5 | System Settings 清理与真实 readback 验收 | R2/U3.1 | 全局设置/健康/凭据脱敏测试；无旧 V2 空壳 | TODO |
-| V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 每域 T0–T3；真实 fixture/离线 evaluator；更新矩阵 | TODO |
-| V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 每域 T0–T3/T4；缺口明确列项，不允许“有 shell 就算支持” | TODO |
+| V4.1 | Assets & Attack Surface：累计资产/覆盖/来源/provenance，可选图与默认表格 | D2.4/D2.5/U3.1 | 规范化结果投影测试 + 浏览器空/错误/未知覆盖状态 | PARTIAL |
+| V4.2 | Run Analytics：真实 KPI/cache/cost/contract failure、异常卡、下钻到 Agent/步骤/证据 | R1/D2.4/U3.5 | 真实 metrics fixture/浏览器；无 producer 显示未采集 | PARTIAL |
+| V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、ProofChain、导出/来源 | D2.4 + runtime reports | report/evidence 来源链测试 + 浏览器 | PARTIAL |
+| V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵 | H1.2/D2.3/U3.4 | 健康/schema/版本/使用/project binding 测试 + 浏览器 | PARTIAL |
+| V4.5 | System Settings 清理与真实 readback 验收 | R2/U3.1 | 全局设置/健康/凭据脱敏测试；无旧 V2 空壳 | PARTIAL |
+| V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 每域 T0–T3；真实 fixture/离线 evaluator；更新矩阵 | PARTIAL |
+| V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 每域 T0–T3/T4；缺口明确列项，不允许“有 shell 就算支持” | PARTIAL |
 
 R4 退出条件：每个页面元素都能映射到 producer/read model/API/test；项目报告不重新判定 Finding；
 所有能力域在矩阵中有真实状态与下一缺口；UI 图表均有可读表格/数值。
+
+#### R4 基线对账审计（2026-12-20）
+
+V4.1–V4.7 已逐项对账，当前状态统一为 `PARTIAL`，均未达到 `VERIFIED`。审计证据与缺口
+编号见 `docs/audit/r4-baseline-gap-audit-2026-12-20.md`：
+
+- V4.1/V4.2/V4.3：后端读模型、harness metrics、dossier/report producer 已有测试，缺口在
+  前端页面尚未完整消费这些项目级读模型/字段；
+- V4.4：项目五类资源启用矩阵已有后端与抽屉，全局 MCP 目录、统一 usage/health/version 视图
+  与完整浏览器验收仍需补齐；
+- V4.5：发现 SQLite `connected=false` readback 偏差、MCP callable 指标重复计数以及旧 V2
+  设置 action/i18n 死文案残留，必须先清理再验收；
+- V4.6/V4.7：真实 capability handler、schema、deterministic fixture/holdout 已有较大基础，
+  但各域深度、部分域 provider、生产 adapter 配置与 holdout 仍需按能力矩阵补齐；详细状态
+  以 28 号能力矩阵和本次审计为准。
 
 ### R5 — 跨领域成熟与发布基线
 

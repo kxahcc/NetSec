@@ -4,6 +4,8 @@ This directory contains the maintained Runtime V3 audit trail:
 
 - `runtime-v3-closure-ledger.md`: the current phase closure ledger and gate
   pointers;
+- `r4-baseline-gap-audit-2026-12-20.md`: R4 基线逐项对账、前序插入阶段复核与
+  V4.1–V4.7 缺口清单；
 - `product-blueprint-audit-2026-12-18.md` and `r0-design-audit-2026-12-18.md`:
   the R0 product/design audits.
 
