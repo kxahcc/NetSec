@@ -169,16 +169,36 @@ def _entry_from_operator_pricing(
         "litellm_model": litellm_model_name(provider, model),
         "context_window_tokens": _positive_int(raw.get("context_window_tokens")),
         "max_output_tokens": _positive_int(raw.get("max_output_tokens")),
-        "supports_tool_calling": None,
-        "supports_json_mode": None,
-        "supports_streaming": None,
-        "supports_prompt_cache": None,
+        "supports_tool_calling": (
+            bool(raw.get("supports_tool_calling"))
+            if raw.get("supports_tool_calling") is not None
+            else None
+        ),
+        "supports_json_mode": (
+            bool(raw.get("supports_json_mode"))
+            if raw.get("supports_json_mode") is not None
+            else None
+        ),
+        "supports_streaming": (
+            bool(raw.get("supports_streaming"))
+            if raw.get("supports_streaming") is not None
+            else None
+        ),
+        "supports_prompt_cache": (
+            bool(raw.get("supports_prompt_cache"))
+            if raw.get("supports_prompt_cache") is not None
+            else None
+        ),
         "supports_reasoning": (
             bool(raw.get("supports_reasoning"))
             if raw.get("supports_reasoning") is not None
             else None
         ),
-        "supports_vision": None,
+        "supports_vision": (
+            bool(raw.get("supports_vision"))
+            if raw.get("supports_vision") is not None
+            else None
+        ),
         "input_cost_per_million": _optional_float(raw.get("input"), fallback.get("input")),
         "output_cost_per_million": _optional_float(raw.get("output"), fallback.get("output")),
         "cache_read_cost_per_million": _optional_float(raw.get("cache_hit"), fallback.get("cache_hit")),

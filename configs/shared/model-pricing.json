@@ -240,6 +240,10 @@
       "context_window_tokens": 1000000,
       "max_output_tokens": 393216,
       "supports_reasoning": true,
+      "supports_tool_calling": true,
+      "supports_json_mode": true,
+      "supports_streaming": true,
+      "supports_prompt_cache": true,
       "off_peak": {
         "input": 0.15,
         "output": 0.6,
@@ -267,6 +271,10 @@
       "context_window_tokens": 1000000,
       "max_output_tokens": 393216,
       "supports_reasoning": true,
+      "supports_tool_calling": true,
+      "supports_json_mode": true,
+      "supports_streaming": true,
+      "supports_prompt_cache": true,
       "off_peak": {
         "input": 0.66,
         "output": 1.98,
