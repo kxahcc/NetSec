@@ -213,6 +213,7 @@ def test_run_report_detail_builds_canonical_blocks_and_export(tmp_path: Path) ->
         "delivery",
         "limitations",
     ]
+    assert all(block.title_key.startswith("v43.reports.block.") for block in detail.blocks)
     assert detail.report_id == "report-run-v43"
     assert len(detail.proof_chains) == 1
     chain = detail.proof_chains[0]

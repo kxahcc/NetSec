@@ -232,7 +232,7 @@ def _limitations_block(
         order=order,
         availability="available" if items else "not_applicable",
         reason="" if items else "none",
-        title_key="v43.report.block.limitations",
+        title_key="v43.reports.block.limitations",
         title="Limitations and missing evidence",
         summary=(
             f"{len(items)} explicit limitation(s)"
@@ -319,7 +319,7 @@ def build_run_report_detail(
             block_id=f"run-summary:{run_id}",
             order=0,
             availability="available",
-            title_key="v43.report.block.runSummary",
+            title_key="v43.reports.block.runSummary",
             title="Run summary",
             summary=summary.objective,
             objective=summary.objective,
@@ -348,7 +348,7 @@ def build_run_report_detail(
             order=1,
             availability="available" if chains else "missing",
             reason="" if chains else "no_confirmed_findings",
-            title_key="v43.report.block.proof",
+            title_key="v43.reports.block.proof",
             title="Findings and proof chains",
             summary=(
                 f"{len(chains)} confirmed finding(s)"
@@ -375,7 +375,7 @@ def build_run_report_detail(
                 if delivery is not None or contract or view.evaluator_feedback
                 else "no_delivery_context"
             ),
-            title_key="v43.report.block.delivery",
+            title_key="v43.reports.block.delivery",
             title="Delivery and evaluator",
             summary=(
                 delivery.status
@@ -464,7 +464,7 @@ def build_project_dossier_view(
             block_id=f"project-scope:{project_id}",
             order=0,
             availability="available",
-            title_key="v43.report.block.projectScope",
+            title_key="v43.reports.block.projectScope",
             title="Authorized scope and RoE",
             summary=scope.title,
             project_title=scope.title,
@@ -478,7 +478,7 @@ def build_project_dossier_view(
             order=1,
             availability="available" if model.coverage else "missing",
             reason="" if model.coverage else "coverage_not_recorded",
-            title_key="v43.report.block.coverage",
+            title_key="v43.reports.block.coverage",
             title="Coverage",
             summary=(
                 f"{len(model.coverage)} canonical coverage record(s)"
@@ -498,7 +498,7 @@ def build_project_dossier_view(
             block_id=f"confirmed-findings:{project_id}",
             order=2,
             availability="available",
-            title_key="v43.report.block.confirmedFindings",
+            title_key="v43.reports.block.confirmedFindings",
             title="Confirmed findings",
             summary=(
                 f"{len(model.findings)} Judge-confirmed finding(s)"

@@ -252,7 +252,10 @@ export function ReportBlockReader({
               {block.truncated ? <Tag color="gold">{L("runtimeV3.run.notAvailable")}</Tag> : null}
             </div>
           </div>
-          {block.availability !== "available" && block.reason ? (
+          {block.availability !== "available"
+            && block.reason
+            && block.block_kind !== "proof"
+            && block.block_kind !== "limitations" ? (
             <Text type="secondary">{reasonLabel(block.reason)}</Text>
           ) : null}
           {renderBlockBody(block)}

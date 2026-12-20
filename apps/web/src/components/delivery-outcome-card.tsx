@@ -1,7 +1,10 @@
 import { Tag, Typography } from "antd";
 
 import { useI18n } from "../i18n";
-import { runtimeV3DeliveryModeLabel } from "./runtime-v3-format";
+import {
+  runtimeV3DeliveryModeLabel,
+  runtimeV3EvaluatorStatusLabel,
+} from "./runtime-v3-format";
 import type {
   ProductDeliveryOutcome,
   RuntimeV3EvaluatorFeedback as Feedback,
@@ -32,6 +35,11 @@ export function DeliveryOutcomeCard({
   const deliveryMode = String(contract.verification_mode || outcome?.delivery_mode || "");
   const adapter = String(contract.adapter_id || outcome?.adapter_id || "");
   const status = outcome?.status || evaluatorFeedback.at(-1)?.status || "unverified";
+  const statusLabel = authority === "official_evaluator"
+    ? L(`v43.reports.delivery.status.${status}`)
+    : ["accepted", "rejected", "pending", "unknown", "unreachable"].includes(status)
+      ? runtimeV3EvaluatorStatusLabel(L, status)
+      : L(`v43.reports.delivery.status.${status}`);
   const acceptedAnswer = outcome?.status === "accepted" && outcome.answer_present
     ? outcome.answer
     : "";
@@ -44,7 +52,7 @@ export function DeliveryOutcomeCard({
           ) : null}
           {adapter ? <Tag>{adapter}</Tag> : null}
           <Tag color={outcomeTone(status)}>
-            {L(`v43.reports.delivery.status.${status}`)}
+            {statusLabel}
           </Tag>
         </div>
         <Tag color={authority === "official_evaluator" ? "purple" : "default"}>
