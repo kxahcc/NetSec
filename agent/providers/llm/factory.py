@@ -90,19 +90,9 @@ def _use_litellm_backend(backend: str, *, provider: str) -> bool:
     if backend in {"openai_compatible", "ollama"}:
         return False
     if backend in {"", "auto"}:
-        # Auto now prefers the built-in direct client for OpenAI-compatible
-        # endpoints so restricted Kali networks never depend on LiteLLM's
-        # external cost-map/telemetry fetches.  Only providers whose wire
-        # protocol is not OpenAI-shaped (or unknown ones, conservatively)
-        # route through LiteLLM.
-        if provider_prefers_direct_client(provider):
-            return False
-        if provider_requires_litellm(provider):
-            try:
-                import litellm  # noqa: F401
-            except ImportError:
-                return False
-            return True
+        # LiteLLM is the canonical provider transport and model catalog.  The
+        # package is configured for the local cost map and telemetry-off in
+        # litellm_provider.py, so it stays usable on restricted networks.
         try:
             import litellm  # noqa: F401
         except ImportError:

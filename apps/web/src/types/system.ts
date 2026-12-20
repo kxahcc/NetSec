@@ -190,7 +190,16 @@ export interface ModelProviderCapability {
   supports_streaming: boolean;
   supports_prompt_cache: boolean;
   supports_multimodal: boolean;
+  supports_reasoning: boolean;
   context_window_tokens: number | null;
+  max_output_tokens?: number | null;
+  input_cost_per_million?: number | null;
+  output_cost_per_million?: number | null;
+  cache_read_cost_per_million?: number | null;
+  cache_write_cost_per_million?: number | null;
+  pricing_source?: string;
+  metadata_source?: string;
+  reasoning_effort_options?: string[];
   provider_family: string;
   warnings: string[];
   recommended_backend: string;
@@ -204,6 +213,40 @@ export interface ModelProviderCapabilityCatalog {
   presets: ModelProviderPreset[];
   active_provider: ModelProviderCapability;
   role_capabilities: ModelProviderCapability[];
+  reasoning_effort_options?: string[];
+}
+
+export interface ModelCatalogEntry {
+  provider: string;
+  model: string;
+  litellm_model: string;
+  context_window_tokens: number | null;
+  max_output_tokens: number | null;
+  supports_tool_calling: boolean | null;
+  supports_json_mode: boolean | null;
+  supports_streaming: boolean | null;
+  supports_prompt_cache: boolean | null;
+  supports_reasoning: boolean | null;
+  supports_vision: boolean | null;
+  input_cost_per_million: number | null;
+  output_cost_per_million: number | null;
+  cache_read_cost_per_million: number | null;
+  cache_write_cost_per_million: number | null;
+  pricing_source: string;
+  metadata_source: string;
+  reasoning_effort_options: string[];
+  status: string;
+  notes: string;
+}
+
+export interface ModelCatalogResponse {
+  schema_version: string;
+  litellm_available: boolean;
+  provider: string;
+  query: string;
+  total: number;
+  models: ModelCatalogEntry[];
+  reasoning_effort_options: string[];
 }
 
 export interface ModelProviderCheckResponse {

@@ -29,6 +29,7 @@ import { useProductProjects } from "../../product/use-product-projects";
 import type { WorkspaceId } from "../../product/workspaces";
 import type { ProductResourcePolicy, ProductView } from "../../types/product-v3";
 import { ProjectFormDrawer, type ProjectFormSubmission } from "./ProjectFormDrawer";
+import { ProjectMaterialsPanel } from "./ProjectMaterialsPanel";
 import { ProjectResourcePolicyDrawer } from "./ProjectResourcePolicyDrawer";
 
 const { Text, Paragraph } = Typography;
@@ -362,6 +363,8 @@ export function ProjectManagementPage({
                     </div>
                   )}
                 </section>
+
+                <ProjectMaterialsPanel projectId={selected.project_id} />
 
                 <section className="panel r3-project-overview-card">
                   <div className="panel-head">

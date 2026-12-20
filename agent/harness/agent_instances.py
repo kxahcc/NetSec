@@ -17,6 +17,7 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.harness.harness_registry import RuntimeV3HarnessRegistry
+from agent.providers.llm.reasoning import normalize_reasoning_effort
 
 
 @dataclass(frozen=True)
@@ -164,8 +165,8 @@ class RuntimeV3AgentInstanceResolver:
             raise ValueError("delegation step budget is exhausted")
         max_tokens = _minimum_optional(request.max_tokens, budget.max_tokens)
         max_cost = _minimum_optional(request.max_cost_usd, budget.max_cost_usd)
-        reasoning_effort = (
-            str(request.reasoning_effort or budget.reasoning_effort or "").strip()
+        reasoning_effort = normalize_reasoning_effort(
+            request.reasoning_effort or budget.reasoning_effort
         )
 
         child_objective = request.objective.strip()

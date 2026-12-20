@@ -11,6 +11,7 @@ Runtime V3 的唯一设计与验收权威是根目录 [最终改进方案.md](..
 | 控制面与 Web | `bash deploy/scripts/kali/start-control-plane.sh` | FastAPI 控制面、预构建 Web `/app/`、Runtime V3 API |
 | Runtime V3 数据库 | SQLite（默认） | `runtime/state/netsec-runtime-v3.sqlite3`；事件、Run、证据、报告和记忆同源 |
 | V3 工作区 | `runtime/runtime-v3-workspaces/` | 每个 Run 的受控工作目录与产物 |
+| 项目材料库 | `runtime/runtime-v3-project-materials/` | 项目上传文件、源码压缩包和 Git 仓库的不可变来源；Run 启动时冻结并物化到 `inputs/` |
 | 产物目录 | `artifacts/runtime-v3/` | artifact、日志摘录和导出文件；不提交 Git |
 | Knowledge 栈 | Docker Compose + Ollama | PostgreSQL/pgvector、OpenSearch、Neo4j、TEI、Ollama（可选但推荐） |
 | 安全工具 | Kali 原生 + 固定 release / go / cargo | 由已审核 adapter 与 capability pack 调用 |

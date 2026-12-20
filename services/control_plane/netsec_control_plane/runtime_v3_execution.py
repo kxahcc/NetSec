@@ -371,6 +371,7 @@ class RuntimeV3RunManager:
         artifact_directory: str | Path,
         workspace_directory: str | Path,
         package_directory: str | Path | None = None,
+        project_materials_directory: str | Path | None = None,
         model_status_provider: Callable[[str], Any],
         secret_provider: Callable[[], Mapping[str, str]],
         provider_factory: Callable[[Any], Any] | None = None,
@@ -393,6 +394,14 @@ class RuntimeV3RunManager:
             else ""
         )
         self.package_directory = Path(package_value) if package_value else None
+        materials_value = (
+            str(project_materials_directory).strip()
+            if project_materials_directory is not None
+            else ""
+        )
+        self.project_materials_directory = (
+            Path(materials_value) if materials_value else None
+        )
         self.model_status_provider = model_status_provider
         self.secret_provider = secret_provider
         self.provider_factory = provider_factory
@@ -1630,11 +1639,29 @@ class RuntimeV3RunManager:
         workspace = self.workspace_directory / _spec_safe(task.task_id)
         workspace.mkdir(parents=True, exist_ok=True)
         self._seed_task_package(workspace, task)
+        material_manifest = task.metadata.get("project_material_manifest")
+        if isinstance(material_manifest, Mapping) and material_manifest:
+            if self.project_materials_directory is None:
+                raise ValueError("project material support is not configured")
+            from .runtime_v3_project_materials import seed_project_materials
+
+            seed_project_materials(
+                self.project_materials_directory,
+                workspace,
+                material_manifest,
+            )
         environment = self._environment_for_task(task=task, request=request)
         process_runner = create_process_runner(
             environment,
             workspace=workspace,
         )
+        stage_workspace = getattr(process_runner, "stage_workspace", None)
+        if callable(stage_workspace):
+            marker = workspace / ".netsec" / "remote-staged"
+            if not marker.exists():
+                stage_workspace()
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text("staged\n", encoding="utf-8")
         scope_targets = tuple(
             dict.fromkeys(
                 item

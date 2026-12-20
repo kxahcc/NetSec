@@ -23,6 +23,8 @@ Product API / Web UI / Portable CLI
 - **模型拥有决策**：模型选择目标探索、机制、工具和语义 claim；平台负责 scope、身份、证据、审批、清理、终止与验收权威。
 - **环境无关工具运行时**：同一 capability 接口支持 Local Full Kali、Container Portable、Platform Sandbox 和 Remote MCP。
 - **领域情报与知识边界**：`services/web_intel` 负责 URL/域名/Recon/Web/OSINT 解析归一化；Knowledge 默认可启用并使用本地 SQL BM25 + 可选 SQL 图扩展，Embedding/重排/OpenSearch 仅在显式 Hybrid 模式下调用。
+- **统一模型网关与上下文底座**：LiteLLM 是 canonical 模型传输和模型目录来源，模型设置展示上下文、价格、缓存与推理能力；角色和委派可配置标准化思考强度。V3 上下文继续使用稳定前缀、append-only 轨迹、artifact/evidence 指针和高水位压缩。
+- **项目级输入材料**：项目可持久化文件、源码压缩包和 Git 仓库；Run 创建时冻结材料清单并在 workspace `inputs/` 生成快照，模型通过普通 `workspace.git.*` 与文件/领域能力使用输入，不引入第二套固定流程。
 - **声明式扩展**：新增靶场或比赛只增加 Task Adapter、Evaluator、Role/Skill 或 Capability Pack 数据，不改 Kernel、Judge、settlement 或前端业务逻辑。
 - **持久且可恢复**：事件 append-only，SQLite 为默认持久层；支持 pause/resume/cancel、checkpoint、租约和跨重启恢复。
 
@@ -54,6 +56,7 @@ python -m netsec_control_plane --host 127.0.0.1 --port 8000
 - [Runtime V3 ADR](docs/runtime-v3-contracts/29-runtime-v3-adr.md)
 - [Runtime 架构图](docs/runtime-v3-contracts/21-runtime-architecture-map.md)
 - [能力与环境边界](docs/runtime-v3-contracts/04-capability-and-environment.md)
+- [R4 模型网关与项目输入基础设计](docs/design/r4.0-model-and-project-input-foundation.md)
 - [测试与发布门](docs/runtime-v3-contracts/08-testing-and-release-gates.md)
 - [V3-only Cutover](docs/runtime-v3-contracts/19-phase-8-cutover.md)
 

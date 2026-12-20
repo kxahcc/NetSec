@@ -42,6 +42,7 @@ def create_process_runner(
             workspace=workspace,
             remote_workspace=str(raw.get("remote_workspace") or "/workspace"),
             timeout_seconds=float(raw.get("timeout_seconds") or 120),
+            isolate_run_workspace=workspace is not None,
         )
     if environment.kind != ExecutionEnvironmentKind.CONTAINER:
         return None

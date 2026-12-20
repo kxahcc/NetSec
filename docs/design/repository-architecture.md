@@ -12,7 +12,7 @@ agent/                       # the only Agent Runtime V3 core and Harness
   kernel/                    # model loop, action contract, lifecycle, termination, settlement
   harness/                   # context, prompts, memory, compaction, delegation, disclosure, metrics
   runtime/                   # events, checkpoints, recovery, approvals, scope, operation coordination
-  providers/                 # model/tool provider abstractions and low-level adapter implementations
+  providers/                 # model/tool provider abstractions, LiteLLM catalog/reasoning/token accounting and low-level adapters
   tools/                     # tool runtime, capability registry and domain capability packs
   verification/              # evidence, Judge/verifier ports, ViewModel and report projections
 
@@ -52,7 +52,9 @@ The implementation is split so "where do I change the Harness?" has one answer:
 - **Runtime state and coordination**: `agent/runtime/` - event store, artifacts,
   approvals, scope, session scope, operations, recovery, adapters and web sessions.
 - **Providers**: `agent/providers/` - model provider ports/implementations and
-  low-level process, HTTP, browser and MCP provider adapters.
+  low-level process, HTTP, browser and MCP provider adapters. `llm/catalog.py`,
+  `llm/reasoning.py` and `llm/token_count.py` own model metadata, normalized
+  reasoning effort and token accounting; LiteLLM is the canonical transport.
 - **Tools and capabilities**: `agent/tools/` - tool runtime, capability registry,
   capability packs and security-domain handlers.
 - **Verification**: `agent/verification/` - evidence bindings, verifier/Judge
@@ -71,7 +73,11 @@ command parser.
 
 - `services/control_plane/netsec_control_plane/` owns FastAPI product routes,
   Project and WorkSession persistence, authorization, quotas, global settings,
-  resource-catalog policy and rebuildable product read models.
+  resource-catalog policy and rebuildable product read models. Project input
+  materials use the product schema/store plus bounded archive and Git import
+  services; model configuration is split into provider types, routing, catalog,
+  role profiles and local persistence modules with a stable `model_config.py`
+  facade.
 - `services/execution/netsec_execution_service/` owns declarative environment
   profile resolution and selection of local, container, SSH and browser adapters
   for one Run. A requested isolated adapter never falls back to an unrequested
@@ -112,7 +118,15 @@ runtime without introducing a second workflow engine.
    stay in `packages/contracts/`, never in product stores or Agent core.
 10. **External Skill or knowledge source** -> `skills/` or `knowledge/` and the
    corresponding service adapter; never vendor corpus files into Agent core code.
-11. **Tests, gates or acceptance tooling** -> `tests/unit`, `tests/guard`,
+11. **Model gateway, provider catalog, reasoning effort or token accounting** ->
+    `agent/providers/llm/` and the control-plane model-config modules; LiteLLM
+    remains the canonical provider transport and direct clients are explicit
+    fallbacks.
+12. **Project files, binaries, source archives or Git repository inputs** ->
+    `services/control_plane` project-material store/service plus the execution
+    workspace staging boundary. Git operations exposed to the model remain
+    ordinary `agent/tools` capabilities in `exec-whitebox`, never a workflow.
+13. **Tests, gates or acceptance tooling** -> `tests/unit`, `tests/guard`,
     `tests/gates`, `tests/tools` and `tests/fixtures/runtime-v3/`; gate manifests,
     baselines and machine-consumed acceptance artifacts never live in `configs/`,
     `docs/` or product directories.

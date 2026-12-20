@@ -153,6 +153,7 @@ def test_runtime_v3_role_api_exposes_and_persists_domain_role(tmp_path: Path) ->
             "base_url": "https://api.deepseek.com",
             "api_path": "/chat/completions",
             "auth_env": "DEEPSEEK_API_KEY",
+            "reasoning_effort": "medium",
             "actor_id": "operator",
         },
     )
@@ -161,6 +162,32 @@ def test_runtime_v3_role_api_exposes_and_persists_domain_role(tmp_path: Path) ->
     profile = next(item for item in reread["role_profiles"] if item["role"] == "web_security_analyst")
     assert profile["inherit_default"] is False
     assert profile["model"] == "deepseek-flash"
+    assert profile["reasoning_effort"] == "medium"
+    client.close()
+
+
+def test_model_catalog_api_exposes_litellm_metadata(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    client = TestClient(
+        create_app(
+            settings=runtime_v3_settings(tmp_path),
+            model_config_store=store,
+        )
+    )
+    response = client.get(
+        "/model-provider/models?provider=deepseek_official&query=deepseek-flash"
+    )
+    assert response.status_code == 200, response.text
+    models = response.json()["models"]
+    entry = next(item for item in models if item["model"] == "deepseek-flash")
+    assert entry["context_window_tokens"] == 1_000_000
+    assert entry["input_cost_per_million"] == 0.3
+    assert entry["supports_reasoning"] is True
+    assert "medium" in entry["reasoning_effort_options"]
+
+    custom = client.get("/model-provider/models?provider=openai_compatible")
+    assert custom.status_code == 200
+    assert custom.json()["models"] == []
     client.close()
 
 

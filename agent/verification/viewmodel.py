@@ -33,6 +33,7 @@ from agent.harness.context import _redact
 from agent.verification.evidence import EvidenceLedger
 from agent.harness.harness_metrics import project_harness_metrics
 from agent.providers.ports import EventStorePort
+from agent.runtime.task_context_projection import project_material_context_entries
 
 
 class RuntimeV3ViewModelProjector:
@@ -508,6 +509,7 @@ class RuntimeV3ViewModelProjector:
                 environment_kind=str(environment_meta.get("kind") or ""),
                 adapter_id=task.adapter_id,
                 task_package=str(task.metadata.get("task_package") or ""),
+                project_materials=project_material_context_entries(task),
                 status=status,
                 terminal_reason=terminal_reason,
                 turn_count=sum(

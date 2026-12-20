@@ -421,6 +421,7 @@ def install_runtime_v3_product_surface(
         artifact_directory=active_settings.runtime_v3_artifact_directory,
         workspace_directory=active_settings.runtime_v3_workspace_directory,
         package_directory=active_settings.runtime_v3_package_directory,
+        project_materials_directory=active_settings.runtime_v3_project_materials_directory,
         model_config_store=model_config_store,
         mcp_config_store=mcp_config_store,
         skill_registry=skill_registry,
@@ -437,6 +438,7 @@ def install_runtime_v3_product_surface(
 
     from .route_runtime_v3_product import register_runtime_v3_product_routes
     from .runtime_v3_product_service import RuntimeV3ProductService
+    from .runtime_v3_project_materials import ProjectMaterialService
     from .runtime_v3_resource_inventory import ResourceInventory
 
     if product_store is None:
@@ -454,11 +456,16 @@ def install_runtime_v3_product_surface(
             knowledge_catalog_store=knowledge_catalog_store,
         )
 
+    project_material_service = ProjectMaterialService(
+        product_store=product_store,
+        material_directory=active_settings.runtime_v3_project_materials_directory,
+    )
     product_service = RuntimeV3ProductService(
         runtime_store=manager.store,
         product_store=product_store,
         model_catalog_provider=manager.catalog,
         inventory_provider=installed_inventory,
+        project_material_service=project_material_service,
     )
     service_holder["service"] = product_service
     product_service.attach_start_run(start_runtime_v3_run)
@@ -477,6 +484,7 @@ def install_runtime_v3_product_surface(
         run_authorizer=authorize_access,
         actor_resolver=request_actor,
         owner_id_resolver=request_owner_id,
+        material_service=project_material_service,
     )
     if active_settings.runtime_v3_auto_recover:
         manager.recover_running()

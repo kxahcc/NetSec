@@ -67,7 +67,7 @@ def test_provider_factory_can_use_litellm_backend_without_vendor_specific_client
     assert litellm_api_base("https://models.example.test", "/v1/chat/completions") == "https://models.example.test/v1"
 
 
-def test_provider_factory_auto_prefers_direct_client_for_openai_compatible() -> None:
+def test_provider_factory_auto_prefers_litellm_for_openai_compatible() -> None:
     provider = build_provider(
         LLMConfig(
             provider="deepseek_official",
@@ -79,8 +79,7 @@ def test_provider_factory_auto_prefers_direct_client_for_openai_compatible() -> 
         )
     )
 
-    assert isinstance(provider, OpenAICompatibleProvider)
-    assert not isinstance(provider, LiteLLMProvider)
+    assert isinstance(provider, LiteLLMProvider)
 
 
 def test_provider_factory_auto_keeps_litellm_for_non_openai_compatible() -> None:
@@ -399,6 +398,64 @@ def test_litellm_provider_sends_role_output_budget(monkeypatch) -> None:
     assert result.usage["total_tokens"] == 5
 
 
+def test_litellm_provider_forwards_reasoning_effort(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def completion(**payload):
+        captured.update(payload)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        }
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(completion=completion))
+    provider = LiteLLMProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="litellm",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-flash",
+            auth_env="",
+            reasoning_effort="medium",
+        )
+    )
+
+    provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+
+    assert captured["reasoning_effort"] == "medium"
+
+
+def test_openai_compatible_forwards_standard_reasoning_effort(monkeypatch) -> None:
+    import agent.providers.llm.openai_compatible as compatible_module
+
+    captured: dict[str, object] = {}
+
+    def fake_post_json(url, payload, headers, **kwargs):
+        captured.update(payload)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        }
+
+    monkeypatch.setattr(compatible_module, "post_json", fake_post_json)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="openai_compatible",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-flash",
+            auth_env="",
+            reasoning_effort="xhigh",
+        )
+    )
+
+    provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+
+    assert captured["reasoning_effort"] == "xhigh"
+
+
 def test_litellm_stream_requests_and_emits_usage_only_chunk(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
@@ -604,7 +661,7 @@ def test_the_zhipu_preset_has_an_endpoint_and_does_not_force_litellm() -> None:
     assert preset.default_auth_env == "ZHIPUAI_API_KEY"
 
 
-def test_auto_prefers_the_direct_client_for_zhipu() -> None:
+def test_auto_prefers_litellm_for_zhipu_when_available() -> None:
     provider = build_provider(
         LLMConfig(
             provider="zhipu",
@@ -615,7 +672,7 @@ def test_auto_prefers_the_direct_client_for_zhipu() -> None:
             auth_env="ZHIPUAI_API_KEY",
         )
     )
-    assert isinstance(provider, OpenAICompatibleProvider)
+    assert isinstance(provider, LiteLLMProvider)
 
 
 def test_provider_factory_honors_recorded_backend_over_provider_name(tmp_path) -> None:

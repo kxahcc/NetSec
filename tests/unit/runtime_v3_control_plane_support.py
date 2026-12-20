@@ -27,6 +27,7 @@ def runtime_v3_settings(
         "runtime_v3_artifact_directory": str(tmp_path / "artifacts"),
         "runtime_v3_workspace_directory": str(tmp_path / "workspaces"),
         "runtime_v3_package_directory": str(tmp_path / "packages"),
+        "runtime_v3_project_materials_directory": str(tmp_path / "project-materials"),
         "runtime_v3_auto_recover": False,
         "knowledge_inbox_path": str(tmp_path / "knowledge-inbox"),
         "knowledge_inbox_manifest_path": str(tmp_path / "state" / "knowledge-manifest.json"),

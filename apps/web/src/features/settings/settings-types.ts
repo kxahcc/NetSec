@@ -49,6 +49,7 @@ export type RoleModelForm = {
   temperature: string;
   maxContextTokens: string;
   maxOutputTokens: string;
+  reasoningEffort: string;
   perRunTokenBudget: string;
   maxToolCalls: string;
   fallbackChainJson: string;

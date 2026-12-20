@@ -237,6 +237,9 @@
       "input": 0.3,
       "output": 1.2,
       "cache_hit": 0.006,
+      "context_window_tokens": 1000000,
+      "max_output_tokens": 393216,
+      "supports_reasoning": true,
       "off_peak": {
         "input": 0.15,
         "output": 0.6,
@@ -261,6 +264,9 @@
       "input": 1.32,
       "output": 3.96,
       "cache_hit": 0.044,
+      "context_window_tokens": 1000000,
+      "max_output_tokens": 393216,
+      "supports_reasoning": true,
       "off_peak": {
         "input": 0.66,
         "output": 1.98,

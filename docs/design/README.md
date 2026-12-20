@@ -65,5 +65,8 @@ This directory contains maintained design documents that support the root
   graph expansion and Knowledge settings/API behavior.
 - `repository-architecture.md`: canonical repository layout, module ownership
   and dependency direction for Runtime V3.
+- `r4.0-model-and-project-input-foundation.md`: R4.0–R4.2 model gateway,
+  cache-aware context accounting, project material/Git workspace and product
+  UI foundation.
 All V2 narrative design documents (including the old V2 terminal-state
 contract) are archived under `ref/docs-archive/v2/` and are not tracked.

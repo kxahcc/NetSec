@@ -131,6 +131,25 @@ class RuntimeV3WorkSessionRuntimeMixin:
                 )
             ),
         }
+        material_ids = request.material_ids
+        if material_ids is None and "material_ids" in session_meta:
+            stored_material_ids = session_meta.get("material_ids")
+            if isinstance(stored_material_ids, (list, tuple)):
+                material_ids = tuple(str(item) for item in stored_material_ids if str(item).strip())
+        material_service = getattr(self, "project_material_service", None)
+        if material_service is not None and (
+            material_ids is not None or material_service.list_materials(project_id)
+        ):
+            try:
+                material_manifest = material_service.build_manifest(project_id, material_ids)
+            except ValueError as exc:
+                raise ValueError(str(exc)) from exc
+            metadata["project_material_manifest"] = material_manifest
+            metadata["project_material_ids"] = [
+                str(item.get("material_id") or "")
+                for item in material_manifest.get("materials", [])
+                if isinstance(item, dict) and str(item.get("material_id") or "")
+            ]
         launched = self._start_run(
             project_id=project_id,
             objective=objective,

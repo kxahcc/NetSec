@@ -8,6 +8,7 @@ from typing import Any
 
 from tenacity import Retrying, retry_if_exception, stop_after_attempt
 from agent.providers.llm.config import LLMConfig
+from agent.providers.llm.reasoning import normalize_reasoning_effort
 from agent.providers.llm.model_names import bare_model_name, provider_supports_stream_usage
 from agent.providers.llm.base import (
     LLMResult,
@@ -29,13 +30,12 @@ def _supports_zhipu_reasoning_effort(config: LLMConfig) -> bool:
 
 
 def _apply_reasoning_controls(payload: dict[str, Any], config: LLMConfig) -> None:
-    effort = str(config.reasoning_effort or "").strip().lower()
-    if not effort or not _supports_zhipu_reasoning_effort(config):
+    effort = normalize_reasoning_effort(config.reasoning_effort)
+    if not effort:
         return
-    if effort not in {"low", "high", "max"}:
-        return
-    payload["thinking"] = {"type": "enabled"}
     payload["reasoning_effort"] = effort
+    if _supports_zhipu_reasoning_effort(config):
+        payload["thinking"] = {"type": "enabled"}
 
 
 def _is_transient_provider_error(exc: BaseException) -> bool:

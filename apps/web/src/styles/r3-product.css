@@ -267,6 +267,64 @@
   gap: 0.15rem;
 }
 
+.r3-project-materials-card .panel-head > div:first-child {
+  max-width: 70ch;
+}
+
+.r3-material-metrics {
+  margin-top: 0.8rem;
+}
+
+.r3-material-list {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.75rem;
+}
+
+.r3-material-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.72rem 0.82rem;
+  border: 1px solid rgba(229, 235, 240, 0.92);
+  border-radius: 14px;
+  background: rgba(248, 250, 252, 0.8);
+}
+
+.r3-material-main {
+  min-width: 0;
+  display: grid;
+  gap: 0.28rem;
+}
+
+.r3-material-main strong {
+  overflow-wrap: anywhere;
+}
+
+.r3-material-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.22rem 0.7rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.r3-material-git-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.r3-material-git-form label {
+  display: grid;
+  gap: 0.3rem;
+  color: #475467;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
 .r3-metric-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -800,11 +858,20 @@
   }
 
   .r3-resource-row,
+  .r3-material-row,
   .r3-professional-side-panels,
   .r3-task-filters,
   .r3-quota-grid,
   .r3-metric-strip {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .r3-material-row {
+    flex-direction: column;
+  }
+
+  .r3-material-row > .ant-btn {
+    align-self: flex-start;
   }
 
   .r3-chat-composer {

@@ -439,6 +439,7 @@ class WorkSessionRunCreateRequest(ProductModel):
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)
     max_steps: int = Field(default=96, ge=1, le=10000)
+    material_ids: tuple[str, ...] | None = None
 
 
 class ProjectRunLaunchResponse(ProductModel):

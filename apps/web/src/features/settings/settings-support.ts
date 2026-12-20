@@ -19,6 +19,8 @@ export type ProductProviderPreset = {
 
 export type ApiProviderPreset = {
   provider: string;
+  label?: string;
+  notes?: string;
   family?: string | null;
   backend?: string | null;
   default_base_url?: string | null;

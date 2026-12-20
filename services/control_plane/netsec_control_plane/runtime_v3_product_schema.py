@@ -5,11 +5,15 @@ from __future__ import annotations
 import sqlite3
 
 from .runtime_v3_project_config_store import PROJECT_CONFIG_SCHEMA
+from .runtime_v3_project_material_store import PROJECT_MATERIAL_SCHEMA
 from .runtime_v3_project_registry import PROJECT_RECORD_SCHEMA
 from .runtime_v3_work_session_store import WORK_SESSION_SCHEMA
 
 
-PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/3"
+PRODUCT_SCHEMA_VERSION = "netsec.runtime_v3_product_schema/4"
+_ADDITIVE_MIGRATIONS = {
+    "netsec.runtime_v3_product_schema/3",
+}
 
 _SCHEMA_DDL = """
 CREATE TABLE IF NOT EXISTS runtime_v3_product_schema (
@@ -29,12 +33,19 @@ def initialize_product_schema(connection: sqlite3.Connection) -> None:
     connection.executescript(PROJECT_CONFIG_SCHEMA)
     connection.executescript(PROJECT_RECORD_SCHEMA)
     connection.executescript(WORK_SESSION_SCHEMA)
+    connection.executescript(PROJECT_MATERIAL_SCHEMA)
     connection.execute("BEGIN IMMEDIATE")
     try:
         if row is None:
             connection.execute(
                 "INSERT INTO runtime_v3_product_schema (key, value) "
                 "VALUES ('schema_version', ?)",
+                (PRODUCT_SCHEMA_VERSION,),
+            )
+        elif str(row["value"]) in _ADDITIVE_MIGRATIONS:
+            connection.execute(
+                "UPDATE runtime_v3_product_schema SET value = ? "
+                "WHERE key = 'schema_version'",
                 (PRODUCT_SCHEMA_VERSION,),
             )
         connection.commit()
@@ -53,6 +64,8 @@ def read_product_schema_version(connection: sqlite3.Connection) -> str:
 
 def _validate_schema_version(current_version: str) -> None:
     if current_version == PRODUCT_SCHEMA_VERSION:
+        return
+    if current_version in _ADDITIVE_MIGRATIONS:
         return
     raise RuntimeError(
         f"unsupported runtime v3 product schema version {current_version!r}; "

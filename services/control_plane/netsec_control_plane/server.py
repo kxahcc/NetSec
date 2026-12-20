@@ -80,6 +80,9 @@ class ServerSettings(BaseModel):
     runtime_v3_package_directory: str = Field(
         default_factory=lambda: load_runtime_v3_defaults().package_directory
     )
+    runtime_v3_project_materials_directory: str = Field(
+        default_factory=lambda: load_runtime_v3_defaults().project_materials_directory
+    )
     runtime_v3_auto_recover: bool = Field(
         default_factory=lambda: os.environ.get("NETSEC_RUNTIME_V3_AUTO_RECOVER", "1") != "0"
     )
@@ -124,6 +127,9 @@ def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
             ),
             "runtime_v3_package_directory": resolve_project_path(
                 settings.runtime_v3_package_directory
+            ),
+            "runtime_v3_project_materials_directory": resolve_project_path(
+                settings.runtime_v3_project_materials_directory
             ),
             "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
             "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),

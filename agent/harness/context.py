@@ -24,7 +24,11 @@ from netsec_runtime_v3_contracts import (
 from agent.tools.capabilities import capabilities_after_preflight
 from agent.kernel.live_context import model_visible_live_context
 from agent.harness.prompt_composer import PromptComposer
-from agent.runtime.task_context_projection import task_outcome_projection, task_scope_values
+from agent.runtime.task_context_projection import (
+    project_material_context_entries,
+    task_outcome_projection,
+    task_scope_values,
+)
 
 
 _SECRET_NAME = (
@@ -362,6 +366,7 @@ class RuntimeV3ContextBuilder:
         outcome = task_outcome_projection(task)
         profile = task.agent_profile
         active_skills = _active_skills(task)
+        project_materials = project_material_context_entries(task)
         available_roles = self._available_roles(task)
         live_context = model_visible_live_context(task)
         scope_targets = tuple(
@@ -414,6 +419,15 @@ class RuntimeV3ContextBuilder:
                 sort_keys=True,
                 separators=(",", ":"),
             ),
+            "project_materials": json.dumps(
+                [
+                    item.model_dump(mode="json")
+                    for item in project_materials
+                ],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
             "live_context": (
                 json.dumps(
                     live_context.model_dump(mode="json"),
@@ -446,6 +460,7 @@ class RuntimeV3ContextBuilder:
         profile = task.agent_profile
         live_context = model_visible_live_context(task)
         active_skills = _active_skills(task)
+        project_materials = project_material_context_entries(task)
         dynamic_skills = _runtime_activated_skills(
             observations,
             baseline_rows=active_skills,
@@ -712,6 +727,7 @@ class RuntimeV3ContextBuilder:
             active_capabilities=tuple(
                 item.capability_id for item in active_capabilities
             ),
+            project_materials=project_materials,
             latest_evaluator_feedback=evaluator_feedback,
             live_context=live_context,
             workboard=ContextWorkboard(

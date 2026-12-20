@@ -1327,6 +1327,17 @@ class ContextWorkboard(V3Model):
     )
 
 
+class ProjectMaterialContextEntry(V3Model):
+    """Safe model-facing view of one project material frozen for this Run."""
+
+    name: str = Field(min_length=1, max_length=200)
+    kind: Literal["file", "archive", "git_repository"]
+    workspace_path: str = Field(min_length=1, max_length=500)
+    content_sha256: str = Field(default="", max_length=64)
+    source_ref: str = Field(default="", max_length=240)
+    resolved_commit: str = Field(default="", max_length=120)
+
+
 class ModelVisibleContext(V3Model):
     run_id: str
     step: int = Field(ge=0)
@@ -1352,6 +1363,7 @@ class ModelVisibleContext(V3Model):
     memory_records: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     available_capability_groups: tuple[str, ...] = Field(default_factory=tuple)
     active_capabilities: tuple[str, ...] = Field(default_factory=tuple)
+    project_materials: tuple[ProjectMaterialContextEntry, ...] = Field(default_factory=tuple)
     latest_evaluator_feedback: ModelVisibleEvaluatorFeedback | None = None
     live_context: ModelVisibleLiveContext | None = None
     workboard: ContextWorkboard = Field(default_factory=ContextWorkboard)
@@ -1438,6 +1450,7 @@ class RunSummary(V3Model):
     environment_kind: str = ""
     adapter_id: str = ""
     task_package: str = ""
+    project_materials: tuple[ProjectMaterialContextEntry, ...] = Field(default_factory=tuple)
     status: RunStatus = RunStatus.PLANNED
     terminal_reason: TerminationReason | None = None
     turn_count: int = 0

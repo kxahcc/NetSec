@@ -23,6 +23,7 @@ export interface RuntimeV3RunSummary {
   environment_kind?: string;
   adapter_id?: string;
   task_package?: string;
+  project_materials?: RuntimeV3ProjectMaterialContextEntry[];
   status: "planned" | "running" | "paused" | "succeeded" | "partial" | "failed" | "cancelled";
   terminal_reason: string | null;
   turn_count: number;
@@ -41,6 +42,15 @@ export interface RuntimeV3RunSummary {
   duplicate_action_count?: number;
   report_status: "not_started" | "pending" | "final" | "failed";
   revision: number;
+}
+
+export interface RuntimeV3ProjectMaterialContextEntry {
+  name: string;
+  kind: "file" | "archive" | "git_repository";
+  workspace_path: string;
+  content_sha256: string;
+  source_ref: string;
+  resolved_commit: string;
 }
 
 export interface RuntimeV3CapabilityCallView {

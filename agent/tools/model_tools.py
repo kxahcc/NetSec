@@ -17,6 +17,10 @@ from netsec_runtime_v3_contracts import (
 )
 
 from agent.kernel.errors import ModelProtocolError
+from agent.providers.llm.reasoning import (
+    REASONING_EFFORT_LEVELS,
+    normalize_reasoning_effort,
+)
 
 
 _CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
@@ -79,6 +83,7 @@ _CONTROL_TOOL_SPECS: dict[ActionKind, dict[str, Any]] = {
                 },
                 "reasoning_effort": {
                     "type": "string",
+                    "enum": list(REASONING_EFFORT_LEVELS),
                     "description": "Optional reasoning effort within platform limits.",
                 },
                 "max_steps": {
@@ -182,13 +187,18 @@ class NativeToolCatalog:
                 "reflection": str(arguments.get("reflection") or ""),
             }
         elif kind == ActionKind.DELEGATE:
+            raw_effort = str(arguments.get("reasoning_effort") or "")
+            try:
+                normalized_effort = normalize_reasoning_effort(raw_effort)
+            except ValueError as exc:
+                raise ModelProtocolError(str(exc)) from exc
             action = {
                 "kind": kind.value,
                 "role": str(arguments.get("role") or ""),
                 "objective": str(arguments.get("objective") or ""),
                 "context": str(arguments.get("context") or ""),
                 "preset_id": str(arguments.get("preset") or ""),
-                "reasoning_effort": str(arguments.get("reasoning_effort") or ""),
+                "reasoning_effort": normalized_effort,
                 "max_steps": int(arguments.get("max_steps") or 0),
             }
         elif kind == ActionKind.SUBMIT_SOLUTION:

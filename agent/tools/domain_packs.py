@@ -60,6 +60,10 @@ from agent.providers.providers import (
 from agent.tools.source_graph_pack import build_source_graph_pack
 from agent.tools.sqlite_forensics_pack import build_sqlite_forensics_pack
 from agent.tools.repair_project_pack import build_repair_project_pack
+from agent.tools.workspace_git import (
+    build_workspace_git_handlers,
+    workspace_git_capabilities,
+)
 from agent.runtime.web_session import build_browser_session_login_handler
 
 
@@ -845,6 +849,7 @@ def build_domain_pack_registry(
                         provider_chain=(CapabilityProviderKind.QUICKJS_RUNTIME,),
                         metadata={"binary": "qjs"},
                     ),
+                    *workspace_git_capabilities(),
                 ),
             ),
             {},
@@ -864,6 +869,11 @@ def build_domain_pack_registry(
                 "quickjs.execute": {
                     CapabilityProviderKind.QUICKJS_RUNTIME: quickjs_execute,
                 },
+                **build_workspace_git_handlers(
+                    workspace,
+                    active_process_runner,
+                    active_process_provider if active_process_runner is not None else None,
+                ),
             },
             cleanup=cleanup_process_sessions,
         ),

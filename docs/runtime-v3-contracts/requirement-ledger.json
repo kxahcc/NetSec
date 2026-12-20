@@ -3517,6 +3517,97 @@
       "blocking": true,
       "notes": "Knowledge is enabled by default with local SQLite/SQL BM25 plus optional SQL graph expansion and no embedding, reranker, external OpenSearch or model-backed planner calls. Hybrid is an explicit opt-in. Runtime settings expose saved/active retrieval policy and restart semantics; Knowledge auto-injection into model context remains request-based.",
       "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-R40-MODEL-GATEWAY-CONTEXT",
+      "phase": "4.0",
+      "owner": "agent-providers-and-control-plane",
+      "status": "verified",
+      "design_section": "最终改进方案 12.9 and 12.23; docs/design/r4.0-model-and-project-input-foundation.md §2",
+      "tests": [
+        "tests/unit/test_model_catalog.py",
+        "tests/unit/test_model_config.py",
+        "tests/unit/test_llm_provider_factory.py",
+        "tests/unit/test_runtime_v3_model_roles.py",
+        "tests/unit/test_runtime_v3_context_compaction.py"
+      ],
+      "evidence": [
+        "agent/providers/llm/catalog.py",
+        "agent/providers/llm/reasoning.py",
+        "agent/providers/llm/token_count.py",
+        "agent/providers/llm/litellm_provider.py",
+        "agent/providers/llm/factory.py",
+        "agent/harness/context_compaction.py",
+        "services/control_plane/netsec_control_plane/model_provider_types.py",
+        "services/control_plane/netsec_control_plane/model_provider_catalog.py",
+        "services/control_plane/netsec_control_plane/model_provider_store.py",
+        "services/control_plane/netsec_control_plane/model_role_profiles.py",
+        "services/control_plane/netsec_control_plane/model_config.py",
+        "services/control_plane/netsec_control_plane/model_catalog.py",
+        "services/control_plane/netsec_control_plane/route_model_provider.py",
+        "docs/design/r4.0-model-and-project-input-foundation.md"
+      ],
+      "blocking": false,
+      "notes": "LiteLLM is the canonical provider transport and local catalog source, with direct clients only as explicit/offline fallback. The model catalog API exposes provider-scoped model metadata, pricing, context, cache and reasoning capabilities; role profiles persist and forward normalized reasoning effort; token accounting uses tiktoken with LiteLLM/local fallback; V3 stable-prefix/append-only/high-watermark compaction remains unchanged. model_config.py is a 129-line public facade over five ownership modules.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-R41-PROJECT-MATERIALS-GIT-WORKSPACE",
+      "phase": "4.1",
+      "owner": "control-plane-execution-and-capabilities",
+      "status": "verified",
+      "design_section": "最终改进方案 12.23; docs/design/r4.0-model-and-project-input-foundation.md §3",
+      "tests": [
+        "tests/unit/test_runtime_v3_project_materials.py",
+        "tests/unit/test_runtime_v3_project_materials_api.py",
+        "tests/unit/test_workspace_git_capabilities.py",
+        "tests/unit/test_runtime_v3_providers.py",
+        "tests/unit/test_runtime_v3_packages.py"
+      ],
+      "evidence": [
+        "services/control_plane/netsec_control_plane/runtime_v3_project_material_models.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_project_material_store.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_project_materials.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_archive.py",
+        "services/control_plane/netsec_control_plane/route_runtime_v3_project_materials.py",
+        "packages/contracts/netsec_runtime_v3_contracts/models.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_work_session_runtime.py",
+        "services/control_plane/netsec_control_plane/runtime_v3_execution.py",
+        "agent/providers/providers.py",
+        "services/execution/netsec_execution_service/adapters.py",
+        "agent/tools/workspace_git.py",
+        "agent/tools/domain_packs.py"
+      ],
+      "blocking": false,
+      "notes": "Projects persist bounded uploaded files, guarded source archives and shallow Git repositories with immutable provenance. Run creation freezes a material manifest digest and materializes content under inputs/; SSH staging verifies a content-hashed tar remotely. Models receive only safe material paths/provenance and can use ordinary workspace.git.* capabilities in exec-whitebox. Product schema migrates additively from /3 to /4.",
+      "verification_scope": "product"
+    },
+    {
+      "requirement_id": "V3-R42-MODEL-MATERIALS-EXPERIENCE",
+      "phase": "4.2",
+      "owner": "web-ui",
+      "status": "verified",
+      "design_section": "最终改进方案 12.23; docs/design/r4.0-model-and-project-input-foundation.md §4; docs/design/frontend-experience-blueprint.md",
+      "tests": [
+        "tests/unit/test_runtime_v3_frontend_contract.py",
+        "tests/unit/test_runtime_v3_project_materials_api.py",
+        "tests/unit/test_runtime_v3_model_roles.py"
+      ],
+      "evidence": [
+        "apps/web/src/features/projects/ProjectMaterialsPanel.tsx",
+        "apps/web/src/features/projects/ProjectManagementPage.tsx",
+        "apps/web/src/features/settings/model-route-fields.tsx",
+        "apps/web/src/features/settings/model-settings-sections.tsx",
+        "apps/web/src/features/settings/use-settings-controller.ts",
+        "apps/web/src/components/runtime-v3-run-panel.tsx",
+        "apps/web/src/locales/r3Product.ts",
+        "apps/web/src/i18n.tsx",
+        "apps/web/src/styles/r3-product.css",
+        "apps/web/src/styles/settings.css"
+      ],
+      "blocking": false,
+      "notes": "Project Management exposes uploads, Git import, provenance metrics and archive actions; model selection is catalog-driven with context/price/cache/reasoning hints and free-form fallback; role settings include searchable roles and visible reasoning effort; Run provenance shows the frozen project materials. Frontend build and contract checks cover the added surfaces.",
+      "verification_scope": "product"
     }
   ]
 }

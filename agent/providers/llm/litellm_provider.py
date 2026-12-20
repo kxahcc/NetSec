@@ -6,6 +6,7 @@ from typing import Any
 
 from agent.providers.llm.config import LLMConfig
 from agent.providers.llm.base import LLMResult, LLMStreamChunk, extract_message_and_tool_calls, extract_usage
+from agent.providers.llm.reasoning import normalize_reasoning_effort
 from agent.providers.llm.model_names import bare_model_name, provider_supports_stream_usage
 from agent.providers.llm.stream_guard import bounded_stream
 
@@ -141,6 +142,9 @@ class LiteLLMProvider:
         }
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
+        reasoning_effort = normalize_reasoning_effort(self.config.reasoning_effort)
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
         if response_format:
             payload["response_format"] = dict(response_format)
         api_key = os.environ.get(self.config.auth_env) if self.config.auth_env else None
@@ -200,6 +204,9 @@ class LiteLLMProvider:
         }
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
+        reasoning_effort = normalize_reasoning_effort(self.config.reasoning_effort)
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
         api_key = os.environ.get(self.config.auth_env) if self.config.auth_env else None
         if api_key:
             payload["api_key"] = api_key

@@ -62,6 +62,8 @@ Do not place test manifests, coverage baselines or fixture data in `configs/`.
 | `runtime/secrets/mcp-connectors.env` | Optional MCP connector credentials |
 | `runtime/state/netsec-runtime-v3.sqlite3` | Runtime V3 canonical events, Runs, evidence, reports and memory |
 | `runtime/runtime-v3-workspaces/` | Per-Run bounded workspaces |
+| `runtime/runtime-v3-packages/` | Inert uploaded task-package archives |
+| `runtime/runtime-v3-project-materials/` | Project-owned files, extracted archives and Git repositories used to seed Run workspaces |
 | `artifacts/runtime-v3/` | Artifacts, excerpts and exported evidence |
 
 ## Maintenance rules

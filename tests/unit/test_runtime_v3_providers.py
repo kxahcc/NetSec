@@ -195,6 +195,44 @@ def test_ssh_process_runner_maps_the_task_workspace_to_the_remote_path(
         runner.run(["true"], cwd=str(tmp_path / "outside"))
 
 
+def test_ssh_workspace_staging_isolates_run_and_verifies_archive(tmp_path: Path) -> None:
+    workspace = tmp_path / "task-remote-run"
+    workspace.mkdir()
+    (workspace / "input.txt").write_text("run input\n", encoding="utf-8")
+
+    class Stager:
+        def __init__(self) -> None:
+            self.commands: list[list[str]] = []
+
+        def run(self, argv, *, cwd=None, env=None, input_text=None):
+            del cwd, env, input_text
+            self.commands.append([str(item) for item in argv])
+            return providers_module.ProcessResult(exit_code=0, stdout="", stderr="")
+
+    recorder = Stager()
+    runner = SshProcessRunner(
+        host="target.test",
+        user="kali",
+        known_hosts_file="/workspace/known_hosts",
+        workspace=workspace,
+        remote_workspace="/challenge",
+        runner=recorder,
+        isolate_run_workspace=True,
+    )
+    assert runner.remote_workspace == "/challenge/task-remote-run"
+
+    runner.stage_workspace()
+
+    assert len(recorder.commands) == 2
+    assert recorder.commands[0][0] == "scp"
+    assert any("kali@target.test:/tmp/netsec-workspace-" in item for item in recorder.commands[0])
+    remote_command = recorder.commands[1][-1]
+    assert "mkdir -p -- /challenge/task-remote-run" in remote_command
+    assert "sha256sum --" in remote_command
+    assert "tar -xzf" in remote_command
+    assert "rm -f --" in remote_command
+
+
 def test_persistent_process_keeps_state_between_commands() -> None:
     script = (
         "import sys\n"

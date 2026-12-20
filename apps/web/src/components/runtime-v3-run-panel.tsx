@@ -648,6 +648,7 @@ export function RuntimeV3RunPanel({ runId }: { runId: string }) {
             { key: "resourceScope", label: L("runtimeV3.run.resourceScope"), children: (summary.resource_scope_targets || []).join(", ") || L("runtimeV3.run.notAvailable") },
             { key: "adapter", label: L("runtimeV3.run.adapter"), children: summary.adapter_id || L("runtimeV3.run.notAvailable") },
             { key: "package", label: L("runtimeV3.run.taskPackage"), children: summary.task_package || L("runtimeV3.run.notAvailable") },
+            { key: "projectMaterials", label: L("runtimeV3.run.projectMaterials"), children: (summary.project_materials || []).length ? (summary.project_materials || []).map((item) => `${item.name} → ${item.workspace_path}`).join(" · ") : L("runtimeV3.run.notAvailable") },
             { key: "provider", label: L("runtimeV3.run.provider"), children: summary.provider_identity || L("runtimeV3.run.notAvailable") },
             { key: "model", label: L("runtimeV3.run.model"), children: summary.model_identity || L("runtimeV3.run.notAvailable") },
             { key: "revision", label: L("runtimeV3.run.metricRevision"), children: summary.revision },

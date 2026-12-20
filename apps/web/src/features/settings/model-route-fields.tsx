@@ -3,12 +3,11 @@ import { AutoComplete, Form, Input, InputNumber, Select, Switch } from "antd";
 
 import { AdvancedSection } from "../../components/product-workspace";
 import { api } from "../../api";
-import type { ModelPricingResponse } from "../../types";
+import type { ModelCatalogResponse, ModelProviderCapabilityCatalog } from "../../types";
 import type { Locale } from "../../i18n";
 import {
   PRODUCT_PROVIDER_PRESETS,
   modelOptionsForProvider,
-  pricingModelOptionsForProvider,
   providerFamilyLabel,
   type ApiProviderPreset,
   type ProductProviderPreset,
@@ -23,11 +22,19 @@ export type ModelRouteProviderOption = {
   label: string;
 };
 
-export function productProviderOptions(): ModelRouteProviderOption[] {
-  return PRODUCT_PROVIDER_PRESETS.map((preset) => ({
-    value: preset.provider,
-    label: preset.label,
-  }));
+export function productProviderOptions(
+  capabilities?: ModelProviderCapabilityCatalog | null,
+): ModelRouteProviderOption[] {
+  const options = new Map<string, ModelRouteProviderOption>();
+  PRODUCT_PROVIDER_PRESETS.forEach((preset) => {
+    options.set(preset.provider, { value: preset.provider, label: preset.label });
+  });
+  (capabilities?.presets || []).forEach((preset) => {
+    if (!options.has(preset.provider)) {
+      options.set(preset.provider, { value: preset.provider, label: preset.label });
+    }
+  });
+  return [...options.values()];
 }
 
 export function applyModelProviderPreset<T extends ModelRouteDraft>(
@@ -43,6 +50,27 @@ export function applyModelProviderPreset<T extends ModelRouteDraft>(
     baseUrl: apiPreset?.default_base_url ?? preset.defaultBaseUrl ?? "",
     apiPath: apiPreset?.default_api_path ?? preset.defaultApiPath ?? "",
     authEnv: apiPreset?.default_auth_env ?? preset.defaultAuthEnv ?? "",
+    apiKey: "",
+  };
+}
+
+export function applyProviderSelection<T extends ModelRouteDraft>(
+  current: T,
+  provider: string,
+  apiPreset?: ApiProviderPreset,
+): T {
+  const preset = PRODUCT_PROVIDER_PRESETS.find((item) => item.provider === provider);
+  if (preset) {
+    return applyModelProviderPreset(current, preset, apiPreset);
+  }
+  return {
+    ...current,
+    provider,
+    backend: apiPreset?.backend || "litellm",
+    model: "",
+    baseUrl: apiPreset?.default_base_url || "",
+    apiPath: apiPreset?.default_api_path || "",
+    authEnv: apiPreset?.default_auth_env || "",
     apiKey: "",
   };
 }
@@ -70,19 +98,30 @@ export function ModelRouteFields<T extends ModelRouteDraft>({
   apiKeyPlaceholder?: string;
   includeBudgetFields?: boolean;
 }) {
-  const preset = PRODUCT_PROVIDER_PRESETS.find((item) => item.provider === value.provider);
-  const pricingQuery = useQuery({
-    queryKey: ["netsec", "model-pricing"],
-    queryFn: () => api.modelPricing() as Promise<ModelPricingResponse>,
+  const catalogQuery = useQuery({
+    queryKey: ["netsec", "model-catalog", value.provider],
+    queryFn: () => api.modelProviderModels({ provider: value.provider, limit: 300 }) as Promise<ModelCatalogResponse>,
+    enabled: Boolean(value.provider && value.provider !== "recorded_replay"),
     staleTime: 60_000,
   });
+  const catalogModels = catalogQuery.data?.models || [];
+  const selectedFromList = catalogModels.find((entry) => entry.model === value.model) || null;
+  const selectedCatalogQuery = useQuery({
+    queryKey: ["netsec", "model-catalog-entry", value.provider, value.model],
+    queryFn: () => api.modelProviderModels({ provider: value.provider, query: value.model, limit: 8 }) as Promise<ModelCatalogResponse>,
+    enabled: Boolean(value.provider && value.model && !selectedFromList && value.provider !== "recorded_replay"),
+    staleTime: 60_000,
+  });
+  const selectedCatalog = selectedFromList
+    || (selectedCatalogQuery.data?.models || []).find((entry) => entry.model === value.model)
+    || null;
   const mergedModels = [
-    // Authoritative order: current pricing catalog first, then the currently
-    // selected model (so an existing route never loses its value), then the
-    // offline static preset list as a fallback when the API is unreachable.
-    ...pricingModelOptionsForProvider(value.provider, pricingQuery.data?.models || []),
+    // Live LiteLLM-backed catalog first, then the currently selected model so
+    // an existing route never loses its value. Static presets remain only as an
+    // offline fallback when the catalog API is unavailable.
+    ...catalogModels.map((entry) => entry.model),
     value.model || "",
-    ...modelOptionsForProvider(value.provider, value.model),
+    ...(catalogQuery.isError ? modelOptionsForProvider(value.provider, value.model) : []),
   ].filter((model, index, all) => Boolean(model) && all.indexOf(model) === index);
   const modelOptions = mergedModels.map((model) => ({ value: model, label: model }));
   const requiresApiKey = !["ollama", "recorded_replay"].includes(value.backend)
@@ -97,12 +136,7 @@ export function ModelRouteFields<T extends ModelRouteDraft>({
   }
 
   function selectProvider(provider: string) {
-    const selectedPreset = PRODUCT_PROVIDER_PRESETS.find((item) => item.provider === provider);
-    if (selectedPreset) {
-      onChange(applyModelProviderPreset(value, selectedPreset, providerPresetById.get(provider)));
-      return;
-    }
-    update({ provider } as Partial<T>);
+    onChange(applyProviderSelection(value, provider, providerPresetById.get(provider)));
   }
 
   function selectBackend(backend: string) {
@@ -175,8 +209,33 @@ export function ModelRouteFields<T extends ModelRouteDraft>({
 
       <p className="settings-field-hint">
         {t("settings.model.catalogHint")}
-        {preset ? ` ${preset.label} · ${preset.defaultModel}` : ""}
       </p>
+      {selectedCatalog ? (
+        <div className="model-catalog-card">
+          <div className="model-catalog-quickfacts">
+            {selectedCatalog.context_window_tokens ? (
+              <span>{t("settings.model.contextWindow")}: {formatTokenCount(selectedCatalog.context_window_tokens)}</span>
+            ) : null}
+            {selectedCatalog.max_output_tokens ? (
+              <span>{t("settings.model.maxOutput")}: {formatTokenCount(selectedCatalog.max_output_tokens)}</span>
+            ) : null}
+            {selectedCatalog.input_cost_per_million !== null ? (
+              <span>{t("settings.model.inputPrice")}: ${selectedCatalog.input_cost_per_million.toFixed(3)}</span>
+            ) : null}
+            {selectedCatalog.output_cost_per_million !== null ? (
+              <span>{t("settings.model.outputPrice")}: ${selectedCatalog.output_cost_per_million.toFixed(3)}</span>
+            ) : null}
+            {selectedCatalog.cache_read_cost_per_million !== null ? (
+              <span>{t("settings.model.cachePrice")}: ${selectedCatalog.cache_read_cost_per_million.toFixed(4)}</span>
+            ) : null}
+            {selectedCatalog.supports_prompt_cache ? <span>{t("settings.model.promptCacheSupported")}</span> : null}
+            {selectedCatalog.supports_reasoning ? <span>{t("settings.model.reasoningSupported")}</span> : null}
+          </div>
+          <small>{selectedCatalog.pricing_source || selectedCatalog.metadata_source}</small>
+        </div>
+      ) : value.model && value.provider !== "recorded_replay" ? (
+        <p className="settings-field-hint">{t("settings.model.catalogUnlisted")}</p>
+      ) : null}
 
       <AdvancedSection title={includeBudgetFields ? t("settings.roles.advanced") : t("settings.model.advanced")} className="compact-advanced">
         <SettingsFormGrid>
@@ -275,4 +334,10 @@ function NumberField({
 
 function isRoleModelForm(value: ModelRouteDraft): value is RoleModelForm {
   return "inheritDefault" in value;
+}
+
+function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) return `${Math.round((value / 1_000_000) * 10) / 10}M`;
+  if (value >= 1_000) return `${Math.round((value / 1_000) * 10) / 10}K`;
+  return String(value);
 }

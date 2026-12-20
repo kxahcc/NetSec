@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from netsec_runtime_v3_contracts import TaskSpec
+from netsec_runtime_v3_contracts import ProjectMaterialContextEntry, TaskSpec
 
 from agent.verification.evidence_redaction import redact_evidence_text
 
@@ -110,3 +110,39 @@ def task_contract_summary(task: TaskSpec) -> dict[str, Any]:
             contract.kind.value if contract is not None else ""
         ),
     }
+
+
+def project_material_context_entries(
+    task: TaskSpec,
+    *,
+    limit: int = 64,
+) -> tuple[ProjectMaterialContextEntry, ...]:
+    """Project a frozen material manifest without platform-owned identifiers."""
+
+    manifest = task.metadata.get("project_material_manifest")
+    if not isinstance(manifest, Mapping):
+        return ()
+    raw_rows = manifest.get("materials")
+    if not isinstance(raw_rows, (list, tuple)):
+        return ()
+    entries: list[ProjectMaterialContextEntry] = []
+    allowed_kinds = {"file", "archive", "git_repository"}
+    for raw in raw_rows[: max(1, int(limit))]:
+        if not isinstance(raw, Mapping):
+            continue
+        name = str(raw.get("name") or "").strip()[:200]
+        kind = str(raw.get("kind") or "").strip()
+        workspace_path = str(raw.get("workspace_path") or "").strip()[:500]
+        if not name or kind not in allowed_kinds or not workspace_path:
+            continue
+        entries.append(
+            ProjectMaterialContextEntry(
+                name=name,
+                kind=kind,  # type: ignore[arg-type]
+                workspace_path=workspace_path,
+                content_sha256=str(raw.get("content_sha256") or "").strip()[:64],
+                source_ref=str(raw.get("source_ref") or "").strip()[:240],
+                resolved_commit=str(raw.get("resolved_commit") or "").strip()[:120],
+            )
+        )
+    return tuple(entries)

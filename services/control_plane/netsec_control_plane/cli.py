@@ -30,6 +30,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--runtime-workspaces", dest="runtime_v3_workspace_directory")
     parser.add_argument("--runtime-packages", dest="runtime_v3_package_directory")
     parser.add_argument(
+        "--runtime-project-materials",
+        dest="runtime_v3_project_materials_directory",
+    )
+    parser.add_argument(
         "--no-auto-recover",
         dest="runtime_v3_auto_recover",
         action="store_false",
@@ -57,6 +61,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         "runtime_v3_artifact_directory",
         "runtime_v3_workspace_directory",
         "runtime_v3_package_directory",
+        "runtime_v3_project_materials_directory",
     ):
         value = getattr(args, key)
         if value:

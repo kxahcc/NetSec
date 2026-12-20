@@ -47,11 +47,13 @@ class RuntimeV3ProductService(
         product_store: RuntimeV3ProductStore,
         model_catalog_provider: Callable[[], Any],
         inventory_provider: Callable[[], ResourceInventory] | None = None,
+        project_material_service: Any | None = None,
     ) -> None:
         self.runtime_store = runtime_store
         self.product_store = product_store
         self.model_catalog_provider = model_catalog_provider
         self._inventory_provider = inventory_provider
+        self.project_material_service = project_material_service
         self._start_run: Callable[..., dict[str, Any]] | None = None
 
     def attach_start_run(

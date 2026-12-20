@@ -1,14 +1,17 @@
-import { Alert, Button, Form, Select, Space } from "antd";
+import { Alert, Button, Form, Input, Select, Space } from "antd";
 import { ApiOutlined, FileSearchOutlined } from "@ant-design/icons";
 import { InputNumber } from "antd";
+import { useMemo, useState } from "react";
 
 import { Badge, Panel } from "../../components/ui";
 import { runtimeV3TaskTypeLabel } from "../../components/runtime-v3-format";
-import { ModelRouteFields, applyModelProviderPreset, productProviderOptions } from "./model-route-fields";
+import { ModelRouteFields, applyProviderSelection, productProviderOptions } from "./model-route-fields";
 import { PRODUCT_PROVIDER_PRESETS, providerFamilyLabel, providerRegionLabel, roleDescription, roleLabel, roleProfileTone, routeSelectionLabel, settingsActionLabel } from "./settings-support";
 import { ModelProviderCheckSummary, RoleProfileSummary, getBackendOptions, getProviderPresetMap } from "./settings-detail-panels";
 import type { SettingsPageProps } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
+
+const DEFAULT_REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 export function ModelProviderSettings({
   t,
@@ -37,7 +40,23 @@ export function ModelProviderSettings({
   const providerPresetById = getProviderPresetMap(modelProviderCapabilities);
   const backendOptions = getBackendOptions(modelProviderCapabilities);
   const capability = modelProviderCapabilities?.active_provider;
-  const currentProviderProduct = PRODUCT_PROVIDER_PRESETS.find((preset) => preset.provider === modelForm.provider) || PRODUCT_PROVIDER_PRESETS[0];
+  const apiPreset = providerPresetById.get(modelForm.provider);
+  const currentProviderProduct = PRODUCT_PROVIDER_PRESETS.find((preset) => preset.provider === modelForm.provider) || {
+    provider: modelForm.provider,
+    label: apiPreset?.label || modelForm.provider,
+    region: apiPreset?.family === "local" ? "Local" : apiPreset?.family === "domestic_cloud" ? "CN" : "Global",
+    backend: apiPreset?.backend || modelForm.backend || "litellm",
+    defaultModel: modelForm.model,
+    modelOptions: [],
+    defaultBaseUrl: apiPreset?.default_base_url || "",
+    defaultApiPath: apiPreset?.default_api_path || "",
+    defaultAuthEnv: apiPreset?.default_auth_env || "",
+    descriptionKey: `settings.provider.${modelForm.provider}.description`,
+  };
+  const translatedProviderDescription = t(currentProviderProduct.descriptionKey);
+  const providerDescription = translatedProviderDescription !== currentProviderProduct.descriptionKey
+    ? translatedProviderDescription
+    : apiPreset?.notes || "";
   const litellmBackendSelected = (modelProvider?.backend || modelForm.backend) === "litellm";
   const showLiteLLMStatus = Boolean(
     capability
@@ -55,7 +74,7 @@ export function ModelProviderSettings({
       : litellmBackendSelected
         ? t("settings.model.litellmSelectedUnavailable")
         : t("settings.model.litellmFallback");
-  const providerOptions = productProviderOptions();
+  const providerOptions = productProviderOptions(modelProviderCapabilities);
 
   return (
     <Panel id="settings-model" title={t("settings.model.panelTitle")} eyebrow={t("settings.model.panelEyebrow")} span="span-12">
@@ -77,17 +96,14 @@ export function ModelProviderSettings({
             value={modelForm.provider}
             optionFilterProp="label"
             options={providerOptions}
-            onChange={(value) => {
-              const preset = PRODUCT_PROVIDER_PRESETS.find((item) => item.provider === value);
-              if (preset) setModelForm((current) => applyModelProviderPreset(current, preset, providerPresetById.get(preset.provider)));
-            }}
+            onChange={(value) => setModelForm((current) => applyProviderSelection(current, value, providerPresetById.get(value)))}
           />
           <div className="provider-selected-summary">
             <strong>{currentProviderProduct.label}</strong>
-            <span>{t(currentProviderProduct.descriptionKey)}</span>
+            <span>{providerDescription}</span>
             <div className="provider-card-meta">
               <Badge tone="neutral">{providerFamilyLabel(providerPresetById.get(currentProviderProduct.provider)?.family || currentProviderProduct.backend, t)}</Badge>
-              <small>{currentProviderProduct.defaultModel}</small>
+              <small>{modelForm.model || currentProviderProduct.defaultModel}</small>
             </div>
           </div>
           {capability && litellmBackendSelected && capability.resolved_backend !== "litellm" ? (
@@ -107,7 +123,11 @@ export function ModelProviderSettings({
           <div className="settings-section-head">
             <div>
               <p className="eyebrow">{t("settings.model.defaultRoute")}</p>
-              <h3>{currentProviderProduct?.label || modelForm.provider}</h3>
+              <h3>
+                {modelProvider?.model
+                  ? `${modelProvider.provider} / ${modelProvider.model}`
+                  : currentProviderProduct?.label || modelForm.provider}
+              </h3>
             </div>
             <Badge tone={modelProvider?.configured ? "ok" : "warn"}>{modelProvider?.configured ? t("settings.model.saved") : t("settings.model.notConfigured")}</Badge>
           </div>
@@ -183,6 +203,11 @@ export function ModelProviderSettings({
               </Badge>
               <Badge tone={capability.supports_json_mode ? "ok" : "neutral"}>{t("settings.model.structuredOutput")} {capability.supports_json_mode ? "✓" : "—"}</Badge>
               <Badge tone={capability.supports_streaming ? "ok" : "neutral"}>{t("settings.model.streaming")} {capability.supports_streaming ? "✓" : "—"}</Badge>
+              {capability.context_window_tokens ? (
+                <Badge tone="neutral">{t("settings.model.contextWindow")} {compactTokenCount(capability.context_window_tokens)}</Badge>
+              ) : null}
+              {capability.supports_prompt_cache ? <Badge tone="ok">{t("settings.model.promptCacheSupported")}</Badge> : null}
+              {capability.supports_reasoning ? <Badge tone="ok">{t("settings.model.reasoningSupported")}</Badge> : null}
             </div>
           ) : null}
           {capability?.warnings?.length ? (
@@ -230,15 +255,37 @@ export function RoleModelSettings({
 >) {
   const providerPresetById = getProviderPresetMap(modelProviderCapabilities);
   const backendOptions = getBackendOptions(modelProviderCapabilities);
-  const providerOptions = productProviderOptions();
-  const coreRoles = runtimeV3ModelRoles.filter((item) => item.group === "core");
-  const domainRoles = runtimeV3ModelRoles.filter((item) => item.group === "domain");
+  const providerOptions = productProviderOptions(modelProviderCapabilities);
+  const [roleQuery, setRoleQuery] = useState("");
+  const filteredRoles = useMemo(() => {
+    const query = roleQuery.trim().toLowerCase();
+    if (!query) return runtimeV3ModelRoles;
+    return runtimeV3ModelRoles.filter((item) => [
+      item.role,
+      roleLabel(item.role, L),
+      roleDescription(item.role, L),
+      ...item.domains,
+      ...item.task_types.map((type) => runtimeV3TaskTypeLabel(L, type)),
+    ].join(" ").toLowerCase().includes(query));
+  }, [L, roleQuery, runtimeV3ModelRoles]);
+  const coreRoles = filteredRoles.filter((item) => item.group === "core");
+  const domainRoles = filteredRoles.filter((item) => item.group === "domain");
   const selectedDefinition = runtimeV3ModelRoles.find((item) => item.role === selectedModelRole) || null;
+  const reasoningEfforts = modelProviderCapabilities?.reasoning_effort_options?.length
+    ? modelProviderCapabilities.reasoning_effort_options
+    : DEFAULT_REASONING_EFFORTS;
 
   return (
     <Panel id="settings-roles" title={t("settings.roles.panelTitle")} eyebrow={t("settings.roles.panelEyebrow")} span="span-12">
       <div className="role-settings-layout">
         <div className="role-profile-groups">
+          <Input
+            allowClear
+            className="role-profile-search"
+            value={roleQuery}
+            placeholder={L("settings.roles.search")}
+            onChange={(event) => setRoleQuery(event.target.value)}
+          />
           {[
             { key: "core", title: L("runtimeV3.roles.group.core"), items: coreRoles },
             { key: "domain", title: L("runtimeV3.roles.group.domain"), items: domainRoles },
@@ -327,6 +374,14 @@ export function RoleModelSettings({
                   ]}
                 />
               </Form.Item>
+              <Form.Item label={t("settings.roles.reasoningEffort")}>
+                <Select
+                  allowClear
+                  value={roleModelForm.reasoningEffort || undefined}
+                  onChange={(reasoningEffort) => setRoleModelForm({ ...roleModelForm, reasoningEffort: String(reasoningEffort || "") })}
+                  options={reasoningEfforts.map((effort) => ({ value: effort, label: effort }))}
+                />
+              </Form.Item>
             </SettingsFormGrid>
             <p className="settings-field-hint">{t("settings.roles.inheritHint")}</p>
             <ModelRouteFields
@@ -349,4 +404,10 @@ export function RoleModelSettings({
       </div>
     </Panel>
   );
+}
+
+function compactTokenCount(value: number): string {
+  if (value >= 1_000_000) return `${Math.round((value / 1_000_000) * 10) / 10}M`;
+  if (value >= 1_000) return `${Math.round((value / 1_000) * 10) / 10}K`;
+  return String(value);
 }

@@ -82,6 +82,9 @@ def test_api_clients_expose_no_retired_execution_or_v2_resource_routes() -> None
     assert "/runtime-v3/work-sessions" in product_api
     assert "/runtime-v3/runs" in api
     assert "/model-provider/v3-roles" in api
+    assert "/model-provider/models" in api
+    assert "materials:upload" in api
+    assert "materials:git" in api
 
 
 def test_structured_workspaces_use_project_work_session_and_run_contracts() -> None:
@@ -196,6 +199,7 @@ def test_r3_frontend_pages_stay_under_mechanical_limits() -> None:
         "features/projects/ProjectManagementPage.tsx": 480,
         "features/projects/ProjectFormDrawer.tsx": 250,
         "features/projects/ProjectResourcePolicyDrawer.tsx": 190,
+        "features/projects/ProjectMaterialsPanel.tsx": 320,
         "features/project-tasks/ProjectTasksPage.tsx": 360,
         "components/product-project-context-bar.tsx": 120,
         "components/product-run-card.tsx": 100,
@@ -329,6 +333,29 @@ def test_runtime_v3_workspaces_have_complete_i18n_and_structure() -> None:
     index = (WEB.parent / "index.html").read_text(encoding="utf-8")
     assert "NetSec Agent V3 Console" in index
     assert "NetSec Agent V2 Console" not in index
+
+
+def test_model_catalog_and_project_materials_are_product_driven() -> None:
+    route_fields = _read("features/settings/model-route-fields.tsx")
+    settings = _read("features/settings/model-settings-sections.tsx")
+    controller = _read("features/settings/use-settings-controller.ts")
+    projects = _read("features/projects/ProjectManagementPage.tsx")
+    materials = _read("features/projects/ProjectMaterialsPanel.tsx")
+    run_panel = _read("components/runtime-v3-run-panel.tsx")
+
+    assert "api.modelProviderModels(" in route_fields
+    assert "selectedCatalog.context_window_tokens" in route_fields
+    assert "input_cost_per_million" in route_fields
+    assert "catalogUnlisted" in route_fields
+    assert "settings.roles.reasoningEffort" in settings
+    assert "settings.roles.search" in settings
+    assert "reasoning_effort: blankToNull(roleModelForm.reasoningEffort)" in controller
+    assert "ProjectMaterialsPanel" in projects
+    assert "api.projectMaterials(" in materials
+    assert "api.uploadProjectMaterial(" in materials
+    assert "api.importProjectGitMaterial(" in materials
+    assert "formatRuntimeV3Bytes" in materials
+    assert "summary.project_materials" in run_panel
 
 
 def test_project_tasks_are_project_scoped_backend_paginated_and_not_global_search() -> None:

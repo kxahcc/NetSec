@@ -17,6 +17,39 @@ export interface ProductResourcePolicy {
   knowledge_collections: ProductResourceSelection;
 }
 
+export type ProjectMaterialKind = "file" | "archive" | "git_repository";
+export type ProjectMaterialStatus = "ready" | "failed" | "archived";
+
+export interface ProjectMaterialRecord {
+  schema_version: string;
+  material_id: string;
+  project_id: string;
+  name: string;
+  kind: ProjectMaterialKind;
+  source_kind: "upload" | "git";
+  media_type: string;
+  filename: string;
+  content_sha256: string;
+  size_bytes: number;
+  file_count: number;
+  status: ProjectMaterialStatus;
+  source_ref: string;
+  resolved_commit: string;
+  repository_url: string;
+  error: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  archived_at?: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface ProjectMaterialListResponse {
+  schema_version: string;
+  project_id: string;
+  materials: ProjectMaterialRecord[];
+}
+
 export interface ProductResourceOptionSet {
   capability_packs: string[];
   environment_profiles: string[];

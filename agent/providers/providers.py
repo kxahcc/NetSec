@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import os
+import hashlib
 import posixpath
 import queue
 import re
 import shlex
 import subprocess
+import tarfile
+import tempfile
 import threading
 import time
 import uuid
@@ -251,6 +254,7 @@ class SshProcessRunner:
         remote_workspace: str = "/workspace",
         timeout_seconds: float = 120,
         runner: LocalProcessRunner | None = None,
+        isolate_run_workspace: bool = False,
     ) -> None:
         if not host.strip():
             raise ValueError("SSH host is required")
@@ -262,9 +266,18 @@ class SshProcessRunner:
         self.known_hosts_file = known_hosts_file.strip()
         self.identity_file = identity_file.strip()
         self.workspace = Path(workspace).resolve() if workspace else None
-        self.remote_workspace = "/" + str(remote_workspace).strip().strip("/")
-        if self.remote_workspace == "/":
+        remote_root = "/" + str(remote_workspace).strip().strip("/")
+        if remote_root == "/":
             raise ValueError("remote workspace must not be root")
+        if isolate_run_workspace and self.workspace is not None:
+            run_name = re.sub(
+                r"[^A-Za-z0-9._-]+",
+                "-",
+                self.workspace.name,
+            ).strip("-._")[:100] or "run"
+            self.remote_workspace = posixpath.join(remote_root, run_name)
+        else:
+            self.remote_workspace = remote_root
         self.runner = runner or LocalProcessRunner(
             timeout_seconds=timeout_seconds
         )
@@ -320,6 +333,81 @@ class SshProcessRunner:
             env=env,
             input_text=input_text,
         )
+
+    def stage_workspace(self, *, timeout_seconds: float = 180.0) -> None:
+        """Upload the local run workspace to this runner's remote directory.
+
+        The archive is content-hashed and verified on the remote host before it
+        is extracted.  This is intentionally a workspace staging primitive, not
+        a per-command synchronization loop: resumed runs keep their remote
+        workspace once staged, and tool outputs remain owned by the run.
+        """
+
+        if self.workspace is None or not self.workspace.is_dir():
+            raise ValueError("SSH workspace staging requires a local workspace directory")
+        digest = hashlib.sha256()
+        with tempfile.TemporaryDirectory(prefix="netsec-workspace-") as temporary:
+            archive_path = Path(temporary) / "workspace.tar.gz"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                for item in sorted(self.workspace.iterdir(), key=lambda entry: entry.name):
+                    archive.add(item, arcname=item.name, recursive=True)
+            with archive_path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            expected_sha = digest.hexdigest()
+            remote_archive = f"/tmp/netsec-workspace-{expected_sha[:24]}.tar.gz"
+            target = f"{self.user}@{self.host}" if self.user else self.host
+            scp_command = [
+                "scp",
+                "-q",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                f"UserKnownHostsFile={self.known_hosts_file}",
+                "-P",
+                str(self.port),
+            ]
+            if self.identity_file:
+                scp_command.extend(("-i", self.identity_file))
+            scp_command.extend((str(archive_path), f"{target}:{remote_archive}"))
+            copied = self.runner.run(scp_command)
+            if int(copied.exit_code) != 0:
+                detail = str(copied.stderr or copied.stdout or "").strip()[:500]
+                raise RuntimeError(f"SSH workspace upload failed: {detail or 'scp failed'}")
+            quoted_remote_dir = shlex.quote(self.remote_workspace)
+            quoted_archive = shlex.quote(remote_archive)
+            remote_command = (
+                "set -e; "
+                f"mkdir -p -- {quoted_remote_dir}; "
+                f"actual=$(sha256sum -- {quoted_archive} | awk '{{print $1}}'); "
+                f"test \"$actual\" = {shlex.quote(expected_sha)}; "
+                f"tar -xzf {quoted_archive} -C {quoted_remote_dir}; "
+                f"rm -f -- {quoted_archive}"
+            )
+            ssh_command = [
+                "ssh",
+                "-T",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                f"UserKnownHostsFile={self.known_hosts_file}",
+                "-p",
+                str(self.port),
+            ]
+            if self.identity_file:
+                ssh_command.extend(("-i", self.identity_file))
+            ssh_command.extend(("--", target, remote_command))
+            extracted = self.runner.run(ssh_command)
+            if int(extracted.exit_code) != 0:
+                detail = str(extracted.stderr or extracted.stdout or "").strip()[:500]
+                raise RuntimeError(
+                    "SSH workspace verification/extraction failed: "
+                    + (detail or "remote command failed")
+                )
 
     def open_shell(
         self,

@@ -13,6 +13,7 @@ from agent.providers.llm.fallback import llm_route_metadata
 from .control_plane_errors import ControlPlaneContractError as ContractViolation
 from .route_health import ROUTE_HEALTH_REGISTRY
 from .provider_capabilities import probe_provider_capabilities
+from .model_catalog import ModelCatalogResponse, model_catalog
 from .model_config import (
     ModelAgentRole,
     ModelProviderCapabilityCatalog,
@@ -122,6 +123,14 @@ def register_model_provider_routes(
             raise ContractViolation(str(exc)) from exc
         return model_provider_capability_catalog(status, role_profiles)
 
+    @app.get("/model-provider/models", response_model=ModelCatalogResponse)
+    def model_provider_models(
+        provider: str | None = Query(default=None, max_length=120),
+        query: str = Query(default="", max_length=120),
+        limit: int = Query(default=200, ge=1, le=500),
+    ) -> ModelCatalogResponse:
+        return model_catalog(provider, query=query, limit=limit)
+
     @app.get("/model-provider/v3-roles")
     def model_provider_v3_roles(
         request: Request,
@@ -161,6 +170,9 @@ def register_model_provider_routes(
         snapshot = probe_provider_capabilities(
             status.model_dump(mode="json"),
             timeout_seconds=timeout_seconds,
+            environ=active_model_config_store.effective_environment(
+                owner=owner
+            ),
         )
         return {"model_provider": status.model_dump(mode="json"), "capabilities": snapshot}
     @app.get("/model-provider/routes:health")

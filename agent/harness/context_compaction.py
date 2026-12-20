@@ -18,6 +18,7 @@ from netsec_runtime_v3_contracts import (
 from agent.kernel.errors import RecoveryConflict
 from agent.verification.evidence_redaction import redact_evidence_text, redact_evidence_value
 from agent.runtime.task_context_projection import task_contract_summary
+from agent.providers.llm.token_count import estimate_token_count
 
 
 DEFAULT_RETAIN_ENTRIES = 8
@@ -110,6 +111,25 @@ def context_window_tokens(task: TaskSpec) -> int:
             if selected:
                 return selected
     return _binding_window_tokens(task.metadata)
+
+
+def _planner_token_model(task: TaskSpec) -> tuple[str, str]:
+    bindings = task.metadata.get("model_bindings")
+    if isinstance(bindings, Mapping):
+        planner = bindings.get("planner")
+        if isinstance(planner, Mapping):
+            return (
+                str(planner.get("provider") or "").strip(),
+                str(planner.get("model") or "").strip(),
+            )
+        for key in sorted(str(item) for item in bindings):
+            candidate = bindings.get(key)
+            if isinstance(candidate, Mapping) and str(candidate.get("model") or "").strip():
+                return (
+                    str(candidate.get("provider") or "").strip(),
+                    str(candidate.get("model") or "").strip(),
+                )
+    return ("", "")
 
 
 def compaction_watermark_tokens(window_tokens: int) -> int:
@@ -489,11 +509,20 @@ def plan_context_compaction(
         return None
 
     target_tokens = max(1, int(watermark * COMPACTION_TARGET_RATIO)) if watermark else 0
+    token_provider, token_model = _planner_token_model(task)
+    entry_token_counts = [
+        estimate_token_count(
+            row,
+            provider=token_provider,
+            model=token_model,
+        )
+        for row in entries
+    ]
     state = mutation_state if isinstance(mutation_state, Mapping) else {}
     selected_cutoff = action_positions[-1]
     selected_summary: dict[str, Any] | None = None
     for cutoff in action_positions:
-        tail_tokens = _approx_tokens(entries[cutoff:])
+        tail_tokens = sum(entry_token_counts[cutoff:])
         candidate_summary = _summarize_prefix(
             entries[previous_cutoff:cutoff],
             task=task,
@@ -504,7 +533,12 @@ def plan_context_compaction(
             terminal_candidates=terminal_candidates,
         )
         if target_tokens and (
-            tail_tokens + _approx_tokens({"checkpoint": candidate_summary})
+            tail_tokens
+            + _approx_tokens(
+                {"checkpoint": candidate_summary},
+                provider=token_provider,
+                model=token_model,
+            )
             > target_tokens
         ):
             continue
@@ -849,5 +883,13 @@ def _observation_artifact_ref(observation: Observation) -> str:
     return ""
 
 
-def _approx_tokens(value: Any) -> int:
-    return max(1, (len(_canonical(value)) + 3) // 4)
+def _approx_tokens(
+    value: Any,
+    *,
+    provider: str = "",
+    model: str = "",
+) -> int:
+    return max(
+        1,
+        estimate_token_count(value, provider=provider, model=model),
+    )

@@ -340,6 +340,9 @@ class ProviderNativeModelCall:
             "available_roles": [
                 item.model_dump(mode="json") for item in context.available_roles
             ],
+            "project_materials": [
+                item.model_dump(mode="json") for item in context.project_materials
+            ],
             "prompt_bundle_hash": context.prompt_bundle_hash,
             "evaluator_instruction": evaluator_instruction,
         }

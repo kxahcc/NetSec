@@ -28,6 +28,7 @@ from .runtime_v3_product_models import (
 from .route_runtime_v3_product_reads import (
     register_runtime_v3_product_read_routes,
 )
+from .route_runtime_v3_project_materials import register_runtime_v3_project_material_routes
 from .runtime_v3_product_service import RuntimeV3ProductService
 
 
@@ -41,6 +42,7 @@ def register_runtime_v3_product_routes(
     run_authorizer: Callable[[Request, str], None],
     actor_resolver: Callable[[Request], str],
     owner_id_resolver: Callable[[Request], str | None],
+    material_service: Any | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/runtime-v3", tags=["runtime-v3-product"])
 
@@ -371,6 +373,13 @@ def register_runtime_v3_product_routes(
         service=service,
         project_authorizer=project_authorizer,
         run_authorizer=run_authorizer,
+    )
+
+    register_runtime_v3_project_material_routes(
+        router,
+        material_service=material_service,
+        project_authorizer=project_authorizer,
+        actor_resolver=actor_resolver,
     )
 
     app.include_router(router)

@@ -290,9 +290,13 @@ export async function streamRuntimeV3Events(
 }
 
 export async function requestForm<T>(path: string, body: FormData, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  const token = getAccessToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(apiUrl(path), {
     ...options,
     method: options.method || "POST",
+    headers,
     body,
   });
   const payload = await response.json().catch(() => ({}));
@@ -404,6 +408,14 @@ export const api = {
     }),
   modelProvider: () => requestJson("/model-provider"),
   modelProviderCapabilities: () => requestJson("/model-provider/capabilities"),
+  modelProviderModels: (options: { provider?: string; query?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (options.provider) params.set("provider", options.provider);
+    if (options.query) params.set("query", options.query);
+    if (options.limit) params.set("limit", String(options.limit));
+    const suffix = params.size ? `?${params.toString()}` : "";
+    return requestJson(`/model-provider/models${suffix}`);
+  },
   runtimeV3ModelRoles: () => requestJson("/model-provider/v3-roles"),
   checkModelProvider: (body: unknown) =>
     requestJson("/model-provider:check", {
@@ -420,6 +432,21 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  projectMaterials: (projectId: string, includeArchived = false) =>
+    requestJson(`/runtime-v3/projects/${encodeURIComponent(projectId)}/materials?include_archived=${includeArchived ? "true" : "false"}`),
+  uploadProjectMaterial: (projectId: string, body: FormData) =>
+    requestForm(`/runtime-v3/projects/${encodeURIComponent(projectId)}/materials:upload`, body),
+  importProjectGitMaterial: (projectId: string, body: unknown) =>
+    requestJson(`/runtime-v3/projects/${encodeURIComponent(projectId)}/materials:git`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  archiveProjectMaterial: (projectId: string, materialId: string, actorId = "operator", reason = "project material archived") => {
+    const params = new URLSearchParams({ actor_id: actorId, reason });
+    return requestJson(`/runtime-v3/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}?${params.toString()}`, {
+      method: "DELETE",
+    });
+  },
   mcpConnectors: () => requestJson("/mcp-connectors"),
   updateMcpConnector: (serverId: string, body: unknown) =>
     requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}`, {
