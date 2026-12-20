@@ -317,12 +317,12 @@ R4 的能力域、页面与操作逻辑、项目级 read model/API/producer、�
 | Task ID | 任务 | 依赖 | 必须提交的证据 | 状态 |
 | --- | --- | --- | --- | --- |
 | V4.1 | Assets & Assessment Surface：资产与测绘工作区、typed perspective registry、attack_surface 首个视角、累计资产/覆盖/来源/provenance、真实关系图与默认表格；云/供应链等视角在真实 producer 存在后启用 | D2.4/D2.5/U3.1/V4.0 | 规范化结果投影与 perspective 合同测试 + 浏览器空/错误/未知/无 producer 覆盖状态 | PARTIAL |
-| V4.2 | Run Analytics：真实 KPI/cache/cost/contract failure、异常卡、下钻到 Agent/步骤/证据 | R1/D2.4/U3.5 | 真实 metrics fixture/浏览器；无 producer 显示未采集 | PARTIAL |
-| V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、ProofChain、导出/来源 | D2.4 + runtime reports | report/evidence 来源链测试 + 浏览器 | PARTIAL |
+| V4.2 | Run Analytics & Process：真实 KPI/cache/cost/contract failure、异常卡、Timeline/AgentTree/ContextInspector/DecisionPanel、实时与恢复下钻 | R1/D2.4/U3.5 | 真实 metrics/event fixture + 浏览器；无 producer 显示未采集，不伪造思考 | PARTIAL |
+| V4.3 | Reports & Evidence：Project Dossier + Run Report 双视图、canonical ReportBlock 阅读器、ProofChain/EvidenceViewer/ResultPanel、交付/Evaluator、导出/来源 | D2.4 + runtime reports | report block/proof chain 来源测试 + 浏览器阅读/证据下钻/导出 | PARTIAL |
 | V4.4 | MCP、Skills、Knowledge 全局目录与项目启用矩阵 | H1.2/D2.3/U3.4 | 健康/schema/版本/使用/project binding 测试 + 浏览器 | PARTIAL |
 | V4.5 | System Settings 清理与真实 readback 验收 | R2/U3.1 | 全局设置/健康/凭据脱敏测试；无旧 V2 空壳 | PARTIAL |
 | V4.6 | 能力域扩展 Wave A：Recon/OSINT、Web/API、Crypto、Host/AD、CTF/Benchmark 结果 schema 和 holdout | D2.5 + capability matrix | 每域 T0–T3；真实 fixture/离线 evaluator；更新矩阵 | PARTIAL |
-| V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 每域 T0–T3/T4；缺口明确列项，不允许“有 shell 就算支持” | PARTIAL |
+| V4.7 | 能力域扩展 Wave B：Whitebox/Vuln/Repair、Supply Chain、Reverse/Pwn、Forensics、Cloud/Adversarial、Exploitation/E2E、Misc | V4.6 + capability matrix | 每域 T0–T3/T4；云/供应链等视角的 producer 与 result schema 优先，缺口明确列项，不允许“有 shell 就算支持” | PARTIAL |
 
 R4 退出条件：每个页面元素都能映射到 producer/read model/API/test；项目报告不重新判定 Finding；
 所有能力域在矩阵中有真实状态与下一缺口；UI 图表均有可读表格/数值。
